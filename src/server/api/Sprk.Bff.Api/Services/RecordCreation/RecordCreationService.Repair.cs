@@ -1654,12 +1654,13 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>Whether writing <paramref name="value"/> to <paramref name="column"/> would file the row under a record.</summary>
-    private static bool WouldFileTheRow(string table, string column, object value) =>
+    internal static bool WouldFileTheRow(string table, string column, object value) =>
         IsFilingLookup(table, column)
         || CoreAncestorResolver.CoreAncestorLookups.Any(l => string.Equals(l.LookupAttribute, column, StringComparison.OrdinalIgnoreCase))
         || (value is EntityReference reference
             && RecordOwnershipResolver.IsOwnershipParent(reference.LogicalName)
-            && !RecordOwnershipResolver.IsCitation(table, column));
+            // With its target: a landed row's sprk_importbatch stamp cites the batch, it does not file the row (036a).
+            && !RecordOwnershipResolver.IsCitation(table, column, reference.LogicalName));
 
     /// <summary>FR-02 "supplied", for the report: a value that is not blank text and not an unbound lookup.</summary>
     private static bool HoldsValue(Entity row, string column) =>

@@ -89,7 +89,7 @@ public class OntologyWriterAppendToGuardTests
             Assert.Contains("prvAppendTo" + SchemaSuffix(parent, EntitySchemaNames()), required, StringComparer.OrdinalIgnoreCase);
 
         // spaarke-data-onboarding-r1 task 036a: the Decision-Record-only subject, required through the Decision Record's own map. Task
-        // 011's script creates the column; the solution's relationship files declare it (Other/Relationships/sprk_ImportBatch.xml).
+        // 011's script creates the column; the solution's relationship files declare it (Other/Relationships/sprk_importbatch.xml, from the DEV export).
         Assert.Contains("prvAppendTosprk_ImportBatch", required, StringComparer.OrdinalIgnoreCase);
 
         // The ebilling 026 subject.

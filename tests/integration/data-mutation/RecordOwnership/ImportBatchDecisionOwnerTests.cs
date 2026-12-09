@@ -621,8 +621,17 @@ public sealed class ImportBatchDecisionOwnerTests
         var batchOnly = RecordOwnershipContext.ForParents([new RecordOwnershipParent(ImportBatch, Batch)], callerSystemUserId: Directory.CallerUserId);
         var forDocument = batchOnly with { ChildEntityLogicalName = "sprk_document" };
         var forStageRun = batchOnly with { ChildEntityLogicalName = "sprk_processingjob" };
+        // The answer the document's question gets with no batch parent at all (the pre-036a answer): the batch changes nothing.
+        var noParent = RecordOwnershipContext.ForParents([], callerSystemUserId: Directory.CallerUserId)
+            with
+        { ChildEntityLogicalName = "sprk_document" };
 
-        (await Ask(resolver, forDocument)).OwningTeamId.Should().NotBe(ApproverTeam);
+        var withBatch = await Ask(resolver, forDocument);
+        var withoutBatch = await Ask(resolver, noParent);
+        withoutBatch.IsRefused.Should().BeFalse("control: an unfiled document gets an owner");
+        (withBatch.IsRefused, withBatch.RefusalCode, withBatch.OwningTeamId, withBatch.IsSecureOwner)
+            .Should().Be((withoutBatch.IsRefused, withoutBatch.RefusalCode, withoutBatch.OwningTeamId, withoutBatch.IsSecureOwner));
+        withBatch.OwningTeamId.Should().NotBe(ApproverTeam);
         (await Ask(resolver, forStageRun)).OwningTeamId.Should().Be(ApproverTeam, "a stage run is filed under its batch");
     }
 

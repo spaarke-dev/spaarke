@@ -35,7 +35,7 @@ public class WriterOnlyTablesUpdateRefusalTests
     // Strict: any call (a read or a write) the refusal should have prevented fails the test with the call named.
     private readonly Mock<IFieldMappingDataverseService> _writes = new(MockBehavior.Strict);
 
-    public static TheoryData<string> WriterOnlyTables => new() { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" };
+    public static TheoryData<string> WriterOnlyTables => new() { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_importbatch" };
 
     // ── The Update Record node ───────────────────────────────────────────────────────────────────────────────────
 
@@ -72,7 +72,7 @@ public class WriterOnlyTablesUpdateRefusalTests
     public static TheoryData<string, string> EveryTableAndSource()
     {
         var data = new TheoryData<string, string>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_importbatch" })
         {
             data.Add(table, "configuration-app-only");
             data.Add(table, "configuration-as-person");
@@ -116,7 +116,7 @@ public class WriterOnlyTablesUpdateRefusalTests
     public static TheoryData<string, ConcurrencyMode, bool> EveryTableModeAndIdentity()
     {
         var data = new TheoryData<string, ConcurrencyMode, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_importbatch" })
         {
             foreach (var mode in new[] { ConcurrencyMode.None, ConcurrencyMode.Optimistic })
             {
@@ -188,6 +188,78 @@ public class WriterOnlyTablesUpdateRefusalTests
         errors.Select(e => (e.RecordId, e.Error)).Should().Equal(
             (Row, RecordTableRules.ChangedOnlyByItsWriterMessage(table)), (MissingRow, RecordTableRules.ChangedOnlyByItsWriterMessage(table)));
         _writes.Invocations.Should().BeEmpty();
+    }
+
+    // ── An import batch's status (spaarke-data-onboarding-r1 task 036b, uac-r2 gate review) ──────────────────────
+    // A batch's status is moved only by ImportBatchStore, through its state machine and approval checks. A System-run playbook
+    // writes app-only, so the playbook paths must refuse the table itself, whatever column the payload names.
+
+    private const string ImportBatch = "sprk_importbatch";
+
+    /// <summary>The choice value of Released (<c>ImportBatchStatus.Released</c>).</summary>
+    private const int ReleasedStatus = 100000007;
+
+    [Fact(DisplayName = "036b gate (must fire): an app-only Update Record core write of an import batch's status is refused, nothing read or written")]
+    public async Task Core_AnImportBatchStatusWrite_AppOnly_IsRefused()
+    {
+        var input = new UpdateRecordActionInput(
+            ImportBatch, Row, FieldMappings: null,
+            LegacyFields: new Dictionary<string, string?> { ["sprk_batchstatus"] = ReleasedStatus.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            Lookups: null, ImpersonateSystemUserId: null, PayloadSource: UpdateRecordPayloadSource.Configuration);
+
+        var update = () => Core().UpdateAsync(input, CancellationToken.None);
+
+        var refused = (await update.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        (refused.RefusalCode, refused.EntityLogicalName)
+            .Should().Be((RecordTableRules.ChangedOnlyByItsWriterReasonCode, ImportBatch));
+        _writes.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "036b gate (must fire): a playbook's output mapping of an import batch's status is refused, app-only and as the run's user")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OutputMapping_AnImportBatchStatusWrite_IsRefused_AndTheRowIsUnchanged(bool asPerson)
+    {
+        var world = World(ImportBatch);
+
+        var update = () => Handler(world).UpdateAsync(
+            ImportBatch, Row, new Dictionary<string, object?> { ["sprk_batchstatus"] = new Microsoft.Xrm.Sdk.OptionSetValue(ReleasedStatus) },
+            ConcurrencyMode.None, maxRetries: 1, CancellationToken.None, impersonateSystemUserId: asPerson ? Person : null);
+
+        var refused = (await update.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        (refused.RefusalCode, refused.EntityLogicalName)
+            .Should().Be((RecordTableRules.ChangedOnlyByItsWriterReasonCode, ImportBatch));
+        _writes.Invocations.Should().BeEmpty();
+        (await world.Service.RetrieveAsync(ImportBatch, Row, ["sprk_batchstatus"], CancellationToken.None))
+            .Contains("sprk_batchstatus").Should().BeFalse("the stored batch keeps its status");
+    }
+
+    [Fact(DisplayName = "036b gate (must not fire): the same app-only status-shaped write to an unrelated table is written")]
+    public async Task OutputMapping_AnUnrelatedTable_IsStillWritten()
+    {
+        AcceptUpdates();
+
+        await Handler(World("sprk_event")).UpdateAsync(
+            "sprk_event", Row, new Dictionary<string, object?> { ["sprk_name"] = "Renamed" }, ConcurrencyMode.None, maxRetries: 1,
+            CancellationToken.None, impersonateSystemUserId: null);
+
+        RecordTableRules.RefuseWriterOnlyTableUpdate("sprk_event").Should().BeNull();
+        _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
+            "sprk_event", Row, It.IsAny<Dictionary<string, object?>>(), null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "036b gate (must fire): the import batch's registry rule refuses the generic create, update and delete")]
+    public void TheImportBatchRule_IsWriterOnly_OnCreateUpdateAndDelete()
+    {
+        var rule = RecordTableRules.Get(ImportBatch);
+
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.GenericCreateRefused.Should().BeTrue();
+        Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(ImportBatch).Should().BeTrue();
+        RecordTableRules.RefuseWriterOnlyTableUpdate(" SPRK_ImportBatch ")!.RefusalCode.Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        RecordTableRules.RefuseWriterOnlyTableDelete(ImportBatch)!.RefusalCode.Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
+        Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(ImportBatch)
+            .Should().Contain("data onboarding").And.NotContain("signal");
     }
 
     // ── The wording: a plain sentence on the paths people read; the model's wording only on the chat tool ─────────

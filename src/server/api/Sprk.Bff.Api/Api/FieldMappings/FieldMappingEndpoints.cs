@@ -1410,7 +1410,7 @@ public static class FieldMappingEndpoints
             .Select(a => a!)
             // A citation names a record without filing the row under it, so it is never the parent lookup (fm task 056: a
             // private message's context reference is one, beside the typed regarding lookup to the same table).
-            .Where(a => !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(targetEntity, a))
+            .Where(a => !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(targetEntity, a, sourceEntity))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
@@ -1447,7 +1447,7 @@ public static class FieldMappingEndpoints
             return null;
 
         var filing = documentLookups
-            .Where(c => !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(targetEntity, c)
+            .Where(c => !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(targetEntity, c, "sprk_document")
                         && !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsSecureOnlyParent(targetEntity, c))
             .Select(c => new KeyValuePair<string, string>(c, c));
         var first = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.InPrimaryOrder(targetEntity, filing).Select(c => c.Key).FirstOrDefault();

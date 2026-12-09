@@ -1593,6 +1593,16 @@ public class FeatureRolePrivilegeGuardTests
     internal static IReadOnlySet<string> WriterOnlyTables() =>
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Writer-only tables whose entity is not in the solution source yet: created on DEV by a schema script and waiting for the DEV
+    /// export (ontology D-242; <c>SolutionPlaceholderMarkerGuardTests</c> keeps the work branch's placeholder XML off master). Their
+    /// role privileges are still checked; only the entity-exists check skips them, and an entry fails once its entity appears.
+    /// </summary>
+    internal static readonly string[] WriterOnlyTablesAwaitingExport =
+    [
+        // Empty: sprk_importbatch (spaarke-data-onboarding-r1 task 036b) left the list when the DEV export brought its entity in.
+    ];
+
     /// <summary>The ratchet baseline: (role, privilege, depth). A finding not listed at exactly its depth fails; a listed entry not found at
     /// exactly its depth fails as stale.</summary>
     internal static readonly IReadOnlyList<(string Role, string Privilege, string Depth)> WriterOnlyNativeWriteBaseline =
@@ -1668,7 +1678,14 @@ public class FeatureRolePrivilegeGuardTests
         var tables = WriterOnlyTables();
         Assert.Contains("sprk_invoicecorrection", tables);
         var entities = EntityNames(SolutionsDirectory);
-        Assert.All(tables, t => Assert.True(entities.Contains(t), $"Writer-only table '{t}' is not an entity under src/dataverse/solutions/**/Entities."));
+        Assert.All(tables.Where(t => !WriterOnlyTablesAwaitingExport.Contains(t, StringComparer.OrdinalIgnoreCase)),
+            t => Assert.True(entities.Contains(t), $"Writer-only table '{t}' is not an entity under src/dataverse/solutions/**/Entities."));
+        // An entry awaiting its export must be a writer-only table, and must leave the list once the export brings its entity in.
+        Assert.All(WriterOnlyTablesAwaitingExport, t =>
+        {
+            Assert.True(tables.Contains(t), $"'{t}' is listed as awaiting its export but is not a writer-only table.");
+            Assert.False(entities.Contains(t), $"'{t}' is now an entity under src/dataverse/solutions/**/Entities; remove it from WriterOnlyTablesAwaitingExport.");
+        });
 
         // The baseline is well formed: each entry is a person role, a forbidden verb on a writer-only table, and listed once.
         var personRoles = PersonRoles(SolutionsDirectory);

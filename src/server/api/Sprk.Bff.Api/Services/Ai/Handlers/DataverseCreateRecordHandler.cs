@@ -165,6 +165,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// <summary>ebilling-r1 DEF-061 fix round 1: the Procedure Version, created and published only by <c>ProcedureService</c> (its own refusal words).</summary>
     internal const string ProcedureVersionTable = "sprk_procedureversion";
 
+    /// <summary>spaarke-data-onboarding-r1 task 036b: the onboarding import batch, created and moved only by its writers (its own refusal words).</summary>
+    internal const string ImportBatchTable = "sprk_importbatch";
+
     /// <summary>ebilling-r1 task 096b (EB-D-201): the invoice, created only by the submission operation (the Create Invoice wizard).</summary>
     internal const string InvoiceTable = "sprk_invoice";
 
@@ -195,6 +198,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
               "versions are created and published only from the Procedure's versions page. " +
               $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
               "valid; create the version from the Procedure's versions page instead."
+            : string.Equals(tablename, ImportBatchTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Import " +
+              "batches are created and moved through their steps only by Spaarke's data onboarding. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; start or continue the import from data onboarding instead."
             : $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. They are " +
               "created only by Spaarke itself: a signal when its rule is evaluated, a decision record or a budget revision when a " +
               $"decision is committed. Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument " +
@@ -976,7 +984,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
 
         var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
             _dataverse, me.SystemUserId,
-            item.Lookups.Where(l => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)),
+            // The lookups that file the row (a citation, judged with its target, files nothing: a landed row's batch stamp, 036a).
+            item.Lookups.Where(l => Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)
+                                    && !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsCitation(tablename, l.Column, l.RelatedTable)),
             ct).ConfigureAwait(false);
         if (appendTo.Denied is { } denied)
             return Error(tool, denied, DataverseUserClientErrorCodes.AccessDenied, startedAt);

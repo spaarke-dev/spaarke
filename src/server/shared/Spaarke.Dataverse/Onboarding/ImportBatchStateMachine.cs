@@ -133,6 +133,12 @@ public static class ImportBatchStateMachine
     public static bool IsClaim(ImportBatchStatus target) => target == ImportBatchStatus.Loading;
 
     /// <summary>
+    /// True for the moves allowed only while the approval holds: Validated to Approved, Approved to Loading and Failed to Loading. The
+    /// store also checks, for these, that the approval's Decision Record is regarding this batch.
+    /// </summary>
+    public static bool NeedsApproval(ImportBatchStatus from, ImportBatchStatus to) => ApprovalConditionedMoves.Contains((from, to));
+
+    /// <summary>
     /// True when the batch still carries the approval its mapping version, report hash and trigger policy were approved under: every
     /// value is set, the approval's Decision Record is linked (<paramref name="approvalId"/>, <c>sprk_approval</c>), each approved
     /// value equals the batch's own, and the stored trigger policy still hashes to the approved <paramref name="triggerPolicyHash"/>.

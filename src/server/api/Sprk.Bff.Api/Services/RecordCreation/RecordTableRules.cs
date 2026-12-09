@@ -519,6 +519,20 @@ internal static partial class RecordTableRules
             MappingExclusion = OntologyContentIsNotMapped,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── Onboarding (spaarke-data-onboarding-r1 task 036b, uac-r2 gate review) ───────────────────────────────────────
+        // An import batch's status, approval and counts are written only by its writers: ImportBatchStore (the one writer of the
+        // status, Spaarke.Dataverse) and the onboarding job that drives it. The generic create, update and delete paths refuse the
+        // table (CreatedOnlyByItsWriter), so a playbook Update Record or output mapping cannot move a batch past the store's gates.
+        // No field-security profile on the status or approval columns: the BFF's own app identity is both the store's writer and
+        // the identity a System-run playbook writes as, so a profile cannot tell them apart; this in-code rule is the control.
+
+        new RecordTableRule
+        {
+            Table = "sprk_importbatch",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =

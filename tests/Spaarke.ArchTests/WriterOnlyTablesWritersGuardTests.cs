@@ -43,6 +43,9 @@ public class WriterOnlyTablesWritersGuardTests
         // ebilling-r1 ISS-028 (EB-D-248): the two services that write correction rows (and their note); sprk_invoicecorrection is writer-only.
         "Sprk.Bff.Api.Services.Finance.InvoiceCorrectionService",
         "Sprk.Bff.Api.Services.Finance.InvoiceLineDecisionService",
+        // spaarke-data-onboarding-r1 task 036b: sprk_importbatch is writer-only too. Its writer, Spaarke.Dataverse.Onboarding.ImportBatchStore,
+        // is not listed: it lives in Spaarke.Dataverse, which the BFF references and which cannot reference the BFF, so it cannot reach
+        // the general create or update (the project graph is the guard).
     ];
 
     /// <summary>The general create, by full type name (a dependency on any of these is a route into it).</summary>

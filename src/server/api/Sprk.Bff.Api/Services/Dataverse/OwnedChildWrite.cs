@@ -2405,7 +2405,12 @@ internal static class OwnedChildWrite
                    ?? new RefileOutcome { NotARefile = true };
         }
 
-        var newParents = item.Lookups.Where(l => RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)).ToArray();
+        // A lookup that cites rather than files (IsCitation with its target: a landed row's sprk_importbatch stamp, 036a) moves the
+        // row under nothing, so it is no re-file and costs no AppendTo here; Dataverse still checks the caller's own PATCH.
+        var newParents = item.Lookups
+            .Where(l => RecordOwnershipResolver.IsOwnershipParent(l.RelatedTable)
+                        && !RecordOwnershipResolver.IsCitation(table, l.Column, l.RelatedTable))
+            .ToArray();
         var changes = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
         foreach (var lookup in newParents)
             changes[lookup.Column] = new Microsoft.Xrm.Sdk.EntityReference(lookup.RelatedTable, lookup.RecordId);

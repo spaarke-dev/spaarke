@@ -92,6 +92,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_importbatch")] // spaarke-data-onboarding-r1 task 036b
     public async Task CreateRecord_ATableOnlyItsWriterCreates_IsRefused_WithNoCreateCall(string table)
     {
         _user.Held.UnionWith([$"prvCreate{table}", $"prvAppend{table}"]);
@@ -112,6 +113,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_importbatch")] // spaarke-data-onboarding-r1 task 036b
     [InlineData("SPRK_Signal")]
     public void ValidateChat_ATableOnlyItsWriterCreates_IsRefusedBeforeTheConfirmation(string table)
     {

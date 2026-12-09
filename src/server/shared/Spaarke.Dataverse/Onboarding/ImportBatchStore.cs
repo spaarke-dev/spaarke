@@ -99,6 +99,15 @@ public sealed record ImportBatchSnapshot
     /// <summary><c>sprk_willraisecount</c> (M): rows that will raise after release; null means "not set", never 0.</summary>
     public int? WillRaiseCount { get; internal init; }
 
+    /// <summary><c>sprk_stagedby</c>: the person of the last move into Staged.</summary>
+    public Guid? StagedById { get; internal init; }
+
+    /// <summary><c>sprk_releasedby</c>: the person who released the batch.</summary>
+    public Guid? ReleasedById { get; internal init; }
+
+    /// <summary><c>sprk_rolledbackby</c>: the person who rolled the batch back.</summary>
+    public Guid? RolledBackById { get; internal init; }
+
     /// <summary>The row version (<c>versionnumber</c>) the read saw; null when the read returned none.</summary>
     public string? RowVersion { get; internal init; }
 
@@ -147,10 +156,15 @@ public sealed record ImportBatchSnapshot
 /// codes, hashes and counts reach a column (ADR-015).</para>
 /// <para><b>Approval (uac-r2 gate review).</b> Validated to Approved is written only when the row as written carries the approval link and
 /// an approved mapping version, report hash and policy hash equal to the batch's own; Approved to Loading only while that still holds
-/// on the stored row (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>).</para>
+/// on the stored row (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>). For each of those moves (and Failed to Loading) the
+/// linked Decision Record is also read: it must exist and be regarding THIS batch (<c>sprk_regardingimportbatch</c>), so an approval
+/// recorded for another batch never approves or loads this one.</para>
 /// <para><b>Persons.</b> <c>sprk_stagedby</c>, <c>sprk_releasedby</c> and <c>sprk_rolledbackby</c> are written only from the typed acting
 /// person of the move that owns them (the <c>actingPersonId</c> overloads, the id the BFF resolved from the authenticated caller); never
-/// from <c>fields</c>. <c>sprk_createdbyperson</c> is not written by any status move.</para>
+/// from <c>fields</c>. A move into Staged, Released or Rolled back REQUIRES the acting person: without one it is refused before any I/O,
+/// and every such move that writes also writes the person (a re-map's Approved to Staged replaces the earlier stager). A repeat of a
+/// completed Released or Rolled back move is a no-op only for the person already recorded; another person's repeat is a wrong state and
+/// writes nothing, so the recorded person is never replaced by a retry. <c>sprk_createdbyperson</c> is not written by any status move.</para>
 /// </remarks>
 public class ImportBatchStore
 {
@@ -220,8 +234,15 @@ public class ImportBatchStore
     [
         StatusColumn, StatusChangedOnColumn, FailureCodeColumn, MappingVersionColumn, ReportHashColumn,
         ApprovedMappingVersionColumn, ApprovedReportHashColumn, ApprovalColumn, TriggerPolicyColumn, TriggerPolicyHashColumn,
-        BaselinePassCompletedOnColumn, BaselinedCountColumn, WillRaiseCountColumn, RowVersionColumn,
+        BaselinePassCompletedOnColumn, BaselinedCountColumn, WillRaiseCountColumn, StagedByColumn, ReleasedByColumn,
+        RolledBackByColumn, RowVersionColumn,
     ];
+
+    /// <summary>The table an approval (<see cref="ApprovalColumn"/>) points at.</summary>
+    public const string DecisionRecordEntityName = "sprk_decisionrecord";
+
+    /// <summary><c>sprk_regardingimportbatch</c>: the batch a Decision Record is regarding. An approval counts only for that batch.</summary>
+    public const string DecisionRecordRegardingBatchColumn = "sprk_regardingimportbatch";
 
     /// <summary><c>sprk_createdbyperson</c>: the person who asked for the batch. Never accepted in <c>fields</c>; no status move writes it.</summary>
     public const string CreatedByPersonColumn = "sprk_createdbyperson";
@@ -347,6 +368,9 @@ public class ImportBatchStore
             BaselinePassCompletedOn = row.GetAttributeValue<DateTime?>(BaselinePassCompletedOnColumn),
             BaselinedCount = row.GetAttributeValue<int?>(BaselinedCountColumn),
             WillRaiseCount = row.GetAttributeValue<int?>(WillRaiseCountColumn),
+            StagedById = row.GetAttributeValue<EntityReference>(StagedByColumn)?.Id,
+            ReleasedById = row.GetAttributeValue<EntityReference>(ReleasedByColumn)?.Id,
+            RolledBackById = row.GetAttributeValue<EntityReference>(RolledBackByColumn)?.Id,
             RowVersion = row.RowVersion
                 ?? (row.Contains(RowVersionColumn) ? Convert.ToString(row[RowVersionColumn], CultureInfo.InvariantCulture) : null),
             Extra = extras.ToDictionary(c => c, c => row.Contains(c) ? Normalize(row[c]) : null, StringComparer.Ordinal),
@@ -363,6 +387,8 @@ public class ImportBatchStore
     /// <param name="fields">Further columns written in the same update, each only on the move it belongs to (see the class remarks);
     /// never the status, its time, the failure code, the owner or the policy request.</param>
     /// <param name="ct">Cancellation.</param>
+    /// <exception cref="ArgumentException">The move is into Staged, Released or Rolled back: those record the acting person and go through
+    /// the <c>actingPersonId</c> overload; refused before any I/O.</exception>
     public virtual Task<ImportBatchTransitionResult> TransitionAsync(
         Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, CancellationToken ct) =>
         TransitionAsync(batchId, target, failureCode, fields, actingPersonId: null, ct);
@@ -372,8 +398,8 @@ public class ImportBatchStore
     /// acting person: the <c>systemuserid</c> the BFF resolved from the authenticated caller. It is written to the person column of the
     /// move (<see cref="PersonColumnFor"/>) in the same update as the status, and is the only way a person column is written.
     /// </summary>
-    /// <param name="actingPersonId">The resolved caller; null writes no person. Refused (before any I/O) when it is empty or when the
-    /// move writes no person column.</param>
+    /// <param name="actingPersonId">The resolved caller. Required (refused before any I/O when null) for a move into Staged, Released or
+    /// Rolled back; refused when it is empty, or when the move writes no person column.</param>
     public virtual async Task<ImportBatchTransitionResult> TransitionAsync(
         Guid batchId, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields, Guid? actingPersonId,
         CancellationToken ct)
@@ -398,7 +424,7 @@ public class ImportBatchStore
     /// <summary>
     /// <see cref="TransitionAsync(ImportBatchSnapshot, ImportBatchStatus, string?, IReadOnlyDictionary{string, object}?, CancellationToken)"/>
     /// with the acting person (see <see cref="TransitionAsync(Guid, ImportBatchStatus, string?, IReadOnlyDictionary{string, object}?, Guid?, CancellationToken)"/>).
-    /// A repeated, completed transition (a no-op) writes no person.
+    /// A repeated, completed transition (a no-op) writes no person, and is a no-op only for the person already recorded on the row.
     /// </summary>
     public virtual async Task<ImportBatchTransitionResult> TransitionAsync(
         ImportBatchSnapshot snapshot, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields,
@@ -417,6 +443,19 @@ public class ImportBatchStore
         var approvalHolds = target == ImportBatchStatus.Approved
             ? ApprovalAsWrittenMatches(snapshot, fields)
             : snapshot.ApprovedFieldsMatch;
+        if (approvalHolds && ImportBatchStateMachine.NeedsApproval(from, target))
+        {
+            // The approval link names a Decision Record; it counts only when that record exists and is regarding this batch.
+            var approvalId = target == ImportBatchStatus.Approved ? ApprovalIdAsWritten(snapshot, fields) : snapshot.ApprovalId;
+            approvalHolds = approvalId is { } id && await ApprovalIsForThisBatchAsync(id, snapshot.Id, ct).ConfigureAwait(false);
+            if (!approvalHolds)
+            {
+                _logger.LogInformation(
+                    "Import batch {BatchId}: the approval {ApprovalId} is not a Decision Record regarding this batch; move {From} to {Target} refused",
+                    snapshot.Id, approvalId, from, target);
+            }
+        }
+
         var check = ImportBatchStateMachine.Check(from, target, approvalHolds, BaselineConfirmed(snapshot, fields));
         var isRepeat = from == target && !check.Allowed;
         if (!check.Allowed && !isRepeat)
@@ -438,8 +477,8 @@ public class ImportBatchStore
         if (isRepeat)
         {
             // A completed transition, repeated: the same inputs are a success that writes nothing; different inputs, or a repeated
-            // claim, are a wrong state.
-            return RepeatsCompletedTransition(snapshot, target, failureCode, fields)
+            // claim, are a wrong state. A move that records a person repeats only for the person already recorded.
+            return RepeatsCompletedTransition(snapshot, target, failureCode, fields, actingPersonId)
                 ? new ImportBatchTransitionResult(ImportBatchTransitionOutcome.NoOp, from, target)
                 : new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, target);
         }
@@ -552,12 +591,9 @@ public class ImportBatchStore
     /// </summary>
     private static bool ApprovalAsWrittenMatches(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields)
     {
-        var supplied = (fields ?? new Dictionary<string, object>())
-            .ToDictionary(f => Canonical(f.Key), f => Normalize(f.Value), StringComparer.Ordinal);
+        var supplied = Supplied(fields);
 
-        Guid? approvalId = supplied.TryGetValue(ApprovalColumn, out var approval)
-            ? approval as Guid?
-            : snapshot.ApprovalId;
+        var approvalId = ApprovalIdAsWritten(snapshot, fields);
         int? approvedMappingVersion = supplied.TryGetValue(ApprovedMappingVersionColumn, out var version)
             ? (version is long number and >= int.MinValue and <= int.MaxValue ? (int?)number : null)
             : snapshot.ApprovedMappingVersion;
@@ -571,6 +607,40 @@ public class ImportBatchStore
         return ImportBatchStateMachine.ApprovedFieldsMatch(
             snapshot.MappingVersion, approvedMappingVersion, snapshot.ReportHash, approvedReportHash,
             snapshot.TriggerPolicy, approvedPolicyHash, approvalId);
+    }
+
+    /// <summary>The caller's fields by canonical column name, each in its comparable form (<see cref="Normalize"/>).</summary>
+    private static Dictionary<string, object?> Supplied(IReadOnlyDictionary<string, object>? fields) =>
+        (fields ?? new Dictionary<string, object>()).ToDictionary(f => Canonical(f.Key), f => Normalize(f.Value), StringComparer.Ordinal);
+
+    /// <summary>The approval link as this move writes it: as supplied in <paramref name="fields"/>, else as stored.</summary>
+    private static Guid? ApprovalIdAsWritten(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields) =>
+        Supplied(fields).TryGetValue(ApprovalColumn, out var approval) ? approval as Guid? : snapshot.ApprovalId;
+
+    /// <summary>
+    /// Whether the approval's Decision Record exists and is regarding <paramref name="batchId"/> (<see cref="DecisionRecordRegardingBatchColumn"/>).
+    /// A record that does not exist, or is regarding nothing or another batch, is false (fail closed). Any other read fault propagates.
+    /// </summary>
+    private async Task<bool> ApprovalIsForThisBatchAsync(Guid approvalId, Guid batchId, CancellationToken ct)
+    {
+        if (approvalId == Guid.Empty)
+        {
+            return false;
+        }
+
+        Entity record;
+        try
+        {
+            record = await _entities.RetrieveAsync(DecisionRecordEntityName, approvalId, [DecisionRecordRegardingBatchColumn], ct)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsRecordNotFound(ex))
+        {
+            return false;
+        }
+
+        return record?.GetAttributeValue<EntityReference>(DecisionRecordRegardingBatchColumn) is { } regarding
+            && regarding.Id == batchId;
     }
 
     /// <summary>A count as the whole-number column holds it (<see cref="int"/>); anything else, or a value outside 0 to int.MaxValue, throws.</summary>
@@ -596,11 +666,19 @@ public class ImportBatchStore
             : null;
 
     private static bool RepeatsCompletedTransition(
-        ImportBatchSnapshot snapshot, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields)
+        ImportBatchSnapshot snapshot, ImportBatchStatus target, string? failureCode, IReadOnlyDictionary<string, object>? fields,
+        Guid? actingPersonId)
     {
         if (!ImportBatchStateMachine.IsEnterable(target))
         {
             return false; // nothing moves a batch into this status (Draft), so there is no completed transition to repeat
+        }
+
+        if (PersonColumnFor(target) is not null && (StoredPersonFor(snapshot, target) is not { } recorded || recorded != actingPersonId))
+        {
+            // The completed move recorded who made it. Another person's repeat (or one against a row with no recorded person) is not
+            // that move repeated: it is refused, and the recorded person stays.
+            return false;
         }
 
         if (ImportBatchStateMachine.IsClaim(target))
@@ -632,6 +710,15 @@ public class ImportBatchStore
 
         return true;
     }
+
+    /// <summary>The person the row records for the move into <paramref name="target"/> (<see cref="PersonColumnFor"/>); null when none.</summary>
+    private static Guid? StoredPersonFor(ImportBatchSnapshot snapshot, ImportBatchStatus target) => target switch
+    {
+        ImportBatchStatus.Staged => snapshot.StagedById,
+        ImportBatchStatus.Released => snapshot.ReleasedById,
+        ImportBatchStatus.RolledBack => snapshot.RolledBackById,
+        _ => null,
+    };
 
     private static object? StoredValue(ImportBatchSnapshot snapshot, string column, out bool known)
     {
@@ -702,6 +789,12 @@ public class ImportBatchStore
             {
                 throw new ArgumentException("A column is supplied twice, in different casings.", nameof(fields));
             }
+        }
+
+        if (actingPersonId is null && PersonColumnFor(target) is not null)
+        {
+            // Staged, Released and Rolled back record who made the move; without the person the earlier one would stay on the row.
+            throw new ArgumentException($"A move to {target} records the acting person; it is required.", nameof(actingPersonId));
         }
 
         if (actingPersonId is { } person)
