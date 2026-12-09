@@ -125,7 +125,11 @@ The owner approved building all three pieces ("Yes, build all three"). Mapping m
    and to H9's InterStepState.
 6. **Fresh or re-run:** H4b detects a fresh stamp by the absence of the intake key `provisionedOn`.
    `upgradeOfProvisionedOn` switches no handler.
-7. **P1 MERGED** (#3925, merge `d2b48b089e`, 2026-12-08, owner "Yes, merge #3925"; P3 is now unblocked and builds on
+7. **P2 PR #3973 OPEN** (2026-12-08, branch `feat/l2-p2-external-collaborators` at `5c28ab7476`; waits on uac-r2's gate
+   and the owner). Two adversarial reviews → fixes A–H → re-check → one defect fixed (`24f0fb1aff`, flag recorded before
+   the write). The PR body lists the known limits and the three pre-merge flags (owner-go blocks existing-stamp upgrade
+   runs, the fresh-stamp field-security gate until #3940, the Worker Graph grant before any Worker deploy).
+   **P1 MERGED** (#3925, merge `d2b48b089e`, 2026-12-08, owner "Yes, merge #3925"; P3 is now unblocked and builds on
    the P2 branch because it runs after H11b): the file is
    `config/billing-admin-role-grants.json`, read by the script and the ArchTests, with a new guard test.
 
