@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="#3933 fix (PR #4009)">Moving a due date or closing a Task writes sprk_duedate / the status triple: only through Spaarke.Dataverse.EventStateColumns (PR #4009, EventStateWriteOwnerGuardTests). Needs #4009 merged first.</constraint>
     <constraint source="task 305 fresh review">EngineEventWriter (Services/Rules/Execution): a Conflict result writes nothing - re-read and retry; a row deleted between read and write currently throws InvalidOperationException (treat as NotFound or fix the writer to return NotFound, with a test); when EngineManualValueGuard holds the due date the new rule version/release/hash are not re-stamped either - record the held change. Add a test for the versionnumber fallback (RowVersion missing).</constraint>
     <constraint source="data-onboarding-r1 040">Do not feed imported Actions to rules.evaluate until the trigger-policy gate (task 415 hand-off from data-onboarding 040) is built.</constraint>
     <constraint source="task 305">Recalculation writes through EngineEventWriter and must wait for 404&apos;s guard: the default guard writes over an empty value.</constraint>
