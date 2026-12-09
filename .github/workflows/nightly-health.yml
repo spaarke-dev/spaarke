@@ -188,6 +188,11 @@ jobs:
       flakes_found: ${{ steps.analyze.outputs.flakes_found }}
       flake_summary: ${{ steps.analyze.outputs.flake_summary }}
       incomplete: ${{ steps.analyze.outputs.incomplete }}
+      # Tests that FAILED in every run that executed them (2026-12-09). A flake is
+      # pass-in-one/fail-in-another; a test that fails every time is not a flake and was
+      # reported nowhere. Read by the `nightly-health/unit-tests` alert.
+      failures_found: ${{ steps.analyze.outputs.failures_found }}
+      failure_summary: ${{ steps.analyze.outputs.failure_summary }}
     steps:
       - name: Download TRX artifacts
         continue-on-error: true
@@ -252,6 +257,23 @@ jobs:
               if passed > 0 and failed > 0:
                   flakes.append({"name": test, "runs": results})
 
+          # Consistent failures: failed in every run that executed the test (NotRun legs,
+          # e.g. a timed-out shard, are ignored here; `incomplete` reports those).
+          consistent = []
+          for test in sorted(all_tests):
+              results = [runs[r].get(test, "NotRun") for r in runs]
+              ran = [x for x in results if x != "NotRun"]
+              if ran and all(x == "Failed" for x in ran):
+                  consistent.append({"name": test, "runs": results})
+          failure_lines = []
+          if consistent:
+              failure_lines.append(f"{len(consistent)} unit test(s) failed in every run that executed them:")
+              for f in consistent[:30]:
+                  failure_lines.append(f"- `{f['name']}` runs={'/'.join(f['runs'])}")
+              if len(consistent) > 30:
+                  failure_lines.append(f"...and {len(consistent) - 30} more")
+          failure_summary = "\n".join(failure_lines)
+
           summary_lines = []
           if incomplete:
               summary_lines.append(
@@ -275,6 +297,8 @@ jobs:
               f.write(f"flakes_found={len(flakes)}\n")
               f.write(f"incomplete={1 if incomplete else 0}\n")
               f.write(f"flake_summary<<{delimiter}\n{summary}\n{delimiter}\n")
+              f.write(f"failures_found={len(consistent)}\n")
+              f.write(f"failure_summary<<{delimiter}\n{failure_summary}\n{delimiter}\n")
           PY
 
   # -------------------------------------------------------------------------
@@ -657,13 +681,18 @@ jobs:
             # widen the grep below if its coverage should be counted.
             grep -oE 'tests\\[^"]+\.csproj' Spaarke.sln | tr '\\' '/' | grep -v '/Sprk\.Bff\.Api\.Tests/' > test-projects.txt
             cat test-projects.txt
+            # Since 2026-12-09 the PR run no longer runs these projects (Actions cost), so this
+            # leg is their only regular run: record each project with failures for the
+            # `nightly-health/unit-tests` alert. The file is created empty first, so its
+            # presence proves the leg ran and an empty file means every project passed.
+            : > coverage-results/failed-test-projects.txt
             while IFS= read -r proj; do
               dotnet test "$proj" \
                 -c Release --no-build \
                 --collect:"XPlat Code Coverage" \
                 --settings config/coverlet.runsettings \
                 --results-directory coverage-results/ \
-                || echo "Tests had failures in $proj (coverage observation continues)"
+                || { echo "Tests had failures in $proj (coverage observation continues)"; echo "$proj" >> coverage-results/failed-test-projects.txt; }
             done < test-projects.txt
           else
             dotnet test tests/unit/Sprk.Bff.Api.Tests/ \
@@ -1196,6 +1225,12 @@ jobs:
         include:
           - check: nightly-health/flake-hunt
             jobs: flake-hunt-run flake-hunt
+          # Unit tests that fail every time (2026-12-09). Since the PR run stopped running the
+          # unit suite (Actions cost; ci-router.yml `run-unit-tests`), this is where a plain
+          # unit-test regression on master surfaces: Sprk.Bff.Api.Tests from the flake-hunt
+          # analysis, every other test project from the coverage `other-projects` leg.
+          - check: nightly-health/unit-tests
+            jobs: flake-hunt
           - check: nightly-health/bundle-size
             jobs: bundle-size
           - check: nightly-health/vuln-scan
@@ -1225,6 +1260,16 @@ jobs:
             /.github/actions/
             /knowledge/REFRESH-LOG.md
           sparse-checkout-cone-mode: false
+
+      # nightly-health/unit-tests reads the other-projects coverage leg's list of failing
+      # test projects. A missing artifact is judged in the decide step (failing, not a pass).
+      - name: Download other-projects test verdict
+        if: matrix.check == 'nightly-health/unit-tests'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: nightly-coverage-shard-other-projects
+          path: other-projects-verdict
 
       - name: Decide status
         id: decide
@@ -1263,6 +1308,27 @@ jobs:
               status=failing
               body="$(jq -r '.["flake-hunt"].outputs.flake_summary // ""' <<<"$NEEDS_JSON")"
               summary+=$'\n'"${body}"$'\n'
+            fi
+          fi
+
+          if [ "$CHECK" = "nightly-health/unit-tests" ]; then
+            failures="$(jq -r '.["flake-hunt"].outputs.failures_found // ""' <<<"$NEEDS_JSON")"
+            if [ -z "$failures" ]; then
+              status=failing
+              summary+="- The flake-hunt analysis produced no failure count (no TRX, or the job did not reach its analysis step), so Sprk.Bff.Api.Tests has no verdict tonight."$'\n'
+            elif [ "$failures" != "0" ]; then
+              status=failing
+              body="$(jq -r '.["flake-hunt"].outputs.failure_summary // ""' <<<"$NEEDS_JSON")"
+              summary+=$'\n'"${body}"$'\n'
+            fi
+            verdict=other-projects-verdict/failed-test-projects.txt
+            if [ ! -f "$verdict" ]; then
+              status=failing
+              summary+="- The coverage \`other-projects\` leg left no verdict file, so the test projects other than Sprk.Bff.Api.Tests have no result tonight."$'\n'
+            elif [ -s "$verdict" ]; then
+              status=failing
+              summary+="- Test project(s) with failing tests (coverage \`other-projects\` leg; its TRX/coverage artifact has the detail):"$'\n'
+              while IFS= read -r p; do summary+="  - \`${p}\`"$'\n'; done < "$verdict"
             fi
           fi
 
