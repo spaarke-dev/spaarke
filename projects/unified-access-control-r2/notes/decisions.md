@@ -1017,3 +1017,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Fixing it is an owner decision.
 - **#3979 hardening (3248d9af26):** an empty or partial column answer is a failure. 143/0.
 - **mcp-r2** asks for #3976 (master ≥ 7173d90ac9) in candidate 70. That needs the owner's go in this session.
+- **188 r4e entry re-confirmed at 1c97a7423d (specialist contracts-r2 task 020), 2026-12-09.** `UpdateIfUnchangedAsync` is still private.
+  - New callers via `WriteIfRunningAsync` write only `sprk_status` / `sprk_completedon`, only while the run is Running, and only if the row is unchanged.
+  - The condition stands.
