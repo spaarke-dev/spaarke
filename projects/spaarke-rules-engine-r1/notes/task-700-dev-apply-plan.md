@@ -66,7 +66,7 @@ For every script step the sequence is: `-PlanOnly` (done), `-WhatIf` (done, outp
 - Rollback: delete the six columns (no data until the first import).
 
 ### 5. `sprk_jobtype` option "Rules evaluation" (SLICE only if evaluation is in the slice; BLOCKED by B1/B2)
-- Command (proposed, script does not exist yet): `pwsh scripts/rules/Deploy-RulesProcessingJobType.ps1 -Apply -RulesEvaluationValue 9` after B1/B2 are settled.
+- Command (proposed, script does not exist yet): `pwsh scripts/rules/Deploy-RulesProcessingJobType.ps1 -Apply` (value 9 is fixed in the script). B1/B2 settled: value 9 (8 stays Onboarding stage, data-onboarding-r1 acknowledged); script written. `-PlanOnly` on DEV 2026-12-09: options 0-8 present, WOULD INSERT 9 Rules evaluation.
 - Changes: one option on the local choice `new_sprk_processingjob_sprk_jobtype` of `sprk_processingjob` (125 rows, none touched). Publish `sprk_processingjob`.
 - Verify: option 9 present with the exact label; `ProcessingJobType.RulesEvaluation` equals it in the deployed build.
 - Rollback: `DeleteOptionValue` while no run row uses it.
@@ -124,3 +124,14 @@ Options (owner decision):
 6. Q-301-1: external event-type readers vs about 1,600 catalog rows, before the full-draft import.
 7. DK-SETTINGS on DEV: wait for 418's seed (my recommendation), or a one-off earlier?
 8. Confirm the sequence yes per step (each script run, the Bicep apply, the Assemble/export, and each BFF request is a separate yes).
+
+## Applied on DEV (owner said "Yes, apply them", 2026-12-09)
+
+| Step | Apply | Second apply | Verify |
+|---|---|---|---|
+| 1. Task 300 `Deploy-RulesEventSchema.ps1` | created 22 (20 columns, key `sprk_event_intentkey`, `sprk_source`=5); key index Active | created 0, skipped 22 | PASS, exit 0 |
+| 2. Task 302 `Deploy-RulesPolicyStoreSchema.ps1` | created 22, secured 6 | created 0, skipped 14 | PASS, exit 0 |
+| 3. Task 303 `Deploy-RulesSimulationTable.ps1 -IncludeStoredFile` | created 25, secured 2 | created 0, skipped 25 | PASS, exit 0 (the task-210 BFF schema gate is now met on DEV) |
+| 4. Task 301 `Deploy-RulesEventTypeSchema.ps1` | created 6 | created 0, skipped 6 | PASS, exit 0 |
+
+Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`. No row written. Not yet done: steps 5 (job type 9), 6 (`rules-files` container), 10 (SpaarkeMaster sync), 11 (BFF via uac-r2), 12 (import); each needs its own owner yes.
