@@ -2876,10 +2876,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
-                deferred = await TryEnqueuePostSendAsync(
-                    communicationId.Value, archive && archiveOutgoingOptIn, request,
-                    CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
-                    correlationId, attachmentSources);
+                // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
+                deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
+                    && await TryEnqueuePostSendAsync(
+                        communicationId.Value, archive && archiveOutgoingOptIn, request,
+                        CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
+                        correlationId, attachmentSources);
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -3280,9 +3282,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
-                deferred = await TryEnqueuePostSendAsync(
-                    communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId,
-                    attachmentSources);
+                // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
+                deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
+                    && await TryEnqueuePostSendAsync(
+                        communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId,
+                        attachmentSources);
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
@@ -4930,10 +4934,27 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// Review fix (task 021, #d021): true when the send attached nothing, or recorded the file version of every attachment it read, so
+    /// the queued job can archive exactly the bytes sent. False when one has no version (it could not be read, or the file changed
+    /// while it was read): the job could then only fail the archive and raise the bell, while this request holds the exact bytes, so
+    /// the post-send work runs inline instead (the caller's fallback path, response fields filled as an inline send's).
+    /// </summary>
+    private bool AttachmentVersionsPinned(IReadOnlyList<OutboundAttachmentSource>? attachmentSources, Guid communicationId, string correlationId)
+    {
+        if (attachmentSources is null || attachmentSources.All(s => s.VersionId is not null))
+            return true;
+
+        _logger.LogInformation(
+            "An attachment's version was not recorded; post-send work runs inline from the bytes sent | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+            communicationId, correlationId);
+        return false;
+    }
+
+    /// <summary>
     /// ISS-010 part E (#3184): claims the <c>CommunicationPostSend</c> processing lock for an inline fallback (the job could not be queued
     /// in time, but a late submit may still land). Returns the owner when this request may run the tail, or null when the job already
-    /// holds it (the job does the work). Without the cache, or on a cache fault, it answers the owner: the lock fails open (#984), and the
-    /// job's durable guards remain.
+    /// holds it (the job does the work) or has already completed it (its done marker is set; task 021 review fix). Without the cache, or
+    /// on a cache fault, it answers the owner: the lock fails open (#984), and the job's durable guards remain.
     /// </summary>
     private async Task<string?> ClaimInlinePostSendAsync(Guid communicationId, string correlationId)
     {
@@ -4947,9 +4968,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (scope.ServiceProvider.GetService<IIdempotencyService>() is not { } idempotency)
                 return owner;
 
-            if (await idempotency.TryAcquireProcessingLockAsync(
-                    CommunicationPostSendJobHandler.KeyFor(communicationId), owner, CommunicationPostSendJobHandler.LockDuration, CancellationToken.None))
-                return owner;
+            var key = CommunicationPostSendJobHandler.KeyFor(communicationId);
+            if (await idempotency.TryAcquireProcessingLockAsync(key, owner, CommunicationPostSendJobHandler.LockDuration, CancellationToken.None))
+            {
+                // Review fix (task 021, #d021): a job whose submit landed late may already have finished (its done marker is set and
+                // its lock released): the tail is not run a second time.
+                if (!await idempotency.IsEventProcessedAsync(key, CancellationToken.None))
+                    return owner;
+
+                await idempotency.ReleaseProcessingLockAsync(key, owner, CancellationToken.None);
+                _logger.LogInformation(
+                    "Post-send work already completed in its job; the inline fallback does not run it again | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return null;
+            }
 
             _logger.LogInformation(
                 "Post-send work is already running in its job; the inline fallback leaves it there | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -5527,7 +5559,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>Task 020 (review fix, #archive-pin): the file's current version id (app-only, SpeFileStore), or null when it cannot be
-    /// read. Never fails the send: an unrecorded version only means the queued archive raises the bell instead.</summary>
+    /// read. Never fails the send: an unrecorded version keeps the send's post-send work inline (task 021 review fix, #d021).</summary>
     private async Task<string?> TryReadCurrentVersionIdAsync(
         SpeFileStore speFileStore, string driveId, string itemId, string correlationId, CancellationToken ct)
     {

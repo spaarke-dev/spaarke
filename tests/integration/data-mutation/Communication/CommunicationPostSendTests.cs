@@ -78,8 +78,13 @@ public class CommunicationPostSendTests
         private readonly Dictionary<string, List<byte[]?>> _versions =
             AllDocuments.ToDictionary(d => d.ItemId, d => new List<byte[]?> { d.Content });
 
+        /// <summary>Task 021 review fix: the file whose current version id cannot be read (Graph faults); null: every file answers.</summary>
+        public string? UnreadableVersionOf { get; set; }
+
         public string Current(string itemId)
         {
+            if (itemId == UnreadableVersionOf)
+                throw new HttpRequestException("The file's versions could not be read.");
             lock (_versions) return $"{_versions[itemId].Count}.0";
         }
 
@@ -1310,7 +1315,9 @@ public class CommunicationPostSendTests
     [Fact]
     public async Task Interactive_TheQueueFails_TheTailRunsInlineOnce_AndTheResponseIsFilledAsToday()
     {
-        var h = Build(postSendSubmit: _ => throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem));
+        var h = Build(
+            postSendSubmit: _ => throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem),
+            arrived: true);
         var request = Interactive(AssignTaskShape(defer: false) with
         {
             AttachmentDocumentIds = SourceDocuments.Select(d => d.Id.ToString()).ToArray(),
@@ -1319,13 +1326,16 @@ public class CommunicationPostSendTests
 
         var response = await h.Sut.SendAsync(request, UserContext());
 
+        var id = response.CommunicationId!.Value;
         h.PostSendJobs.Should().BeEmpty("the precondition: nothing was queued");
         var eml = h.ArchivedEmls.Should().ContainSingle("the inline fallback archived the .eml once").Subject;
         response.ArchivedDocumentId.Should().Be(eml.Id);
         response.ArchivalWarning.Should().BeNull();
         h.ThreadCalls.Should().ContainSingle("the thread step ran once, before the enqueue; the fallback does not run it again");
         h.EnrichCalls.Should().Be(1);
-        h.ParticipantRows.Should().NotBeEmpty();
+        // Review fix (task 021): exact counts, so a stage run twice fails here — From (the sender) and To (one recipient), once each.
+        h.ParticipantRows.Should().HaveCount(2, "the participant index ran once: one From row and one To row");
+        h.ArrivedEmits.Should().Equal([id], "communication-arrived is emitted exactly once");
         h.AttachmentRows.Should().HaveCount(SourceDocuments.Length, "each attachment row created once");
         h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length, "each attachment document created once");
         foreach (var doc in SourceDocuments)
@@ -1341,6 +1351,85 @@ public class CommunicationPostSendTests
 
         read.DeferPostSend.Should().BeFalse("server code sets it; a request body never can");
         read.ResolveThreadInline.Should().BeFalse();
+    }
+
+    // ── Task 021 review fixes (#d021) ───────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Interactive_AnAttachmentWhoseVersionCannotBeRead_IsNotQueued_TheEmlIsArchivedInlineWithIt_AndNoBell()
+    {
+        // The job could only fail this archive ("attachment version unavailable") and bell; the request holds the exact bytes sent.
+        var h = Build(arrived: true);
+        var brief = SourceDocuments[0];
+        h.Files.UnreadableVersionOf = brief.ItemId;
+        var request = Interactive(WithAttachments(AssignTaskShape(defer: false), archiveToSpe: true));
+
+        var response = await h.Sut.SendAsync(request, UserContext());
+
+        var id = response.CommunicationId!.Value;
+        h.PostSendJobs.Should().BeEmpty("an archive the job could not do is not queued");
+        var eml = h.ArchivedEmls.Should().ContainSingle("the .eml is archived inline, from the bytes sent").Subject;
+        response.ArchivedDocumentId.Should().Be(eml.Id, "the response is filled as an inline send's");
+        response.ArchivalWarning.Should().BeNull();
+        foreach (var doc in SourceDocuments)
+            h.EmlText.Should().Contain(Base64(doc.Content), $"{doc.Name} was sent, so the .eml holds it");
+        h.AttachmentRows.Should().HaveCount(SourceDocuments.Length);
+        h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length, "ArchiveToSpe: each attachment is saved as its own document");
+        h.ThreadCalls.Should().ContainSingle();
+        h.EnrichCalls.Should().Be(1);
+        h.ParticipantRows.Should().HaveCount(2);
+        h.ArrivedEmits.Should().Equal(id);
+        h.Bells.Should().BeEmpty("nothing failed");
+    }
+
+    [Fact]
+    public async Task Interactive_TheLateJobFinishedBeforeTheFallbackTookItsLock_TheFallbackDoesNotRunTheTailAgain()
+    {
+        // The submit reached the queue and the job ran to completion (its markers set, its lock released), but the request saw
+        // the submit fail. The fallback takes the free lock, finds the job's done marker, and leaves the work as the job left it.
+        Harness h = null!;
+        h = Build(
+            postSendSubmit: async _ =>
+            {
+                var sent = h.Communications.Single().Id;
+                foreach (var marker in new[]
+                         {
+                             CommunicationPostSendJobHandler.KeyFor(sent), CommunicationPostSendJobHandler.EnrichedKeyFor(sent),
+                             CommunicationPostSendJobHandler.ArrivedKeyFor(sent),
+                         })
+                    await h.Idempotency.MarkEventAsProcessedAsync(marker);
+                throw new ServiceBusException("the answer was lost", ServiceBusFailureReason.ServiceCommunicationProblem);
+            },
+            arrived: true);
+
+        var response = await h.Sut.SendAsync(Interactive(AssignTaskShape(defer: false)), UserContext());
+
+        var id = response.CommunicationId!.Value;
+        h.PostSendJobs.Should().BeEmpty("the precondition: the request saw the submit fail");
+        h.ArchivedEmls.Should().BeEmpty("the job archived it; the fallback does not archive a second time");
+        h.EnrichCalls.Should().Be(0);
+        h.ParticipantRows.Should().BeEmpty();
+        h.ArrivedEmits.Should().BeEmpty();
+        h.ThreadCalls.Should().ContainSingle("the thread step ran in the request, before the enqueue");
+        response.ArchivedDocumentId.Should().BeNull("the job's archive is not this request's to report");
+        response.ArchivalWarning.Should().BeNull();
+        h.Idempotency.IsLocked(CommunicationPostSendJobHandler.KeyFor(id)).Should().BeFalse("the fallback released the lock it took");
+    }
+
+    [Fact]
+    public async Task Interactive_TheSendersArchiveIsSwitchedOff_IsQueued_AndTheResponseStillSaysArchivalSkipped()
+    {
+        // Owner decision #d021 (FR-01 exception): with the account's archive opt-in off, nothing will be archived, so the response
+        // keeps saying so on a queued send; null keeps meaning "queued, archive pending".
+        var h = Build(archiveOptIn: false);
+
+        var response = await h.Sut.SendAsync(Interactive(AssignTaskShape(defer: false)), UserContext());
+
+        var job = h.PostSendJobs.Should().ContainSingle("the rest of the tail is queued").Subject;
+        PayloadOf(job).Archive.Should().BeFalse("no archive is queued");
+        response.ArchivedDocumentId.Should().BeNull();
+        response.ArchivalWarning.Should().Be("Archival skipped: ArchiveOutgoingOptIn is disabled for this sender account.");
+        h.ArchivedEmls.Should().BeEmpty();
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

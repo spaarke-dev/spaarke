@@ -131,6 +131,58 @@ job unchanged), ADR-010 (no new interface or registration), ADR-052 (job app-onl
    null) instead of the fallback shape? That changes a frozen contract body.
 3. ISS-002 needs its GitHub issue filed.
 
+## Review fixes (2026-12-09, owner decisions #d021)
+
+Open questions 1 and 2 above are answered by the owner (`notes/decisions.md#d021`); question 3 is filed as #3986.
+
+| # | Before | After |
+|---|---|---|
+| 1 Unpinnable attachment | An interactive send whose attachment version could not be recorded (the version read failed, or the file changed while it was read) was still queued; the job then failed the archive ("attachment version unavailable") and raised the archive-failed bell, although the request held the exact bytes | `AttachmentVersionsPinned` (one private helper, both send modes): when any attachment source has no version, the request does not enqueue and runs the existing inline fallback (lock, archive from the bytes sent, copies, enrichment, participant index, arrived); the response fields are filled as an inline send's. One Information line names the communication |
+| 2 Fallback after a finished job | `ClaimInlinePostSendAsync` took the free lock and ran the tail, even when a late-landing job had already completed it and released its lock | After taking the lock it reads the job's done marker (`KeyFor(id)`, the key the job itself checks first); when set, it releases the lock and returns null, so the tail is not run a second time |
+| 3 Test gap | The interactive fallback test asserted "participant rows not empty" and no arrived emit | It composes the arrived producer and asserts exactly 2 participant rows (From, To) and exactly one communication-arrived emit |
+| 4 Contract host (owner: queue double) | `CommunicationRecordAuthorizationHost` used the real `JobSubmissionService` on a fake namespace: every route-level email send waited the 2 s enqueue bound and ran the tail inline; the frozen success body pinned that fallback shape (`archivalWarning` a string, masked as volatile) | The host registers a recording queue double (`SubmittedJobs`, cleared in `Reset`). **The frozen success body of `POST /api/communications/send` is changed deliberately**: `archivalWarning` is now `null` (queued: archive pending), and it left the volatile-member regex so the null is pinned exactly. `archivedDocumentId` stays null; every other member, value and the order are unchanged. The test also asserts one `CommunicationPostSend` job was queued |
+| 4b Archive opt-in off (owner: keep) | Not pinned for an interactive send | New test pins it: queued, payload `Archive = false`, `archivalWarning` = "Archival skipped: ArchiveOutgoingOptIn is disabled for this sender account.", `archivedDocumentId` null. **FR-01 exception:** "null when queued" means "null when the archive is queued"; when the account's archive opt-in is off nothing will be archived, so the warning stays |
+
+New / changed tests (`CommunicationPostSendTests`, `CommunicationSendContractBaselineTests`):
+
+- `Interactive_AnAttachmentWhoseVersionCannotBeRead_IsNotQueued_TheEmlIsArchivedInlineWithIt_AndNoBell` (fix 1).
+- `Interactive_TheLateJobFinishedBeforeTheFallbackTookItsLock_TheFallbackDoesNotRunTheTailAgain` (fix 2).
+- `Interactive_TheQueueFails_TheTailRunsInlineOnce_AndTheResponseIsFilledAsToday` — strengthened (fix 3).
+- `Interactive_TheSendersArchiveIsSwitchedOff_IsQueued_AndTheResponseStillSaysArchivalSkipped` (4b; a pin of kept behaviour, passes before and after by design).
+- `Send_AnAuthorizedEmailFiledToAMatter_Returns200WithTodaysBody` — frozen body re-recorded (fix 4).
+
+Test-harness surface added: `SourceFiles.UnreadableVersionOf` (post-send tests) and `SubmittedJobs` (contract host).
+
+**Fail-before proof** (production file reverted to the branch tip 3ce03a60c8, tests kept; one run): 4 of 5 failed.
+
+- Fix 1: `Expected h.PostSendJobs to be empty because an archive the job could not do is not queued, but found …`.
+- Fix 2: `Expected h.ArchivedEmls to be empty because the job archived it; the fallback does not archive a second time, but found …`.
+- Fix 3 (no production change; must-fire control): a mutation making the inline fallback run the participant index and the arrived
+  emit a second time → `Expected h.ParticipantRows to contain 2 item(s) … but found 3`. The old assertions ("not empty") pass
+  under the same mutation.
+- Fix 4: with the host's queue double commented out, the frozen body fails: actual `"archivalWarning":"Email sent successfully but
+  archival failed: …"` (the inline fallback's archive on this host) against the new `"archivalWarning":null`.
+- 4b passed before and after, by design (it pins kept behaviour).
+
+Restored, all five pass.
+
+Results (review-fix round): BFF build succeeded, 0 warnings. Scoped run `FullyQualifiedName~Communication|RouteCallBudget|
+SendEmailTool|SendEmailTimeLimit|Issue3556|BudgetInquiry|AssignTask` (includes every class on the communication contract host):
+4732 passed, 0 failed, 2 skipped. ArchTests: 3129/3129 passed. No package change, so the publish size is not re-measured.
+
+### Known limits
+
+- In a host whose queue does not answer (no Service Bus, or a namespace that hangs), each interactive email waits the 2 s enqueue
+  bound, then runs its tail inline. Correct, but 2 s slower than before task 021 for that host.
+- "Save to SharePoint" on a sent email while its job is still pending (or after a bell) archives the `.eml` without its attachments:
+  tracked in #3986 (ISS-002).
+- Fix 2 reads the job's done marker only. A job that completed everything except the archive (done marker unset, `:enriched` and
+  `:arrived` set) is still followed by a full inline fallback, unchanged by this fix: the archive lock and the idempotent
+  participant index hold; the inline enrichment and arrived emit do not read the job's step markers. Needs the job to complete
+  everything but the archive inside the 2 s enqueue window.
+- An unpinnable attachment costs that send its deferral (the tail runs in the request, as before task 021); the two version reads
+  per attachment still happen.
+
 ## Publish size
 
 `dotnet publish -c Release` of a `git archive` of each commit (`src/server`, `config`, `Directory.Build.props`, `global.json`) at
