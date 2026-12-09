@@ -45,6 +45,25 @@ internal static class RunDiagnostics
             d.StartStageCodes?.ToList())).ToList();
     }
 
+    /// <summary>
+    /// The diagnostics a run keeps when there are more than <see cref="RulesRunState.MaxDiagnostics"/>: review items first, then the
+    /// informational ones, each group in the plan's order, so the cap never drops something a person must look at to keep a not-started
+    /// note. <paramref name="truncated"/> is true when anything was left out.
+    /// </summary>
+    public static IReadOnlyList<RunDiagnostic> Capped(IReadOnlyList<RunDiagnostic> diagnostics, out bool truncated)
+    {
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        var ordered = ReviewFirst(diagnostics);
+        truncated = ordered.Count > RulesRunState.MaxDiagnostics;
+        return truncated ? ordered.Take(RulesRunState.MaxDiagnostics).ToList() : ordered;
+    }
+
+    /// <summary>The diagnostics with every review item before every informational one; a stable order within each group.</summary>
+    public static IReadOnlyList<RunDiagnostic> ReviewFirst(IReadOnlyList<RunDiagnostic> diagnostics) =>
+        diagnostics.Where(d => d.Severity == RunDiagnosticSeverity.Review)
+            .Concat(diagnostics.Where(d => d.Severity != RunDiagnosticSeverity.Review))
+            .ToList();
+
     /// <summary>The run-level diagnostic of facts that could not be read.</summary>
     public static RunDiagnostic FactsUnavailable() => new(FactsUnavailableKind, RunDiagnosticSeverity.Review);
 

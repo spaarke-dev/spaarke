@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Data;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
@@ -17,8 +18,18 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// <param name="PriorStatus">The status the row held when this call found it (<see cref="RulesRunStatus.InProgress"/> for a new row).</param>
 public sealed record RunStart(Guid RunId, bool Created, RulesRunState State, RulesRunStatus PriorStatus);
 
-/// <summary>A run row as stored: its status and its parsed result document (null when the stored text is not a rules run document).</summary>
-public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State);
+/// <summary>A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document) and its row version (the guard of every later write).</summary>
+public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null);
+
+/// <summary>What a guarded write of the run row did.</summary>
+public enum RunWriteOutcome
+{
+    /// <summary>The row was updated.</summary>
+    Written,
+
+    /// <summary>Another delivery already took the run past this write (it is complete, or no longer open); nothing was written.</summary>
+    Superseded,
+}
 
 /// <summary>The run's owner could not be resolved (the resolver refused); no row was written.</summary>
 public sealed class RulesRunOwnerRefusedException(Guid runId, string refusalCode)
@@ -78,7 +89,12 @@ public class RunRecorder
     /// <summary>The characters <c>sprk_correlationid</c> holds.</summary>
     private const int CorrelationMaxLength = 36;
 
-    private static readonly string[] ReadColumns = [JobTypeColumn, StatusColumn, ResultColumn];
+    private const string VersionNumberColumn = "versionnumber";
+
+    /// <summary>How many times a guarded write re-reads and retries when another delivery changed the row between its read and its write.</summary>
+    private const int ConflictAttempts = 3;
+
+    private static readonly string[] ReadColumns = [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _owners;
@@ -178,9 +194,11 @@ public class RunRecorder
     /// <summary>
     /// Writes the run's final state: the terminal status last, with the result document. <see cref="RulesRunStatus.Failed"/> is a
     /// failed pipeline status; the other terminal statuses are Completed (the coarse <c>sprk_status</c> does not tell them apart; the
-    /// result's <see cref="RulesRunState.Status"/> does).
+    /// result's <see cref="RulesRunState.Status"/> does). <b>Guarded:</b> the update is conditional on the row version just read, and a run
+    /// another delivery already completed is never overwritten (<see cref="RunWriteOutcome.Superseded"/>: nothing written, the caller does
+    /// nothing more for the run).
     /// </summary>
-    public virtual async Task FinishAsync(RulesRunState state, CancellationToken ct)
+    public virtual async Task<RunWriteOutcome> FinishAsync(RulesRunState state, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
         if (state.Status == RulesRunStatus.InProgress)
@@ -189,33 +207,81 @@ public class RunRecorder
         }
 
         var failed = state.Status == RulesRunStatus.Failed;
-        var fields = new Dictionary<string, object>
-        {
-            [ResultColumn] = state.Serialize(),
-            [ProgressColumn] = failed ? 0 : 100,
-            [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
-            [ErrorCodeColumn] = state.ErrorCode is { } code ? code : DBNull.Value,
-            [StatusColumn] = new OptionSetValue((int)(failed ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed)),
-        };
-
-        await _entities.UpdateAsync(RunEntity, state.RunId, fields, ct).ConfigureAwait(false);
+        return await WriteGuardedAsync(
+            state.RunId,
+            stored => !IsComplete(stored.Status),
+            () => new Dictionary<string, object>
+            {
+                [ResultColumn] = state.Serialize(),
+                [ProgressColumn] = failed ? 0 : 100,
+                [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
+                [ErrorCodeColumn] = state.ErrorCode is { } code ? code : DBNull.Value,
+                [StatusColumn] = new OptionSetValue((int)(failed ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed)),
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Saves <paramref name="state"/> and <paramref name="errorCode"/> on the still-open run when this delivery did not finish: the run stays
     /// InProgress (nothing terminal is written) and a later delivery takes it up. The code is stable text, never a message built from content.
+    /// Guarded like <see cref="FinishAsync"/>: only an open (InProgress) row is written, never a run another delivery completed or failed.
     /// </summary>
-    public virtual Task NoteAttemptFailureAsync(RulesRunState state, string errorCode, CancellationToken ct)
+    public virtual async Task<RunWriteOutcome> NoteAttemptFailureAsync(RulesRunState state, string errorCode, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(state);
         state.ErrorCode = errorCode;
-        return _entities.UpdateAsync(RunEntity, state.RunId, new Dictionary<string, object>
-        {
-            [ResultColumn] = state.Serialize(),
-            [ErrorCodeColumn] = errorCode,
-        }, ct);
+        return await WriteGuardedAsync(
+            state.RunId,
+            stored => stored.Status == RulesRunStatus.InProgress,
+            () => new Dictionary<string, object>
+            {
+                [ResultColumn] = state.Serialize(),
+                [ErrorCodeColumn] = errorCode,
+            },
+            ct).ConfigureAwait(false);
     }
 
+    /// <summary>True when the run ended with a plan recorded (Completed or CompletedWithDiagnostics): the one state no later write may change.</summary>
+    internal static bool IsComplete(RulesRunStatus status) => status is RulesRunStatus.Completed or RulesRunStatus.CompletedWithDiagnostics;
+
+    /// <summary>
+    /// Reads the run, asks <paramref name="mayWrite"/> of what is stored, and updates it conditional on the row version that was read
+    /// (<c>UpdateIfRowVersionMatchesAsync</c>, as task 305's <c>EngineEventWriter</c> does). A version mismatch (another delivery wrote between
+    /// the read and the write) re-reads and asks again, up to <see cref="ConflictAttempts"/> times; a refusal is
+    /// <see cref="RunWriteOutcome.Superseded"/>.
+    /// </summary>
+    private async Task<RunWriteOutcome> WriteGuardedAsync(
+        Guid runId, Func<StoredRun, bool> mayWrite, Func<Dictionary<string, object>> fields, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < ConflictAttempts; attempt++)
+        {
+            var stored = await ReadAsync(runId, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Rules run {runId} no longer exists.");
+            if (!mayWrite(stored))
+            {
+                _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                    "[RULES-EVAL] run {RunId} is already {Status}; this delivery's write was not applied.", runId, stored.Status);
+                return RunWriteOutcome.Superseded;
+            }
+
+            if (string.IsNullOrWhiteSpace(stored.RowVersion))
+            {
+                throw new InvalidOperationException($"Rules run {runId} was read without a row version; the write is refused.");
+            }
+
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, stored.RowVersion, fields(), ct).ConfigureAwait(false);
+                return RunWriteOutcome.Written;
+            }
+            catch (DBConcurrencyException)
+            {
+                // Another delivery wrote the row between our read and write: read it again and decide on what is there now.
+            }
+        }
+
+        throw new InvalidOperationException($"Rules run {runId} kept changing under this delivery; the write was not applied.");
+    }
     /// <summary>The run's stored state and status; null when there is no such row. A row of another job type is a fault, not a run.</summary>
     /// <exception cref="InvalidOperationException">A row with this id exists and is not a rules run.</exception>
     public virtual async Task<StoredRun?> ReadAsync(Guid runId, CancellationToken ct)
@@ -237,31 +303,51 @@ public class RunRecorder
 
         var state = RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn));
         var status = state?.Status ?? StatusOfRow(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value);
-        return new StoredRun(status, state);
+        var version = row.RowVersion
+            ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
+        return new StoredRun(status, state, version);
     }
 
     private async Task<RunStart> ResumeAsync(Guid runId, StoredRun existing, RulesRunState seed, CancellationToken ct)
     {
-        var (status, stored) = existing;
-        if (status == RulesRunStatus.Failed)
+        for (var attempt = 0; attempt < ConflictAttempts; attempt++)
         {
-            // A re-delivery after a final failure, or a re-drive from the dead-letter queue: the same row goes back to work.
+            var (status, stored, version) = existing;
+            if (status != RulesRunStatus.Failed)
+            {
+                return new RunStart(runId, Created: false, stored ?? seed, status);
+            }
+
+            // A re-delivery after a final failure, or a re-drive from the dead-letter queue: the same row goes back to work. The update is
+            // conditional on the version read, so a delivery that completed the run in between is not turned back into an open one.
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                throw new InvalidOperationException($"Rules run {runId} was read without a row version; the write is refused.");
+            }
+
             var state = stored ?? seed;
             state.Status = RulesRunStatus.InProgress;
             state.ErrorCode = null;
-            await _entities.UpdateAsync(RunEntity, runId, new Dictionary<string, object>
+            try
             {
-                [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
-                [ResultColumn] = state.Serialize(),
-                [ErrorCodeColumn] = DBNull.Value,
-                [CompletedColumn] = DBNull.Value,
-            }, ct).ConfigureAwait(false);
-            return new RunStart(runId, Created: false, state, RulesRunStatus.Failed);
+                await _entities.UpdateIfRowVersionMatchesAsync(RunEntity, runId, version, new Dictionary<string, object>
+                {
+                    [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
+                    [ResultColumn] = state.Serialize(),
+                    [ErrorCodeColumn] = DBNull.Value,
+                    [CompletedColumn] = DBNull.Value,
+                }, ct).ConfigureAwait(false);
+                return new RunStart(runId, Created: false, state, RulesRunStatus.Failed);
+            }
+            catch (DBConcurrencyException)
+            {
+                existing = await ReadAsync(runId, ct).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException($"Rules run {runId} no longer exists.");
+            }
         }
 
-        return new RunStart(runId, Created: false, stored ?? seed, status);
+        throw new InvalidOperationException($"Rules run {runId} kept changing under this delivery; it was not taken up.");
     }
-
     private static string PayloadOf(RulesRunState seed) =>
         JsonSerializer.Serialize(new
         {

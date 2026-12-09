@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data;
 using System.ServiceModel;
 using System.Text.Json;
 using FluentAssertions;
@@ -32,7 +33,7 @@ internal sealed class RunRowsFake
             {
                 Calls.Enqueue($"retrieve {table}");
                 return Rows.TryGetValue(id, out var row) && row.LogicalName == table
-                    ? Task.FromResult(Clone(row))
+                    ? Task.FromResult(Versioned(Clone(row), id))
                     : Task.FromException<Entity>(NotFound());
             });
         Mock.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -45,6 +46,7 @@ internal sealed class RunRowsFake
                 }
 
                 Rows[entity.Id] = Clone(entity);
+                Versions[entity.Id] = 1;
                 return Task.FromResult(entity.Id);
             });
         Mock.Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -56,11 +58,32 @@ internal sealed class RunRowsFake
                     return Task.FromException(NotFound());
                 }
 
-                foreach (var (column, value) in fields)
+                Apply(row, fields);
+                Versions[id]++;
+                return Task.CompletedTask;
+            });
+        Mock.Setup(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                Calls.Enqueue($"conditional {table}");
+                if (BeforeConditionalUpdate is { } hook)
                 {
-                    row[column] = value is DBNull ? null : value;
+                    BeforeConditionalUpdate = null;
+                    hook();
                 }
 
+                if (!Rows.TryGetValue(id, out var row))
+                {
+                    return Task.FromException(NotFound());
+                }
+
+                if (Versions[id].ToString(System.Globalization.CultureInfo.InvariantCulture) != version)
+                {
+                    return Task.FromException(new DBConcurrencyException("version mismatch"));
+                }
+
+                Apply(row, fields);
+                Versions[id]++;
                 return Task.CompletedTask;
             });
     }
@@ -72,6 +95,37 @@ internal sealed class RunRowsFake
     public ConcurrentDictionary<Guid, Entity> Rows { get; } = new();
 
     public ConcurrentQueue<string> Calls { get; } = new();
+
+    /// <summary>The row versions (<c>versionnumber</c>); every write bumps one.</summary>
+    public ConcurrentDictionary<Guid, long> Versions { get; } = new();
+
+    /// <summary>Runs once, just before the next conditional update compares versions: another delivery writing in between.</summary>
+    public Action? BeforeConditionalUpdate { get; set; }
+
+    /// <summary>Another delivery's write: sets <paramref name="fields"/> on the row and bumps its version.</summary>
+    public void ForeignWrite(Guid id, Dictionary<string, object> fields)
+    {
+        Apply(Rows[id], fields);
+        Versions[id]++;
+    }
+
+    private static void Apply(Entity row, Dictionary<string, object> fields)
+    {
+        foreach (var (column, value) in fields)
+        {
+            row[column] = value is DBNull ? null : value;
+        }
+    }
+
+    private Entity Versioned(Entity copy, Guid id)
+    {
+        if (Versions.TryGetValue(id, out var version))
+        {
+            copy["versionnumber"] = version;
+        }
+
+        return copy;
+    }
 
     public IReadOnlyList<Entity> Runs => Rows.Values.Where(r => r.LogicalName == RunRecorder.RunEntity).ToList();
 
@@ -91,6 +145,7 @@ internal sealed class RunRowsFake
         }
 
         Rows[id] = row;
+        Versions[id] = 1;
         return row;
     }
 

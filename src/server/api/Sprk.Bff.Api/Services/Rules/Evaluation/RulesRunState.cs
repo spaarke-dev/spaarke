@@ -53,7 +53,9 @@ public sealed record RunDiagnostic(
 /// <summary>What the executor did with the plan (<see cref="PlanExecutionResult"/>), as the run records it.</summary>
 /// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent.</param>
 /// <param name="Code">The executor's stable code, when it gave one.</param>
-public sealed record RunExecution(string State, string? Code = null);
+/// <param name="Intents">Task 402: each intent's state in plan order (the partial state a retry resumes from). Null when nothing ran.</param>
+/// <param name="IntentsTruncated">True when <see cref="Intents"/> was cut to fit the run record (the applied ones are dropped first).</param>
+public sealed record RunExecution(string State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, bool IntentsTruncated = false);
 
 /// <summary>
 /// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the
@@ -190,11 +192,29 @@ public sealed class RulesRunState
         PlanStored = false;
         Plan = null;
         json = JsonSerializer.Serialize(this, Options);
+        if (Diagnostics is { Count: > 1 } unordered)
+        {
+            Diagnostics = RunDiagnostics.ReviewFirst(unordered);
+        }
+
         while (json.Length > MaxLength && Diagnostics is { Count: > 1 } diagnostics)
         {
             Diagnostics = diagnostics.Take(diagnostics.Count / 2).ToList();
             DiagnosticsTruncated = true;
             json = JsonSerializer.Serialize(this, Options);
+        }
+
+        // Task 402: then the per-intent states, the applied ones first (the claims on the rows keep them); a held or failed intent is kept longest.
+        if (json.Length > MaxLength && Execution is { Intents.Count: > 0 } execution)
+        {
+            var kept = execution.Intents.Where(i => i.State is not ("Applied" or "AlreadyApplied")).ToList();
+            Execution = execution with { Intents = kept, IntentsTruncated = true };
+            json = JsonSerializer.Serialize(this, Options);
+            while (json.Length > MaxLength && Execution.Intents is { Count: > 0 } intents)
+            {
+                Execution = Execution with { Intents = intents.Take(intents.Count / 2).ToList() };
+                json = JsonSerializer.Serialize(this, Options);
+            }
         }
 
         return json;

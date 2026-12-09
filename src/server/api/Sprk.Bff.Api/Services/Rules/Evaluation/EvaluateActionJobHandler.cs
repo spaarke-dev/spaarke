@@ -51,6 +51,9 @@ public static class RulesEvaluationEvents
 
     /// <summary>Information: a retried run evaluated to a different plan than an earlier delivery stored.</summary>
     public static readonly EventId PlanChangedOnRetry = new(50506, nameof(PlanChangedOnRetry));
+
+    /// <summary>Information: another delivery already took the run past this write; nothing was written and nothing is redone.</summary>
+    public static readonly EventId RunSuperseded = new(50507, nameof(RunSuperseded));
 }
 
 /// <summary>
@@ -155,25 +158,41 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey);
+        var scope = new RunScope();
         try
         {
-            return await RunAsync(job, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
+            return await RunAsync(job, payload, passKey, asOfDate, runId, scope, stopwatch, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception ex) when (IsCancellationOf(ex, ct))
         {
             throw;
         }
         catch (Exception ex)
         {
-            // Nothing else escapes. The type is logged, never the message (it can name a column value or a fact).
+            // Nothing else escapes (a store or Dataverse fault, an unresolvable service, an HTTP timeout whose own token was not the job's).
+            // The type is logged, never the message (it can name a column value or a fact). Once the run row exists it is not left open: the
+            // fault ends this delivery as a retryable failure, and the final delivery writes the run Failed (best effort: FailAsync never throws).
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
                 "[RULES-EVAL] run {RunId} (job {JobId}) faulted ({ExceptionType}); the delivery will be retried.", runId, job.JobId, ex.GetType().Name);
-            return JobOutcome.Failure(job.JobId, JobType, "rules.run.fault", job.Attempt, stopwatch.Elapsed);
+            return scope is { Recorder: { } recorder, State: { } state }
+                ? await FailAsync(job, recorder, state, "rules.run.fault", retryable: true, stopwatch, ct).ConfigureAwait(false)
+                : JobOutcome.Failure(job.JobId, JobType, "rules.run.fault", job.Attempt, stopwatch.Elapsed);
         }
     }
 
+    /// <summary>What a delivery has built so far, so a fault anywhere after the run row exists can still be written on it.</summary>
+    private sealed class RunScope
+    {
+        public RunRecorder? Recorder { get; set; }
+
+        public RulesRunState? State { get; set; }
+    }
+
+    /// <summary>True only when the JOB's own token was cancelled (the host is stopping): any other cancellation (an HTTP timeout) is a fault of that call.</summary>
+    private static bool IsCancellationOf(Exception ex, CancellationToken ct) => ex is OperationCanceledException && ct.IsCancellationRequested;
+
     private async Task<JobOutcome> RunAsync(
-        JobContract job, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, Stopwatch stopwatch, CancellationToken ct)
+        JobContract job, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, RunScope scope, Stopwatch stopwatch, CancellationToken ct)
     {
         var recorder = _services.GetRequiredService<RunRecorder>();
         var entities = _services.GetRequiredService<IGenericEntityService>();
@@ -182,9 +201,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var action = await ReadActionAsync(entities, payload.ActionEventId, ct).ConfigureAwait(false);
         if (action is null)
         {
-            _logger.LogError(RulesEvaluationEvents.RunSkipped,
-                "[RULES-EVAL] job {JobId}: Action {ActionEventId} does not exist; no run was written.", job.JobId, payload.ActionEventId);
-            return JobOutcome.Poisoned(job.JobId, JobType, "rules.action.not_found", job.Attempt, stopwatch.Elapsed);
+            return await ActionGoneAsync(job, recorder, payload, passKey, runId, stopwatch, ct).ConfigureAwait(false);
         }
 
         // 2. The run: found, or created and owned over the Action. The as-of and the instant are fixed by the first delivery.
@@ -223,6 +240,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         var state = start.State;
+        scope.Recorder = recorder;
+        scope.State = state;
         var earlierPlanHash = state.PlanHash;
         state.ResetForAttempt();
         state.ActionTypeCode = action.TypeCode;
@@ -240,7 +259,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             resolver = _services.GetRequiredService<IFactResolver>();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
             _logger.LogError(RulesEvaluationEvents.RunFailed,
                 "[RULES-EVAL] run {RunId}: the fact resolver cannot be built here ({ExceptionType}).", runId, ex.GetType().Name);
@@ -263,7 +282,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             return await FailAsync(job, recorder, state, "rules.facts.contract_version", retryable: false, stopwatch, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
                 "[RULES-EVAL] run {RunId}: the facts read faulted ({ExceptionType}).", runId, ex.GetType().Name);
@@ -275,9 +294,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             // Not found and not readable are one answer (no existence signal): the run says its facts were unavailable and decides nothing.
             state.Diagnostics = [RunDiagnostics.FactsUnavailable()];
             state.Status = RulesRunStatus.CompletedWithDiagnostics;
-            await recorder.FinishAsync(state, ct).ConfigureAwait(false);
-            _logger.LogInformation(RulesEvaluationEvents.RunFinished,
-                "[RULES-EVAL] run {RunId} finished {Status}: the facts of right {RightId} were unavailable.", runId, state.Status, payload.RightId);
+            if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
+            {
+                _logger.LogInformation(RulesEvaluationEvents.RunFinished,
+                    "[RULES-EVAL] run {RunId} finished {Status}: the facts of right {RightId} were unavailable.", runId, state.Status, payload.RightId);
+            }
+
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
@@ -328,7 +350,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 OpenBlocks = [],
             });
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
             // An evaluator that throws is an engine or content defect: the same inputs throw again, so no retry.
             _logger.LogError(RulesEvaluationEvents.RunFailed,
@@ -352,8 +374,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             state.Plan = planDocument.RootElement.Clone();
         }
 
-        state.DiagnosticsTruncated = diagnostics.Count > RulesRunState.MaxDiagnostics;
-        state.Diagnostics = diagnostics.Count > RulesRunState.MaxDiagnostics ? diagnostics.Take(RulesRunState.MaxDiagnostics).ToList() : diagnostics;
+        // The status is decided on every diagnostic; what is stored is capped review-first, so the cap never drops a review item for a note.
+        state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
+        state.DiagnosticsTruncated = truncated;
         var status = RunDiagnostics.StatusOf(diagnostics);
 
         // 6. Hand the plan on. A plan with no intent has nothing to execute.
@@ -363,6 +386,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
         else
         {
+            // A delivery that lost a race does not execute a plan for a run another delivery has already completed.
+            if (await recorder.ReadAsync(runId, ct).ConfigureAwait(false) is { } current && RunRecorder.IsComplete(current.Status))
+            {
+                _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                    "[RULES-EVAL] run {RunId} was completed by another delivery; this one does not execute.", runId);
+                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+            }
+
             var executor = _services.GetRequiredService<IPlanExecutor>();
             PlanExecutionResult result;
             try
@@ -370,14 +401,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 result = await executor.ExecuteAsync(new PlanExecutionRequest(
                     runId, payload.ActionEventId, payload.RightId, payload.FamilyId, content.ReleaseId, settingsVersion, correlationId, plan), ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!IsCancellationOf(ex, ct))
             {
                 _logger.LogWarning(RulesEvaluationEvents.RunRetry,
                     "[RULES-EVAL] run {RunId}: the executor faulted ({ExceptionType}).", runId, ex.GetType().Name);
                 result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
             }
 
-            state.Execution = new RunExecution(result.State.ToString(), result.Code);
+            state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents); // task 402: the partial state
             if (result.State == PlanExecutionState.Failed)
             {
                 return await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false);
@@ -386,9 +417,12 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
         state.Status = status;
         state.ErrorCode = null;
-        await recorder.FinishAsync(state, ct).ConfigureAwait(false);
-        _logger.LogInformation(RulesEvaluationEvents.RunFinished,
-            "[RULES-EVAL] run {RunId} finished {Status} (release {ReleaseId}, plan {PlanHash}).", runId, state.Status, content.ReleaseId, hash);
+        if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
+        {
+            _logger.LogInformation(RulesEvaluationEvents.RunFinished,
+                "[RULES-EVAL] run {RunId} finished {Status} (release {ReleaseId}, plan {PlanHash}).", runId, state.Status, content.ReleaseId, hash);
+        }
+
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
     }
 
@@ -403,18 +437,18 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var terminal = !retryable || job.IsFinalDelivery;
         try
         {
-            if (terminal)
+            var written = terminal
+                ? await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false)
+                : await recorder.NoteAttemptFailureAsync(state, code, ct).ConfigureAwait(false);
+            if (written == RunWriteOutcome.Superseded)
             {
-                state.Status = RulesRunStatus.Failed;
-                state.ErrorCode = code;
-                await recorder.FinishAsync(state, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await recorder.NoteAttemptFailureAsync(state, code, ct).ConfigureAwait(false);
+                // Another delivery completed the run while this one failed: the run is done, so this delivery is too (never retried, never dead-lettered).
+                _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", state.RunId, code);
+                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
             _logger.LogWarning(RulesEvaluationEvents.RunRetry,
                 "[RULES-EVAL] run {RunId}: the failure ({Code}) could not be written ({ExceptionType}).", state.RunId, code, ex.GetType().Name);
@@ -433,6 +467,48 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         return retryable
             ? JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed)
             : JobOutcome.Poisoned(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
+    }
+
+    private static Task<RunWriteOutcome> FinishFailedAsync(RunRecorder recorder, RulesRunState state, string code, CancellationToken ct)
+    {
+        state.Status = RulesRunStatus.Failed;
+        state.ErrorCode = code;
+        return recorder.FinishAsync(state, ct);
+    }
+
+    /// <summary>
+    /// The Action is gone. No run row: nothing to write, the job is poisoned. A run row from an earlier delivery that is not complete is
+    /// written Failed, so it is never left open; one that is already complete is left alone and the delivery is done.
+    /// </summary>
+    private async Task<JobOutcome> ActionGoneAsync(
+        JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, Guid runId, Stopwatch stopwatch, CancellationToken ct)
+    {
+        const string Code = "rules.action.not_found";
+        try
+        {
+            if (await recorder.ReadAsync(runId, ct).ConfigureAwait(false) is { } stored)
+            {
+                if (RunRecorder.IsComplete(stored.Status))
+                {
+                    _logger.LogInformation(RulesEvaluationEvents.RunAlreadyDone,
+                        "[RULES-EVAL] job {JobId}: run {RunId} was already complete and Action {ActionEventId} is gone; nothing was done.", job.JobId, runId, payload.ActionEventId);
+                    return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                }
+
+                var state = stored.State ?? new RulesRunState { RunId = runId, ActionEventId = payload.ActionEventId, RightId = payload.RightId, FamilyId = payload.FamilyId, PassKey = passKey };
+                await FinishFailedAsync(recorder, state, Code, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            // Best effort: the delivery is poisoned either way; the run row, if any, is reported in the log.
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId} is gone and the run could not be marked failed ({ExceptionType}).", runId, payload.ActionEventId, ex.GetType().Name);
+        }
+
+        _logger.LogError(RulesEvaluationEvents.RunSkipped,
+            "[RULES-EVAL] job {JobId}: Action {ActionEventId} does not exist; the run (if any) is failed.", job.JobId, payload.ActionEventId);
+        return JobOutcome.Poisoned(job.JobId, JobType, Code, job.Attempt, stopwatch.Elapsed);
     }
 
     /// <summary>The settings version a run evaluates under (<see cref="UnversionedSettings"/> until task 418's settings service supplies one).</summary>
