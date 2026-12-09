@@ -101,6 +101,13 @@ public sealed class RegardingPairResolverParityTests
         {
             refusal!.Code.Should().Be(RecordContainerResolver.AncestorAmbiguousCode, $"{tableName}.{column}: rule 4");
         }
+        else if (Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(target))
+        {
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 F3): a link to the IP family refuses on its own (IP storage is task
+            // 032's). With the pair naming another record, rule 4 refuses the row at its own level, before any hop.
+            baseline.Code.Should().Be(RecordContainerResolver.IpStorageNotDecidedCode, $"{tableName}.{column}");
+            refusal!.Code.Should().Be(RecordContainerResolver.AncestorAmbiguousCode, $"{tableName}.{column}: rule 4");
+        }
         else
         {
             // A HELD link: the walk refuses the row before it reads the pair, so the pair changes nothing.
