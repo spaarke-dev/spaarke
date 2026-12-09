@@ -141,10 +141,10 @@ public enum ProcessingJobType
     /// <summary>
     /// One evaluation of one Action by the docketing rules engine (spaarke-rules-engine-r1 task 401, FR-17): the run record of
     /// <c>rules.evaluate</c>. Not an Office job and not an intake run: no run-status reader of those kinds selects it, and it records
-    /// no initiator, so the Office ownership proof never passes for it. The option value 8 ("Rules evaluation") must exist on
+    /// no initiator, so the Office ownership proof never passes for it. The option value 9 ("Rules evaluation"; 8 is "Onboarding stage", spaarke-data-onboarding-r1, already on DEV) must exist on
     /// <c>sprk_jobtype</c> before the first run is written (task 700 carries it).
     /// </summary>
-    RulesEvaluation = 8
+    RulesEvaluation = 9
 }
 
 /// <summary>

@@ -1,0 +1,126 @@
+# Task 700 - DEV apply plan (runbook for the owner to approve)
+
+Prepared 2026-12-09 by a read-only pass. **Nothing was changed on DEV or any environment.** Everything below marked "observed" was read on 2026-12-09 from `spaarkedev1` (Dataverse metadata and rows, count only), the DEV App Service settings (three keys only) and the DEV storage account (container list, role check, ARM what-if). No `-Apply`, no deploy, no secret read. Nothing was committed.
+
+How each observation was made (so you can repeat it): `-PlanOnly` makes no connection. `-WhatIf` of the four rules schema scripts was read from the script source first: every write call sits behind the `$DryRun` guard, and the mode prints "WhatIf run: nothing was written." The scripts authenticate as the operator's own `az` identity (`az account get-access-token --resource https://spaarkedev1.crm.dynamics.com`); signed in as the owner's account. Environment URL: `https://spaarkedev1.crm.dynamics.com` (the default in every script; also `config/environments.json` `dev.dataverseUrl`). Solution the changes land in: `SpaarkeMaster` (observed: unmanaged v1.3.7.0).
+
+All commands run from `C:\code_files\spaarke-wt-spaarke-rules-engine-r1` in `pwsh`.
+
+## 0. Decisions and blockers to settle BEFORE step 1
+
+| # | Item | Why it blocks | Recommendation |
+|---|---|---|---|
+| B1 | **`sprk_jobtype` option 8 is already taken on DEV** by "Onboarding stage" (data-onboarding-r1). Task 401's `ProcessingJobType.RulesEvaluation = 8` collides. Observed options: 0 Document Save, 1 Email Save, 2 Share Links, 3 Quick Create, 4 Profile Summary, 5 Indexing, 6 Deep Analysis, 7 Intake run, 8 Onboarding stage. | Inserting "Rules evaluation" at 8 would be refused (value taken); writing a run with 8 would record it as an Onboarding stage row that onboarding's readers pick up. | Use **9**. Needs a one-line change in `src/.../Models/ProcessingJob.cs` and `RunRecorder` tests/docs (task 401 owner; I did not touch src), and a note to data-onboarding-r1 that 9 is ours. |
+| B2 | **No script owns the `sprk_jobtype` option.** `Add-ProcessingJobIntakeRunColumns.ps1` inserts only 7; the onboarding script (branch `work/spaarke-data-onboarding-r1`, `Setup-OnboardingBatchSchema.ps1`) inserts only 8. | Step 5 has nothing to run. | Write `scripts/rules/Deploy-RulesProcessingJobType.ps1` (modes `-PlanOnly/-WhatIf/-Apply/-Verify`, copy `Add-IntakeRunJobType` from `scripts/Add-ProcessingJobIntakeRunColumns.ps1:265`, value parameter default 9, exit 2 on label/value conflict). The alternative is one `InsertOptionValue` call with the owner's yes, but it would leave no repeatable record. |
+| B3 | **No "Docketing administrator" security role exists on DEV.** Observed roles with Admin/Rule/Docket in the name: Approvals Administrator, Billing Rule Reader, Spaarke Access Administrator, Spaarke AI Analysis Admin, Spaarke Billing Administrator, Spaarke IP Administrator, Spaarke Ontology Administrator, Spaarke Reporting Access Admin, System Administrator. Task 303's data-model doc and the POML want "Docketing administrator: Org-depth Read on `sprk_rulesimulation`". | The role change in the POML prompt cannot be applied as written. | Not needed for the first slice (nothing reads `sprk_rulesimulation` before 414/418). Decide: new role in SpaarkeMaster, or grant to "Spaarke IP Administrator". Task 418's "docketing-admin marker" is a policy-store marker (not a role) and belongs to 418. |
+| B4 | **DEV BFF runs `ASPNETCORE_ENVIRONMENT=Production`** (observed). The fixture fact reader serves only Development/Testing, so any `rules.evaluate` run ends Failed `rules.facts.not_configured`. See "IP facts" below. | Evaluation (401/402) cannot run on DEV as configured. Import (210) and the catalog sync (301) are unaffected. | Owner decision, options at the end. |
+| B5 | **`scripts/check-dataverse-columns.ps1` is not a read-back for this work**: it is hard-coded to `sprk_document` columns `sprk_email*`. POML step 3 cannot be satisfied with it. | Acceptance "read-back shows every new column". | Use each script's `-Verify` (read-only, exit 0/1, names every gap) as the read-back. |
+| B6 | **`Check-SprkEventTodoFieldDeps.ps1` / `Check-SprkEventFormViewDeps.ps1` check the four removed to-do fields**, not the new columns. Observed now: both exit 0 (the four fields are already gone from DEV; 12 forms, 1 user query, 0 charts on `sprk_event`, no references). The new columns are placed on no form or view, so they pass trivially. | POML step 4 adds little. | Run them once after step 1 (they are read-only GETs), record the pass, and do not pretend they prove the new columns. |
+| B7 | Q-301-1 (owner question): after the full-release import about 1,600 more active `sprk_eventtype_ref` rows exist (DEV has 17 now), and the external event-type reads page 200 / throw over 5,000 / probe AppendTo per active type. | Must be settled before the full-draft import (702), not before 700. | See `owner-questions.md` line 72. |
+
+## What is already on DEV (observed 2026-12-09)
+
+- None of the 300/301/302/303 items exist yet. `-WhatIf` reports: 300 creates 22 (20 columns, alternate key `sprk_event_intentkey`, option `sprk_source`=5); 301 creates 6; 302 creates 22 (2 options, 6 columns, 2 field-security profiles, 12 field permissions) and secures 6 columns; 303 creates 25 (table + 16 columns, purposes 100000005/6, 2 lookups on `sprk_storedfile`, 4 field permissions) and secures 2 columns. Nothing skipped, nothing in conflict, exit 0 for all four.
+- Prerequisites present: `sprk_storedfilepurpose` = 100000000 Procedure source .. 100000004 Import report (so 303 will not refuse); global choice `sprk_policydomain` already has 100000002 Docketing; `sprk_ruleset.sprk_scope` = 100000000..100000003 (Official absent); `sprk_policyversion.sprk_ruletype` = 100000000..100000016 (no reserved 17-21 rows); `sprk_event.sprk_source` = 0..3 (4 Migration not yet applied on DEV); no alternate keys on `sprk_event`; the uac-r2 profile pair "Spaarke BFF-Managed Field Readers/Writers" exists (303 reuses it); the rules engine profile pair does not (302 creates it: writer members `mi-bff-api-dev` and `SDAP-BFF-SPE-API`, reader on 7 business-unit default teams, 1 reserved unit's team left out).
+- Row counts: `sprk_ruleset` 0, `sprk_policy` 9 (0 in domain Docketing), `sprk_policyversion` 12, `sprk_eventtype_ref` 17 (all active, hand-maintained: WRK, ACTN, TASK, REM, MLST, DDLN, NTFC, STCG, ...), `sprk_event` 143, `sprk_storedfile` 21, `sprk_processingjob` 125.
+- `sprk_storedfile` has onboarding's `sprk_importbatch` already (so onboarding's schema is live on DEV, consistent with job type 8). Of the columns `StoredFileSchema.ReadColumns` names, only `sprk_ruleset` and `sprk_rulesimulation` are missing (I checked every one of the 18 by metadata read). **A BFF carrying task 210 must not deploy until step 3 has run.**
+- Existing field security on `sprk_event`: only `sprk_accesspermission`, `sprk_createdbycontact`, `sprk_createdbyperson` are secured. Profiles on DEV: Integrated Search Provider Profile, Local Identity Credentials, Spaarke Access Marker Writers, Spaarke BFF-Managed Field Readers/Writers, Spaarke Identity Link Readers/Writers, Spaarke IP Inventor Personal Data, Spaarke Ontology Writer Field Writers, Spaarke Ontology Writer Firm Reason Writers, Standing Grant Administrators, System Administrator.
+- Storage: account `sprkspaarkedevebillsa` (rg-spaarke-dev) has containers billing-exports, intake-staging, invoice-files, procedures (all private). **`rules-files` is absent.** `Test-EbillingFileStoreRole.ps1` today: role exact (PASS), other blob roles none (PASS), **FAIL: no assignment for `mi-bff-api-dev` on `rules-files`** (exit 1, as the POML predicts). ARM what-if of `ebilling-file-store.bicep` (params below): `Create` rules-files container, `Create` its role assignment; the three existing containers' role assignments `NoChange`; the four `Modify` entries are Azure noise (`properties.type` casing, `allowPermanentDelete`, `defaultEncryptionScope` read-only properties).
+- DEV BFF app settings (three keys read): `ASPNETCORE_ENVIRONMENT=Production`, `Ebilling__Enabled=true`, `Ebilling__StoredFileReconcileEnabled=false` (must stay false until the BFF with task 210 is live).
+- IP tables **do exist** on DEV (`sprk_ipright`, `sprk_ipfamily`, `sprk_ipownership`, `sprk_iprightlink`, `sprk_ipstage_ref`, `sprk_iplinktype_ref`, `sprk_ipfilingtype_ref`, `sprk_ipclosedreason_ref`, `sprk_ipinventor`, `sprk_ipinventorlink`, `sprk_patentclassification`) but the four core ones hold **0 rows**. The missing piece is code: IP task 061's `IIpFactSource` is not in this branch (only `UnavailableIpFactSource`, which answers "not found" for every right).
+
+## The ordered steps (one live action each; each needs its own owner yes)
+
+Mark: **SLICE** = needed for the vertical slice (DEV BFF with 210/301/305/401/402, then import of `2027.Q1-full-draft`). **LATER** = not needed for the slice.
+
+For every script step the sequence is: `-PlanOnly` (done), `-WhatIf` (done, output above), owner yes, `-Apply`, `-Apply` again (must report created 0), `-Verify` (must exit 0). All scripts are additive and check-then-create; none deletes, renames or retypes. **There is no rollback script for any of them.** Rollback is a manual metadata delete (owner-approved) and is clean because no row is written: new columns hold no data, `sprk_ruleset` has 0 rows, `sprk_rulesimulation` is new. Option values are removable with `DeleteOptionValue` (local choices); the global `sprk_storedfilepurpose` values 100000005/6 are removable while no stored file uses them; profiles and permissions are removable by id.
+
+### 1. Task 300: `sprk_event` engine columns (SLICE)
+- Command: `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Apply` (twice), then `-Verify`.
+- Changes on DEV: `sprk_event` gets 20 optional columns (9 provenance incl. self-lookup `sprk_sourceaction` and Memo `sprk_fieldprovenance`; 4 block; `sprk_completionoutcome`; `sprk_intentkey`; 5 intake incl. lookup `sprk_sourcedocument` -> `sprk_document`), the alternate key `sprk_event_intentkey` on `sprk_intentkey`, and option `sprk_source` = 5 Engine (4 left alone). No row written; none field-secured; no form or view touched. Publish of `sprk_event` only.
+- Observed plan: all 22 would be created. Expected after apply: "created 22", second run "created 0".
+- Verify: `-Verify` exit 0; confirm the key's `EntityKeyIndexStatus` is `Active` (key indexing is asynchronous; `sprk_event` has 143 rows) via `EntityDefinitions(LogicalName='sprk_event')/Keys?$select=SchemaName,EntityKeyIndexStatus`; then run `Check-SprkEventFormViewDeps.ps1` and `Check-SprkEventTodoFieldDeps.ps1` (see B6).
+- Rollback: delete the key first, then the columns (self-lookup relationship `sprk_event_sourceaction` and `sprk_document_event_sourcedocument` go with their columns); delete option 5.
+
+### 2. Task 302: policy-store extensions (SLICE)
+- Command: `pwsh scripts/rules/Deploy-RulesPolicyStoreSchema.ps1 -Apply` (twice), then `-Verify`.
+- Changes: `sprk_ruleset.sprk_scope` + 100000004 Official; `sprk_policyversion.sprk_ruletype` + 100000022 DocketingSettings (17-21 never inserted); six optional columns on `sprk_ruleset` (`sprk_releaseid`, `sprk_versionlabel`, `sprk_contenthash`, `sprk_schemaversion`, `sprk_appliedon`, lookup `sprk_appliedby` -> systemuser), each field-secured; creates profiles "Spaarke Rules Engine Field Writers" (members `mi-bff-api-dev`, `SDAP-BFF-SPE-API`) and "Spaarke Rules Engine Field Readers" (7 default teams); 12 field permissions. Publish `sprk_ruleset` and `sprk_policyversion`.
+- Observed plan: 22 created, 6 "secure"; `sprk_ruleset` is empty so nothing can be masked. The script reverts a column to not secured if a grant fails.
+- Verify: `-Verify` exit 0 (fails if the writer profile lacks the read grant, which is the engine's read of the release columns).
+- Rollback: remove permissions, un-secure and delete the six columns, delete both profiles, delete the two options. Profile membership is never changed by the script once created.
+- Follow-up: sync the six columns and the new profiles into the SpaarkeMaster source (step 10).
+
+### 3. Task 303: `sprk_rulesimulation` + stored-file additions (SLICE; hard gate for the task-210 BFF)
+- Command: `pwsh scripts/rules/Deploy-RulesSimulationTable.ps1 -Apply -IncludeStoredFile` (twice), then `-Verify -IncludeStoredFile`. (`-Apply` is refused for any URL but DEV.)
+- Changes: new user-owned table `sprk_rulesimulation` with 16 columns (3 choices incl. global `sprk_policydomain`, 4 lookups, 6 counts, `sprk_completedon`, `sprk_createdbyperson`); on `sprk_storedfile`: global choice `sprk_storedfilepurpose` + 100000005 "Rules release bundle", + 100000006 "Rules simulation report", and two field-secured lookups `sprk_ruleset`, `sprk_rulesimulation` (reusing uac-r2's "Spaarke BFF-Managed Field Writers/Readers"; members are never changed). Publish touched tables and the purpose choice.
+- Observed plan: 25 created, 2 secured. Pre-flight conflicts: none.
+- **Gate:** the BFF carrying task 210 (`StoredFileSchema.ReadColumns` names the two lookups) must not deploy until this step's `-Verify` passes. State this in the uac-r2 DEV deploy request. Note `-Verify` checks the two new lookups only; I confirmed by direct read that the other 16 ReadColumns attributes exist on DEV today, which closes the POML's "must-fire check" for this deploy; the script itself does not check all ReadColumns.
+- Ebilling order: run this BEFORE any re-run or `-Verify` of `Deploy-EbillingStoredFileSchema.ps1` (its choice check is exact-match and DEV holds 100000000-4 today). Keep `Ebilling__StoredFileReconcileEnabled=false`.
+- Rollback: delete the two secured lookups on `sprk_storedfile` (and their permissions), purposes 100000005/6 (only while unused), then the table. Safe before any BFF with 210 is deployed.
+
+### 4. Task 301: `sprk_eventtype_ref` catalog columns (SLICE; before the first import)
+- Command: `pwsh scripts/rules/Deploy-RulesEventTypeSchema.ps1 -Apply` (twice), then `-Verify`.
+- Changes: six optional, non-secured columns on `sprk_eventtype_ref`: choice `sprk_catalogkind` (Action type / Task type), `sprk_catalogclass`, `sprk_completionoutcomes` (memo 4000), `sprk_cataloglabel`, `sprk_catalogreleaseid`, `sprk_catalogremovedin`. No backfill: the 17 hand-maintained rows read blank = not catalog-managed. Publish `sprk_eventtype_ref`.
+- Observed plan: 6 created. Without them the catalog sync faults on its first read at import (release stays applied; re-post after the apply).
+- Verify: `-Verify` exit 0.
+- Rollback: delete the six columns (no data until the first import).
+
+### 5. `sprk_jobtype` option "Rules evaluation" (SLICE only if evaluation is in the slice; BLOCKED by B1/B2)
+- Command (proposed, script does not exist yet): `pwsh scripts/rules/Deploy-RulesProcessingJobType.ps1 -Apply -RulesEvaluationValue 9` after B1/B2 are settled.
+- Changes: one option on the local choice `new_sprk_processingjob_sprk_jobtype` of `sprk_processingjob` (125 rows, none touched). Publish `sprk_processingjob`.
+- Verify: option 9 present with the exact label; `ProcessingJobType.RulesEvaluation` equals it in the deployed build.
+- Rollback: `DeleteOptionValue` while no run row uses it.
+
+### 6. `rules-files` blob container (SLICE; Bicep, owner go)
+- Commands (account `sprkspaarkedevebillsa`, subscription `484bc857-3802-427f-9ea5-ca47b43db0f0`, principal `mi-bff-api-dev` `9fd47efb-7962-492b-ac44-e5ccd0268ebb`, scanning off as decided 2026-10-21):
+  `az deployment group create -g rg-spaarke-dev --subscription 484bc857-3802-427f-9ea5-ca47b43db0f0 --name ebilling-file-store-dev --template-file infrastructure/bicep/modules/ebilling-file-store.bicep --parameters storageAccountName=sprkspaarkedevebillsa principalId=9fd47efb-7962-492b-ac44-e5ccd0268ebb enableMalwareScanning=false malwareScanningCapGBPerMonth=5000`
+- Changes: creates private container `rules-files` and one container-scope role assignment (the existing custom role) for `mi-bff-api-dev`. The module also re-asserts the existing three containers, the role definition and blob soft delete (30 days); the what-if above shows those as no real change. No key, no Key Vault.
+- Verify: `./scripts/ebilling/Test-EbillingFileStoreRole.ps1 -SubscriptionId 484bc857-3802-427f-9ea5-ca47b43db0f0 -ResourceGroup rg-spaarke-dev -StorageAccountName sprkspaarkedevebillsa -PrincipalId 9fd47efb-7962-492b-ac44-e5ccd0268ebb` must exit 0 (today FAIL on `rules-files` only). Allow about 10 minutes for RBAC to propagate. Then the BFF's file store must report Servable before the first import (read it back after the BFF deploy; I could not check it because the current DEV BFF predates task 210).
+- Rollback: delete the role assignment, then the empty container (soft delete keeps blobs 30 days). Additive: nothing else changes.
+- Open owner question from task 210 / ebilling: reconcile deletes a release bundle once its Official rule-set row is deleted; no rollback or retention path may delete those rows while the bundle is needed as evidence (check with 413).
+
+### 7. Security role: Org-depth Read on `sprk_rulesimulation` (LATER; blocked by B3)
+- Not runnable: the role does not exist. Nothing reads the table before 414/418. Decide the role (B3), then add `prvReadsprk_rulesimulation` at Organization depth and nothing else; no user gets Create/Write/Delete (BFF application user only). Via the roles tooling used for the other roles (`scripts/Set-FeatureRolePrivileges.ps1` pattern, SpaarkeMaster `Roles/`), not a script of this task.
+
+### 8. Task 305 field security (Q-305-3, list only; LATER, owner decision)
+- Question: put a field-security profile on the engine stamp columns of `sprk_event` (read: all; write: the BFF application user only), because model-driven forms, `Xrm.WebApi` and Power Automate write past every BFF guard. Real exposure: `sprk_event` has 12 forms on DEV and 143 rows.
+- The 20 stamp columns (task 305 "writer-only", plus D-305-1): `sprk_rulekey`, `sprk_ruleversion`, `sprk_releaseid`, `sprk_contenthash`, `sprk_engineversion`, `sprk_calendarversion`, `sprk_sourceaction`, `sprk_runid`, `sprk_fieldprovenance`, `sprk_blockid`, `sprk_memberkey`, `sprk_closuregroup`, `sprk_familystatus`, `sprk_completionoutcome`, `sprk_intentkey`, `sprk_intakechannel`, `sprk_confidenceband`, `sprk_candidateid`, `sprk_sourcedocument`, `sprk_confirmationstate`. `sprk_source` (fixed after create) and `sprk_finalduedate` are separate questions.
+- No script exists (task 300 deliberately secured nothing). Options: (a) a new script reusing uac-r2's "Spaarke BFF-Managed Field Writers/Readers" (consistent with 303's storedfile lookups) or the rules engine pair from 302; (b) accept as a known limit, as ebilling did for U5. Securing columns that are already written by the engine means the writer profile must hold the BFF app users before step 1's columns are used. Decide before 705 (demo), not before the slice.
+
+### 9. DK-SETTINGS seeding on DEV (LATER; not needed for the slice)
+- Task 304's seeder is a control-plane H12b scope (`docketing-settings`), not a DEV script. DEV is the authoring environment; I cannot tell from the repo whether H12b ever ran against it, and an environment whose H12b already completed is not re-driven (the idempotency key is from `scripts/seed-data/manifest.yaml`, unchanged). Observed: 0 policies in domain Docketing on DEV.
+- Not needed by the slice: no BFF code reads `DK-SETTINGS` yet (only the `RuleDomain`/`RuleType` enums exist; task 401 uses a placeholder `UnversionedSettings`). It first matters for task 418 (settings service), which owns seeding version 1 from `content/docketing/settings/default-settings.json` and the pointer. If it is wanted earlier: either 418's seed, or re-run H12b with a new idempotency key (needs the Worker release carrying the new embedded resource, a control-plane publish, and step 2 applied first or the scope is Deferred).
+
+### 10. Export the solution source (after steps 1-4; SLICE for repo parity, required for provisioning-r1)
+- Read-only drift report first: `./scripts/solution-authoring/Test-SolutionCompleteness.ps1`. The schema scripts add each component to `SpaarkeMaster` through the solution header, but 302 notes the six release columns and the new profiles are not in the solution XML: if the report lists them, `Assemble-SpaarkeMasterSolution.ps1 -WhatIf`, then run it (this one writes to DEV, release owner, its own owner yes; bumps the version).
+- Export: `./scripts/solution-authoring/Export-SpaarkeMasterSource.ps1 -WhatIf`, then without `-WhatIf` (reads DEV, writes `src/dataverse/solutions/SpaarkeMaster/`, strips environment-variable values, fails on an F12 leak). The `src/solutions/*/Entities/...` path in the POML is stale: the solution source is `src/dataverse/solutions/SpaarkeMaster/`. Review `git diff` shows only the expected tables/columns.
+- Tell provisioning-r1 the new SpaarkeMaster version (ISS-080): H6 imports before H9 deploys the BFF, so provisioned stamps get the two `sprk_storedfile` lookups and `sprk_rulesimulation` with no manual step; they check ACME has it before any BFF with task 210 goes there.
+
+### 11. BFF deploy and edge-column probe (not 700; request to the uac-r2 gate session)
+- Never run `Deploy-BffApi.ps1`/`az webapp deploy` from this session. Ask uac-r2 for `/bff-deploy` of a build with 210/301/305/401/402 only after steps 1-4 and 6 have `-Verify` PASS, then read back with `scripts/Test-BffDevDeployReadback.ps1`. Include in the request: the 303 hard gate; run the PR #3963 probe once (`Deploy-BffApi.ps1 -ProbeOnly -DataverseUrl <env without the rules columns> -PublishPath <this build>`) and confirm it names `sprk_storedfile.sprk_ruleset` and `sprk_rulesimulation` (H9 and `deploy-bff-api.yml` do not run it yet).
+- Config the build needs on DEV (BFF app settings, not Dataverse): whatever the facts decision below requires.
+
+### 12. Import the release (702; after 701 and B7)
+- `POST /api/rules/releases` with `content/docketing/releases/2027.Q1-full-draft` (rebuild first: the committed `bundle.json` was pretty-printed; confirm the sha256 `ac96b139...` from task 213, unsigned K-4a-1). Expect `HandlerFailures` 0, a re-post changing nothing, one `sprk_ruleset` row (Official, Docketing, hash), the stored file in `rules-files`, and catalog rows in `sprk_eventtype_ref` (about 1,600 added; B7 first).
+
+## IP facts for the slice (task 401 constraint)
+
+Observed: DEV BFF is `Production`; with `Rules:Facts:IpAdapterEnabled=false` (default) the selector refuses to be built outside Development/Testing, so each run ends Failed `rules.facts.not_configured` (other job types unaffected). With the flag true the only `IIpFactSource` in the code is `UnavailableIpFactSource` (every right "not found"). The IP tables exist on DEV but are empty.
+
+Options (owner decision):
+1. **Import-only slice now (recommended first cut).** Steps 1-6, 10-12 prove schema, container, release import, hash check and catalog sync; evaluation (401/402) waits for facts. No code or config change.
+2. **Wait for IP 061** (real `IIpFactSource`), set `Rules__Facts__IpAdapterEnabled=true`, and seed synthetic IP rights into the existing empty DEV IP tables (task 015's synthetic portfolio is the source). Cleanest, slowest; IP 061 is not merged.
+3. **Fixture reader on DEV by opt-in**: a small code change (ADR-018 flag, tasks 400/401 owner) so the fixture reader may serve a named non-test environment, plus shipping the fixtures (`content/` is not in the publish, so `Rules:Facts:FixtureDirectory` needs a deployed folder). Fast, but a code change and a new way to run fixtures against live-looking data.
+4. **A staging slot with `ASPNETCORE_ENVIRONMENT=Development`** for the slice only, through the uac-r2 gate; still needs `FixtureDirectory`. Keeps DEV production behaviour for eBilling users; same Dataverse, so synthetic data only.
+5. **Not recommended: set `ASPNETCORE_ENVIRONMENT=Development` on `spaarke-bff-dev`.** It changes CORS and the startup guards for everything on DEV, including live eBilling.
+
+## Questions for the owner
+
+1. B1: take 9 for "Rules evaluation" (and who tells data-onboarding-r1 / edits `ProcessingJob.cs`)?
+2. B2: OK to add `scripts/rules/Deploy-RulesProcessingJobType.ps1` as a small task before step 5?
+3. B3: which role is the "Docketing administrator" (new role, or Spaarke IP Administrator)?
+4. B4 / IP facts: which of options 1-5?
+5. Q-305-3: field security on the 20 stamp columns now, later, or accept?
+6. Q-301-1: external event-type readers vs about 1,600 catalog rows, before the full-draft import.
+7. DK-SETTINGS on DEV: wait for 418's seed (my recommendation), or a one-off earlier?
+8. Confirm the sequence yes per step (each script run, the Bicep apply, the Assemble/export, and each BFF request is a separate yes).
