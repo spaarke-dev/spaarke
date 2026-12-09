@@ -73,6 +73,17 @@ This is the only server path that writes `sprk_searchindexed = false`.
 
 ---
 
+## Documents never indexed (GitHub #3657)
+
+Two paths now repair a document whose index attempt failed, so it no longer waits for someone to press Send to Index:
+
+1. **Retry at upload.** When `PostUploadIndexingEnqueuer.EnqueueIfApplicableAsync` indexes inline and the attempt fails or throws, and the request names a document, it queues one app-only `RagIndexing` job for the file (idempotency key `rag-index-{drive}-{item}-version-retry-{correlationId}`) and sets `sprk_searchindexqueuedon`. The caller's result and the upload are unchanged. A request with no document id is not retried (a queued job cannot read the file as the user).
+2. **Catch-up.** The scheduled job `unindexed-document-catch-up` (`Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs`, hourly, **off by default**, switch `UnindexedDocumentCatchUp:Enabled`) finds active documents with a file (`sprk_graphdriveid` and `sprk_graphitemid`) and no `sprk_searchindexcompletedon`, created more than `GraceMinutes` ago (default 60), whose `sprk_searchindexqueuedon` is empty or older than `RetryAfterHours` (default 24). It queues each through the same app-only seam (key `rag-index-{drive}-{item}-version-catchup`, so a second run sends the same key), then sets `sprk_searchindexqueuedon`. It never writes the completion fields. It queues at most `MaxDocumentsPerRun` (default 50, clamped to 1–1000) per run, reads in pages of 200 and at most 5000 rows, oldest first, and skips the run while `Indexing:PostUploadEnqueueEnabled` is false.
+
+Files the indexing seam skips by rule (empty, too large, a type with no text) are counted, not queued and not stamped, so they match every run; the run reports `scanLimitReached` if they ever fill the 5000-row read.
+
+---
+
 ## Acceptance traceability
 
 | Acceptance criterion | Source | Status |
