@@ -134,14 +134,15 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: the AI summary of one matter in Spaarke: a short TL;DR, a longer summary and the date it was generated, the same summary "
-        + "the matter card shows. Needs the matter's id and an idempotencyKey you make up once per call and send again unchanged on a "
-        + "retry. When the summary is missing or out of date and the user may edit the matter, it starts generating a new one (any "
-        + "out-of-date summary is returned flagged stale) and answers with a runId: call spaarke_get_playbook_run with it to follow the "
-        + "run, then call this tool again. When the user may not generate one, the result says so with a reason. "
-        + "Not for: a matter's finance position (use spaarke_get_matter_finance); matter health or risk; summarizing a document; searching "
-        + "for matters; changing a matter's fields. A matter that does not exist and one the user may not read return the same not-found "
-        + "answer.";
+        "Use for: summarising one Spaarke matter. Call it when the user asks to summarise a matter, brief them on it, give an overview "
+        + "or the TL;DR, or say where it stands; for a matter named by number or name, get its id from spaarke_find_records first. It "
+        + "answers the matter's AI summary (a TL;DR and a longer summary), as the matter card shows it. Needs the matter's id and an "
+        + "idempotencyKey you make up once per call and send again unchanged on a retry. When the summary is missing or out of date and "
+        + "the user may edit the matter, it starts generating a new one (any out-of-date summary is returned flagged stale) and answers "
+        + "with a runId: call spaarke_get_playbook_run with it to follow the run, then call this tool again. If the user may not "
+        + "generate one, the result says why. "
+        + "Not for: a matter's finances (use spaarke_get_matter_finance); matter health or risk; summarizing a document; finding "
+        + "matters; changing a matter. A matter that does not exist and one the user may not read return the same not-found answer.";
 
     private static readonly McpToolError NotFound = new(
         NotFoundReasonCode, DocumentToolSupport.NotFoundMessage, StatusCodes.Status404NotFound);
@@ -178,7 +179,7 @@ internal sealed class GetMatterSummaryTool : McpToolDefinition
             {
                 Services = services,
                 Name = ToolName,
-                Title = "Get a matter's AI summary",
+                Title = "Summarise a matter (Spaarke AI summary)",
                 Description = Description,
                 // 032c (NFR-06): a call can start a run that writes the summary onto the matter; a named reversible write (class remarks).
                 ReadOnly = false,

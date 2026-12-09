@@ -28,11 +28,7 @@ import type { ILookupItem } from '../../types/LookupTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { readSseStream, parseSseEvent } from '../../hooks/useSseStream';
 import { EntityCreationService } from '../../services/EntityCreationService';
-import type {
-  IUploadProgress,
-  AuthenticatedFetchFn,
-  IUserBuCascadeDefaults,
-} from '../../services/EntityCreationService';
+import type { IUploadProgress, AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { createRecordViaBffWithWarnings } from '../../utils/adapters/bffChildWriteAdapter';
 import { cleanGuid, discoverNavProps, toNavPropMap } from '../../services/PolymorphicResolverService';
@@ -170,10 +166,6 @@ export class MatterService {
    * @param form Form state captured by the wizard.
    * @param uploadedFiles Files to upload to SPE after the matter is created.
    * @param followOnActions Optional follow-on workflow steps (assign counsel, etc.).
-   * @param _cascadeDefaults Optional BU-derived defaults. Accepted so existing hosts keep compiling, but
-   *   not read: it is never written onto the matter (the index columns are the server's, FR-38), and
-   *   the uploaded files are indexed without naming an index (the server's `FileIndexRequest` has no
-   *   `searchIndexName`; the index follows the content type, FR-40).
    * @param onUploadProgress Optional callback fired during SPE file uploads.
    * @param association Optional parent record selected via the wizard's AssociateToStep
    *   (Project/Account today; same-entity Matter parents are not precluded, ADR-024). It is sent to
@@ -185,7 +177,6 @@ export class MatterService {
     form: ICreateMatterFormState,
     uploadedFiles: IUploadedFile[],
     followOnActions: IFollowOnActions,
-    _cascadeDefaults?: IUserBuCascadeDefaults,
     onUploadProgress?: (progress: IUploadProgress) => void,
     association?: AssociationResult | null
   ): Promise<ICreateMatterResult> {

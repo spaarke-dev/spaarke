@@ -98,6 +98,12 @@ export interface INumberFieldProps {
    */
   currencySymbol?: string;
   /**
+   * Optional unit TEXT appended to the formatted read-mode value (e.g. `'%'` →
+   * `"12.50%"`). Not added to the empty state or to the edit-mode draft. Omit
+   * for today's rendering (ebilling-r1 task 200, the `percent` renderer).
+   */
+  suffix?: string;
+  /**
    * Present for FR-10 contract-shape parity with sibling renderers only.
    * NumberField renders NO `*` marker regardless of this value (D-10 /
    * FR-11 — the required marker is deliberately TextField-only).
@@ -249,6 +255,7 @@ export const NumberField: React.FC<INumberFieldProps> = ({
   kind,
   precision,
   currencySymbol,
+  suffix,
   onSave,
   disabled,
 }) => {
@@ -263,7 +270,9 @@ export const NumberField: React.FC<INumberFieldProps> = ({
   }, [invalid, label, value]);
 
   const displayValue =
-    numeric === null ? EMPTY_VALUE_PLACEHOLDER : formatNumberValue(kind, precision, currencySymbol, numeric);
+    numeric === null
+      ? EMPTY_VALUE_PLACEHOLDER
+      : `${formatNumberValue(kind, precision, currencySymbol, numeric)}${suffix ?? ''}`;
 
   // Raw (unformatted) string for the edit-mode draft — no symbol, no
   // thousands separators while typing.

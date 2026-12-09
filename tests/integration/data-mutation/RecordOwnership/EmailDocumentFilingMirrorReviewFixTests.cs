@@ -35,7 +35,7 @@ public sealed class EmailDocumentFilingMirrorReviewFixTests
         var onTheOldMatter = ("sprk_relatedmatter", (object)MatterRef(OldMatter));
         world.EmlArchive(onTheOldMatter);
         world.Document(Attachment,
-            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)), onTheOldMatter);
+            EmailAttachmentSource, ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)), onTheOldMatter);
         world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), onTheOldMatter);
         return world.Document(HandLinked, ("sprk_matter", MatterRef(OldMatter)));
     }

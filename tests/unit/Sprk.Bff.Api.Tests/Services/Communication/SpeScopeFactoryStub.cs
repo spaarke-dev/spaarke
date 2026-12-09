@@ -41,10 +41,13 @@ internal static class SpeScopeFactoryStub
     /// download of a row's pointer. Defaults to an environment whose business units stamp every <c>drive-…</c>
     /// container, which is the world every existing assertion was written against.
     /// </param>
+    /// <param name="shares">spaarkeai-word-add-in-r1 task 158 round 5d (item 4): uac-r2's per-child sharee mirror the scope serves
+    /// (Scoped in the host), for a test that pins the send path's create-time helper is handed it; none by default.</param>
     public static IServiceScopeFactory Create(
         SpeFileStore speFileStore,
         CommunicationContainerResolver containerResolver,
-        RecordContainerResolver? documentPointerResolver = null)
+        RecordContainerResolver? documentPointerResolver = null,
+        Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer? shares = null)
     {
         var scopedProvider = new Mock<IServiceProvider>();
         scopedProvider.Setup(sp => sp.GetService(typeof(SpeFileStore))).Returns(speFileStore);
@@ -55,6 +58,9 @@ internal static class SpeScopeFactoryStub
             .Setup(sp => sp.GetService(typeof(RecordContainerResolver)))
             .Returns(documentPointerResolver
                 ?? TestRecordContainerResolver.ForBusinessUnitContainers(c => c.StartsWith("drive-", StringComparison.Ordinal)));
+        scopedProvider
+            .Setup(sp => sp.GetService(typeof(Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer)))
+            .Returns(shares!);
         var scope = new Mock<IServiceScope>();
         scope.Setup(s => s.ServiceProvider).Returns(scopedProvider.Object);
         var factory = new Mock<IServiceScopeFactory>();

@@ -4,7 +4,7 @@
     <title>T191i: dev migration and live gate: place flagged users, turn on the team share, field locks and Office item grants, prove AC-1 to AC-10 (#2179)</title>
     <phase>Session 28: UAC task 191 build (owner D-13 and the 2026-11-11 answers)</phase>
     <gate>blocked: 191c, 191e, 191f, 191g, 191h merged and deployed to dev</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Live role, business-unit, field-security and share writes on dev; every step owner-approved.</rigor-reason>
     <model-tier>opus</model-tier>

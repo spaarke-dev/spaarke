@@ -143,9 +143,9 @@ Code Pages do NOT use the ribbon-based mechanism. They resolve theme via `resolv
 3. Navbar DOM — reads Dataverse navbar background-color luminance
 4. Default: light (OS `prefers-color-scheme` is intentionally NOT consulted — ADR-021)
 
-### Adding Theme Menu to a New Entity
+### Adding the Theme switch to a New Entity
 
-Every main entity needs the Theme menu ribbon to ensure theme persistence works when users navigate to that entity. Add an entry to `infrastructure/dataverse/ribbon/ThemeMenuRibbons/Other/Customizations.xml` and update `Solution.xml` with a `<RootComponent>` entry. The ribbon structure adds a FlyoutAnchor with Auto/Light/Dark buttons, commands calling `Spaarke.Theme.setTheme()`, and an EnableRule calling `Spaarke.Theme.isEnabled()`.
+Every table in a Spaarke app's navigation carries the Light/Dark Theme switch on its own home-grid and main-form command bars, so theme persistence works when users navigate to it. There is one definition for all tables: add the table's logical name (lower case, one line) to `infrastructure/dataverse/ribbon/ThemeSwitch/theme-switch.tables.json`, then run `infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1` (dry run by default; `-Apply` writes, on the owner's go). The script merges `theme-switch.template.xml` into a fresh export of that table's ribbon: a FlyoutAnchor with Light and Dark buttons (no Auto), commands calling `Spaarke.Theme.setTheme()`, and an EnableRule calling `Spaarke.Theme.isEnabled()`. Never hand-write a per-table copy; see `infrastructure/dataverse/ribbon/ThemeSwitch/README.md`.
 
 ---
 

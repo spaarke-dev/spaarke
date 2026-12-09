@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "remove", "bar": "Form", "row": "fx-remove-playbook", "customAction": "sprk.Wizard.Matter.PlaybookLibrary.CustomAction", "control": "sprk.Wizard.Matter.PlaybookLibrary.Flyout", "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

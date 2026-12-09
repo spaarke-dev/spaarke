@@ -16,7 +16,7 @@
 import * as React from 'react';
 import type { AuthenticatedFetchFn } from '@spaarke/auth';
 import { XrmDataverseClient, type ChooserFileArgs, type CreateRecordChooserModalProps } from '@spaarke/ui-components';
-import { bffRefile } from '../../logic/connections/ConnectionsWriteHandler';
+import { bffAssociationStatus, bffRefile } from '../../logic/connections/ConnectionsWriteHandler';
 import { buildResolveReview, resolveRegarding } from '../../logic/connections/reconciliationResolvers';
 import type { CreatedRecordRef, EmlSource } from '../EmailAssociationsAndTracking/EmailAssociationsAndTracking.types';
 import type { EmailWorkspaceWebApi } from '../EmailWorkspace/EmailWorkspace.types';
@@ -94,7 +94,13 @@ export function useXrmReconciliationHostProps({
     () =>
       webApi
         ? // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
-          buildResolveReview(webApi, onAssociationsChanged, bffRefile(authenticatedFetch, bffBaseUrl ?? ''))
+          buildResolveReview(
+            webApi,
+            onAssociationsChanged,
+            bffRefile(authenticatedFetch, bffBaseUrl ?? ''),
+            // Task 158 part 3c: the Confirm and Undo status changes go through the same route, from the same fetch.
+            bffAssociationStatus(authenticatedFetch, bffBaseUrl ?? '')
+          )
         : undefined,
     [webApi, onAssociationsChanged, authenticatedFetch, bffBaseUrl]
   );
