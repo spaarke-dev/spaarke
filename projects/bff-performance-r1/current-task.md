@@ -14,7 +14,7 @@
 | **Task** | Coordinator session. Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
 | **Step** | All code tasks done (002–005, 010–012, 020–021, 030–034) and on the branch; each reviewed, fix rounds merged; uac-r2 OK for 011, 032, 033, 010. Issues filed: #3977, #3986, #3994. |
 | **Status** | in-progress (timebox started 2026-12-08) |
-| **Next Action** | PR #3999 (work/bff-performance-r1 → master) open 2026-12-09, mergeable, CI starting. When CI is green (read Tier 2 job annotations, not just `gh pr checks`) and the owner merges: owner names the master SHA in the uac-r2 session for the DEV BFF deploy (040); client consumer deploys need the owner's OK. Then 041 re-measure the same two runs (baseline §8) incl. the 034 dialog-selector check, 090 wrap-up. |
+| **Next Action** | PR #3999 open, Auto-fix ON. Pushed fixes 36c08bae20 (C# whitespace), c098deec18 (client lint), 37764fb4ea (Codex: redelivered attachment copies matched by planned document name; thread replied+resolved). NOW: client-lint fails only on stale suppressions in document-upload-wizard → run `node scripts/quality/client-lint/client-lint.mjs prune` (that package), commit eslint-suppressions.json, push. Then When CI is green (read Tier 2 job annotations, not just `gh pr checks`) and the owner merges: owner names the master SHA in the uac-r2 session for the DEV BFF deploy (040); client consumer deploys need the owner's OK. Then 041 re-measure the same two runs (baseline §8) incl. the 034 dialog-selector check, 090 wrap-up. |
 
 ## Task status (see tasks/TASK-INDEX.md)
 
