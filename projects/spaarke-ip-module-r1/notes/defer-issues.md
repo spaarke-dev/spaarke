@@ -8,6 +8,7 @@
 | DEF-2 | Regarding lookups for IP family and right on `sprk_document` (and `sprk_todo`): convention and scope decision needed (task 015) | none: decided and done the same day | Resolved 2026-12-08 (owner decision; BFF part in task 032) |
 | DEF-3 | IP User and IP Administrator roles not created; inventor profile has no members (task 014) | none: decided and done the same day | Resolved 2026-12-08 (owner decision, `notes/decisions.md`); roles, team and members created in dev |
 | DEF-4 | ArchTest `ReferenceSeedColumnsExistTests` (ISS-039) fails on the branch: the IP reference seed has no SpaarkeMaster entity folder until task 046 (found by task 021) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046, before the branch merges |
+| DEF-5 | Test fixtures under `tests/fixtures/ip-module/` still use the hyphen link-code placeholders (`MADRID-BASIC`, `TM-TRANSFORM-SOURCE`, `TM-CONVERSION-SOURCE`, `REREG-SOURCE`, `PROV-BENEFIT`); the seed and the fact contract use `MADRID_BASIC` etc. (found by task 017) | to file (main session) | OPEN: owner of the fixtures (task 002 / rules engine fixtures), before task 065 and the rules-engine fixture sync |
 
 ## DEF-1 — `sprk_importbatchid` on the family and the right
 
@@ -75,3 +76,13 @@
 **Failure scenario if dropped**: the branch cannot merge (the ArchTests are a required check), or the guard gets an exemption and a seed file could name a table or column that ships to no customer.
 
 **Owner of the next step**: task 046 (SpaarkeMaster entity folders for the IP tables), before the branch merges with task 030.
+
+## DEF-5 — fixtures use hyphen link codes; the seed uses contract style (found by task 017)
+
+**Found**: 2026-12-08, task 017. **GitHub Issue**: to be filed by the main session.
+
+**What differs**: task 016 wrote the required link codes on the filing types in the fixture-placeholder style (`MADRID-BASIC`, `TM-TRANSFORM-SOURCE`, `TM-CONVERSION-SOURCE`, `REREG-SOURCE`). Task 017's criterion 9 moved them to contract style (`MADRID_BASIC`, `TM_TRANSFORM_SOURCE`, `TM_CONVERSION_SOURCE`, `REREG_SOURCE`; link types and `sprk_ipfilingtype_ref` rows in dev and in the seed are changed). Seven occurrences of the old strings remain in `tests/fixtures/ip-module/` (`README.md` 1, `negative-cases.json` 3, `patent-family.json` 1 for `PROV-BENEFIT`, `trademark-madrid.json` 2). Not edited here (another task's files).
+
+**Failure scenario if dropped**: a test that replays those fixtures through the write path (tasks 025, 065) expects a required link `MADRID-BASIC` that no link-type row has, so the negative case "`WO-TM-IR` without `MADRID-BASIC`" and the positive Madrid and patent-family cases fail or pass for the wrong reason.
+
+**Owner of the next step**: whoever owns the fixtures (task 002; the rules engine fixture sync); replace the four hyphen codes and `PROV-BENEFIT` with `US_PROVISIONAL_BENEFIT`.
