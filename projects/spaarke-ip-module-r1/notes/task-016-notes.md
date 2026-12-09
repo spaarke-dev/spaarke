@@ -17,7 +17,7 @@ An office is valid for a filing type when **it is in `sprk_officecodes`** OR **i
 - A treaty group other than None matches an office whose flag is Yes **and whose kind is National** (task 011 notes: regional rows EP, EA, AP, OA, EM, BX also carry flags). The regional rows that are designatable (Madrid and Hague members EM, BX, OA) are therefore named in the office list of `XX-TM-MD` and `XX-DES-HD`.
 - Treaty group None with an **empty office list** means any office of kind National (the convention task 010 documents; used by `XX-PAT-APP`, `XX-TM-APP`, `XX-DES-APP`). Treaty group None with a list means those offices only.
 - Where the design names an office set that has no office flag (offices with divisionals, utility models, division, series marks, re-registration) the set is an explicit office list of ST.3 codes. Lists are drafts, unverified, and are extended by reference-data release.
-- A generic row (`XX-...`) and an office-specific row can both be valid at the same office (for example `XX-PAT-APP` and `US-PAT-UTIL` at US; `XX-PAT-NP` and `US-PAT-NS` at US). The creating wizard (task 036/042) should prefer the office-specific row; the BFF accepts both.
+- A generic row (`XX-...`) and an office-specific row can both be valid at the same office (for example `XX-PAT-APP` and `US-PAT-UTIL` at US; `XX-PAT-NP` and `US-PAT-NS` at US). Superseded 2026-12-08 (`notes/decisions.md`, rules engine R4c-1): the BFF refuses the generic row where an office-specific row shadows it (`ip_filingtype_generic_shadowed`, task 022), and the wizard offers the office-specific row.
 
 ## Decisions and deviations
 
