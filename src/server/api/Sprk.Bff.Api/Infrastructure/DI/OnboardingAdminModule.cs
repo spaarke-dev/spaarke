@@ -35,6 +35,9 @@ public static class OnboardingAdminModule
         // Scoped: per request, like the CallerRecordAccessProbe and StoredFileService they take.
         services.AddScoped<OnboardingCapabilityAuthority>();
         services.AddScoped<OnboardingApprovalService>();
+
+        // Task 048: the one creator of import batches and writer of their trigger policy request (scoped: the resolver it takes is).
+        services.AddScoped<OnboardingBatchCreateService>();
         return services;
     }
 }

@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.ServiceModel;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
@@ -292,6 +294,27 @@ public class ImportBatchStore
 
     /// <summary>The table a person column points at.</summary>
     private const string PersonTable = "systemuser";
+
+    /// <summary><c>sprk_name</c>: the operator's label for the batch, set at creation (task 048).</summary>
+    public const string NameColumn = "sprk_name";
+
+    /// <summary><c>sprk_customerid</c>: the customerId standard (<c>^[a-z][a-z0-9]{2,7}$</c>), set at creation.</summary>
+    public const string CustomerIdColumn = "sprk_customerid";
+
+    /// <summary><c>sprk_sourcesystem</c>: the source system's landing-key code, set at creation.</summary>
+    public const string SourceSystemColumn = "sprk_sourcesystem";
+
+    /// <summary><c>sprk_batchkind</c>: Pre-load, Main, Delta or Correction; set at creation and never changed.</summary>
+    public const string BatchKindColumn = "sprk_batchkind";
+
+    /// <summary><c>sprk_cutoverdate</c>: the customer's planned cutover date (date only), set at creation.</summary>
+    public const string CutoverDateColumn = "sprk_cutoverdate";
+
+    /// <summary>The longest operator label <see cref="NameColumn"/> holds.</summary>
+    public const int MaxNameLength = 200;
+
+    /// <summary>The longest request <see cref="TriggerPolicyRequestColumn"/> holds.</summary>
+    public const int MaxTriggerPolicyRequestLength = 100_000;
 
     /// <summary>The columns a re-map clears (Approved to Staged): the approved fields, the approval link and the approved policy hash.</summary>
     private static readonly string[] ApprovalColumns =
@@ -913,6 +936,109 @@ public class ImportBatchStore
             }
         }
     }
+
+    /// <summary>
+    /// The id of the batch <paramref name="name"/> of customer <paramref name="customerId"/> (task 048): a name-based Guid (SHA-256,
+    /// version 5 layout, as <see cref="ImportBatchStageRuns.RunIdFor"/>), so a repeated create names the same row. Ordinal: the caller
+    /// validates both values first (a customer id is lowercase by its standard; the name is compared as written).
+    /// </summary>
+    public static Guid BatchIdFor(string customerId, string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(customerId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"onboarding-batch|{customerId}|{name}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50); // version 5 (name-based) in the Guid byte layout
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // RFC 4122 variant
+        return new Guid(bytes);
+    }
+
+    /// <summary>
+    /// The statuses in which the trigger policy request may be changed (D-ON-23 §1, task 048): before approval only. A Validated batch
+    /// goes back to Staged in the same write (<see cref="SetTriggerPolicyRequestAsync"/>), so its next approval covers a re-validation.
+    /// </summary>
+    public static bool AcceptsTriggerPolicyRequest(ImportBatchStatus? status) =>
+        status is ImportBatchStatus.Draft or ImportBatchStatus.Staged or ImportBatchStatus.Validated;
+
+    /// <summary>
+    /// Stores the operator's trigger policy request (<see cref="TriggerPolicyRequestColumn"/>, the one writer of that column; task 048)
+    /// in ONE conditional update on the row version <paramref name="snapshot"/> was read at. Draft and Staged: the request only.
+    /// Validated: the request, the move to Staged, its time and the acting person as stager (<see cref="StagedByColumn"/>: every move
+    /// into Staged records its person), so the batch must be validated again before it can be approved. Every other status is
+    /// <see cref="ImportBatchTransitionOutcome.WrongState"/> and nothing is written. A request equal (ordinal) to the stored one is a
+    /// <see cref="ImportBatchTransitionOutcome.NoOp"/>: nothing is written and a Validated batch stays validated. Never writes the
+    /// expanded policy (the job's, at validate) nor its hash (the approval's).
+    /// </summary>
+    /// <param name="snapshot">The batch as read, with <see cref="TriggerPolicyRequestColumn"/> among its extra columns.</param>
+    /// <param name="requestJson">The canonical request (the caller validates it); at most <see cref="MaxTriggerPolicyRequestLength"/>.</param>
+    /// <param name="actingPersonId">The caller's systemuser id, from their own token.</param>
+    /// <param name="ct">Cancellation.</param>
+    public virtual async Task<ImportBatchTransitionResult> SetTriggerPolicyRequestAsync(
+        ImportBatchSnapshot snapshot, string requestJson, Guid actingPersonId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestJson);
+        if (requestJson.Length > MaxTriggerPolicyRequestLength)
+        {
+            throw new ArgumentException($"A trigger policy request is at most {MaxTriggerPolicyRequestLength} characters.", nameof(requestJson));
+        }
+
+        if (actingPersonId == Guid.Empty)
+        {
+            throw new ArgumentException("The request records the acting person; it is required.", nameof(actingPersonId));
+        }
+
+        if (!snapshot.Extra.TryGetValue(TriggerPolicyRequestColumn, out var stored))
+        {
+            throw new ArgumentException($"The snapshot was read without {TriggerPolicyRequestColumn}; the request is never compared unread.", nameof(snapshot));
+        }
+
+        var from = snapshot.Status;
+        var target = from == ImportBatchStatus.Validated ? ImportBatchStatus.Staged : from ?? ImportBatchStatus.Draft;
+        if (!AcceptsTriggerPolicyRequest(from))
+        {
+            _logger.LogInformation("Import batch {BatchId}: the trigger policy request is not changed in status {Status}", snapshot.Id, from);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.WrongState, from, target);
+        }
+
+        if (string.Equals(stored as string, requestJson, StringComparison.Ordinal))
+        {
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.NoOp, from, from!.Value);
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshot.RowVersion))
+        {
+            throw new InvalidOperationException(
+                $"Import batch {snapshot.Id}: no row version was read; the trigger policy request is never written unconditionally.");
+        }
+
+        var write = new Dictionary<string, object>(StringComparer.Ordinal) { [TriggerPolicyRequestColumn] = requestJson };
+        if (from == ImportBatchStatus.Validated)
+        {
+            write[StatusColumn] = new OptionSetValue((int)ImportBatchStatus.Staged);
+            write[StatusChangedOnColumn] = _time.GetUtcNow().UtcDateTime;
+            write[StagedByColumn] = new EntityReference(PersonTable, actingPersonId);
+        }
+
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync(EntityName, snapshot.Id, snapshot.RowVersion, write, ct).ConfigureAwait(false);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogInformation("Import batch {BatchId}: changed since it was read; the trigger policy request was not stored", snapshot.Id);
+            return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Changed, from, target);
+        }
+
+        _logger.LogInformation("Import batch {BatchId}: trigger policy request stored ({From} to {Target})", snapshot.Id, from, target);
+        return new ImportBatchTransitionResult(ImportBatchTransitionOutcome.Applied, from, target);
+    }
+
+    /// <summary>
+    /// <see cref="IsRecordNotFound"/> for the BFF's batch reads (task 048: the operate capability's ownership read), so "does not exist"
+    /// is decided by one test, not a second copy.
+    /// </summary>
+    public static bool IsRecordNotFoundFault(Exception ex) => IsRecordNotFound(ex);
 
     /// <summary>True for Dataverse's ObjectDoesNotExist fault, or an exception wrapping it. A timeout or an authorization fault is not "not found".</summary>
     internal static bool IsRecordNotFound(Exception ex)

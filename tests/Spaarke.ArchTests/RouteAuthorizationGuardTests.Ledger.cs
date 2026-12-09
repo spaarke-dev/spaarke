@@ -181,7 +181,10 @@ public partial class RouteAuthorizationGuardTests
             "POST /api/admin/onboarding/batches/{batchId}/approve (spaarke-data-onboarding-r1 task 036c, FR-03): approve a validated "
             + "import batch, behind AddImportBatchAuthorizationFilter (membership of the configured batch approver team; the caller from "
             + "WhoAmI over their own token, membership read app-only). Every refusal, fault or timeout is the same 403; inside, the "
-            + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404."),
+            + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404. Task 048 adds POST "
+            + "/api/admin/onboarding/batches (create; membership of the same team, every refusal 403) and PUT "
+            + "/api/admin/onboarding/batches/{batchId}/trigger-policy (membership AND the batch owned by that team; a non-member, an unknown "
+            + "batch and a foreign one are the same 404), behind the same filter with OnboardingCapability.OperateBatch."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -1391,6 +1394,8 @@ public partial class RouteAuthorizationGuardTests
     // POST /api/admin/onboarding/batches/{batchId:guid}/approve. Classified by GovernedFiles (RouteLevelGate), AdminMechanism
     // (AddImportBatchAuthorizationFilter) and AdminOnlyRoutes. The filter consults OnboardingCapabilityAuthority (DecisionServices: WhoAmI
     // through CallerRecordAccessProbe, then one app-only teammembership read), so it passes Rule B.
+    // 163 unchanged (2026-12-09, spaarke-data-onboarding-r1 task 048): two routes added to Api/Admin/OnboardingAdminEndpoints.cs
+    // (POST /batches, PUT /batches/{batchId:guid}/trigger-policy), no file added. AdminOnlyRoutes and the mechanism text updated.
     private const int ExpectedEndpointFileCount = 163;
 
     // =============================================================================================
@@ -1644,7 +1649,9 @@ public partial class RouteAuthorizationGuardTests
             "Membership of the configured onboarding batch approver team (OnboardingCapabilityAuthority): the caller's systemuserid "
             + "from WhoAmI over their own token, the team resolved as the ownership resolver resolves it (one non-default Owner team in "
             + "the customer subtree), one app-only teammembership read per call; any fault, timeout, empty WhoAmI, or missing or "
-            + "ambiguous team is the same 403. No cache. spaarke-data-onboarding-r1 task 036c."),
+            + "ambiguous team is the same 403. No cache. spaarke-data-onboarding-r1 task 036c. Task 048 (OperateBatch): the same team, by id "
+            + "only; on a route naming a batch, the batch must also be owned by that team (one app-only read of its ownerid), and a "
+            + "non-member, an unknown batch or a foreign one are one 404."),
         new AdminMechanism("AddExternalAccessAdministratorAuthorizationFilter",
             "Membership of the standing-grant administrators field security profile, direct or through a team "
             + "(ExternalAccessAdministratorAuthority): the caller's systemuserid from WhoAmI over their own token, the profile "
@@ -1998,6 +2005,8 @@ public partial class RouteAuthorizationGuardTests
             new[]
             {
                 "POST /api/admin/onboarding/batches/{batchId:guid}/approve",
+                "POST /api/admin/onboarding/batches",
+                "PUT /api/admin/onboarding/batches/{batchId:guid}/trigger-policy",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "

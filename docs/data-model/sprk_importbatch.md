@@ -18,7 +18,7 @@ User-owned (like `sprk_processingjob`), primary name `sprk_name` (text 200), aud
 
 ## Fields
 
-Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ownerid`, `statecode`, `statuscode`, `versionnumber`) are added by Dataverse and not listed. **Writer** is the only code that writes the column, always through the server write path (BFF or onboarding job).
+Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ownerid`, `statecode`, `statuscode`, `versionnumber`) are added by Dataverse and not listed. **Owner (owner D-ON-24, task 048):** a batch is created by the BFF only (`POST /api/admin/onboarding/batches`) and owned by the configured batch approver team, bound by its id (`OnboardingAdmin:BatchApproverTeamId`); `RecordOwnershipResolver` decides it, and no caller chooses it. **Writer** is the only code that writes the column, always through the server write path (BFF or onboarding job).
 
 | Display name | Logical name | Type | Writer | Description |
 |---|---|---|---|---|
@@ -43,7 +43,7 @@ Standard audit fields (`createdon`, `createdby`, `modifiedon`, `modifiedby`, `ow
 | Crosswalk Open Uncovered | `sprk_crosswalkopenuncovered` | Whole number | Job at validate | Open docket rows that are not Confirmed or Custom. Null means the batch has no docket rows. Above 0 blocks Validated on a Main or Delta batch (FR-22, NFR-11). |
 | Table Counts | `sprk_tablecounts` | Multiline text (100,000) | Job | JSON per table: in, rejected, created, updated. Counts only. |
 | Run Metrics | `sprk_runmetrics` | Multiline text (100,000) | Job | JSON: rows per second, 429 count, Retry-After total, DOP hint, chunk failures (NFR-09). Metrics only. |
-| Trigger Policy Request | `sprk_triggerpolicyrequest` | Multiline text (100,000) | BFF (task 048), never with a status move | The operator's preset request, as JSON (D-ON-23). Predicates and codes only. |
+| Trigger Policy Request | `sprk_triggerpolicyrequest` | Multiline text (100,000) | BFF (task 048: the create, and `PUT .../trigger-policy` while Draft, Staged or Validated) | The operator's preset request, as canonical JSON (D-ON-23). Predicates and codes only. On a Validated batch the same conditional update moves it back to Staged (with `sprk_stagedby` = the caller), so the changed policy is validated again before approval. |
 | Trigger Policy | `sprk_triggerpolicy` | Multiline text (100,000) | Job at validate (task 034) | The canonical expanded per-table policy: status in, date on or after the cutoff, type in or not in. |
 | Trigger Policy Hash | `sprk_triggerpolicyhash` | Text (64) | BFF at approve (task 036c); cleared by a re-map | SHA-256 (hex) of the policy the approval covered. |
 | Flagged Row Count | `sprk_flaggedrowcount` | Whole number | Job at load (tasks 044, 037) | Rows stamped Don't Monitor. |

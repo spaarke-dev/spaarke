@@ -1,0 +1,345 @@
+using System.Data;
+using System.ServiceModel;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Onboarding;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Onboarding;
+
+/// <summary>
+/// spaarke-data-onboarding-r1 task 048: <see cref="OnboardingBatchCreateService"/> over the REAL batch store, with Dataverse and the
+/// ownership resolver as the doubles (the resolver's own batch-row rule is proved in <c>ImportBatchDecisionOwnerTests</c>), and the
+/// strict request parsing of <see cref="OnboardingBatchRequests"/>. Every refusal is proved to write nothing.
+/// </summary>
+public sealed class OnboardingBatchCreateServiceTests
+{
+    private static readonly Guid Team = Guid.Parse("00480000-0000-4000-8000-0000000000e1");
+    private static readonly Guid Caller = Guid.Parse("00480000-0000-4000-8000-0000000000a1");
+    private static readonly DateTimeOffset Now = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+    private const string Request = """{"preset":"delta"}""";
+    private const string OtherRequest = """{"preset":"initial-import","recordCutoff":"2026-12-01"}""";
+    private const string RowVersion = "7001";
+
+    private static readonly OnboardingBatchCreateInput Input = new(
+        "Acme main load 1", "acme", "legacy-pm", ImportBatchKind.Main, new DateOnly(2027, 1, 15), Request);
+
+    private sealed class Rig
+    {
+        public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Strict);
+        public Mock<IRecordOwnershipResolver> Ownership { get; } = new(MockBehavior.Strict);
+        public List<Entity> Creates { get; } = [];
+        public List<RecordOwnershipContext> Questions { get; } = [];
+        public List<(Guid Id, string Version, Dictionary<string, object> Fields)> Updates { get; } = [];
+        public Exception? CreateFault { get; set; }
+        public Exception? UpdateFault { get; set; }
+        public Entity? Stored { get; set; }
+        public RecordOwnerResolution Owner { get; set; } = RecordOwnerResolution.Owned(Team);
+        public OnboardingBatchCreateService Service { get; }
+
+        public Rig()
+        {
+            Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((RecordOwnershipContext context, CancellationToken _) =>
+                {
+                    Questions.Add(context);
+                    return Owner;
+                });
+            Entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+                .Returns((Entity entity, CancellationToken _) =>
+                {
+                    if (CreateFault is { } fault) return Task.FromException<Guid>(fault);
+                    Creates.Add(entity);
+                    return Task.FromResult(entity.Id);
+                });
+            Entities.Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string[] _, CancellationToken _) => Stored is { } row && row.Id == id
+                    ? Task.FromResult(row)
+                    : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147220969 })));
+            Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    ImportBatchStore.EntityName, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    if (UpdateFault is { } fault) return Task.FromException(fault);
+                    Updates.Add((id, version, fields));
+                    return Task.CompletedTask;
+                });
+            var store = new ImportBatchStore(Entities.Object, new FakeTimeProvider(Now), NullLogger<ImportBatchStore>.Instance);
+            Service = new OnboardingBatchCreateService(Entities.Object, Ownership.Object, store, NullLogger<OnboardingBatchCreateService>.Instance);
+        }
+    }
+
+    /// <summary>The batch row as Dataverse would return it after <see cref="Input"/> was created by the team.</summary>
+    private static Entity ExistingRow(OnboardingBatchCreateInput input, Guid? ownerTeam = null, ImportBatchStatus status = ImportBatchStatus.Draft) =>
+        new(ImportBatchStore.EntityName, ImportBatchStore.BatchIdFor(input.CustomerId, input.Name))
+        {
+            RowVersion = RowVersion,
+            [ImportBatchStore.NameColumn] = input.Name,
+            [ImportBatchStore.CustomerIdColumn] = input.CustomerId,
+            [ImportBatchStore.SourceSystemColumn] = input.SourceSystem,
+            [ImportBatchStore.BatchKindColumn] = new OptionSetValue((int)input.Kind),
+            [ImportBatchStore.CutoverDateColumn] = input.CutoverDate.ToDateTime(TimeOnly.MinValue),
+            [ImportBatchStore.TriggerPolicyRequestColumn] = input.TriggerPolicyRequest,
+            [ImportBatchStore.OwnerColumn] = new EntityReference("team", ownerTeam ?? Team),
+            [ImportBatchStore.StatusColumn] = new OptionSetValue((int)status),
+        };
+
+    private static readonly FaultException<OrganizationServiceFault> DuplicateKey = new(new OrganizationServiceFault { ErrorCode = -2147220937 });
+
+    // ── Create ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "048: a create writes one Draft batch owned by the resolved team, the caller as person, the request, and no policy or hash")]
+    public async Task Create_WritesTheDraftBatch()
+    {
+        var rig = new Rig();
+
+        var result = await rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingBatchCreateOutcome.Created);
+        result.Status.Should().Be(ImportBatchStatus.Draft);
+        var row = rig.Creates.Should().ContainSingle().Which;
+        row.LogicalName.Should().Be(ImportBatchStore.EntityName);
+        row.Id.Should().Be(ImportBatchStore.BatchIdFor("acme", "Acme main load 1")).And.Be(result.BatchId);
+        row.GetAttributeValue<EntityReference>(ImportBatchStore.OwnerColumn).Should().BeEquivalentTo(new EntityReference("team", Team));
+        row.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).Id.Should().Be(Caller);
+        row.GetAttributeValue<OptionSetValue>(ImportBatchStore.StatusColumn).Value.Should().Be((int)ImportBatchStatus.Draft);
+        row.GetAttributeValue<OptionSetValue>(ImportBatchStore.BatchKindColumn).Value.Should().Be(100000001);
+        row.GetAttributeValue<DateTime>(ImportBatchStore.CutoverDateColumn).Should().Be(new DateTime(2027, 1, 15));
+        row.GetAttributeValue<string>(ImportBatchStore.TriggerPolicyRequestColumn).Should().Be(Request);
+        row.Attributes.Keys.Should().NotContain([ImportBatchStore.TriggerPolicyColumn, ImportBatchStore.TriggerPolicyHashColumn, ImportBatchStore.StagedByColumn]);
+        rig.Questions.Should().ContainSingle().Which.ChildEntityLogicalName.Should().Be(ImportBatchStore.EntityName,
+            "the owner is the resolver's answer for a batch row, never a caller's choice");
+    }
+
+    [Fact(DisplayName = "048 must-fire: a resolver refusal creates nothing (OwnerUnresolved)")]
+    public async Task Create_OwnerRefused_CreatesNothing()
+    {
+        var rig = new Rig { Owner = RecordOwnerResolution.Refused(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved, "unset") };
+
+        var result = await rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingBatchCreateOutcome.OwnerUnresolved);
+        rig.Creates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048 must-fire: Dataverse refusing the team as owner (0x80040299) is ApproverRoleMissing, not a 500")]
+    public async Task Create_TeamLacksTheRole_IsApproverRoleMissing()
+    {
+        var rig = new Rig { CreateFault = new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = OnboardingBatchCreateService.OwnerLacksPrivilegeErrorCode }) };
+
+        var result = await rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingBatchCreateOutcome.ApproverRoleMissing);
+    }
+
+    [Fact(DisplayName = "048: a repeat with equal fields under the same team is Existing and writes nothing")]
+    public async Task Create_ARepeat_IsExisting()
+    {
+        var rig = new Rig { CreateFault = DuplicateKey, Stored = ExistingRow(Input, status: ImportBatchStatus.Staged) };
+
+        var result = await rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingBatchCreateOutcome.Existing);
+        result.Status.Should().Be(ImportBatchStatus.Staged);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    public static TheoryData<string> Differences() => new() { "source", "kind", "cutover", "request", "owner" };
+
+    [Theory(DisplayName = "048 must-fire: a repeat that differs in any field, or under another owner, is Conflict and writes nothing")]
+    [MemberData(nameof(Differences))]
+    public async Task Create_ADifferentRepeat_IsConflict(string difference)
+    {
+        var stored = difference switch
+        {
+            "source" => ExistingRow(Input with { SourceSystem = "other" }),
+            "kind" => ExistingRow(Input with { Kind = ImportBatchKind.Delta }),
+            "cutover" => ExistingRow(Input with { CutoverDate = new DateOnly(2027, 2, 1) }),
+            "request" => ExistingRow(Input with { TriggerPolicyRequest = OtherRequest }),
+            _ => ExistingRow(Input, ownerTeam: Guid.NewGuid()),
+        };
+        var rig = new Rig { CreateFault = DuplicateKey, Stored = stored };
+
+        var result = await rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingBatchCreateOutcome.Conflict);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048 must-fire: a create failure that is not a duplicate (the row cannot be read) surfaces, never a silent success")]
+    public async Task Create_AnotherFailure_Rethrows()
+    {
+        var rig = new Rig { CreateFault = new TimeoutException("dataverse") };
+
+        var act = () => rig.Service.CreateAsync(Input, Caller, CancellationToken.None);
+
+        await act.Should().ThrowAsync<TimeoutException>();
+    }
+
+    [Fact(DisplayName = "048: a Correction batch and an empty person are refused before anything is asked")]
+    public async Task Create_GuardsItsInputs()
+    {
+        var rig = new Rig();
+
+        await rig.Service.Invoking(s => s.CreateAsync(Input with { Kind = ImportBatchKind.Correction }, Caller, CancellationToken.None))
+            .Should().ThrowAsync<ArgumentException>();
+        await rig.Service.Invoking(s => s.CreateAsync(Input, Guid.Empty, CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
+        rig.Questions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048: the batch id is stable for customer + name and differs when either differs")]
+    public void TheBatchId_IsNameBased()
+    {
+        var id = ImportBatchStore.BatchIdFor("acme", "Main 1");
+
+        ImportBatchStore.BatchIdFor("acme", "Main 1").Should().Be(id);
+        ImportBatchStore.BatchIdFor("acme", "Main 2").Should().NotBe(id);
+        ImportBatchStore.BatchIdFor("acmf", "Main 1").Should().NotBe(id);
+        ImportBatchStore.BatchIdFor("acme", "main 1").Should().NotBe(id, "the name is compared as written");
+        id.ToString()[14].Should().Be('5', "a version 5 (name-based) Guid");
+    }
+
+    // ── Trigger policy request ───────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "048: in Draft and Staged the request alone is stored, conditioned on the row version")]
+    [InlineData(ImportBatchStatus.Draft)]
+    [InlineData(ImportBatchStatus.Staged)]
+    public async Task Policy_DraftOrStaged_StoresTheRequestOnly(ImportBatchStatus status)
+    {
+        var rig = new Rig { Stored = ExistingRow(Input, status: status) };
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Stored);
+        result.Status.Should().Be(status);
+        var (id, version, fields) = rig.Updates.Should().ContainSingle().Which;
+        id.Should().Be(rig.Stored.Id);
+        version.Should().Be(RowVersion);
+        fields.Should().BeEquivalentTo(new Dictionary<string, object> { [ImportBatchStore.TriggerPolicyRequestColumn] = OtherRequest });
+    }
+
+    [Fact(DisplayName = "048: on a Validated batch the request, the move to Staged, its time and the caller as stager are ONE write")]
+    public async Task Policy_Validated_MovesToStagedInTheSameWrite()
+    {
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Validated) };
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Stored);
+        result.Status.Should().Be(ImportBatchStatus.Staged);
+        var fields = rig.Updates.Should().ContainSingle().Which.Fields;
+        fields[ImportBatchStore.TriggerPolicyRequestColumn].Should().Be(OtherRequest);
+        ((OptionSetValue)fields[ImportBatchStore.StatusColumn]).Value.Should().Be((int)ImportBatchStatus.Staged);
+        fields[ImportBatchStore.StatusChangedOnColumn].Should().Be(Now.UtcDateTime);
+        ((EntityReference)fields[ImportBatchStore.StagedByColumn]).Id.Should().Be(Caller);
+        fields.Keys.Should().NotContain([ImportBatchStore.TriggerPolicyColumn, ImportBatchStore.TriggerPolicyHashColumn]);
+    }
+
+    public static TheoryData<ImportBatchStatus> PastValidation() => new()
+    {
+        ImportBatchStatus.Approved, ImportBatchStatus.Loading, ImportBatchStatus.Loaded, ImportBatchStatus.Verified,
+        ImportBatchStatus.Baselining, ImportBatchStatus.Released, ImportBatchStatus.Failed, ImportBatchStatus.RolledBack,
+    };
+
+    [Theory(DisplayName = "048 must-fire: past validation the request is WrongState and nothing is written")]
+    [MemberData(nameof(PastValidation))]
+    public async Task Policy_PastValidation_IsWrongState(ImportBatchStatus status)
+    {
+        var rig = new Rig { Stored = ExistingRow(Input, status: status) };
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.WrongState);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048: an equal request is Unchanged and writes nothing; a Validated batch stays validated")]
+    public async Task Policy_Equal_IsUnchanged()
+    {
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Validated) };
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, Request, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Unchanged);
+        result.Status.Should().Be(ImportBatchStatus.Validated);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "048 must-fire: a lost race (the row version moved) is Changed")]
+    public async Task Policy_LostRace_IsChanged()
+    {
+        var rig = new Rig { Stored = ExistingRow(Input, status: ImportBatchStatus.Draft), UpdateFault = new DBConcurrencyException("moved") };
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(rig.Stored.Id, OtherRequest, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.Changed);
+    }
+
+    [Fact(DisplayName = "048: a batch that vanished after the filter is NotFound")]
+    public async Task Policy_Vanished_IsNotFound()
+    {
+        var rig = new Rig();
+
+        var result = await rig.Service.SetTriggerPolicyRequestAsync(Guid.NewGuid(), OtherRequest, Caller, CancellationToken.None);
+
+        result.Outcome.Should().Be(OnboardingPolicyRequestOutcome.NotFound);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    // ── Request parsing ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    private static (string? Canonical, OnboardingBatchRequests.Refusal? Refusal) Parse(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return OnboardingBatchRequests.ParsePolicyRequest(document.RootElement);
+    }
+
+    [Theory(DisplayName = "048: a request is stored in one canonical spelling whatever its property order or spacing")]
+    [InlineData("""{ "preset" : "delta" }""", """{"preset":"delta"}""")]
+    [InlineData("""{"recordCutoff":"2026-12-01","preset":"initial-import"}""", """{"preset":"initial-import","recordCutoff":"2026-12-01"}""")]
+    public void TheRequest_IsCanonical(string json, string canonical)
+    {
+        Parse(json).Canonical.Should().Be(canonical);
+    }
+
+    [Fact(DisplayName = "048: a custom document is stored as its canonical policy, so two spellings of one policy are equal")]
+    public void ACustomDocument_IsCanonical()
+    {
+        const string Document = """
+            { "tables": { "sprk_matter": { "liveWhen": [ { "when": [ { "statusIn": [ "1" ] } ], "name": "open" } ] } },
+              "schemaVersion": 1, "columns": { "sprk_matter": { "sprk_matterstatus": "status" } }, "default": "baseline" }
+            """;
+        var policy = ImportTriggerPolicy.Parse(Document);
+
+        var (canonical, refusal) = Parse($$"""{"preset":"custom","document":{{Document}}}""");
+
+        refusal.Should().BeNull();
+        canonical.Should().Be($$"""{"document":{{policy.ToCanonicalJson()}},"preset":"custom"}""");
+        canonical.Should().NotContain(" ", "the stored request is the canonical, unspaced spelling");
+    }
+
+    [Theory(DisplayName = "048 must-fire: a malformed request is refused naming the field")]
+    [InlineData("""{"preset":"initial-import","recordCutoff":"2026-02-30"}""", "recordCutoff")]
+    [InlineData("""{"preset":"initial-import","recordCutoff":"2026-12-01T00:00:00"}""", "recordCutoff")]
+    [InlineData("""{"preset":"custom","document":"{}"}""", "document")]
+    [InlineData("""{"preset":"custom","document":{"schemaVersion":99}}""", "document")]
+    [InlineData("""{"preset":"custom","document":{"schemaVersion":1},"recordCutoff":"2026-12-01"}""", "recordCutoff")]
+    [InlineData("""{"preset":"delta","preset":"delta"}""", "request")]
+    [InlineData("""{"preset":1}""", "preset")]
+    [InlineData("""{}""", "preset")]
+    [InlineData("""[]""", "request")]
+    public void AMalformedRequest_IsRefused(string json, string field)
+    {
+        var (canonical, refusal) = Parse(json);
+
+        canonical.Should().BeNull();
+        refusal!.Field.Should().Be(field);
+    }
+}

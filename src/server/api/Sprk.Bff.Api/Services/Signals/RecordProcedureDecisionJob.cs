@@ -232,6 +232,7 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             [DecisionRecordRefusalReason.BillingRecordLookupFailed] = RecordProcedureRefusalClass.Retryable,   // a lookup fault
             [DecisionRecordRefusalReason.GateRecordLookupFailed] = RecordProcedureRefusalClass.Retryable,      // a lookup fault
             [DecisionRecordRefusalReason.ConditionClearedLookupFailed] = RecordProcedureRefusalClass.Retryable, // a lookup fault
+            [DecisionRecordRefusalReason.ImportBatchLookupFailed] = RecordProcedureRefusalClass.Retryable,     // a lookup fault (onboarding 036c's approval record)
             [DecisionRecordRefusalReason.GateRecordFailed] = RecordProcedureRefusalClass.Retryable,            // an unclassified fault
             [DecisionRecordRefusalReason.GateEnqueueFailed] = RecordProcedureRefusalClass.Retryable,           // a queue fault
             [DecisionRecordRefusalReason.SecureOwnerMismatch] = RecordProcedureRefusalClass.Retryable,         // metered after a create; a retry finds the record

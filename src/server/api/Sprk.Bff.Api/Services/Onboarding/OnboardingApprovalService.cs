@@ -65,8 +65,9 @@ public sealed record OnboardingApprovalResult(
 /// the same approved inputs, approved by this caller, is the idempotent repeat (200, nothing written). Anything else is 409 WRONG_STATE.</item>
 /// <item>The request's report hash and mapping version equal the batch's, and its policy hash equals the hash of the stored policy
 /// (<see cref="ImportBatchStateMachine.PolicyHashOf"/>), else 409 CHANGED.</item>
-/// <item>Four-eyes (switch on): the approver against <c>sprk_stagedby</c> and the <c>sprk_createdbyperson</c> of EVERY stage run of the
-/// batch. Any unknown person: 409 STAGER_UNKNOWN. A match: 403 FOUR_EYES_REQUIRED. Switch off: both are recorded.</item>
+/// <item>Four-eyes (switch on): the approver against the batch's own <c>sprk_createdbyperson</c> (task 048: the creator chose the trigger
+/// policy request), <c>sprk_stagedby</c> and the <c>sprk_createdbyperson</c> of EVERY stage run of the batch. Any unknown person: 409
+/// STAGER_UNKNOWN. A match: 403 FOUR_EYES_REQUIRED. Switch off: the stager and run persons are recorded.</item>
 /// <item>The staged report: size capped before the read, SHA-256 compared with <c>sprk_reporthash</c> before anything is copied, and the
 /// policy hash it states compared with the request. A mismatch: 409 CHANGED, nothing copied.</item>
 /// <item>Copy the report as a Servable <c>sprk_storedfile</c> under the batch (deterministic id from the batch and the report hash).</item>
@@ -165,7 +166,7 @@ public class OnboardingApprovalService
             return NotFound();
         }
 
-        var batch = await _store.ReadAsync(batchId, extraColumns: null, ct).ConfigureAwait(false);
+        var batch = await _store.ReadAsync(batchId, [ImportBatchStore.CreatedByPersonColumn], ct).ConfigureAwait(false);
         if (batch is null)
         {
             return NotFound();
@@ -201,19 +202,23 @@ public class OnboardingApprovalService
         var runPersons = await StageRunPersonsAsync(batchId, ct).ConfigureAwait(false);
         if (options.RequireFourEyes)
         {
+            // Task 048 (uac-r2 2026-12-09, answer d): the batch's creator chose content the approval covers (the trigger policy request,
+            // the source system), so the creator is barred as the stager and the runs' persons are. Unknown fails closed, as they do.
+            var creator = batch.Extra.TryGetValue(ImportBatchStore.CreatedByPersonColumn, out var created) && created is Guid id ? id : (Guid?)null;
             if (runPersons is null || batch.StagedById is not { } stager || stager == Guid.Empty || runPersons.Count == 0
-                || runPersons.Any(p => p is null || p == Guid.Empty))
+                || runPersons.Any(p => p is null || p == Guid.Empty) || creator is null || creator == Guid.Empty)
             {
-                _logger.LogWarning("Import batch {BatchId}: four-eyes is on and a person who staged or validated it is unknown; not approved", batchId);
+                _logger.LogWarning(
+                    "Import batch {BatchId}: four-eyes is on and a person who created, staged or validated it is unknown; not approved", batchId);
                 return new OnboardingApprovalResult(OnboardingApprovalOutcome.StagerUnknown, StagerUnknownCode,
-                    "Who staged or validated this batch is not known, so it cannot be approved while four-eyes is on.");
+                    "Who created, staged or validated this batch is not known, so it cannot be approved while four-eyes is on.");
             }
 
-            if (stager == approverSystemUserId || runPersons.Contains(approverSystemUserId))
+            if (creator == approverSystemUserId || stager == approverSystemUserId || runPersons.Contains(approverSystemUserId))
             {
-                _logger.LogInformation("Import batch {BatchId}: the approver staged or validated it; four-eyes refuses", batchId);
+                _logger.LogInformation("Import batch {BatchId}: the approver created, staged or validated it; four-eyes refuses", batchId);
                 return new OnboardingApprovalResult(OnboardingApprovalOutcome.FourEyesRequired, FourEyesRequiredCode,
-                    "A person who staged or validated this batch cannot approve it.");
+                    "A person who created, staged or validated this batch cannot approve it.");
             }
         }
 

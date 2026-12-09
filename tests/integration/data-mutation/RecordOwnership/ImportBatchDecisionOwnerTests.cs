@@ -719,4 +719,64 @@ public sealed class ImportBatchDecisionOwnerTests
         team.IsResolved.Should().BeTrue(team.Reason);
         team.TeamId.Should().Be(ApproverTeam);
     }
+
+    // ── 7. The batch row itself (task 048, owner D-ON-24): the approver team, by id only ─────────────────────────────────
+
+    /// <summary>A new batch row as OnboardingBatchCreateService asks about it: its own fields, no lookup that files it.</summary>
+    private static RecordOwnershipContext NewBatchRow() =>
+        RecordOwnershipContext.ForChild(new Entity(ImportBatch, Guid.NewGuid())
+        {
+            ["sprk_name"] = "acme main load",
+            ["sprk_customerid"] = "acme",
+            ["sprk_batchkind"] = new OptionSetValue(100000001),
+        }) with
+        { CallerSystemUserId = Directory.CallerUserId };
+
+    [Fact(DisplayName = "048 must-not-fire: a new import batch row is owned by the approver team configured by id")]
+    public async Task ANewBatchRow_IsTheApproverTeams_ById()
+    {
+        _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey] = ApproverTeam.ToString();
+        TheApproverTeamExists();
+
+        var context = NewBatchRow();
+        var answer = await Ask(Resolver(), context);
+
+        context.Parents.Should().BeEmpty("a batch is filed under nothing");
+        answer.IsOwned.Should().BeTrue(answer.Reason);
+        answer.OwningTeamId.Should().Be(ApproverTeam);
+        answer.IsSecureOwner.Should().BeFalse();
+        answer.OwningTeamId.Should().NotBe(Directory.ChildTeam, "never the caller's business-unit team");
+    }
+
+    [Fact(DisplayName = "048 must-fire: a batch row with the approver team configured by NAME only refuses (K-a), never the caller's unit team")]
+    public async Task ANewBatchRow_ByNameOnly_Refuses()
+    {
+        ConfigureByName();
+        TheApproverTeamExists();
+
+        var answer = await Ask(Resolver(), NewBatchRow());
+
+        answer.RefusalCode.Should().Be(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved, answer.Reason);
+        answer.OwningTeamId.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "048 must-fire: a batch row with no approver team configured refuses; the business-unit fallback is never reached")]
+    public async Task ANewBatchRow_Unconfigured_Refuses()
+    {
+        var answer = await Ask(Resolver(), NewBatchRow());
+
+        answer.RefusalCode.Should().Be(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved, answer.Reason);
+        answer.OwningTeamId.Should().NotBe(Directory.ChildTeam);
+    }
+
+    [Fact(DisplayName = "048 must-fire: an approver team configured by id outside the customer subtree refuses the batch row too")]
+    public async Task ANewBatchRow_TeamOutsideTheCustomer_Refuses()
+    {
+        _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey] = ApproverTeam.ToString();
+        TheApproverTeamExists(Directory.SecureBu);
+
+        var answer = await Ask(Resolver(), NewBatchRow());
+
+        answer.RefusalCode.Should().Be(RecordOwnerRefusal.ImportBatchApproverTeamUnresolved, answer.Reason);
+    }
 }

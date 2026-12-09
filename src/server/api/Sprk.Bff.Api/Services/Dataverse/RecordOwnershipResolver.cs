@@ -2902,6 +2902,28 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             $"the import batch approver team cannot be resolved ({team.Status}: {team.Reason})");
     }
 
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 048 (owner D-ON-24, 2026-12-09): the owner of an import batch row itself — the configured batch
+    /// approver team, bound by its immutable id ONLY (uac-r2 gate K-a, as the approval capability: a team found by name could be
+    /// renamed and replaced). No <see cref="ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey"/> refuses
+    /// (<see cref="RecordOwnerRefusal.ImportBatchApproverTeamUnresolved"/>) without reading; with it, the team is resolved exactly as
+    /// for the rows filed under a batch (<see cref="ImportBatchApproverTeamAsync"/>). Never another team; a read fault propagates.
+    /// </summary>
+    private async Task<RecordOwnerResolution> ImportBatchRowOwnerAsync(CancellationToken ct)
+    {
+        if (ConfiguredOwnerTeamReference.ImportBatchApprover(_configuration).TeamId is null)
+        {
+            _logger.LogError(
+                "Refusing to resolve the owner of an import batch: the batch approver team is not configured by id ({TeamIdKey}); a name "
+                + "and business unit alone are not used for the batch row.", ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.ImportBatchApproverTeamUnresolved,
+                "the import batch approver team is not configured by its id");
+        }
+
+        return await ImportBatchApproverTeamAsync(ct).ConfigureAwait(false);
+    }
+
     /// <summary>The owner decision alone — <see cref="ResolveOwnerAsync"/> without the person who asked.</summary>
     /// <param name="committedParentReads">#2143 round 3 (K1): <c>true</c> on the re-file path only — every parent fact
     /// (owning business unit, owning team, <c>sprk_issecure</c>, a parent's own filing) is read committed
@@ -2915,6 +2937,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // secure decision (ContactOwnerAsync).
         if (string.Equals(context.ChildEntityLogicalName, ContactEntity, StringComparison.OrdinalIgnoreCase))
             return await ContactOwnerAsync(parents, context, committedParentReads, ct).ConfigureAwait(false);
+
+        // spaarke-data-onboarding-r1 task 048 (owner D-ON-24, 2026-12-09): an import batch ROW is owned by the configured batch
+        // approver team, so its approvers read it through team ownership. It is a non-secure core with no ownership parent of its own;
+        // without this rule a new batch would fall to the acting user's business-unit team (the fallback below).
+        if (string.Equals(context.ChildEntityLogicalName, ImportBatchEntity, StringComparison.OrdinalIgnoreCase))
+            return await ImportBatchRowOwnerAsync(ct).ConfigureAwait(false);
 
         // #2468: a DOCUMENT whose primary parent is a communication filed under nothing. Such a communication keeps its
         // creating identity (E1: the application user, or a root team) — a technical owner, never the family the document
@@ -5167,8 +5195,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         // spaarke-data-onboarding-r1 task 036a (uac-r2 rulings 2026-12-08): an import batch is a parent whose ANSWER is the configured
         // batch approver team, for every row filed under it (the approval Decision Record, the report StoredFile, the stage runs): one
-        // answer per parent. Secure-if-any over every parent still comes first; the batch itself (owned by the onboarding identity) is
-        // never looked through to its own lookups, and the answer is no business unit's default team.
+        // answer per parent. Secure-if-any over every parent still comes first; the batch itself (owned by the same approver team, task
+        // 048, owner D-ON-24) is never looked through to its own lookups, and the answer is no business unit's default team.
         if (string.Equals(facts[0].Parent.EntityLogicalName, ImportBatchEntity, StringComparison.OrdinalIgnoreCase))
         {
             if (await SecureDecisionAsync(facts, context, committedReads, ct).ConfigureAwait(false) is { } secureOverBatch)

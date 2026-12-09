@@ -35,6 +35,7 @@ public sealed class OnboardingApprovalServiceTests
     private static readonly Guid OtherApprover = Guid.Parse("0036c000-0000-4000-8000-0000000000a2");
     private static readonly Guid Stager = Guid.Parse("0036c000-0000-4000-8000-0000000000c1");
     private static readonly Guid Validator = Guid.Parse("0036c000-0000-4000-8000-0000000000c2");
+    private static readonly Guid Creator = Guid.Parse("0036c000-0000-4000-8000-0000000000c3");
     private const string Policy = "{\"preset\":\"initial-import\",\"rules\":[]}";
     private const string StagingContainer = "onboarding-staging";
     private const string Token = "caller-token";
@@ -65,10 +66,17 @@ public sealed class OnboardingApprovalServiceTests
         public CapturingLogger Log { get; } = new();
         private int _version = 7001;
 
-        public World(ImportBatchStatus status = ImportBatchStatus.Validated, Guid? stagedBy = null, bool noStager = false)
+        public World(ImportBatchStatus status = ImportBatchStatus.Validated, Guid? stagedBy = null, bool noStager = false,
+            Guid? createdBy = null, bool noCreator = false)
         {
             SetReport(PolicyHash);
             BatchRow = Row(status, noStager ? null : stagedBy ?? Stager);
+            if (!noCreator)
+            {
+                // Task 048: the batch's own creator (the operator who chose its trigger policy request).
+                BatchRow[ImportBatchStore.CreatedByPersonColumn] = new EntityReference("systemuser", createdBy ?? Creator);
+            }
+
             Runs.Add(Run(Stager));
             Runs.Add(Run(Validator));
             Probe.Grant(StoredFileSchema.ImportBatchEntitySet, Batch, AccessRights.Read);
@@ -449,13 +457,36 @@ public sealed class OnboardingApprovalServiceTests
         world.NothingWritten();
     }
 
-    [Theory(DisplayName = "036c must-fire: with four-eyes on, an unknown stager or run person is STAGER_UNKNOWN; nothing is written")]
+    [Fact(DisplayName = "048 must-fire: with four-eyes on, the batch's creator (who chose its trigger policy) cannot approve; nothing is written")]
+    public async Task FourEyesOn_TheCreator_IsRefused()
+    {
+        var world = new World(createdBy: Approver);
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "048 must-not-fire: with four-eyes off, the creator may approve")]
+    public async Task FourEyesOff_TheCreatorMayApprove()
+    {
+        var world = new World(createdBy: Approver);
+        world.Options.RequireFourEyes = false;
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+    }
+
+    [Theory(DisplayName = "036c/048 must-fire: with four-eyes on, an unknown creator, stager or run person is STAGER_UNKNOWN; nothing is written")]
     [InlineData("no-stagedby")]
     [InlineData("a-run-without-a-person")]
     [InlineData("no-runs")]
+    [InlineData("no-creator")]
     public async Task FourEyesOn_AnUnknownPerson_IsStagerUnknown(string shape)
     {
-        var world = new World(noStager: shape == "no-stagedby");
+        var world = new World(noStager: shape == "no-stagedby", noCreator: shape == "no-creator");
         if (shape == "a-run-without-a-person") world.Runs.Add(World.Run(null));
         if (shape == "no-runs") world.Runs.Clear();
 

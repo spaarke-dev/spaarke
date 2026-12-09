@@ -63,6 +63,9 @@ public class RecordOwnerAssignmentCensusTests
         // ebilling-r1 task 086 (procedure model 5.2): an invoice's Stored File is its invoice's child (a leaf; SecureChildLineage). The
         // table also holds Procedure-source and export files, which name no invoice; every create of the table is censused.
         "sprk_storedfile",
+        // spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08: "counted in the census"): an import batch, a non-secure core like the
+        // service request; census-only (no lineage row, no role entry). Its one create routes its owner (owner D-ON-24).
+        "sprk_importbatch",
     };
 
     private enum Disposition
@@ -249,6 +252,14 @@ public class RecordOwnerAssignmentCensusTests
             + "Queued), the ONLY stage-run create (the job creates none; ImportBatchStageRuns has no create). ForChild over the row's own "
             + "sprk_importbatch lookup (036a's rule: the configured batch approver team); no method takes an owner id; a refusal throws "
             + "OnboardingStageRunOwnerRefusedException and creates nothing. Replaces round 1's create in ImportBatchStageRuns.cs."),
+        new CensusEntry("OnboardingBatchCreateService.cs", "sprk_importbatch", 1, Disposition.Waived,
+            "spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08/09, owner D-ON-24): CreateAsync, the ONLY create of an import batch "
+            + "(POST /api/admin/onboarding/batches). Like the Console door's service request it is a non-secure ROOT that names no parent "
+            + "record: its owner is still the resolver's answer (ForChild over the row; the resolver's table rule gives the configured batch "
+            + "approver team, bound by its id; OwnerWriteEntry below), no method takes an owner id, and a refusal creates nothing (409 "
+            + "ONBOARDING_OWNER_UNRESOLVED). It is never Secure-owned (the table rule returns before any fallback and the row has no parent), "
+            + "so it is not in the Secure Record Owner role set; it IS in the creator-person set (StampedOutsideCodifiedChildren).",
+            WaiverKind.Permanent),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -709,6 +720,9 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("OnboardingStageRunCreator.cs", "CreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): a stage run is owned from its import batch (ForChild over its "
             + "sprk_importbatch lookup, 036a's approver-team rule); the caller passes no owner and a refusal writes no row."),
+        new OwnerWriteEntry("OnboardingBatchCreateService.cs", "CreateAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-data-onboarding-r1 task 048 (owner D-ON-24): an import batch is owned by the team the resolver's sprk_importbatch table "
+            + "rule returned (the configured approver team, by id only); CreateAsync refuses when the resolution is not owned."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),
@@ -4608,6 +4622,8 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-data-onboarding-r1 task 036b round 2 (uac-r2 2026-12-08): the BFF create of a stage run records the calling person in
         // sprk_createdbyperson (and sprk_initiatedby); the approval's four-eyes check (task 036c) reads it on every run of the batch.
         new PersonBearingWriter("OnboardingStageRunCreator.cs", "CreateRunAsync", "the person starting the stage (callingPerson, the systemuser of the caller)"),
+        // spaarke-data-onboarding-r1 task 048: the batch create records the calling operator, resolved by the route's filter from their own token.
+        new PersonBearingWriter("OnboardingBatchCreateService.cs", "CreateAsync", "the operator creating the batch (callingPerson, the systemuser of the caller)"),
     };
 
     /// <summary>
@@ -4621,6 +4637,8 @@ public class RecordOwnerAssignmentCensusTests
             ["sprk_procedure"] = "ebilling-r1 task 081: a Procedure is a billing document filed under no record (model 5.1: owned by the "
                 + "admin's business-unit team, no parents); it records the admin who created it (model 13, O-23)",
             ["sprk_procedureversion"] = "ebilling-r1 task 081: a version of a Procedure, owned and recorded as the Procedure is",
+            ["sprk_importbatch"] = "spaarke-data-onboarding-r1 task 048: an import batch is a non-secure core owned by the configured approver "
+                + "team (owner D-ON-24), filed under no record; it records the operator who created it",
             // ebilling-r1 task 089a: sprk_ruleset and sprk_procedureassignment left this list; they are codified secure children now.
         };
 

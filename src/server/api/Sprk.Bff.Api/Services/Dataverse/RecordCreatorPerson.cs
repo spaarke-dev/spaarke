@@ -133,6 +133,11 @@ public static class RecordCreatorPerson
         // app-only and routes its owner through IRecordOwnershipResolver, so it records the person who asked when a door names one.
         // Added to scripts/Set-ChildRecordCreatorPersonSchema.ps1 in the same change (dry run / -Apply / -Verify on dev).
         "sprk_processingjob",
+        // spaarke-data-onboarding-r1 task 048 (uac-r2 2026-12-08): OnboardingBatchCreateService creates an import batch app-only for the
+        // calling operator and records them. 011's schema script created the column, secured with the same BFF-managed profile pair;
+        // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (check only). Not a secure child: the census lists it as stamped
+        // outside the codified set (RecordOwnerAssignmentCensusTests.StampedOutsideCodifiedChildren).
+        "sprk_importbatch",
     };
 
     /// <summary>Whether <paramref name="entityLogicalName"/> carries the column: a secure root or a stamped child table.</summary>
