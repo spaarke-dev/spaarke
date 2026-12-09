@@ -22,6 +22,7 @@ public class RecordOwnerLookupCacheTests
 {
     private static readonly Guid Unit = Guid.Parse("d1d1d1d1-0000-4000-8000-000000000001");
     private static readonly Guid Team = Guid.Parse("d1d1d1d1-0000-4000-8000-000000000002");
+    private static readonly Guid RefusedUnit = Guid.Parse("d1d1d1d1-0010-4010-8010-000000000003");
 
     private static RecordOwnerLookupCache RequestCache() => RecordOwnerLookupCache.ForRequest(new DefaultHttpContext())!;
 
@@ -228,6 +229,80 @@ public class RecordOwnerLookupCacheTests
             "the acting user's question took no pass cache before D1, so a pass reads per row there");
         (await Ask(RequestCache(), unfiled)).Should().Be((Rows, FakeDirectory.GeneralTeam), "a request reads not-found again");
         (await Ask(null, unfiled)).Should().Be((Rows, FakeDirectory.GeneralTeam));
+    }
+
+    // ── bff-performance-r1 task 010 (FR-06): a post-send job run keeps what a request keeps, no more ─────────────────────
+
+    [Fact]
+    public async Task AJobRun_KeepsFoundAnswersOnly_NotFoundAmbiguousAndARefusalAreReadAgain_AndTwoRunsShareNothing()
+    {
+        var run = RecordOwnerLookupCache.ForJobRun();
+        run.RequestScoped.Should().BeTrue("a run is under the request rule, not a pass's");
+        RecordOwnerLookupCache.ForJobRun().Should().NotBeSameAs(run, "each run builds its own");
+
+        var found = new Wire<RecordOwnerResolution>(_ => Task.FromResult(RecordOwnerResolution.Owned(Team)));
+        var unit = new Wire<(Guid?, bool)>(_ => Task.FromResult<(Guid?, bool)>((Unit, false)));
+        var missing = new Wire<(Guid?, bool)>(_ => Task.FromResult<(Guid?, bool)>((null, false)));
+        var ambiguous = new Wire<(Guid?, bool)>(_ => Task.FromResult<(Guid?, bool)>((null, true)));
+        var refused = new Wire<RecordOwnerResolution>(_ =>
+            Task.FromResult(RecordOwnerResolution.Refused(RecordOwnerRefusal.NoDefaultOwnerTeam, "no default team")));
+        var noTeam = new Wire<(Guid?, string?)>(_ => Task.FromResult<(Guid?, string?)>((null, "two teams")));
+        for (var i = 0; i < 3; i++)
+        {
+            await run.DefaultOwnerTeamAsync(Unit, found.Read);
+            await run.SecureBusinessUnitAsync("Secure Record", unit.Read);
+            await run.SecureBusinessUnitAsync("Missing", missing.Read);
+            await run.SecureBusinessUnitAsync("Twice", ambiguous.Read);
+            await run.DefaultOwnerTeamAsync(RefusedUnit, refused.Read);
+            await run.SecureOwnerTeamAsync("Secure Record", "Owners", noTeam.Read);
+        }
+
+        (found.Calls, unit.Calls).Should().Be((1, 1), "a found answer is read once per run");
+        (missing.Calls, ambiguous.Calls, refused.Calls, noTeam.Calls).Should().Be((3, 3, 3, 3),
+            "ADR-009: not found, ambiguous and a refusal are never kept; the next question reads again");
+
+        await RecordOwnerLookupCache.ForJobRun().DefaultOwnerTeamAsync(Unit, found.Read);
+        found.Calls.Should().Be(2, "the next run reads its own answer");
+
+        var fault = new Wire<(Guid?, bool)>(call => call == 1
+            ? Task.FromException<(Guid?, bool)>(new InvalidOperationException("Dataverse 503"))
+            : Task.FromResult<(Guid?, bool)>((Unit, false)));
+        var faulted = () => run.SecureBusinessUnitAsync("After a fault", fault.Read);
+        await faulted.Should().ThrowAsync<InvalidOperationException>();
+        (await run.SecureBusinessUnitAsync("After a fault", fault.Read)).Id.Should().Be(Unit);
+        fault.Calls.Should().Be(2, "a fault is not kept either");
+    }
+
+    /// <summary>Through the real resolver: the post-send run's questions read R1 and R4 once with its cache (as with a request's),
+    /// per question without; the answers are the same; and in an environment with no Secure Record unit, each question reads it.</summary>
+    [Fact]
+    public async Task AJobRun_ThroughTheResolver_ReadsR1AndR4Once_ButAMissingSecureUnitPerQuestion_AndAnswersTheSame()
+    {
+        const int Questions = 4;
+        var question = new RecordOwnershipContext { CallerObjectId = FakeDirectory.CallerOid };
+
+        async Task<(int UnitReads, int TeamReads, Guid? Owner)> Ask(RecordOwnerLookupCache? cache, FakeDirectory directory)
+        {
+            var resolver = directory.Resolver();
+            Guid? owner = null;
+            for (var i = 0; i < Questions; i++)
+                owner = (await resolver.ResolveOwnerAsync(question with { LookupCache = cache }, CancellationToken.None)).OwningTeamId;
+            return (directory.QueriedEntities.Count(e => e == "businessunit"), directory.QueriedEntities.Count(e => e == "team"), owner);
+        }
+
+        (await Ask(RecordOwnerLookupCache.ForJobRun(), FakeDirectory.Standard())).Should().Be((1, 1, FakeDirectory.GeneralTeam),
+            "one run: R1 and R4 once across its questions");
+        (await Ask(null, FakeDirectory.Standard())).Should().Be((Questions, Questions, FakeDirectory.GeneralTeam),
+            "before task 010 the job asked them per question; the owner is the same");
+
+        FakeDirectory NoSecureUnit() => new FakeDirectory()
+            .WithUser(FakeDirectory.CallerUserId, FakeDirectory.CallerOid, FakeDirectory.GeneralBu)
+            .WithBusinessUnit(FakeDirectory.GeneralBu, "Spaarke")
+            .WithTeam(FakeDirectory.GeneralTeam, FakeDirectory.GeneralBu, isDefault: true, teamType: 0, "Spaarke");
+        var run = await Ask(RecordOwnerLookupCache.ForJobRun(), NoSecureUnit());
+        var none = await Ask(null, NoSecureUnit());
+        run.UnitReads.Should().Be(Questions, "a missing Secure Record unit is not kept: every question reads it again");
+        (run.TeamReads, run.Owner).Should().Be((1, none.Owner), "the found default team is kept; the answer is the same");
     }
 
     // ── Faults, cancellation and concurrency ─────────────────────────────────────────────────────────────────────────

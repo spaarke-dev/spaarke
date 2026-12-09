@@ -273,6 +273,11 @@ public class CommunicationPostSendJobHandler : IJobHandler
 
         state.Row = row;
 
+        // bff-performance-r1 task 010 (FR-06): ONE business-unit and team configuration cache for this run (thread, archive, attachment
+        // documents, share sync, enrichment rows, participant index), under the request rule: only a found answer is kept, so a "not
+        // found", an ambiguous name or a refusal is read again by the next question. Dropped when the run ends; a redelivery has its own.
+        var ownerLookups = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForJobRun();
+
         if (row is null)
         {
             // The row was deleted after the send: nothing to thread, archive or index.
@@ -295,7 +300,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
                 ThreadId = payload.ThreadId,
-            }, job.CorrelationId, ct).ConfigureAwait(false);
+            }, job.CorrelationId, ct, ownerLookups).ConfigureAwait(false);
             threadStep = "resolved";
         }
 
@@ -314,7 +319,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
                     id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.Of(objectId: payload.RequestedByObjectId),
                     archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture),
                     archiveSentAttachments: payload.ArchiveAttachments,
-                    sentAttachments: payload.SentAttachments ?? []).ConfigureAwait(false);
+                    sentAttachments: payload.SentAttachments ?? [],
+                    ownerLookups: ownerLookups).ConfigureAwait(false);
                 archivedDocumentId = result.ArchiveDocumentId;
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;
@@ -346,7 +352,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         // 3. Enrichment, with the archive id. A failure that will be retried skips it (RAG indexing needs the document); a final or
         //    poisoned one runs it without a document, as the inline path does after a failed archive.
         var willRetryArchive = archiveFailure is { Status: JobStatus.Failed } && !job.IsFinalDelivery;
-        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await EnrichOnceAsync(job, id, archivedDocumentId, ct).ConfigureAwait(false)) : "not-requested";
+        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await EnrichOnceAsync(job, id, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false)) : "not-requested";
 
         // 4. Participant index (idempotent per role and address).
         await _communication.WriteParticipantIndexAsync(
@@ -356,7 +362,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_to")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_cc")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_bcc")),
-            ct).ConfigureAwait(false);
+            ct,
+            ownerLookups).ConfigureAwait(false);
 
         // 5. communication-arrived, once.
         var arrivedKey = ArrivedKeyFor(id);
@@ -405,7 +412,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <summary>Enrichment, at most once: skipped after its marker, and when a <c>sprk_emailreviewlog</c> row already names the
     /// communication (durable; field-mapping-r1 Q6). The marker is written after <see cref="ICommunicationEnrichmentService.EnrichAsync"/>
     /// returns; a fault there is logged and not marked.</summary>
-    private async Task<string> EnrichOnceAsync(JobContract job, Guid id, Guid? archivedDocumentId, CancellationToken ct)
+    private async Task<string> EnrichOnceAsync(
+        JobContract job, Guid id, Guid? archivedDocumentId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache ownerLookups, CancellationToken ct)
     {
         var enrichedKey = EnrichedKeyFor(id);
         if (await _idempotency.IsEventProcessedAsync(enrichedKey, ct).ConfigureAwait(false))
@@ -421,7 +429,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             }
 
             var (message, _) = await _communication.ReconstructEnvelopeAsync(id, ct).ConfigureAwait(false);
-            await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ct).ConfigureAwait(false);
+            await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

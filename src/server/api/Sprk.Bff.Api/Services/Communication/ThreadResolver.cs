@@ -218,7 +218,7 @@ public sealed class ThreadResolver : IThreadResolver
         var anchor = await ReadRegardingAnchorAsync(request.CommunicationId, ct);
 
         // Task 146 / S6: a record thread is owned by its record's team. A Direct thread (no anchor) keeps its creator.
-        var recordOwner = await ResolveRecordThreadOwnerAsync(anchor, ct);
+        var recordOwner = await ResolveRecordThreadOwnerAsync(anchor, ct, request.OwnerLookups);
 
         var thread = new DataverseEntity("sprk_communicationthread")
         {
@@ -280,16 +280,18 @@ public sealed class ThreadResolver : IThreadResolver
     /// keeps its creator. A REFUSAL throws — inside the resolution paths this class's best-effort catch leaves the
     /// message unthreaded, so no record thread is ever created with an ordinary owner for a secure record.
     /// </summary>
-    private async Task<Guid?> ResolveRecordThreadOwnerAsync(RegardingAnchor? anchor, CancellationToken ct) =>
-        (await ResolveRecordThreadOwnershipAsync(anchor, ct))?.OwningTeamId;
+    private async Task<Guid?> ResolveRecordThreadOwnerAsync(
+        RegardingAnchor? anchor, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null) =>
+        (await ResolveRecordThreadOwnershipAsync(anchor, ct, ownerLookups))?.OwningTeamId;
 
     /// <summary>
     /// <see cref="ResolveRecordThreadOwnerAsync"/>'s full answer — also whether the team is the Secure Record owner team
     /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.IsSecureOwner"/>, task 129 F1-b). <c>null</c> for no
-    /// anchor or a party anchor; a refusal throws.
+    /// anchor or a party anchor; a refusal throws. bff-performance-r1 task 010 (FR-06): <paramref name="ownerLookups"/> is the email
+    /// send's or the post-send job run's configuration cache (<see cref="ThreadResolutionRequest.OwnerLookups"/>); null reads as before.
     /// </summary>
     private async Task<Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution?> ResolveRecordThreadOwnershipAsync(
-        RegardingAnchor? anchor, CancellationToken ct)
+        RegardingAnchor? anchor, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         if (anchor is null || !Guid.TryParse(anchor.RecordId, out var recordId) || recordId == Guid.Empty
             || !Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(anchor.RecordType))
@@ -305,7 +307,7 @@ public sealed class ThreadResolver : IThreadResolver
                         RegardingFieldMap.FieldFor(anchor.RecordType) ?? anchor.RecordType,
                         (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(
                             anchor.RecordType, recordId)),
-                }),
+                }) with { LookupCache = ownerLookups },
             ct);
 
         if (!owner.IsOwned)
@@ -671,7 +673,7 @@ public sealed class ThreadResolver : IThreadResolver
         if (anchor is not null)
         {
             var recordThreadId = await FindOrCreateDefaultThreadAsync(
-                anchor.RecordType, anchor.RecordId, anchor, request.RequireOpenDefaultThread, ct);
+                anchor.RecordType, anchor.RecordId, anchor, request.RequireOpenDefaultThread, ct, request.OwnerLookups);
             await AssignThreadAsync(request.CommunicationId, recordThreadId, ct);
             _logger.LogInformation(
                 "Resolved per-record default thread {ThreadId} (Tier 2) | CommunicationId: {CommunicationId}, Regarding: {RecordType}:{RecordId}",
@@ -1908,14 +1910,15 @@ public sealed class ThreadResolver : IThreadResolver
     /// is out of scope for FR-09 (point-forward only).
     /// </remarks>
     private async Task<Guid> FindOrCreateDefaultThreadAsync(
-        string keyType, string keyId, RegardingAnchor? anchor, bool requireOpen, CancellationToken ct)
+        string keyType, string keyId, RegardingAnchor? anchor, bool requireOpen, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         if (await FindDefaultThreadAsync(keyType, keyId, requireOpen, ct) is { } existing)
             return existing;
 
         // Task 146 / S6: a Tier-2 per-record default thread is owned by its record's team; the Tier-3 per-user master
         // (no anchor) keeps its creator — per-user by design.
-        var recordOwner = await ResolveRecordThreadOwnerAsync(anchor, ct);
+        var recordOwner = await ResolveRecordThreadOwnerAsync(anchor, ct, ownerLookups);
 
         var thread = new DataverseEntity("sprk_communicationthread")
         {

@@ -1432,6 +1432,119 @@ public class CommunicationPostSendTests
         h.ArchivedEmls.Should().BeEmpty();
     }
 
+    // ── bff-performance-r1 task 010 (FR-06): one owner-configuration cache per send request and one per job run ──────────────────────
+    //
+    // The route hands an email send RecordOwnerLookupCache.ForRequest(httpContext) (SendCommunicationRequest.OwnerConfigurationReads);
+    // the job builds RecordOwnerLookupCache.ForJobRun() for its run. Every owner question of the request carries the request's, every
+    // owner question of the run carries the run's. The counts replay each question's cache with a counting read of a business unit's
+    // default owner team (R4), exactly as the resolver reads it: one read per distinct cache, one per question without one.
+
+    /// <summary>The R4 reads <paramref name="questions"/> issue through their caches (a question without one reads every time).</summary>
+    private static async Task<int> DefaultTeamReadsOf(IEnumerable<Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext> questions)
+    {
+        var reads = 0;
+        var unit = Guid.Parse("d1d1d1d1-0010-4010-8010-000000000010");
+        Task<Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution> Read()
+        {
+            reads++;
+            return Task.FromResult(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(RecordOwnershipResolverDouble.DefaultTeamId));
+        }
+
+        foreach (var question in questions)
+        {
+            if (question.LookupCache is { } cache)
+                await cache.DefaultOwnerTeamAsync(unit, Read);
+            else
+                await Read();
+        }
+
+        return reads;
+    }
+
+    private static (SendCommunicationRequest Request, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache Reads) AsTheRouteSendsIt(
+        SendCommunicationRequest request)
+    {
+        var reads = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest(new DefaultHttpContext())!;
+        return (Interactive(request) with { OwnerConfigurationReads = reads }, reads);
+    }
+
+    [Fact]
+    public async Task Task010_OneSend_AsksItsOwnerConfigurationOnceInTheRequest_AndOnceInTheJobRun()
+    {
+        var h = Build();
+        var (request, requestReads) = AsTheRouteSendsIt(AssignTaskShape(defer: false) with
+        {
+            AttachmentDocumentIds = SourceDocuments.Select(d => d.Id.ToString()).ToArray(),
+            ArchiveToSpe = true,
+        });
+
+        await h.Sut.SendAsync(request, UserContext());
+
+        var inline = h.Ownership.Requests.ToList();
+        inline.Should().HaveCountGreaterThan(1, "the precondition: the communication row and each attachment row ask an owner");
+        inline.Should().OnlyContain(q => ReferenceEquals(q.LookupCache, requestReads), "every owner question of the request carries its cache");
+        h.ThreadCalls.Should().ContainSingle().Which.OwnerLookups.Should().BeSameAs(requestReads, "the thread create asks with it too");
+        (await DefaultTeamReadsOf(inline)).Should().Be(1, $"one read in the request, not one per question ({inline.Count} questions)");
+
+        (await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var run = h.Ownership.Requests.Skip(inline.Count).Concat(h.ParticipantOwnership.Requests).ToList();
+        run.Should().HaveCountGreaterThan(1, "the precondition: the .eml, the attachment documents and the participant rows ask an owner");
+        var runReads = run[0].LookupCache;
+        runReads.Should().NotBeNull().And.NotBeSameAs(requestReads, "the run has its own cache; nothing is kept from the request");
+        runReads!.RequestScoped.Should().BeTrue("a run keeps found answers only, as a request does");
+        run.Should().OnlyContain(q => ReferenceEquals(q.LookupCache, runReads), "every owner question of the run carries the run's cache");
+        h.Enrichment.Invocations.Should().ContainSingle(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync))
+            .Which.Arguments[4].Should().BeSameAs(runReads, "the enrichment's review rows ask with it too");
+        (await DefaultTeamReadsOf(run)).Should().Be(1, $"at most one read in the job run ({run.Count} questions)");
+        _output.WriteLine($"owner questions: request {inline.Count} (+1 thread create), job run {run.Count}; "
+            + $"R4 reads without the caches: {await DefaultTeamReadsOf(inline.Select(q => q with { LookupCache = null }))} + "
+            + $"{await DefaultTeamReadsOf(run.Select(q => q with { LookupCache = null }))}; with them: 1 + 1");
+        h.AttachmentDocuments.Should().HaveCount(SourceDocuments.Length, "the precondition: the archive ran");
+    }
+
+    [Fact]
+    public async Task Task010_TheOwnersAndTheWrites_AreTheSame_WithAndWithoutTheCaches()
+    {
+        async Task<(List<Guid?> Owners, List<string> Writes)> SendAndRun(bool withCache)
+        {
+            var h = Build();
+            var shape = AssignTaskShape(defer: false) with
+            {
+                AttachmentDocumentIds = SourceDocuments.Select(d => d.Id.ToString()).ToArray(),
+                ArchiveToSpe = true,
+            };
+            var request = withCache ? AsTheRouteSendsIt(shape).Request : Interactive(shape);
+            await h.Sut.SendAsync(request, UserContext());
+            (await h.Handler().ProcessAsync(h.PostSendJobs.Single(), CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+            List<string> writes;
+            lock (h.Created) writes = h.Created.Select(c => c.Entity.LogicalName).ToList();
+            var owners = h.Created.Select(c => c.Entity.GetAttributeValue<EntityReference>("ownerid")?.Id).ToList();
+            return (owners, writes);
+        }
+
+        var with = await SendAndRun(withCache: true);
+        var without = await SendAndRun(withCache: false);
+
+        with.Writes.Should().Equal(without.Writes, "the same rows, in the same order");
+        with.Owners.Should().Equal(without.Owners, "the same owner on every row");
+    }
+
+    [Fact]
+    public async Task Task010_TwoJobRuns_ShareNoCache()
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AsTheRouteSendsIt(AssignTaskShape(defer: false)).Request, UserContext());
+        await h.Sut.SendAsync(AsTheRouteSendsIt(AssignTaskShape(defer: false) with { Subject = "Second" }).Request, UserContext());
+        var asked = h.ParticipantOwnership.Requests.Count;
+
+        foreach (var job in h.PostSendJobs)
+            (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        var caches = h.ParticipantOwnership.Requests.Skip(asked).Select(q => q.LookupCache).Distinct().ToList();
+        caches.Should().HaveCount(2, "each run builds its own and drops it at the end").And.NotContainNulls();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -1488,6 +1601,9 @@ public class CommunicationPostSendTests
 
         /// <summary>The owner resolver every content row asks (task 020: the requester the archive passes).</summary>
         public required RecordOwnershipResolverDouble Ownership { get; init; }
+
+        /// <summary>Task 010: the owner resolver the participant index rows ask.</summary>
+        public required RecordOwnershipResolverDouble ParticipantOwnership { get; init; }
 
         /// <summary>Task 020 review fix: the attached documents' files and their versions.</summary>
         public required SourceFiles Files { get; init; }
@@ -1861,14 +1977,20 @@ public class CommunicationPostSendTests
             });
 
         // Enrichment: its propose step writes a review row naming the communication (the durable evidence the job reads).
+        // Task 010: the job calls the overload that carries its run's owner lookups; both overloads answer the same way.
         var enrichment = new Mock<ICommunicationEnrichmentService>();
+        Task Enrich(Guid id, CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested) return Task.FromCanceled(ct);
+            lock (created) created.Add((new Entity("sprk_emailreviewlog") { ["sprk_communication"] = new EntityReference("sprk_communication", id) }, Guid.NewGuid()));
+            return Task.CompletedTask;
+        }
         enrichment.Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .Returns((Guid id, CommunicationDirection _, NormalizedMessage _, Guid? _, CancellationToken ct) =>
-            {
-                if (ct.IsCancellationRequested) return Task.FromCanceled(ct);
-                lock (created) created.Add((new Entity("sprk_emailreviewlog") { ["sprk_communication"] = new EntityReference("sprk_communication", id) }, Guid.NewGuid()));
-                return Task.CompletedTask;
-            });
+            .Returns((Guid id, CommunicationDirection _, NormalizedMessage _, Guid? _, CancellationToken ct) => Enrich(id, ct));
+        enrichment.Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
+                It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CommunicationDirection _, NormalizedMessage _, Guid? _, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? _, CancellationToken ct) =>
+                Enrich(id, ct));
 
         // The oid → systemuser lookup: one enabled sender, or the fault a test scripts (#3261).
         var senderSystemUserId = Guid.NewGuid();
@@ -1876,8 +1998,9 @@ public class CommunicationPostSendTests
         lookup.Setup(c => c.QuerySystemUserByAzureAdOidAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(() => harness?.SenderLookupFault is { } fault ? Task.FromException<Guid?>(fault) : Task.FromResult<Guid?>(senderSystemUserId));
         var communicationLookup = lookup.Object;
+        var participantOwnership = new RecordOwnershipResolverDouble();
         var indexer = new CommunicationParticipantIndexer(
-            communicationLookup, entities.Object, new RecordOwnershipResolverDouble(), NullLogger<CommunicationParticipantIndexer>.Instance);
+            communicationLookup, entities.Object, participantOwnership, NullLogger<CommunicationParticipantIndexer>.Instance);
 
         var sut = new CommunicationService(
             dispatcher,
@@ -1914,6 +2037,7 @@ public class CommunicationPostSendTests
             Log = log,
             Probe = new ScriptedProbe(),
             Ownership = ownership,
+            ParticipantOwnership = participantOwnership,
             Files = files,
             SendCount = () => sendCount,
             SenderSystemUserId = senderSystemUserId,

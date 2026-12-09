@@ -4,7 +4,7 @@
     <title>Widen RecordOwnerLookupCache to the send and its job run</title>
     <phase>1 Shared reads</phase>
     <gate>after 003 and 021; uac-r2 review before merge</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code near access configuration (tags bff-api, caching)</rigor-reason>
     <model-tier>opus</model-tier>
@@ -96,4 +96,10 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+
+  <notes>Completed 2026-12-09 on a parallel branch: `notes/task-010-notes.md`. Per send, R4 reads go from 2 (3 with the thread
+  create) to 1 in the request, and from 6 to 1 in the job run. Budget `communication-send.dataverse`: 22 to 10. A job run uses
+  `RecordOwnerLookupCache.ForJobRun()` (the request rule) instead of `new RecordOwnerLookupCache()`, so "not found" is never kept.
+  The uac-r2 review is still pending: the summary is in the notes, for the coordinator to send. TASK-INDEX is left to the
+  coordinator.</notes>
 </task>

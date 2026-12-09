@@ -216,6 +216,18 @@ public sealed record SendCommunicationRequest
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool ResolveThreadInline { get; init; }
+
+    /// <summary>
+    /// bff-performance-r1 task 010 (FR-06): the request's business-unit and team configuration answers
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest"/>), set by <c>POST /api/communications/send</c>
+    /// only, as <c>ChildRecordEndpoints</c> sets <c>RecordCreationRequest.OwnerConfigurationReads</c>. The send's owner questions in
+    /// the request (the communication, its thread, its attachment rows, and the .eml when the job cannot be queued) read the Secure
+    /// Record business unit, the Secure Record owner team and a business unit's default owner team once each; only a found answer is
+    /// kept. Configuration only: never a caller-access answer. <see langword="null"/>: every question reads, as before. Internal and
+    /// <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: server code sets it, a request body never can.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? OwnerConfigurationReads { get; init; }
 }
 
 /// <summary>

@@ -291,10 +291,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// only: the documents the send attached, in send order, each with the file version it sent. Exactly those versions are read
     /// again (app-only, through SpeFileStore); the attachment rows are not read. A recorded version that cannot be read is a 409
     /// <see cref="AttachmentVersionUnavailableCode"/> and nothing is archived.</param>
+    /// <param name="ownerLookups">bff-performance-r1 task 010 (FR-06): the <c>CommunicationPostSend</c> job run's configuration cache
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForJobRun"/>), read by the .eml's and the attachment copies'
+    /// owner questions and share sync. <see langword="null"/> (the on-demand route): every question reads, as before.</param>
     public async Task<ArchiveCommunicationResult> ArchiveExistingAsync(
         Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
         string? archiveLockOwner = null, bool? archiveSentAttachments = null,
-        IReadOnlyList<CommunicationPostSendAttachment>? sentAttachments = null)
+        IReadOnlyList<CommunicationPostSendAttachment>? sentAttachments = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         // 1. Load the persisted communication.
         DataverseEntity record;
@@ -339,7 +343,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // Task 020 review fix: a redelivery of the post-send job after the .eml was archived still owes the copies a stopped run
             // did not make. Only the missing ones are created.
             if (archiveSentAttachments == true)
-                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy);
+                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy, ownerLookups);
 
             return new ArchiveCommunicationResult
             {
@@ -358,7 +362,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
         {
             if (archiveSentAttachments == true)
-                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy);
+                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy, ownerLookups);
 
             return new ArchiveCommunicationResult
             {
@@ -428,7 +432,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         {
             archiveDocumentId = await ArchiveToSpeAsync(
                 request, response, communicationId, ct, emailDirection, requestedBy,
-                sentAttachments: sent?.Attachments, sentSources: sent?.Sources, recheckBeforeCreate: true);
+                sentAttachments: sent?.Attachments, sentSources: sent?.Sources, recheckBeforeCreate: true, ownerLookups: ownerLookups);
         }
         catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException refused)
         {
@@ -460,7 +464,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // once the .eml exists a host stop must not cut the copies short. A redelivery that finds the .eml archived creates only the
         // copies still missing (above).
         if (archiveSentAttachments == true)
-            await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent, requestedBy);
+            await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent, requestedBy, ownerLookups);
 
         return new ArchiveCommunicationResult
         {
@@ -926,8 +930,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// (<c>InReplyToMessageId</c> set) joins its parent's thread and a fresh email creates one; the thread anchors
     /// to the record's regarding (mapped at create time, ADR-024 reuse). Both paths MUST NOT fail the send.
     /// </summary>
+    /// <param name="ownerLookups">bff-performance-r1 task 010 (FR-06): the post-send job run's configuration cache; <see langword="null"/>
+    /// takes the send request's (<see cref="SendCommunicationRequest.OwnerConfigurationReads"/>, itself null off the send route).</param>
     internal async Task ResolveOutboundThreadAsync(
-        Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct)
+        Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         // (1) FR-19 explicit target: mirror the Message path — stamp the supplied thread directly and skip
         // find-or-create. AssignExplicitThreadAsync is self-contained best-effort / non-fatal (NFR-02): a stamp
@@ -962,6 +969,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     AcsThreadId = null, // outbound ACS thread id is assigned by the inbound echo path in R1
                     // Ontology task 176 (D-216): the budget inquiry's new thread is created Private.
                     CreatePrivate = request.CreateThreadPrivate,
+                    // Task 010 (FR-06): a new record thread's owner reads the send's or the job run's configuration cache.
+                    OwnerLookups = ownerLookups ?? request.OwnerConfigurationReads,
                 },
                 ct);
         }
@@ -2817,7 +2826,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                             attachmentNames,
                             correlationId,
                             afterSendCt,
-                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
+                            request.OwnerConfigurationReads);
                     }
                     catch (Exception attEx)
                     {
@@ -3219,7 +3229,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                             attachmentNames,
                             correlationId,
                             afterSendCt,
-                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
+                            request.OwnerConfigurationReads);
                     }
                     catch (Exception attEx)
                     {
@@ -3576,12 +3587,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ? Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf(record.EntityLogicalName, record.RecordId) with
             {
                 RequestedBy = requestedBy,
+                LookupCache = request.OwnerConfigurationReads,
             }
             : Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForChild(communication) with
             {
                 WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
                 // Task 146 c1-r1 (owner round 13 item 9): the sender asked for this app-created record.
                 RequestedBy = requestedBy,
+                // bff-performance-r1 task 010 (FR-06): the send route's request cache (null elsewhere: every read as before).
+                LookupCache = request.OwnerConfigurationReads,
             };
         var owner = await _ownership.ResolveOwnerAsync(ownershipContext, ct);
 
@@ -3631,13 +3645,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// itself — when it is still unfiled (E1).
     /// </summary>
     /// <remarks>Task 146 c1-r1 (owner round 13 item 9): <paramref name="requestedBy"/> — the person whose send or archive
-    /// creates the row — is recorded on it (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.ApplyTo"/>).</remarks>
+    /// creates the row — is recorded on it (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.ApplyTo"/>).
+    /// bff-performance-r1 task 010 (FR-06): <paramref name="ownerLookups"/> is the send request's or the post-send job run's
+    /// configuration cache (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>); <see langword="null"/> reads as before.</remarks>
     private Task<Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution> ResolveContentOwnerAsync(
-        Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null) =>
+        Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null) =>
         _ownership.ResolveOwnerAsync(
             Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId) with
             {
                 RequestedBy = requestedBy,
+                LookupCache = ownerLookups,
             },
             ct);
 
@@ -4056,8 +4074,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
         IReadOnlyList<ChannelAttachment>? sentAttachments = null,
         IReadOnlyList<OutboundAttachmentSource>? sentSources = null,
-        bool recheckBeforeCreate = false)
+        bool recheckBeforeCreate = false,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
+        // bff-performance-r1 task 010 (FR-06): the post-send job run's cache, else the send request's (null: every read as before).
+        ownerLookups ??= request.OwnerConfigurationReads;
+
         // 1. Fetch the communication's attachment bytes from SPE (best-effort per attachment; NFR-06)
         // and generate the archival artifact via the channel archiver seam (dispatch by CommunicationType
         // — ADR-045 rule 4) WITH those attachments embedded, so opening the .eml reproduces the original
@@ -4065,7 +4087,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // sprk_document records elsewhere; both copies exist by design.
         // Task 146: the archive document is owned like its communication. Resolved FIRST, so a refusal leaves neither
         // bytes in SPE nor a row (the callers' existing handling: non-fatal on both send paths, a 409 on demand).
-        var archiveOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy);
+        var archiveOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy, ownerLookups);
         if (archiveOwner.IsRefused)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_document", archiveOwner);
 
@@ -4200,7 +4222,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // the archive of a Resolved email — sent or received — is created filed like its communication: its governing record in
         // the column D-218's map gives it, every other record in its related column, the owner the resolver answers for the
         // DOCUMENT and its Access Permission, all in this one create (no refresh after it).
-        var documentId = (await CreateEmailDocumentAsync(document, communicationId, requestedBy, ct)).DocumentId;
+        var documentId = (await CreateEmailDocumentAsync(document, communicationId, requestedBy, ct, ownerLookups)).DocumentId;
 
         _logger.LogInformation(
             "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, CommunicationId: {CommunicationId}",
@@ -4222,14 +4244,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     private async Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
         DataverseEntity document, Guid communicationId,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         using var scope = _scopeFactory?.CreateScope();
         var shares = scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>();
         // Task 158 round 6 (item 1): the scoped mirror un-files a document created filed when the communication was
         // un-confirmed during its create.
         var mirror = scope?.ServiceProvider.GetService<EmailDocumentFilingMirror>();
+        // bff-performance-r1 task 010 (FR-06): the document's owner and its share sync read the send's or the job run's cache.
         return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares, mirror)
+            {
+                OwnerLookups = ownerLookups,
+            }
             .CreateAsync(document, communicationId, current: null, requestedBy, ct);
     }
 
@@ -4335,7 +4362,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     private async Task ArchiveSentAttachmentCopiesAsync(
         Guid communicationId, IReadOnlyList<CommunicationPostSendAttachment> sentAttachments, PreparedAttachments? sent,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         if (sentAttachments.Count == 0)
             return;
@@ -4352,7 +4380,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 return;
 
             await ArchiveOutboundAttachmentsAsync(
-                communicationId, sent.Attachments, sent.Sources, Guid.NewGuid().ToString(), afterArchiveCt, requestedBy, existingCopies);
+                communicationId, sent.Attachments, sent.Sources, Guid.NewGuid().ToString(), afterArchiveCt, requestedBy, existingCopies,
+                ownerLookups);
         }
         catch (Exception attArchEx)
         {
@@ -4515,13 +4544,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string[] attachmentNames,
         string correlationId,
         CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var createdCount = 0;
 
         // Task 146: attachment rows carry the communication's attachment names — owned like the communication. A
         // refusal throws before any row (the caller's non-fatal catch turns it into the attachment-record warning).
-        var rowOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy);
+        var rowOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy, ownerLookups);
         if (rowOwner.IsRefused)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communicationattachment", rowOwner);
 
@@ -4610,11 +4640,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string correlationId,
         CancellationToken ct,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
-        IReadOnlyDictionary<string, int>? existingCopies = null)
+        IReadOnlyDictionary<string, int>? existingCopies = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         // Task 146: each attachment document is owned like its communication. Resolved FIRST, so a refusal leaves
         // neither bytes in SPE nor a row (logged; best-effort — the send is already complete).
-        var docOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy);
+        var docOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy, ownerLookups);
         if (docOwner.IsRefused)
         {
             _logger.LogWarning(
@@ -4699,7 +4730,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     // put the source there, so its own derived container, task 166's pointer check and task 146's
                     // secure-if-any owner all see the secure record — not just the communication.
                     copyOwner = await _ownership.ResolveOwnerAsync(
-                        SecureCopyOwnershipOf(attachmentDoc, placement.SecureLinks, requestedBy), ct);
+                        SecureCopyOwnershipOf(attachmentDoc, placement.SecureLinks, requestedBy) with { LookupCache = ownerLookups }, ct);
                     if (copyOwner.IsRefused)
                     {
                         _logger.LogWarning(
@@ -4740,7 +4771,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
                 // its filing, owner and Access Permission in this one create. A secure source's copy, carrying a record link outside
                 // the email's filing, is left exactly as built here (round 5b; owner ruling 2026-10-06, option A): no filing of C.
-                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct))
+                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct, ownerLookups))
                     .DocumentId;
 
                 _logger.LogInformation(
@@ -5731,7 +5762,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string[]? to,
         string[]? cc,
         string[]? bcc,
-        CancellationToken ct)
+        CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         if (_participantIndexer is null)
             return Task.CompletedTask;
@@ -5746,6 +5778,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 Cc = cc,
                 Bcc = bcc,
             },
-            ct);
+            ct,
+            ownerLookups);
     }
 }

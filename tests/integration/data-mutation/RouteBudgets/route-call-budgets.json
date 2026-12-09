@@ -11,7 +11,7 @@
     },
     "document-attach": { "dataverse": 7, "graph": 1, "serviceBus": 1, "metadataReads": 0, "duplicateMetadataReads": 0 },
     "communication-send": {
-      "dataverse": 22,
+      "dataverse": 10,
       "graph": 1,
       "serviceBus": 1,
       "metadataReads": 0,
