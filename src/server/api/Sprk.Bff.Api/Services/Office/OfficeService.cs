@@ -1955,7 +1955,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         var questions = new List<(string EntitySet, Guid RecordId)>(records.Count);
         foreach (var record in records)
         {
-            if (!Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet(record.LogicalName, out var entitySet))
+            if (!TryResolveFilingEntitySet(record.LogicalName, out var entitySet))
             {
                 _logger.LogWarning(
                     "Email save refused: communication {CommunicationId} is filed to a {EntityType} whose access the save cannot "
@@ -2003,6 +2003,32 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             plan,
             current,
             EmailDocumentFilingMap.GoverningOf(current, Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All));
+    }
+
+    /// <summary>
+    /// Task 155b-2 (M5, review F1): the entity set the caller's rights on a record of C's filing are asked of.
+    /// <see cref="Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet"/> first, so every table in that map resolves
+    /// exactly as the filter resolves it; then the live-verified <see cref="RegardingNameFields.EntitySetName"/>, which holds the
+    /// filing tables the upload map does not (<c>sprk_organization</c>, <c>sprk_servicerequest</c>), as
+    /// <c>MappingSourceReadProbe.TryResolveSourceEntitySet</c> does. The upload map itself is unchanged (its lockstep invariant ties
+    /// it to upload targets). A table neither resolves is a miss, and the save refuses (fail closed).
+    /// </summary>
+    internal static bool TryResolveFilingEntitySet(string? entityLogicalName, out string entitySet)
+    {
+        if (Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet(entityLogicalName, out entitySet))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(entityLogicalName)
+            && RegardingNameFields.EntitySetName(entityLogicalName.Trim().ToLowerInvariant()) is { } regardingSet)
+        {
+            entitySet = regardingSet;
+            return true;
+        }
+
+        entitySet = string.Empty;
+        return false;
     }
 
     /// <summary>Task 155b-2 (M5): the filter's own refusal, marked so the endpoint answers its exact 403 for the pick.</summary>
