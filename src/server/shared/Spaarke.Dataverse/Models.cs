@@ -2010,6 +2010,13 @@ public static class RegardingRecordType
         "sprk_organization" => "sprk_organizationname",
         "contact" => "fullname",
         "account" => "name",
+        // spaarke-ip-module-r1 task 032 (FR-17): NAME-ONLY entries, like sprk_communication. A To Do, task, memo or analysis
+        // filed under an IP family or right takes its sprk_regardingrecordname from here (TaskActionCore, the generic create's
+        // pair derivation in OwnedChildWrite). RegardingNameFields.EntitySetName does not list them yet, so the communication
+        // routes that use it as their allow-list keep refusing an IP regarding until the association-engine vocabulary
+        // (RegardingFieldMap) admits them. Primary name sprk_name on both (docs/data-model/sprk_ipfamily.md, sprk_ipright.md).
+        "sprk_ipfamily" => "sprk_name",
+        "sprk_ipright" => "sprk_name",
         _ => null,
     };
 

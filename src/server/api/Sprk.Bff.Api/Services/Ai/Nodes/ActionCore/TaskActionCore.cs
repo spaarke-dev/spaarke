@@ -109,6 +109,10 @@ internal sealed class TaskActionCore
             // a record a task is filed under; such a task now takes the unfiled branch below, as any other non-parent type.
             ["account"] = "sprk_regardingaccount",
             ["contact"] = "sprk_regardingcontact",
+            // spaarke-ip-module-r1 task 032 (FR-17): the IP family and the IP right (typed lookups live on sprk_event since task
+            // 015). A task regarding a right gets sprk_regardingipright; the stamp copies its family onto sprk_regardingipfamily.
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+            ["sprk_ipright"] = "sprk_regardingipright",
         };
 
     /// <summary>

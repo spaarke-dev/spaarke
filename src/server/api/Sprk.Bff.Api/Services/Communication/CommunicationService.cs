@@ -3699,6 +3699,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         ["sprk_servicerequest"] = ("sprk_regardingservicerequest", "sprk_servicerequests"),
         ["sprk_event"] = ("sprk_regardingevent", "sprk_events"),
         ["account"] = ("sprk_regardingaccount", "accounts"),
+        // spaarke-ip-module-r1 task 032 (FR-17, ADR-024): the IP family and the IP right (typed lookups live on
+        // sprk_communication since task 015). sprk_regardingipfamily is also the family stamp, so an association to a right
+        // sets sprk_regardingipright here and the stamp below copies the right's family. MIRRORED by
+        // EmailDraftToolHandler.RegardingLookupColumns (IpRegardingTargetTests pins the two for these keys).
+        ["sprk_ipfamily"] = ("sprk_regardingipfamily", "sprk_ipfamilies"),
+        ["sprk_ipright"] = ("sprk_regardingipright", "sprk_iprights"),
     };
 
     /// <summary>
@@ -3733,8 +3739,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // FR-26 core-ancestor stamp (task 052) - applied AFTER the typed lookup so it survives, and
             // after CopyRegardingFromSourceAsync so an explicit association's ancestor wins over an
-            // inherited one. Four of the twelve mapped targets are child-class (analysis, invoice, event
-            // and - via the reply path - communication), so an email filed against an invoice would
+            // inherited one. Five of the fourteen mapped targets are child-class (analysis, invoice, event,
+            // IP right and - via the reply path - communication), so an email filed against an invoice would
             // otherwise carry no matter stamp and stay invisible to everyone whose access comes from
             // that matter.
             await StampCoreAncestorOrThrowAsync(communication, primary.EntityType, primary.EntityId, correlationId, ct);

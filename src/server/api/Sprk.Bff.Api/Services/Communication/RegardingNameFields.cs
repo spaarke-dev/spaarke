@@ -62,9 +62,11 @@ public static class RegardingNameFields
     /// this record" — silently dropping a candidate the caller was entitled to see.
     /// </para>
     /// <para>
-    /// ⚠️ Keep the key set identical to <see cref="PrimaryNameField"/>'s, except the ONE name-only entry
-    /// <c>sprk_communication</c> (see the class summary): a type that has a display name must otherwise also be
-    /// addressable, and <c>RegardingNameFieldsTests</c> pins that agreement and its single exception.
+    /// ⚠️ Keep the key set identical to <see cref="PrimaryNameField"/>'s, except the name-only entries
+    /// <c>sprk_communication</c> (see the class summary) and, since spaarke-ip-module-r1 task 032, <c>sprk_ipfamily</c> and
+    /// <c>sprk_ipright</c> (a task, To Do, memo or analysis filed under one takes its name from the map; the routes keep refusing
+    /// them until the association-engine vocabulary <c>RegardingFieldMap</c> admits them): a type that has a display name must
+    /// otherwise also be addressable, and <c>RegardingNameFieldsTests</c> pins that agreement and its exceptions.
     /// </para>
     /// </remarks>
     public static string? EntitySetName(string entityLogicalName) => entityLogicalName switch
