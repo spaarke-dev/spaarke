@@ -60,6 +60,7 @@
     <constraint source="ADR-015">Scope: logs. Batch id, run id, stage, execution name, codes; never the token, ARM response bodies or the caller's name.</constraint>
     <constraint source="bff-extensions">Scope: this task's PR. Placement Justification (the BFF holds the caller's identity; B1), publish-size delta against a fresh master build (≤ +5 MB without justification), no new package, no new HIGH CVE. `hot-path-declaration` for `Api/Admin/**` per design.md.</constraint>
     <constraint source="ADR-038">Scope: tests. Fake ARM handler (`HttpMessageHandler`), fake entity service, module-boundary route tests; no live Azure or Dataverse.</constraint>
+    <constraint source="uac-r2 gate on 036c (K-c, 2026-12-09)">Scope: every path into Staged and every validation start. Each goes through `OnboardingStageRunCreator` (one stage run row per start, recording the starter in `sprk_createdbyperson`), never by writing `sprk_stagedby` or the status alone. Four-eyes at approve (036c) checks `sprk_stagedby` AND every stage run's `sprk_createdbyperson`; a re-stage that only overwrites `sprk_stagedby` drops the earlier stager from that check. Enforce it with an ArchTest (no caller other than `OnboardingStageRunCreator` and the store moves a batch into Staged or starts validation; must-fire and must-not-fire controls). If an ArchTest is not feasible, say why in the task notes and keep this constraint as the rule.</constraint>
   </constraints>
 
   <knowledge>
@@ -132,6 +133,7 @@
     <criterion testable="true">A stage run the job starts without this route (no Queued run) records no person (covered with task 017's test; asserted here by reading the census `PersonLessWriters` and `PersonBearingWriters` entries).</criterion>
     <criterion testable="true">Seeding proof recorded; ArchTests (census, route ledger) green; two adversarial passes and uac-r2's review have no open F-class finding; the PR states placement and publish-size delta.</criterion>
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes. All tests pass.</criterion>
+    <criterion testable="true">uac-r2 K-c: an ArchTest fails when code other than `OnboardingStageRunCreator` (and `ImportBatchStore`) moves a batch into Staged or starts a validation run, and passes on the current code; or the task notes say why an ArchTest is not feasible.</criterion>
   </acceptance-criteria>
 
   <notes>Seeding proof requested for the commit-before-start order (a start without a recorded person defeats D-ON-20 and four-eyes). `sprk_stagedby` names the last pre-approval stager, but four-eyes does NOT rely on it alone: uac-r2 (2026-12-08) requires 036c to check the approver against `sprk_createdbyperson` on every stage run of the batch, so this route must stamp the person on every run it creates.</notes>
