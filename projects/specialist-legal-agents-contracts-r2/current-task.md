@@ -21,7 +21,6 @@
 - **Owner gates.** Every DEV write or deploy needs the owner's go; dev BFF deploys go only through uac-r2.
 - **Pre-commit scan.** Run `pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1` before every commit.
 - **Full-suite noise.** About 30 web-host test failures in the full unit run on 2026-12-08 look like machine starvation; rerun those classes on a quieter machine before calling 012 done.
-- **Side enum.** When acclerator-r1's PR (B) merges, widen `AgreementEditPlanAssembler.ReviewBasisSides` to every position side and update the seam test that asserts `side` is omitted for `customer`.
 - **#1576 guard.** Keep `"isdisabled"` a string literal in `PlaybookRunRecordStore.ReviewRunQuery`: the guard does not recognise a const alias.
 
 ---

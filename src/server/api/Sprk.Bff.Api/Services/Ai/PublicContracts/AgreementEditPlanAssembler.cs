@@ -101,8 +101,14 @@ internal static class AgreementEditPlanAssembler
     /// <summary>The sibling Action's <c>$version</c>; a contract test pins it to <c>agreement-position-plan.action.json</c>.</summary>
     internal const string PositionSkillVersion = "1";
 
-    /// <summary>The sides <c>edit-plan.schema.json</c>'s <c>review_basis.side</c> accepts today; any other side is omitted, which the schema allows.</summary>
-    private static readonly FrozenSet<string> ReviewBasisSides = FrozenSet.ToFrozenSet(["mutual", "disclosing", "receiving"], StringComparer.Ordinal);
+    /// <summary>
+    /// The sides <c>edit-plan.schema.json</c>'s <c>review_basis.side</c> accepts: all ten sides of <c>legal-playbook.schema.json</c>
+    /// <c>meta.side</c> since accelerator PR #3945 (a release-gate test keeps the two enums equal). Any other side is omitted, which the schema
+    /// allows.
+    /// </summary>
+    internal static readonly FrozenSet<string> ReviewBasisSides = FrozenSet.ToFrozenSet(
+        ["mutual", "disclosing", "receiving", "customer", "supplier", "provider", "licensor", "licensee", "controller", "processor"],
+        StringComparer.Ordinal);
 
     /// <summary>
     /// Builds a positions plan: the same plan completion, per-edit refusal and schema validation as <see cref="Assemble"/>, with the request's

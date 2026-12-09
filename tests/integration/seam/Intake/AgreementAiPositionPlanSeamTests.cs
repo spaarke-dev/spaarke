@@ -165,10 +165,20 @@ public sealed class AgreementAiPositionPlanSeamTests
         basis.GetProperty("playbook").GetString().Should().Be(AgreementPositionPlanRequest.StandardName);
         basis.GetProperty("version").GetString().Should().Be(ProfileVersion);
         basis.GetProperty("source").GetString().Should().Be("customer", "the firm's own positions, not the Spaarke baseline");
-        basis.TryGetProperty("side", out _).Should().BeFalse("edit-plan.schema.json does not accept 'customer' yet, so the side is omitted (decisions.md 2026-12-08)");
+        basis.GetProperty("side").GetString().Should().Be("customer", "edit-plan.schema.json accepts every playbook side since accelerator PR #3945");
         json.RootElement.GetProperty("provenance").GetString().Should().Be(
             $"Standards: Attorney profile positions (msa, customer) {ProfileVersion} · Skill: agreement-position-plan v1");
         json.RootElement.GetProperty("edits").EnumerateArray().Select(e => e.GetProperty("topic").GetString()).Should().Equal("msa.term");
+    }
+
+    [Fact]
+    public void TheReviewBasisSides_AreExactlyTheSidesEditPlanSchemaAccepts()
+    {
+        var schema = JsonNode.Parse(File.ReadAllText(Path.Combine(AuthoredActionMirror.RepoRoot(), "src", "accelerators", "core", "schemas", "edit-plan.schema.json")))!;
+        var sides = schema["properties"]!["review_basis"]!["properties"]!["side"]!["enum"]!.AsArray().Select(n => n!.GetValue<string>());
+
+        AgreementEditPlanAssembler.ReviewBasisSides.Should().BeEquivalentTo(sides,
+            "a side the schema accepts must be written, and a side it refuses must be omitted (the accelerator keeps this enum equal to meta.side)");
     }
 
     [Fact]
