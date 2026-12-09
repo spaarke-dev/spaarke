@@ -141,6 +141,10 @@ public static class BulkWriteCodes
     /// against a batch every row would fault on.</summary>
     public const string ImportBatchMissing = "onboarding.import_batch_missing";
 
+    /// <summary>spaarke-data-onboarding-r1 036c item (i): the request's import batch is not Loading (<c>sprk_batchstatus</c>); nothing is
+    /// sent and nothing is recorded. Rows land only on a batch the Approved-to-Loading move admitted.</summary>
+    public const string ImportBatchNotLoading = "onboarding.import_batch_not_loading";
+
     /// <summary>The keyed read could not decide Create or Update for the row (the read failed, two stored rows hold the key, or the
     /// stored row has no row version). Rejected, never sent; its chunk is not recorded, so the next run reads it again (contract
     /// §2.1 rev. 4).</summary>

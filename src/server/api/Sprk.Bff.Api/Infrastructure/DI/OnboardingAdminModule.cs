@@ -1,0 +1,40 @@
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Onboarding;
+
+namespace Sprk.Bff.Api.Infrastructure.DI;
+
+/// <summary>
+/// DI for the onboarding admin routes (spaarke-data-onboarding-r1 task 036c; ADR-010: one feature module, concrete registrations).
+/// </summary>
+/// <remarks>
+/// <para><b>Placement</b> (bff-extensions, ADR-052 B1): the approval is in the BFF because the approver's identity, resolved from their own
+/// token, goes into the Decision Record; the state model is in <c>Spaarke.Dataverse</c> because the onboarding job shares it. No background
+/// work, no new package (Azure.Storage.Blobs is already referenced).</para>
+/// <para><b>Unconditional</b> (ADR-032): an unset approver team or staging endpoint is a runtime state (403 / 503), never a DI state.
+/// <see cref="AddImportBatchState"/> and <see cref="OnboardingStageRunCreator"/> are registered now that task 011's D-ON-23 columns are
+/// live on DEV (036c item d, 2026-12-08); the store reads them on every transition.</para>
+/// </remarks>
+public static class OnboardingAdminModule
+{
+    public static IServiceCollection AddOnboardingAdminModule(this IServiceCollection services, IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        services.AddOptions<OnboardingAdminOptions>()
+            .Bind(configuration.GetSection(OnboardingAdminOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<OnboardingAdminOptions>, OnboardingAdminOptionsValidator>();
+
+        // The shared batch state model (store and the job's stage-run side) and the BFF's one stage-run creator (tasks 042/045/062 call it).
+        services.AddImportBatchState();
+        services.AddTransient<OnboardingStageRunCreator>();
+
+        // Singleton: one managed-identity gateway over the staging account, no per-request state.
+        services.AddSingleton<OnboardingStagedReportReader>();
+
+        // Scoped: per request, like the CallerRecordAccessProbe and StoredFileService they take.
+        services.AddScoped<OnboardingCapabilityAuthority>();
+        services.AddScoped<OnboardingApprovalService>();
+        return services;
+    }
+}

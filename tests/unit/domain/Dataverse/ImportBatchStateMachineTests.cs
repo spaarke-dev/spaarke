@@ -424,19 +424,26 @@ public class ImportBatchStateMachineTests
                     Updates.Add((entity, id, version, fields));
                     return UpdateFault?.Invoke() is { } fault ? Task.FromException(fault) : Task.CompletedTask;
                 });
-            SetUpApprovals(Entities, () => ApprovalRegarding);
+            SetUpApprovals(Entities, () => ApprovalRegarding, () => (ApprovalActionCode, ApprovalOutcome));
             Store = new ImportBatchStore(Entities.Object, Clock, NullLogger<ImportBatchStore>.Instance);
         }
 
         /// <summary>The batch every approval's Decision Record is regarding (this batch by default); null: the record does not exist.</summary>
         public Func<Guid, Guid?> ApprovalRegarding { get; set; } = _ => BatchId;
+
+        /// <summary>The action code the approval's Decision Record carries (the batch approval's by default).</summary>
+        public string? ApprovalActionCode { get; set; } = ImportBatchStore.ApprovalActionCode;
+
+        /// <summary>The outcome the approval's Decision Record carries (Authorized by default; Denied is 100000001).</summary>
+        public int? ApprovalOutcome { get; set; } = ImportBatchStore.ApprovalAuthorizedOutcome;
     }
 
     /// <summary>
-    /// Answers the store's read of an approval's Decision Record: a record regarding the batch <paramref name="regarding"/> names, or the
-    /// ObjectDoesNotExist fault when it names none.
+    /// Answers the store's read of an approval's Decision Record: a record regarding the batch <paramref name="regarding"/> names, with the
+    /// action code and outcome <paramref name="decision"/> gives, or the ObjectDoesNotExist fault when it names none.
     /// </summary>
-    private static void SetUpApprovals(Mock<IGenericEntityService> entities, Func<Func<Guid, Guid?>> regarding) =>
+    private static void SetUpApprovals(
+        Mock<IGenericEntityService> entities, Func<Func<Guid, Guid?>> regarding, Func<(string? Code, int? Outcome)>? decision = null) =>
         entities.Setup(e => e.RetrieveAsync("sprk_decisionrecord", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string _, Guid id, string[] _, CancellationToken _) =>
             {
@@ -446,7 +453,10 @@ public class ImportBatchStateMachineTests
                         new OrganizationServiceFault { ErrorCode = -2147220969, Message = "does not exist" }, new FaultReason("does not exist")));
                 }
 
+                var (code, outcome) = decision?.Invoke() ?? (ImportBatchStore.ApprovalActionCode, ImportBatchStore.ApprovalAuthorizedOutcome);
                 var record = new Entity("sprk_decisionrecord", id) { ["sprk_regardingimportbatch"] = new EntityReference("sprk_importbatch", batch) };
+                if (code is not null) record["sprk_actioncode"] = code;
+                if (outcome is { } value) record["sprk_decisionoutcome"] = new OptionSetValue(value);
                 return Task.FromResult(record);
             });
 
@@ -1065,6 +1075,55 @@ public class ImportBatchStateMachineTests
 
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
         rig.Updates.Should().BeEmpty();
+    }
+
+    // ── uac-r2 re-check (036c item l): the linked Decision Record must record an APPROVAL of this batch ────────────
+
+    [Theory]
+    [InlineData("onboarding.batch.approve", 100000001)] // the same action, recorded as Denied (a rejection)
+    [InlineData("onboarding.batch.approve", 100000002)] // the same action, Dismissed
+    [InlineData("onboarding.batch.approve", null)]      // no outcome at all
+    [InlineData("onboarding.batch.reject", 100000000)]  // another decision about the batch
+    [InlineData(null, 100000000)]                       // no action code
+    public async Task Store_ValidatedToApproved_WithADecisionRecordThatIsNotAnApproval_IsRefused_AndNothingIsWritten(string? code, int? outcome)
+    {
+        // Must fire: the record is regarding THIS batch and every approved value matches, but the record is not an approval.
+        var rig = new Rig(Row(ImportBatchStatus.Validated)) { ApprovalActionCode = code, ApprovalOutcome = outcome };
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Approved)]
+    [InlineData(ImportBatchStatus.Failed)]
+    public async Task Store_ALoad_UnderARejectionRecordOfThisBatch_IsRefused_AndNothingIsWritten(ImportBatchStatus from)
+    {
+        // Must fire: the stored link names a rejection of this batch with matching values; a load never starts on it.
+        var rig = new Rig(Row(from, approvedMapping: 4, approvedHash: "aaaa", approval: ApprovalRecord,
+            failureCode: from == ImportBatchStatus.Failed ? "LOAD_FAILED" : null))
+        { ApprovalOutcome = 100000001 };
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState);
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Store_ValidatedToApproved_ReadsTheRecordsActionCodeAndOutcome()
+    {
+        // Must not fire: an Authorized batch approval of this batch passes; the store asked for the three columns it judges.
+        var rig = new Rig(Row(ImportBatchStatus.Validated));
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        rig.Entities.Verify(e => e.RetrieveAsync("sprk_decisionrecord", ApprovalRecord,
+            It.Is<string[]>(c => c.Contains("sprk_regardingimportbatch") && c.Contains("sprk_actioncode") && c.Contains("sprk_decisionoutcome")),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

@@ -1,0 +1,527 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.ServiceModel;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Onboarding;
+using Sprk.Bff.Api.Tests.Finance.Files;
+using Sprk.Bff.Api.Tests.Services.Signals;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Onboarding;
+
+/// <summary>
+/// spaarke-data-onboarding-r1 task 036c (FR-03): <see cref="OnboardingApprovalService"/> over the REAL batch store, the REAL staged-report
+/// reader (over an in-memory staging container), the REAL stored-file service (<see cref="StoredFileRig"/>) and the REAL Decision Record
+/// writer (<see cref="DecisionRecordWriterTests.Harness"/>). Dataverse is the only double. Every refusal is proved to write nothing: no file,
+/// no Decision Record, no batch update.
+/// </summary>
+public sealed class OnboardingApprovalServiceTests
+{
+    private static readonly Guid Batch = Guid.Parse("0036c000-0000-4000-8000-0000000000b1");
+    private static readonly Guid Approver = Guid.Parse("0036c000-0000-4000-8000-0000000000a1");
+    private static readonly Guid OtherApprover = Guid.Parse("0036c000-0000-4000-8000-0000000000a2");
+    private static readonly Guid Stager = Guid.Parse("0036c000-0000-4000-8000-0000000000c1");
+    private static readonly Guid Validator = Guid.Parse("0036c000-0000-4000-8000-0000000000c2");
+    private const string Policy = "{\"preset\":\"initial-import\",\"rules\":[]}";
+    private const string StagingContainer = "onboarding-staging";
+    private const string Token = "caller-token";
+    private static readonly string PolicyHash = ImportBatchStateMachine.PolicyHashOf(Policy);
+
+    /// <summary>The world: one batch row, its stage runs, the staging container, the stores and the writer.</summary>
+    private sealed class World
+    {
+        public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Strict);
+        public Entity BatchRow { get; set; }
+        public bool BatchExists { get; set; } = true;
+        public List<Entity> Runs { get; } = [];
+        public List<(Guid Id, string Version, Dictionary<string, object> Fields)> Updates { get; } = [];
+        public Func<Exception?>? UpdateFault { get; set; }
+        public InMemoryBlobGateway Staging { get; } = new();
+        public StoredFileRig Files { get; } = new();
+        public DecisionRecordWriterTests.Harness Decisions { get; } = DecisionRecordWriterTests.WithBillingLookups(new DecisionRecordWriterTests.Harness());
+        public RecordingRightsProbe Probe { get; } = new();
+        public OnboardingAdminOptions Options { get; } = new() { StagingBlobEndpoint = "https://staging.blob.core.windows.net" };
+        public byte[] Report { get; private set; } = [];
+        public string ReportHash { get; private set; } = string.Empty;
+        public bool StagingConfigured { get; set; } = true;
+        public int MaxReportBytes { get; set; } = OnboardingAdminOptions.DefaultMaxReportBytes;
+        private int _version = 7001;
+
+        public World(ImportBatchStatus status = ImportBatchStatus.Validated, Guid? stagedBy = null, bool noStager = false)
+        {
+            SetReport(PolicyHash);
+            BatchRow = Row(status, noStager ? null : stagedBy ?? Stager);
+            Runs.Add(Run(Stager));
+            Runs.Add(Run(Validator));
+            Probe.Grant(StoredFileSchema.ImportBatchEntitySet, Batch, AccessRights.Read);
+
+            Entities.Setup(e => e.RetrieveAsync("sprk_importbatch", Batch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns(() => BatchExists
+                    ? Task.FromResult(BatchRow)
+                    : Task.FromException<Entity>(NotFound()));
+            Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    "sprk_importbatch", Batch, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    Updates.Add((id, version, fields));
+                    if (UpdateFault?.Invoke() is { } fault)
+                    {
+                        return Task.FromException(fault);
+                    }
+
+                    foreach (var (column, value) in fields)
+                    {
+                        BatchRow[column] = value;
+                    }
+
+                    BatchRow.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return Task.CompletedTask;
+                });
+            // The approval's Decision Record, as the writer stored it (the store reads its regarding, code and outcome; a repeat reads
+            // its confirmer).
+            Entities.Setup(e => e.RetrieveAsync("sprk_decisionrecord", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+                {
+                    lock (Decisions.Created)
+                    {
+                        return Decisions.Created.FirstOrDefault(c => c.Id == id) is { } row
+                            ? Task.FromResult(row)
+                            : Task.FromException<Entity>(NotFound());
+                    }
+                });
+            Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_processingjob"), It.IsAny<CancellationToken>()))
+                .Returns((QueryExpression query, CancellationToken _) =>
+                {
+                    query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_importbatch" && Equals(c.Values[0], Batch));
+                    query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "sprk_jobtype");
+                    return Task.FromResult(new EntityCollection(Runs.ToList()));
+                });
+        }
+
+        public void SetReport(string statedPolicyHash, string? text = null)
+        {
+            Report = Encoding.UTF8.GetBytes(text ?? JsonSerializer.Serialize(new { triggerPolicyHash = statedPolicyHash, rows = 12 }));
+            ReportHash = Convert.ToHexStringLower(SHA256.HashData(Report));
+            Staging.Seed(StagingContainer, OnboardingStagedReportReader.PathOf(Batch), Report);
+            if (BatchRow is not null)
+            {
+                BatchRow["sprk_reporthash"] = ReportHash;
+            }
+        }
+
+        public Entity Row(ImportBatchStatus status, Guid? stagedBy)
+        {
+            var row = new Entity("sprk_importbatch", Batch) { RowVersion = _version.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+            row["sprk_batchstatus"] = new OptionSetValue((int)status);
+            row["sprk_mappingversion"] = 3;
+            row["sprk_reporthash"] = ReportHash;
+            row["sprk_triggerpolicy"] = Policy;
+            if (stagedBy is { } s)
+            {
+                row["sprk_stagedby"] = new EntityReference("systemuser", s);
+            }
+
+            return row;
+        }
+
+        public static Entity Run(Guid? person)
+        {
+            var run = new Entity("sprk_processingjob", Guid.NewGuid());
+            if (person is { } p)
+            {
+                run["sprk_createdbyperson"] = new EntityReference("systemuser", p);
+            }
+
+            return run;
+        }
+
+        public OnboardingApprovalService Service()
+        {
+            var store = new ImportBatchStore(Entities.Object, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 9, 0, 0, TimeSpan.Zero)),
+                NullLogger<ImportBatchStore>.Instance);
+            var reader = new OnboardingStagedReportReader(StagingConfigured ? Staging : null, StagingContainer, MaxReportBytes, NullLogger.Instance);
+            return new OnboardingApprovalService(store, Entities.Object, reader, Files.Service, Decisions.Writer, Probe,
+                Microsoft.Extensions.Options.Options.Create(Options), NullLogger<OnboardingApprovalService>.Instance);
+        }
+
+        public OnboardingApprovalInput Input(string? reportHash = null, int mappingVersion = 3, string? policyHash = null) =>
+            new(reportHash ?? ReportHash, mappingVersion, policyHash ?? PolicyHash);
+
+        public Task<OnboardingApprovalResult> ApproveAsync(Guid? approver = null, OnboardingApprovalInput? input = null, string? token = Token) =>
+            Service().ApproveAsync(Batch, input ?? Input(), approver ?? Approver, token, CancellationToken.None);
+
+        /// <summary>Nothing was written: no report file, no Decision Record, no batch update.</summary>
+        public void NothingWritten()
+        {
+            Files.Dataverse.Rows.Should().BeEmpty("no report file is stored");
+            Files.Gateway.Names.Should().BeEmpty("no report blob is copied");
+            Decisions.Created.Should().BeEmpty("no Decision Record is written");
+            Updates.Should().BeEmpty("the batch is not updated");
+        }
+
+        private static FaultException<OrganizationServiceFault> NotFound() => new(
+            new OrganizationServiceFault { ErrorCode = -2147220969, Message = "does not exist" }, new FaultReason("does not exist"));
+    }
+
+    // ── Success ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c: a validated batch is approved: the report is stored, one approval record is written, and the batch is Approved")]
+    public async Task AValidatedBatch_IsApproved()
+    {
+        var world = new World();
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+
+        var fileId = OnboardingApprovalService.ReportFileIdOf(Batch, world.ReportHash);
+        result.ReportFileId.Should().Be(fileId);
+        var file = world.Files.Dataverse.Rows[fileId];
+        file.GetAttributeValue<OptionSetValue>(StoredFileSchema.Purpose).Value.Should().Be((int)StoredFilePurpose.ImportReport);
+        file.GetAttributeValue<EntityReference>("sprk_importbatch").Id.Should().Be(Batch);
+
+        var record = world.Decisions.Created.Should().ContainSingle().Which;
+        record.Id.Should().Be(result.DecisionRecordId!.Value);
+        record.GetAttributeValue<string>("sprk_actioncode").Should().Be(ImportBatchStore.ApprovalActionCode);
+
+        var update = world.Updates.Should().ContainSingle().Which;
+        update.Version.Should().Be("7001", "conditioned on the row version the approval read");
+        update.Fields["sprk_batchstatus"].Should().BeEquivalentTo(new OptionSetValue((int)ImportBatchStatus.Approved));
+        update.Fields["sprk_approvedmappingversion"].Should().Be(3);
+        update.Fields["sprk_approvedreporthash"].Should().Be(world.ReportHash);
+        update.Fields["sprk_triggerpolicyhash"].Should().Be(PolicyHash);
+        update.Fields["sprk_approval"].Should().BeEquivalentTo(new EntityReference("sprk_decisionrecord", record.Id));
+        update.Fields.Keys.Should().NotContain(["sprk_stagedby", "sprk_releasedby", "sprk_rolledbackby"], "the Approved move records no person on the batch");
+    }
+
+    [Fact(DisplayName = "036c item (g): the approver recorded is the authenticated caller passed in, never another person")]
+    public async Task TheApproverRecorded_IsTheCaller()
+    {
+        var world = new World();
+
+        await world.ApproveAsync(approver: OtherApprover);
+
+        world.Decisions.Row.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(OtherApprover);
+        world.Files.Dataverse.Rows.Values.Single().GetAttributeValue<EntityReference>("sprk_createdbyperson")?.Id.Should().Be(OtherApprover);
+    }
+
+    [Fact(DisplayName = "036c: the record states the stager, every stage run's person and that four-eyes was on")]
+    public async Task TheRecord_StatesTheStagersAndFourEyes()
+    {
+        var world = new World();
+
+        await world.ApproveAsync();
+
+        var facts = world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot");
+        facts.Should().Contain(Stager.ToString()).And.Contain(Validator.ToString()).And.Contain(PolicyHash).And.Contain(world.ReportHash)
+            .And.Contain("\"on\"");
+    }
+
+    // ── Idempotent repeat ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c: a repeat by the same approver with the same values answers Already approved and writes nothing more")]
+    public async Task ARepeat_BySameApprover_WritesNothingMore()
+    {
+        var world = new World();
+        var first = await world.ApproveAsync();
+
+        var again = await world.ApproveAsync();
+
+        again.Outcome.Should().Be(OnboardingApprovalOutcome.AlreadyApproved, again.Detail);
+        again.DecisionRecordId.Should().Be(first.DecisionRecordId);
+        world.Decisions.Created.Should().ContainSingle();
+        world.Files.Dataverse.Rows.Should().ContainSingle();
+        world.Updates.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "036c must-fire: an approved batch is not approved again by someone else, even with the same values")]
+    public async Task AnApprovedBatch_ByAnotherApprover_IsWrongState()
+    {
+        var world = new World();
+        await world.ApproveAsync();
+
+        var again = await world.ApproveAsync(approver: OtherApprover);
+
+        again.Code.Should().Be(ImportBatchStateMachine.WrongStateCode);
+        world.Decisions.Created.Should().ContainSingle();
+        world.Updates.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "036c must-fire: an approved batch with other values is the wrong state")]
+    public async Task AnApprovedBatch_WithOtherValues_IsWrongState()
+    {
+        var world = new World();
+        await world.ApproveAsync();
+
+        var again = await world.ApproveAsync(input: world.Input(mappingVersion: 4));
+
+        again.Code.Should().Be(ImportBatchStateMachine.WrongStateCode);
+        world.Updates.Should().ContainSingle();
+    }
+
+    // ── Not found (item e) and state ──────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c item (e): no such batch and a batch the caller may not read give one identical answer; nothing is written")]
+    public async Task NoSuchBatch_AndAnUnreadableBatch_AreOneAnswer()
+    {
+        var missing = new World { BatchExists = false };
+        var unreadable = new World();
+        unreadable.Probe.Rights.Clear();
+
+        var a = await missing.ApproveAsync();
+        var b = await unreadable.ApproveAsync();
+
+        a.Outcome.Should().Be(OnboardingApprovalOutcome.NotFound);
+        b.Should().BeEquivalentTo(a, "the answer does not reveal whether the batch exists");
+        missing.NothingWritten();
+        unreadable.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c item (e): the caller's Read is asked with the caller's own token")]
+    public async Task TheCallersRead_IsAskedWithTheirToken()
+    {
+        var world = new World();
+
+        await world.ApproveAsync();
+
+        world.Probe.Calls.Should().Contain((StoredFileSchema.ImportBatchEntitySet, Batch, Token));
+    }
+
+    [Fact(DisplayName = "036c item (e): the caller's Read is asked for a batch that does not exist too, so both answers take the same path")]
+    public async Task TheCallersRead_IsAskedEvenForAMissingBatch()
+    {
+        var world = new World { BatchExists = false };
+
+        await world.ApproveAsync();
+
+        world.Probe.Calls.Should().ContainSingle().Which.Should().Be((StoredFileSchema.ImportBatchEntitySet, Batch, Token));
+    }
+
+    [Fact(DisplayName = "036c item (e): a batch the caller may not read is not read app-only")]
+    public async Task AnUnreadableBatch_IsNotReadAppOnly()
+    {
+        var world = new World();
+        world.Probe.Rights.Clear();
+
+        await world.ApproveAsync();
+
+        world.Entities.Verify(e => e.RetrieveAsync("sprk_importbatch", Batch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory(DisplayName = "036c must-fire: a batch that is not Validated cannot be approved; nothing is written")]
+    [InlineData(ImportBatchStatus.Draft)]
+    [InlineData(ImportBatchStatus.Staged)]
+    [InlineData(ImportBatchStatus.Loading)]
+    [InlineData(ImportBatchStatus.Failed)]
+    public async Task ANonValidatedBatch_IsWrongState(ImportBatchStatus status)
+    {
+        var world = new World(status);
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStateMachine.WrongStateCode);
+        world.NothingWritten();
+    }
+
+    // ── Changed ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "036c must-fire: a request naming another report hash, mapping version or policy hash is CHANGED; nothing is written")]
+    [InlineData("report")]
+    [InlineData("version")]
+    [InlineData("policy")]
+    public async Task ARequestThatDiffers_IsChanged(string which)
+    {
+        var world = new World();
+        var input = which switch
+        {
+            "report" => world.Input(reportHash: new string('0', 64)),
+            "version" => world.Input(mappingVersion: 2),
+            _ => world.Input(policyHash: new string('0', 64)),
+        };
+
+        var result = await world.ApproveAsync(input: input);
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-fire: a policy hash that the report states but the stored policy does not hash to is CHANGED; nothing is written")]
+    public async Task APolicyHashOnlyTheReportStates_IsChanged()
+    {
+        var world = new World();
+        var other = new string('7', 64);
+        world.SetReport(other);
+
+        var result = await world.ApproveAsync(input: world.Input(policyHash: other));
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-not-fire: the hashes are compared without regard to case")]
+    public async Task HashCasing_DoesNotMatter()
+    {
+        var world = new World();
+
+        var result = await world.ApproveAsync(input: world.Input(reportHash: world.ReportHash.ToUpperInvariant(), policyHash: PolicyHash.ToUpperInvariant()));
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+    }
+
+    [Fact(DisplayName = "036c must-fire: a row-version race on the transition is CHANGED")]
+    public async Task ARowVersionRace_IsChanged()
+    {
+        var world = new World { UpdateFault = () => new DBConcurrencyException("row changed") };
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.Updates.Should().ContainSingle("one conditional update was tried");
+    }
+
+    // ── Four-eyes (items c, h) ──────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c must-fire: with four-eyes on, the stager (sprk_stagedby) cannot approve; nothing is written")]
+    public async Task FourEyesOn_TheStager_IsRefused()
+    {
+        var world = new World(stagedBy: Approver);
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.FourEyesRequired);
+        result.Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-fire (item h): an approver who ran an EARLIER stage run is refused, though a later run was someone else's")]
+    public async Task FourEyesOn_AnEarlierRunByTheApprover_IsRefused()
+    {
+        var world = new World();
+        world.Runs.Clear();
+        world.Runs.Add(World.Run(Approver));   // the first stage run (staged)
+        world.Runs.Add(World.Run(Validator));  // a later run (re-validated) by someone else; sprk_stagedby is the stager
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(OnboardingApprovalService.FourEyesRequiredCode);
+        world.NothingWritten();
+    }
+
+    [Theory(DisplayName = "036c must-fire: with four-eyes on, an unknown stager or run person is STAGER_UNKNOWN; nothing is written")]
+    [InlineData("no-stagedby")]
+    [InlineData("a-run-without-a-person")]
+    [InlineData("no-runs")]
+    public async Task FourEyesOn_AnUnknownPerson_IsStagerUnknown(string shape)
+    {
+        var world = new World(noStager: shape == "no-stagedby");
+        if (shape == "a-run-without-a-person") world.Runs.Add(World.Run(null));
+        if (shape == "no-runs") world.Runs.Clear();
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(OnboardingApprovalService.StagerUnknownCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-not-fire: with four-eyes off, the stager may approve, and the record says four-eyes was off")]
+    public async Task FourEyesOff_TheStagerMayApprove()
+    {
+        var world = new World(stagedBy: Approver);
+        world.Options.RequireFourEyes = false;
+        world.Runs.Add(World.Run(null));
+
+        var result = await world.ApproveAsync();
+
+        result.Outcome.Should().Be(OnboardingApprovalOutcome.Approved, result.Detail);
+        var facts = world.Decisions.Row.GetAttributeValue<string>("sprk_factsnapshot");
+        facts.Should().Contain("\"off\"").And.Contain(Approver.ToString()).And.Contain(Validator.ToString());
+    }
+
+    [Fact(DisplayName = "036c: four-eyes is on unless configured off")]
+    public void FourEyes_DefaultsOn() => new OnboardingAdminOptions().RequireFourEyes.Should().BeTrue();
+
+    // ── The staged report ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c must-fire: a staged report whose SHA-256 differs from the batch's is CHANGED and nothing is copied")]
+    public async Task AReportThatDiffers_IsChanged_AndNothingIsCopied()
+    {
+        var world = new World();
+        world.Staging.Overwrite(StagingContainer, OnboardingStagedReportReader.PathOf(Batch), Encoding.UTF8.GetBytes("{\"tampered\":true}"),
+            DateTimeOffset.UtcNow);
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-fire: a missing staged report is CHANGED; nothing is written")]
+    public async Task AMissingReport_IsChanged()
+    {
+        var world = new World();
+        world.Staging.Remove(StagingContainer, OnboardingStagedReportReader.PathOf(Batch));
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-fire: a report over the size cap is refused before it is read; nothing is written")]
+    public async Task AReportOverTheCap_IsNotRead()
+    {
+        var world = new World { MaxReportBytes = 8 };
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.Staging.Calls.Should().NotContain(c => c.StartsWith("open ", StringComparison.Ordinal), "the size is checked before any read");
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c must-fire: a report stating another trigger policy is CHANGED; nothing is written")]
+    public async Task AReportStatingAnotherPolicy_IsChanged()
+    {
+        var world = new World();
+        world.SetReport(new string('9', 64));
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(ImportBatchStore.ChangedCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c: with no staging store configured the approval is unavailable; nothing is written")]
+    public async Task NoStaging_IsUnavailable()
+    {
+        var world = new World { StagingConfigured = false };
+
+        var result = await world.ApproveAsync();
+
+        result.Code.Should().Be(OnboardingApprovalService.UnavailableCode);
+        world.NothingWritten();
+    }
+
+    [Fact(DisplayName = "036c: the BFF reads exactly one staging blob, at the path built from the batch id")]
+    public async Task OnlyTheReportBlob_IsRead()
+    {
+        var world = new World();
+
+        await world.ApproveAsync();
+
+        world.Staging.Calls.Should().OnlyContain(c => c.EndsWith($"{StagingContainer}/{Batch:D}/reports/validation.json", StringComparison.Ordinal));
+        OnboardingStagedReportReader.PathOf(Batch).Should().Be($"{Batch:D}/reports/validation.json");
+    }
+}

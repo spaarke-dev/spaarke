@@ -198,9 +198,11 @@ public class DecisionRecordContextImmutabilityTests
     /// <c>WriteBillingDecisionAsync</c>, whose public overload is a forwarder: the overload that reaches <see cref="SharedCreate"/> is the
     /// one the check judges (see <see cref="CreateSiteProblems"/>). Completeness of this list is pinned by
     /// <see cref="EveryPublicWriteResultMemberIsAListedEntryPoint"/>. ebilling-r1 task 084h-1 adds <c>WriteRecordProcedureDecisionAsync</c> (the per-record
-    /// Procedure entry, design 084h section 3.2), with the same forwarding public overload as the billing entry.</remarks>
+    /// Procedure entry, design 084h section 3.2), with the same forwarding public overload as the billing entry. spaarke-data-onboarding-r1
+    /// task 036c adds <c>WriteImportBatchDecisionAsync</c> (the import batch approval, keyed, derived record id).</remarks>
     private static readonly string[] CreateEntryPoints =
-        ["WriteAsync", "WriteGateDecisionAsync", "WriteConditionClearedAsync", "WriteBillingDecisionAsync", "WriteRecordProcedureDecisionAsync"];
+        ["WriteAsync", "WriteGateDecisionAsync", "WriteConditionClearedAsync", "WriteBillingDecisionAsync", "WriteRecordProcedureDecisionAsync",
+         "WriteImportBatchDecisionAsync"];
 
     private const string SharedCreate = "CreateAsync";
 
@@ -235,9 +237,14 @@ public class DecisionRecordContextImmutabilityTests
         const string procedureNotReaching = procedureForwarder
             + "    internal async Task<R> WriteRecordProcedureDecisionAsync(P request, Func<Task<Guid>>? deciderContact, CancellationToken ct)\n"
             + "    {\n        return new R();\n    }";
+        // spaarke-data-onboarding-r1 task 036c: WriteImportBatchDecisionAsync is a single public entry (no forwarding overload).
+        const string importBatchReaching = "    public async Task<R> WriteImportBatchDecisionAsync(I request, CancellationToken ct = default)\n"
+            + "    {\n        return await CreateAsync(review, plan, null, ct);\n    }";
+        const string importBatchNotReaching = "    public async Task<R> WriteImportBatchDecisionAsync(I request, CancellationToken ct = default)\n"
+            + "    {\n        return new R();\n    }";
 
         static string Writer(string gateBody, string extra = "", string clearedBody = "        return await CreateAsync(review, plan, null, ct);", string billing = billingReaching,
-            string procedure = procedureReaching) => SourceScan.CodeText(new[]
+            string procedure = procedureReaching, string importBatch = importBatchReaching) => SourceScan.CodeText(new[]
         {
             "public sealed class DecisionRecordWriter",
             "{",
@@ -259,6 +266,8 @@ public class DecisionRecordContextImmutabilityTests
             billing,
             "",
             procedure,
+            "",
+            importBatch,
             "",
             "    private async Task<R> CreateAsync(A request, Plan plan, DecisionRecordOwner? o, CancellationToken ct)",
             "    {",
@@ -304,6 +313,11 @@ public class DecisionRecordContextImmutabilityTests
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", procedure: procedureNotReaching)));
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
             procedure: procedureReaching.Replace("WriteRecordProcedureDecisionAsync", "WriteProcedureAsync"))));
+
+        // Must fire (036c): the import batch entry never reaches the shared create, or is renamed away.
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", importBatch: importBatchNotReaching)));
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+            importBatch: importBatchReaching.Replace("WriteImportBatchDecisionAsync", "WriteImportBatchAsync"))));
     }
 
     [Fact(DisplayName = "Issue #2212 / D-34: every public Decision Record write-result member of the writer is a listed entry point")]

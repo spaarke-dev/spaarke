@@ -337,6 +337,58 @@ public sealed record RecordProcedureDecisionRecordRequest(
     Guid? DeciderContactId = null,
     DateTimeOffset? DecidedOn = null);
 
+/// <summary>
+/// spaarke-data-onboarding-r1 task 036c (FR-03): the ONE idempotency key of an import batch approval's Decision Record, deterministic from
+/// the batch and exactly what was approved (the validation report hash, the mapping version and the trigger policy hash). Stored as the
+/// record's review id in <c>sprk_steps</c>, as <see cref="RecordProcedureDecisionKey"/> is; its prefix (<c>onboarding-dr-</c>) differs from
+/// every other key's. A re-validated batch (another report, version or policy) is another approval with another key; the approver is not in
+/// the key, so a second person approving the same report finds the first person's record (and is refused: other content).
+/// </summary>
+public static class ImportBatchDecisionKey
+{
+    /// <summary>The key as the log carries it: <c>onboarding-dr-sprk_importbatch-{batchId}-{reportHash}-{mappingVersion}-{policyHash}</c>
+    /// (hashes in lower case, so the key does not depend on the caller's casing).</summary>
+    public static string Of(Guid batchId, string reportHash, int mappingVersion, string triggerPolicyHash)
+    {
+        ArgumentNullException.ThrowIfNull(reportHash);
+        ArgumentNullException.ThrowIfNull(triggerPolicyHash);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"onboarding-dr-sprk_importbatch-{batchId:D}-{reportHash.ToLowerInvariant()}-{mappingVersion}-{triggerPolicyHash.ToLowerInvariant()}");
+    }
+
+    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid batchId, string reportHash, int mappingVersion, string triggerPolicyHash) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(batchId, reportHash, mappingVersion, triggerPolicyHash))).AsSpan(0, 16));
+}
+
+/// <summary>
+/// spaarke-data-onboarding-r1 task 036c (FR-03, D-ON-18, D-ON-23): ONE approval of a validated import batch, for
+/// <see cref="DecisionRecordWriter.WriteImportBatchDecisionAsync"/>. Filed under the batch (<c>sprk_regardingimportbatch</c>), owned by
+/// the resolver's batch rule (the configured approver team, task 036a); no core record, no Signal, no assignee (036c item a).
+/// </summary>
+/// <param name="BatchId">The <c>sprk_importbatch</c> approved.</param>
+/// <param name="ApproverSystemUserId">The approving person (<c>systemuserid</c>), resolved by the BFF from the authenticated caller; never empty.</param>
+/// <param name="ReportHash">The validation report's SHA-256 (<c>sprk_reporthash</c>) the approval covers.</param>
+/// <param name="MappingVersion">The mapping version (<c>sprk_mappingversion</c>) the approval covers.</param>
+/// <param name="TriggerPolicyHash">The trigger policy's hash (<c>sprk_triggerpolicyhash</c> once Approved) the approval covers.</param>
+/// <param name="StagedBy">The batch's <c>sprk_stagedby</c> at approval; null when unknown (only possible with four-eyes off).</param>
+/// <param name="StageRunPersons">The <c>sprk_createdbyperson</c> of every stage run of the batch (null for a run with none; only possible
+/// with four-eyes off).</param>
+/// <param name="FourEyesRequired">Whether the four-eyes switch (<c>OnboardingAdmin:RequireFourEyes</c>) was on at approval.</param>
+/// <param name="ReportFileId">The <c>sprk_storedfile</c> the validation report was copied to.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+public sealed record ImportBatchDecisionRecordRequest(
+    Guid BatchId,
+    Guid ApproverSystemUserId,
+    string ReportHash,
+    int MappingVersion,
+    string TriggerPolicyHash,
+    Guid? StagedBy,
+    IReadOnlyList<Guid?> StageRunPersons,
+    bool FourEyesRequired,
+    Guid ReportFileId,
+    DateTimeOffset? DecidedOn = null);
+
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
 {
@@ -405,6 +457,10 @@ public static class DecisionRecordRefusalReason
     /// could not be checked (the lookup, or the writer identity it is narrowed by, faulted), so nothing was written: guessing "none" would
     /// risk a second record. A retry may succeed.</summary>
     public const string RecordProcedureLookupFailed = "decision_record_procedure_lookup_failed";
+
+    /// <summary>spaarke-data-onboarding-r1 task 036c: whether an import batch approval's Decision Record already exists could not be
+    /// checked (a Dataverse fault on the lookup). Nothing was written; a retry may succeed.</summary>
+    public const string ImportBatchLookupFailed = "decision_import_batch_lookup_failed";
 
     /// <summary>Task 042b (D-169): a read or a grant of an unfiled communication's gate record participant share failed. Not a refusal: the
     /// record is written and owner-visible; nothing is shared beyond the communication's sharees (<see cref="GateDecisionRecordSharing"/>).</summary>
@@ -676,6 +732,7 @@ public sealed class DecisionRecordWriter
         ConditionCleared,
         Billing,
         RecordProcedure,
+        ImportBatch,
     }
 
     /// <summary>
@@ -688,6 +745,8 @@ public sealed class DecisionRecordWriter
     {
         KeyedEntry.ConditionCleared,
         KeyedEntry.RecordProcedure,
+        // spaarke-data-onboarding-r1 task 036c: a batch approval is one record per (batch, report, version, policy), whoever retries.
+        KeyedEntry.ImportBatch,
     }.ToFrozenSet();
 
     /// <summary>Task 084h-5: the entry points this writer creates with a derived record id; <see cref="DerivedRecordIdEntriesByDefault"/> in
@@ -2307,6 +2366,231 @@ public sealed class DecisionRecordWriter
             "Whether the Procedure change's Decision Record already exists could not be checked, so nothing was written.",
             ct);
 
+    // ── spaarke-data-onboarding-r1 task 036c (FR-03, D-ON-18, D-ON-23): the import batch approval entry ──────────────────────────────
+
+    /// <summary>The table an import batch approval is filed under (<c>sprk_regardingimportbatch</c> through the DR-only map, task 036a).</summary>
+    internal const string ImportBatchSubjectEntity = "sprk_importbatch";
+
+    /// <summary>The decider role recorded in the fact snapshot of a batch approval.</summary>
+    internal const string ImportBatchDeciderRole = "onboarding-batch-approver";
+
+    /// <summary>The onboarding codes, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] ImportBatchLookupCodes =
+        [.. DecisionActionCatalog.OnboardingActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    /// <summary>The <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> message when the approval is already recorded with other, readable
+    /// content (another approver, another set of stagers): the request is not a repeat of the recorded approval.</summary>
+    internal const string ImportBatchOtherContentRefusal =
+        "This batch's report, mapping version and trigger policy are already recorded as approved with other content (another approver); nothing was written.";
+
+    /// <summary>The <see cref="DecisionRecordRefusalReason.ReviewInvalid"/> message when the recorded approval's content hash cannot be read.</summary>
+    internal const string ImportBatchContentUnreadableRefusal =
+        "This batch's approval is already recorded, but the recorded content cannot be read; nothing was written.";
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036c (FR-03): writes the ONE Decision Record of an import batch approval, filed under the batch and
+    /// keyed by <see cref="ImportBatchDecisionKey"/> (batch, report hash, mapping version, policy hash), with a derived record id
+    /// (<see cref="DecisionRecordIdOf"/>), so a retry or a concurrent attempt finds the first record and writes nothing. A record under the
+    /// key with other content (another approver) is refused (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>, other content). An
+    /// additive entry point beside the Procedure entry (D-100 shape): below the request it is the SAME code: <see cref="Content"/>,
+    /// <see cref="FiledAndOwnedAsync"/> (the batch filed through the shared regarding builder's Decision Record map, uac-r2's owner answer:
+    /// the configured approver team) and the one <see cref="CreateAsync"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Closed field semantics.</b> Class: the catalog's (Judgement). Outcome: Authorized. Action code: <c>onboarding.batch.approve</c>
+    /// (the code the batch store requires of an approval link). Confirmer: the approver. One taken step with the approved values. Facts: the
+    /// batch, the report hash, the mapping version, the trigger policy hash, the approver, the stager (<c>sprk_stagedby</c>) and every stage
+    /// run's person, whether four-eyes was on, and the report file. No core, no policy version, no Signal, no assignee.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup
+    /// faulted (<see cref="DecisionRecordRefusalReason.ImportBatchLookupFailed"/>), the batch cannot be filed, the owner was refused, or the
+    /// create failed. Nothing was written (after a create timeout the row may exist; a retry finds it by its key).</exception>
+    public async Task<DecisionRecordWriteResult> WriteImportBatchDecisionAsync(ImportBatchDecisionRecordRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            var plan = ValidateImportBatch(request);
+            var subject = new DecisionRecordRef(ImportBatchSubjectEntity, request.BatchId);
+            var key = ImportBatchDecisionKey.IdOf(request.BatchId, request.ReportHash, request.MappingVersion, request.TriggerPolicyHash);
+            var recorded = await FindImportBatchRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            const string otherCodeRefusal = "This batch's approval key is already recorded with another onboarding decision; nothing was written.";
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded,
+                Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode,
+                () => ImportBatchDecisionHash(request),
+                otherCodeRefusal,
+                ImportBatchOtherContentRefusal,
+                ImportBatchContentUnreadableRefusal);
+
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing, plan);
+            }
+
+            DecisionRecordWriteResult written;
+            try
+            {
+                written = await CreateAsync(
+                        ImportBatchReview(request, plan, key) with { ReviewHash = hash },
+                        plan with { RecordId = RecordIdFor(KeyedEntry.ImportBatch, key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt of this approval created the record first. The same lookup and EXACTLY the same rules as above.
+                var stored = await FindImportBatchRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(
+                    stored, Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode, () => hash, otherCodeRefusal,
+                    ImportBatchOtherContentRefusal, ImportBatchContentUnreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found, plan);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.ImportBatchLookupFailed, taken);
+            }
+
+            return written with { ConfirmedByUserId = request.ApproverSystemUserId };
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.BatchId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) existing, Plan plan)
+        {
+            _logger.LogInformation(
+                "Import batch {BatchId}: approval already recorded as Decision Record {RecordId}; nothing written.", request.BatchId, existing.Id);
+            return new DecisionRecordWriteResult(existing.Id, plan.Class, [])
+            {
+                AlreadyRecorded = true,
+                ConfirmedByUserId = existing.ConfirmedBy,
+            };
+        }
+    }
+
+    /// <summary>
+    /// A stable hash of what the batch approval IS, stored in <c>sprk_steps</c> beside the key (the billing hash's shape). Covered: the code,
+    /// the batch, the approver, the report hash, the mapping version, the policy hash, the stager, every stage run's person (ordered), the
+    /// four-eyes state and the report file. Not covered: the decision time (an honest retry has another).
+    /// </summary>
+    internal static string ImportBatchDecisionHash(ImportBatchDecisionRecordRequest r)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        var canonical = new
+        {
+            code = Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode,
+            batch = r.BatchId,
+            approver = r.ApproverSystemUserId,
+            reportHash = r.ReportHash.ToLowerInvariant(),
+            mappingVersion = r.MappingVersion,
+            policyHash = r.TriggerPolicyHash.ToLowerInvariant(),
+            stagedBy = r.StagedBy,
+            stageRunPersons = (r.StageRunPersons ?? []).Select(p => p?.ToString("D", CultureInfo.InvariantCulture) ?? string.Empty)
+                .Order(StringComparer.Ordinal).ToArray(),
+            fourEyes = r.FourEyesRequired,
+            reportFile = r.ReportFileId,
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    /// <summary>The batch approval's facts (<c>sprk_factsnapshot</c>): ids, hashes, the version and the four-eyes state; never content.</summary>
+    internal static IReadOnlyDictionary<string, object?> ImportBatchFactsOf(ImportBatchDecisionRecordRequest r) =>
+        new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["batchId"] = r.BatchId,
+            ["approver"] = r.ApproverSystemUserId,
+            ["reportHash"] = r.ReportHash.ToLowerInvariant(),
+            ["mappingVersion"] = r.MappingVersion,
+            ["triggerPolicyHash"] = r.TriggerPolicyHash.ToLowerInvariant(),
+            ["stagedBy"] = r.StagedBy,
+            ["stageRunPersons"] = (r.StageRunPersons ?? []).ToArray(),
+            ["fourEyes"] = r.FourEyesRequired ? "on" : "off",
+            ["reportFileId"] = r.ReportFileId,
+        };
+
+    /// <summary>The review shape the shared builders read: no policy version, no core, no Signal, no assignee; filed under the batch.</summary>
+    private static DecisionRecordRequest ImportBatchReview(ImportBatchDecisionRecordRequest r, Plan plan, Guid key) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: null,
+        ItemSubject: new DecisionRecordRef(ImportBatchSubjectEntity, r.BatchId),
+        ConfirmedByUserId: r.ApproverSystemUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: ImportBatchFactsOf(r),
+        DeciderRole: ImportBatchDeciderRole,
+        Because: null,
+        Reason: null);
+
+    /// <summary>The batch approval's checks, with no I/O, and the plan its record is built from.</summary>
+    private static Plan ValidateImportBatch(ImportBatchDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (!DecisionActionCatalog.TryGetOnboarding(Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode, out var definition)
+            || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The batch approval is not an onboarding action in the catalog, so the record class cannot be derived.");
+        }
+
+        if (r.BatchId == Guid.Empty) throw Invalid("BatchId is required.");
+        if (r.ApproverSystemUserId == Guid.Empty) throw Invalid("ApproverSystemUserId is required: a batch approval is always a person's.");
+        if (string.IsNullOrWhiteSpace(r.ReportHash) || r.ReportHash.Length > 128) throw Invalid("ReportHash is required (at most 128 characters).");
+        if (string.IsNullOrWhiteSpace(r.TriggerPolicyHash) || r.TriggerPolicyHash.Length > 128)
+            throw Invalid("TriggerPolicyHash is required (at most 128 characters).");
+        if (r.MappingVersion < 0) throw Invalid("MappingVersion cannot be negative.");
+        if (r.ReportFileId == Guid.Empty) throw Invalid("ReportFileId is required: the approval names the report it covers.");
+        if (r.StageRunPersons is null) throw Invalid("StageRunPersons is required (empty when the batch has no stage run).");
+        if (r.FourEyesRequired
+            && (r.StagedBy is not { } stager || stager == Guid.Empty || r.StageRunPersons.Count == 0 || r.StageRunPersons.Any(p => p is null || p == Guid.Empty)))
+        {
+            throw Invalid("With four-eyes on, the stager and every stage run's person are known.");
+        }
+
+        if (r.FourEyesRequired
+            && (r.StagedBy == r.ApproverSystemUserId || r.StageRunPersons.Contains(r.ApproverSystemUserId)))
+        {
+            throw Invalid("With four-eyes on, the approver cannot be a person who staged or validated the batch.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["reportHash"] = r.ReportHash.ToLowerInvariant(),
+            ["mappingVersion"] = r.MappingVersion,
+            ["triggerPolicyHash"] = r.TriggerPolicyHash.ToLowerInvariant(),
+            ["reportFileId"] = r.ReportFileId,
+        };
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Approved", [new DecisionRecordRef("sprk_storedfile", r.ReportFileId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps, Name: "Approval: import batch");
+    }
+
+    /// <summary>The import batch approvals already written under this key (the billing lookup's own query, narrowed to the onboarding codes).</summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.ImportBatchLookupFailed"/>: the lookup faulted.</exception>
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindImportBatchRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            ImportBatchLookupCodes,
+            static code => DecisionActionCatalog.TryGetOnboarding(code, out _),
+            DecisionRecordRefusalReason.ImportBatchLookupFailed,
+            "Whether the batch approval's Decision Record already exists could not be checked, so nothing was written.",
+            ct);
+
     /// <summary>
     /// The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a human billing decision stores the D-122 set it read before its
     /// record (ebilling-r1 tasks 100 and 105): <c>{ "setReadAtUtc": "...Z", "signals": [ { "id": ..., "policyCode": ... } ] }</c>. The ids
@@ -2986,7 +3270,10 @@ public sealed class DecisionRecordWriter
         DecisionRecordRequest request, RecordOwnershipContext context, DecisionRecordFiling filing, CancellationToken ct)
     {
         var (owner, principal) = await ResolveOwnerCoreAsync(context, requireTeam: true, ct).ConfigureAwait(false);
-        if (!owner.IsSecureOwner && principal is null && request.Core is null && request.AssigneeSystemUserId is { } assignee && assignee != Guid.Empty)
+        // spaarke-data-onboarding-r1 036c item (a): a record filed under an import batch is owned by the resolver's batch rule (the
+        // configured approver team) alone; an assignee never moves it to a person's team.
+        if (!owner.IsSecureOwner && principal is null && request.Core is null && !IsImportBatchSubject(request)
+            && request.AssigneeSystemUserId is { } assignee && assignee != Guid.Empty)
         {
             (owner, _) = await ResolveOwnerCoreAsync(
                 RecordOwnershipContext.ForUserTeam(assignee) with { RequestedBy = context.RequestedBy }, requireTeam: true, ct).ConfigureAwait(false);
@@ -2994,6 +3281,10 @@ public sealed class DecisionRecordWriter
 
         return new DecisionRecordOwner(owner, context.Parents, request.AssigneeSystemUserId, filing, principal);
     }
+
+    /// <summary>spaarke-data-onboarding-r1 036c item (a): true when the record is filed under an import batch (<see cref="SubjectOf"/>).</summary>
+    private static bool IsImportBatchSubject(DecisionRecordRequest request) =>
+        string.Equals(SubjectOf(request).Entity, ImportBatchSubjectEntity, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The ownership question for a review (D-39 / D-129, uac-r2 F1, contract C3): EVERY parent the record sits under, as one list:

@@ -1,0 +1,105 @@
+using Microsoft.AspNetCore.Mvc;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Auth;
+using Sprk.Bff.Api.Services.Onboarding;
+
+namespace Sprk.Bff.Api.Api.Admin;
+
+/// <summary>The approve request body: what the approver saw and approves (FR-03, D-ON-23).</summary>
+/// <param name="ReportHash">The validation report's SHA-256, as the batch holds it (<c>sprk_reporthash</c>).</param>
+/// <param name="MappingVersion">The mapping version, as the batch holds it (<c>sprk_mappingversion</c>).</param>
+/// <param name="TriggerPolicyHash">The SHA-256 of the batch's stored trigger policy.</param>
+public sealed record OnboardingApproveBatchRequest(string? ReportHash, int? MappingVersion, string? TriggerPolicyHash);
+
+/// <summary>The approve response.</summary>
+/// <param name="BatchId">The batch.</param>
+/// <param name="Status">Always <c>Approved</c>.</param>
+/// <param name="DecisionRecordId">The approval's Decision Record.</param>
+/// <param name="ReportFileId">The stored validation report (<c>sprk_storedfile</c>).</param>
+/// <param name="AlreadyApproved">True when this was a repeat of a completed approval and nothing was written.</param>
+public sealed record OnboardingBatchApprovalDto(Guid BatchId, string Status, Guid? DecisionRecordId, Guid? ReportFileId, bool AlreadyApproved);
+
+/// <summary>
+/// The onboarding admin routes (spaarke-data-onboarding-r1 task 036c, spec FR-03). The group requires an authenticated caller (401
+/// otherwise); each route adds <see cref="ImportBatchAuthorizationFilter"/> with its capability (ADR-008). Every non-2xx is ProblemDetails
+/// with <c>errorCode</c> and <c>correlationId</c> (ADR-019).
+/// </summary>
+public static class OnboardingAdminEndpoints
+{
+    /// <summary>The longest hash the request may carry.</summary>
+    internal const int MaxHashLength = 128;
+
+    public static IEndpointRouteBuilder MapOnboardingAdminEndpoints(this IEndpointRouteBuilder app)
+    {
+        var group = app
+            .MapGroup("/api/admin/onboarding")
+            .RequireAuthorization()
+            .WithTags("Admin Onboarding");
+
+        group.MapPost("/batches/{batchId:guid}/approve", ApproveBatchAsync)
+            .AddImportBatchAuthorizationFilter(OnboardingCapability.ApproveBatch)
+            .WithName("AdminOnboardingBatchApprove")
+            .WithSummary("Approve a validated import batch")
+            .WithDescription("Body { reportHash, mappingVersion, triggerPolicyHash }: the values the approver saw. Only members of the configured batch approver team (403 ONBOARDING_CAPABILITY_REQUIRED otherwise). The batch must exist and be readable by the caller (404 ONBOARDING_BATCH_NOT_FOUND, one answer for both), be Validated (409 ONBOARDING_BATCH_WRONG_STATE), and hold exactly these values with its staged validation report unchanged (409 ONBOARDING_BATCH_CHANGED). With four-eyes on, an approver who staged or validated the batch is refused (403 ONBOARDING_FOUR_EYES_REQUIRED) and an unknown stager refuses (409 ONBOARDING_STAGER_UNKNOWN). On success the report is stored under the batch, one Decision Record states the approval and the batch is Approved; a repeat by the same approver with the same values returns 200 and writes nothing.")
+            .Produces<OnboardingBatchApprovalDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        return app;
+    }
+
+    private static async Task<IResult> ApproveBatchAsync(
+        Guid batchId,
+        HttpContext http,
+        OnboardingApprovalService approvals,
+        [FromBody] OnboardingApproveBatchRequest? request,
+        CancellationToken cancellationToken)
+    {
+        // The approver is the caller the filter resolved from their own token (036c item g); no person is read from the request.
+        if (ImportBatchAuthorizationFilter.DecisionOf(http) is not { IsGranted: true, SystemUserId: { } approver })
+        {
+            return ImportBatchAuthorizationFilter.Refusal(http);
+        }
+
+        if (request is null
+            || !IsHash(request.ReportHash) || !IsHash(request.TriggerPolicyHash)
+            || request.MappingVersion is not { } mappingVersion || mappingVersion < 0)
+        {
+            return Problem(http, StatusCodes.Status400BadRequest, "Invalid Request", OnboardingApprovalService.InvalidRequestCode,
+                "reportHash and triggerPolicyHash must be hexadecimal hashes and mappingVersion a whole number of 0 or more.");
+        }
+
+        var result = await approvals.ApproveAsync(
+                batchId, new OnboardingApprovalInput(request.ReportHash!.Trim(), mappingVersion, request.TriggerPolicyHash!.Trim()), approver,
+                TokenHelper.ExtractBearerTokenOrNull(http), cancellationToken)
+            .ConfigureAwait(false);
+
+        return result.Outcome switch
+        {
+            OnboardingApprovalOutcome.Approved or OnboardingApprovalOutcome.AlreadyApproved => Results.Ok(new OnboardingBatchApprovalDto(
+                batchId, "Approved", result.DecisionRecordId, result.ReportFileId, result.Outcome == OnboardingApprovalOutcome.AlreadyApproved)),
+            OnboardingApprovalOutcome.NotFound => Problem(http, StatusCodes.Status404NotFound, "Not Found", ImportBatchStore.NotFoundCode,
+                "No import batch with that id exists."),
+            OnboardingApprovalOutcome.WrongState => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStateMachine.WrongStateCode, result.Detail),
+            OnboardingApprovalOutcome.Changed => Problem(http, StatusCodes.Status409Conflict, "Conflict", ImportBatchStore.ChangedCode, result.Detail),
+            OnboardingApprovalOutcome.StagerUnknown => Problem(http, StatusCodes.Status409Conflict, "Conflict", OnboardingApprovalService.StagerUnknownCode, result.Detail),
+            OnboardingApprovalOutcome.FourEyesRequired => Problem(http, StatusCodes.Status403Forbidden, "Forbidden", OnboardingApprovalService.FourEyesRequiredCode, result.Detail),
+            _ => Problem(http, StatusCodes.Status503ServiceUnavailable, "Service Unavailable", OnboardingApprovalService.UnavailableCode, result.Detail),
+        };
+    }
+
+    private static bool IsHash(string? value) =>
+        value?.Trim() is { Length: > 0 and <= MaxHashLength } text && text.All(char.IsAsciiHexDigit);
+
+    private static IResult Problem(HttpContext http, int status, string title, string code, string detail) =>
+        Results.Problem(title: title, detail: detail, statusCode: status, extensions: new Dictionary<string, object?>
+        {
+            ["errorCode"] = code,
+            ["correlationId"] = http.TraceIdentifier,
+        });
+}

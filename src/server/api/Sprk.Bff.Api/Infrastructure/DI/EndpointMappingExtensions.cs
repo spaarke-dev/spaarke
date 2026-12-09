@@ -530,6 +530,10 @@ public static class EndpointMappingExtensions
         // DeadLetterQueueService are registered unconditionally (JobProcessingModule, WorkersModule).
         app.MapAdminIntakeRunsEndpoints();
 
+        // spaarke-data-onboarding-r1 task 036c (FR-03) — POST /api/admin/onboarding/batches/{batchId}/approve. Authenticated group;
+        // the route's ImportBatchAuthorizationFilter admits only members of the configured batch approver team (ADR-008).
+        app.MapOnboardingAdminEndpoints();
+
         // R3 task 035 (FR-1A.9) — User-facing membership endpoint.
         // GET /api/users/me/memberships/{entityType} — resolves caller's memberships per
         // entity, grouped by role; supports filtering by roles/identityTypes + pagination.

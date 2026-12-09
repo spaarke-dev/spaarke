@@ -412,6 +412,37 @@ public class BulkRecordWriterTests
         (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty("a missing batch row must not poison the ledger");
     }
 
+    // 036c item (i): rows land only on a Loading batch.
+    [Theory]
+    [InlineData(null)]
+    [InlineData((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Draft)]
+    [InlineData((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Staged)]
+    [InlineData((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Validated)]
+    [InlineData((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Approved)]
+    [InlineData((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded)]
+    [InlineData((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Failed)]
+    public async Task WriteAsync_ImportBatchNotLoading_RefusedBeforeAnySendAndNothingRecorded(int? status)
+    {
+        var fake = new FakeDataverse { ImportBatchStatus = status };
+        var ledger = new InMemoryBulkWriteLedger();
+
+        var act = () => NewWriter(fake, ledger: ledger).WriteAsync(Request(Rows(3)));
+
+        (await act.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.ImportBatchNotLoading);
+        fake.Calls.Should().BeEmpty();
+        (await ledger.ReadAsync(BatchId, Table)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteAsync_ImportBatchLoading_IsWritten()
+    {
+        var fake = new FakeDataverse { ImportBatchStatus = (int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loading };
+
+        await NewWriter(fake).WriteAsync(Request(Rows(3)));
+
+        fake.Calls.Should().NotBeEmpty("a Loading batch admits its rows");
+    }
+
     [Fact]
     public async Task WriteAsync_DefaultSourceAsOf_RefusedBeforeAnyIo()
     {
@@ -1405,6 +1436,7 @@ public class BulkRecordWriterTests
         public bool Gated { get; init; }
         public bool BulkUnsupported { get; init; }
         public bool ImportBatchExists { get; init; } = true;
+        public int? ImportBatchStatus { get; init; } = (int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loading;
         public int KeyedReadFailures { get; set; }
         public int? UnknownOutcomeAfterApplyOnCall { get; init; }
         public int? DuplicateKeyAfterApplyOnCall { get; init; }
@@ -1497,7 +1529,13 @@ public class BulkRecordWriterTests
                 var batches = new EntityCollection();
                 if (ImportBatchExists)
                 {
-                    batches.Entities.Add(new Entity(LandingColumns.ImportBatchTable, BatchId));
+                    var batch = new Entity(LandingColumns.ImportBatchTable, BatchId);
+                    if (ImportBatchStatus is { } status)
+                    {
+                        batch[Spaarke.Dataverse.Onboarding.ImportBatchStore.StatusColumn] = new OptionSetValue(status);
+                    }
+
+                    batches.Entities.Add(batch);
                 }
 
                 return Task.FromResult(batches);

@@ -6463,16 +6463,20 @@ public partial class RouteAuthorizationGuardTests
         Assert.Empty(UnusedEntryViolations(used, CreditedForms.Select(c => c.Form)));
     }
 
-    [Fact(DisplayName = "Task 167 controls: admin credit is exactly six mechanisms, and the admin pin fires both ways")]
-    public void Admin_NegativeControl_PinFiresAndOnlySixMechanismsCount()
+    [Fact(DisplayName = "Task 167 controls: admin credit is exactly seven mechanisms, and the admin pin fires both ways")]
+    public void Admin_NegativeControl_PinFiresAndOnlySevenMechanismsCount()
     {
         // Five since customer-provisioning task 230b added AddKeylessProofAuthorizationFilter (an application role on
         // an app-only token, held only by the L2 Worker identity). Six since external-access-r3 slice C3 added
         // AddExternalAccessAdministratorAuthorizationFilter (standing-grant administrators profile membership, direct or
-        // through a team, the caller from WhoAmI over their own token; reviewed with that slice). A seventh needs the same review.
+        // through a team, the caller from WhoAmI over their own token; reviewed with that slice). Seven since
+        // spaarke-data-onboarding-r1 task 036c added AddImportBatchAuthorizationFilter (configured batch approver team
+        // membership, the caller from WhoAmI over their own token, membership read app-only; reviewed with that task).
+        // An eighth needs the same review.
         Assert.Equal(new[]
         {
             "AddExternalAccessAdministratorAuthorizationFilter",
+            "AddImportBatchAuthorizationFilter",
             "AddKeylessProofAuthorizationFilter",
             "AddRegistrationAuthorizationFilter", "AddSpeAdminAuthorizationFilter",
             "RequireAuthorization(\"SystemAdmin\")", "RequireAuthorization(AuthPolicies.RagApiKey)",

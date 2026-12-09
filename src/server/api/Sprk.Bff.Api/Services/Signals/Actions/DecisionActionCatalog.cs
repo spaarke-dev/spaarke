@@ -783,6 +783,62 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-data-onboarding-r1 task 036c (FR-03): the onboarding batch decisions ─────────────────────────────────────────
+
+    /// <summary>The gate of a batch approval: a person approves the load of an import batch into the record of truth; reversible only by a
+    /// rollback (task 062), so recorded as a record-of-truth change.</summary>
+    private static readonly DecisionGateFactors OnboardingBatchGate = new(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true);
+
+    /// <summary>
+    /// spaarke-data-onboarding-r1 task 036c: the onboarding batch decisions, a closed set of their own, recorded by
+    /// <c>DecisionRecordWriter.WriteImportBatchDecisionAsync</c> only. Not in <see cref="All"/>, <see cref="BillingActions"/> nor
+    /// <see cref="RecordProcedureActions"/>: no Signals plan, billing or Procedure entry accepts them. The approval's code is the one the
+    /// batch store requires of an approval's Decision Record (<see cref="Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode"/>).
+    /// </summary>
+    private static readonly DecisionActionDefinition[] DeclaredOnboarding =
+    [
+        new(Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalActionCode, "Approve import batch", PlanLane: null, IsNextStep: false, WorkType: null,
+            [],
+            ["Approves the validated import batch for loading, under the validation report, mapping version and trigger policy it names"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = OnboardingBatchGate },
+    ];
+
+    /// <summary>The onboarding set; its codes never overlap the Signals, billing or Procedure sets (checked at static initialisation).</summary>
+    private static readonly DecisionActionDefinition[] OnboardingDefinitions = SeparateOnboarding(Mutualize(DeclaredOnboarding));
+
+    private static DecisionActionDefinition[] SeparateOnboarding(DecisionActionDefinition[] onboarding)
+    {
+        foreach (var clash in onboarding.Where(o =>
+                     Definitions.Any(s => s.Code == o.Code) || BillingDefinitions.Any(b => b.Code == o.Code)
+                     || RecordProcedureDefinitions.Any(p => p.Code == o.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: onboarding code '{clash.Code}' is also in another action set.");
+        }
+
+        return onboarding;
+    }
+
+    private static readonly FrozenDictionary<string, DecisionActionDefinition> OnboardingByCode =
+        OnboardingDefinitions.ToFrozenDictionary(d => d.Code, StringComparer.Ordinal);
+
+    /// <summary>spaarke-data-onboarding-r1 task 036c: every onboarding batch decision, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> OnboardingActions => OnboardingDefinitions;
+
+    /// <summary>Resolves an onboarding batch decision code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetOnboarding(string? code, out DecisionActionDefinition definition)
+    {
+        if (code is not null && OnboardingByCode.TryGetValue(code, out var found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = null!;
+        return false;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

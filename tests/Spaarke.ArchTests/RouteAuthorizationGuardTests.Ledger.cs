@@ -177,6 +177,11 @@ public partial class RouteAuthorizationGuardTests
         // ---- admin, insights, memory, notifications ----
         new GovernedFile("Api/Admin/JobsEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/jobs/* — background-job inspection and control, SystemAdmin."),
+        new GovernedFile("Api/Admin/OnboardingAdminEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/admin/onboarding/batches/{batchId}/approve (spaarke-data-onboarding-r1 task 036c, FR-03): approve a validated "
+            + "import batch, behind AddImportBatchAuthorizationFilter (membership of the configured batch approver team; the caller from "
+            + "WhoAmI over their own token, membership read app-only). Every refusal, fault or timeout is the same 403; inside, the "
+            + "caller's own Read on the batch is asked with their token and a missing or unreadable batch is one 404."),
         new GovernedFile("Api/Admin/IntakeRunsAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/intake/* — intake run list and detail, intake dead-letter lists and re-drive, SystemAdmin on the group (spaarke-intake-pipeline-r1 task 023)."),
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -1382,7 +1387,11 @@ public partial class RouteAuthorizationGuardTests
     // 161 -> 162 (2026-12-05, spaarke-intake-pipeline-r1 task 022, FR-14). Net +1: Api/Intake/IntakeSubmitEndpoints.cs ADDED --
     // POST /api/intake/requests (RouteLevelGate: the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>, the caller's own
     // chat session). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 162;
+    // 162 -> 163 (2026-12-09, spaarke-data-onboarding-r1 task 036c, FR-03). Net +1: Api/Admin/OnboardingAdminEndpoints.cs ADDED --
+    // POST /api/admin/onboarding/batches/{batchId:guid}/approve. Classified by GovernedFiles (RouteLevelGate), AdminMechanism
+    // (AddImportBatchAuthorizationFilter) and AdminOnlyRoutes. The filter consults OnboardingCapabilityAuthority (DecisionServices: WhoAmI
+    // through CallerRecordAccessProbe, then one app-only teammembership read), so it passes Rule B.
+    private const int ExpectedEndpointFileCount = 163;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1631,6 +1640,11 @@ public partial class RouteAuthorizationGuardTests
             "The Provisioning.KeylessProof APPLICATION role on an app-only token (KeylessProofAuthorizationFilter.cs IsAdmitted: "
             + "no scp, idtyp absent or 'app') — a machine credential H3 assigns only to the L2 Worker identity "
             + "(allowedMemberTypes Application, so no user can hold it). Customer-provisioning task 230b."),
+        new AdminMechanism("AddImportBatchAuthorizationFilter",
+            "Membership of the configured onboarding batch approver team (OnboardingCapabilityAuthority): the caller's systemuserid "
+            + "from WhoAmI over their own token, the team resolved as the ownership resolver resolves it (one non-default Owner team in "
+            + "the customer subtree), one app-only teammembership read per call; any fault, timeout, empty WhoAmI, or missing or "
+            + "ambiguous team is the same 403. No cache. spaarke-data-onboarding-r1 task 036c."),
         new AdminMechanism("AddExternalAccessAdministratorAuthorizationFilter",
             "Membership of the standing-grant administrators field security profile, direct or through a team "
             + "(ExternalAccessAdministratorAuthority): the caller's systemuserid from WhoAmI over their own token, the profile "
@@ -1955,6 +1969,7 @@ public partial class RouteAuthorizationGuardTests
     private const string RegistrationApproverRole = "AddRegistrationAuthorizationFilter";
     private const string KeylessProofRole = "AddKeylessProofAuthorizationFilter";
     private const string ExternalAccessAdministrator = "AddExternalAccessAdministratorAuthorizationFilter";
+    private const string OnboardingBatchApprover = "AddImportBatchAuthorizationFilter";
 
     private static readonly IReadOnlyList<AdminOnlyGroup> AdminOnlyRoutes = new[]
     {
@@ -1974,6 +1989,15 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/jobs/{jobId}/disable",
                 "POST /api/admin/jobs/record-repair-pass/runs",
                 "POST /api/admin/jobs/email-document-filing-alignment/runs",
+            }),
+        new AdminOnlyGroup("Api/Admin/OnboardingAdminEndpoints.cs", OnboardingBatchApprover,
+            "Import batch approval (spaarke-data-onboarding-r1 task 036c, FR-03): the approver team is the authority, configured per "
+            + "environment (OnboardingAdmin:BatchApproverTeam*); inside, the caller's own Read on the named batch is asked with their token "
+            + "and four-eyes refuses an approver who staged or validated the batch. 401/403 proven by "
+            + "tests/integration/contract/Api/Admin/OnboardingAdminEndpointsContractTests.cs and tests/integration/auth/Admin/OnboardingApproveAuthTests.cs.",
+            new[]
+            {
+                "POST /api/admin/onboarding/batches/{batchId:guid}/approve",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -2918,6 +2942,8 @@ public partial class RouteAuthorizationGuardTests
         "CallerRecordAccessProbe",       // OBO RetrievePrincipalAccess, fails closed
         "IntakeApprovalService",         // spaarke-intake-pipeline-r1 task 017: AuthorizeAsync asks CallerRecordAccessProbe (Read AND Write
                                          // on the request), then owning-team membership and the caller's own contact; every fault denies
+        "OnboardingCapabilityAuthority", // spaarke-data-onboarding-r1 task 036c: WhoAmI through CallerRecordAccessProbe over the caller's
+                                         // token, the configured team, one app-only teammembership read; every fault and timeout denies
     };
 
     /// <summary>

@@ -1,0 +1,184 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
+using Xunit;
+using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
+
+namespace Sprk.Bff.Api.Tests.Services.Signals;
+
+/// <summary>
+/// spaarke-data-onboarding-r1 task 036c (FR-03): <see cref="DecisionRecordWriter.WriteImportBatchDecisionAsync"/>, the import batch approval's
+/// keyed entry with a derived record id, its catalog code (<see cref="DecisionActionCatalog.TryGetOnboarding"/>) and item (a): a record filed
+/// under a batch is owned by the configured approver team, whatever assignee the request names.
+/// </summary>
+public sealed partial class DecisionRecordWriterTests
+{
+    private static readonly Guid IbBatch = Guid.Parse("0036c000-0000-4000-8000-0000000000b1");
+    private static readonly Guid IbApprover = Guid.Parse("0036c000-0000-4000-8000-0000000000a1");
+    private static readonly Guid IbOtherApprover = Guid.Parse("0036c000-0000-4000-8000-0000000000a2");
+    private static readonly Guid IbStager = Guid.Parse("0036c000-0000-4000-8000-0000000000c1");
+    private static readonly Guid IbValidator = Guid.Parse("0036c000-0000-4000-8000-0000000000c2");
+    private static readonly Guid IbFile = Guid.Parse("0036c000-0000-4000-8000-0000000000f1");
+    private static readonly Guid IbApproverTeam = Guid.Parse("0036c000-0000-4000-8000-0000000000e1");
+    private const string IbReportHash = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+    private const string IbPolicyHash = "1111111111111111111111111111111111111111111111111111111111111111";
+
+    private static ImportBatchDecisionRecordRequest Approval(
+        Guid? approver = null, bool fourEyes = true, Guid? stagedBy = null, IReadOnlyList<Guid?>? runPersons = null) => new(
+        IbBatch, approver ?? IbApprover, IbReportHash, 3, IbPolicyHash,
+        stagedBy ?? IbStager, runPersons ?? [IbStager, IbValidator], fourEyes, IbFile);
+
+    private static Harness ImportBatchHarness() => WithBillingLookups(new Harness());
+
+    // ── The record ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "036c: a batch approval writes ONE approval record under the batch, with the approver, the hashes, the stagers and four-eyes")]
+    public async Task ImportBatch_WritesOneApprovalRecord_StatingWhatWasApproved()
+    {
+        var h = ImportBatchHarness();
+
+        var result = await h.Writer.WriteImportBatchDecisionAsync(Approval());
+
+        h.Created.Should().ContainSingle();
+        var row = h.Row;
+        row.GetAttributeValue<string>("sprk_actioncode").Should().Be(ImportBatchStore.ApprovalActionCode);
+        row.GetAttributeValue<OptionSetValue>("sprk_decisionoutcome").Value.Should().Be(ImportBatchStore.ApprovalAuthorizedOutcome,
+            "the batch store accepts only an Authorized record as the approval link");
+        row.GetAttributeValue<EntityReference>("sprk_regardingimportbatch").Should().BeEquivalentTo(new EntityReference("sprk_importbatch", IbBatch));
+        row.GetAttributeValue<EntityReference>("sprk_confirmedby").Id.Should().Be(IbApprover);
+        result.RecordId.Should().Be(row.Id).And.NotBe(Guid.Empty, "the record id is derived from the key (known before the create)");
+        result.ConfirmedByUserId.Should().Be(IbApprover);
+        result.AlreadyRecorded.Should().BeFalse();
+
+        var facts = JsonDocument.Parse(row.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.ToString();
+        facts.Should().Contain(IbReportHash.ToLowerInvariant()).And.Contain(IbPolicyHash).And.Contain(IbStager.ToString())
+            .And.Contain(IbValidator.ToString()).And.Contain("\"fourEyes\"");
+    }
+
+    [Fact(DisplayName = "036c: the approval's code is an onboarding code only: the Signals, billing and Procedure catalogs do not know it")]
+    public void ImportBatch_TheCode_IsInTheOnboardingSetOnly()
+    {
+        DecisionActionCatalog.TryGetOnboarding(ImportBatchStore.ApprovalActionCode, out var definition).Should().BeTrue();
+        definition.Gate.Should().NotBeNull();
+        DecisionActionCatalog.TryGet(ImportBatchStore.ApprovalActionCode, out _).Should().BeFalse();
+        DecisionActionCatalog.TryGetBilling(ImportBatchStore.ApprovalActionCode, out _).Should().BeFalse();
+        DecisionActionCatalog.TryGetRecordProcedure(ImportBatchStore.ApprovalActionCode, out _).Should().BeFalse();
+        DecisionActionCatalog.TryGetOnboarding("onboarding.batch.reject", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "036c: a retry of the same approval finds the first record and writes nothing")]
+    public async Task ImportBatch_ARetry_FindsTheRecord_AndWritesNothing()
+    {
+        var h = ImportBatchHarness();
+        var first = await h.Writer.WriteImportBatchDecisionAsync(Approval());
+
+        var again = await h.Writer.WriteImportBatchDecisionAsync(Approval());
+
+        h.Created.Should().ContainSingle();
+        again.AlreadyRecorded.Should().BeTrue();
+        again.RecordId.Should().Be(first.RecordId);
+        again.ConfirmedByUserId.Should().Be(IbApprover);
+    }
+
+    [Fact(DisplayName = "036c: another approver of the same report is refused as other content; nothing is written")]
+    public async Task ImportBatch_AnotherApprover_OfTheSameReport_IsRefused()
+    {
+        var h = ImportBatchHarness();
+        await h.Writer.WriteImportBatchDecisionAsync(Approval());
+
+        var ex = (await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(Approval(approver: IbOtherApprover)))
+            .Should().ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.IsOtherContent.Should().BeTrue();
+        h.Created.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "036c: another report hash is another approval with another key")]
+    public void ImportBatch_TheKey_CoversTheReportVersionAndPolicy()
+    {
+        var key = ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash, 3, IbPolicyHash);
+
+        ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash.ToLowerInvariant(), 3, IbPolicyHash).Should().Be(key, "hash casing is not part of the key");
+        ImportBatchDecisionKey.IdOf(IbBatch, "00" + IbReportHash[2..], 3, IbPolicyHash).Should().NotBe(key);
+        ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash, 4, IbPolicyHash).Should().NotBe(key);
+        ImportBatchDecisionKey.IdOf(IbBatch, IbReportHash, 3, "22" + IbPolicyHash[2..]).Should().NotBe(key);
+        ImportBatchDecisionKey.Of(IbBatch, IbReportHash, 3, IbPolicyHash).Should().StartWith("onboarding-dr-");
+    }
+
+    [Theory(DisplayName = "036c must-fire: with four-eyes on, the writer refuses an approver who staged or validated the batch, or an unknown stager")]
+    [InlineData("approver-is-stager")]
+    [InlineData("approver-ran-a-stage")]
+    [InlineData("stager-unknown")]
+    [InlineData("a-run-without-a-person")]
+    [InlineData("no-run")]
+    public async Task ImportBatch_FourEyesOn_RefusesTheStagerAndUnknownPersons(string shape)
+    {
+        var h = ImportBatchHarness();
+        var request = shape switch
+        {
+            "approver-is-stager" => Approval(stagedBy: IbApprover),
+            "approver-ran-a-stage" => Approval(runPersons: [IbStager, IbApprover]),
+            "stager-unknown" => Approval() with { StagedBy = null },
+            "a-run-without-a-person" => Approval(runPersons: [IbStager, null]),
+            _ => Approval(runPersons: []),
+        };
+
+        var ex = (await h.Writer.Invoking(w => w.WriteImportBatchDecisionAsync(request)).Should().ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        h.Created.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "036c must-not-fire: with four-eyes off, the stager may approve and the record says four-eyes was off")]
+    public async Task ImportBatch_FourEyesOff_RecordsTheStagerAndThatFourEyesWasOff()
+    {
+        var h = ImportBatchHarness();
+
+        await h.Writer.WriteImportBatchDecisionAsync(Approval(approver: IbStager, fourEyes: false, runPersons: [IbStager, null]));
+
+        var facts = JsonDocument.Parse(h.Row.GetAttributeValue<string>("sprk_factsnapshot")).RootElement.ToString();
+        facts.Should().Contain("\"off\"").And.Contain(IbStager.ToString());
+    }
+
+    // ── Item (a): the approver team owns it; an assignee never moves it ─────────────────────────────────────────────────────
+
+    /// <summary>The batch, its approver team (by name and unit, as task 036a configures it) and an assignee in ANOTHER unit.</summary>
+    private static Directory ApproverTeamWorld()
+    {
+        var directory = Directory.Standard();
+        directory.CustomerBusinessUnitSetting = Directory.ChildBu.ToString();
+        directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey] = "Onboarding Batch Approvers";
+        directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverBusinessUnitIdKey] = Directory.ChildBu.ToString();
+        return directory
+            .WithRecord("sprk_importbatch", IbBatch, Directory.ChildBu, extra: new() { ["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()) })
+            .WithTeam(IbApproverTeam, Directory.ChildBu, isDefault: false, teamType: 0, "Onboarding Batch Approvers")
+            .WithUser(AssigneeUser, AssigneeOid, Directory.GeneralBu);
+    }
+
+    [Fact(DisplayName = "036c item (a) must-fire: a record filed under a batch with an assignee is still the approver team's")]
+    public async Task ImportBatch_ARecordUnderTheBatchWithAnAssignee_IsOwnedByTheApproverTeam()
+    {
+        var h = new Harness(realResolver: ApproverTeamWorld().Resolver());
+
+        var owner = await h.Writer.ResolveOwnerAsync(
+            Request(noCore: true, subject: new DecisionRecordRef("sprk_importbatch", IbBatch), assignee: AssigneeUser));
+
+        owner.Resolution.OwningTeamId.Should().Be(IbApproverTeam, "the assignee's team (GeneralTeam) must not own a batch's record");
+    }
+
+    [Fact(DisplayName = "036c item (a) control: the assignee rule still applies to a personal To Do")]
+    public async Task ImportBatch_TheAssigneeRule_StillAppliesToAPersonalToDo()
+    {
+        var h = new Harness(realResolver: PersonalToDoWorld().Resolver());
+
+        var owner = await h.Writer.ResolveOwnerAsync(
+            Request(noCore: true, subject: new DecisionRecordRef("sprk_todo", TodoId), assignee: AssigneeUser));
+
+        owner.Resolution.OwningTeamId.Should().Be(Directory.GeneralTeam);
+    }
+}

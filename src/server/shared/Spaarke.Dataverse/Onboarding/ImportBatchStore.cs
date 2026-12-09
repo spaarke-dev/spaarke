@@ -157,8 +157,9 @@ public sealed record ImportBatchSnapshot
 /// <para><b>Approval (uac-r2 gate review).</b> Validated to Approved is written only when the row as written carries the approval link and
 /// an approved mapping version, report hash and policy hash equal to the batch's own; Approved to Loading only while that still holds
 /// on the stored row (<see cref="ImportBatchStateMachine.ApprovedFieldsMatch"/>). For each of those moves (and Failed to Loading) the
-/// linked Decision Record is also read: it must exist and be regarding THIS batch (<c>sprk_regardingimportbatch</c>), so an approval
-/// recorded for another batch never approves or loads this one.</para>
+/// linked Decision Record is also read: it must exist, be regarding THIS batch (<c>sprk_regardingimportbatch</c>) and record an approval
+/// (<see cref="ApprovalActionCode"/>, outcome Authorized), so an approval recorded for another batch, or any other decision about this
+/// batch (a rejection), never approves or loads it.</para>
 /// <para><b>Persons.</b> <c>sprk_stagedby</c>, <c>sprk_releasedby</c> and <c>sprk_rolledbackby</c> are written only from the typed acting
 /// person of the move that owns them (the <c>actingPersonId</c> overloads, the id the BFF resolved from the authenticated caller); never
 /// from <c>fields</c>. A move into Staged, Released or Rolled back REQUIRES the acting person: without one it is refused before any I/O,
@@ -243,6 +244,21 @@ public class ImportBatchStore
 
     /// <summary><c>sprk_regardingimportbatch</c>: the batch a Decision Record is regarding. An approval counts only for that batch.</summary>
     internal const string DecisionRecordRegardingBatchColumn = "sprk_regardingimportbatch";
+
+    /// <summary><c>sprk_actioncode</c>: the catalog code of the action a Decision Record records.</summary>
+    internal const string DecisionRecordActionCodeColumn = "sprk_actioncode";
+
+    /// <summary><c>sprk_decisionoutcome</c>: what the person decided (Authorized, Denied, Dismissed).</summary>
+    internal const string DecisionRecordOutcomeColumn = "sprk_decisionoutcome";
+
+    /// <summary>
+    /// The action code of a batch approval's Decision Record (<c>onboarding.batch.approve</c>, the BFF catalog's code for it). An approval
+    /// link counts only when its record carries this code: a record of any other decision about the batch never approves it.
+    /// </summary>
+    public const string ApprovalActionCode = "onboarding.batch.approve";
+
+    /// <summary><c>sprk_decisionoutcome</c> Authorized (100000000): the only outcome an approval's Decision Record may carry.</summary>
+    public const int ApprovalAuthorizedOutcome = 100000000;
 
     /// <summary><c>sprk_createdbyperson</c>: the person who asked for the batch. Never accepted in <c>fields</c>; no status move writes it.</summary>
     public const string CreatedByPersonColumn = "sprk_createdbyperson";
@@ -618,8 +634,10 @@ public class ImportBatchStore
         Supplied(fields).TryGetValue(ApprovalColumn, out var approval) ? approval as Guid? : snapshot.ApprovalId;
 
     /// <summary>
-    /// Whether the approval's Decision Record exists and is regarding <paramref name="batchId"/> (<see cref="DecisionRecordRegardingBatchColumn"/>).
-    /// A record that does not exist, or is regarding nothing or another batch, is false (fail closed). Any other read fault propagates.
+    /// Whether the approval's Decision Record exists, is regarding <paramref name="batchId"/> (<see cref="DecisionRecordRegardingBatchColumn"/>)
+    /// and IS an approval: its action code is <see cref="ApprovalActionCode"/> and its outcome <see cref="ApprovalAuthorizedOutcome"/>
+    /// (uac-r2 re-check, 2026-12-08). A record that does not exist, is regarding nothing or another batch, records another action (a
+    /// rejection, say) or another outcome, is false (fail closed). Any other read fault propagates.
     /// </summary>
     private async Task<bool> ApprovalIsForThisBatchAsync(Guid approvalId, Guid batchId, CancellationToken ct)
     {
@@ -631,7 +649,9 @@ public class ImportBatchStore
         Entity record;
         try
         {
-            record = await _entities.RetrieveAsync(DecisionRecordEntityName, approvalId, [DecisionRecordRegardingBatchColumn], ct)
+            record = await _entities.RetrieveAsync(
+                    DecisionRecordEntityName, approvalId,
+                    [DecisionRecordRegardingBatchColumn, DecisionRecordActionCodeColumn, DecisionRecordOutcomeColumn], ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (IsRecordNotFound(ex))
@@ -640,7 +660,9 @@ public class ImportBatchStore
         }
 
         return record?.GetAttributeValue<EntityReference>(DecisionRecordRegardingBatchColumn) is { } regarding
-            && regarding.Id == batchId;
+            && regarding.Id == batchId
+            && string.Equals(record.GetAttributeValue<string>(DecisionRecordActionCodeColumn), ApprovalActionCode, StringComparison.Ordinal)
+            && record.GetAttributeValue<OptionSetValue>(DecisionRecordOutcomeColumn)?.Value == ApprovalAuthorizedOutcome;
     }
 
     /// <summary>A count as the whole-number column holds it (<see cref="int"/>); anything else, or a value outside 0 to int.MaxValue, throws.</summary>

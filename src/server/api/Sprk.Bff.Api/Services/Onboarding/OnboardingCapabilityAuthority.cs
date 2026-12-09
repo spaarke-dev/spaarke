@@ -1,0 +1,124 @@
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse;
+
+namespace Sprk.Bff.Api.Services.Onboarding;
+
+/// <summary>An onboarding admin capability, each held by membership of one configured Dataverse team (task 036c; 054 adds SignCrosswalk).</summary>
+public enum OnboardingCapability
+{
+    /// <summary>Approve a validated import batch: membership of the batch approver team (<c>OnboardingAdmin:BatchApproverTeam*</c>).</summary>
+    ApproveBatch = 1,
+}
+
+/// <summary>Why an onboarding capability was granted or refused (operators' logs only; the caller always sees one 403).</summary>
+public enum OnboardingCapabilityReason
+{
+    Granted = 0,
+    CallerUnresolved = 1,
+    TeamUnresolved = 2,
+    NotAMember = 3,
+    ReadFault = 4,
+    Timeout = 5,
+}
+
+/// <summary>The capability decision. <see cref="SystemUserId"/> is the caller resolved from their own token (WhoAmI).</summary>
+public sealed record OnboardingCapabilityDecision(Guid? SystemUserId, OnboardingCapabilityReason Reason)
+{
+    /// <summary>True only when granted and the caller is known.</summary>
+    public bool IsGranted => Reason == OnboardingCapabilityReason.Granted && SystemUserId is { } id && id != Guid.Empty;
+}
+
+/// <summary>
+/// Decides whether the caller holds an onboarding capability (task 036c; uac-r2 rulings 2026-12-08, ADR-008, ADR-028): the caller is
+/// resolved from their OWN token (WhoAmI over the OBO exchange, <see cref="CallerRecordAccessProbe.GetCallerSystemUserIdAsync"/>), the
+/// team is resolved exactly as the ownership resolver resolves the batch approver team (<see cref="ConfiguredOwnerTeam.ResolveInCustomerUnitAsync"/>:
+/// one non-default Owner team, in the customer subtree), and membership is read app-only from <c>teammembership</c> on every call, never
+/// from a token claim and never cached. Fails closed: an unresolved caller or team, a non-member, a fault or a timeout all refuse.
+/// </summary>
+public class OnboardingCapabilityAuthority
+{
+    internal static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly CallerRecordAccessProbe _probe;
+    private readonly IGenericEntityService _dataverse;
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<OnboardingCapabilityAuthority> _logger;
+
+    public OnboardingCapabilityAuthority(
+        CallerRecordAccessProbe probe, IGenericEntityService dataverse, IConfiguration configuration, ILogger<OnboardingCapabilityAuthority> logger)
+    {
+        _probe = probe ?? throw new ArgumentNullException(nameof(probe));
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>The team reference a capability is held through.</summary>
+    internal static ConfiguredOwnerTeamReference TeamOf(OnboardingCapability capability, IConfiguration configuration) => capability switch
+    {
+        OnboardingCapability.ApproveBatch => ConfiguredOwnerTeamReference.ImportBatchApprover(configuration),
+        _ => throw new ArgumentOutOfRangeException(nameof(capability), "Not an onboarding capability."),
+    };
+
+    /// <summary>Decides the capability for the caller of <paramref name="callerBearerToken"/>. Throws only for the caller's own cancellation.</summary>
+    public virtual async Task<OnboardingCapabilityDecision> DecideAsync(
+        string? callerBearerToken, OnboardingCapability capability, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(CheckTimeout);
+        Guid? caller = null;
+        try
+        {
+            caller = await _probe.GetCallerSystemUserIdAsync(callerBearerToken, timeout.Token).ConfigureAwait(false);
+            if (caller is not { } systemUserId || systemUserId == Guid.Empty)
+            {
+                return Refused(null, capability, OnboardingCapabilityReason.CallerUnresolved);
+            }
+
+            var customerUnit = Guid.TryParse(_configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey]?.Trim(), out var unit)
+                ? unit
+                : (Guid?)null;
+            var team = await ConfiguredOwnerTeam.ResolveInCustomerUnitAsync(
+                _dataverse, _configuration, TeamOf(capability, _configuration), customerUnit, timeout.Token).ConfigureAwait(false);
+            if (!team.IsResolved)
+            {
+                _logger.LogError("Onboarding capability {Capability}: the team cannot be used ({Status}: {Reason})", capability, team.Status, team.Reason);
+                return Refused(systemUserId, capability, OnboardingCapabilityReason.TeamUnresolved);
+            }
+
+            var membership = new QueryExpression("teammembership") { ColumnSet = new ColumnSet("teamid"), TopCount = 1, NoLock = true };
+            membership.Criteria.AddCondition("teamid", ConditionOperator.Equal, team.TeamId!.Value);
+            membership.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, systemUserId);
+            var rows = (await _dataverse.RetrieveMultipleAsync(membership, timeout.Token).ConfigureAwait(false))?.Entities;
+            if (rows is not { Count: > 0 })
+            {
+                return Refused(systemUserId, capability, OnboardingCapabilityReason.NotAMember);
+            }
+
+            _logger.LogInformation("Onboarding capability {Capability} granted to systemuser {SystemUserId}", capability, systemUserId);
+            return new OnboardingCapabilityDecision(systemUserId, OnboardingCapabilityReason.Granted);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return Refused(caller, capability, OnboardingCapabilityReason.Timeout);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Onboarding capability {Capability}: the check faulted for systemuser {SystemUserId}; refusing (fail closed)",
+                capability, caller);
+            return Refused(caller, capability, OnboardingCapabilityReason.ReadFault);
+        }
+    }
+
+    private OnboardingCapabilityDecision Refused(Guid? systemUserId, OnboardingCapability capability, OnboardingCapabilityReason reason)
+    {
+        _logger.LogWarning("Onboarding capability {Capability} refused for systemuser {SystemUserId}: {Reason}", capability, systemUserId, reason);
+        return new OnboardingCapabilityDecision(systemUserId, reason);
+    }
+}

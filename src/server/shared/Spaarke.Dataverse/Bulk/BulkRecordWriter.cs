@@ -503,12 +503,18 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// Refuses the call before any send when the request's <c>sprk_importbatch</c> row does not exist: every row would then fault
-    /// on its batch lookup, and those faults must never reach the ledger as a completed chunk (review finding 4).
+    /// on its batch lookup, and those faults must never reach the ledger as a completed chunk (review finding 4). Also refuses
+    /// (spaarke-data-onboarding-r1 036c item i) when the batch is not Loading (<c>sprk_batchstatus</c>): rows land only on a batch
+    /// whose approval was checked by the Approved-to-Loading move, never on a staged, validated, unapproved or finished one.
     /// </summary>
     private async Task EnsureImportBatchExistsAsync(RunContext run, CancellationToken ct)
     {
         var idColumn = LandingColumns.ImportBatchTable + "id";
-        var query = new QueryExpression(LandingColumns.ImportBatchTable) { ColumnSet = new ColumnSet(idColumn), TopCount = 1 };
+        var query = new QueryExpression(LandingColumns.ImportBatchTable)
+        {
+            ColumnSet = new ColumnSet(idColumn, Onboarding.ImportBatchStore.StatusColumn),
+            TopCount = 1,
+        };
         query.Criteria.AddCondition(idColumn, ConditionOperator.Equal, run.Request.BatchId);
 
         var found = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
@@ -519,6 +525,16 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
                 run.Request.Table, run.Request.BatchId, BulkWriteCodes.ImportBatchMissing, run.Request.CorrelationId);
             throw new BulkWriteRefusedException(
                 BulkWriteCodes.ImportBatchMissing, $"Import batch {run.Request.BatchId:D} does not exist; nothing was sent.");
+        }
+
+        var status = found.Entities[0].GetAttributeValue<OptionSetValue>(Onboarding.ImportBatchStore.StatusColumn)?.Value;
+        if (status != (int)Onboarding.ImportBatchStatus.Loading)
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code}, status {Status} (correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, BulkWriteCodes.ImportBatchNotLoading, status, run.Request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.ImportBatchNotLoading, $"Import batch {run.Request.BatchId:D} is not Loading; nothing was sent.");
         }
     }
 

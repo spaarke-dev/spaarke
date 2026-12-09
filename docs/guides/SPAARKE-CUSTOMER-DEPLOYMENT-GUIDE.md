@@ -1826,6 +1826,33 @@ and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publi
 does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
 for the Worker.
 
+**Release order and settings for a BFF that contains spaarke-data-onboarding-r1 task 036c (import batch approval).**
+`POST /api/admin/onboarding/batches/{batchId}/approve` reads and writes import batch columns on every call, so:
+
+1. **Schema first.** The target environment must already hold task 011's batch schema, including the D-ON-23 columns
+   (`sprk_triggerpolicy`, `sprk_triggerpolicyhash`, `sprk_triggerpolicyrequest`, `sprk_baselinepasscompletedon`,
+   `sprk_baselinedcount`, `sprk_willraisecount`, `sprk_stagedby`, and `sprk_createdbyperson` on `sprk_processingjob`)
+   and the Decision Record lookup `sprk_regardingimportbatch`. A BFF without them fails every batch read.
+2. **Then the BFF.** The module registers unconditionally. An unconfigured environment refuses every approval: an unset
+   approver team gives 403 `ONBOARDING_CAPABILITY_REQUIRED`, and an unset staging endpoint gives 503
+   `ONBOARDING_APPROVAL_UNAVAILABLE`. A malformed value stops the BFF at start.
+
+Settings (App Service, section `OnboardingAdmin`; no stamp channel writes them yet, so set them per environment):
+
+| Setting | Meaning |
+|---|---|
+| `OnboardingAdmin__BatchApproverTeamId` | The batch approver team (an Owner team in the customer's business-unit subtree). Or set `OnboardingAdmin__BatchApproverTeamName` with `OnboardingAdmin__BatchApproverBusinessUnitId`. It is the same team that owns the approval record, the report file and the stage runs (task 036a). |
+| `OnboardingAdmin__StagingBlobEndpoint` | The onboarding staging account's blob endpoint (`https://{account}.blob.core.windows.net`, managed identity only, never a key or SAS). The BFF identity needs Storage Blob Data Reader on the staging container. The BFF reads exactly one blob per batch, `{batchId}/reports/validation.json`, and never the staged rows. |
+| `OnboardingAdmin__StagingContainer` | Default `onboarding-staging`. |
+| `OnboardingAdmin__MaxReportBytes` | The largest validation report read, checked before the read. Default 4 MiB; at most 32 MiB. |
+| `OnboardingAdmin__RequireFourEyes` | Default `true`: a person who staged or validated the batch (`sprk_stagedby`, or `sprk_createdbyperson` on any stage run) cannot approve it, and an unknown person refuses. Turning it off is an owner decision: record the environment, the date and the reason here before setting `false`. While it is off, the Decision Record says so. |
+
+The approved report is copied into the stored-file store (`Finance__FileStore__BlobEndpoint` and `Finance__FileStore__TenantId`,
+container `onboarding-reports`, purpose Import report, parent the batch). Without that store every approval answers 503 and
+nothing is written.
+
+Whoever can change the approver team's membership holds the approval privilege; restrict team administration accordingly.
+
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors
 - ~~God-class ratchet~~ — retired 2026-08-20 (root CLAUDE.md §11.5: complexity is judged at review, with a non-blocking `scripts/report-large-server-files.ps1` observation report)

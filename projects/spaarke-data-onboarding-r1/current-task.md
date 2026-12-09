@@ -7,11 +7,12 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Between tasks. 011 ✅ done 2026-12-08 (3bcfed9174): DEV applied and verified, lookups audited, SpaarkeMaster from the DEV export. uac-r2 APPROVED 036a+036b. |
-| **Status** | idle, waiting for the next task choice |
-| **Branch head** | 3bcfed9174, pushed. |
-| **Uncommitted** | none except this file. |
-| **Next Action** | Next candidate: **036c** (approve endpoint; must items a–l in `tasks/036-BLOCKED.md`, including (l): the approval record's outcome must be approve, with a rejection must-fire test). FULL rigor, auth; run through task-execute. Other open lines: 012 and 018 applies, the 021 role and user (owner OK each); 016 is startable now that 011 is done. |
+| **Task** | **036c**: approve endpoint (POML `tasks/036-batch-state-approval-endpoint.poml`; must items a–l in `tasks/036-BLOCKED.md`). Owner: "Yes 036c". |
+| **Status** | in-progress. Step 8 done (implementer committed as a WIP commit, see the branch head). Gates NOT yet run. |
+| **Agent results** | Build clean; filtered suites 7499/0 (6 skipped); ArchTests 3148 with two count pins updated (`RouteAuthorizationGuardTests` admin mechanisms 6→7; `DecisionRecordContextImmutabilityTests`); seeding proofs groups A–F (38 failures as expected); no vulnerable packages; publish size NOT measured (no script). Write-up: `notes/task-036c-approve.md`. Deploy-guide §7.6. |
+| **Decisions by the agent (for review)** | The DR is written BEFORE the Approved transition (the store reads it for item (l)); the Approved repeat only for the same approver; the report is read at `{batchId}/reports/validation.json` (StagingPaths, task 019), not summary.json (034 POML amended); task 040 must reuse `PolicyHashOf`. |
+| **Owner questions (pending)** | (f) who creates batches / owns the batch row: A = approver team (recommended, built in 048) or B = migration identity. (j) no role grants Read on `sprk_storedfile`, so approvers can't open the report: role change on DEV + export. (b) no approver role is designated yet; only "Spaarke Office Add In User" writes processingjob and must not become it. |
+| **Next Action** | Step 9.5: (1) adversarial-reviewer pass 1 (opus) on the 036c diff with the POML + spec paths; fix F-class; (2) pass 2 (auth = two passes); (3) adr-check; (4) send uac-r2 the commit (seventh admin mechanism `AddImportBatchAuthorizationFilter`, DR-before-transition order, four-eyes) and ebilling-r1 (stored file copy); (5) ask the owner (f), (j), (b). Then Step 10: POML/TASK-INDEX (036 row), delete 036-BLOCKED.md after review, Step 11. Doc drift: `RouteAuthorizationGuardTests.cs:29` says "four admin mechanisms" (pre-existing). |
 ### Verification after the merge (5c25417088)
 - ArchTests 3147/3147.
 - Affected unit tests 6440/6442. The 2 failures, in DataverseEntitySchemaTests (ModifiedByPersonId), are on master too; PR #3962 (quality-alert triage) fixes them.
