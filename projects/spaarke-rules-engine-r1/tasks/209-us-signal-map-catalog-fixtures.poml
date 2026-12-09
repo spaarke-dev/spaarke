@@ -4,7 +4,7 @@
     <title>US signal map and catalog curation with fixtures</title>
     <phase>1 Phase 1 build - content, migration and release</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Authors the content that drives signal resolution and a fixture test; more than 6 steps; migration tag (task-create Step 3.5.5).</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -112,7 +112,7 @@
     <criterion testable="true">The fixture test passes.</criterion>
   </acceptance-criteria>
 
-  <notes>Fixtures hold expected codes so the test is a golden over the resolver, not a copy of the map.</notes>
+  <notes>Fixtures hold expected codes so the test is a golden over the resolver, not a copy of the map. 2026-12-08 completed: signal-map/US-PAT.json (51 entries) and US-TM.json (16), 97 synthetic ODP/TSDR/email fixtures plus corpus translation and unreachable-trigger tables, UsFixtureTests (11 tests); 17 of 25 trigger Actions reachable, 8 listed unreachable with reasons; corpus not renamed (translation table); 6 corpus types have no catalog Action (G209-08); gaps G209-01..10 and the TASK-INDEX update are hand-offs; validate/analyze clean; details notes/task-209-us-signal-map.md. rework: none - task 209</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
