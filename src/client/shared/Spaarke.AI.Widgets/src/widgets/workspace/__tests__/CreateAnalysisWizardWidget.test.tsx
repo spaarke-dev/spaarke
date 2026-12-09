@@ -256,6 +256,87 @@ describe('CreateAnalysisWizardWidget', () => {
     );
   });
 
+  it('uploaded files: when the first file’s document fails, the analysis binds the second file’s document, pointer and name', async () => {
+    // bff-performance-r1 task 032 review: the result lists drop a failed file, so position 0 of the upload list, the
+    // document list and the chosen files are not the same file. The primary document is the first chosen file that has
+    // a document, with that file's own pointer and name.
+    const dispatchMock = jest.fn();
+    (useDispatchPaneEvent as jest.Mock).mockReturnValue(dispatchMock);
+    const dataService = buildDataService();
+    (dataService.createRecord as jest.Mock).mockImplementation(
+      async (entityName: string, payload: Record<string, unknown>) => {
+        if (entityName !== 'sprk_document') return 'new-analysis-id';
+        if (payload.sprk_documentname === 'first.pdf') throw new Error('create refused');
+        return 'doc-second';
+      }
+    );
+    // The fake BFF: the parentless upload answers with a per-file drive item and drive; everything else succeeds.
+    const authenticatedFetch = jest.fn(async (input: string, init?: RequestInit) => {
+      const upload = /\/api\/obo\/me\/files\/([^/?]+)$/.exec(String(input));
+      const body =
+        upload && init?.method === 'PUT'
+          ? {
+              id: `item-${decodeURIComponent(upload[1])}`,
+              name: decodeURIComponent(upload[1]),
+              size: 1,
+              driveId: `drive-${decodeURIComponent(upload[1])}`,
+            }
+          : {};
+      return { ok: true, status: 200, json: async () => body, text: async () => '' } as unknown as OkResponse;
+    });
+
+    const { container } = renderWidget(buildData({ dataService, authenticatedFetch }));
+    skipAssociateTo();
+    const input = container.ownerDocument.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, {
+        target: {
+          files: [
+            new File(['1'], 'first.pdf', { type: 'application/pdf' }),
+            new File(['2'], 'second.pdf', { type: 'application/pdf' }),
+          ],
+        },
+      });
+      await Promise.resolve();
+    });
+    clickPrimary('Next');
+    fireEvent.change(screen.getByLabelText('Analysis name'), { target: { value: 'Two files' } });
+    clickPrimary('Next');
+    await act(async () => {
+      clickPrimary('Finish');
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect((dataService.createRecord as jest.Mock).mock.calls.some(([e]: [string]) => e === 'sprk_analysis')).toBe(
+        true
+      )
+    );
+    const [, analysisPayload] = (dataService.createRecord as jest.Mock).mock.calls.find(
+      ([e]: [string]) => e === 'sprk_analysis'
+    ) as [string, Record<string, unknown>];
+    expect(analysisPayload['sprk_documentid@odata.bind']).toBe('/sprk_documents(doc-second)');
+
+    await waitFor(() =>
+      expect(dispatchMock).toHaveBeenCalledWith(
+        'workspace',
+        expect.objectContaining({
+          type: 'widget_load',
+          widgetType: 'compose',
+          displayName: 'second.pdf',
+          widgetData: expect.objectContaining({
+            compose: expect.objectContaining({
+              speDriveItemId: 'item-second.pdf',
+              speDriveId: 'drive-second.pdf',
+              sprkDocumentId: 'doc-second',
+              fileName: 'second.pdf',
+            }),
+          }),
+        })
+      )
+    );
+  });
+
   it('on finish, binds the selected agreement type (sprk_agreementtype lookup) into the create payload', async () => {
     const dispatchMock = jest.fn();
     (useDispatchPaneEvent as jest.Mock).mockReturnValue(dispatchMock);

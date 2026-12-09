@@ -796,23 +796,32 @@ const CreateAnalysisWizardWidget: React.FC<WorkspaceWidgetProps<CreateAnalysisWi
               const firstErr = uploadResult.errors[0]?.error ?? 'unknown error';
               throw new Error(`Document upload failed: ${firstErr}`);
             }
-            // Capture the SPE pointer from the upload (id = drive-item, driveId = drive) so
-            // the document can open in the editable Compose surface (Phase 1).
-            speDriveItemId = uploadResult.uploadedFiles[0]?.id;
-            speDriveId = uploadResult.uploadedFiles[0]?.driveId;
-
             // Create a STANDALONE sprk_document (empty navigationProperty → createDocumentRecords
             // skips the parent @odata.bind). The Analysis is the SUBJECT-owner via its
             // sprk_documentid lookup (ADR-007), not a parent of the document — so no child binding.
             // No `containerId` option — `sprk_graphdriveid` is taken from the drive the SERVER
-            // reported on the upload response (the same value `speDriveId` above already reads).
+            // reported on the upload response (the same value `speDriveId` below reads).
             const docResult = await entityService.createDocumentRecords('', '', '', uploadResult.uploadedFiles);
-            documentId = docResult.createdDocumentIds[0] ?? null;
-            if (!documentId) {
+
+            // The PRIMARY document is the first file the user chose that has a document. The result
+            // lists drop a file whose upload or create failed, so position 0 of `uploadedFiles`,
+            // `createdDocumentIds` and `context.uploadedFiles` are NOT the same file once any file
+            // fails: every value is looked up by the file's own id (`clientFileId`) instead.
+            const documentIdByFile = docResult.documentIdByClientFileId ?? {};
+            const primaryFile = context.uploadedFiles.find(f => documentIdByFile[f.id] !== undefined);
+            const primaryUpload = primaryFile
+              ? uploadResult.uploadedFiles.find(u => u.clientFileId === primaryFile.id)
+              : undefined;
+            if (!primaryFile || !primaryUpload) {
               const firstWarn = docResult.warnings[0] ?? 'the document record could not be created';
               throw new Error(`Document upload succeeded but ${firstWarn}.`);
             }
-            documentName = context.uploadedFiles[0]?.name ?? finishName;
+            documentId = documentIdByFile[primaryFile.id];
+            // The SPE pointer of that same file (id = drive-item, driveId = drive), so the
+            // document opens in the editable Compose surface (Phase 1).
+            speDriveItemId = primaryUpload.id;
+            speDriveId = primaryUpload.driveId;
+            documentName = primaryFile.name || finishName;
           }
 
           if (!documentId) {
