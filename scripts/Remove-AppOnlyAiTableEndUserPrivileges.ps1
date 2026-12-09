@@ -142,7 +142,30 @@ $headers = @{
     'OData-Version'    = '4.0'
     'Content-Type'     = 'application/json; charset=utf-8'
 }
-function Invoke-DvGet([string]$Path) { Invoke-RestMethod -Uri "$Api/$Path" -Headers $headers -Method Get }
+function Invoke-DvGet([string]$Path) {
+    # A collection is read to its end (@odata.nextLink), so a role copy, holder or member list is never a first page only
+    # (PR #4013 review: completeness before certifying app-only access).
+    $r = Invoke-RestMethod -Uri "$Api/$Path" -Headers $headers -Method Get
+    if ($null -eq $r.PSObject.Properties['value']) { return $r }
+    $all = New-Object System.Collections.Generic.List[object]
+    foreach ($v in @($r.value)) { $all.Add($v) }
+    $next = $r.'@odata.nextLink'
+    while ($next) {
+        $p = Invoke-RestMethod -Uri $next -Headers $headers -Method Get
+        foreach ($v in @($p.value)) { $all.Add($v) }
+        $next = $p.'@odata.nextLink'
+    }
+    return [pscustomobject]@{ value = $all.ToArray() }
+}
+function Assert-ExpandComplete([object]$Record, [string[]]$Navigations, [string]$What) {
+    # Dataverse returns at most 5,000 rows in one expanded collection and pages none of them. A list that may be cut short
+    # cannot certify "members are only application users": throw, and the caller fails closed (PR #4013 review).
+    foreach ($nav in $Navigations) {
+        if ($null -ne $Record.PSObject.Properties["$nav@odata.nextLink"] -or @($Record.$nav).Count -ge 5000) {
+            throw "$What ${nav}: the expanded list may be incomplete (5,000-row expand limit); membership cannot be certified."
+        }
+    }
+}
 function Invoke-DvPost([string]$Path, [object]$Body) {
     Invoke-RestMethod -Uri "$Api/$Path" -Headers $headers -Method Post -Body ([Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 6))) | Out-Null
 }
@@ -398,6 +421,7 @@ try {
         # The root's own members are read by roleid as well, however its parentrootroleid is set.
         foreach ($c in @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RootId or roleid eq $RootId").value)) {
             $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,applicationid,isdisabled),teamroles_association(`$select=teamid,teamtype)"
+            Assert-ExpandComplete $rr @('systemuserroles_association', 'teamroles_association') "role $($c.roleid)"
             foreach ($u in $rr.systemuserroles_association) {
                 $uid = "$($u.systemuserid)".ToLowerInvariant()
                 if ($u.applicationid) { $apps[$uid] = $true }
@@ -415,6 +439,7 @@ try {
             if ($teams[$tid] -in @(2, 3)) { $groupTeams.Add("group team $tid (teamtype $($teams[$tid])): members not fully listable") }
             try {
                 $tm = Invoke-DvGet "teams($tid)?`$expand=teammembership_association(`$select=systemuserid,applicationid,isdisabled)"
+                Assert-ExpandComplete $tm @('teammembership_association') "team $tid"
                 # Every non-application member counts, enabled or disabled: the rule is "members are only application users".
                 $teamHumans += @($tm.teammembership_association | Where-Object { -not $_.applicationid }).Count
             }
