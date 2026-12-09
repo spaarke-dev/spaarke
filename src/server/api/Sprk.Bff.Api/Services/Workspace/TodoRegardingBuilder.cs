@@ -29,12 +29,13 @@ namespace Sprk.Bff.Api.Services.Workspace;
 /// </para>
 ///
 /// <para>
-/// <c>sprk_todo</c> has 11 entity-specific regarding lookups
+/// <c>sprk_todo</c> has 13 entity-specific regarding lookups
 /// (<c>sprk_regardingmatter</c>, <c>sprk_regardingproject</c>, <c>sprk_regardingevent</c>,
 /// <c>sprk_regardingcommunication</c>, <c>sprk_regardingworkassignment</c>,
 /// <c>sprk_regardinginvoice</c>, <c>sprk_regardingbudget</c>, <c>sprk_regardinganalysis</c>,
 /// <c>sprk_regardingorganization</c>, <c>sprk_regardingcontact</c>,
-/// <c>sprk_regardingdocument</c>) and 4 denormalized resolver fields
+/// <c>sprk_regardingdocument</c>, and since spaarke-ip-module-r1 task 032 <c>sprk_regardingipfamily</c>,
+/// <c>sprk_regardingipright</c>) and 4 denormalized resolver fields
 /// (<c>sprk_regardingrecordtype</c>, <c>sprk_regardingrecordid</c>,
 /// <c>sprk_regardingrecordname</c>, <c>sprk_regardingrecordurl</c>).
 /// </para>
@@ -68,7 +69,8 @@ internal sealed class TodoRegardingBuilder
     /// </summary>
     /// <remarks>
     /// Mirrors the 11-entity contract from
-    /// <c>src/solutions/SpaarkeCore/entities/sprk_todo/entity-schema.md</c>.
+    /// <c>src/solutions/SpaarkeCore/entities/sprk_todo/entity-schema.md</c>, plus the two IP targets of
+    /// spaarke-ip-module-r1 task 015 (13).
     /// </remarks>
     internal static readonly IReadOnlyDictionary<string, string> RegardingLookupByEntity =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -84,10 +86,16 @@ internal sealed class TodoRegardingBuilder
             ["sprk_organization"] = "sprk_regardingorganization",
             ["contact"] = "sprk_regardingcontact",
             ["sprk_document"] = "sprk_regardingdocument",
+            // spaarke-ip-module-r1 task 032 (FR-17, owner DEF-2 2026-12-08): the IP family and the IP right (typed lookups live on
+            // sprk_todo since task 015, relationships sprk_todo_RegardingIPFamily_sprk_ipfamily / _RegardingIPRight_sprk_ipright).
+            // sprk_regardingipfamily is also the family stamp: a To Do regarding a right gets sprk_regardingipright here, and step
+            // 3's stamp copies the right's family onto sprk_regardingipfamily (CoreAncestorResolver.StampSourceColumns, task 030).
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+            ["sprk_ipright"] = "sprk_regardingipright",
         };
 
     /// <summary>
-    /// All 11 specific regarding lookup attribute names on <c>sprk_todo</c>.
+    /// All 13 specific regarding lookup attribute names on <c>sprk_todo</c>.
     /// Used for the multi-lookup guard.
     /// </summary>
     internal static readonly IReadOnlySet<string> AllRegardingLookups =
@@ -209,7 +217,7 @@ internal sealed class TodoRegardingBuilder
         //    ADR-024 mutual-exclusion guard above (which fires on an ALREADY-SET lookup) does not mistake
         //    an ancestor stamp for a competing user choice. A CORE target stamps only itself and is
         //    skipped here as already bound by step 1; a CHILD target (event / communication / invoice /
-        //    analysis / document — 5 of the 11 supported parents) additionally carries its own core
+        //    analysis / document / IP right — 6 of the 13 supported parents) additionally carries its own core
         //    ancestor onto this to-do. Without it, a to-do filed under a communication is invisible to
         //    every principal whose access comes from that communication's matter.
         var stamp = await _coreAncestors
@@ -227,9 +235,11 @@ internal sealed class TodoRegardingBuilder
                 stamp.Error);
         }
 
+        // Identifiers and the outcome only (ADR-015, IP module NFR-04): the display name is a record's title (an invention's,
+        // for an IP right), so it is not logged.
         _logger.LogDebug(
-            "Applied resolver fields to {HostEntity}: Entity={Entity}, Id={Id}, Name={Name}, AncestorStatus={Status}",
-            todoEntity.LogicalName, regardingEntityName, regardingId.ToString("D").ToLowerInvariant(), regardingDisplayName, stamp.Status);
+            "Applied resolver fields to {HostEntity}: Entity={Entity}, Id={Id}, AncestorStatus={Status}",
+            todoEntity.LogicalName, regardingEntityName, regardingId.ToString("D").ToLowerInvariant(), stamp.Status);
     }
 
     /// <summary>

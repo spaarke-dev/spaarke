@@ -4,7 +4,7 @@
     <title>Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17)</title>
     <phase>1 Patents end to end (regarding)</phase>
     <gate>015 and 030 complete</gate>
-    <status>not-started</status>
+    <status>partially-completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF communication and resolver code (.cs) with tests.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -96,6 +96,10 @@
     <criterion testable="true">Owner 2026-12-08 (notes/decisions.md, DEF-2): DocumentLinkFields gains sprk_relatedipfamily and sprk_relatedipright (with DocumentLinkFieldMap, RecordContainerResolver and the intake store reading them), and the regarding wiring covers sprk_todo, sprk_memo and sprk_analysis wherever those tables appear in RegardingLookupMap or the resolver; test that a document, a To Do, a memo and an analysis each appear in the right's lists.</criterion>
     <criterion testable="true">Storage (uac-r2, 2026-12-09; design 10.2; DEF-14): IP documents are stored without adding sprk_containerid to an IP table unless unified-access-control-r2 has agreed it first (an access-model change). If an IP table gains sprk_containerid or sprk_issecure, the deploy steps evict Redis key sdap:dv:dv-securable-entities:v3 after the schema import. Requires uac-r2 PR #3995 (#3980) on the branch, so container lookups skip the IP tables.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    <note date="2026-12-09">Partially completed, needs-decision: regarding wiring for To Do, task (sprk_event) and communication association built and tested (notes/task-032-notes.md). Document storage under a family or right stays refused (409 container_ip_storage_not_decided) pending the storage decision (notes/task-032-storage-proposal.md, uac-r2 and owner). The association-engine vocabulary (RegardingFieldMap, EntitySetName, threads) is deferred to 032b (D1), after task 046 puts the IP lookups into the SpaarkeMaster sprk_Communication source.</note>
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
