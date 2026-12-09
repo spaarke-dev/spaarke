@@ -63,6 +63,23 @@ Status: complete (2026-12-08). All content is draft: 15 rules `migrated-draft`, 
 | G205-14 | Notice of appeal after a second non-final rejection is not triggered |
 | G205-15 | US-PAT-PCT-30M overlaps the WO pack's L159 |
 
+### Design and Hague coverage (task 208 hand-offs G208-08 and G208-14, fixed 2026-12-08)
+
+Draft content, no assurance change. A Hague international design application designating the US (`XX-DES-HD`) has the effect of a US design application (35 U.S.C. 385), is examined, and its procedure decided, as one (35 U.S.C. 389(b)), and the patent rules apply to it except as otherwise provided (37 CFR 1.1061(a); 1.1061(b) excludes only 1.74, 1.84 other than (c), and 1.152-1.154). National design applications: 37 CFR 1.151.
+
+| Rule | Decision | Citation | Golden cases added |
+|---|---|---|---|
+| US-PAT-RESTRICTION | `XX-DES-HD` added | 37 CFR 1.1064(b) (restriction in a notification of refusal or other action), 1.1063(a)(5) (period under 1.134 and 1.136) | `hague-designation`, `neg-hague-designation-of-another-office` |
+| US-PAT-QUAYLE | `XX-DES-HD` added | 35 U.S.C. 389(b); 37 CFR 1.1061(a), 1.1063(a)(5) | same two |
+| US-PAT-APPEAL-NOTICE | `XX-DES-HD` added | 35 U.S.C. 134(a), 385, 389(b); 37 CFR 41.31 | same two |
+| US-PAT-APPEAL-BRIEF | `XX-DES-HD` added | 37 CFR 41.37; 35 U.S.C. 385, 389(b) | same two |
+| US-PAT-APPEAL-REPLY-BRIEF | `XX-DES-HD` added | 37 CFR 41.41; 35 U.S.C. 385, 389(b) | same two |
+| US-PAT-OATH-BEFORE-ISSUE-FEE | `XX-DES-HD` added; gap G208-10 added to the rule | 37 CFR 1.1067(b): the oath must be in the application; when a notice of allowability says it is missing, it is due no later than the issue-fee payment date, not extendable under 1.136. Same date as the national check, so no separate gap; the date depends on the Hague issue-fee period (G208-10, open) | same two |
+| US-PAT-MISSING-PARTS | DESIGN added to scope; `XX-DES-HD` excluded by a `notIn` test (`matchesNull: true`) | 37 CFR 1.53(f)(1) covers applications given a filing date under 1.53(b) or (d), which national designs are (1.151); a Hague designation's US filing date is the international registration date (35 U.S.C. 384(a)), so 1.53(f) does not apply | `design-application`, `design-continuation`, `design-divisional`, `neg-hague-designation`, `filing-type-missing`; old negative `design-out-of-scope` removed |
+| US-PAT-ABANDONMENT-PETITION | DESIGN added to scope; US-DES-APP/CON/DIV and `XX-DES-HD` added | 37 CFR 1.181(f) applies to national designs (1.151) and to Hague designations (1.1061(a), 1.181 not excluded by 1.1061(b)) | `design-application`, `design-continuation`, `design-divisional`, `hague-designation`, `provisional-not-listed`, `neg-hague-designation-of-another-office`; old negative `design-out-of-scope` removed |
+
+Behaviour change to note: US-PAT-MISSING-PARTS had no filing-type test; with the Hague exclusion, a patent whose filing type is unknown is now reported as a missing fact (FR-03) instead of planned (golden `filing-type-missing`). It still fires for US-PAT-PROV (37 CFR 1.53(g) is the provisional counterpart; not changed here). Golden: US/PAT +21 cases (14 positives that fail on the previous rules, 7 negatives); dates checked with an independent script (AddMonths with month-end clamp, forward roll over weekends and `calendars/USPTO.json` closed days), not with the engine. `analyze` output byte-identical before and after (7 warnings, none on these rules).
+
 ## Owner / counsel questions
 
 - Q-205-1: on a final rejection, three parallel option blocks (OA-FINAL, RCE, APPEAL-NOTICE) or one block with option members?

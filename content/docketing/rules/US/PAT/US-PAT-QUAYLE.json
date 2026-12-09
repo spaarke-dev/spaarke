@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-QUAYLE",
   "version": 1,
   "title": "US ex parte Quayle action: response block",
-  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L171); codes are proposals and every roll is new content. Two-month shortened period, extendable under 37 CFR 1.136(a) to the 6-month bar. The legacy test named reissue only (a taxonomy error) and repeated the 4-month tier; both corrected (G205-08).",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L171); codes are proposals and every roll is new content. Two-month shortened period, extendable under 37 CFR 1.136(a) to the 6-month bar. The legacy test named reissue only (a taxonomy error) and repeated the 4-month tier; both corrected (G205-08). A Hague international design application designating the US (XX-DES-HD) is examined as a US design application (35 U.S.C. 389(b); 37 CFR 1.1061(a)), and an Office action on it sets a period for reply under 37 CFR 1.134 and 1.136 (for a notification of refusal, 37 CFR 1.1063(a)(5)), so it is listed (G208-08).",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [171, 172, 173, 174, 175, 553, 577],
@@ -37,7 +37,8 @@
           "US-PAT-PLANT",
           "US-DES-APP",
           "US-DES-CON",
-          "US-DES-DIV"
+          "US-DES-DIV",
+          "XX-DES-HD"
         ]
       }
     ]
@@ -218,6 +219,21 @@
       "authorityCode": "37CFR1.136",
       "part": "extension",
       "locator": "37 CFR 1.136(a)"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061(a)"
+    },
+    {
+      "authorityCode": "37CFR1.1063",
+      "part": "general",
+      "locator": "37 CFR 1.1063(a)(5)"
     }
   ]
 }

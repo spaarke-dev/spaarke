@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-MISSING-PARTS",
   "version": 1,
   "title": "US notice to file missing parts: response block",
-  "description": "Draft - not counsel-verified. Task 004 spike block promoted by task 205 with its sources; codes are proposals and every roll is new content. Notice to file missing parts: 2-month period, extendable under 37 CFR 1.136(a) by up to 5 months.",
+  "description": "Draft - not counsel-verified. Task 004 spike block promoted by task 205 with its sources; codes are proposals and every roll is new content. Notice to file missing parts: 2-month period, extendable under 37 CFR 1.136(a) by up to 5 months. Design applications are covered (G208-14): a national design application filed under 37 CFR 1.53(b) (application, continuation or divisional) gets the same notice under 37 CFR 1.53(f)(1), and the patent rules apply to design applications except as otherwise provided (37 CFR 1.151); this undoes the spike's patent-only intersection of legacy row 82 (MS-08). A Hague international design application designating the US (XX-DES-HD) is excluded: 37 CFR 1.53(f) covers only applications given a filing date under 1.53(b) or (d), and a Hague designation's US filing date is the date of the international registration (35 U.S.C. 384(a)). The exclusion is a filing-type test, so an asset whose filing type is unknown is now reported as a missing fact instead of being planned.",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [82, 83, 84, 85, 86, 292, 743, 3775],
@@ -18,11 +18,18 @@
   },
   "scope": {
     "offices": ["US"],
-    "ipTypes": ["PATENT"]
+    "ipTypes": ["PATENT", "DESIGN"]
   },
   "match": {
     "trigger": "US.PAT.MISSINGPARTS.MAILED",
-    "tests": []
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "notIn",
+        "values": ["XX-DES-HD"],
+        "matchesNull": true
+      }
+    ]
   },
   "hitPolicy": "Unique",
   "slot": "US-PAT-MISSING-PARTS",
@@ -221,6 +228,21 @@
       "authorityCode": "MPEP-601.01A",
       "part": "general",
       "locator": "MPEP 601.01(a)"
+    },
+    {
+      "authorityCode": "37CFR1.151",
+      "part": "general",
+      "locator": "37 CFR 1.151"
+    },
+    {
+      "authorityCode": "37CFR1.53",
+      "part": "exception",
+      "locator": "37 CFR 1.53(f)(1)"
+    },
+    {
+      "authorityCode": "35USC384",
+      "part": "exception",
+      "locator": "35 U.S.C. 384(a)"
     }
   ]
 }

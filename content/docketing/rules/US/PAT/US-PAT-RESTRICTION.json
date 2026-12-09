@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-RESTRICTION",
   "version": 1,
   "title": "US restriction or election requirement: response block",
-  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L177); codes are proposals and every roll is new content. Legacy shortened period of 2 months kept (gap G205-01), extendable under 37 CFR 1.136(a) to the 6-month bar; tiers rebuilt on the spike block pattern (G205-09).",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L177); codes are proposals and every roll is new content. Legacy shortened period of 2 months kept (gap G205-01), extendable under 37 CFR 1.136(a) to the 6-month bar; tiers rebuilt on the spike block pattern (G205-09). A Hague international design application designating the US (XX-DES-HD) is examined as a US design application (35 U.S.C. 389(b); 37 CFR 1.1061(a)); its restriction requirement is made in a notification of refusal or another Office action (37 CFR 1.1064(b)), which sets a period for reply under 37 CFR 1.134 and 1.136 (37 CFR 1.1063(a)(5)), so it is listed (G208-08).",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [177, 178, 179, 180, 181, 554, 558],
@@ -37,7 +37,8 @@
           "US-PAT-PLANT",
           "US-DES-APP",
           "US-DES-CON",
-          "US-DES-DIV"
+          "US-DES-DIV",
+          "XX-DES-HD"
         ]
       }
     ]
@@ -218,6 +219,26 @@
       "part": "offset",
       "member": "ssp",
       "locator": "MPEP 817"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061(a)"
+    },
+    {
+      "authorityCode": "37CFR1.1064",
+      "part": "trigger",
+      "locator": "37 CFR 1.1064(b)"
+    },
+    {
+      "authorityCode": "37CFR1.1063",
+      "part": "general",
+      "locator": "37 CFR 1.1063(a)(5)"
     }
   ]
 }

@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-APPEAL-BRIEF",
   "version": 1,
   "title": "US appeal: file the appeal brief",
-  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule). Two months from the filing of the notice of appeal (37 CFR 41.37(a)), extendable under 37 CFR 1.136(a) by up to 5 months (37 CFR 41.37(e)). Effective date: the 2012 appeal rules (G205-13).",
+  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule). Two months from the filing of the notice of appeal (37 CFR 41.37(a)), extendable under 37 CFR 1.136(a) by up to 5 months (37 CFR 41.37(e)). Effective date: the 2012 appeal rules (G205-13). A Hague international design application designating the US (XX-DES-HD) has the effect of a US design application (35 U.S.C. 385) and its procedure is decided as for one (35 U.S.C. 389(b); 37 CFR 1.1061(a)), so its appeal follows 37 CFR 41.37 and it is listed (G208-08).",
   "ruleType": "DeadlineFamily",
   "assurance": "authored-draft",
   "gaps": ["G205-13"],
@@ -35,7 +35,8 @@
           "US-PAT-PLANT",
           "US-DES-APP",
           "US-DES-CON",
-          "US-DES-DIV"
+          "US-DES-DIV",
+          "XX-DES-HD"
         ]
       }
     ]
@@ -256,6 +257,21 @@
       "authorityCode": "MPEP-1205",
       "part": "general",
       "locator": "MPEP 1205"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    },
+    {
+      "authorityCode": "35USC385",
+      "part": "general",
+      "locator": "35 U.S.C. 385"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061(a)"
     }
   ]
 }

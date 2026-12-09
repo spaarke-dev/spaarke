@@ -44,6 +44,47 @@
       "expect": {
         "tasks": []
       }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), examiner's answer mailed Friday 2027-07-09: reply brief due Thursday 9 September (no roll)",
+      "source": "37 CFR 41.41(a); 35 U.S.C. 385; 35 U.S.C. 389(b); 37 CFR 1.1061(a); rule US-PAT-APPEAL-REPLY-BRIEF (G208-08)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-07-09"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.APPEAL.REPLY_BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-09-09",
+            "due": "2027-09-09"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-APPEAL-REPLY-BRIEF scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-07-09"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
     }
   ]
 }

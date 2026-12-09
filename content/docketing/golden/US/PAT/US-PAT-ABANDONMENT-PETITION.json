@@ -51,16 +51,128 @@
       }
     },
     {
-      "key": "design-out-of-scope",
-      "title": "Negative: the migrated rule covers patents only",
-      "source": "rule US-PAT-ABANDONMENT-PETITION scope (PATENT)",
+      "key": "design-application",
+      "title": "National design application (US-DES-APP), notice of abandonment Monday 2027-05-03: 2 months is Saturday 3 July and Independence Day is observed on Monday 5 July (to Tuesday 6 July)",
+      "source": "37 CFR 1.181(f); 37 CFR 1.151; rule US-PAT-ABANDONMENT-PETITION (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-05-03"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PETITION.ABANDONMENT",
+            "class": "Mandatory",
+            "computed": "2027-07-03",
+            "due": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-continuation",
+      "title": "Design continuation (US-DES-CON), notice of abandonment Wednesday 2027-03-17: due Monday 17 May (no roll)",
+      "source": "37 CFR 1.181(f); 37 CFR 1.151; rule US-PAT-ABANDONMENT-PETITION (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-03-17"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-CON"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PETITION.ABANDONMENT",
+            "class": "Mandatory",
+            "computed": "2027-05-17",
+            "due": "2027-05-17"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-divisional",
+      "title": "Design divisional (US-DES-DIV), notice of abandonment Thursday 2027-08-19: due Tuesday 19 October (no roll)",
+      "source": "37 CFR 1.181(f); 37 CFR 1.151; rule US-PAT-ABANDONMENT-PETITION (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-08-19"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-DIV"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PETITION.ABANDONMENT",
+            "class": "Mandatory",
+            "computed": "2027-10-19",
+            "due": "2027-10-19"
+          }
+        ]
+      }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), notice of abandonment Thursday 2027-04-29: due Tuesday 29 June (no roll)",
+      "source": "37 CFR 1.181(f); 37 CFR 1.1061; 35 U.S.C. 389(b); rule US-PAT-ABANDONMENT-PETITION (G208-14)",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-04-29"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PETITION.ABANDONMENT",
+            "class": "Mandatory",
+            "computed": "2027-06-29",
+            "due": "2027-06-29"
+          }
+        ]
+      }
+    },
+    {
+      "key": "provisional-not-listed",
+      "title": "Negative: a provisional application is not in the filing-type list",
+      "source": "rule US-PAT-ABANDONMENT-PETITION match tests",
       "action": {
         "typeCode": "US.PAT.ABANDONED.NOTICE",
         "baseDate": "2027-09-23"
       },
       "facts": {
+        "asset.filingType.code": "US-PAT-PROV"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-ABANDONMENT-PETITION scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-04-29"
+      },
+      "facts": {
         "asset.ipType": "DESIGN",
-        "asset.filingType.code": "US-DES-APP"
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
       },
       "expect": {
         "tasks": []

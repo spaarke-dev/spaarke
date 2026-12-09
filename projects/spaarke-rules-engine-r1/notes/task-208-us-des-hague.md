@@ -56,13 +56,13 @@ Review backlog: none left in `drafts/rules/US/DES` (2 of 2 promoted). `drafts/ru
 | G208-05 | Term end shown as grant + 15 (14) years, the anniversary of grant, not rolled; a 29 February grant would clamp to 28 February; confirm the convention |
 | G208-06 | Designs filed before 2000-01-01 not covered (all expired); pre-1982 elective terms not modelled |
 | G208-07 | What a lapse of the US refusal period without a refusal means for the US designation is not stated (Hague Art. 14(2), 35 U.S.C. 389-390); the watch only records it |
-| G208-08 | `XX-DES-HD` is missing from the 205 filing-type lists of US-PAT-RESTRICTION, QUAYLE, APPEAL-NOTICE, APPEAL-BRIEF, APPEAL-REPLY-BRIEF and OATH-BEFORE-ISSUE-FEE (they list US-DES-APP/CON/DIV only); a Hague designation is examined as a US design application. Not duplicated here: hand-off |
+| G208-08 | `XX-DES-HD` is missing from the 205 filing-type lists of US-PAT-RESTRICTION, QUAYLE, APPEAL-NOTICE, APPEAL-BRIEF, APPEAL-REPLY-BRIEF and OATH-BEFORE-ISSUE-FEE (they list US-DES-APP/CON/DIV only); a Hague designation is examined as a US design application. Not duplicated here: hand-off. **Fixed 2026-12-08:** `XX-DES-HD` added to all six (35 U.S.C. 385, 389(b); 37 CFR 1.1061(a), 1.1063(a)(5), 1.1064(b); oath 37 CFR 1.1067(b), same date as the national check, the rule now also carries G208-10); decisions and golden cases in `task-205-us-pat-prosecution.md` "Design and Hague coverage" |
 | G208-09 | Hague IDS window also open until the first action on the merits (1.97(b)(3)); only the 3-month date is modelled (as G205-12) |
 | G208-10 | US-PAT-ISSUE-FEE (no filing-type test) also fires for Hague designations; confirm the 3-month issue-fee period applies to them (second part of the US individual designation fee) |
 | G208-11 | Paris 6-month priority clock for designs (35 U.S.C. 172; Paris Art. 4C) not authored: same open placement as 205's Paris 12M |
 | G208-12 | Effective dates of authored rules (as G205-13) |
 | G208-13 | The IR publication must reach the US designation right as `US.DES.HAGUE.IR.PUBLISHED` (signal map 209; IP: the designation right and its publication date) |
-| G208-14 | US-PAT-MISSING-PARTS and US-PAT-ABANDONMENT-PETITION exclude designs although both procedures apply to design applications (not design-specific, so not authored here) |
+| G208-14 | US-PAT-MISSING-PARTS and US-PAT-ABANDONMENT-PETITION exclude designs although both procedures apply to design applications (not design-specific, so not authored here). **Fixed 2026-12-08:** both now cover US-DES-APP/CON/DIV (37 CFR 1.151; 1.53(f)(1); 1.181(f)); the abandonment petition also covers `XX-DES-HD` (37 CFR 1.1061(a)); missing parts excludes `XX-DES-HD` (1.53(f) covers only filing dates under 1.53(b)/(d); 35 U.S.C. 384(a)). See `task-205-us-pat-prosecution.md` "Design and Hague coverage" |
 
 ## Owner / counsel questions
 
@@ -75,7 +75,7 @@ Review backlog: none left in `drafts/rules/US/DES` (2 of 2 promoted). `drafts/ru
 
 ## Hand-offs
 
-- **205 owner / main session:** G208-08 (add `XX-DES-HD` to six US/PAT filing-type lists), G208-14 (missing parts and abandonment petition for designs). Not edited here.
+- **205 owner / main session:** G208-08 (add `XX-DES-HD` to six US/PAT filing-type lists), G208-14 (missing parts and abandonment petition for designs). Not edited here. Both done 2026-12-08 (see the gap rows).
 - **209 (US signal map):** design patent issue → `US.DES.GRANTED` (never `US.PAT.GRANTED`); International Designs Bulletin publication of an IR designating the US → `US.DES.HAGUE.IR.PUBLISHED` on the US designation right; USPTO notification of refusal → `US.PAT.OA.NONFINAL.MAILED` (or `US.PAT.OA.RESTRICTION.MAILED`); CPA filing receipt → `US.DES.CPA.FILED`.
 - **212 (counts):** 5 rules (2 migrated-draft, 3 authored-draft), 28 golden cases in `golden/US/DES` plus 2 in `golden/US/PAT-MAINT`, catalog US-DES 3 Action types and 3 Task types, 1 parameter, 1 accepted warning (SA211 on US-DES-TERM).
 - **405:** none (no CycleSchedule: US designs have no renewals).

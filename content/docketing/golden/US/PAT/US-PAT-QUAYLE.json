@@ -131,6 +131,79 @@
       "expect": {
         "tasks": []
       }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), Quayle action mailed Friday 2027-05-14: 3 months is Saturday 14 August (to Monday 16 August), the 6-month bar is Sunday 14 November (to Monday 15 November)",
+      "source": "MPEP 714.14; 37 CFR 1.1063(a)(5); 35 U.S.C. 389(b); 37 CFR 1.1061(a); 37 CFR 1.136(a); 35 U.S.C. 133; rule US-PAT-QUAYLE (G208-08)",
+      "action": {
+        "typeCode": "US.PAT.OA.QUAYLE.MAILED",
+        "baseDate": "2027-05-14"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Mandatory",
+            "computed": "2027-07-14",
+            "due": "2027-07-14",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2027-08-14",
+            "due": "2027-08-16",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2027-09-14",
+            "due": "2027-09-14",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Recommended",
+            "computed": "2027-10-14",
+            "due": "2027-10-14",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.QUAYLE",
+            "class": "Mandatory",
+            "computed": "2027-11-14",
+            "due": "2027-11-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-QUAYLE scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.OA.QUAYLE.MAILED",
+        "baseDate": "2027-05-14"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
     }
   ]
 }

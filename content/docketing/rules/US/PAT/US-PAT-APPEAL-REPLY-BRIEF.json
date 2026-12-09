@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-APPEAL-REPLY-BRIEF",
   "version": 1,
   "title": "US appeal: reply brief after the examiner's answer",
-  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L117); codes are proposals and every roll is new content. Two months from the examiner's answer; 37 CFR 41.41(a) makes the period not extendable under 37 CFR 1.136(a), so there are no extension tiers.",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L117); codes are proposals and every roll is new content. Two months from the examiner's answer; 37 CFR 41.41(a) makes the period not extendable under 37 CFR 1.136(a), so there are no extension tiers. A Hague international design application designating the US (XX-DES-HD) has the effect of a US design application (35 U.S.C. 385) and its procedure is decided as for one (35 U.S.C. 389(b); 37 CFR 1.1061(a)), so its appeal follows 37 CFR 41.41 and it is listed (G208-08).",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [117, 592],
@@ -37,7 +37,8 @@
           "US-PAT-PLANT",
           "US-DES-APP",
           "US-DES-CON",
-          "US-DES-DIV"
+          "US-DES-DIV",
+          "XX-DES-HD"
         ]
       }
     ]
@@ -99,6 +100,21 @@
       "authorityCode": "MPEP-1207.05",
       "part": "general",
       "locator": "MPEP 1207.05"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    },
+    {
+      "authorityCode": "35USC385",
+      "part": "general",
+      "locator": "35 U.S.C. 385"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061(a)"
     }
   ]
 }

@@ -4,7 +4,7 @@
   "ruleKey": "US-PAT-APPEAL-NOTICE",
   "version": 1,
   "title": "US final rejection: file a notice of appeal (option)",
-  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L108); codes are proposals and every roll is new content. Runs beside the final-rejection response block (Q-205-1). The legacy close on an after-final reply is dropped, so the 6-month bar stays docketed until the appeal, an RCE, allowance or abandonment (G205-10). A notice of appeal after a second non-final rejection is not triggered (G205-14).",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L108); codes are proposals and every roll is new content. Runs beside the final-rejection response block (Q-205-1). The legacy close on an after-final reply is dropped, so the 6-month bar stays docketed until the appeal, an RCE, allowance or abandonment (G205-10). A notice of appeal after a second non-final rejection is not triggered (G205-14). A Hague international design application designating the US (XX-DES-HD) has the effect of a US design application (35 U.S.C. 385) and its procedure is decided as for one (35 U.S.C. 389(b); 37 CFR 1.1061(a)), so a final rejection of it can be appealed under 35 U.S.C. 134(a) and 37 CFR 41.31 and it is listed (G208-08).",
   "ruleType": "DeadlineFamily",
   "assurance": "migrated-draft",
   "migratedFrom": [108, 109, 110, 111, 497, 549, 795],
@@ -37,7 +37,8 @@
           "US-PAT-PLANT",
           "US-DES-APP",
           "US-DES-CON",
-          "US-DES-DIV"
+          "US-DES-DIV",
+          "XX-DES-HD"
         ]
       }
     ]
@@ -216,6 +217,21 @@
       "authorityCode": "MPEP-1204",
       "part": "general",
       "locator": "MPEP 1204"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    },
+    {
+      "authorityCode": "35USC385",
+      "part": "general",
+      "locator": "35 U.S.C. 385"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061(a)"
     }
   ]
 }

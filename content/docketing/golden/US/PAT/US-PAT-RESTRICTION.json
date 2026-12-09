@@ -90,6 +90,79 @@
         "tasks": [],
         "missingFacts": ["asset.filingType.code"]
       }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), restriction notified Friday 2027-03-05: 3 months is Saturday 5 June (to Monday 7 June), 4 months is Monday 5 July, Independence Day observed (to Tuesday 6 July), the 6-month bar is Sunday 5 September and Labor Day follows (to Tuesday 7 September)",
+      "source": "37 CFR 1.1064(b); 37 CFR 1.1063(a)(5); 35 U.S.C. 389(b); 37 CFR 1.1061(a); MPEP 817; 37 CFR 1.136(a); 35 U.S.C. 133; rule US-PAT-RESTRICTION (G208-08)",
+      "action": {
+        "typeCode": "US.PAT.OA.RESTRICTION.MAILED",
+        "baseDate": "2027-03-05"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Mandatory",
+            "computed": "2027-05-05",
+            "due": "2027-05-05",
+            "finalDue": "2027-09-07"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Recommended",
+            "computed": "2027-06-05",
+            "due": "2027-06-07",
+            "finalDue": "2027-09-07"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Recommended",
+            "computed": "2027-07-05",
+            "due": "2027-07-06",
+            "finalDue": "2027-09-07"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Recommended",
+            "computed": "2027-08-05",
+            "due": "2027-08-05",
+            "finalDue": "2027-09-07"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.RESTRICTION",
+            "class": "Mandatory",
+            "computed": "2027-09-05",
+            "due": "2027-09-07"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-RESTRICTION scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.OA.RESTRICTION.MAILED",
+        "baseDate": "2027-03-05"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
     }
   ]
 }
