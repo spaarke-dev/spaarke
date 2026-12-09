@@ -138,8 +138,8 @@ public sealed class TaskWriteToolsTests
             subject = "File the response",
             description = "Draft first",
             dueDate = "2026-12-04",
-            priority = EventPriority.All[0].Value,
-            regardingRecordType = 1,
+            priority = "low", // labels (routing eval F6): the same columns as the route's numbers
+            regardingRecordType = "matter",
             regardingRecordId = matter,
             idempotencyKey = "k-1",
         });
@@ -258,7 +258,8 @@ public sealed class TaskWriteToolsTests
     [InlineData("{\"idempotencyKey\":\"k\"}")]
     [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"owner\":\"someone\"}")]
     [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"dueDate\":\"04/12/2026\"}")]
-    [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"priority\":\"high\"}")]
+    [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"priority\":\"highest\"}")]
+    [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"regardingRecordType\":\"court\"}")]
     [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"regardingRecordType\":1.5}")]
     [InlineData("{\"subject\":\"x\",\"idempotencyKey\":\"k\",\"regardingRecordId\":\"not-a-guid\"}")]
     public async Task Create_WithWrongArguments_IsRefusedBeforeAnyAccessQuestion_AndWritesNothing(string json)
