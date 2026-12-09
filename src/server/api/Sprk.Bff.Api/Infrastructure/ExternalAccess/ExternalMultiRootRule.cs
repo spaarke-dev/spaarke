@@ -238,10 +238,18 @@ internal static class ExternalMultiRootRule
     /// secure-if-any follows) that targets a NON-root table. The root lookups are the row's own stamps or typed links, which
     /// every read already passes to the rule. Empty for a table with no lineage entry. Ordered by column.
     /// </summary>
+    /// <remarks>
+    /// spaarke-ip-module-r1 task 030 fix (uac-r2 review F1, 2026-12-09): a lookup to a root NO external grant can name
+    /// (<c>SecureChildLineage.NonGrantRoots</c>: the IP family) is KEPT. It is no stamp the rule is passed, so dropping it left a
+    /// row filed directly under a family (a to-do with <c>sprk_regardingmatter</c> M and <c>sprk_regardingipfamily</c> F) decided
+    /// on M alone. Kept, the family is a parent whose live root is the family itself, which
+    /// <c>ExternalDataService.GetLiveParentRootsAsync</c> holds as undetermined: the row is withheld (fail closed).
+    /// </remarks>
     internal static IReadOnlyList<(string Column, string Table)> LiveParentLookupsOf(string childTable) =>
         Sprk.Bff.Api.Services.Dataverse.ParentLineage.ChildFiling.TryGetValue(childTable, out var lookups)
             ? lookups
-                .Where(l => !Sprk.Bff.Api.Services.Access.SecureChildLineage.IsRoot(l.Value))
+                .Where(l => !Sprk.Bff.Api.Services.Access.SecureChildLineage.IsRoot(l.Value)
+                    || Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(l.Value))
                 .OrderBy(l => l.Key, StringComparer.Ordinal)
                 .Select(l => (l.Key.ToLowerInvariant(), l.Value.ToLowerInvariant()))
                 .ToArray()

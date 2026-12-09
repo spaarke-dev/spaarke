@@ -128,6 +128,52 @@ public sealed class ExternalVisibilityTests
         result.ReachesEffectivelySecureRoot("sprk_todo", Guid.NewGuid()).Should().BeTrue("roots not known fail closed");
     }
 
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F1, K3): a root no external grant can name (the IP family) hides every
+    // row filed under it and itself, whatever its flags say (here: ordinary, neither Secure nor Restricted), and counts as
+    // effectively secure, so the External-team share never takes such a row.
+    [Fact]
+    public async Task ATodoFiledUnderAMatterAndAnOrdinaryIpFamily_IsHidden_AndReachesAnEffectivelySecureRoot()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var todo = _world.Add("sprk_todo", ("sprk_regardingmatter", matter), ("sprk_regardingipfamily", family));
+
+        var result = await Decide(("sprk_todo", todo));
+
+        var decision = result.For("sprk_todo", todo);
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NeverExternal);
+        decision.SourceId.Should().Be(family);
+        result.ReachesEffectivelySecureRoot("sprk_todo", todo).Should().BeTrue();
+        _world.RootFlagReads.Should().NotContain("sprk_ipfamily", "a non-grant root is hidden without reading its flags");
+    }
+
+    [Fact]
+    public async Task AnIpFamilyRowAsked_IsHidden_WhateverItsFlags()
+    {
+        var family = _world.Root("sprk_ipfamily");
+
+        var decision = await DecideOne("sprk_ipfamily", family);
+
+        decision.Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+        decision.Reason.Should().Be(ExternalVisibilityReason.NeverExternal);
+    }
+
+    [Fact]
+    public async Task ATodoFiledUnderAMatterOnly_StaysVisible_BesideOneUnderAFamily()
+    {
+        var matter = _world.Root();
+        var family = _world.Root("sprk_ipfamily");
+        var plain = _world.Add("sprk_todo", ("sprk_regardingmatter", matter));
+        var underFamily = _world.Add("sprk_todo", ("sprk_regardingmatter", matter), ("sprk_regardingipfamily", family));
+
+        var result = await Decide(("sprk_todo", plain), ("sprk_todo", underFamily));
+
+        result.For("sprk_todo", plain).Verdict.Should().Be(ExternalVisibilityVerdict.Visible);
+        result.ReachesEffectivelySecureRoot("sprk_todo", plain).Should().BeFalse();
+        result.For("sprk_todo", underFamily).Verdict.Should().Be(ExternalVisibilityVerdict.Hidden);
+    }
+
     [Fact]
     public async Task ARowUnderARootWhoseFlagsCannotBeRead_IsUndecided()
     {
