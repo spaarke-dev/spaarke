@@ -1249,3 +1249,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - F3: the guard exempts whole types. Make it exact-name exemptions.
   - **K:** playbook task creation has no caller check (predates this; IP widens it).
   - No reachable access hole today. Fix commit to be re-checked.
+- **2026-12-10 ~00:15Z: data-onboarding 048 F1(A) fix 3aa55ff0b8 ACCEPTED.**
+  - New field-secured `sprk_importbatch.sprk_triggerpolicyrequestedby`, written only by create and the stored PUT. Approval bars it; unknown means 409. The PUT no longer writes stagedby. Decision Record policyRequestedBy is additive. K2 done.
+  - The must-fire test goes through a validate start.
+  - Pre-existing batches get 409 at approval with four-eyes on; any backfill needs owner OK.
+  - Edge rule: no environment before the owner-approved schema run and export.
+- **K3 / cross-project (owned by uac-r2):** remove Write, Delete and Share on sprk_processingjob from "Spaarke Office Add In User" (keep Read). Same pattern as #4013: role source, guard, live script, owner go.
+  - Affects onboarding four-eyes run rows and rules-engine run rows.
+  - Premise so far: Office job writes go through IProcessingJobService; no client writes. Confirm fully before the change.
