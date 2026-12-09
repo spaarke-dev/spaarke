@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="203" project="ebilling-r1">
+  <metadata>
+    <title>Recalculate the matter and project finance roll-up automatically after every invoice change</title>
+    <phase>3 R1 fix (owner 2026-12-09 "Yes, fix it here", after the task 200 UI check showed stale Financials figures)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies and adds .cs in Sprk.Bff.Api (a new ADR-004 job handler, a DI registration, ten producer call sites).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies an existing pattern (InvoiceIndexingJobHandler: BuildJob, best-effort producer, flag-gated handler) and an existing service call; complete spec.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>BFF hot path (FinanceModule, finance services other projects also edit).</parallel-reason>
+    <deps>165b-4, 200</deps>
+    <tags>bff-api, backend, job, testing</tags>
+    <estimated-effort>half a day</estimated-effort>
+  </metadata>
+
+  <prompt>The matter and project Financials figures (sprk_totalspendtodate, sprk_invoicecount, sprk_budgetutilizationpercent, the timeline and the rest) are written only by FinanceRollupService, which runs on the manual recalculate route (the section's Refresh button, a subgrid row-count change) and when SignalReevaluationJob raises a finance Threshold Signal. Approving, exporting, paying, rejecting or adjusting an invoice never recalculates them, so on dev LITG-153116 (two approved invoices, about 32,634) and COM-2026-0137 (one Sent to AP) show 0 spend and 0 invoices. The owner chose on 2026-12-09 to make the recalculation automatic. This is the owner decision the FinanceModule note ("Whether the missing enqueue is a wiring gap or intended is an owner decision") asked for, scoped to the roll-up only: the SpendSnapshotGeneration job stays unwired.</prompt>
+
+  <goal>Every committed invoice change that already queues the invoice's re-index also queues a roll-up job; the job recalculates the stored roll-up of the invoice's matter and project through FinanceRollupService, so the Financials figures follow the invoice without a manual Refresh.</goal>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-004-async-job-contract.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/InvoiceIndexingJobHandler.cs</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint source="owner 2026-12-09">Only the roll-up becomes automatic. Do not enqueue SpendSnapshotGeneration, do not touch SpendSnapshotService or SignalEvaluationService.</constraint>
+    <constraint source="ADR-004 / ADR-052">The work runs as a queued IJobHandler (InvoiceParentRollupJobHandler, JobType "InvoiceParentRollup"), registered unconditionally in FinanceModule next to InvoiceIndexingJobHandler; no scheduled job, no endpoint, no package.</constraint>
+    <constraint source="reference implementation">Copy InvoiceIndexingJobHandler: BuildJob(invoiceId, change, correlationId) with IdempotencyKey invoice-rollup-{invoiceId:N}-{change} (the change in the key, never a constant per invoice); handler reads the CURRENT invoice row when it runs; Ebilling:Enabled off completes with nothing done.</constraint>
+    <constraint source="design">One producer for both follow-ups: every caller of InvoiceIndexingJobHandler.TryEnqueueAsync (InvoiceLifecycleService, InvoiceAdjustmentService x2, InvoiceCorrectionReevaluation, InvoiceLineAddService, InvoiceLineDecisionService, InvoiceSubmissionPersister, SubmissionCommitGate, SubmissionOverrideService) calls one shared best-effort helper that queues the re-index AND the roll-up, each independently (a failed index enqueue still queues the roll-up and vice versa). The acceptance in InvoiceSubmissionAfterSteps (EnqueueAcceptedIndex) also queues the roll-up with the accepted change key. A failed enqueue is logged (ids only, ADR-015) and never fails or undoes the committed change.</constraint>
+    <constraint source="FinanceRollupService">The handler calls RecalculateMatterAsync for the invoice's sprk_matter and RecalculateProjectAsync for its sprk_project (each when set). It writes nothing itself and spells no spend rule.</constraint>
+    <constraint source="ADR-010">No new interface. The handler takes FinanceRollupService (concrete; its virtual entry points are the test seam) and IGenericEntityService.</constraint>
+    <constraint source="CLAUDE.md §11">Component justification for the handler and the helper in the file header (existing, extension, cost of doing nothing).</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Add InvoiceParentRollupJobHandler beside InvoiceIndexingJobHandler; register it in FinanceModule; update the FinanceModule and FinanceRollupService "called by" comments.</step>
+    <step>Add the shared producer helper and switch the nine TryEnqueueAsync call sites and the acceptance step to it.</step>
+    <step>Unit tests for the handler and the helper; update producer tests that count submitted jobs.</step>
+    <step>Filtered unit and ArchTests; publish-size delta against a fresh master build; one adversarial review; PR.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>An invoice on a matter: the job calls RecalculateMatterAsync once with that matter and does not call the project entry point.</criterion>
+    <criterion>An invoice on a project: RecalculateProjectAsync once, no matter call. An invoice with both: both, once each.</criterion>
+    <criterion>The invoice is not found (deleted): the job completes successfully and recalculates nothing.</criterion>
+    <criterion>Ebilling:Enabled off: the job completes successfully, reads nothing and recalculates nothing.</criterion>
+    <criterion>An invalid payload (no or empty invoice id) is poisoned, not retried.</criterion>
+    <criterion>A fault in the invoice read or in a recalculation returns a retryable failure (the job is retried; nothing is swallowed as success).</criterion>
+    <criterion>BuildJob: the key is invoice-rollup-{invoiceId:N}-{change}; two changes give two keys; an empty invoice id or blank change throws.</criterion>
+    <criterion>The helper submits exactly one index job and one roll-up job with the same change; a throwing submit for one still submits the other; a null submitter does nothing; neither failure throws to the caller.</criterion>
+    <criterion>The acceptance step queues the roll-up with the accepted change key.</criterion>
+    <criterion>Existing producer, lifecycle and submission tests pass (updated only where they count submitted jobs).</criterion>
+    <criterion>Test scope: the stated contract and the cases above; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>If a producer path turns out to change an invoice's matter or project after create, STOP and report: the job only knows the current parent, so the old parent would stay stale.</trigger>
+    <trigger>If an ArchTest classifies the new job or helper as needing a guard change beyond a census or ledger entry, STOP and report before changing the guard.</trigger>
+  </escalation>
+</task>
