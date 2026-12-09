@@ -469,6 +469,14 @@ public class ExternalDocumentNarrowingGuardTests
             "pre-flight asks the internal-routes seam whether a named attachment is Restricted or under a Restricted parent (every " +
             "hidden reason except CommunicationHidden, so CommunicationRestricted counts; a fault counts as Restricted) and " +
             "REFUSES the send (one fixed 422 text); no rows, no reasons and nothing app-only returned to the caller.",
+        // Same shape as the entry above: a small top-level type (scoped, injected into CommunicationThreadReadService), so the
+        // read service itself is not a consumer.
+        ["Sprk.Bff.Api.Services.Communication.ThreadAttachmentReadNarrowing"] =
+            "messaging-communication-app-r4 (uac-r2 access gate F1, 2026-12-09): the impersonated thread reads " +
+            "(CommunicationThreadReadService) ask the internal-routes seam, for a caller who is not an internal systemuser, which " +
+            "attachment documents of the page are Visible (ONE call per read) and OMIT every other attachment ref (hidden, " +
+            "undecidable, no document, or a faulted narrowing), so a hidden document's file name is never listed; it returns the " +
+            "visible id set only: no rows, no reasons and nothing app-only reaches the caller.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility"] =
             "uac-r2 191b: THE external visibility predicate asks the seam for a document's hide decision only (its verdict, " +
             "never a row) and returns Visible / Hidden / Undecided; every reader it takes is app-only.",
