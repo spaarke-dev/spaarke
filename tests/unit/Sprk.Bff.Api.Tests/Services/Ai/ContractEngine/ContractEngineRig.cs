@@ -1,9 +1,12 @@
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Ai.ContractEngine;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
+using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Tests.Seam.Intake;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
@@ -15,7 +18,12 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 /// </summary>
 internal sealed class ContractEngineRig
 {
-    public ContractEngineRig(bool enabled = true, bool engineConfigured = true, bool withRunStore = true, Action<ContractEngineRig, IServiceCollection>? configure = null)
+    public ContractEngineRig(
+        bool enabled = true,
+        bool engineConfigured = true,
+        bool withRunStore = true,
+        Action<ContractEngineRig, IServiceCollection>? configure = null,
+        bool withReviewJobSender = true)
     {
         Bed = new EngineBed(engineConfigured);
         Options = new ContractEngineOptions { Enabled = enabled };
@@ -29,13 +37,47 @@ internal sealed class ContractEngineRig
             services.AddSingleton(Store);
         }
 
+        // Task 020: the review's one follow-up job. The sender is the real one over a doubled submission service that records what it is asked to
+        // send (the engine bed's own doubled service is private and only sees the dispatcher's sends).
+        var jobs = new Mock<JobSubmissionService>(
+            MockBehavior.Loose,
+            Microsoft.Extensions.Options.Options.Create(new ServiceBusOptions { QueueName = "sdap-jobs" }),
+            NullLogger<JobSubmissionService>.Instance,
+            new Mock<ServiceBusClient>().Object);
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns((JobContract job, CancellationToken _) =>
+            {
+                if (ReviewJobFault is { } fault)
+                {
+                    return Task.FromException(fault);
+                }
+
+                ReviewJobs.Add(job);
+                return Task.CompletedTask;
+            });
+        Jobs = jobs;
+        if (withReviewJobSender)
+        {
+            services.AddScoped(_ => new ContractReviewJobSender(jobs.Object, Bed.Run.Time, Bed.Run.Logs.CreateLogger<ContractReviewJobSender>()));
+        }
+
         configure?.Invoke(this, services); // task 020: a review's completion also needs the profile resolver, the agreement AI and the staging
         Services = services.BuildServiceProvider();
         Dispatch = new ContractEngineDispatchService(
             Monitor, Bed.Dispatcher, Bed.Staging, Services, Bed.Run.Time, Bed.Run.Logs.CreateLogger<ContractEngineDispatchService>());
         Completion = new ContractEngineCompletionHandler(Monitor, Services, Bed.Run.Time, Bed.Run.Logs.CreateLogger<ContractEngineCompletionHandler>());
         Timeout = new ContractEngineTimeoutJobHandler(Services, Bed.Run.Time, Bed.Run.Logs.CreateLogger<ContractEngineTimeoutJobHandler>());
+        ReviewJob = new ContractReviewJobHandler(Monitor, Services, Bed.Run.Time, Bed.Run.Logs.CreateLogger<ContractReviewJobHandler>());
     }
+
+    /// <summary>The follow-up jobs of a general contract review that the completion handler sent (what the queue would deliver to <see cref="ReviewJob"/>).</summary>
+    public List<JobContract> ReviewJobs { get; } = [];
+
+    /// <summary>When set, the next sends of a review job throw it (a queue that is down).</summary>
+    public Exception? ReviewJobFault { get; set; }
+
+    /// <summary>The doubled submission service behind the review job sender (Verify what the BFF asked of the queue).</summary>
+    public Mock<JobSubmissionService> Jobs { get; }
 
     public EngineBed Bed { get; }
 
@@ -54,6 +96,8 @@ internal sealed class ContractEngineRig
     public ContractEngineCompletionHandler Completion { get; }
 
     public ContractEngineTimeoutJobHandler Timeout { get; }
+
+    public ContractReviewJobHandler ReviewJob { get; }
 
     /// <summary>A Running contract review run.</summary>
     public Guid NewRun(int state = 1) => Dataverse.SeedReviewRun(state: state);

@@ -18,8 +18,10 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 
 /// <summary>
 /// The completion of a general contract review (specialist-legal-agents-contracts-r2 task 020, FR-02, FR-09, FR-13): on the engine's
-/// <c>review-segment</c> completion the handler reads <c>clauses.json</c>, reloads the profile the run started with, builds the position plan inline,
-/// records one outcome per position in force and ends the run. The real handler, store, profile chain and staging run over in-memory boundaries
+/// <c>review-segment</c> completion the completion handler sends the review's one follow-up job, and that job's handler reads <c>clauses.json</c>,
+/// reloads the profile the run started with, builds the position plan, records one outcome per position in force and ends the run
+/// (<see cref="ContractReviewRig.CompleteAndRunAsync"/> runs both, as the queue does; the job's own contract is in <c>ContractReviewJobTests</c>).
+/// The real handlers, store, profile chain and staging run over in-memory boundaries
 /// (<see cref="ContractReviewRig"/>); only the model-facing <see cref="IAgreementAi"/> is doubled. The segmentation is a small hand-written
 /// synthetic <c>clauses.json</c> (the accelerator's <c>segment_clauses.py</c> is not run by this suite).
 /// </summary>
@@ -49,7 +51,7 @@ public sealed class ContractReviewCompletionTests
         var (start, runId) = await rig.StartAsync(practice, side);
         rig.StageClauses(runId);
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         rig.StatusOf(runId).Should().Be(2, "Completed");
@@ -95,7 +97,7 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync(practice, side);
         rig.StageClauses(runId, segmentation);
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var view = await rig.ReadAsync(runId);
@@ -121,7 +123,7 @@ public sealed class ContractReviewCompletionTests
         rig.StageClauses(runId);
         var resolution = await rig.Profiles.Resolver.ResolveAsync(AgentProfileTestData.TenantPrincipal(AgentProfileTestData.CallerAOid), null, CancellationToken.None);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         seen.Should().NotBeNull();
@@ -146,14 +148,17 @@ public sealed class ContractReviewCompletionTests
         var timeouts = rig.Engine.Bed.Timeouts.Count;
         var engineRows = rig.DispatchRows;
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         rig.StatusOf(runId).Should().Be(2);
-        rig.Dispatches.Should().Be(dispatches, "the inline plan is the whole of a review: no second engine operation");
+        rig.Dispatches.Should().Be(dispatches, "the position plan is the whole of a review: no second engine operation");
         rig.Engine.Bed.Timeouts.Should().HaveCount(timeouts, "nothing new is scheduled");
-        rig.DispatchRows.Should().Be(engineRows);
+        rig.DispatchRows.Should().Be(engineRows, "the follow-up marker is not a dispatch");
         rig.Engine.Bed.Continuations.Should().BeEmpty();
+        rig.ReviewJobs.Should().ContainSingle("the one follow-up job of the run, and nothing else is sent through the sender");
+        rig.Jobs.Verify(j => j.SubmitToNamedQueueAsync(It.IsAny<JobContract>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        rig.Jobs.Verify(j => j.ScheduleJobAsync(It.IsAny<JobContract>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -164,11 +169,11 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync("msa", "customer");
         rig.StageClauses(runId);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
         var rows = rig.Dataverse.NodeRows(runId).Select(r => r.GetAttributeValue<string>("sprk_name")).OrderBy(n => n).ToList();
         var first = await rig.ReadAsync(runId);
-        var again = await rig.CompleteAsync(runId);
-        var third = await rig.CompleteAsync(runId);
+        var again = await rig.CompleteAndRunAsync(runId);
+        var third = await rig.CompleteAndRunAsync(runId);
 
         again.Status.Should().Be(JobStatus.Completed);
         third.Status.Should().Be(JobStatus.Completed);
@@ -178,6 +183,8 @@ public sealed class ContractReviewCompletionTests
         final!.State.Should().Be(ContractReviewState.Completed);
         final.Outcomes.Should().BeEquivalentTo(first!.Outcomes);
         rig.Dispatches.Should().Be(1);
+        rig.ReviewJobs.Should().ContainSingle("a redelivery after the end sends no second job");
+        rig.MarkerRows.Should().Be(1);
     }
 
     [Fact]
@@ -187,17 +194,19 @@ public sealed class ContractReviewCompletionTests
         rig.FacadeAnswersEveryPosition();
         var (_, runId) = await rig.StartAsync("msa", "customer");
         rig.StageClauses(runId);
-        // Writing the second outcome row fails: the delivery is retried (never silently lost, never a half review).
+        (await rig.CompleteAsync(runId)).Status.Should().Be(JobStatus.Completed, "the completion only records the end and sends the job");
+        var job = rig.ReviewJobs.Should().ContainSingle().Subject;
+        // Writing the second outcome row fails: the job delivery is retried (never silently lost, never a half review).
         var created = 0;
         rig.Dataverse.FailCreateWhen = e => e.LogicalName == NodeTable && ++created == 2;
 
-        var failed = await rig.CompleteAsync(runId);
+        var failed = await rig.RunJobAsync(job);
 
         failed.Status.Should().Be(JobStatus.Failed, "a store fault is retried by the queue, not swallowed");
         rig.StatusOf(runId).Should().Be(1, "the run is still Running: it is neither Completed nor Failed on a fault that a retry can cure");
         rig.Dataverse.FailCreateWhen = null;
 
-        var retried = await rig.CompleteAsync(runId);
+        var retried = await rig.RunJobAsync(job);
 
         retried.Status.Should().Be(JobStatus.Completed);
         rig.StatusOf(runId).Should().Be(2);
@@ -218,10 +227,12 @@ public sealed class ContractReviewCompletionTests
         rig.StageClauses(runId);
         rig.Dataverse.ChangeBehindTheBack(RunTable, runId, new Dictionary<string, object> { ["sprk_status"] = new OptionSetValue(4) });
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed, "the delivery is consumed: there is nothing to retry");
         rig.StatusOf(runId).Should().Be(4, "a completion never moves a cancelled run back to Running or on to Completed");
+        rig.ReviewJobs.Should().BeEmpty("a cancelled run gets no follow-up job");
+        rig.MarkerRows.Should().Be(0);
         rig.Ai.Verify(a => a.BuildPositionPlanAsync(It.IsAny<AgreementPositionPlanRequest>(), It.IsAny<CancellationToken>()), Times.Never);
         rig.Dataverse.NodeRows(runId).Should().NotContain(r => r.GetAttributeValue<string>("sprk_name").StartsWith("position:", StringComparison.Ordinal));
         (await rig.ReadAsync(runId))!.State.Should().Be(ContractReviewState.Cancelled);
@@ -241,10 +252,13 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync();
         rig.StageClauses(runId);
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         rig.StatusOf(runId).Should().Be(4, "the closing write is conditional on the run still reading Running");
+        rig.Dataverse.NodeRows(runId).Should().NotContain(
+            r => r.GetAttributeValue<string>("sprk_name").StartsWith("position:", StringComparison.Ordinal),
+            "the outcome rows are conditional on the run still reading Running too: a cancel that landed during the model call leaves none");
         (await rig.ReadAsync(runId))!.State.Should().Be(ContractReviewState.Cancelled);
     }
 
@@ -265,7 +279,7 @@ public sealed class ContractReviewCompletionTests
             }
         };
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(4);
     }
@@ -280,7 +294,7 @@ public sealed class ContractReviewCompletionTests
         var rig = new ContractReviewRig();
         var (_, runId) = await rig.StartAsync();
 
-        await rig.CompleteAsync(runId, engineOutcome: "failed");
+        await rig.CompleteAndRunAsync(runId, engineOutcome: "failed");
 
         rig.StatusOf(runId).Should().Be(3);
         rig.Ai.VerifyNoOtherCalls();
@@ -292,7 +306,7 @@ public sealed class ContractReviewCompletionTests
         var rig = new ContractReviewRig();
         var (_, runId) = await rig.StartAsync();
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(3);
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(NodeErrorCodes.InternalError);
@@ -313,7 +327,7 @@ public sealed class ContractReviewCompletionTests
         };
         rig.Profiles.Data.Replace(rig.Firm!.Value.VersionId, e => e["sprk_layerjson"] = JsonSerializer.Serialize(changed));
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(3);
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(PlaybookRunReasonCodes.Unavailable);
@@ -328,7 +342,7 @@ public sealed class ContractReviewCompletionTests
         rig.StageClauses(runId);
         rig.Profiles.Data.Remove(rig.Firm!.Value.ProfileId);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(3);
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(PlaybookRunReasonCodes.Unavailable);
@@ -344,7 +358,7 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync();
         rig.StageClauses(runId);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(3);
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(ToolErrorCodes.DependencyUnavailable);
@@ -360,7 +374,7 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync();
         rig.StageClauses(runId);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(PlaybookRunReasonCodes.Unavailable);
     }
@@ -374,7 +388,7 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync();
         rig.StageClauses(runId);
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed, "a refused plan would be refused again: the run ends, the delivery is not retried");
         (await rig.ReadAsync(runId))!.FailureCode.Should().Be(NodeErrorCodes.InternalError);
@@ -390,7 +404,7 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync("msa", "customer");
         rig.StageClauses(runId);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(3);
         rig.Dataverse.NodeRows(runId).Should().NotContain(r => r.GetAttributeValue<string>("sprk_name").StartsWith("position:", StringComparison.Ordinal));
@@ -409,7 +423,7 @@ public sealed class ContractReviewCompletionTests
         var (_, runId) = await rig.StartAsync("msa", "customer");
         rig.StageClauses(runId);
 
-        var outcome = await rig.CompleteAsync(runId);
+        var outcome = await rig.CompleteAndRunAsync(runId);
 
         outcome.Status.Should().Be(JobStatus.Completed, "a retry would hit the same bound: the delivery is consumed");
         rig.StatusOf(runId).Should().Be(3);
@@ -426,9 +440,10 @@ public sealed class ContractReviewCompletionTests
         await rig.Engine.Dispatch.DispatchAsync(rig.Engine.Request(runId, ContractEngineOperations.ReviewSegment, 1), CancellationToken.None);
         rig.StageClauses(runId);
 
-        await rig.CompleteAsync(runId);
+        await rig.CompleteAndRunAsync(runId);
 
         rig.StatusOf(runId).Should().Be(1, "a run that names no review type and side is not a general review: its completion stays task 014's");
+        rig.ReviewJobs.Should().BeEmpty("only a general review has a follow-up job");
         rig.Ai.VerifyNoOtherCalls();
     }
 

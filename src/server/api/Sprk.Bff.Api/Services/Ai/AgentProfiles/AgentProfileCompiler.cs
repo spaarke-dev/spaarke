@@ -35,8 +35,10 @@ namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 /// <para>
 /// A refused change never throws and never fails the compile: it is returned in
 /// <see cref="AgentProfileCompileResult.Violations"/> and the higher-layer value stays. What does refuse the whole
-/// compile is a missing, incomplete or invalid <i>firm</i> layer — there is never a default profile. No input,
-/// however malformed, makes <see cref="Compile"/> throw.
+/// compile is a missing, incomplete or invalid <i>firm</i> layer — there is never a default profile — and a compiled
+/// set of more than <see cref="MaxPositionsPerType"/> positions for one agreement type
+/// (<see cref="AgentProfileRefusalCode.TooManyPositions"/>: refused, never truncated). No input, however malformed,
+/// makes <see cref="Compile"/> throw.
 /// </para>
 ///
 /// <para>
@@ -61,6 +63,14 @@ public sealed partial class AgentProfileCompiler
 
     /// <summary>The schema's <c>text</c> maxLength, in Unicode code points (JSON Schema counts characters, not UTF-16 units).</summary>
     internal const int MaxTextLength = 1500;
+
+    /// <summary>
+    /// The most positions a compiled profile may state for one agreement type, counted over every side (the type is the topic id prefix, so
+    /// <c>msa.term</c> and <c>msa.liability</c> are both <c>msa</c>): more refuses the compile (<see cref="AgentProfileRefusalCode.TooManyPositions"/>).
+    /// A general contract review returns one outcome per position of one type and side, so this is the ceiling of a review's size; the MCP
+    /// size rows (<c>McpSizeMeasurement</c>) measure a review at exactly this many positions. The agent-positions schema has no such cap.
+    /// </summary>
+    internal const int MaxPositionsPerType = 200;
 
     /// <summary>
     /// The sides a position may be held for: the agent-positions schema's <c>onBehalfOf</c> enum (playbook_parse
@@ -152,6 +162,20 @@ public sealed partial class AgentProfileCompiler
             ApplyTools(state, layer, violations);
             ApplyModelTiers(state, layer, violations);
             ApplyPositions(state, layer, violations, overrides);
+        }
+
+        // ---- The compiled set is bounded per agreement type: a refusal, never a truncation (a dropped position is a silent gap). ----
+        var overfull = state.Positions.Keys
+            .GroupBy(key => TypeOf(key.TopicId), StringComparer.Ordinal)
+            .Where(group => group.Count() > MaxPositionsPerType)
+            .Select(group => group.Key)
+            .Order(StringComparer.Ordinal)
+            .FirstOrDefault();
+        if (overfull is not null)
+        {
+            return Refuse(
+                AgentProfileRefusalCode.TooManyPositions,
+                $"The compiled profile states more than {MaxPositionsPerType} positions for the type '{overfull}'.");
         }
 
         var profile = new CompiledAgentProfile
@@ -503,6 +527,9 @@ public sealed partial class AgentProfileCompiler
 
         return count;
     }
+
+    /// <summary>The agreement type of a well-formed topic id: the part before the dot (the catalogue practice prefix, <c>msa</c> for <c>msa.term</c>).</summary>
+    private static string TypeOf(string topicId) => topicId[..topicId.IndexOf('.', StringComparison.Ordinal)];
 
     private static (string TopicId, string OnBehalfOf) Key(AgentPosition position) => (position.TopicId, position.OnBehalfOf);
 

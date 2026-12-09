@@ -142,6 +142,11 @@ public static class JobProcessingModule
             configuration.GetSection(Sprk.Bff.Api.Configuration.ContractEngineOptions.SectionName));
         services.AddScoped<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineDispatchService>();
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineTimeoutJobHandler>();
+        //  - the general contract review's ONE follow-up job (task 020; owner decision 2026-12-09, intake-r1 and consolidation-r1 conditions): the
+        //    completion handler sends it through the sender when a review-segment completes, and its own IJobHandler runs the position plan, so the
+        //    model call never runs on intake's completion processor. The handler never sends, submits or builds a job (ContractReviewJobNeverSendsGuardTests).
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractReviewJobSender>();
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.ContractEngine.ContractReviewJobHandler>();
         services.AddScoped<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineCompletionHandler>();
         Sprk.Bff.Api.Services.Intake.Engine.EngineCompletionClaims.ClaimEngineCompletions<Sprk.Bff.Api.Services.Ai.ContractEngine.ContractEngineCompletionHandler>(
             services,

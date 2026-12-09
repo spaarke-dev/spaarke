@@ -9,14 +9,12 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
-using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Ai;
-using Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
-using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 using Sprk.Bff.Api.Api.Events.Dtos;
 using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Agreements;
@@ -37,11 +35,14 @@ using Sprk.Bff.Api.Services.Ai.Narrators;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Tests.Api.Mcp;
+using Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
 using Sprk.Bff.Api.Tests.Api.Mcp.Documents;
 using Sprk.Bff.Api.Tests.Api.Mcp.Playbooks;
+using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 using Sprk.Bff.Api.Tests.Api.Mcp.Search;
 using Sprk.Bff.Api.Tests.Api.Mcp.Tasks;
 using Sprk.Bff.Api.Tests.Auth.Events;
+using AgentProfileCompiler = Sprk.Bff.Api.Services.Ai.AgentProfiles.AgentProfileCompiler;
 using ApiCreateEventRequest = Sprk.Bff.Api.Api.Events.Dtos.CreateEventRequest;
 
 namespace Sprk.Bff.Api.Tests.Regression.Mcp;
@@ -392,7 +393,9 @@ internal static class McpSizeMeasurement
         add("spaarke_get_matter_summary", "in flight: worst-case run view with the stale summary", GetMatterSummaryTool.RunResult(summaryRead, worst with { Phase = PlaybookRunPhase.Running }, Env + "/" + new string('a', 2_000), inFlight: true), string.Empty);
 
         // specialist-legal-agents-contracts-r2 task 020: the general contract review's start (a 2,000-character link, a 200-character type and side) and its
-        // status (200 positions, topic ids at the agent-positions schema's longest, non-ASCII outcome text the model could not make it say).
+        // status (the positions ceiling the profile compiler enforces for one type, topic ids at the agent-positions schema's longest, non-ASCII outcome
+        // text the model could not make it say). The count is the compiler's constant, so the measured worst case moves with the ceiling.
+        const int maxPositions = AgentProfileCompiler.MaxPositionsPerType;
         add(
             "spaarke_review_agreement", "worst-case start (2,000-character link)",
             ReviewAgreementTool.ResultOf(
@@ -401,7 +404,7 @@ internal static class McpSizeMeasurement
                 replayed: true),
             string.Empty);
         add(
-            "spaarke_get_agreement_review", "completed: 200 positions, longest topic ids",
+            "spaarke_get_agreement_review", $"completed: {maxPositions} positions (the compiler's ceiling), longest topic ids",
             GetAgreementReviewTool.StatusResult(new ContractReviewView
             {
                 RunId = Guid.NewGuid(),
@@ -411,7 +414,7 @@ internal static class McpSizeMeasurement
                 ContractType = "licensing",
                 Side = "licensor",
                 State = ContractReviewState.Completed,
-                Outcomes = Enumerable.Range(0, 200)
+                Outcomes = Enumerable.Range(0, maxPositions)
                     .Select(i => new ContractReviewPositionOutcome("lic." + new string('t', 60) + i.ToString("D3"), AgreementPositionOutcomeCodes.MeetsClauseAbsent))
                     .ToList(),
             }),

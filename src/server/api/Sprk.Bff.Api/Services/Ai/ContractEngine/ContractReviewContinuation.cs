@@ -23,10 +23,11 @@ internal enum ContractReviewContinuationResult
 }
 
 /// <summary>
-/// What a general contract review does when its <c>review-segment</c> dispatch completes (specialist-legal-agents-contracts-r2 task 020; FR-02,
-/// FR-03, FR-07, FR-15): read <c>clauses.json</c>, rebuild the compiled positions the run started with, build the position plan INLINE through
-/// <see cref="IAgreementAi.BuildPositionPlanAsync"/>, record one outcome per position and end the run Completed. It never dispatches another
-/// engine operation (one dispatch per run; the markup function of task 021 is a separate run).
+/// What a general contract review does after its <c>review-segment</c> dispatch completed (specialist-legal-agents-contracts-r2 task 020; FR-02,
+/// FR-03, FR-07, FR-15): read <c>clauses.json</c>, rebuild the compiled positions the run started with, build the position plan through
+/// <see cref="IAgreementAi.BuildPositionPlanAsync"/>, record one outcome per position and end the run Completed. It runs in the review's one
+/// follow-up job (<see cref="ContractReviewJobHandler"/>), never on the engine-completion processor, and it never sends, submits or builds a job and
+/// never dispatches another engine operation (one dispatch per run; the markup function of task 021 is a separate run).
 /// </summary>
 /// <remarks>
 /// <para><b>The profile of the start, not the caller's current one.</b> The run row records the compiled profile's version hash at start
@@ -175,7 +176,13 @@ internal sealed class ContractReviewContinuation
             return await EndFailedAsync(store, runId, ContractEngineCodes.ReviewPlanInvalid, ct).ConfigureAwait(false);
         }
 
-        await store.RecordPositionOutcomesAsync(runId, outcomes, _time.GetUtcNow(), ct).ConfigureAwait(false);
+        // Conditional on the run still reading Running (a cancel that landed during the model call): no row is written for a run that is not.
+        if (!await store.RecordPositionOutcomesAsync(runId, outcomes, _time.GetUtcNow(), ct).ConfigureAwait(false))
+        {
+            _logger.LogInformation("Contract review {RunId}: the run is no longer running; no outcome was recorded", runId);
+            return ContractReviewContinuationResult.NoLongerRunning;
+        }
+
         if (!await store.CompleteRunIfRunningAsync(runId, _time.GetUtcNow(), ct).ConfigureAwait(false))
         {
             _logger.LogInformation("Contract review {RunId}: the run ended before its outcomes could complete it; it is left as it is", runId);

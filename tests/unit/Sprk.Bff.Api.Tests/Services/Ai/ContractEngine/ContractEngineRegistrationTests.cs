@@ -73,6 +73,26 @@ public sealed class ContractEngineRegistrationTests
     }
 
     [Fact]
+    public void TheReviewFollowUpJob_IsAnIJobHandlerOfItsOwnType_RegisteredNextToTheTimeoutHandler_WithTheSenderBeside_AndItClaimsNoEngineOperation()
+    {
+        var services = ProductionServices();
+
+        services.Should().ContainSingle(d => d.ServiceType == typeof(IJobHandler) && d.ImplementationType == typeof(ContractReviewJobHandler));
+        services.Where(d => d.ServiceType == typeof(IJobHandler) && d.ImplementationType == typeof(ContractReviewJobHandler))
+            .Should().OnlyContain(d => d.Lifetime == ServiceLifetime.Scoped);
+        services.Should().ContainSingle(d => d.ServiceType == typeof(ContractReviewJobSender) && d.Lifetime == ServiceLifetime.Scoped);
+        services.Should().Contain(d => d.ServiceType == typeof(IJobHandler) && d.ImplementationType == typeof(ContractEngineTimeoutJobHandler), "the timeout handler is untouched");
+        services.Should().NotContain(
+            d => d.ServiceType == typeof(IJobHandler) && d.ImplementationType == typeof(ContractReviewJobSender),
+            "the sender is not a job handler");
+        ContractReviewJob.JobType.Should().Be("ContractReview").And.NotBe(ContractEngineJobTypes.Timeout);
+
+        // Nothing is claimed under the engine-completion seam for it: its job is a queue message, not an engine completion.
+        services.Where(d => d.ServiceType == typeof(EngineCompletionClaim)).Select(d => ((EngineCompletionClaim)d.ImplementationInstance!).HandlerType)
+            .Should().NotContain(typeof(ContractReviewJobHandler));
+    }
+
+    [Fact]
     public void TheKillSwitch_DefaultsOff_AndIsBoundFromItsOwnSection()
     {
         new ContractEngineOptions().Enabled.Should().BeFalse();

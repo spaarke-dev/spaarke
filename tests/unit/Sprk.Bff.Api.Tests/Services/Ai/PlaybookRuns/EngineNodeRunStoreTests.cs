@@ -122,7 +122,11 @@ public sealed class EngineNodeRunStoreTests
     [InlineData("Extract parties", true, false)]
     [InlineData("Extract parties", false, false)]
     [InlineData(null, false, false)]
-    public void TheOneExclusionRule_IsThePrefixAndNoPlaybookNode(string? name, bool hasNode, bool excluded)
+    [InlineData("position:msa.term@meets", false, true)] // task 020: a general review's position-outcome row is excluded by the same rule
+    [InlineData("position:msa.term@meets", true, false)]
+    [InlineData("engine:review-continued@1", false, true)] // task 020: the review's follow-up marker, an engine-named row
+    [InlineData("Position: a node called like one", false, false)]
+    public void TheOneExclusionRule_IsAContractAgentPrefixAndNoPlaybookNode(string? name, bool hasNode, bool excluded)
     {
         EngineNodeRunName.IsEngineRow(name, hasNode).Should().Be(excluded);
     }
@@ -596,7 +600,60 @@ public sealed class EngineNodeRunStoreTests
     [InlineData(1)] // Running (a lost or stale run reads timed out; engine rows must not change that)
     [InlineData(3)] // Failed
     [InlineData(4)] // Cancelled
-    public async Task StoredRunReads_AreByteIdentical_WithEngineRowsInEveryState_RestStatusDetailAndMcpGetRun(int parentState)
+    public Task StoredRunReads_AreByteIdentical_WithEngineRowsInEveryState_RestStatusDetailAndMcpGetRun(int parentState) =>
+        AssertStoredRunReadsAreByteIdenticalAsync(parentState, (withRows, runId, late) =>
+        {
+            // engine rows in EVERY state, in both parents' tables: Running, Completed, Failed, Skipped and Pending; and at attempts that sort
+            // before, between and after the real nodes, with the latest start time of the run (it would change last-activity and staleness).
+            withRows.SeedEngineRow(runId, "engine:review-segment@1", status: 1, sequence: 1, startedOn: late);
+            withRows.SeedEngineRow(runId, "engine:markup@2", status: 2, sequence: 2, startedOn: late);
+            withRows.SeedEngineRow(runId, "engine:library-grid@1", status: 3, sequence: 3, startedOn: late);
+            withRows.SeedEngineRow(runId, "engine:library-grid@2", status: 4, sequence: 99, startedOn: late);
+            withRows.SeedEngineRow(runId, "engine:markup@3", status: 0, sequence: 100, startedOn: late);
+        });
+
+    /// <summary>
+    /// Task 020, the must-fire control of the one exclusion rule: a playbook run that carries a general review's position-outcome rows (and its
+    /// follow-up marker) in every state reads byte-identical to the same run without them, through the node view, the REST status and detail, the
+    /// metrics, the staleness rule and the MCP get-run tool. Fails if <see cref="EngineNodeRunName.IsEngineRow"/> stops covering the
+    /// <c>position:</c> prefix.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public Task StoredRunReads_AreByteIdentical_WithPositionOutcomeRowsAndTheFollowUpMarker_RestStatusDetailAndMcpGetRun(int parentState) =>
+        AssertStoredRunReadsAreByteIdenticalAsync(parentState, (withRows, runId, late) =>
+        {
+            withRows.SeedEngineRow(runId, PositionOutcomeRowName.Build("msa.term", "meets"), status: 2, sequence: 1, startedOn: late);
+            withRows.SeedEngineRow(runId, PositionOutcomeRowName.Build("msa.liability", "deviates_edited"), status: 2, sequence: 2, startedOn: late);
+            withRows.SeedEngineRow(runId, PositionOutcomeRowName.Build("msa.indemnity", "meets_clause_absent"), status: 2, sequence: 99, startedOn: late);
+            withRows.SeedEngineRow(runId, "engine:review-continued@1", status: 2, sequence: 100, startedOn: late);
+        });
+
+    [Fact]
+    public async Task StoredRunReads_APositionNamedRowThatHasAPlaybookNode_IsNotExcluded()
+    {
+        var oid = Guid.NewGuid();
+        var runId = Guid.NewGuid();
+        SeedPlaybookRun(_dataverse, runId, oid);
+        var nodeId = Guid.NewGuid();
+        _dataverse.Seed(new Entity(ContractRunDataverse.NodeRunTable, Guid.NewGuid())
+        {
+            ["sprk_name"] = "position:msa.term@meets",
+            ["sprk_playbookrunid"] = new EntityReference(ContractRunDataverse.RunTable, runId),
+            ["sprk_playbooknodeid"] = new EntityReference("sprk_playbooknode", nodeId),
+            ["sprk_status"] = new OptionSetValue(2),
+            ["sprk_sequence"] = 7,
+        });
+
+        var run = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+
+        run!.Nodes.Should().Contain(n => n.NodeId == nodeId, "a row of a real playbook node is never excluded, whatever it is called");
+    }
+
+    private static async Task AssertStoredRunReadsAreByteIdenticalAsync(int parentState, Action<ContractRunDataverse, Guid, DateTime> seedExtraRows)
     {
         var oid = Guid.NewGuid();
         var runId = Guid.NewGuid();
@@ -604,14 +661,8 @@ public sealed class EngineNodeRunStoreTests
         SeedPlaybookRun(plain, runId, oid, parentState);
         var withEngineRows = new ContractRunDataverse();
         SeedPlaybookRun(withEngineRows, runId, oid, parentState);
-        // engine rows in EVERY state, in both parents' tables: Running, Completed, Failed, Skipped and Pending; and at attempts that sort
-        // before, between and after the real nodes, with the latest start time of the run (it would change last-activity and staleness).
         var late = new DateTime(2026, 12, 8, 23, 0, 0, DateTimeKind.Utc);
-        withEngineRows.SeedEngineRow(runId, "engine:review-segment@1", status: 1, sequence: 1, startedOn: late);
-        withEngineRows.SeedEngineRow(runId, "engine:markup@2", status: 2, sequence: 2, startedOn: late);
-        withEngineRows.SeedEngineRow(runId, "engine:library-grid@1", status: 3, sequence: 3, startedOn: late);
-        withEngineRows.SeedEngineRow(runId, "engine:library-grid@2", status: 4, sequence: 99, startedOn: late);
-        withEngineRows.SeedEngineRow(runId, "engine:markup@3", status: 0, sequence: 100, startedOn: late);
+        seedExtraRows(withEngineRows, runId, late);
 
         var a = await new PlaybookRunRecordStore(plain).GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
         var b = await new PlaybookRunRecordStore(withEngineRows).GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);

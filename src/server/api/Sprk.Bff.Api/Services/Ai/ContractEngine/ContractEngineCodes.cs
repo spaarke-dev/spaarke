@@ -98,7 +98,7 @@ public static class ContractEngineCodes
         Timeout or PlaybookRunRecordStore.ParentNotRunningCode => PlaybookRunReasonCodes.TimedOut,
         Disabled or NotConfigured or ReviewNotConfigured or ReviewProfileChanged or ReviewProfileUnavailable => PlaybookRunReasonCodes.Unavailable,
         IntakeEngineOutcomes.InputInvalid => ToolErrorCodes.InvalidContent,
-        RowWriteFailed or DispatchFailed or ReviewPlanFailed => ToolErrorCodes.DependencyUnavailable,
+        RowWriteFailed or DispatchFailed or ReviewPlanFailed or ReviewJobFailed => ToolErrorCodes.DependencyUnavailable,
         _ => NodeErrorCodes.InternalError,
     };
 
@@ -124,6 +124,9 @@ public static class ContractEngineCodes
 
     /// <summary>The position plan was refused: the model's output or the merged plan did not meet its contract.</summary>
     public const string ReviewPlanInvalid = "contract.review_plan_invalid";
+
+    /// <summary>The review's follow-up job could not be completed on any delivery (a store or staging fault on the last one): the run is ended failed before the message is dead-lettered.</summary>
+    public const string ReviewJobFailed = "contract.review_job_failed";
 }
 
 /// <summary>

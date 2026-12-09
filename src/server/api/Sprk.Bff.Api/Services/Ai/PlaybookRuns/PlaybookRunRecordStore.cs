@@ -570,7 +570,14 @@ public sealed class PlaybookRunRecordStore
     /// recorded wins), so a repeated completion creates nothing and a partly written set is finished. Throws on a store fault, so the caller
     /// retries; a row written before the fault stays.
     /// </summary>
-    public async Task RecordPositionOutcomesAsync(
+    /// <remarks>
+    /// Conditional on the run still reading Running, as the touch and the end are (<see cref="TouchRunIfRunningAsync"/>,
+    /// <see cref="CompleteRunIfRunningAsync"/>; stale-aware at <paramref name="at"/>): read once, before the first row is created. A run that is
+    /// Cancelled, Failed, Completed, stale or gone gets no row and the result is <see langword="false"/>. A cancel that lands after this check and
+    /// before the end still leaves its rows, which no read of a non-Completed run shows (the end is the conditional write that matters).
+    /// </remarks>
+    /// <returns><see langword="true"/> when the outcomes are recorded (or already were); <see langword="false"/> when the run was not Running and nothing was written.</returns>
+    public async Task<bool> RecordPositionOutcomesAsync(
         Guid runId, IReadOnlyList<StoredPositionOutcome> outcomes, DateTimeOffset at, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(outcomes);
@@ -583,6 +590,12 @@ public sealed class PlaybookRunRecordStore
         if (rows.Select(r => r.Outcome.TopicId).Distinct(StringComparer.Ordinal).Count() != rows.Count)
         {
             throw new ArgumentException("Two outcomes name the same topic.", nameof(outcomes));
+        }
+
+        // Nothing is created for a run that is not Running (a cancel that landed during the model call, an end by another delivery, a stale run).
+        if (EffectiveRunState(await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false), at) != PlaybookRunState.Running)
+        {
+            return false;
         }
 
         var existing = await ReadPositionOutcomeRowsAsync(runId, cancellationToken).ConfigureAwait(false);
@@ -622,6 +635,8 @@ public sealed class PlaybookRunRecordStore
                 throw;
             }
         }
+
+        return true;
     }
 
     /// <summary>
@@ -831,7 +846,8 @@ public sealed class PlaybookRunRecordStore
         {
             // Task 014 part B: an engine-dispatch row (any state) is the contract agents' record of an engine job, never a node of the
             // run: the one exclusion rule (EngineNodeRunName.IsEngineRow) keeps the node view, the metrics, CurrentNodeId and every MCP
-            // run tool byte-identical to a run with no such row.
+            // run tool byte-identical to a run with no such row. Task 020: the same rule covers a position-outcome row and the review's
+            // continuation marker.
             if (EngineNodeRunName.IsEngineRow(
                     nodeRow.GetAttributeValue<string>(NameColumn), nodeRow.GetAttributeValue<EntityReference>(NodeRunNodeColumn) is not null))
             {
@@ -1465,7 +1481,8 @@ public sealed record StoredReviewRunDetail(
 /// Task 020: the name of the node-run row that records one position's outcome on a general contract review run:
 /// <c>position:{topicId}@{outcome}</c>, for example <c>position:msa.term@deviates_edited</c>. A review run has no playbook, so no
 /// playbook run read returns its node rows (<see cref="PlaybookRunRecordStore.GetOwnedRunAsync"/> refuses a run with no playbook); the
-/// review read here is the only reader. The id of each row derives from the run id and the topic (<see cref="RowId"/>; the outcome is not part of it),
+/// review read here is the only reader, and the one exclusion rule (<see cref="EngineNodeRunName.IsEngineRow"/>) hides these rows from a
+/// playbook run's node view all the same, so a row written to a run that has a playbook can never show as one of its nodes. The id of each row derives from the run id and the topic (<see cref="RowId"/>; the outcome is not part of it),
 /// so a repeated or a concurrent completion creates one row per topic and the first outcome stays. ADR-015: the name carries a topic id and an outcome code only.
 /// </summary>
 public static class PositionOutcomeRowName

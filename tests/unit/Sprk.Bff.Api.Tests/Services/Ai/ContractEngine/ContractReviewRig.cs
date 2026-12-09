@@ -43,7 +43,7 @@ internal sealed class ContractReviewRig
 
     public const string Tenant = AgentProfileTestData.TenantId;
 
-    public ContractReviewRig(bool enabled = true, bool addProfile = true)
+    public ContractReviewRig(bool enabled = true, bool addProfile = true, bool withReviewJobSender = true)
     {
         Profiles = new AgentProfileTestRig();
         if (addProfile)
@@ -75,7 +75,8 @@ internal sealed class ContractReviewRig
                 services.AddSingleton(Profiles.Resolver);
                 services.AddSingleton(Ai.Object);
                 services.AddSingleton(rig.Bed.Staging);
-            });
+            },
+            withReviewJobSender: withReviewJobSender);
         Identity = new ReviewIdentityService(Engine.Store, NullLogger<ReviewIdentityService>.Instance, Engine.Bed.Run.Time);
         Service = new ContractReviewService(
             Engine.Monitor,
@@ -222,13 +223,46 @@ internal sealed class ContractReviewRig
         Engine.Bed.Blobs.Seed(EngineBed.Container, dispatch.Output(ContractReviewContinuation.ClausesFile), Encoding.UTF8.GetBytes(json));
     }
 
-    /// <summary>Delivers the engine's completion of the review-segment dispatch (the completion handler as the processor calls it).</summary>
+    /// <summary>
+    /// Delivers the engine's completion of the review-segment dispatch (the completion handler as the processor calls it): it records the end and, for a
+    /// review that is still Running, sends the ONE follow-up job (<see cref="ReviewJobs"/>) and the marker. The plan is NOT built here.
+    /// </summary>
     public Task<JobOutcome> CompleteAsync(Guid runId, string engineOutcome = "completed", int attempt = 1)
     {
         var dispatch = new IntakeEngineDispatchId(runId, ContractEngineOperations.ReviewSegment, attempt);
         var job = Engine.Bed.CompletionJob(runId, ContractEngineOperations.ReviewSegment, attempt, engineOutcome);
         return Engine.Completion.HandleAsync(job, new IntakeEngineCompletion(dispatch, engineOutcome, null, 0), CancellationToken.None);
     }
+
+    /// <summary>
+    /// The whole of a review's tail as the queue runs it: the completion (<see cref="CompleteAsync"/>), then every follow-up job it sent, delivered once each to the
+    /// job handler. Returns the job handler's outcome when a job was sent, the completion's outcome when none was (a failed or cancelled run, a redelivery).
+    /// </summary>
+    public async Task<JobOutcome> CompleteAndRunAsync(Guid runId, string engineOutcome = "completed", int attempt = 1)
+    {
+        var before = ReviewJobs.Count;
+        var completed = await CompleteAsync(runId, engineOutcome, attempt);
+        JobOutcome last = completed;
+        foreach (var sent in ReviewJobs.Skip(before).ToList())
+        {
+            last = await RunJobAsync(sent);
+        }
+
+        return last;
+    }
+
+    /// <summary>Delivers a follow-up job to the job handler (as the queue does).</summary>
+    public Task<JobOutcome> RunJobAsync(JobContract job) => Engine.ReviewJob.ProcessAsync(job, CancellationToken.None);
+
+    /// <summary>The follow-up jobs the completion handler sent (what the queue would deliver).</summary>
+    public List<JobContract> ReviewJobs => Engine.ReviewJobs;
+
+    /// <summary>The doubled submission service behind the review job sender (what the BFF asked of the queue).</summary>
+    public Mock<JobSubmissionService> Jobs => Engine.Jobs;
+
+    /// <summary>The follow-up job markers written (<c>engine:review-continued@1</c> rows), across runs.</summary>
+    public int MarkerRows => Dataverse.Created.Count(e => e.LogicalName == ContractRunDataverse.NodeRunTable
+        && e.GetAttributeValue<string>("sprk_name") == EngineNodeRunName.Build(ContractReviewJob.MarkerOperation, ContractReviewJob.MarkerAttempt));
 
     /// <summary>The run row's status option value (0 Pending, 1 Running, 2 Completed, 3 Failed, 4 Cancelled).</summary>
     public int StatusOf(Guid runId) => Dataverse.StatusOf(ContractRunDataverse.RunTable, runId);
@@ -240,9 +274,10 @@ internal sealed class ContractReviewRig
     /// <summary>How many engine dispatches the BFF has sent (requests on the engine queue).</summary>
     public int Dispatches => Engine.Bed.Requests.Count;
 
-    /// <summary>The engine dispatch rows written (<c>engine:...</c> node rows), across runs.</summary>
+    /// <summary>The engine dispatch rows written (<c>engine:...</c> node rows, the follow-up marker excluded), across runs.</summary>
     public int DispatchRows => Dataverse.Created.Count(e => e.LogicalName == ContractRunDataverse.NodeRunTable
-        && EngineNodeRunName.IsEngineRow(e.GetAttributeValue<string>("sprk_name"), hasPlaybookNode: false));
+        && e.GetAttributeValue<string>("sprk_name").StartsWith(EngineNodeRunName.Prefix, StringComparison.Ordinal)
+        && e.GetAttributeValue<string>("sprk_name") != EngineNodeRunName.Build(ContractReviewJob.MarkerOperation, ContractReviewJob.MarkerAttempt));
 
     public static string JsonOf(object value) => JsonSerializer.Serialize(value);
 }

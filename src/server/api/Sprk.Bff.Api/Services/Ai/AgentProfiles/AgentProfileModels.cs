@@ -239,6 +239,13 @@ public enum AgentProfileRefusalCode
 
     /// <summary>A layer is null or of an undefined kind.</summary>
     UnknownLayer,
+
+    /// <summary>
+    /// The compiled profile states more than <see cref="AgentProfileCompiler.MaxPositionsPerType"/> positions for one agreement type (the topic id
+    /// prefix: <c>msa</c> for <c>msa.term</c>), counted over every side. A review returns one outcome per position of a type, so this bounds the size of
+    /// every review result (specialist-legal-agents-contracts-r2 task 020; the MCP size rows measure it).
+    /// </summary>
+    TooManyPositions,
 }
 
 /// <summary>A refusal: the code and an id-only explanation.</summary>

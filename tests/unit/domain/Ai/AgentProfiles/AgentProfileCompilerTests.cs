@@ -630,6 +630,71 @@ public class AgentProfileCompilerTests
     public void Compile_NoLayers_RefusesWithNoFirmLayer() =>
         Refused(AgentProfileRefusalCode.NoFirmLayer);
 
+    // ---- The positions ceiling (specialist-legal-agents-contracts-r2 task 020): more than MaxPositionsPerType for one type is refused, never truncated ----
+
+    /// <summary><paramref name="count"/> distinct firm positions of one agreement type (<c>{type}.t0</c> ... ) on one side.</summary>
+    private static AgentPosition[] TypePositions(string type, int count, string side = "customer") =>
+        [.. Enumerable.Range(0, count).Select(i => Position($"{type}.t{i}", $"A position {i}.", "firm", side))];
+
+    [Fact]
+    public void Compile_TheCeilingIsTwoHundredPositionsPerType_AsANamedConstant() =>
+        AgentProfileCompiler.MaxPositionsPerType.Should().Be(200);
+
+    [Fact]
+    public void Compile_ExactlyTheCeilingOfPositionsForOneType_Compiles_MustNotFire()
+    {
+        var profile = CompileOk(Firm(TypePositions("msa", AgentProfileCompiler.MaxPositionsPerType)));
+
+        profile.Positions.Count(p => p.TopicId.StartsWith("msa.", StringComparison.Ordinal)).Should().Be(AgentProfileCompiler.MaxPositionsPerType);
+    }
+
+    [Fact]
+    public void Compile_OneOverTheCeilingOfPositionsForOneType_RefusesWithTooManyPositions_MustFire()
+    {
+        var refusal = Refused(AgentProfileRefusalCode.TooManyPositions, Firm(TypePositions("msa", AgentProfileCompiler.MaxPositionsPerType + 1)));
+
+        refusal.Detail.Should().Contain("msa").And.Contain(AgentProfileCompiler.MaxPositionsPerType.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        refusal.Detail.Should().NotContain("A position", "a refusal detail names the type, never a position's text");
+    }
+
+    [Fact]
+    public void Compile_TheCeilingCountsEverySideOfAType()
+    {
+        // 101 customer + 100 supplier = 201 positions of "msa": one over, though neither side alone is.
+        var layer = Firm([.. TypePositions("msa", 101, "customer"), .. TypePositions("msa", 100, "supplier")]);
+
+        Refused(AgentProfileRefusalCode.TooManyPositions, layer);
+    }
+
+    [Fact]
+    public void Compile_TheCeilingIsPerType_TwoTypesAtTheCeilingCompile()
+    {
+        var profile = CompileOk(Firm([.. TypePositions("msa", 200), .. TypePositions("svc", 200)]));
+
+        profile.Positions.Count(p => p.TopicId.StartsWith("msa.", StringComparison.Ordinal)).Should().Be(200);
+        profile.Positions.Count(p => p.TopicId.StartsWith("svc.", StringComparison.Ordinal)).Should().Be(200);
+    }
+
+    [Fact]
+    public void Compile_AnOverrideOfAPositionAlreadyAtTheCeiling_DoesNotCountTwice()
+    {
+        var firm = Firm(TypePositions("msa", 200));
+        var person = Layer(ProfileLayerKind.Person, Position("msa.t0", "A person's own wording.", "person", "customer"));
+
+        var profile = CompileOk(firm, person);
+
+        profile.Positions.Count(p => p.TopicId.StartsWith("msa.", StringComparison.Ordinal)).Should().Be(200);
+    }
+
+    [Fact]
+    public void Compile_ALowerLayerThatAddsAPositionPastTheCeiling_RefusesTheWholeCompile()
+    {
+        var firm = Firm(TypePositions("msa", 200));
+        var person = Layer(ProfileLayerKind.Person, Position("msa.extra", "One more.", "person", "customer"));
+
+        Refused(AgentProfileRefusalCode.TooManyPositions, firm, person);
+    }
+
     [Fact]
     public void Compile_NullLayerList_RefusesWithNoFirmLayer()
     {

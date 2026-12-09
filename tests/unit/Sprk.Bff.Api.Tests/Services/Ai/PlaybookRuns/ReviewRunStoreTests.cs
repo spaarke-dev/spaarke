@@ -55,14 +55,16 @@ public sealed class ReviewRunStoreTests
     [InlineData("msa.term", "meets")]
     [InlineData("nda.non-solicit", "deviates_edited")]
     [InlineData("dpa.subprocessors", "meets_clause_absent")]
-    public void TheOutcomeRowName_RoundTrips_AndIsNotAnEngineRow(string topic, string outcome)
+    public void TheOutcomeRowName_RoundTrips_AndIsHiddenByTheOneExclusionRule(string topic, string outcome)
     {
         var name = PositionOutcomeRowName.Build(topic, outcome);
 
         name.Should().Be($"position:{topic}@{outcome}");
         PositionOutcomeRowName.TryParse(name, out var parsedTopic, out var parsedOutcome).Should().BeTrue();
         (parsedTopic, parsedOutcome).Should().Be((topic, outcome));
-        EngineNodeRunName.IsEngineRow(name, hasPlaybookNode: false).Should().BeFalse("a position row is not an engine dispatch row");
+        EngineNodeRunName.TryParse(name, out _, out _).Should().BeFalse("a position row is not an engine dispatch row");
+        EngineNodeRunName.IsEngineRow(name, hasPlaybookNode: false).Should().BeTrue("the one exclusion rule hides a position row from a playbook run's node view");
+        EngineNodeRunName.IsEngineRow(name, hasPlaybookNode: true).Should().BeFalse("a row of a real playbook node is never excluded, whatever it is called");
     }
 
     [Theory]
@@ -311,6 +313,92 @@ public sealed class ReviewRunStoreTests
         await _store.RecordPositionOutcomesAsync(runId, [new("msa.term", "deviates_edited")], _time.GetUtcNow(), CancellationToken.None);
 
         _dataverse.NodeRows(runId).Select(r => r.GetAttributeValue<string>("sprk_name")).Should().Equal("position:msa.term@meets");
+    }
+
+    // ---- Task 020: the outcome rows are conditional on the run still reading Running, as the touch and the end are ----
+
+    [Fact]
+    public async Task RecordPositionOutcomes_ForARunningRun_ReturnsTrue_MustNotFire()
+    {
+        var runId = await StartReviewAsync();
+
+        var recorded = await _store.RecordPositionOutcomesAsync(runId, [new("msa.term", "meets")], _time.GetUtcNow(), CancellationToken.None);
+
+        recorded.Should().BeTrue();
+        _dataverse.NodeRows(runId).Should().HaveCount(1);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task RecordPositionOutcomes_ForARunThatIsNotRunning_WritesNothing_ReturnsFalse_MustFire(int state)
+    {
+        var runId = await StartReviewAsync();
+        _dataverse.ChangeBehindTheBack(RunTable, runId, new Dictionary<string, object> { ["sprk_status"] = new OptionSetValue(state) });
+
+        var recorded = await _store.RecordPositionOutcomesAsync(
+            runId, [new("msa.term", "meets"), new("msa.liability", "deviates_edited")], _time.GetUtcNow(), CancellationToken.None);
+
+        recorded.Should().BeFalse();
+        _dataverse.NodeRows(runId).Should().BeEmpty("no outcome row is created for a run that is Completed, Failed or Cancelled");
+        _dataverse.Created.Should().NotContain(e => e.LogicalName == NodeTable);
+    }
+
+    [Fact]
+    public async Task RecordPositionOutcomes_WhenACancelLandsBeforeTheOutcomeWrite_WritesNothing_AndLeavesTheCancel()
+    {
+        var runId = await StartReviewAsync();
+        (await _store.TouchRunIfRunningAsync(runId, _time.GetUtcNow(), CancellationToken.None)).Should().BeTrue("the run is Running when the model call starts");
+        // The cancel lands during the model call: after the touch, before the outcome write.
+        _dataverse.ChangeBehindTheBack(RunTable, runId, new Dictionary<string, object> { ["sprk_status"] = new OptionSetValue(4) });
+
+        var recorded = await _store.RecordPositionOutcomesAsync(runId, [new("msa.term", "meets")], _time.GetUtcNow(), CancellationToken.None);
+
+        recorded.Should().BeFalse();
+        _dataverse.NodeRows(runId).Should().BeEmpty();
+        _dataverse.StatusOf(RunTable, runId).Should().Be(4, "nothing moved the cancelled run");
+    }
+
+    [Fact]
+    public async Task RecordPositionOutcomes_ForAStaleRunningRun_WritesNothing()
+    {
+        var runId = await StartReviewAsync();
+        _time.Advance(PlaybookRunLimits.StaleRunningAfter + TimeSpan.FromMinutes(1));
+        _dataverse.ChangeBehindTheBack(RunTable, runId, new Dictionary<string, object>
+        {
+            ["modifiedon"] = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc),
+            ["sprk_startedon"] = new DateTime(2026, 12, 8, 10, 0, 0, DateTimeKind.Utc),
+        });
+
+        var recorded = await _store.RecordPositionOutcomesAsync(runId, [new("msa.term", "meets")], _time.GetUtcNow(), CancellationToken.None);
+
+        recorded.Should().BeFalse("the stale rule reads the run as timed out: it is not Running");
+        _dataverse.NodeRows(runId).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecordPositionOutcomes_ForARunThatIsGone_WritesNothing()
+    {
+        var recorded = await _store.RecordPositionOutcomesAsync(Guid.NewGuid(), [new("msa.term", "meets")], _time.GetUtcNow(), CancellationToken.None);
+
+        recorded.Should().BeFalse();
+        _dataverse.Created.Should().NotContain(e => e.LogicalName == NodeTable);
+    }
+
+    [Fact]
+    public async Task RecordPositionOutcomes_ARedeliveryAfterTheRunEnded_CreatesNothingMore_AndReturnsFalse()
+    {
+        var runId = await StartReviewAsync();
+        StoredPositionOutcome[] outcomes = [new("msa.term", "meets"), new("msa.liability", "deviates_edited")];
+        (await _store.RecordPositionOutcomesAsync(runId, outcomes, _time.GetUtcNow(), CancellationToken.None)).Should().BeTrue();
+        (await _store.CompleteRunIfRunningAsync(runId, _time.GetUtcNow(), CancellationToken.None)).Should().BeTrue();
+        var created = _dataverse.Created.Count;
+
+        var again = await _store.RecordPositionOutcomesAsync(runId, outcomes, _time.GetUtcNow(), CancellationToken.None);
+
+        again.Should().BeFalse("the run has ended: the first delivery's rows stand and nothing is written again");
+        _dataverse.Created.Count.Should().Be(created);
     }
 
     [Fact]
