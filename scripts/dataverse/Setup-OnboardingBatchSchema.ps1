@@ -79,7 +79,7 @@
 
 .PARAMETER IncludeDecisionRecordLookup
     Also run section D (sprk_decisionrecord.sprk_regardingimportbatch). Needs the task 036a code (TodoRegardingBuilder's Decision
-    Record map, the import batch ownership rule) in the same release and the role edit prvAppendTosprk_ImportBatch on
+    Record map, the import batch ownership rule) in the same release and the role edit prvAppendTosprk_importbatch on
     "Spaarke Ontology Service".
 
 .PARAMETER SolutionUniqueName

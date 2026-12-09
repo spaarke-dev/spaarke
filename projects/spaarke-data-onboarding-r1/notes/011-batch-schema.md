@@ -66,7 +66,7 @@ Before-notice sent to ebilling-r1 (owner of `sprk_storedfile`) before the apply.
 **Still open for 011:** step 6.5 (D-242).
 - Bring `sprk_importbatch` and the new columns and relationships into SpaarkeMaster on DEV, then export.
 - Replace the hand-written placeholder XML with the export, diffed, and note any differences in the PR.
-- The Ontology Service role's `prvAppendTosprk_ImportBatch` is a role change: it needs the owner's OK.
+- The Ontology Service role's `prvAppendTosprk_importbatch` is a role change: it needs the owner's OK.
 
 **Edge-column probe (separate PR, branch `fix/bff-deploy-edge-column-probe`):** the read-only `-ProbeOnly` run against spaarkedev1 with a master build found all 162 edge columns on 35 tables present (exit 0).
 

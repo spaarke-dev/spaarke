@@ -45,7 +45,7 @@ The source registry is `OwnershipParentEntities`.
 - Why it is required: the registry must list every filing edge in `RecordFamilyEdges`, and the edges guard fails without these two entries. The coordinator checked this and kept the change (2026-12-08).
 
 **`src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Ontology Service.xml`**
-- `prvAppendTosprk_ImportBatch` (Global).
+- `prvAppendTosprk_importbatch` (Global).
 
 **Guards:**
 - **`tests/Spaarke.ArchTests/RecordFamilyEdgesGuardTests.cs`:** the two rows are added to `PinnedAccessRows`, with a remark.
@@ -71,7 +71,7 @@ The source registry is `OwnershipParentEntities`.
 
 **`tests/Spaarke.ArchTests/OntologyWriterAppendToGuardTests.cs`**
 - Reads the keys of the ledger tables' maps (`RegardingParents()`).
-- Asserts `prvAppendTosprk_ImportBatch`.
+- Asserts `prvAppendTosprk_importbatch`.
 
 **`tests/integration/data-mutation/RegardingBuilder/RegardingBuilderHostTableTests.cs`** has four map tests:
 - an import batch subject is filed under `sprk_regardingimportbatch`;
@@ -176,7 +176,7 @@ F4 and b2 now pass mechanically through the `IsReparentableChild` / `NonSecureCo
 | B | customer-subtree check removed from `ResolveInCustomerUnitAsync` | the 4 outside-subtree tests fail |
 | C | batch branch removed from `ResolveFromParentsAsync` | 27 fail |
 | D | `sprk_importbatch` removed from `NonSecureCoreRoots` | 4 fail, including `EveryReparentableChildOfTheResolverIsMirrored` |
-| E | `prvAppendTosprk_ImportBatch` removed from the role | "Spaarke Ontology Service holds AppendTo…" fails |
+| E | `prvAppendTosprk_importbatch` removed from the role | "Spaarke Ontology Service holds AppendTo…" fails |
 | F | processingjob family edge removed | the uac-r2 `PinnedAccessRows` pin fails |
 | Pester | Archive cascade check removed from Verify | 1 fails |
 
@@ -211,7 +211,7 @@ The change set complies with:
    ```
    pwsh scripts/dataverse/Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -IncludeDecisionRecordLookup
    ```
-2. Role edit: `prvAppendTosprk_ImportBatch` (Global) on "Spaarke Ontology Service". It ships with the solution import of `Spaarke Ontology Service.xml`, after the table exists.
+2. Role edit: `prvAppendTosprk_importbatch` (Global) on "Spaarke Ontology Service". It ships with the solution import of `Spaarke Ontology Service.xml`, after the table exists.
 3. Configuration before 036c goes live:
    - `OnboardingAdmin:BatchApproverTeamId`, or the name plus business unit;
    - `ExternalAccess:CustomerBusinessUnitId` must be set.
