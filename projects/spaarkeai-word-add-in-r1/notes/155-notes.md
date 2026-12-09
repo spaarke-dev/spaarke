@@ -154,7 +154,7 @@ An Office save whose C is filed to records the caller lacks Read or AppendTo on 
 
 **uac-r2's accepted known limit:** a legacy user-owned .eml, or one holding a value with no record, gives its added children the pick's team or Standard until the reconcile pass. The ancestor leg still hides them externally. After C1, a child of an .eml holding a value above Standard with no record is created provisional Restricted, not Standard.
 
-**Open with the owner:** whether the standalone attachment save (task 143) follows C. Today it is hand-linked (`LinkedOnly`), so it stays on the pick. It gets the C link (`sprk_relatedcommunication`) but no access decision at create, so its Access Permission is null, which reads as Standard. That is unchanged from before. `CreateDocumentRequest.SourceType` is never staged by `CreateDocumentAsync`.
+**Decided by the owner (2026-12-09, "Yes, follow email"):** the standalone attachment save (task 143) follows C exactly as the .eml does. See §155g at the end of this file.
 
 ## 5a. Questions as asked
 
@@ -176,3 +176,52 @@ An Office save whose C is filed to records the caller lacks Read or AppendTo on 
 - D3 per the owner's answer.
 
 Anything beyond that gets a one-line justification here.
+
+## 155g: standalone attachment follows its email
+
+**Owner decision (2026-12-09):** "Yes, follow email". An Outlook attachment saved on its own (task 143) follows its parent email's communication C exactly as the email's .eml does (task 155b-2).
+
+**The change (brief `155-briefs/brief155g-standalone-attachment.md`, plus the coordinator's scope change to classify in the create):**
+- `CreateDocumentRequest` gains `SourceType` (`sprk_sourcetype`) and `IsEmailArchive` (`sprk_isemailarchive`), both `[JsonIgnore]`. `DataverseServiceClientImpl.StageDocumentEmailClassification` stages them in `CreateDocumentAsync`; null writes nothing.
+- The Office save's create (`OfficeDocumentPersistence`) and the worker's fallback create (`UploadFinalizationWorker.CreateDocumentRecordAsync`) write `IsEmailArchive = true` for an Email save's .eml and `SourceType = 659490004` (Email Attachment) for an Attachment save. The follow-up update and the worker's Step 2 update no longer write `IsEmailArchive` (one writer). The submission .eml keeps its archive flag, now written at create, and never takes the source type. The worker's attachment children are unchanged.
+- `OfficeService` runs the 155b-2 decision for an Attachment save when there is no submission, no attachments-add and no named email add, and the parent's capture gave a non-empty C. "Reconciled to existing" is the parent capture's. The plan probe stages the C link plus the Email Attachment source type (no archive flag); `KeepThePickAsync`'s staged row carries the source type too. M5, C2, F2, the plan's owner, `valueNeedsItsRecord`, `EmailFiledTo`, `AfterCreateAsync`, the refusal mapping and the worker carry are reused unchanged.
+- `CreateDocumentWithSpePointersAsync`'s guard admits an email filing for an Email or Attachment save. The submission narrowing stays Email-only, and a filing with no communication still throws.
+- The worker's fallback create already handled a carried decision for any email-derived payload (`IsEmailDerived`: Email or Attachment): `ThrowIfFiledWithoutItsTeam`, `ApplyCarriedFilingTargets` and `AfterCarriedFilingCreateAsync` run and the pick is skipped. Only the classification was added there.
+- No change to `EmailDocumentFilingMirror*` or `EmailDocumentClassifier`. No new refusal code, endpoint or DI registration.
+
+**Known limit (rewritten now that the classification is at create):** the earlier limit — "a failed follow-up update leaves the document `LinkedOnly`, so it does not follow C" — no longer applies: the source type and the archive flag are in the one create write, so a document that exists is classified. What remains: an attachment saved on its own under an unconfirmed C stays on the pick (D3), like the .eml; if C is later confirmed elsewhere it follows C through the 158 mirror, because it is now an Email Attachment of C, not hand-linked. A standalone attachment whose parent email could not be captured has no C link, is created Restricted with its source type, and the classifier keeps it `LinkedOnly` (it needs the C link) — unchanged from before.
+
+**The attachments-add children:** their follow-up update still writes `SourceType`. It decides nothing: they classify as `ArchiveChild` through `sprk_parentdocument`, so that write has no failure mode that changes their filing, and moving it is not filed.
+
+**§11 for the two new members:**
+1. **Existing:** `UpdateDocumentRequest` has both (`SourceType`, `IsEmailArchive`).
+2. **Extension:** the update is a second write that can fail after the create; extending it cannot make the classification part of the create.
+3. **Cost of doing nothing:** a failed follow-up leaves the document `LinkedOnly`, so it does not move on a later secure re-file of C.
+
+**Create-path readers of `sprk_isemailarchive` / `IsEmailArchive` / `sprk_sourcetype` / `SourceType` across `src/server` (checked for a change in behaviour now that they are in the create):**
+- `EmailDocumentMappingTargets.IsEmailDocument` reads `sprk_isemailarchive` on a create payload, but only for `RecordCreationService` and push/Repair; the Office save is a named exception outside it, and the C link already marks the row there.
+- `ParentLineage.BffOwnedDocumentColumns` / `RefuseAppOnlyWrite` lists `sprk_isemailarchive` for generic app-only writers; the typed create does not ask it.
+- `RecordReparent.ParentChangesOf` reads update lookups only.
+- `ExternalDocumentNarrowing.EmailArchiveField` is read-time (submission marker plus the archive flag). The submission .eml's archive flag was already true; it is now written at create.
+- The task 095 stager (`StageDocumentCommunicationFields`, the submission marker) does not read these columns.
+- Owner resolution (`DocumentOwnershipOf` / `ResolveOwnerAsync`) uses association, communication and caller only.
+- The 155 plan reads only its probe entity; the Attachment probe stages the source type by design.
+- Dedup (`ContentDedupDetector`, `DocumentUrlIdentityResolution`) runs before the create, over existing rows.
+- `CommunicationService.ItemAlreadyBoundAsync` reads `sprk_sourcetype` in outbound-archive repair, not on this path.
+- Dataverse-side rules: none (ADR-002, no plugins).
+
+**Tests (closed set):**
+- `OfficeVersionSave/OfficeAttachmentSaveFollowsEmailFilingTests.cs` (10): 1 Resolved C with full rights (C's direct + related filing, the plan's owner and container, source type in the create, `EmailFiledTo`, the decision carried); 2 Append To lacking on one record (403 OFFICE_009, nothing written); 3 C2 (OFFICE_014, not retryable, nothing written); 4 C Suggested (pick, source type); 5 new capture (pick); 6 no communication (Restricted, source type, no decision, the guard does not throw); (c) an undecided filing is refused (OFFICE_014); 8 the worker's fallback create for an Attachment payload with a carried Filed decision (targets applied, pick skipped, source type in the create, after-create look at C); (b) the created attachment follows a later re-file of C — approach: the save's own `CreateDocumentRequest`, staged through `StageDocumentEmailClassification`, is seeded into `EmailFilingMirrorWorld` linked to C on the old matter, and `RefileAsync(MoveTo(NewMatter))` moves it; 9/(e) the classifier gives `EmailAttachment`.
+- `OfficeVersionSave/OfficeEmailDocumentClassificationAtCreateTests.cs` (8): (a) the .eml is an archive in the create and the update no longer writes the flag; the attachment is an Email Attachment in the create, never an archive; a Document save carries neither; (d) the submission .eml has the archive flag and no source type; 7 the guard admits an Attachment, refuses a Document, refuses the submission narrowing, and refuses an Attachment with no communication.
+- `tests/unit/domain/Dataverse/DocumentEmailClassificationStagingTests.cs` (3): the stager writes exactly the source type, exactly the archive flag, or nothing.
+- `DocumentCreateOwnershipContractTests.PostDocument_WhenTheBodyNamesAnEmailClassification_NeverTakesIt`: a body naming `sourceType` and `isEmailArchive` leaves both null.
+- `OfficeDocumentSaveGuardTests`: `ServerOnlyNames` += `SourceType`, `IsEmailArchive` (field-mapping-r1); new G2 (`CreateDocumentAsync` calls `StageDocumentEmailClassification(document, request)`, with must-fire and must-not-fire controls) and G4 (both members exist and are `[JsonIgnore]`).
+- (d) The attachments-add children are unchanged: the existing UploadFinalization suite runs unchanged.
+- Existing tests adjusted for the change, none weakened:
+  - `OfficeEndpointsContractTests` world (`CreateDocument`): the row now stores the create's `IsEmailArchive` and `SourceType`, as Dataverse does. Without it, 40+ attachments-add tests saw the saved .eml as no archive and refused the add (403), because the flag had moved out of the update the fake read it from.
+  - `OfficeEmailSentDateTests`: the email save's update is found by its `EmailDate` (it was found by `IsEmailArchive == true`), and the archive flag is asserted on the create.
+  - `OfficeEmailDocumentCommunicationLinkTests` (+ `.ParentFromRequest`), six attachment-save assertions: a standalone attachment linked to C now carries the Access Permission its parents give it (Standard, 100000000) instead of null, exactly as the linked .eml has since 155b-2 (line 94 of that file). Null already read as Standard, so the effective access is unchanged; the value is now written. K1 holds: a client-sent Message-ID with no capture is never reconciled, so it only keeps the pick, never files elsewhere.
+
+**Fail-before evidence:** with `OfficeService.cs` reverted to HEAD (b20ecc5dcf) and everything else kept, `OfficeAttachmentSaveFollowsEmailFilingTests` ran 6 failed / 4 passed. Test 1 failed with "Expected created.Association!.Field.LogicalName to be "sprk_project" … but "sprk_matter"" (the attachment stayed on the pick). Tests 2, 3, 4, 8 and (c) also failed. The 4 that passed are 5, 6, (b) and 9, whose assertions the create-time classification alone satisfies. The 155g file was then restored and its `LastWriteTime` touched. The stager, G2 and G4 tests do not compile or fail without the new members and the stager call.
+
+**Gate results (committed tree 8401183113, after lint-staged):** `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings. `FullyQualifiedName~Office` 1544 passed / 0 failed / 7 skipped (1551; was 1526/0/7, +18 new Office tests). The six filters (UploadFinalization, EmailDocumentFiling, AccessInheritance, CrossPathLink, EmailArchiveCommunicationLinkSweep, Communication) 4666/0/2 (was 4663/0/2). ArchTests 3133/0/0 (was 3130/0/0, +3: G2, its control, G4). `OfficeDocumentSaveGuardTests` + `EmailDocumentFilingApplyCallerGuardTests` 27/0; no new apply-caller file, G1's site count unchanged. `dotnet format --verify-no-changes` on the touched files is clean except pre-existing findings in lines this task did not touch: IMPORTS in `OfficeDocumentPersistence.cs` (known) and in `OfficeEmailDocumentCommunicationLinkTests.cs`, and IDE1006 at `DataverseServiceClientImpl.cs:41` (`_serviceClient`). The first gate run on 3e9e6367e9 found the 54/13 fixture failures fixed in 8401183113 (listed above).
