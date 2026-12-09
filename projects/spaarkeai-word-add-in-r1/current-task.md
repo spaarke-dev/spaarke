@@ -2,9 +2,37 @@
 
 > **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives + gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log + `notes/handoff-history/` (do not load on recovery).
 
-> **ACTIVE: TASK 155 (FULL, opus @ high, directional) — started 2026-12-08 on owner's "Yes, start #3879".** POML `tasks/155-email-documents-copy-filing-at-create.poml`. Worktree `C:\wt155`, branch `task/wai-155-email-docs-filing-at-create` from origin/master d2b48b089e. Step 0.5 done: conflict-check silent pass (no open PR touches the Office-save/linker files); fm task 080 (email-document lookups refused as mapping targets) merged #3685 + live → escalation trigger 2 clear. Step 8 step 0 (inventory): 158 already routes inbound (`IncomingCommunicationProcessor` ~1611) and send-time attachments + outbound/on-demand archive (`CommunicationService.CreateEmailDocumentAsync` ~4157) through `EmailDocumentFilingMirror.CreateFiling` → remaining scope = Office save (#3879: OfficeService / OfficeDocumentPersistence / UploadFinalizationWorker fallback + children / ReconciledEmailFiling), CrossPathLink, EmailArchiveCommunicationLinkSweepJob. Mapping done; `notes/155-notes.md` (in C:\wt155) holds the re-scope, design, NotPermitted definition and test scope. **Owner D3 (2026-12-08): "Keep the user's pick"** — unconfirmed C → documents stay on the pick; recorded in the project CLAUDE.md Decisions. D4 (response names X when Filed elsewhere and readable, S16) proceeds under Q3. Next: one opus implementer in C:\wt155, tests first (notes §6), then implementation; then gates, reviews, PR.
+> **ACTIVE: TASK 155 (FULL, opus @ high, directional) — started 2026-12-08 on owner's "Yes, start #3879".** POML `tasks/155-email-documents-copy-filing-at-create.poml`. Worktree `C:\wt155`, branch `task/wai-155-email-docs-filing-at-create` from origin/master d2b48b089e. Step 0.5 done: conflict-check silent pass (no open PR touches the Office-save/linker files); fm task 080 (email-document lookups refused as mapping targets) merged #3685 + live → escalation trigger 2 clear. Step 8 step 0 (inventory): 158 already routes inbound (`IncomingCommunicationProcessor` ~1611) and send-time attachments + outbound/on-demand archive (`CommunicationService.CreateEmailDocumentAsync` ~4157) through `EmailDocumentFilingMirror.CreateFiling` → remaining scope = Office save (#3879: OfficeService / OfficeDocumentPersistence / UploadFinalizationWorker fallback + children / ReconciledEmailFiling), CrossPathLink, EmailArchiveCommunicationLinkSweepJob. Mapping done; `notes/155-notes.md` (in C:\wt155) holds the re-scope, design, NotPermitted definition and test scope. **Owner D3 (2026-12-08): "Keep the user's pick"** — unconfirmed C → documents stay on the pick; recorded in the project CLAUDE.md Decisions. D4 (response names X when Filed elsewhere and readable, S16) proceeds under Q3.
 >
-> **Last Updated**: 2026-12-08 ~18:30Z. **TASK 158 ✅ MERGED** — PR [#3907](https://github.com/spaarke-dev/spaarke/pull/3907) merged 2026-12-08 15:54Z as merge commit `77481bba14` (head 2d8648f0f0; uac-r2 APPROVED that head; Router + Client lint pass, 52/0/0; owner go "Merge when approved" 2026-12-07). TASK-INDEX + POML marked done. Plan and owner action list: `notes/status-report-2026-12-06.md`.
+> **CHECKPOINT 2026-12-09 (owner restarting the computer).** No agent running; nothing pushed. Task 155 runs as sequential parts in C:\wt155 (one implementer at a time). Briefs, durable copy: `notes/155-briefs/` (the full brief + one per part; the scratchpad copies may be gone after the reboot).
+> - **Done, committed locally in C:\wt155** (HEAD `868364ff66`):
+>   - 155a create contract: bf3c8db96f, 6bd87990d0. `CreateDocumentRequest.RelatedFiling` + `EmailDocumentFilingMap.TryApply`, `SaveResponse.EmailFiledTo`, `CreateFiling.AfterCreateAsync` / `AddCreateEntryAsync` / `DecideAccessOnlyAsync`.
+>   - 155b-1 Office test host: 4c9dd4569c. `OfficeEmailFilingFacts` seeding API; Office filter baseline 1478/0/7.
+>   - 155b-2 Outlook .eml save: 70fe232e1e tests, 868364ff66 impl. M5 probe with the filter's exact 403; undecided Resolved C refuses (022 / 014 retryable / 014 not retryable); D3 path decides access and falls back to provisional Restricted through `ApplyEmailCommunicationOutcome` (the one setter); `EmailFiledTo`. Accepted: the census waiver for the two unwritten probe entities (flag to uac-r2), two task 130 assertions updated, the long `CreateDocumentWithSpePointersAsync` overload made internal.
+> - **IN PROGRESS, uncommitted (stopped for the restart):** the 155b-2 **F1 fix**. The M5 probe refused every C filed to `sprk_organization` / `sprk_servicerequest`, because `EntityAccessFilter`'s map lacks them. Fix: in the save's probe resolve `EntityAccessFilter.TryResolveEntitySet`, then `RegardingNameFields.EntitySetName` (precedent `MappingSourceReadProbe.TryResolveSourceEntitySet`; do NOT widen the filter's lockstep map). The partial edit is in `C:\wt155\src\server\api\Sprk.Bff.Api\Services\Office\OfficeService.cs` (+27/-1; copy in `notes/155-briefs/155b2-F1-wip.patch`). Still to do:
+>   - the guard test that every filing-map target table resolves (must fire);
+>   - the save tests for matter + related organization: one where it saves, one with no AppendTo on the organization (refused);
+>   - STOP if any filing table resolves nowhere.
+>   - Then the skipped gates on the final tree: the full ArchTests, the `FullyQualifiedName~Office` filter alone vs 1478/0/7, and the build.
+>   - Commit as the third 155b-2 commit.
+> - **Still to run:**
+>   - 155c: attachment children, the standalone attachment save and the worker fallback take the .eml's decided filing via the job payload beside `OwningTeamId`.
+>   - 155d: `CrossPathLink` + sweep Apply. Check whether `BackfillAsync` holds the lock and honours WritesEnabled; else `AddCreateEntryAsync` for 158's retry; one writer only.
+>   - After those: the 155 gates, code-review + adr-check, one adversarial review (opus).
+>   - Reviews: field-mapping-r1 (Office save and archive); uac-r2 (access, linkers, census waiver; they asked for the full request with the PR and head SHA).
+>   - Then the PR, publish-size delta vs a fresh master build, and the owner's go to merge.
+> - **uac-r2 rulings adopted (2026-12-08/09):**
+>   - M6: keep the shared decision. A filed C takes its roots' value; read-time `ExternalDocumentNarrowing` covers the gap via `sprk_relatedcommunication`, and tests 7c/7d are must-fire.
+>   - A Resolved C with an undecided outcome refuses before any write, naming no record.
+>   - D3 undecided access gives the provisional Restricted via the one setter, released by the link on the next pass.
+>   - A new capture decides at once and is never refused for access.
+>   - Record these in `155-notes.md` §5 at the next commit in C:\wt155.
+> - **Resume:**
+>   - Re-launch an opus implementer on the F1 fix with `notes/155-briefs/brief155b2.md` plus the F1 text above.
+>   - First check C:\wt155's uncommitted `OfficeService.cs` diff and either finish or redo it.
+>   - Check `Get-Process testhost` first.
+>
+> **Last Updated**: 2026-12-09. **TASK 158 ✅ MERGED** — PR [#3907](https://github.com/spaarke-dev/spaarke/pull/3907) merged 2026-12-08 15:54Z as merge commit `77481bba14` (head 2d8648f0f0; uac-r2 APPROVED that head; Router + Client lint pass, 52/0/0; owner go "Merge when approved" 2026-12-07). TASK-INDEX + POML marked done. Plan and owner action list: `notes/status-report-2026-12-06.md`.
 
 ## Task 158: after the merge
 - **Told (merge SHA):** uac-r2 (folds it into candidate 67, building once #3942 lands: live 5e9f2c610c + master, Release; BEFORE / LIVE / GATE notices to come); provisioning-r1 (add `EmailDocumentFilingAlignment__WritesEnabled` to the H4b catalog, default off); field-mapping-r1 (acknowledged; project complete, nothing to rebase; will review #3879's field-mapping side — send the PR link); ontology-r1 (FYI).
@@ -13,6 +41,8 @@
 - **Worktree `C:\wt158`:** removal via `Remove-WorktreeSafe.ps1` started 2026-12-08 (background, slow); confirm `Test-Path C:\wt158` is False and `git worktree list` no longer shows it. Branch `task/wai-158-email-filing-safety-net` stays (never delete).
 
 ## NEXT ACTIONS
+0b. **Candidate 69 LIVE on dev (2026-12-09, gate PASS):** 87838be08e = live 4db44d0870 + master e5c2fe84e9; range d2b48b089e..e5c2fe84e9 has no Office/communication/finance/Dataverse-model server change; rollback 4db44d0870. Our signed-in probe 01:46Z: /healthz 200, /api/office/search/matter-types 200.
+0a. **Candidate 68 LIVE on dev (2026-12-08 ~22:02Z, gate PASS):** 4db44d0870 = live 875882bc14 + master d2b48b089e; range 20dc923205..d2b48b089e has no Office/communication/Dataverse-model server change; rollback 875882bc14. Our signed-in probe 22:15Z: /healthz 200, /api/office/search/matter-types 200. Task 155 is not in it.
 0. **Candidate 67 LIVE on dev (2026-12-08 18:16Z, gate PASS 18:20Z):** 875882bc14 = live 5e9f2c610c + master 20dc923205; carries #3907 (77481bba14 verified ancestor), #3942, #3874, #3906, #3857; rollback 5e9f2c610c. Our signed-in probe 2026-12-08: /healthz 200, /api/office/search/matter-types 200 → #3907 is live on dev. WritesEnabled still OFF (separate owner go in uac-r2's session).
 1. **Deploys (owner go each):**
    - BFF candidate 67 via uac-r2. The owner gives the go per exact SHA in uac-r2's session. After the LIVE notice: run our own signed-in probe (`/healthz`, `/api/office/search/matter-types`) and record it.
