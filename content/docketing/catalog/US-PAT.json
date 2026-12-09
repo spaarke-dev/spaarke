@@ -37,7 +37,7 @@
       "code": "US.PAT.MISSINGPARTS.MAILED",
       "label": "Notice to file missing parts mailed",
       "kind": "office",
-      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
       "migratedFrom": [82, 83, 84, 85, 86, 292, 743, 3775]
     },
     {

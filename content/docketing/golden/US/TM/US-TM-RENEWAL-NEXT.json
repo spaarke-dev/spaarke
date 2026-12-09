@@ -51,6 +51,46 @@
       }
     },
     {
+      "key": "stage-still-accepted-awaiting-registration",
+      "title": "Registered 2016-08-23, first renewal filed 2026-06-01, stage still lagging at ACCEPTED_AWAITING_REGISTRATION: the next renewal is planned (review R4c-2). Due Saturday 2036-08-23 rolls to Monday 2036-08-25; window opens 2035-08-23; grace end Monday 2037-02-23",
+      "source": "15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), 2.182; 37 CFR 2.196; TMEP 1606.03",
+      "action": { "typeCode": "US.TM.RENEWAL.FILED", "baseDate": "2026-06-01" },
+      "asOf": "2026-06-01",
+      "facts": {
+        "asset.status.stageCode": "ACCEPTED_AWAITING_REGISTRATION",
+        "asset.dates.registration": "2016-08-23",
+        "asset.dates.expiry": "2036-08-23",
+        "asset.renewal.lastRecordedPeriod": 1,
+        "asset.renewal.lastPaidPeriod": 1,
+        "asset.renewal.openPeriodNumber": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "TM.RENEWAL.S8S9",
+            "class": "Mandatory",
+            "computed": "2036-08-23",
+            "due": "2036-08-25",
+            "finalDue": "2037-02-23"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "RENEWAL_TERM",
+            "basisDate": "2016-08-23",
+            "basisDateKind": "REGISTRATION",
+            "due": "2036-08-25",
+            "graceEnd": "2037-02-23",
+            "windowOpen": "2035-08-23",
+            "nextRenewal": "2036-08-25"
+          }
+        ]
+      }
+    },
+    {
       "key": "neg-after-abandon",
       "title": "Period 2 recorded as abandoned (last renewed 1): nothing more is raised",
       "source": "15 U.S.C. 1059(a); IP fact contract 1.3.0 section 3.4 step 7 (never raise after an abandon)",

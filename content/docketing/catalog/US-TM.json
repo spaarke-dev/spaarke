@@ -265,6 +265,8 @@
   "referenceCodes": {
     "referenceRelease": "ip-ref-2027.1",
     "stages": [
+      { "code": "ACCEPTED_AWAITING_REGISTRATION", "label": "Accepted, awaiting registration" },
+      { "code": "AWAITING_STATEMENT_OF_USE", "label": "Awaiting statement of use (US 1(b))" },
       { "code": "REGISTERED", "label": "Registered" },
       { "code": "IN_GRACE_PERIOD", "label": "In grace period" },
       { "code": "UNDER_CANCELLATION", "label": "Under cancellation" }

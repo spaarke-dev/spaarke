@@ -45,6 +45,54 @@
       }
     },
     {
+      "key": "madrid-stage-still-accepted-awaiting-registration",
+      "title": "Certificate of extension of protection 2024-07-16 recorded while the stage still lags at ACCEPTED_AWAITING_REGISTRATION: the declaration is planned (review R4c-2). Due Sunday 2034-07-16 rolls to Monday 2034-07-17; window opens 2033-07-16; grace end Tuesday 2035-01-16",
+      "source": "15 U.S.C. 1141k(a)(2), (c); 37 CFR 7.36(b)(2), 7.39; 37 CFR 2.196; TMEP 1613.04",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2024-07-16" },
+      "facts": {
+        "asset.dates.registration": "2024-07-16",
+        "asset.status.stageCode": "ACCEPTED_AWAITING_REGISTRATION",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "TM.S71.TENTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2034-07-16",
+            "due": "2034-07-17",
+            "finalDue": "2035-01-16"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2024-07-16",
+            "basisDateKind": "REGISTRATION",
+            "due": "2034-07-17",
+            "graceEnd": "2035-01-16",
+            "windowOpen": "2033-07-16",
+            "nextRenewal": "2034-07-17"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-stage-published-for-opposition",
+      "title": "Not started: a registration milestone recorded while the stage is PUBLISHED_FOR_OPPOSITION plans nothing",
+      "source": "rule US-TM-S71-TEN-YEAR startStageCodes (review R4c-2 keeps pre-acceptance stages out)",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2024-07-16" },
+      "facts": {
+        "asset.dates.registration": "2024-07-16",
+        "asset.status.stageCode": "PUBLISHED_FOR_OPPOSITION",
+        "asset.renewal": null
+      },
+      "expect": { "tasks": [], "renewals": [] }
+    },
+    {
       "key": "neg-national-registration",
       "title": "Not applicable: a national registration renews under Sections 8 and 9 (US-TM-RENEWAL)",
       "source": "15 U.S.C. 1058, 1059; 15 U.S.C. 1141k",
