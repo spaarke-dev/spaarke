@@ -93,6 +93,18 @@ public sealed class EventStateWriteOwnerGuardTests
                 // ── A value that is never written ──
                 ["src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationCreateTaskApplyService.cs"] =
                     (1, "An out-of-set statuscode sent as a String mapping so the metadata-driven coercion refuses it (422): never written."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs"] =
+                    (2, "sprk_processingjob's own sprk_completeddate, set on finish and cleared on resume (the rules run row; the file names sprk_event only as the run's source Action), not sprk_event."),
+            }),
+        new(
+            "sprk_event engine stamps (spaarke-rules-engine-r1 task 305)",
+            typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns),
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly,
+            ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"],
+            new Dictionary<string, (int, string)>(StringComparer.Ordinal)
+            {
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs"] =
+                    (6, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, through RecordCreationService's typed EngineRoute; task 402/403)."),
             }),
     ];
 
