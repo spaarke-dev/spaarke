@@ -248,6 +248,8 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
         if (enqueued.FailureReason is { } failure)
         {
             // The production enqueuer reports its own failure as a result rather than throwing: the reason is the detail.
+            // The upload has no repeat call, and none is needed: the document row exists with no sprk_searchindexcompletedon,
+            // which is what UnindexedDocumentCatchUpJob selects (task 043, GitHub #3657), so the refused enqueue is repeated there.
             return RelocatedFileIndexOutcome.Pending(failure);
         }
 
