@@ -333,6 +333,12 @@ internal sealed class EmailFilingSaveHost : IDisposable
 
     internal RecordOwnershipResolverDouble DocumentOwnership { get; } = new();
 
+    /// <summary>
+    /// Task 155f (C1): this environment's documents have no own-narrowing record column (<c>sprk_accessinheritance</c>), so the
+    /// new-document decision raises a value without its record. Set before the first request.
+    /// </summary>
+    internal bool DocumentsLackAccessRecordColumn { get; set; }
+
     /// <summary>C: the existing one, or the one the capture created (set by the save).</summary>
     internal Guid CommunicationId { get; private set; }
 
@@ -410,6 +416,23 @@ internal sealed class EmailFilingSaveHost : IDisposable
                 sp.GetRequiredService<CoreAncestorRestamper>(), NullLogger<ReconciledEmailFiling>.Instance));
             services.RemoveAll<IRecordOwnershipResolver>();
             services.AddSingleton<IRecordOwnershipResolver>(DocumentOwnership);
+
+            if (DocumentsLackAccessRecordColumn)
+            {
+                // Task 155f (C1): the shared column probe, less the document's record column.
+                var probe = Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.ColumnProbe();
+                services.RemoveAll<CoreAncestorResolver>();
+                services.AddSingleton(sp => new CoreAncestorResolver(
+                    sp.GetRequiredService<IGenericEntityService>(),
+                    async (table, ct) =>
+                    {
+                        var columns = new HashSet<string>(await probe(table, ct), StringComparer.OrdinalIgnoreCase);
+                        if (string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase))
+                            columns.Remove(AccessInheritance.Column);
+                        return columns;
+                    },
+                    sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CoreAncestorResolver>>()));
+            }
         }));
     }
 
