@@ -209,3 +209,4 @@ This is the RecordSection `layoutJson`. Labels come from the attribute display n
 - uac-r2 was sent BEFORE and AFTER notices.
 - SpaarkeMaster form source (both forms and their `_managed` copies) carries the same change through `-UpdateSource`. Only the `<form>` element changed; a second run changes nothing.
 - The built-in browser could not sign in, so there was no visual check here. The owner UI test (checklist AM, including dark mode) is open.
+- Known limit (uac-r2 question, 2026-12-09): none of the nine finance columns is field-secured on sprk_matter or sprk_project (dev and source). If one ever is, the control (Web API, signed-in user) gets null for it and shows the cell empty / "No timeline", not the platform's masked value. No value leaks, but "no access" looks like "no data". Revisit only if the columns are secured.
