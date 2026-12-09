@@ -982,3 +982,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - the 045 release goes through the store;
     - the approver team can read StoredFile.
   - Next: a scoped re-check only.
+- **messaging r4 task 005 (FR-09), answered 2026-12-08.** Their question never arrived; I read their notes.
+  - Q1: option A, built by them under my gate. The resolver walk is split into one core over an `Entity`, with a prepared-row entry beside the row-keyed one; it fails closed and has a parity test.
+  - Q2: rule (b) at the pre-flight covers the sender and To/Cc/Bcc. An unresolved or outside address, or a flagged user, refuses a Restricted source. Other readers are covered by the copy carrying its own Restricted (D7) in the create. That is materializer code, so word-add-in-r1 is notified.
+  - Q3: 422 `ATTACHMENT_SOURCE_PROTECTED` is approved; `failedDocumentId` is allowed.
+  - §4: refusing a local upload when a business-unit container is shared is the right fail-closed answer (a known limit; see the census).
