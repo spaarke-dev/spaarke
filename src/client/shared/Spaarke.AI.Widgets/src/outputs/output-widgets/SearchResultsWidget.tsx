@@ -25,8 +25,20 @@ import {
   Card,
   CardHeader,
   Spinner,
+  Button,
+  MessageBar,
+  MessageBarBody,
+  MessageBarActions,
 } from '@fluentui/react-components';
 import type { OutputWidgetProps } from '../types';
+import {
+  ACCESS_CHECK_UNAVAILABLE_CODE,
+  ACCESS_PARTIAL_MESSAGE,
+  ACCESS_UNAVAILABLE_MESSAGE,
+  ACCESS_WITHHELD_MESSAGE,
+  searchAccessNoticeOf,
+  type SearchWarningInput,
+} from './searchAccessNotice';
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -53,9 +65,26 @@ export interface SearchResultsData {
   query: string;
   /** Ordered list of search results (highest relevance first). */
   results: SearchResultItem[];
+  /**
+   * The search's `metadata.warnings` (codes, or objects with a `code`), when the producer passes them on (#3528).
+   * `ACCESS_CHECK_UNAVAILABLE` and `PARTIAL_RESULTS` are shown to the user: an empty list whose access check did not
+   * run says so instead of "No results found", and a list with withheld rows gets a banner. Absent: nothing changes.
+   */
+  warnings?: SearchWarningInput[];
 }
 
 export type SearchResultsWidgetProps = OutputWidgetProps<SearchResultsData> & {
+  /**
+   * Optional host action that runs the same search again. When supplied, the "could not confirm access" message on an
+   * empty list shows a Retry button; absent, the message is shown without one.
+   */
+  onRetry?: () => void;
+  /**
+   * Optional ProblemDetails `code` of the failure behind `error`. `ACCESS_CHECK_UNAVAILABLE` (a 503: the server could
+   * not check which documents the user may open) shows the "could not confirm access" message instead of the error
+   * text, never a permission error (#3528).
+   */
+  errorCode?: string;
   /**
    * Optional host-supplied content for one result, rendered in the card body under the excerpt when it returns a non-null node (for example
    * "Open in browser" buttons). Absent: nothing extra is drawn, so existing users (the Console) are unchanged.
@@ -134,6 +163,22 @@ function scoreToBadgeColor(score: number): 'success' | 'warning' | 'important' |
   return 'important';
 }
 
+/** The access check did not run (#3528): says so, with a Retry only when the host supplied one. */
+function AccessUnavailableBar({ onRetry }: { onRetry?: () => void }): React.ReactElement {
+  return (
+    <MessageBar intent="warning" layout="multiline" data-testid="search-access-unavailable">
+      <MessageBarBody>{ACCESS_UNAVAILABLE_MESSAGE}</MessageBarBody>
+      {onRetry && (
+        <MessageBarActions>
+          <Button size="small" onClick={onRetry} data-testid="search-access-retry">
+            Retry
+          </Button>
+        </MessageBarActions>
+      )}
+    </MessageBar>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -151,6 +196,8 @@ export default function SearchResultsWidget({
   error,
   className,
   renderResultActions,
+  onRetry,
+  errorCode,
 }: SearchResultsWidgetProps): React.ReactElement {
   const styles = useStyles();
 
@@ -158,6 +205,14 @@ export default function SearchResultsWidget({
     return (
       <div className={mergeClasses(styles.root, className)}>
         <Spinner size="medium" label="Searching..." />
+      </div>
+    );
+  }
+
+  if (error && errorCode === ACCESS_CHECK_UNAVAILABLE_CODE) {
+    return (
+      <div className={mergeClasses(styles.root, className)}>
+        <AccessUnavailableBar onRetry={onRetry} />
       </div>
     );
   }
@@ -170,6 +225,10 @@ export default function SearchResultsWidget({
     );
   }
 
+  // #3528: the server could not confirm which documents the user may open. An empty list then says so (never "No
+  // results found"); a list with withheld rows gets a banner above it.
+  const accessNotice = searchAccessNoticeOf(data.warnings, data.results.length);
+
   return (
     <div className={mergeClasses(styles.root, className)}>
       <div className={styles.queryHeader}>
@@ -181,7 +240,21 @@ export default function SearchResultsWidget({
         </Text>
       </div>
 
-      {data.results.length === 0 ? (
+      {accessNotice === 'partial' && (
+        <MessageBar intent="warning" layout="multiline" data-testid="search-access-partial">
+          <MessageBarBody>{ACCESS_PARTIAL_MESSAGE}</MessageBarBody>
+        </MessageBar>
+      )}
+
+      {accessNotice === 'withheld' && (
+        <MessageBar intent="info" layout="multiline" data-testid="search-access-withheld">
+          <MessageBarBody>{ACCESS_WITHHELD_MESSAGE}</MessageBarBody>
+        </MessageBar>
+      )}
+
+      {accessNotice === 'unavailable' ? (
+        <AccessUnavailableBar onRetry={onRetry} />
+      ) : data.results.length === 0 ? (
         <Text className={styles.noResults}>No results found.</Text>
       ) : (
         <div className={styles.resultList}>

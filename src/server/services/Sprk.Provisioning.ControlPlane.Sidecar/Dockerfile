@@ -97,6 +97,13 @@ RUN /opt/powershell/pwsh -NoProfile -NonInteractive -File /tmp/Update-PwshBundle
 # -----------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/runtime:10.0-azurelinux3.0
 
+# Base-image OS patch (2026-12-08): the 10.0-azurelinux3.0 tag still ships expat / expat-libs
+# 2.10.0-1.azl3, which carries a fixable HIGH finding, so the image Trivy gate (HIGH,CRITICAL,
+# ignore-unfixed) fails. Upgrade only these two packages to the patched Azure Linux build. Drop
+# this line once the base tag ships the fixed expat (Trivy then passes without it).
+RUN tdnf upgrade -y --refresh expat expat-libs \
+    && tdnf clean all
+
 COPY --from=pwsh-tool /opt/powershell /opt/powershell
 
 # pwsh on PATH for the ENTRYPOINT and for the module install below.

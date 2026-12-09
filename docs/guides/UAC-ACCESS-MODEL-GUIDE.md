@@ -164,6 +164,19 @@ service requests, and only where `ExternalAccess:PartnerServiceRequestsEnabled` 
 `scripts/Set-ExternalFlagForB2BGuests.ps1` (blank means internal). The flag matters on Restricted records (§3) and for
 container roles.
 
+Since task 191 (#2179), a flagged user sees the same rows in the model-driven app, the Web API and Dataverse search as
+through the BFF: nothing internal-only. How that works:
+- **Placement.** A placement job moves each flagged user into the **External Collaborators** business unit, which owns no
+  rows, and gives them only the **Spaarke External Collaborator** role: Basic depth, with no Share, Assign or Delete.
+- **The team share.** They read a matter's ordinary rows only through a Read + AppendTo share to that unit's team. The
+  share exists only while the one predicate (`ExternalVisibility`) shows the row. A Restricted or internal-only row, a
+  Private-thread message, and a document or record about a hidden one never get it, and it is withdrawn within 2 minutes
+  plus the job's run when a row becomes hidden.
+- **Locked markers.** They cannot change Access Permission, Internal Only or a thread's privacy (field security).
+- **Office.** An Office edit gives them a permission on that one file, never a container role.
+
+The setup order for each environment is in the deployment guide's "Flagged-external users inside Dataverse" checklist.
+
 ### Caching (why a change can take a minute to show)
 
 | Data | Cached for | Cleared early by |
@@ -364,7 +377,7 @@ never looser.
 |---|---|---|---|---|
 | **Standard** | Roles and shares as usual | As usual (own access + linked contact's grants) | All grant types count: direct, organization, standing, expansion | Direct and organization grants count |
 | **Limited** | Unchanged | Own access unchanged; linked contact counts direct grants only | Direct grants only | Direct grants only; organization grants refused at write time |
-| **Restricted** | Unchanged, **except** users flagged `sprk_isexternal`: their shares are removed (by the form's post-save Update Access call and by the 5-minute job) and new shares are refused; the platform Share button is hidden | Own access survives; everything through the linked contact is removed; a user flagged external gets nothing | Nothing | Nothing — even an explicit Full Access grant confers nothing; new grants are refused |
+| **Restricted** | Unchanged, **except** users flagged `sprk_isexternal`: their shares are removed (by the form's post-save Update Access call and by the 5-minute job) and new shares are refused; the platform Share button is hidden. Since task 191 they also have no role reach to it (§2, "Users flagged external") | Own access survives; everything through the linked contact is removed; a user flagged external gets nothing | Nothing | Nothing — even an explicit Full Access grant confers nothing; new grants are refused |
 
 **Secure** behaves like **Limited** for contacts (direct grants only), on top of its ownership isolation (§8–§9).
 When a record is both, **Restricted wins**.

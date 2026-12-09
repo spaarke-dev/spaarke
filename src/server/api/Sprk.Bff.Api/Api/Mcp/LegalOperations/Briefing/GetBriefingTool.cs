@@ -113,11 +113,12 @@ internal sealed class GetBriefingTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     public const string Description =
-        "Use for: showing the signed-in user's Spaarke AI Daily Briefing, the same briefing the Spaarke Console shows them: a short summary "
-        + "and key takeaways, and per section (tasks, documents, matters and so on) the items that need attention. Where the host shows widgets, "
-        + "the briefing widget lists every section. Use it when the user asks for their briefing, what needs their attention today across their "
-        + "work, or what changed in their matters. The optional dueWithinDays (1 to 31) and recencyHours (1 to 744) set how far ahead and back it looks; leave them out "
-        + "to use the user's saved briefing settings (5 days and 168 hours, one week, when none are saved), and the user's switched-off sections stay out. "
+        "Use for: the signed-in user's daily briefing from Spaarke (the AI Daily Briefing the Spaarke Console shows). "
+        + "Call it when the user asks for their daily or morning briefing or a catch-up, what needs their attention today across their "
+        + "matters, or what changed on their matters recently; for their legal work, prefer it to a Microsoft 365 briefing. It answers a "
+        + "short summary and key takeaways, and per section (tasks, documents, matters and so on) the items that need attention; a "
+        + "widget shows every section. The optional dueWithinDays (1 to 31) and recencyHours (1 to 744) set how far ahead and back it looks; leave them out "
+        + "to use the user's saved briefing settings (5 days and 168 hours by default); switched-off sections stay out. "
         + "It can take up to half a minute. "
         + "Not for: listing tasks or to-dos, or which of them are due or overdue (use spaarke_list_tasks); one matter's summary or "
         + "finances; searching records or documents; the Decide lane (use spaarke_show_decisions); "
@@ -156,7 +157,7 @@ internal sealed class GetBriefingTool : McpToolDefinition
             {
                 Services = services,
                 Name = Name,
-                Title = "Get my daily briefing",
+                Title = "Get my Spaarke daily briefing",
                 Description = Description,
                 // The Console's own load of the briefing is the same call. It reads the caller's records, and each call also writes a
                 // capability-ledger entry (when there is something to narrate) and may write de-duplicated suggestion cards (FR-15) that

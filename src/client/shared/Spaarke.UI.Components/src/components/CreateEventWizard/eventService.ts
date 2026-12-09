@@ -188,7 +188,9 @@ export class EventService {
     // this method -- avoids the SchemaName/LogicalName @odata.bind casing
     // gotcha (docs/standards/ODATA-NAMING-CONVENTION.md).
     if (formValues.assignedToId) {
-      const navProp = findNavProp(navProps, 'contact', 'assignedto');
+      // Bind by the column's FULL logical name (exact match first): `sprk_event` has other contact lookups whose
+      // names contain the fragment 'assignedto', and a fragment binds whichever Dataverse lists first (DI-039 / #3039).
+      const navProp = findNavProp(navProps, 'contact', 'sprk_assignedto');
       if (navProp) {
         entity[`${navProp}@odata.bind`] = `/contacts(${cleanGuid(formValues.assignedToId)})`;
       } else {

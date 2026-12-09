@@ -148,6 +148,9 @@ public partial class InboundSameNameAttachmentsTests
             services.AddScoped(_ => filter.Object);
             services.AddScoped(_ => NonSecureContainerResolver());
             services.AddScoped(_ => Mock.Of<IPostUploadIndexingEnqueuer>());
+            // Task 158 round 4b: the document create runs through the create-time filing helper, which the host composes with the
+            // (singleton) CoreAncestorResolver; this loop's communication is no Resolved email, so nothing of its filing is written.
+            services.AddSingleton(_ => CoreAncestorResolverFixtures.Inert());
             var provider = services.BuildServiceProvider();
 
             var dv = new Mock<IDataverseService>();
