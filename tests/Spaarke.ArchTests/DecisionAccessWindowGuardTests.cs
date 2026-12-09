@@ -126,7 +126,7 @@ public class DecisionAccessWindowGuardTests
         {
             var bffRelative = BffRelative(file);
             LookupPins.TryGetValue(bffRelative, out var lookupMethod);
-            var result = Scan(SourceScan.Relative(file).Replace('\\', '/'), File.ReadAllText(file), Path.GetFileName(file) == PinnedFile, lookupMethod);
+            var result = Scan(SourceScan.Relative(file).Replace('\\', '/'), SourceScan.ReadText(file), Path.GetFileName(file) == PinnedFile, lookupMethod);
             problems.AddRange(result.Problems);
             pinnedSeen |= result.PinnedMethodFound;
             if (result.LookupMethodFound)
@@ -222,7 +222,7 @@ public class DecisionAccessWindowGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var calls = OpenCalls(File.ReadAllText(file));
+            var calls = OpenCalls(SourceScan.ReadText(file));
             if (calls == 0)
                 continue;
             if (relative == OpenerFile)
@@ -250,7 +250,7 @@ public class DecisionAccessWindowGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var calls = OpenCalls(File.ReadAllText(file), CreateOpener);
+            var calls = OpenCalls(SourceScan.ReadText(file), CreateOpener);
             if (calls == 0)
                 continue;
             if (relative == CreateOpenerFile && calls == 1)

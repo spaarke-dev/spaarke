@@ -602,9 +602,9 @@ public class ExternalDocumentNarrowingGuardTests
     public void TheAllVisibleTestDouble_NeverReachesProduction()
     {
         // Non-vacuity: the double still exists under this name in the tests.
-        Assert.Contains(SourceScan.TestSourceFiles(), f => ReferencesTheAllVisibleDouble(File.ReadAllText(f)));
+        Assert.Contains(SourceScan.TestSourceFiles(), f => ReferencesTheAllVisibleDouble(SourceScan.ReadText(f)));
 
-        var offenders = SourceScan.ServerSourceFiles().Where(f => ReferencesTheAllVisibleDouble(File.ReadAllText(f)))
+        var offenders = SourceScan.ServerSourceFiles().Where(f => ReferencesTheAllVisibleDouble(SourceScan.ReadText(f)))
             .Select(f => Path.GetRelativePath(SourceScan.RepoRoot, f)).ToArray();
         Assert.True(offenders.Length == 0,
             $"src/ must never reference the test double {AllVisibleDouble} (it shows every document):\n" + string.Join("\n", offenders));

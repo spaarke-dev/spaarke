@@ -78,7 +78,7 @@ public sealed class CurrentVersionReaderRatchetTests
         Assert.True(files.Count > 100, $"Only {files.Count} server source files were found; the guard would be vacuous.");
 
         var readers = files
-            .Select(f => (Key: Key(f), Class: Classify(File.ReadAllLines(f))))
+            .Select(f => (Key: Key(f), Class: Classify(SourceScan.ReadLines(f))))
             .Where(x => x.Class.Reads)
             .ToDictionary(x => x.Key, x => x.Class.Applies, StringComparer.Ordinal);
         Assert.True(readers.Count(r => r.Value) >= 5, $"Only {readers.Count(r => r.Value)} readers apply RuleDomains; the scan would be vacuous.");
@@ -142,12 +142,12 @@ public sealed class CurrentVersionReaderRatchetTests
         foreach (var file in new[] { ServerFile("Signals", "Billing", "BillingFactLoader.cs"), ServerFile("Finance", "RuleSetService.cs"), ServerFile("Signals", "SignalReevaluationJob.cs") })
         {
             Assert.True(File.Exists(file), $"{file} was not found; the control would be vacuous.");
-            Assert.Equal((true, true), Classify(File.ReadAllLines(file)));
+            Assert.Equal((true, true), Classify(SourceScan.ReadLines(file)));
         }
 
         var baseline = ServerFile("Ontology", "OntologyAdminRulesService.cs");
         Assert.True(File.Exists(baseline), $"{baseline} was not found; the control would be vacuous.");
-        Assert.Equal((true, false), Classify(File.ReadAllLines(baseline)));
+        Assert.Equal((true, false), Classify(SourceScan.ReadLines(baseline)));
         Assert.True(Baseline.ContainsKey(Key(baseline)), "a reader without RuleDomains passes only while it is listed");
     }
 }

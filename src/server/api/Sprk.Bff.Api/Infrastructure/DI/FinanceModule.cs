@@ -423,9 +423,11 @@ public static class FinanceModule
 
         // NOTE (ebilling-r1 task 197, #2641): the dormant spend snapshot job (its handler, the spend snapshot service and the
         // spend signal evaluation service) was retired: nothing ever enqueued it, and it counted spend without the approve-record
-        // rule (165b-4). A message of its old job type still on a queue dead-letters as NoHandler. FinanceRollupService runs via
-        // the manual POST /api/finance/{matters|projects}/{id}/recalculate endpoints and (ontology task 232, D-230) from
-        // SignalReevaluationJob for the one record it raises a finance Threshold Signal on.
+        // rule (165b-4). A message of its old job type still on a queue dead-letters as NoHandler. SpendSnapshotGeneration stays unwired.
+        // FinanceRollupService runs via the manual POST /api/finance/{matters|projects}/{id}/recalculate endpoints, from
+        // SignalReevaluationJob (ontology task 232, D-230) for the one record it raises a finance Threshold Signal on, and (owner 2026-12-09,
+        // ebilling-r1 task 203) from InvoiceParentRollupJobHandler, queued once per invoice change: the roll-up alone is queued per invoice
+        // change; the snapshot is not.
 
         // ============================================================================
         // Invoice Indexing Job Handler (indexes invoices into Azure AI Search)
@@ -444,6 +446,17 @@ public static class FinanceModule
         services.AddScoped<IJobHandler, InvoiceIndexingJobHandler>();
 
         // ============================================================================
+        // Invoice Parent Roll-up Job Handler (recalculates the matter's and project's Financials after an invoice change)
+        // ============================================================================
+        // Scoped: reads the invoice's sprk_matter / sprk_project and calls FinanceRollupService.RecalculateMatterAsync / RecalculateProjectAsync
+        // (ebilling-r1 task 203, owner 2026-12-09); it writes nothing itself.
+        // IdempotencyKey: invoice-rollup-{invoiceId:N}-{change} (InvoiceParentRollupJobHandler.BuildJob). Producers: InvoiceChangeJobs.TryEnqueueAsync
+        // (the same nine call sites as the re-index) and the acceptance (InvoiceSubmissionAfterSteps, change "accepted").
+        // UNCONDITIONAL (flag rule above): every invoice change queues this job, so a missing handler would dead-letter each message NoHandler.
+        // Ebilling:Enabled off = completes with nothing done (ADR-018). Its dependencies (IGenericEntityService, FinanceRollupService) are always registered.
+        services.AddScoped<IJobHandler, InvoiceParentRollupJobHandler>();
+
+        // ============================================================================
         // Finance Rollup Service (denormalized field write-back to Matter/Project)
         // ============================================================================
         // Scoped: recalculates 9 financial fields on parent Matter/Project records
@@ -451,6 +464,7 @@ public static class FinanceModule
         //            InvoiceApprovalService and InvoiceLifecycleService (task 199: RefreshInvoiceParentsAsync after an approve
         //            and after Approved -> Cancelled; both take it as a constructor dependency resolved here)
         //            SignalReevaluationJob (ontology task 232: the matter/project a finance Threshold Signal was raised on)
+        //            InvoiceParentRollupJobHandler (task 203: the matter and project of every invoice that changed, queued per change)
         // Fields: TotalSpendToDate, InvoiceCount, MonthlySpendCurrent, TotalBudget,
         //         RemainingBudget, BudgetUtilizationPercent, MonthOverMonthVelocity,
         //         AverageInvoiceAmount, MonthlySpendTimeline

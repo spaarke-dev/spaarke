@@ -508,7 +508,7 @@ public class ExternalLookupAbsentReadGuardTests
     public void EveryLookupColumnRead_IsAReviewedSite()
     {
         var files = ScopeFilePaths().ToList();
-        var codes = files.ToDictionary(f => f, f => SourceScan.CodeText(File.ReadAllLines(f)));
+        var codes = files.ToDictionary(f => f, f => SourceScan.CodeText(SourceScan.ReadLines(f)));
         var names = LookupNames(codes.Values);
 
         var violations = new List<string>();

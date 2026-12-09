@@ -591,23 +591,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <summary>
-    /// The PATCH body for a status change. The statecode the live statuscode belongs to (task 159); an unknown value
-    /// throws (task 097). <c>sprk_completeddate</c> is Date Only (task 098): invariant <c>yyyy-MM-dd</c>, the only shape
-    /// the Web API accepts. Internal for tests.
+    /// The PATCH body for a status change, built by the one owner of the status triple (<see cref="EventStateColumns.Status"/>,
+    /// #3933): the statecode the live statuscode belongs to (task 159); an unknown value throws (task 097);
+    /// <c>sprk_completeddate</c> is Date Only (task 098). Internal for tests.
     /// </summary>
-    internal static Dictionary<string, object?> BuildUpdateEventStatusPayload(int statusCode, DateOnly? completedDate)
-    {
-        var payload = new Dictionary<string, object?>
-        {
-            ["statuscode"] = statusCode,
-            ["statecode"] = EventStatusCode.GetStateCode(statusCode),
-        };
-
-        if (completedDate.HasValue)
-            payload["sprk_completeddate"] = DataverseDateOnly.Format(completedDate.Value);
-
-        return payload;
-    }
+    internal static Dictionary<string, object?> BuildUpdateEventStatusPayload(int statusCode, DateOnly? completedDate) =>
+        EventStateColumns.Status(statusCode, completedDate);
 
     /// <summary><c>sprk_eventlog.sprk_eventlogname</c> length (live metadata).</summary>
     internal const int EventLogNameMaxLength = 850;

@@ -12,7 +12,9 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// Calculates and persists denormalized financial fields on Matter/Project records.
 /// Called by the subgrid parent rollup web resource (sprk_subgrid_parent_rollup.js)
 /// when Invoices or Budgets are added/changed via the form, and (ontology task 232, D-230) by
-/// SignalReevaluationJob for the one matter or project it has just raised a spend, budget or utilization Threshold Signal on.
+/// SignalReevaluationJob for the one matter or project it has just raised a spend, budget or utilization Threshold Signal on, and (ebilling-r1
+/// task 203, owner 2026-12-09) by InvoiceParentRollupJobHandler for the matter and project of every invoice that changed
+/// (queued by <see cref="InvoiceChangeJobs"/> and by the submission acceptance).
 ///
 /// Follows the same pattern as ScorecardCalculatorService:
 ///   1. Parallel queries for child records
@@ -373,7 +375,7 @@ public class FinanceRollupService
 
         // Pending Spend (D-104): In Review and not held, kept apart from actual spend; it feeds nothing else here. Task 165b-4: the one
         // pending reader (InvoiceBlockedHold's hold, read in a batch), which logs the In Review invoices it leaves out as unlinked.
-        await WriteRollupAsync(
+        var pendingSpendUpdated = await WriteRollupAsync(
             _fieldMappingService, _logger, parentEntityName, parentId, fields,
             async token => (await FinanceBaseValues.ReadPendingSpendAsync(_dataverseService, parentEntityName, [parentId], token, _logger))
                 .GetValueOrDefault(parentId),
@@ -395,7 +397,8 @@ public class FinanceRollupService
             BudgetUtilizationPercent = utilization,
             MonthOverMonthVelocity = velocity ?? 0m,
             AverageInvoiceAmount = averageInvoice,
-            MonthlySpendTimeline = timelineJson
+            MonthlySpendTimeline = timelineJson,
+            PendingSpendUpdated = pendingSpendUpdated
         };
     }
 

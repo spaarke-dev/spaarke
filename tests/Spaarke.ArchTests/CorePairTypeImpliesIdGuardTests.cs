@@ -116,7 +116,7 @@ public class CorePairTypeImpliesIdGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var (fileProblems, keyed, _) = Scan(File.ReadAllText(file));
+            var (fileProblems, keyed, _) = Scan(SourceScan.ReadText(file));
             problems.AddRange(fileProblems.Select(p => $"{relative}: {p}"));
             if (keyed > 0)
                 keyedWriters.Add(relative);
