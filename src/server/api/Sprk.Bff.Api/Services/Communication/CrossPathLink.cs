@@ -67,7 +67,8 @@ public static class CrossPathLink
         string? internetMessageId,
         Guid communicationId,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        EmailDocumentFilingMirror? filingMirror = null)
     {
         if (string.IsNullOrWhiteSpace(internetMessageId) || communicationId == Guid.Empty)
             return 0;
