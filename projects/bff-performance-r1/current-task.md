@@ -12,9 +12,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Coordinator session. Each task runs as an agent in its own worktree branch (`worktree-agent-*` under `C:\code_files\spaarke\.claude\worktrees\`), reset to `work/bff-performance-r1` first; the coordinator cherry-picks its commits onto `work/bff-performance-r1`. Agent cap = 4. |
-| **Step** | Agent **wave4-004** (sonnet) running task 004 (step timings as histograms on an existing Meter). uac-r2 has the task 010 follow-up diff (inline tail passes the request cache at six call sites) — reply expected; record it in `notes/task-010-notes.md`. |
+| **Step** | Task 004 merged (21e43ea31a, d70d264108): histogram `bff.step.duration` (ms; tags route/step/outcome) on the existing `CommunicationTelemetry` Meter; `TelemetryModule` now registers that Meter (it was never exported — older `communication.*` counters start exporting too). Agent **review-004** (opus adversarial) running. uac-r2 cleared 010 incl. follow-up (recorded). |
 | **Status** | in-progress (timebox started 2026-12-08) |
-| **Next Action** | On 004's report: cherry-pick, run one independent adversarial review (opus) of it, fix-round if needed, mark done. Then: push the work branch; 040 = ask the owner to name a master SHA in the uac-r2 session after a PR of this branch merges to master (DEV deploys go only through the uac-r2 gate); client consumer deploys need the owner's explicit OK. Then 041 (re-measure on dev, incl. the 034 dialog-selector UI check `timeline-pauses-under-wizard`), 090 wrap-up. |
+| **Next Action** | On review-004: fix round if F-class, mark 004 done; file the pre-existing `DocumentTelemetry` Meter export gap via `/project-defer-issue-tracking` (its Meter is never registered for export). Then: push the work branch; 040 = ask the owner to name a master SHA in the uac-r2 session after a PR of this branch merges to master (DEV deploys go only through the uac-r2 gate); client consumer deploys need the owner's explicit OK. Then 041 (re-measure on dev, incl. the 034 dialog-selector UI check `timeline-pauses-under-wizard`), 090 wrap-up. |
 
 ## Task status (see tasks/TASK-INDEX.md)
 
