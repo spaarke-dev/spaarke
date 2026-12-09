@@ -41,11 +41,11 @@ Work through these in order. Tell the intake session when you finish each one (w
 ## E. NDA v1.3 onto dev (after #3857 merged 2026-12-08)
 
 - [x] **E1. Go to put v1.3 on dev:** the dev BFF deploy through uac-r2 and the re-seed of the `agreement-edit-plan` and `agreement-edit-replan` Action rows, done together so the prompt and the pinned standard never disagree. **Done 2026-12-08:** BFF candidate 67 live 18:16Z, gate pass 18:20Z; both Action rows re-seeded 18:24Z; a dry run afterwards shows no drift.
-- [ ] **E2. Go for the accelerator to delete v1.2** (its step 4), after E1.
+- [x] **E2. Go for the accelerator to delete v1.2** (its step 4), after E1. **Done 2026-12-09:** PR #3974 merged 01:28Z (9331227165) on the owner's go; intake checked it first (no intake reference to the deleted file).
 
 ## D. Before customer rollout / later phases
 
-- [ ] **D1. Counsel ratification** of the NDA standard (v1.2) before any customer uses the NDA harness.
+- [ ] **D1. Counsel ratification** of the NDA standard (now v1.3; was v1.2) before any customer uses the NDA harness.
 - [ ] **D2. eBilling UAT sign-off**: confirm when it happens; it unlocks Phase 3 (invoice harness).
 - [ ] **D3. Phase 2 start**: go after task 029 closes.
 

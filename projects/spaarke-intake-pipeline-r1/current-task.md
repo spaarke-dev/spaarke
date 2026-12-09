@@ -1,17 +1,17 @@
 # Current Task State — spaarke-intake-pipeline-r1
 
-> **Last Updated**: 2026-12-08 ~22:10Z (E1 done; acclerator-r1 told; dev BFF candidate 68)
+> **Last Updated**: 2026-12-09 ~01:40Z (E1 + E2 done; dev BFF candidate 69; waiting on owner items)
 > **Phase**: Phase 1. Done: 001–007, 009–017, 019–025. 018 🔄 (folded into 029 step 6). 008 🔄. **Active: task 029 (Phase 1 dev deploy + end-to-end), opus/high; every live step needs its own owner go.**
 
 > **STATE 2026-12-08 ~18:30Z.**
 > - **NDA v1.3 is live on dev (E1 done).** #3857 merged 07807aec50. BFF candidate 67 (875882bc14) LIVE 18:16Z, GATE PASS 18:20Z (uac-r2). Action rows agreement-edit-plan/replan re-seeded from `C:\wtv13` 18:24:22Z–18:24:32Z (plan 10164→13777, replan 9595→12263 chars); dry run afterwards: Changed 0. uac-r2 told.
-> - **acclerator-r1 told** E1 is done (2026-12-08, after the owner confirmed `acclerator-r1 [f6bbed]` on this machine is theirs). The message unblocks its v1.2 delete (E2), which needs its own owner go.
-> - Dev BFF since ~22:02Z: candidate 68 (4db44d0870 = 875882bc14 + master d2b48b089e), gate pass (uac-r2); no intake/agreement/engine change; rollback 875882bc14.
+> - **E2 done:** acclerator-r1's #3974 (delete the v1.2 standard) merged 2026-12-09 01:28Z (9331227165) on the owner's go; intake checked it first (no intake reference to the file).
+> - Dev BFF: candidate 69 (87838be08e = 4db44d0870 + master e5c2fe84e9), gate pass (uac-r2); candidates 68 and 69 changed no intake/agreement/engine code; rollback 4db44d0870.
 > - Reviews done 2026-12-08 (detail in decisions.md): specialist 014-B approved; consolidation D7-2 engine-image guard approved; durable-runner guard approved, with task 040 carrying the Allowed-list condition.
 > - Done earlier today: #3926 merged f0fdc10792 (C:\wtsec removed); #3937 merged baa406cea4; #3945 (schema sides, both copies) owner go, auto-merge pinned 47fad2fb1e; owner confirmed the `IAgreementAi` new-method shape (specialist task 010 closed); task 014 + 014-A follow-up b3353071a6 approved (decisions.md). Nothing merges under Services/Intake before our Phase 1 closes.
-> - **Next intake PR TODO:** move the `Mutual v1.2` fixture strings in tests/unit/domain/Dataverse/{AnalysisCreateBuilderTests,DocumentIntakeFieldsStagingTests}.cs to v1.3.
+> - **Next intake PR TODO:** move the `Mutual v1.2` fixture strings in tests/unit/domain/Dataverse/{AnalysisCreateBuilderTests,DocumentIntakeFieldsStagingTests}.cs to v1.3 (en dash in both). Bundle it with the next real intake PR off master (no hygiene-only PRs). This work branch is ~493 commits behind master and lacks #3857, so don't make the change here.
 > - `C:\wtv13` (#3857 head, merged) can be removed via Remove-WorktreeSafe.ps1 once nothing more is run from it.
-> - Owner items open: A1–A8 (task 029 E2E), B1–B4, C1–C4, D1–D3, E2 (`notes/owner-action-items-2026-12-06.md`). Then close tasks 018/029 and tell consolidation-r1 Phase 1 closed. #3858 next-round.
+> - Owner items open: A1–A8 (task 029 E2E), B1–B4, C1–C4, D1–D3 (`notes/owner-action-items-2026-12-06.md`). Then close tasks 018/029 and tell consolidation-r1 Phase 1 closed. #3858 next-round.
 
 ## Quick Recovery
 | Field | Value |
