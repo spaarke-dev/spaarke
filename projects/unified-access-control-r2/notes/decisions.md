@@ -1078,3 +1078,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **(b) Write the source type at create:** an internal `[JsonIgnore]` member, and the same for the .eml. A failed follow-up update would leave the document LinkedOnly, so a later secure or Restricted re-file of C would leave it on the looser record.
   - **Fallback if create can't take it:** an Error log plus repair by the 158 sweep or the reconcile.
   - **Next:** I check the new commits myself before the merge go.
+- **2026-12-09: data-onboarding approver-role live check PASSED on dev (f87c9847a8).**
+  - Same-unit file owned by the OTHER team returns 403; the approver team's own returns 200. So Basic depth is confirmed. All test rows removed.
+  - Gotcha: a team can't own a row unless it holds Read on the table (0x80040299), so the role goes on the approver team before any batch is filed (guide §7.6).
+  - **Open (uac-r2 to check):** base roles Core/Basic grant `prvReadsprk_ProcessingJob` at Deep, which predates this work. Check what a processing-job row carries (names, ids, payload) before calling it acceptable or filing it.
