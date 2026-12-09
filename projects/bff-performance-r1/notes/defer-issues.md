@@ -71,6 +71,33 @@ current file (the version sent may be gone; that is why the bell fired) and say 
 **Blockers**: none
 **Related**: task 020 (#archive-pin), task 021 (`notes/task-021-notes.md`)
 
+### ISS-003 — Document telemetry metrics are never exported to Application Insights
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-09 |
+| **Source** | Task 004 (found while registering the communication meter) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3994 |
+
+**Description**
+
+Pre-existing and outside this project's scope. The document telemetry class creates its own metrics meter, but the telemetry setup never registers that meter for export, so every metric recorded on it is created and dropped. The document metrics never appear in `customMetrics`, so nobody can chart or alert on them. Task 004 fixed the same gap for the communication meter (commit 21e43ea31a). Severity: low.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Infrastructure/DI/TelemetryModule.cs` (the list of registered meters)
+- `src/server/api/Sprk.Bff.Api/Telemetry/DocumentTelemetry.cs` (meter name "Sprk.Bff.Api.Document"; the name constant is private)
+
+**Suggested fix** (if known)
+
+Register the meter (make the name constant accessible, as the other telemetry classes do), after checking that its tags carry no user data and have bounded values; add a test that the meter is registered.
+
+**Estimated effort**: under 1 hour
+**Blockers**: none
+**Related**: task 004 (`notes/task-004-notes.md`)
+
 ---
 
 ## In Progress
