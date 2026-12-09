@@ -23,7 +23,7 @@
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
 | 031 | Run-row read rule: admins, starter, document access | 3 Run record | 🔲 [open] | 030 | — |
 | 032 | No empty analysis row; delete dead AI code | 3 Run record | ✅ [done] | none | Group B |
-| 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | 🔄 [wip] | none (stamp check first) | Group B |
+| 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | ✅ [done] | none (stamp check first) | Group B |
 | 034 | Deploy Phase 3 to dev; measure run-row load | 3 Run record | 🔲 [open] | 030, 031, 032, 033 | — (deploy, uac-r2) |
 | 040 | Similar documents callable as the caller | 4 D6 | ✅ [done] | none | Group B |
 | 041 | Party names on the files index | 4 D6 | ✅ [done] | none | Group B |

@@ -80,3 +80,4 @@
 - #3944 merge: a go relayed by specialist-legal-agents-r1 was not taken as owner approval; asked the owner directly.
 - 021 (local 446013817e): facades ratchet notice sent to mcp-r2 and intake-r1. Deny-list = IRagService and its search types; baseline 4 handlers (task 050); Api/Mcp has 0 violations. Replies: pending.
 - mcp-r2 reply (021): no open branch adds IRagService under Api/Mcp (master has 0; their only open PR #3976 changes the list_tasks and create_task input schema). OK to land after #3944. Condition: notice before 051/052 add deny-list entries.
+- acclerator-r1: D7-1 complete. #3974 merged (9331227165, 2026-12-09 01:28Z) and deleted Mutual v1.2; the declared standard and the BFF pin are v1.3, live on dev. FYI: intake's "Build Intake Engine Image" workflow fails on master at the Trivy SARIF upload ("Resource not accessible by integration", likely the repo going private). Reported to intake as theirs.

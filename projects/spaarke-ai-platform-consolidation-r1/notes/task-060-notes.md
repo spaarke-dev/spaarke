@@ -18,7 +18,7 @@
 
 ## Deviations
 - **CAPABILITY-INDEX not edited.** The POML names a "CAPABILITY-INDEX durable row", but none exists: row 34 is intake harness routing and row 36 is run status reads. Task 063, which extracts the runner, is where a durable-runner row belongs. Adding one now would point at code that does not exist yet.
-- **Compliance row for the no-third-host ArchTest** was added after task 022 landed (d147324b08): `NoThirdDurableHostGuardTests` in the docs/adr Compliance table (the .claude twin has no Compliance table).
+- **Compliance row for the no-third-host ArchTest** was added after task 022 landed (d147324b08): `NoThirdDurableHostGuardTests` in the Compliance tables of both twins (docs/adr and .claude/adr).
 - **Scope wording added** (not in the POML): "Single-step or batch ADR-004 work (including chunked job handlers) is not a durable workflow". The rules engine project's design lists "BFF chunked `IJobHandler` fan-out" as one candidate host for docket build (its D-DK-19, decided by a volume test). Without this line, "no fan-out on the BFF runner" could be read as banning that option, which the owner has not decided. Escalation check: the rules engine project has written no conflicting host rule; it defers to its volume test and owner approval.
 
 ## Merge
