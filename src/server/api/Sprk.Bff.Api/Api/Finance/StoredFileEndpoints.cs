@@ -877,6 +877,14 @@ public sealed class StoredFileAccessFilter : IEndpointFilter
             return StoredFileDownloadDecision.NotFound;
         }
 
+        // An onboarding report (an import batch's validation report) is not a finance file: this eBilling route never serves it, whoever
+        // holds Read on the batch (spaarke-data-onboarding-r1 task 036c, agreed with ebilling-r1). A report download, if one is built,
+        // is its own onboarding route behind the approver capability.
+        if (row.Purpose == StoredFilePurpose.ImportReport)
+        {
+            return StoredFileDownloadDecision.NotFound;
+        }
+
         // A copy whose source is a communication but no document has no source this rule can check (design v5.5 retired that
         // shape): refused, never served on the parent's Read alone.
         if (row.SourceCommunicationId is not null && row.SourceDocumentId is null)

@@ -167,6 +167,11 @@ Pass 2 found no F-class defect in authorization, four-eyes, the item-(l) check, 
 
 Known limits recorded: K2, a lost race whose winning approval has already moved the batch on (Approved→Loading/Staged) before the re-read answers 409 (fails closed); K1, the store accepts any approve-coded Authorized record regarding the batch, not one matching the row's values (only our own service passes the id, always its own key's record); K4, with four-eyes off and more than 500 stage runs the record lists no runs (four-eyes on refuses correctly).
 
+## ebilling-r1 review of the stored-file use (2026-12-09): OK
+
+- `CreateForAppAsync` is the intended path (a caller that has already authorized the work); the row's owner is the approver team (`ImportBatchFilingLookups`). `FlipToServableAsync`, the reconcile job (maps ImportBatch to `onboarding-reports`) and retention (the batch's lifetime) assume no billing parent. The report reader has no findings.
+- Cardinality: the file id is keyed on batch + report hash only (`OnboardingApprovalService` ~:140), so there is ONE stored file per (batch, report), not one per approval attempt. Any approver's attempt on the same report reuses the row, which keeps the first attempt's approver as `sprk_createdbyperson`; the Decision Record names the real approver. A report copied by an attempt that then lost the transition stays Servable under the batch beside a later cycle's report; nothing assumes one file per batch.
+- Decided (fail closed): the generic eBilling download route `GET /api/finance/files/{fileId}/content` never serves `ImportReport` (`StoredFileEndpoints.DecideRowAsync`; the uniform 404, after the parent Read check, as the copy rule). Before, any internal caller with Read on the batch could download it, behind the eBilling kill switch. Test `ImportReport_WithBatchRead_404`. A report download, if wanted, is its own onboarding route behind the approver capability (out of scope).
 ## Out of scope
 
 Item (k) (task 045), batch create (048, and item f's implementation), stage start (042), the report download route, the role changes for (b)/(j).
