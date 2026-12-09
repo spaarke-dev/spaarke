@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace Spaarke.Dataverse.Onboarding;
 
 /// <summary>
@@ -163,13 +160,10 @@ public static class ImportBatchStateMachine
     /// The hash of a stored trigger policy: SHA-256 of the UTF-8 bytes of <paramref name="canonicalPolicy"/> (the batch stores the
     /// canonical expanded policy, written once by the job at validate), as lowercase hex.
     /// </summary>
-    /// <remarks>Task 040 owns the policy contract and its hash; when it lands, this method delegates to it. Until then a stored policy
-    /// that task 040's hash would not reproduce fails closed (the approval no longer holds).</remarks>
-    public static string PolicyHashOf(string canonicalPolicy)
-    {
-        ArgumentNullException.ThrowIfNull(canonicalPolicy);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalPolicy)));
-    }
+    /// <remarks>The one hash definition is <see cref="ImportTriggerPolicy.HashOfCanonicalJson"/> (task 040); this delegates to it. It
+    /// hashes the stored text as it is, so a consumer that parses the text (<see cref="ImportTriggerPolicy.ParseApproved"/>) and gets
+    /// the approved hash back has read exactly the canonical text that was approved.</remarks>
+    public static string PolicyHashOf(string canonicalPolicy) => ImportTriggerPolicy.HashOfCanonicalJson(canonicalPolicy);
 
     /// <summary>
     /// True when the baseline pass completed (<paramref name="passCompletedOn"/> is set) and the counts a person confirmed
