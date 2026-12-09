@@ -3562,6 +3562,13 @@ public static class ExternalProjectDataEndpoints
     /// <see cref="ExternalDataService.UpdateEventAsync"/>, of ONLY the allow-listed columns
     /// (<see cref="BuildEventUpdateWithReassign"/>).</para>
     /// <para>Any status may be set; its <c>statecode</c> is written with it (<see cref="Spaarke.Dataverse.EventStatusCode.GetStateCode"/>).</para>
+    /// <para><b>#3933 (ADR-002, one owner per invariant).</b> The status triple and the due date are built by their one owner,
+    /// <see cref="Spaarke.Dataverse.EventStateColumns"/>. A due date brings the reschedule stamps (rescheduled-by = the caller's
+    /// contact, left out when there is none). A move to Completed from another status brings the completion date
+    /// (<see cref="Sprk.Bff.Api.Services.Events.EventsCapability.CompletionDateForCallerAsync"/>) and, after the write, the Completed
+    /// event log (<see cref="Sprk.Bff.Api.Services.Events.EventsCapability.LogCompletionAsync"/>), as the complete core does. Whether it
+    /// is a transition is judged on the CURRENT status, read in (4): the full read when a reassign or due-date rule needs it, else
+    /// <see cref="ExternalDataService.GetEventStatusAsync"/> (the status column alone).</para>
     /// <para><b>Reassign</b> (R4 task 014c, owner option (a) "match internal reassign"; uac-r2 conditions). A non-null
     /// <c>assignedToContactId</c>, after (3): (a) the role's Contact Read ceiling (<see cref="WorkforceRoleCeilingGate.AssignEventContact"/>)
     /// before any assignable set is asked — refused is 403 <c>event_assign</c>; (b) open work only, judged on the event's CURRENT
@@ -3655,11 +3662,27 @@ public static class ExternalProjectDataEndpoints
 
         // (4) The app-only read of the event's own fields, once, only when a rule needs it — after the right check (G5).
         // #3933: a move to Completed needs the CURRENT status too, so the completion (its date and event log, the complete core's
-        // side effects) is recorded only on the transition, never re-dated on an event that is already Completed.
+        // side effects) is recorded only on the transition, never re-dated on an event that is already Completed. When no other
+        // rule needs the full read, that is ONE read of the status column alone (GetEventStatusAsync): it applies none of the
+        // lists' rules, so the PATCH answers as it did before #3933 (a missing row is the 404 the write would give; only a read
+        // that fails is the 503, and then nothing is written).
         var clearsDueDate = request.DueDateSent && request.SprkDuedate is null;
         var setsCompleted = request.StatusSent && request.SprkStatus == Spaarke.Dataverse.EventStatusCode.Completed;
         int? previousStatus = null;
-        if (clearsDueDate || reassignTo is not null || setsCompleted)
+        if (setsCompleted && !clearsDueDate && reassignTo is null)
+        {
+            try
+            {
+                if (await dataService.GetEventStatusAsync(id, ct) is not { } status)
+                    return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+                previousStatus = status.Status;
+            }
+            catch (ExternalDataService.DataverseUnavailableException)
+            {
+                return EventUnavailable();
+            }
+        }
+        else if (clearsDueDate || reassignTo is not null)
         {
             try
             {

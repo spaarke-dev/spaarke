@@ -2074,7 +2074,7 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
     /// <summary>Clears per-test state. The fixture is class-scoped, so tests must not leak into each other.</summary>
     public void Reset()
     {
-        Events.Reset();
+        Events.Invocations.Clear();
         Data.Reset();
         ContactAccess.Reset();
         Probe.Reset();
@@ -2271,6 +2271,19 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             });
         }
 
+        /// <summary>#3933: the status-only read of a move to Completed (from <see cref="EventsById"/>; absent: the row is gone).</summary>
+        public int EventStatusReads { get; private set; }
+        public bool EventStatusFault { get; set; }
+
+        public override Task<ExternalDataService.EventStatusRead?> GetEventStatusAsync(Guid eventId, CancellationToken ct = default)
+        {
+            EventStatusReads++;
+            if (EventStatusFault)
+                throw new ExternalDataService.DataverseUnavailableException("test: the event status could not be read");
+            return Task.FromResult<ExternalDataService.EventStatusRead?>(
+                EventsById.TryGetValue(eventId, out var dto) ? new ExternalDataService.EventStatusRead(dto.SprkStatus) : null);
+        }
+
         public override Task<IReadOnlyList<ExternalDataService.EventTypeOption>> GetEventTypesAsync(CancellationToken ct = default)
         {
             EventTypeReads++;
@@ -2349,6 +2362,8 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             EventsById.Clear();
             EventByIdTruncated = false;
             EventByIdReads = 0;
+            EventStatusReads = 0;
+            EventStatusFault = false;
             EventTypes.Clear();
             EventTypes.Add(TaskType);
             EventTypesFault = false;

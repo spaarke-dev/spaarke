@@ -3,9 +3,11 @@ using System.Globalization;
 namespace Spaarke.Dataverse;
 
 /// <summary>
-/// THE one writer of <c>sprk_event</c>'s status triple (<c>statuscode</c>, <c>statecode</c>, <c>sprk_completeddate</c>) and its due
-/// date (<c>sprk_duedate</c>, with the reschedule stamps) on an UPDATE (GitHub #3933, ADR-002: one server-side owner per invariant).
-/// Every BFF route that changes them builds its payload here and keeps its own identity and checks: the complete core
+/// The one writer, among the BFF's typed routes, of <c>sprk_event</c>'s status triple (<c>statuscode</c>, <c>statecode</c>,
+/// <c>sprk_completeddate</c>) and its due date (<c>sprk_duedate</c>, with the reschedule stamps) on an UPDATE (GitHub #3933, ADR-002:
+/// one server-side owner per invariant). The generic pass-through writers (the chat update tool, the UpdateRecord seam, the email
+/// proposal apply) are not routed here yet (a known limit, #4007). Every typed route that changes them builds its payload here and
+/// keeps its own identity and checks: the complete core
 /// (<c>DataverseWebApiService.UpdateEventStatusAsync</c>), the narrow due-date/assignee write (<c>EventDueAssigneeWrite</c>), the
 /// External SPA event PATCH, and the communication task apply and undo.
 /// </summary>

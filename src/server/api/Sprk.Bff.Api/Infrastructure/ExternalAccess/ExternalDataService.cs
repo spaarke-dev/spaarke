@@ -2294,6 +2294,34 @@ public class ExternalDataService
         return $"sprk_events?$filter={filter}&$select={EventSelect()}";
     }
 
+    /// <summary>An event's current <c>statuscode</c>, from ONE row read.</summary>
+    /// <param name="Status">The status; null when it is not a readable number.</param>
+    public readonly record struct EventStatusRead(int? Status);
+
+    /// <summary>
+    /// #3933: the CURRENT status of one event, ONE app-only read of that column only, for the event PATCH's move to Completed (the
+    /// completion's date and event log are recorded only on the transition). It applies none of the lists' rules: the route has
+    /// already checked the caller's read and edit rights on the row (G5), and the value only decides the side effects, never the
+    /// answer's body. Null when the row does not exist (the uniform 404); a read that FAILS throws, so the route answers 503 and
+    /// nothing is written.
+    /// </summary>
+    /// <remarks><c>virtual</c> per ADR-038 section 4 (substitution seam).</remarks>
+    /// <exception cref="DataverseUnavailableException">The read could not be completed.</exception>
+    public virtual async Task<EventStatusRead?> GetEventStatusAsync(Guid eventId, CancellationToken ct = default)
+    {
+        if (eventId == Guid.Empty)
+            throw new ArgumentException("Event id must be a non-empty GUID.", nameof(eventId));
+
+        var row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(
+            $"{GetApiUrl()}/sprk_events({eventId})?$select={EventStateColumns.StatusCode}", ct);
+        if (row is null) return null;
+
+        return new EventStatusRead(row.TryGetValue(EventStateColumns.StatusCode, out var status)
+                                   && status.ValueKind == JsonValueKind.Number && status.TryGetInt32(out var code)
+            ? code
+            : null);
+    }
+
     /// <summary>The events read shared by the lists and the single read: page, withhold, hide, follow the invoice chain.</summary>
     private async Task<ExternalCollectionResponse<ExternalEventDto>> ReadEventRowsAsync(
         string url, CallerPrincipal caller, string scope, CancellationToken ct)
@@ -3794,11 +3822,12 @@ public class ExternalDataService
     /// <para><b>#3933 (ADR-002, one owner per invariant).</b> The status and the due date are written by their one owner,
     /// <see cref="EventStateColumns"/>, as on every internal route: a due date brings its reschedule stamps
     /// (<c>sprk_rescheduleddate</c>, and <c>sprk_rescheduledby</c> = <paramref name="rescheduledByContactId"/> when it is a contact),
-    /// and a move to Completed brings <paramref name="completedDate"/>, which the route passes only when the event was not already
-    /// Completed (the complete core's transition). The route runs the completion's event log after the write.</para>
+    /// and a status brings its paired <c>statecode</c>. A move to Completed carries no completion date HERE: whether it is a
+    /// transition needs the event's current status, which only the route reads, so the route adds the date through the same owner
+    /// (<see cref="EventStateColumns.AddStatus"/>) and writes the completion's event log after the write.</para>
     /// </summary>
     internal static Dictionary<string, object?> BuildEventUpdatePayload(
-        UpdateExternalEventRequest request, DateTimeOffset now, Guid? rescheduledByContactId = null, DateOnly? completedDate = null)
+        UpdateExternalEventRequest request, DateTimeOffset now, Guid? rescheduledByContactId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.EventTypeIdSent)
@@ -3834,7 +3863,7 @@ public class ExternalDataService
         {
             if (request.SprkStatus is not { } status || !EventStatusCode.IsDefined(status))
                 throw new ArgumentOutOfRangeException(nameof(request), request.SprkStatus, "sprk_status must be a sprk_event statuscode.");
-            EventStateColumns.AddStatus(body, status, status == EventStatusCode.Completed ? completedDate : null);
+            EventStateColumns.AddStatus(body, status);
         }
 
         return body;

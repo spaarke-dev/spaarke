@@ -2265,7 +2265,8 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
             "{\"sprk_name\":\"x\",\"sprk_description\":\"\",\"sprk_status\":659490002,\"sprk_duedate\":\"2026-12-01\","
             + "\"ownerid\":\"o\",\"sprk_issecure\":true}")!;
 
-        var payload = ExternalDataService.BuildEventUpdatePayload(request);
+        var now = new DateTimeOffset(2026, 11, 16, 9, 30, 15, TimeSpan.Zero);
+        var payload = ExternalDataService.BuildEventUpdatePayload(request, now, ContactId);
 
         payload.Keys.Should().BeSubsetOf(ExternalDataService.EventUpdateColumns);
         payload.Should().BeEquivalentTo(new Dictionary<string, object?>
@@ -2274,13 +2275,19 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
             ["sprk_description"] = null,
             ["statuscode"] = EventStatusCode.Completed,
             ["statecode"] = EventStatusCode.GetStateCode(EventStatusCode.Completed),
+            // #3933: the owner's reschedule stamps of a due date. A move to Completed carries no completion date from the builder:
+            // the route adds it on the transition only (Issue3933_EventStateOneOwnerTests).
             ["sprk_duedate"] = "2026-12-01",
+            ["sprk_rescheduleddate"] = "2026-11-16T09:30:15Z",
+            ["sprk_RescheduledBy@odata.bind"] = $"/contacts({ContactId:D})",
         });
         // R4 task 014c: + the three reassign columns, named exactly as EventDueAssigneeWrite.BuildPatchJson emits them (uac-r2
-        // condition: ONLY these; never ownership, the core-ancestor stamp, sprk_accesspermission or sprk_issecure).
+        // condition: ONLY these; never ownership, the core-ancestor stamp, sprk_accesspermission or sprk_issecure). #3933: + the
+        // owner's completion date and reschedule stamps (date and audit columns only).
         ExternalDataService.EventUpdateColumns.Should().BeEquivalentTo(
             "sprk_eventname", "sprk_duedate", "sprk_priority", "sprk_description", "statuscode", "statecode",
-            "sprk_AssignedTo@odata.bind", "sprk_reassigneddate", "sprk_ReassignedBy@odata.bind");
+            "sprk_AssignedTo@odata.bind", "sprk_reassigneddate", "sprk_ReassignedBy@odata.bind",
+            "sprk_completeddate", "sprk_rescheduleddate", "sprk_RescheduledBy@odata.bind");
         ExternalDataService.EventUpdateColumns.Should().NotContain(c =>
             c.Contains("owner", StringComparison.OrdinalIgnoreCase) || c.Contains("ancestor", StringComparison.OrdinalIgnoreCase)
             || c.Contains("accesspermission", StringComparison.OrdinalIgnoreCase) || c.Contains("issecure", StringComparison.OrdinalIgnoreCase));
@@ -2293,7 +2300,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         var request = JsonSerializer.Deserialize<UpdateExternalEventRequest>(
             "{\"sprk_name\":\"x\",\"assignedToContactId\":\"a0140000-0000-4000-8000-00000000e0c2\"}")!;
 
-        ExternalDataService.BuildEventUpdatePayload(request).Keys.Should().Equal("sprk_eventname");
+        ExternalDataService.BuildEventUpdatePayload(request, DateTimeOffset.UnixEpoch).Keys.Should().Equal("sprk_eventname");
     }
 
     [Theory]
@@ -2305,7 +2312,7 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
     {
         var request = JsonSerializer.Deserialize<UpdateExternalEventRequest>(body)!;
 
-        var act = () => ExternalDataService.BuildEventUpdatePayload(request);
+        var act = () => ExternalDataService.BuildEventUpdatePayload(request, DateTimeOffset.UnixEpoch);
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }

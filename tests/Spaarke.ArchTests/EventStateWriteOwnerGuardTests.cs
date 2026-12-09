@@ -87,7 +87,7 @@ public sealed class EventStateWriteOwnerGuardTests
                 ["src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs"] =
                     (5, "sprk_todo's create and settle (status, statecode, due date), not sprk_event."),
                 ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] =
-                    (7, "sprk_document, sprk_analysis, sprk_processingjob, sprk_emailartifact and sprk_attachmentartifact creates, not sprk_event."),
+                    (7, "sprk_document (create and UpdateDocumentAsync), sprk_analysis, sprk_processingjob, sprk_emailartifact and sprk_attachmentartifact writes, not sprk_event."),
                 ["src/server/api/Sprk.Bff.Api/Services/Signals/RuleBodyDescriber.cs"] =
                     (3, "Not a write: a column → words label map for rule descriptions (the detector reads its initializer as one)."),
                 // ── A value that is never written ──
