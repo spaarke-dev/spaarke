@@ -67,7 +67,9 @@ LINT_CAP="${POST_EDIT_LINT_TIMEOUT:-60}"
 STATE_DIR="${TMPDIR:-/tmp}/post-edit-lint"
 mkdir -p "$STATE_DIR" 2>/dev/null || true
 KEY="${FILE//[^A-Za-z0-9]/_}"
-KEY="${KEY: -150}"
+# Keep the tail of a long path. Guarded: `${KEY: -150}` on a shorter string is EMPTY in bash, which made
+# every file share one stamp, so an edit of file B cancelled file A's lint (found live 2026-12-09).
+if [ "${#KEY}" -gt 150 ]; then KEY="${KEY: -150}"; fi
 STAMP="$STATE_DIR/$KEY.stamp"
 echo "$$" >"$STAMP" 2>/dev/null || true
 sleep "${POST_EDIT_LINT_DEBOUNCE:-2}"
