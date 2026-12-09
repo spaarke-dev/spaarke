@@ -47,6 +47,20 @@
     Task 036a: pass -IncludeDecisionRecordLookup to the script (section D), and the world holds the Decision Record subject lookup.
     Without it the world has no such lookup: any read of it would answer 404, and the script must not read it.
 
+.PARAMETER IncludeStoredFile
+    Pass -IncludeStoredFile to the script (section C), and the world holds sprk_storedfile, its purpose choice (100000000 to 100000004)
+    and the secured parent lookup sprk_storedfile.sprk_importbatch with both permission rows.
+
+.PARAMETER Audited
+    Column auditing (owner decision 2026-12-08): the lookups the script audits (sprk_approval, sprk_crosswalksignoff, the four person
+    lookups, sprk_processingjob.sprk_importbatch, sprk_storedfile.sprk_importbatch, sprk_decisionrecord.sprk_regardingimportbatch)
+    start with IsAuditEnabled ON. Default: OFF, as DEV is today. A lookup the fake creates always starts off. Every PUT that turns
+    auditing on is counted: "RUNNER-RUN-n-AUDITPUTS: n" per run and one "RUNNER-AUDITPUT: table.column" per audit-changing PUT of the last run;
+    the final world is "RUNNER-AUDIT: table.column on|off" for every lookup of the list.
+
+.PARAMETER AuditOffKey
+    With -Audited: one "table.column" (of the audited list, present in the world) that starts OFF.
+
 .PARAMETER Runs
     How many times the script runs in this process, against the same (mutating) world.
 
@@ -68,6 +82,9 @@ param(
         'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'MissingPermission', 'WrongPermission',
         'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
+    [switch]$IncludeStoredFile,
+    [switch]$Audited,
+    [string]$AuditOffKey = '',
     [int]$Runs = 1,
     [switch]$DryRun,
     [switch]$VerifyOnly,
@@ -75,6 +92,7 @@ param(
     [string]$Url = 'https://spaarkedev1.crm.dynamics.com'
 )
 $global:FakeScenario = $Scenario
+$global:FakeIncludeStoredFile = [bool]$IncludeStoredFile
 $global:FakeReads = [System.Collections.Generic.List[string]]::new()
 
 $global:FakeWrites = [System.Collections.Generic.List[string]]::new()
@@ -144,6 +162,11 @@ if ($IncludeDecisionRecordLookup) {
     $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'] = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Archive = 'RemoveLink' }
     if ($Scenario -eq 'BadDecisionArchive') { $global:FakeAttrs['sprk_decisionrecord.sprk_regardingimportbatch'].Archive = 'NoCascade' }
 }
+if ($IncludeStoredFile) {
+    $global:FakeAttrs['sprk_storedfile.sprk_importbatch'] = @{ Type = 'Lookup'; Target = 'sprk_importbatch'; Delete = 'RemoveLink'; Secured = $true }
+    Add-FakePerm 'prof-writer' 'sprk_storedfile' $b 4 4 4
+    Add-FakePerm 'prof-reader' 'sprk_storedfile' $b 4 0 0
+}
 if ($Scenario -in 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong') {
     foreach ($c in $newCols) { $global:FakeAttrs.Remove("$b.$c") }
     $global:FakeAttrs["$b.sprk_batchstatus"].Options = $statusLabels[0..9]
@@ -167,6 +190,16 @@ if ($Scenario -eq 'MigrationOnReader') { $global:FakeMembers['prof-reader'] += [
 if ($Scenario -eq 'MissingColumn') { $global:FakeAttrs.Remove("$b.sprk_willraisecount") }
 # The batch table's Web API entity set: what the C# pins, or (DerivedEntitySet) what Dataverse derives when the create sets none.
 $global:FakeBatchEntitySet = if ($Scenario -eq 'DerivedEntitySet') { 'sprk_importbatchs' } else { 'sprk_importbatches' }
+
+# Column auditing: the nine lookups the script audits start ON with -Audited, else OFF (DEV today). Every other column, and any lookup the
+# fake creates, starts off. $FakeAuditPuts records each PUT that turned auditing on (cleared per run).
+$global:FakeAuditKeys = @("$b.sprk_approval", "$b.sprk_crosswalksignoff") + @($personCols | ForEach-Object { "$b.$_" }) + @("$j.sprk_importbatch", 'sprk_storedfile.sprk_importbatch', 'sprk_decisionrecord.sprk_regardingimportbatch')
+foreach ($k in $global:FakeAuditKeys) { if ($global:FakeAttrs.ContainsKey($k)) { $global:FakeAttrs[$k].Audit = [bool]$Audited } }
+if ($AuditOffKey) {
+    if (-not $global:FakeAttrs.ContainsKey($AuditOffKey)) { throw "FAKE: -AuditOffKey '$AuditOffKey' is not a column of the world" }
+    $global:FakeAttrs[$AuditOffKey].Audit = $false
+}
+$global:FakeAuditPuts = [System.Collections.Generic.List[string]]::new()
 
 # The picklist options as value / label pairs (a local choice numbers 100000000.. in label order; the job type is 0..).
 foreach ($k in @($global:FakeAttrs.Keys)) {
@@ -210,9 +243,13 @@ function global:Invoke-RestMethod {
             if (-not $a -or -not $a.OptionList) { throw "FAKE: InsertOptionValue on a column the world does not hold as a local choice" }
             $a.OptionList.Add([pscustomobject]@{ Value = [int]$json.Value; Label = [string]$json.Label.LocalizedLabels[0].Label })
         }
-        # A column secured (the script GETs the lookup, sets IsSecured and PUTs it back).
+        # A lookup column PUT (the script GETs the lookup, changes IsSecured or IsAuditEnabled and PUTs the whole column back).
         elseif ($Method -eq 'PUT' -and $p -match "^EntityDefinitions\(LogicalName='(\w+)'\)/Attributes\(LogicalName='(\w+)'\)/Microsoft\.Dynamics\.CRM\.LookupAttributeMetadata$") {
-            $global:FakeAttrs["$($Matches[1]).$($Matches[2])"].Secured = [bool]$json.IsSecured
+            $key = "$($Matches[1]).$($Matches[2])"
+            $global:FakeAttrs[$key].Secured = [bool]$json.IsSecured
+            $auditNow = [bool]$json.IsAuditEnabled.Value
+            if ($auditNow -and -not [bool]$global:FakeAttrs[$key].Audit) { $global:FakeAuditPuts.Add($key) }
+            $global:FakeAttrs[$key].Audit = $auditNow
         }
         # A table definition PUT (auditing, entity set name): the batch table's entity set takes the body's value.
         elseif ($Method -eq 'PUT' -and $p -eq 'EntityDefinitions(meta-sprk_importbatch)') {
@@ -237,7 +274,7 @@ function global:Invoke-RestMethod {
         $o = [pscustomobject]@{
             LogicalName = $c; AttributeType = $a.Type; MetadataId = "meta-$c"
             MaxLength = $a.MaxLength; RequiredLevel = [pscustomobject]@{ Value = $(if ($a.Required) { $a.Required } else { 'None' }) }
-            Targets = @($a.Target); IsSecured = [bool]$a.Secured
+            Targets = @($a.Target); IsSecured = [bool]$a.Secured; IsAuditEnabled = [pscustomobject]@{ Value = [bool]$a.Audit }
             CanBeSecuredForRead = $true; CanBeSecuredForCreate = $true; CanBeSecuredForUpdate = $true
         }
         if ($a.Type -eq 'Picklist') {
@@ -259,10 +296,15 @@ function global:Invoke-RestMethod {
     }
     if ($p -match "^EntityDefinitions\(LogicalName='(\w+)'\)(\?.*)?$") {
         $t = $Matches[1]
-        if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord', 'systemuser') {
+        if ($t -in 'sprk_importbatch', 'sprk_processingjob', 'sprk_decisionrecord', 'systemuser' -or ($global:FakeIncludeStoredFile -and $t -eq 'sprk_storedfile')) {
             return [pscustomobject]@{ LogicalName = $t; OwnershipType = 'UserOwned'; PrimaryNameAttribute = 'sprk_name'; IsAuditEnabled = [pscustomobject]@{ Value = $true }; MetadataId = "meta-$t"; EntitySetName = $(if ($t -eq 'sprk_importbatch') { $global:FakeBatchEntitySet } else { "${t}s" }) }
         }
         New-FakeNotFound
+    }
+    # Section C: ebilling-r1's purpose choice with 100000004 already present (the insert is not what these tests are about).
+    if ($global:FakeIncludeStoredFile -and $p -eq "GlobalOptionSetDefinitions(Name='sprk_storedfilepurpose')/Microsoft.Dynamics.CRM.OptionSetMetadata") {
+        $purposes = @{ 100000000 = 'Procedure source'; 100000001 = 'Invoice PDF'; 100000002 = 'Invoice supporting file'; 100000003 = 'Export file'; 100000004 = 'Import report' }
+        return [pscustomobject]@{ Options = @($purposes.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ Value = $_; Label = (New-FakeLabel $purposes[$_]) } }) }
     }
     # Field security: the profile pair, its members and the permission rows.
     if ($p -match "^fieldsecurityprofiles\?.*name eq '([^']+)'") {
@@ -286,15 +328,19 @@ if ($VerifyOnly) { $extra.VerifyOnly = $true }
 if ($MigrationClientId) { $extra.MigrationClientId = $MigrationAppId }
 for ($run = 1; $run -le $Runs; $run++) {
     $global:FakeWrites.Clear()
+    $global:FakeAuditPuts.Clear()
     "RUNNER-RUN-BEGIN: $run"
-    & $ScriptPath -DataverseUrl $Url -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup @extra
+    & $ScriptPath -DataverseUrl $Url -IncludeDecisionRecordLookup:$IncludeDecisionRecordLookup -IncludeStoredFile:$IncludeStoredFile @extra
     "RUNNER-RUN-$run-EXIT: $LASTEXITCODE"
     "RUNNER-RUN-$run-NONGET: $($global:FakeWrites.Count)"
+    "RUNNER-RUN-$run-AUDITPUTS: $($global:FakeAuditPuts.Count)"
 }
 "RUNNER-EXIT: $LASTEXITCODE"
 "RUNNER-DRLOOKUPREADS: $(@($global:FakeReads | Where-Object { $_ -match 'sprk_regardingimportbatch' }).Count)"
 "RUNNER-NONGET: $($global:FakeWrites.Count)"
 $global:FakeWrites | ForEach-Object { "RUNNER-WRITE: $_" }
+$global:FakeAuditPuts | ForEach-Object { "RUNNER-AUDITPUT: $_" }
+$global:FakeAuditKeys | Where-Object { $global:FakeAttrs.ContainsKey($_) } | ForEach-Object { "RUNNER-AUDIT: $_ $(if ($global:FakeAttrs[$_].Audit) { 'on' } else { 'off' })" }
 $global:FakeAttrs.Keys | Where-Object { $_ -like "$b.*" } | Sort-Object | ForEach-Object { "RUNNER-ATTR: $_ $($global:FakeAttrs[$_].Type)$(if ($global:FakeAttrs[$_].Secured) { ' secured' })" }
 @($global:FakeAttrs["$b.sprk_batchstatus"].OptionList) | Sort-Object Value | ForEach-Object { "RUNNER-STATUS: $($_.Value)=$($_.Label)" }
 $global:FakePerms | ForEach-Object { "RUNNER-PERM: $($global:FakeProfiles[$_.Profile]) $($_.Table).$($_.Column) $($_.canread)/$($_.cancreate)/$($_.canupdate)" }

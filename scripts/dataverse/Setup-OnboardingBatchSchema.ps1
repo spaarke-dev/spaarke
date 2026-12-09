@@ -39,6 +39,11 @@
          created: the shared regarding builder writes an untyped pair for a table the catalog does not name. Without the switch the
          section is only reported as SKIPPED and nothing about the lookup is read or written.
 
+    Column auditing (owner decision 2026-12-08): every lookup this script creates or relies on is audited at the column level
+    (IsAuditEnabled; section E, list $AuditedLookups): the six batch lookups sprk_approval, sprk_crosswalksignoff and the four person
+    lookups, sprk_processingjob.sprk_importbatch, and (with their section switches) sprk_storedfile.sprk_importbatch and
+    sprk_decisionrecord.sprk_regardingimportbatch. A live run switches it on where off; -VerifyOnly fails when it is off.
+
     Writers (ADR-002): every column and lookup is written only by the BFF or the onboarding job through the server write path.
     No plugin, business rule, workflow, calculated column, form or view is created. ADR-015: text and memo columns hold ids, codes,
     hashes, counts and metrics only, never customer row data, source labels or file names.
@@ -64,7 +69,7 @@
     export brings sprk_importbatch, its columns, the processingjob and stored-file additions and the Decision Record lookup into
     SpaarkeMaster, so a customer stamp imports the solution and then runs THIS switch, never the create path. Read calls only (like
     -DryRun); checks that every item exists with the right type, choice values, lookup target and delete behaviour, that the person
-    lookups are field-secured with their profile rows, and (with -MigrationClientId) that the migration identity holds no profile.
+    lookups are field-secured with their profile rows, that each audited lookup has column auditing on, and (with -MigrationClientId) that the migration identity holds no profile.
     Anything missing or different fails loudly: exit 1 for a missing item (every one is listed), exit 2 for a conflicting one; nothing is
     created, changed or published. Pass the same section switches (-IncludeStoredFile, -IncludeDecisionRecordLookup) the DEV apply used.
     Unlike the create path, it may target a customer environment (it writes nothing): pass that environment's -DataverseUrl.
@@ -177,6 +182,18 @@ $PersonLookups = @(
 )
 # Columns of sprk_processingjob the stage-run creator stamps (OnboardingStageRunCreator): they ship in SpaarkeMaster and are only VERIFIED here.
 $JobPersonColumns = @('sprk_createdbyperson', 'sprk_initiatedby')
+
+# Owner decision 2026-12-08: every lookup this script creates is audited at the column level. ONE ordered list: section E switches it on,
+# the Verify step and -VerifyOnly check the same list. Section C / D entries exist only with -IncludeStoredFile / -IncludeDecisionRecordLookup
+# (the same conditions that create those lookups). The person lookups come from $PersonLookups so the two cannot drift.
+$AuditedLookups = @(
+    @{ Table = $Batch; Column = 'sprk_approval'; Section = '' }
+    @{ Table = $Batch; Column = 'sprk_crosswalksignoff'; Section = '' }
+) + @($PersonLookups | ForEach-Object { @{ Table = $Batch; Column = $_.Column; Section = '' } }) + @(
+    @{ Table = $Job; Column = $Batch; Section = '' }
+    @{ Table = $StoredFile; Column = $Batch; Section = 'C' }
+    @{ Table = $Decision; Column = $DecisionBatchLookup; Section = 'D' }
+)
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $DataverseUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -Entity $Batch
 $script:Created = $State.Created
@@ -431,6 +448,33 @@ function Add-SecuredPersonLookup($Spec) {
         if (-not $a) { throw "$Batch.$($Spec.Column) is missing after its create." }
     }
     Invoke-LookupSecurity $Batch $Spec.Column
+}
+
+# The audited lookups this run covers: section C / D entries only when their switch is on (same conditions that create them).
+function Get-ActiveAuditedLookups {
+    return @($AuditedLookups | Where-Object { $_.Section -eq '' -or ($_.Section -eq 'C' -and $IncludeStoredFile) -or ($_.Section -eq 'D' -and $IncludeDecisionRecordLookup) })
+}
+
+# Column-level auditing of ONE lookup: read and, when off, switched on with a full PUT of the column (as Set-LookupSecured does).
+function Set-LookupAudit([string]$Table, [string]$Column) {
+    $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
+    $a = Get-DvOrNull $path -Retries 4
+    if (-not $a) {
+        if ($DryRun) { Write-Host "  WOULD SET auditing on $Table.$Column (after the create)" -ForegroundColor Cyan; $script:Changed.Add("$Table.$Column auditing"); return }
+        throw "$Table.$Column was not found (lookup)."
+    }
+    if ($a.IsAuditEnabled.Value -eq $true) { $script:Skipped.Add("$Table.$Column auditing"); Write-Host "  skipped  $Table.$Column auditing already on" -ForegroundColor Yellow; return }
+    if ($DryRun) { $script:Changed.Add("$Table.$Column auditing"); Write-Host "  WOULD SET auditing on $Table.$Column" -ForegroundColor Cyan; return }
+    $a.IsAuditEnabled.Value = $true
+    Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+    $chk = $null
+    for ($i = 0; $i -lt 12; $i++) {
+        $chk = Get-DvOrNull "$path`?`$select=IsAuditEnabled"
+        if ($chk -and $chk.IsAuditEnabled.Value -eq $true) { break }
+        Start-Sleep -Seconds 5
+    }
+    if (-not $chk -or $chk.IsAuditEnabled.Value -ne $true) { throw "$Table.$Column auditing is still off after the update." }
+    $script:Changed.Add("$Table.$Column auditing"); Write-Host "  CHANGED  $Table.$Column auditing off -> on" -ForegroundColor Green
 }
 
 # Entity-scoped publish of what this run changed (never tenant-wide).
@@ -696,6 +740,10 @@ try {
             -Cascade $DecisionBatchCascade -MenuBehavior 'UseCollectionName'
     }
 
+    # --- E. column-level auditing of the lookups (owner decision 2026-12-08), after every lookup and its field security exists -----
+    Write-Section 'E. Column auditing of the lookups'
+    foreach ($l in Get-ActiveAuditedLookups) { Set-LookupAudit $l.Table $l.Column }
+
     # --- Publish -----------------------------------------------------------------------------------------------------------------
     Write-Section 'Publish'
     Publish-Changes
@@ -759,6 +807,11 @@ try {
                 if (-not $perm) { $bad.Add("$($g.Name) has no permission row on $Batch.$($p.Column)") }
                 elseif ($perm.canread -ne 4 -or $perm.cancreate -ne $g.Write -or $perm.canupdate -ne $g.Write) { $bad.Add("$($g.Name) on $Batch.$($p.Column) is read=$($perm.canread) create=$($perm.cancreate) update=$($perm.canupdate), expected read=4 create=$($g.Write) update=$($g.Write)") }
             }
+        }
+        # Column auditing of every audited lookup (owner decision 2026-12-08).
+        foreach ($l in Get-ActiveAuditedLookups) {
+            $la = Get-DvOrNull "EntityDefinitions(LogicalName='$($l.Table)')/Attributes(LogicalName='$($l.Column)')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=LogicalName,IsAuditEnabled"
+            if (-not $la -or $la.IsAuditEnabled.Value -ne $true) { $bad.Add("$($l.Table).$($l.Column) auditing is off") }
         }
         if ($bad.Count -gt 0) { throw "Verification failed:`n    - $($bad -join "`n    - ")" }
         Write-Host '  all columns, options, lookups and field security read back as planned' -ForegroundColor Green
