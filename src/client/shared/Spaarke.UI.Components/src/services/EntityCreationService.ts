@@ -77,9 +77,9 @@ export interface IFileUploadResult {
   successCount: number;
   /** Number of files that failed. */
   failureCount: number;
-  /** Metadata for successfully uploaded files (drive item IDs). */
+  /** Metadata for successfully uploaded files (drive item IDs), in the order the files were passed in. */
   uploadedFiles: ISpeFileMetadata[];
-  /** Per-file error details. */
+  /** Per-file error details, in the order the files were passed in. */
   errors: Array<{ fileName: string; error: string }>;
 }
 
@@ -108,8 +108,9 @@ export interface IDocumentLinkResult {
   success: boolean;
   linkedCount: number;
   /**
-   * GUIDs of successfully created sprk_document records. A file whose create failed has no entry, so this list is
-   * NOT index-aligned with the files passed in: map a file to its document with `documentIdByClientFileId`.
+   * GUIDs of successfully created sprk_document records, in the order the files were passed in. A file whose create
+   * failed has no entry, so this list is NOT index-aligned with the files passed in: map a file to its document with
+   * `documentIdByClientFileId`.
    */
   createdDocumentIds: string[];
   /**
@@ -156,10 +157,20 @@ export interface ISendEmailResult {
   warning?: string;
 }
 
-/** Progress callback for multi-file uploads. */
+/**
+ * Progress callback for multi-file uploads.
+ *
+ * Files upload concurrently (at most 3 at once, bff-performance-r1 FR-03), so events for
+ * different files interleave. `current` is therefore a COUNT, not a position: the number of files finished (uploaded or
+ * failed) out of `total` when the event fires. It never decreases. An `'uploading'` event reports the count finished
+ * before that file started (it can be 0); a `'complete'` or `'failed'` event includes the file it names. No event fires
+ * for an empty file list.
+ */
 export interface IUploadProgress {
+  /** Files finished (uploaded or failed) out of `total` when this event fired; never decreases. */
   current: number;
   total: number;
+  /** The file this event is about. */
   currentFileName: string;
   status: 'uploading' | 'complete' | 'failed';
   error?: string;
@@ -175,6 +186,40 @@ export interface IUploadProgress {
  * `utils/fetchTypes` instead.
  */
 export type AuthenticatedFetchFn = ResponseFetchFn;
+
+// ---------------------------------------------------------------------------
+// Bounded, order-preserving concurrency (bff-performance-r1 FR-03)
+// ---------------------------------------------------------------------------
+
+/**
+ * Most per-file chains (an upload, or a document create + attach) in flight at once. Before FR-03 every file waited for
+ * the previous one, so Finish time grew by the whole chain per file.
+ */
+const FILE_CHAIN_CONCURRENCY = 3;
+
+/**
+ * Run `worker` over `items` with at most `limit` running at once and return the results in INPUT order, whatever order
+ * they finish in. Callers read position 0 as the primary file (the Analysis wizard), so the order is the contract.
+ *
+ * `worker` must not reject: each caller catches its own failure and returns it as that item's result, so one failed
+ * file never stops the others or loses its place.
+ */
+async function mapInInputOrder<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await worker(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return results;
+}
 
 // ---------------------------------------------------------------------------
 // EntityCreationService
@@ -371,11 +416,15 @@ export class EntityCreationService {
   }
 
   /**
-   * Shared per-file loop for both upload contracts.
+   * Shared per-file upload for both upload contracts.
    *
    * Extracted with the record-keyed cutover so the two cannot drift in progress reporting, error
    * collection, or DriveItem→ISpeFileMetadata mapping. Divergence between two copies of one upload
    * path is a failure this project has already paid for more than once.
+   *
+   * Uploads run concurrently, at most {@link FILE_CHAIN_CONCURRENCY} at once (bff-performance-r1 FR-03).
+   * `uploadedFiles` and `errors` are in the order the files were passed in, whatever order the uploads
+   * finish in; a failed file is in `errors` at its own position among the failures.
    */
   private async _uploadEach(
     files: IUploadedFile[],
@@ -392,18 +441,20 @@ export class EntityCreationService {
       };
     }
 
-    const uploadedFiles: ISpeFileMetadata[] = [];
-    const errors: Array<{ fileName: string; error: string }> = [];
+    // One slot per input file, filled as uploads finish, read back in input order (bff-performance-r1 FR-03).
+    const slots = new Array<{ uploaded: ISpeFileMetadata } | { error: string }>(files.length);
+    let finished = 0;
 
-    for (let i = 0; i < files.length; i++) {
+    const uploadAt = async (i: number): Promise<void> => {
       const file = files[i];
       onProgress?.({
-        current: i + 1,
+        current: finished,
         total: files.length,
         currentFileName: file.name,
         status: 'uploading',
       });
 
+      let slot: { uploaded: ISpeFileMetadata } | { error: string };
       try {
         // The shared client owns URL construction (including encoding the file name) and failure
         // translation.
@@ -416,33 +467,50 @@ export class EntityCreationService {
         // contract that is the only trustworthy value — the caller no longer chooses, so any
         // client-side container is at best a guess and at worst (a secure record) simply wrong.
         // The server always populates it (`ParentReference?.DriveId ?? containerId`).
-        uploadedFiles.push({
-          id: item.id,
-          name: item.name,
-          size: item.size ?? 0,
-          webUrl: item.webUrl,
-          driveId: item.driveId,
-          clientFileId: file.id,
-        });
-
-        onProgress?.({
-          current: i + 1,
-          total: files.length,
-          currentFileName: file.name,
-          status: 'complete',
-        });
+        slot = {
+          uploaded: {
+            id: item.id,
+            name: item.name,
+            size: item.size ?? 0,
+            webUrl: item.webUrl,
+            driveId: item.driveId,
+            clientFileId: file.id,
+          },
+        };
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Upload failed';
-        errors.push({ fileName: file.name, error: message });
-        onProgress?.({
-          current: i + 1,
-          total: files.length,
-          currentFileName: file.name,
-          status: 'failed',
-          error: message,
-        });
+        slot = { error: err instanceof Error ? err.message : 'Upload failed' };
       }
-    }
+
+      slots[i] = slot;
+      finished++;
+      onProgress?.({
+        current: finished,
+        total: files.length,
+        currentFileName: file.name,
+        ...('uploaded' in slot ? { status: 'complete' as const } : { status: 'failed' as const, error: slot.error }),
+      });
+    };
+
+    // Files that share a name (SharePoint compares names case-insensitively) upload one after another in the order the
+    // user chose them, so — as with the old one-by-one loop — the first one keeps the name and a later one gets the
+    // server's name-conflict refusal. Run concurrently, which of them won would depend on network timing.
+    const groups = new Map<string, number[]>();
+    files.forEach((file, i) => {
+      const key = file.name.toLowerCase();
+      const group = groups.get(key);
+      if (group) group.push(i);
+      else groups.set(key, [i]);
+    });
+    await mapInInputOrder(Array.from(groups.values()), FILE_CHAIN_CONCURRENCY, async group => {
+      for (const i of group) await uploadAt(i);
+    });
+
+    const uploadedFiles: ISpeFileMetadata[] = [];
+    const errors: Array<{ fileName: string; error: string }> = [];
+    slots.forEach((slot, i) => {
+      if ('uploaded' in slot) uploadedFiles.push(slot.uploaded);
+      else errors.push({ fileName: files[i].name, error: slot.error });
+    });
 
     return {
       success: uploadedFiles.length > 0,
@@ -481,6 +549,10 @@ export class EntityCreationService {
    * and then its file is ATTACHED by the BFF ({@link attachUploadedFile}), which stamps the SPE pointer
    * (`sprk_graphdriveid` / `sprk_graphitemid`), `sprk_hasfile` and `sprk_filepath` server-side
    * (unified-access-control-r2 task 166 f1). A row whose file the BFF refuses is removed and reported.
+   *
+   * The per-file create → attach chains run concurrently, at most {@link FILE_CHAIN_CONCURRENCY} at once
+   * (bff-performance-r1 FR-03); `createdDocumentIds` and `warnings` are in input order whatever order the
+   * chains finish in. Once every chain has finished, the Document Profile requests go out together.
    *
    * @param parentEntityName Logical name of the parent entity set (e.g., 'sprk_matters')
    * @param parentEntityId GUID of the parent entity record
@@ -531,14 +603,12 @@ export class EntityCreationService {
       additionalBinds?: IAdditionalBind[];
     }
   ): Promise<IDocumentLinkResult> {
-    const warnings: string[] = [];
-    let linkedCount = 0;
-    const createdDocumentIds: string[] = [];
-    const documentIdByClientFileId: Record<string, string> = {};
-
     const containerId = options?.containerId;
 
-    for (const file of uploadedFiles) {
+    // Each file's create → attach chain runs concurrently with the others, at most FILE_CHAIN_CONCURRENCY at once
+    // (bff-performance-r1 FR-03). Each chain returns its own outcome; the outcomes are read back in input order below.
+    const outcomes = await mapInInputOrder(uploadedFiles, FILE_CHAIN_CONCURRENCY, async file => {
+      const fileWarnings: string[] = [];
       try {
         // 🔴 `sprk_graphdriveid` MUST record where the bytes ACTUALLY landed, which is the drive the
         // SERVER chose and reported back on the upload response — not a container the caller picked.
@@ -592,7 +662,7 @@ export class EntityCreationService {
           if (usedNavProps.has(bind.navProp)) {
             const msg = `Skipped duplicate additionalBinds nav-prop "${bind.navProp}" for "${file.name}" — a bind for this nav-prop was already set on the payload.`;
             console.warn(`[EntityCreationService] ${msg}`);
-            warnings.push(msg);
+            fileWarnings.push(msg);
             continue;
           }
           const cleanBindId = EntityCreationService._cleanGuid(bind.id);
@@ -620,17 +690,31 @@ export class EntityCreationService {
           throw attachErr;
         }
 
-        createdDocumentIds.push(documentId);
-        if (file.clientFileId) documentIdByClientFileId[file.clientFileId] = documentId;
-        linkedCount++;
+        return { documentId, warnings: fileWarnings };
       } catch (err) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const errObj = err as any;
         const message = errObj?.message || (err instanceof Error ? err.message : 'Unknown error');
         console.error('[EntityCreationService] createDocumentRecord failed:', message, err);
-        warnings.push(`Failed to create document record for "${file.name}": ${message}`);
+        fileWarnings.push(`Failed to create document record for "${file.name}": ${message}`);
+        return { documentId: undefined, warnings: fileWarnings };
       }
-    }
+    });
+
+    // Input order, whatever order the chains finished in: callers read createdDocumentIds[0] as the first file chosen
+    // (the Analysis wizard's primary document). A failed file has no id but its warning keeps its place.
+    const warnings: string[] = [];
+    let linkedCount = 0;
+    const createdDocumentIds: string[] = [];
+    const documentIdByClientFileId: Record<string, string> = {};
+    outcomes.forEach((outcome, i) => {
+      warnings.push(...outcome.warnings);
+      if (outcome.documentId === undefined) return;
+      createdDocumentIds.push(outcome.documentId);
+      const clientFileId = uploadedFiles[i].clientFileId;
+      if (clientFileId) documentIdByClientFileId[clientFileId] = outcome.documentId;
+      linkedCount++;
+    });
 
     // Queue Document Profile analysis for each created document via BFF Service Bus
     if (createdDocumentIds.length > 0) {
@@ -686,20 +770,23 @@ export class EntityCreationService {
    * for each document. Failures are non-fatal (added as warnings).
    */
   private async _triggerDocumentAnalysis(documentIds: string[], _warnings: string[]): Promise<void> {
-    for (const docId of documentIds) {
-      try {
-        const response = await this._authenticatedFetch(`${this._bffBaseUrl}/api/documents/${docId}/analyze`, {
-          method: 'POST',
-        });
-        if (response.ok) {
-          console.info(`[EntityCreationService] Document analysis queued for ${docId}`);
-        } else {
-          console.warn(`[EntityCreationService] Failed to queue analysis for ${docId}: HTTP ${response.status}`);
+    // All at once (bff-performance-r1 FR-03): each request only queues a job, and every document already exists.
+    await Promise.all(
+      documentIds.map(async docId => {
+        try {
+          const response = await this._authenticatedFetch(`${this._bffBaseUrl}/api/documents/${docId}/analyze`, {
+            method: 'POST',
+          });
+          if (response.ok) {
+            console.info(`[EntityCreationService] Document analysis queued for ${docId}`);
+          } else {
+            console.warn(`[EntityCreationService] Failed to queue analysis for ${docId}: HTTP ${response.status}`);
+          }
+        } catch (err) {
+          console.warn(`[EntityCreationService] Could not queue analysis for ${docId}:`, err);
         }
-      } catch (err) {
-        console.warn(`[EntityCreationService] Could not queue analysis for ${docId}:`, err);
-      }
-    }
+      })
+    );
   }
 
   /**

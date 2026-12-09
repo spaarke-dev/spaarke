@@ -4,7 +4,7 @@
     <title>Order-preserving concurrent file chains in EntityCreationService</title>
     <phase>3 Wizard Finish</phase>
     <gate>after 031</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies shared .ts helpers used by every Create wizard and the Analysis widget</rigor-reason>
     <model-tier>opus</model-tier>
@@ -107,6 +107,17 @@
     <criterion testable="true">Shared library and Spaarke.AI.Widgets build; their tests pass.</criterion>
     <criterion testable="true">Test scope: the criteria above; anything beyond that needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-08. Uploads and the per-file create → attach chains run up to 3 at once inside the existing
+    `_uploadEach` / `createDocumentRecords`; results, errors and warnings read back in input order; same-named files
+    still upload in the order chosen; `/analyze` requests go out together after the last chain. `IUploadProgress.current`
+    is now files finished of total (JSDoc). Upload and document creation stay two methods (joining them is task 033's
+    Finish-sequence scope). TASK-INDEX.md is updated by the coordinating session (parallel run). Needs uac-r2 review
+    before master (concurrency summary in notes/task-032-notes.md). Detail, tests and verification:
+    notes/task-032-notes.md.
+    rework: none task 032
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
