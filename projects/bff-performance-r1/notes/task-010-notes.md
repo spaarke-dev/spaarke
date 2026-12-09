@@ -202,4 +202,19 @@ way (the job calls the new one). The participant indexer's resolver double is ex
 
 rework: none task 010
 
-**Publish size:** see the next section.
+## Publish size
+
+Method as in task 021: `dotnet publish -c Release` of a `git archive` of each commit (`src/server`, `config`,
+`Directory.Build.props`, `global.json`), zipped with `Compress-Archive`.
+
+| Commit | Bytes | Files |
+|---|---|---|
+| Fresh master 2c7133ef3b | 44,154,941 | 186 |
+| Branch base 3ce03a60c8 | 44,278,898 | 186 |
+| Task 010 61ade39cdc | 44,279,888 | 186 |
+
+- **This task:** +990 bytes against the branch base. Source only; no package or file added.
+- **Against master:** +124,947 bytes (+0.12 MB), the whole project branch so far. That is under the +5 MB line and under the
+  55 MB review line.
+- **Why the branch base is also measured:** master holds none of the project's earlier tasks, so it alone cannot isolate this
+  task's delta.
