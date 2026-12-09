@@ -3333,6 +3333,8 @@ public class RecordOwnerAssignmentCensusTests
     {
         "RecordCreationService.cs", "RecordCreationService.Mapping.cs", "RecordCreationService.Repair.cs",
         "RecordCreationService.RouteAuthorized.cs", "RecordCreationService.SecureFromCreation.cs",
+        // spaarke-rules-engine-r1 task 402: the engine route (uac-r2 C2/C3) and the origin refusal (Q-305-1); it creates nothing itself.
+        "RecordCreationService.EngineRoute.cs",
     };
 
     private static bool IsRecordCreationServiceFile(string path)

@@ -207,7 +207,8 @@ public sealed class RulesRunState
         // Task 402: then the per-intent states, the applied ones first (the claims on the rows keep them); a held or failed intent is kept longest.
         if (json.Length > MaxLength && Execution is { Intents.Count: > 0 } execution)
         {
-            var kept = execution.Intents.Where(i => i.State is not ("Applied" or "AlreadyApplied")).ToList();
+            // The failed intent first (the one a retry resumes from), then the held ones in plan order (OrderBy is stable).
+            var kept = execution.Intents.Where(i => i.State is not ("Applied" or "AlreadyApplied")).OrderBy(i => i.State == "Failed" ? 0 : 1).ToList();
             Execution = execution with { Intents = kept, IntentsTruncated = true };
             json = JsonSerializer.Serialize(this, Options);
             while (json.Length > MaxLength && Execution.Intents is { Count: > 0 } intents)

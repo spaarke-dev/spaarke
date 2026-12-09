@@ -39,6 +39,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 402">Register the Create Task outcome handler (IOutcomeHandler via OutcomeHandlerRegistry, Services/Rules/Execution/Core) and set sprk_sourceaction on the created Task. Engine rows are created only through EngineEventCreator.CreateAsync (typed RecordCreationRequest.EngineRoute); handlers must be idempotent on the intent id.</constraint>
     <constraint source="task 305">Engine Task creates send no assignment email yet (decision U-21). Use EngineEventWriter for every stamp/final-due write.</constraint>
     <constraint source="task 401">Supply the open blocks to the evaluation (401 passes an empty set today).</constraint>
     <constraint source="wave 3b fix A">Scope: engine entry point (wave 3b fix A, Q-108-1). Evaluator.Evaluate is the ONLY public entry point; it applies milestone overlays, derivations and watch resolution (CompletionActions.Reenter no longer exists; CompletionActions.Decide stays for Task outcomes). Set EvaluationContext.Catalog to the release catalog on every evaluation: without it Evaluate skips the milestone overlay, so a renewal filed in the same evaluation still plans from the old expiry. Test that the BFF evaluation sets Catalog. Stamped remedy keys now have the form {blockId}/{memberKey} (BlockKeys.Remedy); open-block matching accepts both forms. New validator errors RV065 (closing Action repeated), RV066 (memberDate cycle), RV072 (field written twice) and warning RV073 (self-referential derivation): a release with RV errors does not load.</constraint>

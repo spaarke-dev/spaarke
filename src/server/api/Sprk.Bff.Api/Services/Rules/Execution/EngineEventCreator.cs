@@ -1,0 +1,283 @@
+using System.Text.Json;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
+
+namespace Sprk.Bff.Api.Services.Rules.Execution;
+
+/// <summary>Where an engine row stands at the confirmation gate (<c>sprk_confirmationstate</c>, task 300: values from 100000000 in this order).</summary>
+internal enum EngineConfirmationState
+{
+    /// <summary>Awaiting a person: a confirmation, a draft or a review item (FR-28, FR-36).</summary>
+    Pending = 100000000,
+
+    /// <summary>Applied without a person (the Auto gate), logged by the run.</summary>
+    AutoCreated = 100000003,
+}
+
+/// <summary>The gate colour of an engine row (<c>sprk_confidenceband</c>, task 300: Green, Yellow, Red from 100000000).</summary>
+internal enum EngineConfidenceBand
+{
+    /// <summary>Applied without a person (Auto).</summary>
+    Green = 100000000,
+
+    /// <summary>One person's click applies it (Confirm, Draft).</summary>
+    Yellow = 100000001,
+
+    /// <summary>A person does it (Manual).</summary>
+    Red = 100000002,
+}
+
+/// <summary>
+/// One engine create of an <c>sprk_event</c> row: the intent's claim (FR-17), filed under the run's source Action, stamped (FR-14).
+/// </summary>
+/// <param name="SourceActionId">The run's source Action: the row is filed under it (<c>sprk_regardingevent</c>), so it is that Action's
+/// child and is owned and walled as the Action is (uac-r2 absent-record rule 2; condition C4: the one parent a system run may file under,
+/// because the run is the evaluation of that Action).</param>
+/// <param name="IntentKey">The intent id (task 106): the alternate key <c>sprk_event_intentkey</c>, the atomic claim.</param>
+/// <param name="Stamp">The provenance stamps (rule key, version, release, content hash; engine and calendar versions when known).</param>
+/// <param name="Confirmation">Where the row stands at the gate.</param>
+/// <param name="Band">The gate colour.</param>
+internal sealed record EngineEventCreate(
+    Guid SourceActionId, string IntentKey, EngineEventStamp Stamp, EngineConfirmationState Confirmation, EngineConfidenceBand Band)
+{
+    /// <summary>
+    /// The row's ordinary columns (Web API names and JSON values: a name, a type code, a date as <c>yyyy-MM-dd</c>, a choice as its number).
+    /// Never a stamp, the origin, a filing lookup or the owner: the creator writes those, once.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> Columns { get; init; } = new Dictionary<string, object?>();
+
+    /// <summary>The family member key (identity stamp), when the intent has one.</summary>
+    public string? MemberKey { get; init; }
+
+    /// <summary>The block id (identity stamp), when the intent has one.</summary>
+    public string? BlockId { get; init; }
+
+    /// <summary>The closure group, when the intent has one.</summary>
+    public string? ClosureGroup { get; init; }
+}
+
+/// <summary>
+/// The executor's seam to the engine create and its claim (task 402): <see cref="EngineEventCreator"/> in production, an in-memory
+/// alternate key in the executor's tests.
+/// </summary>
+internal interface IEngineEventCreator
+{
+    /// <summary>Creates the row and takes the intent's claim, or says who holds it.</summary>
+    Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct);
+
+    /// <summary>The row holding an intent key, or <see langword="null"/>.</summary>
+    Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct);
+
+    /// <summary>Deletes a claim row this run created (compensation); false when the row is not this run's claim.</summary>
+    Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct);
+}
+
+/// <summary>How an engine create ended.</summary>
+internal enum EngineEventCreateOutcome
+{
+    /// <summary>The row was created: this delivery holds the claim.</summary>
+    Created,
+
+    /// <summary>A row already holds the intent key: the claim is someone else's (an earlier delivery, or a concurrent one). Nothing written.</summary>
+    ClaimHeld,
+
+    /// <summary>The create was refused by a rule of the one server create (ownership, filing, access). Nothing written; retrying will not help.</summary>
+    Refused,
+
+    /// <summary>
+    /// A check the one server create asks faulted, or could not be decided (Unavailable, Undecided, Upstream: review F1-2). Nothing written; a
+    /// retry may succeed, so the executor treats it as a fault, never as a permanent refusal.
+    /// </summary>
+    Unavailable,
+}
+
+/// <summary>The result: the outcome, the row (created, or the one holding the claim) and the refusal code.</summary>
+internal sealed record EngineEventCreateResult(EngineEventCreateOutcome Outcome, Guid? EventId, string? Code = null);
+
+/// <summary>
+/// THE engine route for creating <c>sprk_event</c> rows (spaarke-rules-engine-r1 task 402; FR-14, FR-17; ADR-002 one owner per invariant).
+/// Every engine create goes through the one server create, <see cref="RecordCreationService"/>, as the system principal with a typed
+/// <see cref="EngineRunRoute"/> (uac-r2 C3): that lifts only the refusal of the engine's stamp columns and of the origin Engine (C2); the
+/// owner (the ownership resolver over the source Action), the core-ancestor stamp, the filing rules, the Access Permission floor and
+/// secure-if-filed-under-secure run as for every create. The create carries <c>sprk_intentkey</c>, so it is also the intent's atomic claim:
+/// a second create of the same intent is refused whole by the alternate key and answered <see cref="EngineEventCreateOutcome.ClaimHeld"/>.
+/// </summary>
+/// <remarks>
+/// <para><b>Who calls it (C1).</b> App-only, past the writer-only refusal: only the executor in <c>Services/Rules/Execution</c> may call it,
+/// never an endpoint, an AI or MCP tool or a field-mapping path (ArchTest <c>EngineEventWriterCallerGuardTests</c>).</para>
+/// <para><b>The person behind a run (C4).</b> The evaluation run has no person (a background job, a <c>PersonLessWriters</c> census entry): it
+/// files the row under its own source Action and records that reason in the log. A run started by a person (task 417's bulk entry) must ask
+/// that person's right to create under the parent, as that person, before this create: not built here (hand-off to 417).</para>
+/// <para><b>Read and release.</b> <see cref="FindClaimAsync"/> reads the row holding an intent key (resume); <see cref="ReleaseClaimAsync"/>
+/// deletes a claim THIS delivery created when its intent then failed, so the retry can claim it again (compensation, task 402). Both app-only.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventWriter"/> (the engine's UPDATE route),
+/// <c>IEventsCapability.CreateAsync</c> (a person's create; it fails closed without an HTTP caller, ADR-028), <c>IActionSeam.CreateTaskAsync</c>
+/// (a generic create with no stamps and no claim). (2) Extension: the update route reads and conditionally updates an existing row, and the two
+/// seams must keep refusing the stamps, so neither can widen; this class only composes the one server create. (3) Cost of doing nothing: the
+/// engine cannot create a stamped Task or take an atomic claim (FR-14, FR-17, NFR-06), so a retried job would create duplicates.</para>
+/// </remarks>
+internal sealed class EngineEventCreator : IEngineEventCreator
+{
+    /// <summary>The navigation property of <c>sprk_event.sprk_regardingevent</c> (SpaarkeMaster Other/Relationships/sprk_Event.xml).</summary>
+    internal const string RegardingEventBind = "sprk_RegardingEvent@odata.bind";
+
+    /// <summary>The filing lookup column itself.</summary>
+    internal const string RegardingEventColumn = "sprk_regardingevent";
+
+    /// <summary>The engine's confirmation state column (writer-only).</summary>
+    internal const string ConfirmationStateColumn = EngineEventColumns.ConfirmationState;
+
+    /// <summary>The engine's gate colour column (writer-only).</summary>
+    internal const string ConfidenceBandColumn = EngineEventColumns.ConfidenceBand;
+
+    private readonly RecordCreationService _records;
+    private readonly IGenericEntityService _dataverse;
+    private readonly ILogger<EngineEventCreator> _logger;
+
+    public EngineEventCreator(RecordCreationService records, IGenericEntityService dataverse, ILogger<EngineEventCreator> logger)
+    {
+        _records = records ?? throw new ArgumentNullException(nameof(records));
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// The create body: the row's ordinary columns, then the stamps, the origin Engine, the intent key, the gate state and the filing under
+    /// the source Action. Throws when the route or stamp is not writable (FR-14: never a bare engine row) or when the ordinary columns name
+    /// anything the creator owns.
+    /// </summary>
+    internal static Dictionary<string, object?> BodyOf(EngineRunRoute route, EngineEventCreate create)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        ArgumentNullException.ThrowIfNull(create);
+        if (create.SourceActionId == Guid.Empty)
+            throw new ArgumentException("An engine row is filed under its run's source Action: the id is required.", nameof(create));
+        if (string.IsNullOrWhiteSpace(create.IntentKey) || create.IntentKey.Length > IntentKeyMaxLength)
+            throw new ArgumentException($"The intent key is required, at most {IntentKeyMaxLength} characters.", nameof(create));
+        if (!Enum.IsDefined(create.Confirmation) || !Enum.IsDefined(create.Band))
+            throw new ArgumentOutOfRangeException(nameof(create), "The confirmation state and band must be defined values.");
+
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var (key, value) in create.Columns)
+        {
+            if (OwnedByTheCreator(key) is { } owned)
+                throw new ArgumentException($"'{key}' is written by the engine creator ({owned}), never by an outcome's columns.", nameof(create));
+            body[key] = value;
+        }
+
+        // CreateStampColumns throws on an unknown route or an incomplete stamp, so an engine row is never written bare.
+        foreach (var (column, value) in EngineEventWriter.CreateStampColumns(route, create.Stamp))
+            body[column] = value is OptionSetValue choice ? choice.Value : value;
+
+        body[EngineEventColumns.IntentKey] = create.IntentKey;
+        if (!string.IsNullOrWhiteSpace(create.MemberKey))
+            body[EngineEventColumns.MemberKey] = create.MemberKey;
+        if (!string.IsNullOrWhiteSpace(create.BlockId))
+            body[EngineEventColumns.BlockId] = create.BlockId;
+        if (!string.IsNullOrWhiteSpace(create.ClosureGroup))
+            body[EngineEventColumns.ClosureGroup] = create.ClosureGroup;
+        body[ConfirmationStateColumn] = (int)create.Confirmation;
+        body[ConfidenceBandColumn] = (int)create.Band;
+        body[RegardingEventBind] = $"/sprk_events({create.SourceActionId:D})";
+        return body;
+    }
+
+    /// <summary>The engine create (see the class summary): the row and its claim, or why there is none.</summary>
+    public async Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
+    {
+        var body = BodyOf(route, create);
+        var request = new RecordCreationRequest(
+            EngineEventColumns.Table,
+            new RecordCreationPayload.Mapped(new DataverseWriteItemMapper.MappedItem(
+                JsonSerializer.Serialize(body), [.. body.Keys.Select(k => SecureRootInheritance.NormalizeColumn(k).Trim())])
+            {
+                Lookups = [new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId)],
+            }))
+        {
+            CorrelationId = correlationId,
+            EngineRoute = route,
+            // A system run has no person to invite or record (C4): the reason the parent is in scope is that the run evaluates it.
+            Grantor = AssignedAccessGrantor.None,
+        };
+
+        _logger.LogInformation(
+            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person).",
+            route.RunId, route.Kind, create.SourceActionId);
+        var outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(), ct).ConfigureAwait(false);
+        if (outcome.CreatedId is { } created)
+            return new EngineEventCreateResult(EngineEventCreateOutcome.Created, created);
+
+        if (outcome.Refusal?.Code == RecordCreationService.EngineClaimHeldCode)
+        {
+            var holder = await FindClaimAsync(create.IntentKey, ct).ConfigureAwait(false);
+            return new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, holder?.EventId);
+        }
+
+        _logger.LogWarning("[RULES-EXEC] Engine create refused for run {RunId}: {Kind} {Code}.", route.RunId, outcome.Refusal?.Kind, outcome.Refusal?.Code);
+        var transient = outcome.Refusal?.Kind is null or RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Undecided
+            or RecordCreationRefusalKind.Upstream;
+        return new EngineEventCreateResult(
+            transient ? EngineEventCreateOutcome.Unavailable : EngineEventCreateOutcome.Refused, null, outcome.Refusal?.Code);
+    }
+
+    /// <summary>The row holding <paramref name="intentKey"/>, with the run that claimed it, or <see langword="null"/>. App-only.</summary>
+    public async Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState),
+            TopCount = 1,
+        };
+        query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Equal, intentKey);
+        var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        return row is null
+            ? null
+            : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
+                row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value);
+    }
+
+    /// <summary>
+    /// Deletes a claim row THIS delivery created (compensation: its intent failed after the claim, so the retry must be able to claim it again).
+    /// Only a row that still holds the given intent key and the given run is deleted; anything else is left and reported false.
+    /// </summary>
+    public async Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        if (!route.IsKnown || eventId == Guid.Empty)
+            return false;
+
+        var holder = await FindClaimAsync(intentKey, ct).ConfigureAwait(false);
+        if (holder is null || holder.EventId != eventId || !string.Equals(holder.RunId, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        await _dataverse.DeleteAsync(EngineEventColumns.Table, eventId, ct).ConfigureAwait(false);
+        _logger.LogInformation("[RULES-EXEC] Released the claim row {EventId} of run {RunId} after its intent failed.", eventId, route.RunId);
+        return true;
+    }
+
+    private const int IntentKeyMaxLength = 200;
+
+    /// <summary>What a column key is when the creator owns it, or <see langword="null"/>.</summary>
+    private static string? OwnedByTheCreator(string key)
+    {
+        var column = SecureRootInheritance.NormalizeColumn(key).Trim();
+        if (EngineEventColumns.WriterOnly.Contains(column, StringComparer.OrdinalIgnoreCase))
+            return "an engine stamp";
+        if (string.Equals(column, EngineEventColumns.Source, StringComparison.OrdinalIgnoreCase))
+            return "the origin";
+        if (string.Equals(column, "ownerid", StringComparison.OrdinalIgnoreCase))
+            return "the owner, decided by the ownership resolver";
+        return Sprk.Bff.Api.Services.Access.SecureChildLineage.Children.TryGetValue(EngineEventColumns.Table, out var lineage)
+               && lineage.Lookups.ContainsKey(column)
+            ? "a filing lookup: the row is filed under its source Action"
+            : null;
+    }
+}
+
+/// <summary>The row holding a claim: its id, the run that claimed it and its gate state.</summary>
+internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState);

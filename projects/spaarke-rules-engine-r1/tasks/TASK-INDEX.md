@@ -77,7 +77,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 306 | Reminder override, snooze and delivery-log table | 1 | 🔲 [open] | 016 | gated | true | sonnet / high | STANDARD | dataverse | FR-22 | after M8 (016) |
 | 400 | Fact resolver (IP read-model adapter + fixture reader) | 1 | ✅ | 011, 107 | W05b | true | sonnet / high | FULL | bff-api | FR-03, FR-18 | live reader waits for IP 061 |
 | 401 | Evaluation job and run record | 1 | ✅ [done] | 106, 210, 400 | W08a | true | sonnet / high | FULL | bff-api, job | FR-17 | startable after deps |
-| 402 | Executor core: intent loop, atomic claims, gates, partial state, compensation | 1 | 🔲 [open] | 401 | W09 | true | opus / high | FULL | bff-api, job | FR-17, NFR-06 | startable after 401 |
+| 402 | Executor core: intent loop, atomic claims, gates, partial state, compensation | 1 | ✅ [done] | 401 | W09 | true | opus / high | FULL | bff-api, job | FR-17, NFR-06 | startable after 401 |
 | 403 | Event outcomes, task blocks, completion Actions, undo | 1 | 🔲 [open] | 300, 305, 402 | W10a | true | opus / high | FULL | bff-api | FR-05, FR-07, FR-18 | startable after deps |
 | 404 | `UpdateField` allow-list, trust order and held changes | 1 | 🔲 [open] | 010, 402 | W10a | true | opus / high | FULL | bff-api | FR-17, FR-18 | owner trust order (U-05) |
 | 405 | IP integration: gateway, renewal raises, renewal and stage writes | 1 | 🔲 [open] | 109, 403 | gated | true | opus / high | FULL | bff-api | FR-04, FR-07, FR-18 | **blocked**: IP 062 + 063 merged; IP OQ-1/2/3 |

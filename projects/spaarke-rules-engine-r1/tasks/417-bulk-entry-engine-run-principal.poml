@@ -38,6 +38,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 402">uac-r2 C4 person path: 402 files only system runs (under the source Action, EngineEventCreator RegardingEventBind); person-initiated runs and their person-behind-run check are this task&apos;s.</constraint>
     <constraint source="task 305">The bulk-entry/onboarding path must refuse the 20 engine stamp columns (writer-only on sprk_event).</constraint>
     <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
     <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.B.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
