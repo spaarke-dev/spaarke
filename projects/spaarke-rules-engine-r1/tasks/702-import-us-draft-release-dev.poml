@@ -34,6 +34,7 @@
   </context>
 
   <constraints>
+    <constraint source="task 212">Scope: deploying the 2027.Q1-draft bundle. It is unsigned (K-4a-1); verify the content hash before import and state that in the deployment record. All 46 rules are draft (31 authored/migrated artifacts each, zero verified); the release notes list the known gaps.</constraint>
     <constraint source="project">Scope: DEV only; the bundle is the task 212 output unchanged. Do not record tokens or secrets in the notes. Scope: the import call.</constraint>
   </constraints>
 
