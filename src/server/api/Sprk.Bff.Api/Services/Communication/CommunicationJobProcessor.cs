@@ -2,6 +2,7 @@ using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Jobs.Handlers;
 
@@ -33,7 +34,8 @@ public class CommunicationJobProcessor : BackgroundService
         IServiceProvider serviceProvider,
         ILogger<CommunicationJobProcessor> logger,
         IOptions<ServiceBusOptions> serviceBusOptions,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        ServiceBusSenderCache? senderCache = null)
     {
         _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
         _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
@@ -42,7 +44,7 @@ public class CommunicationJobProcessor : BackgroundService
 
         var options = serviceBusOptions?.Value ?? throw new ArgumentNullException(nameof(serviceBusOptions));
         _queueName = options.CommunicationQueueName;
-        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName);
+        _retrySender = new JobMessageRetry.RetrySender(_serviceBusClient, _queueName, senderCache);
         // Communication jobs are lighter weight; use lower concurrency
         _maxConcurrentCalls = Math.Max(1, options.MaxConcurrentCalls / 2);
 
@@ -96,8 +98,6 @@ public class CommunicationJobProcessor : BackgroundService
                 catch (Exception ex) { _logger.LogWarning(ex, "Error disposing communication processor"); }
             }
 
-            // After the processor has stopped, so no in-flight message is still scheduling a retry copy.
-            await _retrySender.DisposeAsync(_logger);
             _logger.LogInformation("Communication Job Processor stopped");
         }
     }

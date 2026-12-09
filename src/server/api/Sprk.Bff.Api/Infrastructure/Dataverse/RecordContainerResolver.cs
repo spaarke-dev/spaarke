@@ -50,7 +50,8 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// carries no copy), — task 156 — <c>container_ancestor_stale</c> (409: a child's copy of its intermediate's root
 /// differs from that intermediate's LIVE root; the stale row is enqueued for re-stamping); and
 /// <c>secure_flag_unreadable</c> (503, task 150: <c>sprk_issecure</c> came back absent on the record or a root above
-/// it — the field-secured value was masked from this identity).</para>
+/// it — the field-secured value was masked from this identity); and <c>container_ip_storage_not_decided</c> (409,
+/// spaarke-ip-module-r1 task 030: the record is or belongs to an IP family, whose storage task 032 decides).</para>
 ///
 /// <para>Registered <b>Scoped</b> and <b>unconditionally</b> (Program.cs, beside
 /// <see cref="IDocumentStorageResolver"/>). Unconditional registration is deliberate: a feature-gated
@@ -298,6 +299,13 @@ public sealed partial class RecordContainerResolver
 
         var isSecurable = securability == EntitySecurability.Securable;
 
+        // spaarke-ip-module-r1 task 030 fix (uac-r2 ruling on review F3): an IP family itself is refused before any read;
+        // its storage is task 032's decision (IpStorageNotDecidedCode). A row UNDER a family is refused by the walk below.
+        if (Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(normalizedEntity))
+        {
+            throw IpStorageNotDecided(normalizedEntity, recordId, via: null);
+        }
+
         // CHILD records (task 155, owner C10 part 2: "every child of a secure record is secure"). A to-do, event
         // or invoice filed under a SECURE project / matter / work assignment must store its content in that
         // root's OWN container — whether or not the child's entity can carry sprk_issecure itself. Until task
@@ -370,7 +378,10 @@ public sealed partial class RecordContainerResolver
         if (isSecurable)
         {
             columns.Add(SecurableEntityRegistry.SecureFlagAttribute);
-            columns.Add(ContainerColumn);
+            if (await CarriesContainerColumnAsync(normalizedEntity, ct).ConfigureAwait(false))
+            {
+                columns.Add(ContainerColumn);
+            }
         }
 
         if (ancestorLinks is not null)
@@ -496,12 +507,18 @@ public sealed partial class RecordContainerResolver
                 recordId,
                 string.IsNullOrWhiteSpace(nonSecureFallbackContainerId) ? "absent" : "AVAILABLE");
 
+            // #3980: a secure table without sprk_containerid (sprk_ipfamily, sprk_ipright) can never be given a
+            // container, so "provision it first" would send the caller after something that cannot exist.
+            var remedy = await CarriesContainerColumnAsync(normalizedEntity, ct).ConfigureAwait(false)
+                ? "Provision the record's container first."
+                : "This record type cannot hold stored content.";
+
             throw new SdapProblemException(
                 code: "secure_record_container_missing",
                 title: "Secure record has no storage container",
                 detail: $"{normalizedEntity} '{recordId}' is marked secure but has no container of its own. "
                         + "Its content cannot be stored in a shared container, so this operation is refused. "
-                        + "Provision the record's container first.",
+                        + remedy,
                 statusCode: 409);
         }
 
@@ -563,8 +580,12 @@ public sealed partial class RecordContainerResolver
             throw SecurabilityIndeterminate(normalizedEntity, recordId, securability);
         }
 
-        var record = await ReadRecordAsync(
-            normalizedEntity, recordId, [SecurableEntityRegistry.SecureFlagAttribute, ContainerColumn], ct).ConfigureAwait(false);
+        // #3980: a securable table without the container column is never asked for it. Its secure record then has no
+        // container of its own and SecureContainerDecision refuses it, as it refuses any secure record without one.
+        string[] ownColumns = await CarriesContainerColumnAsync(normalizedEntity, ct).ConfigureAwait(false)
+            ? [SecurableEntityRegistry.SecureFlagAttribute, ContainerColumn]
+            : [SecurableEntityRegistry.SecureFlagAttribute];
+        var record = await ReadRecordAsync(normalizedEntity, recordId, ownColumns, ct).ConfigureAwait(false);
 
         if (!record.Contains(SecurableEntityRegistry.SecureFlagAttribute))
         {
@@ -665,6 +686,30 @@ public sealed partial class RecordContainerResolver
     /// succeeds once <see cref="CoreAncestorRestamper"/> has refreshed it. Never resolves any container.
     /// </summary>
     internal const string AncestorStaleCode = "container_ancestor_stale";
+
+    /// <summary>
+    /// Problem code (spaarke-ip-module-r1 task 030 fix, uac-r2 ruling on review F3, 2026-12-09): the record IS, or its walk
+    /// reaches, a secure root that grants no external access (<c>SecureChildLineage.NonGrantRoots</c>: the IP family). Where
+    /// IP content is stored is task 032's decision, so until then such a record is refused explicitly (409), never given a
+    /// business-unit or any other container.
+    /// </summary>
+    internal const string IpStorageNotDecidedCode = "container_ip_storage_not_decided";
+
+    /// <summary>The <see cref="IpStorageNotDecidedCode"/> refusal for <paramref name="entity"/> <paramref name="recordId"/>,
+    /// which is (<paramref name="via"/> null) or is filed under (<paramref name="via"/>) the IP family.</summary>
+    private SdapProblemException IpStorageNotDecided(string entity, Guid recordId, string? via)
+    {
+        _logger.LogWarning(
+            "[SECURE-CONTAINER] {Entity} {RecordId} is or belongs to an IP family ({Via}); IP storage is not decided yet "
+            + "(task 032). Refusing ({Code}).",
+            entity, recordId, via ?? "the record itself", IpStorageNotDecidedCode);
+        return new SdapProblemException(
+            code: IpStorageNotDecidedCode,
+            title: "IP storage is not available yet",
+            detail: $"This {entity} belongs to an IP family. Where IP content is stored has not been decided yet, so "
+                    + "nothing can be stored for it.",
+            statusCode: 409);
+    }
 
     /// <summary>
     /// How many root hops ABOVE the record the walk follows (task 155 f4). The deepest live shape spaarkedev1 can hold
@@ -779,6 +824,13 @@ public sealed partial class RecordContainerResolver
                     continue;
                 }
 
+                // spaarke-ip-module-r1 task 030 fix (uac-r2 ruling on review F3): a walk that reaches an IP family (directly,
+                // through the family stamp, or through a right) refuses before the family is read; IP storage is task 032's.
+                if (Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(hop.Entity))
+                {
+                    throw IpStorageNotDecided(normalizedEntity, recordId, hop.Via);
+                }
+
                 var classification = await _securableEntities
                     .ClassifyEntityAsync(hop.Entity, ct)
                     .ConfigureAwait(false);
@@ -811,7 +863,10 @@ public sealed partial class RecordContainerResolver
                 if (isSecurableHop)
                 {
                     columns.Add(SecurableEntityRegistry.SecureFlagAttribute);
-                    columns.Add(ContainerColumn);
+                    if (await CarriesContainerColumnAsync(hop.Entity, ct).ConfigureAwait(false))
+                    {
+                        columns.Add(ContainerColumn);
+                    }
                 }
 
                 if (hopLinks is not null)
@@ -1443,7 +1498,10 @@ public sealed partial class RecordContainerResolver
         if (securable)
         {
             columns.Add(SecurableEntityRegistry.SecureFlagAttribute);
-            columns.Add(ContainerColumn);
+            if (await CarriesContainerColumnAsync(link.Intermediate, ct).ConfigureAwait(false))
+            {
+                columns.Add(ContainerColumn);
+            }
         }
 
         walk.Reads++;
@@ -2456,6 +2514,14 @@ public sealed partial class RecordContainerResolver
     private static string NormalizeEntityName(string entityName)
         => DocumentAssociationMap.ToLogicalName(entityName) ?? entityName.Trim().ToLowerInvariant();
 
+    /// <summary>
+    /// #3980: whether a SECURABLE table carries the container column, so a read or a query may name it. From the
+    /// registry's catalog (one lookup per scope); a metadata failure propagates, never read as "no column".
+    /// </summary>
+    private async Task<bool> CarriesContainerColumnAsync(string entityLogicalName, CancellationToken ct)
+        => (await _securableEntities.GetSecurableContainerOwnersAsync(ct).ConfigureAwait(false))
+            .Contains(NormalizeEntityName(entityLogicalName));
+
     private SdapProblemException UnknownEntity(string suppliedName)
     {
         var safeName = SanitizeForMessage(suppliedName);
@@ -2733,7 +2799,9 @@ public sealed partial class RecordContainerResolver
 
         var normalizedContainer = containerId.Trim();
 
-        var securableEntities = await _securableEntities.GetSecurableEntitiesAsync(ct).ConfigureAwait(false);
+        // #3980: only the securable tables that carry the container column. A table without it (sprk_ipfamily,
+        // sprk_ipright) cannot claim a container, and a query naming the column on it faults, so it is not queried.
+        var securableEntities = await _securableEntities.GetSecurableContainerOwnersAsync(ct).ConfigureAwait(false);
 
         var secureClaimants = new List<OwningSecureRecord>();
         var nonSecureClaimantCount = 0;

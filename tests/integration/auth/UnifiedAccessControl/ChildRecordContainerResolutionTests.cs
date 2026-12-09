@@ -2851,6 +2851,47 @@ public partial class ChildRecordContainerResolutionTests
     // MACHINERY — an in-memory org
     // ============================================================================================
 
+    // #3980: a secure table without sprk_containerid (live: sprk_ipfamily, sprk_ipright; reached through ChildAncestorLinks
+    // once spaarke-ip-module-r1 task 030 lands). The walk must not name the column there (that read faults), and a SECURE
+    // record on such a table above a child still refuses: it has no container, and no shared one may stand in.
+    [Fact(DisplayName = "#3980: an event under a SECURE root whose table has no sprk_containerid is refused, without naming the column; the business unit is never read")]
+    public async Task Event_UnderASecureRootWithoutTheContainerColumn_IsRefused_WithoutNamingTheColumn()
+    {
+        var world = new World(noContainerColumn: ["sprk_workassignment"])
+            .WithChild("sprk_event", regardingWorkAssignment: WorkAssignmentId)
+            .WithRoot("sprk_workassignment", WorkAssignmentId, isSecure: true, containerId: null)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var act = async () => await world.Resolver().ResolveForRecordAsync("sprk_event", ChildId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be("secure_record_container_missing");
+        world.ColumnsRead("sprk_workassignment").Should().Contain("sprk_issecure").And.NotContain("sprk_containerid");
+        world.Reads("businessunit").Should().Be(0, "a shared container must never be in scope");
+    }
+
+    [Fact(DisplayName = "#3980: a securable INTERMEDIATE without sprk_containerid is read for its flag and links only; the secure root above it decides")]
+    public async Task Intermediate_WithoutTheContainerColumn_IsReadWithoutIt_AndTheSecureRootDecides()
+    {
+        var world = new World(
+                securable: ["sprk_project", "sprk_matter", "sprk_workassignment", "sprk_communication"],
+                noContainerColumn: ["sprk_communication"])
+            .WithChild("sprk_event", regardingProject: ProjectId,
+                intermediate: ("sprk_regardingcommunication", CommunicationId))
+            .WithRow("sprk_communication", CommunicationId,
+                lookups: [("sprk_regardingproject", "sprk_project", ProjectId)], isSecure: false)
+            .WithRoot("sprk_project", ProjectId, isSecure: true, RootContainer)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var decision = await world.Resolver().ResolveForRecordAsync("sprk_event", ChildId);
+
+        decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedSecure);
+        decision.ContainerId.Should().Be(RootContainer);
+        world.ColumnsRead("sprk_communication").Should().Contain(["sprk_issecure", "sprk_regardingproject"])
+            .And.NotContain("sprk_containerid");
+        world.Reads("businessunit").Should().Be(0);
+    }
+
     private sealed class World
     {
         private readonly HashSet<string> _securable;
@@ -2865,16 +2906,24 @@ public partial class ChildRecordContainerResolutionTests
             "sprk_recordtype_ref", "sprk_memo", "sprk_timekeeper",
             // ebilling-r1 task 026: the Invoice Line (live; no sprk_issecure column).
             "sprk_billingevent",
+            // spaarke-ip-module-r1 task 030 fix (uac-r2 review F3): the IP tables (live; the family and the right carry
+            // sprk_issecure but no sprk_containerid).
+            "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
         };
 
         private readonly Dictionary<string, EntitySecurability> _classificationOverrides = new(StringComparer.Ordinal);
 
         /// <param name="securable">Entities carrying sprk_issecure in this world.</param>
         /// <param name="unknown">Entities this world's org does NOT know (classified NotAnEntity).</param>
-        public World(string[]? securable = null, string[]? unknown = null)
+        private readonly HashSet<string> _noContainerColumn = new(StringComparer.Ordinal);
+
+        /// <param name="noContainerColumn">#3980: securable entities WITHOUT sprk_containerid (sprk_ipfamily, sprk_ipright live).
+        /// Naming the column on one faults, as Dataverse does.</param>
+        public World(string[]? securable = null, string[]? unknown = null, string[]? noContainerColumn = null)
         {
+            _noContainerColumn.UnionWith(noContainerColumn ?? ["sprk_ipfamily", "sprk_ipright"]);
             _securable = new HashSet<string>(
-                securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment"], StringComparer.Ordinal);
+                securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment", "sprk_ipfamily", "sprk_ipright"], StringComparer.Ordinal);
             _known.ExceptWith(unknown ?? []);
 
             _service
@@ -2882,6 +2931,11 @@ public partial class ChildRecordContainerResolutionTests
                 .Returns((string entity, Guid id, string[] columns, CancellationToken _) =>
                 {
                     var key = (entity, id);
+                    if (_noContainerColumn.Contains(entity) && columns is not null && columns.Contains("sprk_containerid"))
+                    {
+                        throw new InvalidOperationException($"'{entity}' entity doesn't contain attribute with Name = 'sprk_containerid'");
+                    }
+
                     return _rows.TryGetValue(key, out var row)
                         ? Task.FromResult(OnlyRequestedColumns(row(), columns))
                         : throw new InvalidOperationException($"Unmodelled read: {key.Item1} {key.Item2}");
@@ -3190,6 +3244,8 @@ public partial class ChildRecordContainerResolutionTests
                         : TestEntityCatalog.Classify(entity, _securable, _known)));
             registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
                 .Returns(Task.FromResult<IReadOnlySet<string>>(_securable));
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult<IReadOnlySet<string>>(_securable.Except(_noContainerColumn).ToHashSet(StringComparer.Ordinal)));
             return registry.Object;
         }
 

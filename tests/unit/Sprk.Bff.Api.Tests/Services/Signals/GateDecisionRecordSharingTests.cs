@@ -83,6 +83,14 @@ internal sealed class GateSharingWorld
                     return Task.FromException<EntityCollection>(fault);
                 if (query.EntityName == Communication && CommunicationReadFault is { } communicationFault)
                     return Task.FromException<EntityCollection>(communicationFault);
+                // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): Dataverse faults a query naming a column its table lacks.
+                if (query.EntityName == Record && !query.ColumnSet.AllColumns
+                    && query.ColumnSet.Columns.FirstOrDefault(c => !DecisionRecordColumns.Contains(c)) is { } missing)
+                {
+                    return Task.FromException<EntityCollection>(new InvalidOperationException(
+                        $"Test: '{Record}' entity doesn't contain attribute with Name = '{missing}'."));
+                }
+
                 var rows = Rows.Values.Where(r => r.LogicalName == query.EntityName && Satisfies(query, r))
                     .Select(r => ProjectRecordColumns && query.EntityName == Record && !query.ColumnSet.AllColumns ? Project(r, query.ColumnSet) : Clone(r))
                     .Take(query.TopCount ?? int.MaxValue).ToList();
@@ -104,8 +112,28 @@ internal sealed class GateSharingWorld
             Entities.Object, Shares, new OntologyWriterDataverseClient(() => Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
             Ownership.Object, Cache.Object, Log,
             directLookup ? Directory.Lookup() : null,
-            directLookup ? new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build() : null);
+            directLookup ? new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build() : null,
+            DecisionRecordProbe(Entities.Object));
     }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the columns <c>sprk_decisionrecord</c> has, as the live schema does —
+    /// every core-ancestor stamp EXCEPT the IP family stamp (<c>sprk_regardingipfamily</c> is on the IP tables and five activity
+    /// tables only), plus the owner, creator and subject columns the gate read selects.
+    /// </summary>
+    public static readonly IReadOnlySet<string> DecisionRecordColumns = new HashSet<string>(
+        CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute).Where(c => c != "sprk_regardingipfamily")
+            .Concat(["owninguser", "owningteam", "ownerid", "createdby", "createdonbehalfby", "createdon", "sprk_confirmedby",
+                "sprk_regardingcommunication", "sprk_decisionrecordid"]),
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The host's column probe (<see cref="CoreAncestorResolver.ProbeColumnsAsync"/>) over that schema.</summary>
+    public static CoreAncestorResolver DecisionRecordProbe(IGenericEntityService entities) => new(
+        entities,
+        (table, _) => Task.FromResult<IReadOnlySet<string>>(table == Record
+            ? DecisionRecordColumns
+            : throw new InvalidOperationException($"Test: no schema for '{table}'.")),
+        NullLogger<CoreAncestorResolver>.Instance);
 
     /// <summary>D-215: a team row as Dataverse holds it (the one Direct check and the one Secure check read it).</summary>
     public GateSharingWorld WithTeam(Guid id, string name, bool isDefault, Guid? businessUnit = null)
@@ -740,6 +768,43 @@ public sealed class GateDecisionRecordSharingTests
         asked!.KeepCreatorUnlessTargetIsTeamOwned.Should().BeTrue();
         asked.Parents.Should().Equal(
             new RecordOwnershipParent(GateSharingWorld.Communication, CommunicationId), new RecordOwnershipParent("sprk_matter", MatterId));
+    }
+
+    // ── spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the gate read selects only the stamps sprk_decisionrecord HAS ─────
+
+    [Fact]
+    public async Task Filing_ADecisionRecordWithoutTheIpFamilyStamp_IsReowned_AndTheGateReadNamesOnlyItsOwnStampColumns()
+    {
+        var world = FiledWithASharedRecord();
+        var gateQueries = new List<QueryExpression>();
+        world.Entities.Invocations.Clear();
+
+        await world.Sharing.ReownAfterFilingAsync(CommunicationId);
+
+        world.Rows[(GateSharingWorld.Record, RecordId)].GetAttributeValue<EntityReference>("owningteam").Id.Should().Be(MatterTeam,
+            "the gate record is re-owned for a communication although the Decision Record has no IP family column");
+        gateQueries.AddRange(world.Entities.Invocations
+            .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
+            .Select(i => i.Arguments[0]).OfType<QueryExpression>().Where(q => q.EntityName == GateSharingWorld.Record));
+        gateQueries.Should().NotBeEmpty();
+        gateQueries.SelectMany(q => q.ColumnSet.Columns).Should().NotContain("sprk_regardingipfamily")
+            .And.Contain("sprk_regardingmatter", "the stamps the table has are still read");
+        world.Log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task WithNoColumnProbe_TheGateReadFailsClosed_NothingIsReowned_AndItIsLogged()
+    {
+        var world = FiledWithASharedRecord();
+        var unprobed = new GateDecisionRecordSharing(
+            world.Entities.Object, world.Shares,
+            new OntologyWriterDataverseClient(() => world.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
+            world.Ownership.Object, world.Cache.Object, world.Log);
+
+        await unprobed.ReownAfterFilingAsync(CommunicationId);
+
+        world.Calls.Should().NotContain(c => c.StartsWith("assign:", StringComparison.Ordinal));
+        world.Log.Entries.Should().Contain(e => e.Level == LogLevel.Warning);
     }
 
     [Fact]

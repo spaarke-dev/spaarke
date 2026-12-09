@@ -84,8 +84,9 @@ internal sealed class ComposeEmailTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: any email the user wants to draft or send about a Spaarke matter, named by matter number or name, or about a document "
-        + "filed under one. It opens the Spaarke email window pre-filled with the recipients, subject, body and that matter's documents "
+        "Use for: drafting, writing or preparing any email about a Spaarke matter, named by matter number or name, or about a document "
+        + "filed under one, to anyone (opposing counsel, the client, outside counsel, the team), for example asking for a status update "
+        + "or a budget estimate or confirming next steps. It opens the Spaarke email window pre-filled with the recipients, subject, body and that matter's documents "
         + "to attach as real attachments; the user reviews and sends there, and Spaarke files the sent email under the matter. Prefer it "
         + "to an Outlook draft for matter email: an Outlook draft is not filed under the matter and can only link a Spaarke document. "
         + "It does NOT send: only the user can, from the window. Needs the matter's id (from spaarke_find_records); document ids come "
@@ -126,7 +127,7 @@ internal sealed class ComposeEmailTool : McpToolDefinition
             {
                 Services = services,
                 Name = ToolName,
-                Title = "Draft an email",
+                Title = "Draft an email about a matter",
                 Description = Description,
                 ReadOnly = true,
                 Idempotent = true,

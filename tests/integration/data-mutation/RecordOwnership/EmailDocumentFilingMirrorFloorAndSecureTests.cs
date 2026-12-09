@@ -382,7 +382,7 @@ public sealed class EmailDocumentFilingMirrorFloorAndSecureTests
             ("sprk_regardingmatter", MatterRef(NewMatter)), ("sprk_regardingproject", ProjectRef(OtherProject)), (Marker, (object)marker));
         world.EmlArchive(("sprk_matter", MatterRef(SecureMatter)), ("sprk_relatedproject", ProjectRef(OtherProject)));
         world.Document(Attachment,
-            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            EmailAttachmentSource, ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
             ("sprk_matter", MatterRef(SecureMatter)), ("sprk_relatedproject", ProjectRef(OtherProject)));
         return world;
     }

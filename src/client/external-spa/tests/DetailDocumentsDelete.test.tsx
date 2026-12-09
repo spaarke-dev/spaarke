@@ -816,7 +816,8 @@ describe('delete own document', () => {
       expect(deleteCalls()).toEqual([[`/api/v1/external/documents/${guid(901)}`, { method: 'DELETE' }]]);
       expect(screen.getByText('Theirs.pdf')).toBeTruthy();
       expect(screen.queryByTestId('delete-own-error')).toBeNull();
-      expect(screen.queryByText(/^Delete document$/)).toBeNull();
+      // The dialog leaves the DOM when its exit motion ends, after the render that removed the row.
+      await waitFor(() => expect(screen.queryByText(/^Delete document$/)).toBeNull());
     },
     SLOW
   );
@@ -858,7 +859,8 @@ describe('delete own document', () => {
       const error = await screen.findByTestId('delete-own-error');
       expect(error.textContent).toMatch(message);
       expect(screen.getByText('Mine.pdf')).toBeTruthy();
-      expect(screen.queryByText(/^Delete document$/)).toBeNull(); // the dialog closed
+      // The dialog closed: it leaves the DOM when its exit motion ends, after the render that showed the error.
+      await waitFor(() => expect(screen.queryByText(/^Delete document$/)).toBeNull());
       expect(deleteCalls()).toHaveLength(1);
       // The next attempt is possible: the action is still there.
       await waitFor(() => expect(deleteDoc('Mine.pdf')).not.toBeNull());

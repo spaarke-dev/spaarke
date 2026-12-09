@@ -47,6 +47,11 @@ internal static class EmailDocumentFilingPendingMarker
     private const string SinceKey = "since";
     private const string PriorKey = "prior";
     private const string PendingKey = "pending";
+    private const string CreatedKey = "created";
+
+    /// <summary>The most characters a create entry's binding may hold (<see cref="EmailDocumentFilingMirror.CreateFiling.BindingOf"/>
+    /// writes 16).</summary>
+    internal const int MaxBindingLength = 64;
 
     /// <summary>Whether a marker value is absent, valid or invalid.</summary>
     internal enum MarkerState
@@ -67,6 +72,13 @@ internal static class EmailDocumentFilingPendingMarker
     internal sealed record ParsedMarker(
         MarkerState State, DateTime Since, IReadOnlyList<EntityReference> Prior, IReadOnlyList<Guid> Pending, bool Overflow)
     {
+        /// <summary>
+        /// Task 158 round 4a (uac-r2 Q1 option A): the "unfiled at create" entries — document id → the binding of C's filing when
+        /// the document was created unfiled (<see cref="EmailDocumentFilingMirror.CreateFiling"/> alone writes them). Empty when
+        /// the marker carries none (every marker written before round 4a).
+        /// </summary>
+        internal IReadOnlyDictionary<Guid, string> Created { get; init; } = EmptyCreated;
+
         internal static ParsedMarker Absent { get; } = new(MarkerState.Absent, default, [], [], false);
 
         internal static ParsedMarker Invalid { get; } = new(MarkerState.Invalid, default, [], [], false);
@@ -90,6 +102,9 @@ internal static class EmailDocumentFilingPendingMarker
 
     /// <summary>The value to write (<see langword="null"/> when <see cref="Outcome"/> is <see cref="SerializeOutcome.Refused"/>).</summary>
     internal sealed record SerializeResult(SerializeOutcome Outcome, string? Value);
+
+    /// <summary>No "unfiled at create" entries.</summary>
+    internal static readonly IReadOnlyDictionary<Guid, string> EmptyCreated = new Dictionary<Guid, string>();
 
     /// <summary>Reads a marker value. Never throws.</summary>
     internal static ParsedMarker Parse(string? raw)
@@ -137,7 +152,9 @@ internal static class EmailDocumentFilingPendingMarker
 
             if (pendingElement.ValueKind == JsonValueKind.String)
             {
+                // An overflow marker carries no create entries (Render writes none); one that does is not a marker this type writes.
                 return string.Equals(pendingElement.GetString(), OverflowLiteral, StringComparison.Ordinal)
+                       && !root.TryGetProperty(CreatedKey, out _)
                     ? new ParsedMarker(MarkerState.Valid, since.UtcDateTime, prior, [], Overflow: true)
                     : ParsedMarker.Invalid;
             }
@@ -154,7 +171,10 @@ internal static class EmailDocumentFilingPendingMarker
                 pending.Add(guid);
             }
 
-            return new ParsedMarker(MarkerState.Valid, since.UtcDateTime, prior, pending, Overflow: false);
+            if (ParseCreated(root) is not { } created)
+                return ParsedMarker.Invalid;
+
+            return new ParsedMarker(MarkerState.Valid, since.UtcDateTime, prior, pending, Overflow: false) { Created = created };
         }
         catch (JsonException)
         {
@@ -169,13 +189,18 @@ internal static class EmailDocumentFilingPendingMarker
     /// (uac-r2 gate K-b). <paramref name="pending"/> <see langword="null"/> says the set could not be read (the same as one that
     /// does not fit).
     /// </summary>
-    internal static SerializeResult Serialize(DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending) =>
-        Serialize(since, prior, pending, MaxLength);
+    internal static SerializeResult Serialize(
+        DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending,
+        IReadOnlyDictionary<Guid, string>? created = null) =>
+        Serialize(since, prior, pending, MaxLength, created);
 
     /// <summary><see cref="Serialize(DateTime, IEnumerable{EntityReference}, IEnumerable{Guid}?)"/> with the length bound given (a
     /// test drives the over-length path with a small one; the 500-document bound is always met by <see cref="MaxLength"/>).</summary>
+    /// <remarks>Task 158 round 4a: <paramref name="created"/> (the "unfiled at create" entries) is written only on a listed
+    /// marker; the capped overflow marker carries none (a reader of an overflow marker moves nothing anyway).</remarks>
     internal static SerializeResult Serialize(
-        DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending, int maxLength)
+        DateTime since, IEnumerable<EntityReference> prior, IEnumerable<Guid>? pending, int maxLength,
+        IReadOnlyDictionary<Guid, string>? created = null)
     {
         ArgumentNullException.ThrowIfNull(prior);
 
@@ -193,19 +218,26 @@ internal static class EmailDocumentFilingPendingMarker
         if (ids is not null && ids.Contains(Guid.Empty))
             return new SerializeResult(SerializeOutcome.Refused, null);
 
+        var entries = (created ?? EmptyCreated).OrderBy(e => e.Key).ToList();
+        if (entries.Any(e => e.Key == Guid.Empty || !IsBinding(e.Value)))
+            return new SerializeResult(SerializeOutcome.Refused, null);
+
         var utc = since.Kind == DateTimeKind.Local ? since.ToUniversalTime() : DateTime.SpecifyKind(since, DateTimeKind.Utc);
         if (ids is not null && ids.Count <= EmailDocumentFilingMirror.MaxEmailDocuments
-            && Render(utc, pairs, ids, overflow: false) is { } listed && listed.Length <= maxLength)
+            && entries.Count <= EmailDocumentFilingMirror.MaxEmailDocuments
+            && Render(utc, pairs, ids, overflow: false, entries) is { } listed && listed.Length <= maxLength)
         {
             return new SerializeResult(SerializeOutcome.Written, listed);
         }
 
-        return Render(utc, pairs, [], overflow: true) is { } capped && capped.Length <= maxLength
+        return Render(utc, pairs, [], overflow: true, []) is { } capped && capped.Length <= maxLength
             ? new SerializeResult(SerializeOutcome.CappedOverflow, capped)
             : new SerializeResult(SerializeOutcome.Refused, null);
     }
 
-    private static string Render(DateTime utc, IReadOnlyList<(string Table, Guid Id)> pairs, IReadOnlyList<Guid> ids, bool overflow)
+    private static string Render(
+        DateTime utc, IReadOnlyList<(string Table, Guid Id)> pairs, IReadOnlyList<Guid> ids, bool overflow,
+        IReadOnlyList<KeyValuePair<Guid, string>> created)
     {
         var builder = new StringBuilder(256 + ids.Count * 39);
         builder.Append("{\"").Append(SinceKey).Append("\":\"").Append(utc.ToString("O", CultureInfo.InvariantCulture)).Append("\",\"")
@@ -229,8 +261,52 @@ internal static class EmailDocumentFilingPendingMarker
             builder.Append(']');
         }
 
+        // Task 158 round 4a: written only when there is an entry, so every marker without one reads exactly as before.
+        if (created.Count > 0)
+        {
+            builder.Append(",\"").Append(CreatedKey).Append("\":[");
+            for (var i = 0; i < created.Count; i++)
+            {
+                builder.Append(i == 0 ? string.Empty : ",").Append("[\"").Append(created[i].Key.ToString("D")).Append("\",\"")
+                    .Append(created[i].Value).Append("\"]");
+            }
+
+            builder.Append(']');
+        }
+
         return builder.Append('}').ToString();
     }
+
+    /// <summary>
+    /// Task 158 round 4a: the optional <c>created</c> entries of a listed marker (<c>[["&lt;documentGuid&gt;","&lt;binding&gt;"],...]</c>);
+    /// an empty map when the key is absent, <see langword="null"/> when it is malformed (the marker is then invalid).
+    /// </summary>
+    private static IReadOnlyDictionary<Guid, string>? ParseCreated(JsonElement root)
+    {
+        if (!root.TryGetProperty(CreatedKey, out var element))
+            return EmptyCreated;
+        if (element.ValueKind != JsonValueKind.Array || element.GetArrayLength() > EmailDocumentFilingMirror.MaxEmailDocuments)
+            return null;
+
+        var created = new Dictionary<Guid, string>();
+        foreach (var entry in element.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Array || entry.GetArrayLength() != 2
+                || entry[0].ValueKind != JsonValueKind.String || entry[1].ValueKind != JsonValueKind.String
+                || !Guid.TryParse(entry[0].GetString(), out var id) || id == Guid.Empty
+                || entry[1].GetString() is not { } binding || !IsBinding(binding)
+                || !created.TryAdd(id, binding))
+            {
+                return null;
+            }
+        }
+
+        return created;
+    }
+
+    /// <summary>A binding is 1 to <see cref="MaxBindingLength"/> lower-case hex characters.</summary>
+    private static bool IsBinding(string? value) =>
+        !string.IsNullOrEmpty(value) && value.Length <= MaxBindingLength && value.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     /// <summary>The table's name as <see cref="RegardingFieldMap.All"/> spells it; <see langword="null"/> when it is not one.</summary>
     private static string? CanonicalTable(string? table) =>

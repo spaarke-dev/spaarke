@@ -431,6 +431,11 @@ internal static class SecureChildLineage
     /// <summary>True for one of the three secure-root tables.</summary>
     internal static bool IsRoot(string? logicalName) => logicalName is not null && Roots.Contains(logicalName);
 
+    /// <summary>spaarke-ip-module-r1 task 030 fix (uac-r2 review F1): true for a root in <see cref="NonGrantRoots"/> (the IP
+    /// family), which no external caller ever reaches.</summary>
+    internal static bool IsNonGrantRoot(string? logicalName) =>
+        logicalName is not null && NonGrantRoots.Contains(logicalName, StringComparer.OrdinalIgnoreCase);
+
     // ── unified-access-control-r2 task 191b: the external markers (#2179 design v2 §3.3) ─────────────────────────────
 
     /// <summary>

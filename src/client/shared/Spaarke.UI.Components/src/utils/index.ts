@@ -1,5 +1,6 @@
 export * from './conversationPanelLaunch';
 export * from './dateLocal';
+export * from './codePageBootstrap';
 export * from './ensureNavigatorSidePane';
 export * from './guid';
 export * from './launchAssociation';

@@ -656,6 +656,7 @@ node scripts/quality/client-lint/client-lint.mjs install
 node scripts/quality/client-lint/client-lint.mjs check                          # all packages; exit 0 = no new violations
 node scripts/quality/client-lint/client-lint.mjs check --package spaarkeai      # one package (ids: see eslint.client.config.mjs)
 node scripts/quality/client-lint/client-lint.mjs controls                       # must-fire / must-not-fire fixtures
+node scripts/quality/client-lint/client-lint.mjs orphans                        # test files no Jest/Vitest config selects (also part of a whole-repo `check`)
 ```
 
 `check` takes about 1 minute for all ten packages on a warm dev box (UI.Components is the longest at 10-65 s depending on machine load). CI runs `controls` then `check` in the standalone workflow `.github/workflows/client-lint.yml` (check `Client lint (type-aware ratchet)`). It runs on every PR and reports success without linting when no covered path changed, so it can be a required check without leaving unrelated PRs waiting; master pushes run it only when a covered path changed. It is a required check on master (ruleset 21824191 requires `Router` and `Client lint (type-aware ratchet)`).
@@ -670,6 +671,16 @@ Today's violations are recorded per file and rule in `scripts/quality/client-lin
 - **Lockfiles:** on a dev box, `install` can rewrite a stale tracked `package-lock.json`; commit the regenerated lock (CI fails on a stale one: `npm install --package-lock-only --legacy-peer-deps` in that dir).
 - **Re-baselining everything** (`client-lint.mjs baseline`) is rare and reviewed in the PR; the diff must be explained.
 - **Controls:** `scripts/quality/client-lint/controls/` holds a dead `!res.ok` after `AuthenticatedFetchFn` (must fire) and `!res.ok` after `ResponseFetchFn` / raw `fetch` (must not).
+
+#### Orphaned-test guard
+
+`client-lint check` (the whole-repo run CI uses; `--package` runs skip it) first fails when a tracked `*.test|spec.ts(x)` file under `src/solutions/**` or `src/client/**` is selected by **no** Jest/Vitest config, so no runner ever executes it (GitHub #3927: two such files sat unnoticed). A file counts as covered when some config's `roots` + `testMatch` (and not `testPathIgnorePatterns`), or Vitest's `test.include` (and not `test.exclude`), select it; `node_modules` and `dist` paths are never checked. There is no baseline: the count is zero, so a new orphan fails the run.
+
+- **Run alone:** `node scripts/quality/client-lint/client-lint.mjs orphans` (about 4 s, needs no install). `controls` also runs its must-fire / must-not-fire fixtures.
+- **Fix an orphan:** move the file where a config's roots and `testMatch` select it (usually an `__tests__` folder). A package with no runner whose code a runner's consumer bundles gets its tests under that consumer (the #3868 and #3927 precedent); a new runner needs a CI job that runs it, which the guard does not check.
+- **How configs are read:** as text, not imported (an import would need every solution's dependencies and a TypeScript loader). The fields must be plain string-array literals in one config object. These are reported as `UNREADABLE CONFIG` and fail the run (fail closed): a spread, a variable, more than one object that looks like a Jest config, `testRegex`, `rootDir`, `projects`; for Vitest, `root`, `test.dir`, a `test` block that is not one inline object, and a `mergeConfig` without an inline `test.include`. Simplify the config or extend `scripts/quality/client-lint/orphaned-tests.mjs`.
+- **In CI:** `client-lint.yml` runs it on every PR or master push that changes a test file or a `jest.config.*` / `vitest.config.*` anywhere under `src/`, including folders the lint does not cover (a PCF, `office-addins`, ...). When the lint itself runs, the Ratchet step's whole-repo `check` runs the guard; otherwise the separate `Orphaned tests` step does, without installing anything.
+- **Limit:** it proves a config *selects* the file, not that CI *invokes* that config. A package whose runner no workflow calls still passes. A Jest config kept in a `package.json` `jest` key, or Vitest settings kept in a `vite.config.*`, are not read: a test covered only that way is reported as an orphan (fail closed; none exist today). Not modelled, so a config using them would be reported as covering files it does not run (none of the 48 does): Jest `modulePathIgnorePatterns`, a `moduleFileExtensions` without `ts`, and path filters passed as CLI flags in a `test` script. Only `.ts` / `.tsx` test files are checked; `.js` / `.mjs` tests (a few exist under `src/solutions`) are not.
 
 #### Catch policy
 

@@ -46,6 +46,7 @@ import {
   LoadingState,
   EmptyState,
   ErrorState,
+  AccessNoticeBar,
   ListView,
   CommandBar,
   BulkActionBar,
@@ -83,7 +84,7 @@ import { getXrm } from '@spaarke/ui-components/dist/utils/xrmContext';
 import type { IDataService } from '@spaarke/ui-components/dist/types/serviceInterfaces';
 
 /** The version footer (mandatory on every PCF control); bump it with ControlManifest.Input.xml. */
-const VERSION_FOOTER_TEXT = 'v1.1.99 • Built 2026-12-06';
+const VERSION_FOOTER_TEXT = 'v1.1.100 • Built 2026-12-08';
 
 /**
  * Styles using makeStyles with Fluent design tokens.
@@ -560,6 +561,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     error,
     loadMoreError,
     hasMore,
+    accessNotice,
     query,
     search: runSearch,
     loadMore,
@@ -1593,6 +1595,19 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
       );
     }
 
+    // Empty because the server could not confirm which documents the user may open (#3528): say so, with a retry.
+    // Never the "No results found" state, which would tell the user nothing matched.
+    if (hasSearched && results.length === 0 && !isLoading && accessNotice === 'unavailable') {
+      return (
+        <>
+          {renderActionsToolbar()}
+          <div className={styles.centeredState}>
+            <AccessNoticeBar notice="unavailable" onRetry={handleRetry} />
+          </div>
+        </>
+      );
+    }
+
     // Empty state (after search with no results)
     if (hasSearched && results.length === 0 && !isLoading) {
       return (
@@ -1618,6 +1633,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         return (
           <>
             {renderActionsToolbar()}
+            {renderPartialAccessNotice()}
             <ListView
               results={filteredResults}
               selectedIds={selectedIds}
@@ -1659,6 +1675,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
               Clarification. ResultsList still owns the inner header on
               the card surface for its own per-card affordances. */}
           {renderActionsToolbar()}
+          {renderPartialAccessNotice()}
           <ResultsList
             results={filteredResults}
             isLoading={isLoading}
@@ -1712,6 +1729,14 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
       </>
     );
   };
+
+  // Rows are shown, but access was not fully confirmed (#3528): a warning banner when a check did not run
+  // (ACCESS_CHECK_UNAVAILABLE), an info banner when some were withheld by access (PARTIAL_RESULTS alone). Null when
+  // there is no such notice.
+  const renderPartialAccessNotice = () =>
+    accessNotice === 'partial' || accessNotice === 'withheld' ? (
+      <AccessNoticeBar notice={accessNotice} onRetry={handleRetry} />
+    ) : null;
 
   // A page that failed to load: the rows stay, and this says so at the end of the list with a retry (the same page
   // is asked for again). Null when there is no failure.

@@ -225,6 +225,46 @@ public sealed class RegardingPairUpdatePlannerTests
         ShouldClearThePair(plan);
     }
 
+    // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the app-only reader SELECTS the agreement columns, so they hold only
+    // the stamp columns a table carries. A Decision Record and a Signal carry no IP family stamp (their app-only pair update
+    // faulted with 500); the five activity tables carry all five stamps (must-not-fire).
+    [Theory]
+    [InlineData("sprk_decisionrecord")]
+    [InlineData("sprk_signal")]
+    public void TheAgreementColumns_OfADecisionRecordOrSignal_HoldNoIpFamilyStamp_ButTheirFourCoreStamps(string table)
+    {
+        var agreement = PairAgreementColumns(table);
+
+        agreement.Should().NotContainKey("sprk_regardingipfamily");
+        agreement.Should().ContainKeys("sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment",
+            "sprk_regardingservicerequest");
+    }
+
+    [Theory]
+    [InlineData("sprk_todo")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_memo")]
+    [InlineData("sprk_analysis")]
+    public void TheAgreementColumns_OfAnActivityTable_HoldEveryStamp(string table) =>
+        PairAgreementColumns(table).Should().ContainKeys(CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute));
+
+    [Theory]
+    [InlineData("sprk_decisionrecord")]
+    [InlineData("sprk_signal")]
+    public async Task TheAppOnlyRowRead_OfADecisionRecordOrSignal_NamesNoIpFamilyColumn(string table)
+    {
+        string[]? asked = null;
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.RetrieveAsync(table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, string[], CancellationToken>((_, _, columns, _) => asked = columns)
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity(table, Guid.NewGuid()));
+
+        await AppOnlyReaders(entities.Object, table, Guid.NewGuid()).Row(default);
+
+        asked.Should().NotBeNull().And.NotContain("sprk_regardingipfamily").And.Contain("sprk_regardingmatter");
+    }
+
     [Fact]
     public async Task ATypeOnlyUpdate_WithTwoDifferentAgreeingRecords_ClearsThePair()
     {

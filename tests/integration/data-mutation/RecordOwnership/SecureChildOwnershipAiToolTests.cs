@@ -912,6 +912,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_directrecipient", "systemuser", "sprk_DirectRecipient"),
                 // fm task 054 piece 3b: a typed regarding lookup to a table that is no ownership parent (live: sprk_RegardingPerson).
                 ("sprk_regardingperson", "contact", "sprk_RegardingPerson"),
+                // spaarkeai-word-add-in-r1 task 158: the organization regarding (no ownership parent; live: sprk_RegardingOrganization).
+                ("sprk_regardingorganization", "sprk_organization", "sprk_RegardingOrganization"),
                 ("sprk_regardinginvoice", "sprk_invoice", "sprk_RegardingInvoice"),
                 // #2091 (b): a communication's project filing (SecureChildLineage: sprk_communication.sprk_regardingproject).
                 ("sprk_regardingproject", "sprk_project", "sprk_RegardingProject"),

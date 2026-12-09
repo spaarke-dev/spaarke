@@ -24,6 +24,13 @@ import type {
   SearchState,
 } from '../types';
 import type { SearchRequestFragment } from '../services/targetEntityNormalize';
+import {
+  accessNoticeOf,
+  isAccessCheckUnavailable,
+  mergeAccessNotice,
+  warningCodesOf,
+  type AccessNotice,
+} from '../utils/accessNotice';
 
 /** Number of results fetched per page */
 const PAGE_SIZE = 20;
@@ -48,6 +55,11 @@ export interface UseSemanticSearchReturn {
    * The page says so rather than presenting the list as complete.
    */
   stoppedEarly: boolean;
+  /**
+   * Set when the server could not confirm which documents the user may open (#3528): `unavailable` for an empty page
+   * (the page says so and offers a retry, never "no results"), `partial` when some rows may be withheld.
+   */
+  accessNotice: AccessNotice | null;
   /** User-friendly error message when searchState is "error", otherwise null */
   errorMessage: string | null;
   /** Search execution duration in milliseconds, or null if no search has completed */
@@ -185,6 +197,8 @@ interface FetchedPages {
   pagesFetched: number;
   /** The server said the last page was empty because it stopped checking early; fetching stopped there. */
   serverStoppedEarly: boolean;
+  /** Warning codes the server returned on any of the pages fetched (#3528). */
+  warningCodes: string[];
 }
 
 /**
@@ -204,6 +218,7 @@ async function fetchNewResults(
   let totalResults = 0;
   let searchDurationMs = 0;
   let pagesFetched = 0;
+  const warningCodes = new Set<string>();
 
   for (let page = 0; page < maxPages && next !== null && !signal.aborted; page++) {
     pagesFetched++;
@@ -221,19 +236,44 @@ async function fetchNewResults(
       added.push(r);
     }
 
+    for (const code of warningCodesOf(response.metadata.warnings)) warningCodes.add(code);
     totalResults = response.metadata.totalResults;
     searchDurationMs += response.metadata.searchDurationMs;
     next = nextPageOf(response);
 
     if (added.length > 0) {
-      return { added, totalResults, nextPage: next, searchDurationMs, pagesFetched, serverStoppedEarly: false };
+      return {
+        added,
+        totalResults,
+        nextPage: next,
+        searchDurationMs,
+        pagesFetched,
+        serverStoppedEarly: false,
+        warningCodes: [...warningCodes],
+      };
     }
     if (response.metadata.stoppedEarly === true) {
-      return { added: [], totalResults, nextPage: next, searchDurationMs, pagesFetched, serverStoppedEarly: true };
+      return {
+        added: [],
+        totalResults,
+        nextPage: next,
+        searchDurationMs,
+        pagesFetched,
+        serverStoppedEarly: true,
+        warningCodes: [...warningCodes],
+      };
     }
   }
 
-  return { added: [], totalResults, nextPage: next, searchDurationMs, pagesFetched, serverStoppedEarly: false };
+  return {
+    added: [],
+    totalResults,
+    nextPage: next,
+    searchDurationMs,
+    pagesFetched,
+    serverStoppedEarly: false,
+    warningCodes: [...warningCodes],
+  };
 }
 
 /** #3422: the server could not continue from the cursor (it expired, or the server restarted). */
@@ -302,6 +342,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
   // #3318 / #3422: where the next page starts, as the server reported it. Null means nothing more to load.
   const [nextPage, setNextPage] = useState<PageStart | null>(null);
   const [stoppedEarly, setStoppedEarly] = useState(false);
+  const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
   // Pages in a row, across search() and loadMore(), that brought nothing new.
   const emptyStreakRef = useRef(0);
 
@@ -380,6 +421,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
       setTotalCount(0);
       setNextPage(null);
       setStoppedEarly(false);
+      setAccessNotice(null);
       emptyStreakRef.current = 0;
       setErrorMessage(null);
       setSearchTime(null);
@@ -495,6 +537,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
           if (controller.signal.aborted) return;
 
           recordEmptyStreak(fetched);
+          setAccessNotice(accessNoticeOf(fetched.warningCodes, fetched.added.length));
           setResults(fetched.added);
           setTotalCount(Math.max(fetched.added.length, fetched.totalResults));
           setNextPage(fetched.nextPage);
@@ -504,6 +547,14 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         .catch((err: unknown) => {
           // If this request was cancelled, do not surface the error
           if (controller.signal.aborted) return;
+
+          // #3528: the server could not check which documents the user may open. Not an error and not "no results":
+          // the page says it could not confirm access and offers a retry.
+          if (isAccessCheckUnavailable(err)) {
+            setAccessNotice('unavailable');
+            setSearchState('success');
+            return;
+          }
 
           setErrorMessage(extractErrorMessage(err));
           setSearchState('error');
@@ -608,6 +659,8 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         recordEmptyStreak(fetched);
 
         const loaded = results.length + fetched.added.length;
+        // A notice already shown stays; a page that reports a withheld row adds one.
+        setAccessNotice(prev => mergeAccessNotice(prev, accessNoticeOf(fetched.warningCodes, loaded)));
 
         setResults(prev => [...prev, ...fetched.added]);
         // The server's total is a count for the returned page on most paths; the count shown is what is loaded,
@@ -622,6 +675,15 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
         // #3422: a cursor expires after a while. Keep what is shown and say more may exist, rather than an error.
         if (isCursorRefused(err)) {
           setStoppedEarly(true);
+          setSearchState('success');
+          return;
+        }
+
+        // #3528: the check for a further page could not run. Keep what is shown, load no more, and say some may be
+        // missing, rather than an error or a list that looks complete.
+        if (isAccessCheckUnavailable(err)) {
+          setAccessNotice('partial');
+          setNextPage(null);
           setSearchState('success');
           return;
         }
@@ -648,6 +710,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
     setTotalCount(0);
     setNextPage(null);
     setStoppedEarly(false);
+    setAccessNotice(null);
     emptyStreakRef.current = 0;
     setSearchState('idle');
     setErrorMessage(null);
@@ -660,6 +723,7 @@ export function useSemanticSearch(): UseSemanticSearchReturn {
     searchState,
     hasMore,
     stoppedEarly,
+    accessNotice,
     errorMessage,
     searchTime,
     search,

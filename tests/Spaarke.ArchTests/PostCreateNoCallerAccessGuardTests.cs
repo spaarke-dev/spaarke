@@ -32,8 +32,17 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public class PostCreateNoCallerAccessGuardTests
 {
+    /// <remarks>Create-latency item 2 (2026-12-07, uac-r2 condition): the access window and its caller-client view are caller-access
+    /// surfaces too, so no post-write step may name them (nor the request property that carries a create's own window).</remarks>
     private static readonly string[] CallerAccessTypes =
-        ["IDataverseUserClient", "CallerRecordAccessProbe", "CallerWriteAuthorization"];
+    [
+        "IDataverseUserClient", "CallerRecordAccessProbe", "CallerWriteAuthorization",
+        "DecisionAccessWindow", "DecisionAccessWindowCallerClient", "ICallerClientView", "AccessWindowClosedAtWrite",
+    ];
+
+    /// <summary>The request property that carries the route's own window, and the call that ends it.</summary>
+    private const string WindowProperty = "AccessWindowClosedAtWrite";
+    private const string WindowCloseCall = "Close";
 
     /// <summary>In the tail of <c>CreateAsync</c> only: the names under which it holds the caller's client.</summary>
     private static readonly string[] CallerHolders = ["principal", "user"];
@@ -158,6 +167,103 @@ public class PostCreateNoCallerAccessGuardTests
         // The anchor is required: no step 11 statement, or two of them, is reported, never passed.
         Assert.False(Tail("class RecordCreationService { Task<int> CreateAsync() { return Task.FromResult(1); } }").AnchorFound);
         Assert.False(Tail(Fixture(after: "await _appOnly.UpdateRecordFieldsAsync(t, id, f, ct);")).AnchorFound);
+    }
+
+    // ── Part 3: the route's own access window closes before the write ─────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Create-latency item 2: RecordCreationService closes the route's access window before the step-11 write")]
+    public void RecordCreationService_ClosesTheRoutesAccessWindow_BeforeTheWrite()
+    {
+        var files = Directory.EnumerateFiles(Path.Combine(BffRoot, "Services", "RecordCreation"), "RecordCreationService*.cs").ToList();
+        var result = WindowClose(files.Select(f => (SourceScan.Relative(f), File.ReadAllText(f))).ToList());
+
+        Assert.True(result.AnchorFound, $"RecordCreationService.{CreateMethod} has no single step-11 statement; update this guard.");
+        Assert.True(result.Problems.Count == 0,
+            "The route's own access window (create-latency item 2) must stop answering at the write: RecordCreationService.CreateAsync "
+            + "closes it exactly once, before the step-11 create, and nothing else names it:\n  " + string.Join("\n  ", result.Problems));
+    }
+
+    [Fact(DisplayName = "Create-latency item 2: the window-close scan fires on a close after the write, a missing close and a second close")]
+    public void WindowCloseScan_MustFireAndMustNotFire()
+    {
+        const string close = "request.AccessWindowClosedAtWrite?.Close();";
+        const string guarded = "try { decision = await Decide(); } finally { " + close + " }";
+
+        // Must NOT fire: the production shape (closed in the checks' finally, before the write), and a plain statement before it.
+        var clean = WindowClose([("fixture.cs", Fixture(after: "await AfterCreateAsync();", before: guarded))]);
+        Assert.True(clean.AnchorFound);
+        Assert.Empty(clean.Problems);
+        Assert.Empty(WindowClose([("fixture.cs", Fixture(after: "", before: close))]).Problems);
+
+        // Must fire: closed only after the write; never closed; closed twice; closed in a method; named in the tail.
+        Assert.NotEmpty(WindowClose([("fixture.cs", Fixture(after: close))]).Problems);
+        Assert.NotEmpty(WindowClose([("fixture.cs", Fixture(after: ""))]).Problems);
+        Assert.NotEmpty(WindowClose([("fixture.cs", Fixture(after: "", before: close + " " + close))]).Problems);
+        Assert.NotEmpty(WindowClose([("fixture.cs", Fixture(after: "", before: "Shut();", members: "private void Shut() { " + close + " }"))]).Problems);
+
+        // The tail scan (part 2) fires on the window types and the property, directly and through a callee.
+        Assert.NotEmpty(Tail(Fixture(after: "var w = DecisionAccessWindow.Of(http);")).Violations);
+        Assert.NotEmpty(Tail(Fixture(after: "await Later();", members: "private Task Later(ICallerClientView v) => Task.CompletedTask;")).Violations);
+        Assert.NotEmpty(Tail(Fixture(after: "var w = request.AccessWindowClosedAtWrite;")).Violations);
+        Assert.NotEmpty(ServiceViolations("fixture.cs", "class Svc { void M(HttpContext h) { var w = DecisionAccessWindow.Of(h); } }"));
+    }
+
+    internal sealed record WindowCloseResult(bool AnchorFound, IReadOnlyList<string> Problems);
+
+    /// <summary>
+    /// The close of <see cref="WindowProperty"/> in <c>RecordCreationService</c>: exactly one <c>….AccessWindowClosedAtWrite?.Close()</c>
+    /// (or <c>.Close()</c>) in the class, inside a top-level statement of <c>CreateAsync</c> that comes BEFORE the step-11 statement.
+    /// </summary>
+    internal static WindowCloseResult WindowClose(IReadOnlyList<(string File, string Source)> partials)
+    {
+        MethodDeclarationSyntax? create = null;
+        var closes = new List<(string File, InvocationExpressionSyntax Call)>();
+        foreach (var (file, source) in partials)
+        {
+            var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+            foreach (var cls in root.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c => c.Identifier.ValueText == "RecordCreationService"))
+            {
+                closes.AddRange(cls.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(IsWindowClose).Select(c => (file, c)));
+                create ??= cls.Members.OfType<MethodDeclarationSyntax>()
+                    .FirstOrDefault(m => m.Identifier.ValueText == CreateMethod && m.Body is not null && CreateStatements(m).Any(CallsStepEleven));
+            }
+        }
+
+        if (create is null)
+            return new WindowCloseResult(false, []);
+        var statements = CreateStatements(create).ToList();
+        var anchors = statements.Where(CallsStepEleven).ToList();
+        if (anchors.Count != 1)
+            return new WindowCloseResult(false, []);
+
+        var problems = new List<string>();
+        if (closes.Count != 1)
+            problems.Add($"{WindowProperty} is closed {closes.Count} time(s); it is closed exactly once, before the write");
+
+        var anchorIndex = statements.IndexOf(anchors[0]);
+        foreach (var (file, call) in closes)
+        {
+            var line = call.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+            var holder = statements.FirstOrDefault(s => s.Span.Contains(call.Span));
+            if (holder is null || !ReferenceEquals(call.FirstAncestorOrSelf<MethodDeclarationSyntax>(), create))
+                problems.Add($"{file}:{line} closes {WindowProperty} outside CreateAsync's own statements");
+            else if (statements.IndexOf(holder) >= anchorIndex)
+                problems.Add($"{file}:{line} closes {WindowProperty} at or after the step-11 write");
+        }
+
+        return new WindowCloseResult(true, problems);
+    }
+
+    private static bool IsWindowClose(InvocationExpressionSyntax call)
+    {
+        var (name, target) = call.Expression switch
+        {
+            MemberAccessExpressionSyntax m => (m.Name.Identifier.ValueText, (ExpressionSyntax)m.Expression),
+            MemberBindingExpressionSyntax b when call.Parent is ConditionalAccessExpressionSyntax c => (b.Name.Identifier.ValueText, c.Expression),
+            _ => (null, null),
+        };
+        return name == WindowCloseCall
+               && target is MemberAccessExpressionSyntax { Name.Identifier.ValueText: WindowProperty } or IdentifierNameSyntax { Identifier.ValueText: WindowProperty };
     }
 
     // ── The scanners ──────────────────────────────────────────────────────────────────────────────────────────────────

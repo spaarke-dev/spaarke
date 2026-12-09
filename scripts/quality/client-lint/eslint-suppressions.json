@@ -341,9 +341,6 @@
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/EmailWorkspace.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/useEmailWorkspaceRecord.ts": {
@@ -407,11 +404,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.Communication.Components/src/logic/connections/ConnectionsWriteHandler.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts": {
@@ -1186,11 +1178,6 @@
   "src/client/shared/Spaarke.UI.Components/src/components/FilePreview/RichFilePreviewDialog.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/HeaderToolbar.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/InlineAiToolbar/InlineAiToolbar.tsx": {
@@ -2099,11 +2086,6 @@
       "count": 2
     }
   },
-  "src/solutions/LegalWorkspace/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/solutions/LegalWorkspace/src/contexts/FeedTodoSyncContext.tsx": {
     "no-restricted-syntax": {
       "count": 1
@@ -2585,11 +2567,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/solutions/SpaarkeAi/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/hooks/useAuthProbe.ts": {
