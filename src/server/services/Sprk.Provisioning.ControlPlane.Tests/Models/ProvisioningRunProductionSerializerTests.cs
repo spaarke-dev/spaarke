@@ -154,6 +154,41 @@ public sealed class ProvisioningRunProductionSerializerTests
         readBack.Parameters.Secrets["ClientSecret"].SecretName.Should().Be("s");
     }
 
+    [Theory]
+    [InlineData("cosmos")]   // what the run repository persists with (the production CosmosClient's serializer)
+    [InlineData("stj")]      // System.Text.Json, as GET /api/runs/{id} returns the run
+    public void H11bsOtherDirectoryReviewState_AndTheGateAdvanceMark_RoundTrip_AndStayNullWhenAbsent(string serializer)
+    {
+        Func<ProvisioningRun, ProvisioningRun> roundTrip = serializer == "cosmos"
+            ? ProductionCosmosSerializer.RoundTrip
+            : r => JsonSerializer.Deserialize<ProvisioningRun>(JsonSerializer.Serialize(r))!;
+        const string gateId = "h11b-other-tenant-guests-review";
+        var advancedAt = DateTimeOffset.Parse("2026-12-08T10:11:12.1234567+00:00");
+
+        // Set: every value reads back as written.
+        var run = FullyPopulatedRun();
+        run.GateStates[gateId] = new GateEntry { Status = GateState.Pending, VerifierHandler = "H11b", AdvanceRequestedAt = advancedAt };
+        run.InterStepState.ExternalFlagOtherTenantsUnderReview = ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"];
+        run.InterStepState.ExternalFlagApprovedOtherTenantIds = ["bbbbbbbb-0000-4000-8000-000000000003"];
+
+        var readBack = roundTrip(run);
+
+        readBack.GateStates[gateId].AdvanceRequestedAt.Should().Be(advancedAt);
+        readBack.InterStepState.ExternalFlagOtherTenantsUnderReview.Should()
+            .Equal("aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002");
+        readBack.InterStepState.ExternalFlagApprovedOtherTenantIds.Should().Equal("bbbbbbbb-0000-4000-8000-000000000003");
+
+        // Null / absent: stays null (never an empty list that reads as "reviewed nothing", never a default date).
+        var empty = FullyPopulatedRun();
+        empty.GateStates[gateId] = new GateEntry { Status = GateState.Pending, VerifierHandler = "H11b" };
+
+        var emptyBack = roundTrip(empty);
+
+        emptyBack.GateStates[gateId].AdvanceRequestedAt.Should().BeNull("H11b's Pending write resets the advance mark");
+        emptyBack.InterStepState.ExternalFlagOtherTenantsUnderReview.Should().BeNullOrEmpty();
+        emptyBack.InterStepState.ExternalFlagApprovedOtherTenantIds.Should().BeNullOrEmpty();
+    }
+
     private static ProvisioningRun FullyPopulatedRun()
     {
         var run = new ProvisioningRun

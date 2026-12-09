@@ -596,8 +596,10 @@ public sealed class H11bGuestExternalFlagHandler : IProvisioningHandler
         //     redeploy wiped never lets the owner-go re-check complete without it.
         var flaggedThisRun = run.InterStepState.ExternalFlagWrittenSystemUserIds is { Count: > 0 };
         var externalGuests = rows.Count(r => r.User.IsExternal == true) + written.Count;
+        //     A verdict probed in (6b) predates this pass's flag writes: with any flag written, the step probes again
+        //     immediately before the switch write (K2).
         var switches = await _switches.RunAsync(run, switchTarget, new Step8Basis(flaggedThisRun, externalGuests), freshness,
-            cancellationToken).ConfigureAwait(false);
+            flagsWrittenThisPass: written.Count > 0, cancellationToken).ConfigureAwait(false);
         switch (switches)
         {
             case ExternalAccessSwitchOutcome.Gate gate:

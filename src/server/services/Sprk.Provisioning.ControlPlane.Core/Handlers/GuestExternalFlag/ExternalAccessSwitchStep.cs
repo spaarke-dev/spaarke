@@ -18,6 +18,9 @@
 //      h11b-external-access-switches-owner-go; all three on → complete, except that whenever any guest holds
 //      sprk_isexternal = true (flagged in this run, an earlier run or by a person) §7.7 step 8 must be on too, on both
 //      slots (#3943). Whether step 8 is on is always recorded.
+// A verdict taken BEFORE this pass's flag writes is never reused for the write once a flag was written: freshness is
+// probed again immediately before the switch write, and a re-probe that is not fresh or got no answer takes the owner-go
+// re-check (fail closed; step 8 is then required, as a guest holds the flag).
 // Fresh: the three switches are merged to "true" through H4b's IAppServiceSettingsWriter (production + staging; no PUT
 // when a slot already holds them, so a re-run is a no-op) and read back through IAppServiceSettingsReader. A read-back
 // that is not "true" on both slots is a Resumable refusal, never success.
@@ -177,10 +180,13 @@ public sealed class ExternalAccessSwitchStep
     /// established check 1. <paramref name="step8"/>: on a stamp not proven fresh, §7.7 step 8 is required whenever any
     /// guest holds <c>sprk_isexternal = true</c> (<see cref="Step8Basis.Required"/>). <paramref name="freshness"/>: this
     /// pass's own verdict when the caller already probed (before its flag writes); null probes here.
+    /// <paramref name="flagsWrittenThisPass"/>: the caller wrote at least one <c>sprk_isexternal = true</c> in this pass.
+    /// Then a fresh verdict is never reused for the write: freshness is probed again immediately before the switch write,
+    /// and a re-probe that is not fresh, or got no answer, takes the owner-go re-check (fail closed; nothing written).
     /// </summary>
     public async Task<ExternalAccessSwitchOutcome> RunAsync(
         ProvisioningRun run, ExternalAccessSwitchTarget target, Step8Basis step8, StampFreshness? freshness,
-        CancellationToken cancellationToken)
+        bool flagsWrittenThisPass, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(target);
@@ -218,6 +224,30 @@ public sealed class ExternalAccessSwitchStep
         {
             return await OwnerGoAsync(target, notFresh, recordSets, securedColumns, step8, cancellationToken)
                 .ConfigureAwait(false);
+        }
+
+        // (3b) A flag written in this pass: the verdict above may predate it, so probe again immediately before the write.
+        //      Not fresh, or no answer, is the owner-go re-check (fail closed: never written on a verdict that is unclear).
+        if (flagsWrittenThisPass)
+        {
+            switch (await ProbeFreshnessAsync(run, target, cancellationToken).ConfigureAwait(false))
+            {
+                case StampFreshness.Fresh reFresh:
+                    tablesRead = reFresh.TablesRead;
+                    break;
+                case StampFreshness.NotFresh reNotFresh:
+                    _logger.LogWarning("H11b switch write held: the freshness re-probe after this pass's flag writes is not fresh");
+                    return await OwnerGoAsync(target, $"after this pass's flag writes: {reNotFresh.Reason}", reNotFresh.RecordSets,
+                        securedColumns, step8, cancellationToken).ConfigureAwait(false);
+                case StampFreshness.Refused reRefused:
+                    _logger.LogWarning("H11b switch write held: the freshness re-probe after this pass's flag writes got no answer");
+                    return await OwnerGoAsync(target,
+                        "the freshness re-probe after this pass's flag writes got no answer " +
+                        $"({reRefused.RejectionCode}), so the stamp is treated as existing", [],
+                        securedColumns, step8, cancellationToken).ConfigureAwait(false);
+                default:
+                    throw new System.Diagnostics.UnreachableException("StampFreshness union changed — update H11b.");
+            }
         }
 
         // (4) Write the three switches (merge; no PUT when a slot already holds them).

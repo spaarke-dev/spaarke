@@ -156,8 +156,10 @@ public static class GuestExternalFlagGates
         "customer directories (customerWorkforceTenantIds). Nothing was written. Check each listed directory id: if it is a " +
         "customer directory, do NOT advance — start a new run with it in customerWorkforceTenantIds (and the stamp BFF's " +
         "WorkforceIdentity__CustomerTenantIds__N). If every listed directory is an outside organisation, advance this gate: " +
-        "the advance approves exactly these directories for this run and the next pass flags their guests. A guest of any " +
-        "other directory stops the run here again.";
+        "the advance approves exactly these directories for this run and the next pass flags their guests. Re-read the listed " +
+        "directories (this gate's evidence) immediately before advancing: the advance approves the list as it stands at that " +
+        "moment, and a re-run of H11b can rewrite it between your reading and your advance (for example when a guest of a new " +
+        "directory joins). A guest of any other directory stops the run here again.";
 
     /// <summary>
     /// P2-C manual gate (uac-r2 condition): an access-marker column is not field-secured, or the state could not be read.

@@ -655,7 +655,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
             slot.Values.Should().OnlyContain(v => v == "true");
         }
         settings.Reads.Should().ContainSingle("the write is read back").Which.Names.Should().BeEquivalentTo(ExternalAccessSwitches.WrittenByL2);
-        dataverse.ProbeCalls.Should().Be(1);
+        dataverse.ProbeCalls.Should().Be(2, "the outsider is flagged in this pass, so freshness is probed again before the switch write");
         dataverse.FieldSecurityCalls.Should().Be(1);
 
         var run = repo.LastWrittenRun!;
@@ -1392,7 +1392,8 @@ public sealed class H11bGuestExternalFlagHandlerTests
         var listed = evidence.GetProperty("otherTenants").EnumerateArray().Should().ContainSingle().Subject;
         listed.GetProperty("tenantId").GetString().Should().Be(OtherTenant.ToString("D"));
         listed.GetProperty("guests").GetInt32().Should().Be(1);
-        evidence.GetProperty("remedy").GetString().Should().Be(GuestExternalFlagGates.OtherTenantGuestsReviewRemedy);
+        evidence.GetProperty("remedy").GetString().Should().Be(GuestExternalFlagGates.OtherTenantGuestsReviewRemedy)
+            .And.Contain("immediately before advancing", "the advance approves the list as it stands when the operator advances");
         evidence.GetRawText().Should().NotContain("bob").And.NotContain("lawfirm.com").And.NotContain("onmicrosoft",
             "directory ids and counts only — no name, email or UPN (D15)");
     }
@@ -1501,11 +1502,77 @@ public sealed class H11bGuestExternalFlagHandlerTests
 
         store.Writes.Should().Equal(SwitchOutsider.SystemUserId);
         settings.Writes.Should().ContainSingle();
-        dataverse.ProbeCalls.Should().Be(1, "probed once before the write; the switch step reuses the same pass's verdict");
+        dataverse.ProbeCalls.Should().Be(2, "probed before the flag write, and again before the switch write since a flag was written");
         var run = repo.LastWrittenRun!;
         run.GateStates.Should().NotContainKey(GuestExternalFlagGates.OtherTenantGuestsReview);
         run.InterStepState.ExternalFlagOtherTenantsUnderReview.Should().BeNull();
         GuestExternalFlagCleanPass.IsClean(run).Should().BeTrue();
+    }
+
+    // ---- K2: a fresh verdict taken before this pass's flag writes is never reused for the switch write
+
+    [Fact]
+    public async Task FreshBeforeTheFlags_NotFreshAfterThem_TheReProbeHoldsTheOwnerGoGate_RequiringStep8_NoSwitchWritten()
+    {
+        var (handler, repo, store, _, dataverse, settings) = BuildWithSwitches(BuildRun(SwitchStaff, SwitchOutsider),
+            SwitchStaff, SwitchOutsider);
+        dataverse.ProbeSequence.Enqueue(new BusinessRecordProbeOutcome.None(["sprk_matters"]));       // before the flag write
+        dataverse.ProbeSequence.Enqueue(new BusinessRecordProbeOutcome.Present(["sprk_matters"]));    // records appeared meanwhile
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>("a gate is not a failure");
+
+        store.Writes.Should().Equal(SwitchOutsider.SystemUserId);
+        dataverse.ProbeCalls.Should().Be(2, "a flag was written, so freshness is probed again before the switch write");
+        settings.Writes.Should().BeEmpty("the re-probe is not fresh: no switch is written");
+        var gated = repo.LastWrittenRun!;
+        gated.Status.Should().Be(RunStatus.WaitingOnGate);
+        gated.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11b);
+        gated.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+        var evidence = gated.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Evidence!.Value;
+        evidence.GetProperty("step8Required").GetBoolean().Should().BeTrue("a guest now holds the flag");
+        SettingsOwed(gated).Should().Contain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
+        evidence.GetProperty("notFresh").GetString().Should().Contain("after this pass's flag writes");
+    }
+
+    [Fact]
+    public async Task FreshBeforeTheFlags_AReProbeWithNoAnswer_IsNotFresh_OwnerGoGate_NoSwitchWritten()
+    {
+        var (handler, repo, store, _, dataverse, settings) = BuildWithSwitches(BuildRun(SwitchStaff, SwitchOutsider),
+            SwitchStaff, SwitchOutsider);
+        dataverse.ProbeSequence.Enqueue(new BusinessRecordProbeOutcome.None(["sprk_matters"]));
+        dataverse.ProbeSequence.Enqueue(new BusinessRecordProbeOutcome.Failure("GET sprk_matters ($top=1) failed: 503"));
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>(
+            "fail closed to the owner-go gate, not a refusal that leaves the flag's switch question open");
+
+        store.Writes.Should().Equal(SwitchOutsider.SystemUserId);
+        dataverse.ProbeCalls.Should().Be(2);
+        settings.Writes.Should().BeEmpty("a re-probe with no answer is never fresh");
+        var gated = repo.LastWrittenRun!;
+        gated.Status.Should().Be(RunStatus.WaitingOnGate);
+        gated.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Status.Should().Be(GateState.Pending);
+        var evidence = gated.GateStates[GuestExternalFlagGates.SwitchesOwnerGo].Evidence!.Value;
+        evidence.GetProperty("step8Required").GetBoolean().Should().BeTrue();
+        evidence.GetProperty("notFresh").GetString().Should().Contain("no answer")
+            .And.Contain(GuestExternalFlagRejectionCodes.FreshnessReadFailed).And.NotContain("503", "the code, not the read's detail");
+        SettingsOwed(gated).Should().Contain(ExternalAccessSwitches.FlaggedOfficeEditNeverWritten);
+    }
+
+    [Fact]
+    public async Task NoFlagWrittenThisPass_TheVerdictIsNotReProbed_AndTheSwitchesAreWrittenAsBefore()
+    {
+        var outsiderFlagged = SwitchOutsider with { IsExternal = true };
+        var (handler, repo, store, _, dataverse, settings) = BuildWithSwitches(BuildRun(SwitchStaff, outsiderFlagged),
+            SwitchStaff, outsiderFlagged);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        store.Writes.Should().BeEmpty();
+        dataverse.ProbeCalls.Should().Be(1, "no flag was written in this pass: one probe, no re-probe");
+        settings.Writes.Should().ContainSingle();
+        var run = repo.LastWrittenRun!;
+        GuestExternalFlagCleanPass.IsClean(run).Should().BeTrue();
+        run.GateStates.Should().NotContainKey(GuestExternalFlagGates.SwitchesOwnerGo);
     }
 
     [Fact]
@@ -1714,6 +1781,9 @@ public sealed class H11bGuestExternalFlagHandlerTests
     {
         public BusinessRecordProbeOutcome Probe { get; set; } = new BusinessRecordProbeOutcome.None(["sprk_matters"]);
 
+        /// <summary>Answers for successive probes, in order; once empty, <see cref="Probe"/> answers.</summary>
+        public Queue<BusinessRecordProbeOutcome> ProbeSequence { get; } = new();
+
         public AccessMarkerFieldSecurityReadOutcome FieldSecurity { get; set; } = new AccessMarkerFieldSecurityReadOutcome.Read(
             ExternalAccessSwitches.ScriptAccessMarkerPairs.Select(p => new AccessMarkerColumnState(p.Table, p.Column, true)).ToList());
 
@@ -1725,7 +1795,7 @@ public sealed class H11bGuestExternalFlagHandlerTests
             ProbeCalls++;
             environmentUrl.Should().Be(EnvUrl);
             tenantId.Should().Be(StampTenant);
-            return Task.FromResult(Probe);
+            return Task.FromResult(ProbeSequence.Count > 0 ? ProbeSequence.Dequeue() : Probe);
         }
 
         public Task<AccessMarkerFieldSecurityReadOutcome> ReadAccessMarkerFieldSecurityAsync(string environmentUrl, string tenantId, CancellationToken ct)
