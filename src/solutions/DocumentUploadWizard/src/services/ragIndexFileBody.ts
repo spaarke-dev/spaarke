@@ -1,8 +1,9 @@
 /**
  * The one builder of the wizard's POST /api/ai/rag/index-file body, used by the Find Similar step (`findSimilarIndexing.ts`,
  * GitHub #3299). The upload itself sends no index request (the server queues it when a file is attached, bff-performance-r1
- * FR-02). The body names the upload's parent: a request that omits it lets the server clear the parent the upload stored when
- * the document row names no record (for example a document filed under a contact).
+ * FR-02); the index the attach route queues derives its parent from the document row. This request names the wizard's parent
+ * explicitly, so a document whose row names no core record (for example one filed under a contact) is still indexed with the
+ * parent the user chose.
  */
 import type { ParentContext } from "@spaarke/ui-components/services/document-upload";
 

@@ -38,7 +38,7 @@
 
   <constraints>
     <constraint source="ADR-012">Changes in this task stay inside @spaarke/ui-components (and any consumer named by the re-grep); exported types change only if a field is removed, in which case every consumer is updated in this task.</constraint>
-    <constraint source="project">Document Upload wizard and Send to Index keep calling index-file exactly as today.</constraint>
+    <constraint source="project">The Document Upload wizard also drops its inline index-file call (owner decision, notes/decisions.md#upload-wizard; spec FR-02 amended): the attach route queues indexing for every first attach. Send to Index (useDocumentActions.ts / sprk_DocumentOperations.js) and the Find Similar step's own index request are unchanged.</constraint>
     <constraint source="project">Deploy note: this client change must not reach dev before task 030's BFF change (task 040 orders it).</constraint>
   </constraints>
 
@@ -95,7 +95,7 @@
   <acceptance-criteria>
     <criterion testable="true">No Create wizard Finish (Matter, Project, Event, Work Assignment) calls index-file.</criterion>
     <criterion testable="true">The Finish result contains no per-file indexing warning.</criterion>
-    <criterion testable="true">Negative: Document Upload wizard and Send to Index still call index-file (their tests unchanged).</criterion>
+    <criterion testable="true">Negative: the Document Upload wizard's upload no longer calls index-file either (owner decision, notes/decisions.md#upload-wizard); Send to Index and the Find Similar step's own index request still do (their tests unchanged).</criterion>
     <criterion testable="true">The stale OBO comment in EntityCreationService is corrected.</criterion>
     <criterion testable="true">Shared library builds; its tests pass.</criterion>
     <criterion testable="true">Test scope: the removed call and warning per wizard; anything beyond that needs a one-line justification in task notes.</criterion>
