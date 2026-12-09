@@ -378,10 +378,10 @@ internal static class IpFilingTypeReader
     /// <summary>The Web API's <c>$select</c> name of the lookup <paramref name="column"/> (<c>_column_value</c>).</summary>
     internal static string LookupSelect(string column) => $"_{column}_value";
 
-    private static string? TextOf(Entity row, string column) =>
+    internal static string? TextOf(Entity row, string column) =>
         row.Attributes.TryGetValue(column, out var value) ? value as string : null;
 
-    private static long? NumberOf(Entity row, string column) =>
+    internal static long? NumberOf(Entity row, string column) =>
         row.Attributes.TryGetValue(column, out var value)
             ? value switch
             {

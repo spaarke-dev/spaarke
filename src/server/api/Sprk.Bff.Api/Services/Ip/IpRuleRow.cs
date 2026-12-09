@@ -53,8 +53,23 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
         foreach (var lookup in item.Lookups)
             values[lookup.Column] = lookup.RecordId;
 
-        return new IpRuleRow(table.Trim().ToLowerInvariant(), values);
+        // Task 025: a lookup column the body binds to two different records keeps only the last one above, so name it: a single-valued
+        // lookup (the procedural parent) bound twice is a second parent, never silently a first.
+        var conflicting = item.Lookups
+            .GroupBy(l => l.Column, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(l => l.RecordId).Distinct().Count() > 1)
+            .Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return new IpRuleRow(table.Trim().ToLowerInvariant(), values) { ConflictingLookups = conflicting };
     }
+
+    /// <summary>
+    /// Task 025: the lookup columns the row's body bound to more than one record (<see cref="FromMapped"/>). Empty for a row built
+    /// by hand and for a body that binds each lookup once. <see cref="Values"/> holds only one record per column, so a single-valued
+    /// lookup that is named twice (a second procedural parent, FR-11) is visible here only.
+    /// </summary>
+    internal IReadOnlySet<string> ConflictingLookups { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Task 022: the link-type codes (<c>sprk_iplinktype_ref.sprk_code</c>) of the links the right will have, for the one check that
