@@ -206,6 +206,8 @@ public sealed class RegardingPairResolverParityTests
             .Returns((string entity, CancellationToken _) => Task.FromResult(TestEntityCatalog.Classify(entity, securable, known)));
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
 
         return new RecordContainerResolver(registry.Object, service.Object, NullLogger<RecordContainerResolver>.Instance);
     }

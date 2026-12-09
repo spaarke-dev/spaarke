@@ -325,7 +325,7 @@ public class CredentialCensusTests
 
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var sites = FindSites(File.ReadAllLines(file));
+            var sites = FindSites(SourceScan.ReadLines(file));
             if (sites.Count > 0)
             {
                 found[Path.GetFileName(file)] = sites;

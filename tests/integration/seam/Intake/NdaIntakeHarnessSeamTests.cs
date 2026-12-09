@@ -2193,7 +2193,9 @@ internal sealed class NdaBed
                 entity,
                 name => name is "sprk_matter" or "sprk_project" or "sprk_workassignment" || (DocumentIsSecurable && name == IntakeRunStore.DocumentEntity),
                 KnownEntities.Contains)));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
         return registry.Object;
+
     }
 
     /// <summary>

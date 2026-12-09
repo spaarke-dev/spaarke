@@ -301,6 +301,37 @@ public sealed class DetachedBindingRunTests
             .Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Cancelled));
     }
 
+    [Fact(DisplayName = "013 cancel: the starter's cancel on another instance (found by the run's record) drops the coded workflow's result; nothing is saved; the record says Cancelled (playbook.run-cancelled)")]
+    public async Task Cancel_FromAnotherInstance_DropsTheResult_RecordedCancelled()
+    {
+        await using var world = new BindingRunWorld();
+        var matterId = world.WritableMatter();
+        var started = await StartAsync(world, world.CallerContext(), matterId);
+        var runId = started.Run!.RunId;
+        await world.Workflow.Entered(1);
+
+        var other = world.NewRunner();
+        (await other.CancelAsCallerAsync(world.CallerContext(BindingRunWorld.OtherOid), runId, CancellationToken.None))
+            .Should().BeNull("another caller's run is not found");
+        var cancel = await other.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+        cancel!.Cancelled.Should().BeTrue();
+        cancel.Run.FromDurableRecord.Should().BeTrue("instance B has never held the run");
+
+        world.Workflow.Gate.SetResult();
+        await world.RunFinished();
+
+        var view = await world.Runs.ReadAsCallerAsync(world.CallerContext(), runId, CancellationToken.None);
+        view!.Phase.Should().Be(PlaybookRunPhase.Cancelled);
+        view.ReasonCode.Should().Be(PlaybookRunReasonCodes.Cancelled);
+        view.FailureCategory.Should().BeNull();
+        var last = world.RunRecordWrites(runId)[^1];
+        last.GetAttributeValue<OptionSetValue>(PlaybookRunRecordStore.StatusColumn).Value.Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Cancelled));
+        last.GetAttributeValue<string>(PlaybookRunRecordStore.ErrorCodeColumn).Should().Be(PlaybookRunReasonCodes.Cancelled);
+        world.UserClient.Patches.Should().BeEmpty("the in-flight result is dropped: nothing is saved");
+        (await other.CancelAsCallerAsync(world.CallerContext(), runId, CancellationToken.None))!.Cancelled
+            .Should().BeFalse("a run that has ended is left as it is");
+    }
+
     // ---- fail closed ------------------------------------------------------------------------------------------------------------------
 
     /// <summary>The real workflow's caller reads: the matter itself, then two of its secondary sections.</summary>

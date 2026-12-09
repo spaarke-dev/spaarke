@@ -1518,13 +1518,92 @@ public partial class InvoiceSubmissionAfterStepsTests
 
         await InvoiceSubmissionAfterSteps.EnqueueAcceptedIndex(jobs.Object)(InvoiceId, "corr-9", CancellationToken.None);
 
-        var job = sent.Should().ContainSingle().Subject;
-        job.JobType.Should().Be(InvoiceIndexingJobHandler.JobTypeName);
+        // Task 203: the acceptance also queues the parent roll-up (a second job); the index job is the one asserted here.
+        var job = sent.Should().ContainSingle(j => j.JobType == InvoiceIndexingJobHandler.JobTypeName).Subject;
         job.SubjectId.Should().Be(InvoiceId.ToString());
         job.CorrelationId.Should().Be("corr-9");
         job.IdempotencyKey.Should().Be($"invoice-index-{InvoiceId:N}-accepted");
         job.Payload!.RootElement.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("InvoiceId", "Change");
         job.Payload.RootElement.GetProperty("InvoiceId").GetGuid().Should().Be(InvoiceId);
+    }
+
+    private static Mock<JobSubmissionService> AcceptanceQueue(
+        List<JobContract> sent, string? failingJobType = null, List<(JobContract Job, DateTimeOffset EnqueueAt)>? scheduled = null)
+    {
+        var jobs = new Mock<JobSubmissionService>(
+            Microsoft.Extensions.Options.Options.Create(new Sprk.Bff.Api.Configuration.ServiceBusOptions { QueueName = "q", CommunicationQueueName = "c" }),
+            Mock.Of<Microsoft.Extensions.Logging.ILogger<JobSubmissionService>>(),
+            new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns((JobContract job, CancellationToken _) =>
+            {
+                if (job.JobType == failingJobType)
+                {
+                    throw new InvalidOperationException("queue unavailable");
+                }
+
+                sent.Add(job);
+                return Task.CompletedTask;
+            });
+        jobs.Setup(j => j.ScheduleJobAsync(It.IsAny<JobContract>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Returns((JobContract job, DateTimeOffset enqueueAt, CancellationToken _) =>
+            {
+                if (job.JobType == failingJobType)
+                {
+                    throw new InvalidOperationException("secret detail: queue unavailable");
+                }
+
+                scheduled?.Add((job, enqueueAt));
+                return Task.CompletedTask;
+            });
+        return jobs;
+    }
+
+    [Fact(DisplayName = "203: the acceptance also SCHEDULES the parent roll-up (EnqueueDelay ahead, never sent at once), under the accepted change key and the same correlation id")]
+    public async Task Acceptance_SchedulesTheParentRollup()
+    {
+        var sent = new List<JobContract>();
+        var scheduled = new List<(JobContract Job, DateTimeOffset EnqueueAt)>();
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-09T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+
+        await InvoiceSubmissionAfterSteps.EnqueueAcceptedIndex(AcceptanceQueue(sent, scheduled: scheduled).Object, clock: clock)(InvoiceId, "corr-9", CancellationToken.None);
+
+        sent.Should().ContainSingle().Which.JobType.Should().Be(InvoiceIndexingJobHandler.JobTypeName, "no roll-up job went through the immediate send");
+        var (rollup, enqueueAt) = scheduled.Should().ContainSingle().Subject;
+        rollup.JobType.Should().Be(InvoiceParentRollupJobHandler.JobTypeName);
+        rollup.IdempotencyKey.Should().Be($"invoice-rollup-{InvoiceId:N}-{InvoiceIndexingJobHandler.AcceptedChange}");
+        rollup.SubjectId.Should().Be(InvoiceId.ToString());
+        rollup.CorrelationId.Should().Be("corr-9");
+        rollup.Payload!.RootElement.GetProperty("InvoiceId").GetGuid().Should().Be(InvoiceId);
+        enqueueAt.Should().Be(clock.GetUtcNow() + TimeSpan.FromSeconds(60));
+    }
+
+    [Fact(DisplayName = "203: a failed roll-up schedule at the acceptance is best effort - the index stays queued, nothing throws, one Warning is logged and it carries no exception message")]
+    public async Task Acceptance_RollupFault_DoesNotFailTheStep()
+    {
+        var sent = new List<JobContract>();
+        var log = new Mock<Microsoft.Extensions.Logging.ILogger>();
+        log.Setup(l => l.IsEnabled(It.IsAny<Microsoft.Extensions.Logging.LogLevel>())).Returns(true);
+        var act = () => InvoiceSubmissionAfterSteps.EnqueueAcceptedIndex(
+            AcceptanceQueue(sent, InvoiceParentRollupJobHandler.JobTypeName).Object, log.Object)(InvoiceId, "corr-9", CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+
+        sent.Should().ContainSingle().Which.JobType.Should().Be(InvoiceIndexingJobHandler.JobTypeName);
+        log.Invocations.Count(i => i.Method.Name == nameof(Microsoft.Extensions.Logging.ILogger.Log)
+            && (Microsoft.Extensions.Logging.LogLevel)i.Arguments[0] == Microsoft.Extensions.Logging.LogLevel.Warning).Should().Be(1);
+        log.Invocations.Select(i => i.Arguments.ElementAtOrDefault(2)?.ToString() ?? "").Should().NotContain(s => s.Contains("secret detail"));
+        log.Invocations.Where(i => i.Method.Name == nameof(Microsoft.Extensions.Logging.ILogger.Log))
+            .Select(i => i.Arguments.ElementAtOrDefault(3)).Should().OnlyContain(e => e == null, "no exception object is logged (ADR-015)");
+    }
+
+    [Fact(DisplayName = "203: a failed index enqueue at the acceptance still throws (the step stays Processing for the retry), unchanged by the roll-up")]
+    public async Task Acceptance_IndexFault_StillThrows()
+    {
+        var sent = new List<JobContract>();
+        var act = () => InvoiceSubmissionAfterSteps.EnqueueAcceptedIndex(AcceptanceQueue(sent, InvoiceIndexingJobHandler.JobTypeName).Object)(InvoiceId, "corr-9", CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
     }
 
     [Theory(DisplayName = "152: an accepted, uncoded or blocked invoice is queued for the index once, with the job's correlation id")]

@@ -1,7 +1,7 @@
 # Task Index — spaarke-mda-darkmode-theme-r3
 
 > **Created**: 2026-11-29 by `task-create` (via `/project-pipeline`)
-> **Total**: 34 tasks · Rigor: FULL 21 · STANDARD 12 · MINIMAL 1
+> **Total**: 36 tasks · Rigor: FULL 22 · STANDARD 13 · MINIMAL 1 (043, 044 added 2026-12-04, owner)
 > Status tokens: `[open]` `[wip]` `[done]` `[escalated]` `[blocked]` `[cancelled]` `[deferred]` (task-create Step 5). After any status write run `pwsh scripts/check-task-status-drift.ps1`.
 
 ## Tasks
@@ -10,8 +10,8 @@
 |----|-------|-------|--------|--------------|----------|---------------|
 | 001 | Capture Event wizard palette in both hosts (FR-01) | 0 Evidence and spikes | ✅ [done] | none | Group A | sonnet / high |
 | 002 | Export the dev ApplicationRibbon into source (FR-02) | 0 Evidence and spikes | ✅ [done] | none | Group A | sonnet / high |
-| 003 | Spike A: form-level wizard host on Matter (FR-03) | 0 Evidence and spikes | 🔲 [open] | none | main (owner go) | opus / high |
-| 004 | Spike B: template-location ribbon on one table (FR-04) | 0 Evidence and spikes | 🔲 [open] | 002 | main (owner go) | sonnet / high |
+| 003 | Spike A: form-level wizard host on Matter (FR-03) | 0 Evidence and spikes | ✅ [done] PASS 2026-12-03 | none | main (owner go) | opus / high |
+| 004 | Spike B: template-location ribbon on one table (FR-04) | 0 Evidence and spikes | ✅ [done] FAIL 2026-12-04 (040: owner decides per-table route) | 002 | main (owner go) | sonnet / high |
 | 010 | WizardStepHeader + migrate 5 broken headers (FR-05) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 011 | CSS color-scheme follows the theme (FR-06) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
 | 012 | Canonical thin scrollbars (FR-07) | 1 Shared-library fixes | ✅ [done] | none | Group A | sonnet / high |
@@ -27,17 +27,19 @@
 | 031 | No OS theme anywhere (FR-15) | 3 Bypassing surfaces | ✅ [done] | 013, 020 | Group C | sonnet / high |
 | 032 | usePcfTheme in pcf-safe; adopt in 8 PCFs (FR-16) | 3 Bypassing surfaces | ✅ [done] | 011, 013, 020 | Group C | opus / high |
 | 033 | VisualHost "+" dialog titles (FR-17) | 3 Bypassing surfaces | ✅ [done] | none | Group B | sonnet / high |
-| 040 | Single Theme switch ribbon definition + script (FR-18) | 4 Switch reach | 🔲 [open] | 002, 004 | serial | sonnet / xhigh |
-| 041 | Import Theme switch ribbon on dev (FR-18) | 4 Switch reach | 🔲 [open] | 040, 022 | main (owner go) | sonnet / high |
+| 040 | Theme switch per table + command-bar standard + script (FR-18) | 4 Switch reach | ✅ [done] | 002, 004, 043 | serial | sonnet / xhigh |
+| 041 | Import Theme switch + command bars on dev (FR-18) | 4 Switch reach | ✅ [done] | 040, 044, 022 | main (owner go) | sonnet / high |
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
+| 043 | Ribbon review: keep / fix / remove, command-bar standard (owner, 2026-12-04) | 4 Switch reach | ✅ [done] | 002, 004 | main | sonnet / high |
+| 044 | Command-bar standard per table, owner-approved (owner, 2026-12-04) | 4 Switch reach | ✅ [done] | 040, 043 | serial | sonnet / high |
 | 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔄 [wip] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
 | 046 | Live verification on dev, both themes (SC-1..5, 8, 11) | 4 Deploy | 🔲 [open] | 045, 041 | main | sonnet / high |
 | 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | ✅ [done] | 010–013, 020–023, 030–032 | serial | sonnet / high |
-| 051 | One theme rule statement; docs (FR-23) | 5 Guards and rules | 🔲 [open] | 020, 022, 040 | main (.claude/) | sonnet / high |
+| 051 | One theme rule statement; docs (FR-23) | 5 Guards and rules | ✅ [done] | 020, 022, 040 | main (.claude/) | sonnet / high |
 | 052 | r2 status correction (FR-25) | 5 Guards and rules | ✅ [done] | none | Group B | sonnet / medium |
-| 060 | Form-level wizard host (FR-20) | 6 Record launches | 🔲 [open] | 003 (pass), 010, 012 | Group D | opus / high |
-| 061 | In-app record launch routing + fallback (FR-20) | 6 Record launches | 🔲 [open] | 060, 030, 033 | serial | opus / high |
-| 062 | ADR-006 revision 2.3: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | 🔲 [open] | 003 (pass), 060 | main (.claude/) | opus / high |
+| 060 | Form-level wizard host (FR-20) | 6 Record launches | ✅ [done] | 003 (pass), 010, 012 | Group D | opus / high |
+| 061 | In-app record launch routing + fallback (FR-20) | 6 Record launches | ✅ [done] | 060, 030, 033 | serial | opus / high |
+| 062 | ADR-006 revision 2.4: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | ✅ [done] | 003 (pass), 060 | main (.claude/) | opus / high |
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | 🔲 [open] | 003 | main (owner decision) | sonnet / high |
 | 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🚫 [cancelled] | 001 | Group D | sonnet / high |
 | 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | 🔲 [open] | 060–064 | main (owner go) | sonnet / high |
@@ -54,7 +56,7 @@ Concurrency cap: 6 agents per wave.
 - **Wave 3** (parallel, 4 agents): 021, 030, 031, 032. Prerequisites: 020, 011, 012, 013. Goal-eligible: NO. 021 is a SpaarkeAi hot path, and the wave spans 8 PCF consumers.
 - **Serial chain**: 022, then 023, then 042. They share `themeStorage.ts`, `useTheme.ts` and `App.tsx`. Goal-eligible: NO (1–2 task waves).
 - **After 022**: 025 (logo; `sprk_ThemeMenu.js` only), alongside 023. Its PR merges after 020's, which carries ADR-006 revision 2.2.
-- **After 004**: 040, then 041 (main, owner go).
+- **After 004**: 043 (ribbon review, read-only; owner reviews one page), then 040, then 044 (approved command bars), then 041 (main, owner go; one import per table). Spike B failed: per-table route (decisions.md#ribbon-route).
 - **After 023**: 050, then 051 (main, `.claude/`).
 - **Deploy**: 045 (main, owner go), then 046.
 - **Phase 6, only if spike A passes**: Group D (060; 064 cancelled by 001); then 061 with 062 (main, same PR); 063 (owner decision); then 065 (owner go). Goal-eligible: NO (deploy, ADR amendment, owner decisions).
@@ -75,7 +77,7 @@ Tasks in the same group can run simultaneously once prerequisites are met.
 
 ## Critical Path
 
-002 → 004 → 040 → 041 → 046 (Theme switch reach), and 003 → 060 → 061/062 → 065 (record launches).
+002 → 004 → 043 → 040 → 044 → 041 → 046 (Theme switch reach), and 003 → 060 → 061/062 → 065 (record launches).
 Theme module chain: 020 → 021 → 022 → 023 → 050.
 
 ## Main-session follow-ups

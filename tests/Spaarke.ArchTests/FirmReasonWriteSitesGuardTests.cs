@@ -119,7 +119,7 @@ public sealed class FirmReasonWriteSitesGuardTests
         var bff = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api");
         return SourceScan.ServerSourceFiles()
             .Where(f => f.StartsWith(bff, StringComparison.OrdinalIgnoreCase))
-            .Select(f => (SourceScan.Relative(f), File.ReadAllText(f)))
+            .Select(f => (SourceScan.Relative(f), SourceScan.ReadText(f)))
             .ToList();
     }
 

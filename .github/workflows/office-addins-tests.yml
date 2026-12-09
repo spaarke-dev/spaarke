@@ -115,6 +115,9 @@ name: Office Add-ins Tests (Gate)
 
 on:
   pull_request:
+    # ready_for_review: draft PRs skip the heavy jobs below (cost, 2026-12-09), so marking a PR
+    # ready must start a run. The other three are GitHub's default types.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Path pair copied from deploy-office-addins.yml: the add-ins consume
       # @spaarke/auth as a `file:` dependency and build it from source, so a
@@ -215,7 +218,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # --------------------------------------------------------------------------
+  # start-delay (2026-12-09, Actions cost): on pull_request events the jobs below wait
+  # PR_START_DELAY_SECONDS. A newer push to the PR cancels this run (concurrency group)
+  # while it is still only this cheap sleeping job, instead of after the expensive jobs
+  # have run for many minutes. Push to master and workflow_dispatch start at once. Same
+  # delay as ci-router.yml's classify job.
+  # --------------------------------------------------------------------------
+  start-delay:
+    name: Start delay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PR_START_DELAY_SECONDS: 300
+    steps:
+      - name: Wait (pull requests only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: sleep "$PR_START_DELAY_SECONDS"
+
   gated-jest:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Gated jest suites (office-addins)
     runs-on: ubuntu-latest
     # The gated set runs in ~16s on a cold from-scratch tree. 15 minutes is a
@@ -421,6 +445,8 @@ jobs:
   # AND N consecutive green runs on ubuntu-latest (see :39-54).
   # ============================================================================
   typecheck:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Production typecheck (office-addins)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -686,7 +712,8 @@ jobs:
   # add it to exactly ONE leg; `Api.Office` terms belong in `api-office`.
   # The check names are `Server tests (office scope) (api-office)` and `... (rest)`,
   # plus `(api-office-create)` and `(office-version-save)` since the four-leg split
-  # (2026-11-30; see the timing comment on the job).
+  # (2026-11-30; see the timing comment on the job), and `(office-email-save)` since
+  # the Office save suite was split in two (#3883, 2026-12-08).
   # Nothing references the old single name: master's ruleset requires only `Router`
   # and `Client lint (type-aware ratchet)`, no `needs:` chain reads this job, and
   # no `ci-summary` job exists anywhere under .github/workflows.
@@ -699,6 +726,8 @@ jobs:
   # `notes/070-pr-time-runner.md` rather than silently omitted.
   # ============================================================================
   server-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Server tests (office scope) (${{ matrix.leg }})
     runs-on: ubuntu-latest
     strategy:
@@ -715,11 +744,20 @@ jobs:
             # The rest of `Api.Office`: exactly what `api-office-create` does not take. ~0.8x floor on 339 selected.
             min_selected: '271'
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreate&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.OfficeTodo'
+          # The Office save integration suite, in two legs since #3883 (2026-12-08): as one leg it took ~5 min to build
+          # and 12-15 min for ~303 tests (each test starts its own host), against the 20-minute cap, and a slower
+          # runner was cancelled with no failing test. The two filters partition the suite: `OfficeEmail*` classes
+          # here, every other class in the namespace in `office-version-save`. A new class lands in one of them
+          # automatically. Floors are ~0.8x of the statically counted [Fact] + [InlineData] cases (MemberData rows
+          # come on top).
+          - leg: office-email-save
+            # ~0.8x floor on 136 counted.
+            min_selected: '108'
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmail'
           - leg: office-version-save
-            # The Office save integration suite on its own: ~1,930 of ~3,230 test-seconds of the old `rest` leg.
-            # ~0.8x floor on 257 selected.
-            min_selected: '205'
-            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave'
+            # ~0.8x floor on 147 counted.
+            min_selected: '117'
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmail'
           - leg: rest
             # ~0.8x floor on 3,263 selected (2026-11-30; `Domain.Dataverse` alone is ~1,940 fast tests).
             min_selected: '2610'
@@ -896,6 +934,8 @@ jobs:
   # short. If type-aware rules are ever added, this job must gain that build step.
   # ============================================================================
   lint:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: ESLint (office-addins)
     runs-on: ubuntu-latest
     timeout-minutes: 15
