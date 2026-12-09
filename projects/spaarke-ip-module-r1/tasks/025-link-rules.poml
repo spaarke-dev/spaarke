@@ -4,7 +4,7 @@
     <title>Link rules: one parent, many links, outside targets, type applicability (FR-05, FR-11)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>021 and 017 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
