@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="213" project="spaarke-rules-engine-r1">
   <metadata>
-    <title>Full migrated rule set release (2027.Q1-full): every migrated draft, every jurisdiction, run with a warning</title>
+    <title>Full migrated rule set release (2027.Q1-full-draft): every migrated draft, every jurisdiction, run with a warning</title>
     <phase>1 Phase 1 build</phase>
     <gate>startable after deps</gate>
     <status>completed</status>
@@ -17,9 +17,9 @@
     <estimated-effort>1-2 days</estimated-effort>
   </metadata>
 
-  <prompt>Owner direction 2026-12-09, "use the full rule set": build release `2027.Q1-full` that holds every migrated draft of every jurisdiction (task 203 output under `content/docketing/drafts/`) next to the 46 curated US rules. Unverified rules run with a visible warning instead of being held back; gaps stay flagged. Every draft is accounted for in a coverage report, and a draft left out is listed with the finding that excluded it.</prompt>
+  <prompt>Owner direction 2026-12-09, "use the full rule set": build release `2027.Q1-full-draft` that holds every migrated draft of every jurisdiction (task 203 output under `content/docketing/drafts/`) next to the 46 curated US rules. Unverified rules run with a visible warning instead of being held back; gaps stay flagged. Every draft is accounted for in a coverage report, and a draft left out is listed with the finding that excluded it.</prompt>
   <role>SPAARKE release engineer and rules-engine developer. Expert in deterministic release builds and the pure rules core. Follow ADRs strictly.</role>
-  <goal>`content/docketing/releases/2027.Q1-full/` holds `bundle.json`, `manifest.json`, `RELEASE-NOTES.md`, `coverage.json` and `coverage.md`, built by the CLI from an assembled tree; each plan intent names its rule's assurance tier; a test evaluates the full bundle for ten jurisdictions.</goal>
+  <goal>`content/docketing/releases/2027.Q1-full-draft/` holds `bundle.json`, `manifest.json`, `RELEASE-NOTES.md`, `coverage.json` and `coverage.md`, built by the CLI from an assembled tree; each plan intent names its rule's assurance tier; a test evaluates the full bundle for ten jurisdictions.</goal>
 
   <context>
     <background>FR-10, FR-12, FR-13. Task 212 shipped `2027.Q1-draft` (46 US rules). Task 203 emitted 1,468 migrated drafts under `drafts/rules/**`, plus spike and U-14 deferred drafts, the draft catalog and draft signal maps. Migrated drafts carry no citation, so the publish-stage validator refuses them (RV026); the golden runner needs a per-rule case for every rule in `content/docketing/rules`, and the migration tool owns `drafts/`, so drafts cannot be moved into `rules/`.</background>
@@ -32,11 +32,11 @@
       <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleRun.cs</file>
       <file role="modify">src/server/shared/Spaarke.Rules/Explanation/IntentText.cs</file>
       <file role="modify">src/server/shared/Spaarke.Rules/Explanation/RuleExplainer.cs</file>
-      <file role="new">content/docketing/releases/2027.Q1-full/manifest.json</file>
-      <file role="new">content/docketing/releases/2027.Q1-full/bundle.json</file>
-      <file role="new">content/docketing/releases/2027.Q1-full/RELEASE-NOTES.md</file>
-      <file role="new">content/docketing/releases/2027.Q1-full/coverage.json</file>
-      <file role="new">content/docketing/releases/2027.Q1-full/coverage.md</file>
+      <file role="new">content/docketing/releases/2027.Q1-full-draft/manifest.json</file>
+      <file role="new">content/docketing/releases/2027.Q1-full-draft/bundle.json</file>
+      <file role="new">content/docketing/releases/2027.Q1-full-draft/RELEASE-NOTES.md</file>
+      <file role="new">content/docketing/releases/2027.Q1-full-draft/coverage.json</file>
+      <file role="new">content/docketing/releases/2027.Q1-full-draft/coverage.md</file>
       <file role="modify">content/docketing/releases/2027.Q1-draft/bundle.json (rebuilt so its bytes match its manifest)</file>
       <file role="modify">.prettierignore</file>
       <file role="canonical-reference">src/server/tools/Spaarke.Rules.Cli/Commands/BuildBundleCommand.cs (task 201 builder)</file>
@@ -76,8 +76,8 @@
     <step order="2">Add the CLI `assemble` command: copy the release content, add every draft rule not superseded by a curated rule, merge the draft catalogs (curated definition wins, its scope widened to the offices and IP types of the draft rules that trigger on it), add draft signal maps that no curated map replaces, then validate and analyse and leave out each draft rule with an error, listing the finding; write `coverage.json` and `coverage.md`.</step>
     <step order="3">Add `build-bundle --allow-uncited-drafts`: RV026 on a migrated-draft or helios-draft rule is a warning (authored drafts stay an error). Tests fail before and pass after.</step>
     <step order="4">Add the warning to the plan: `PlanRuleReference.Assurance` (optional, set by the evaluator), and the plan explanation names the tier and a warning line. Tests fail before and pass after.</step>
-    <step order="5">Assemble, build `2027.Q1-full` twice and compare hashes; rebuild `2027.Q1-draft` from its source commit so its bytes match its manifest; add `releases/**` to `.prettierignore`.</step>
-    <step order="6">Add a test that loads the `2027.Q1-full` bundle and evaluates a representative trigger for US, EP, WO, CN, JP, KR, GB, CA, AU and EM, asserting deadlines and the warning.</step>
+    <step order="5">Assemble, build `2027.Q1-full-draft` twice and compare hashes; rebuild `2027.Q1-draft` from its source commit so its bytes match its manifest; add `releases/**` to `.prettierignore`.</step>
+    <step order="6">Add a test that loads the `2027.Q1-full-draft` bundle and evaluates a representative trigger for US, EP, WO, CN, JP, KR, GB, CA, AU and EM, asserting deadlines and the warning.</step>
     <step order="7">Write RELEASE-NOTES.md and the task notes; run the suites listed in the acceptance criteria; `dotnet format whitespace` on changed .cs files.</step>
     <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
   </steps>
@@ -101,24 +101,25 @@
 
   <outputs>
     <output type="code">CLI `assemble` command and `build-bundle --allow-uncited-drafts`; `PlanRuleReference.Assurance` and the plan explanation warning</output>
-    <output type="content">content/docketing/releases/2027.Q1-full/{manifest,bundle,coverage}.json</output>
-    <output type="docs">content/docketing/releases/2027.Q1-full/RELEASE-NOTES.md, coverage.md; notes/task-213-full-rule-set-release.md</output>
+    <output type="content">content/docketing/releases/2027.Q1-full-draft/{manifest,bundle,coverage}.json</output>
+    <output type="docs">content/docketing/releases/2027.Q1-full-draft/RELEASE-NOTES.md, coverage.md; notes/task-213-full-rule-set-release.md</output>
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">`releases/2027.Q1-full` is built by `build-bundle` from the assembled tree, and its bundle hash is identical across two builds.</criterion>
+    <criterion testable="true">`releases/2027.Q1-full-draft` is built by `build-bundle` from the assembled tree, and its bundle hash is identical across two builds.</criterion>
     <criterion testable="true">Every draft (drafts/rules, spike, _deferred) appears in `coverage.json` as included or excluded; each excluded draft has a reason or finding; counts per jurisdiction and IP type are given.</criterion>
     <criterion testable="true">The 46 curated US rules and their golden cases are unchanged; `golden` on `content/docketing` passes.</criterion>
     <criterion testable="true">Each intent of a plan names its rule's assurance tier, and the plan explanation shows a not-counsel-verified warning; a test fails before the change and passes after.</criterion>
-    <criterion testable="true">A test loads the `2027.Q1-full` bundle and evaluates a trigger for each of US, EP, WO, CN, JP, KR, GB, CA, AU and EM, producing at least one deadline each, with the warning present.</criterion>
+    <criterion testable="true">A test loads the `2027.Q1-full-draft` bundle and evaluates a trigger for each of US, EP, WO, CN, JP, KR, GB, CA, AU and EM, producing at least one deadline each, with the warning present.</criterion>
     <criterion testable="true">Negative: the manifest shows zero `verified` artifacts; an authored-draft rule without a citation still stops `build-bundle --allow-uncited-drafts`.</criterion>
     <criterion testable="true">`2027.Q1-draft/bundle.json` matches its manifest's `bundleHash` and `bundleBytes`; `releases/**` is in `.prettierignore`.</criterion>
     <criterion testable="true">Spaarke.Rules.Tests, Spaarke.Rules.Cli.Tests, Spaarke.Rules.Migration.Tests and `dotnet test tests/Spaarke.ArchTests --filter FullyQualifiedName~Rules` pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Created 2026-12-09 from the owner direction "use the full rule set". Task 702 should import 2027.Q1-full instead of 2027.Q1-draft on DEV.</notes>
-  <notes>2026-12-09 completed (build side): CLI assemble + build-bundle --allow-uncited-drafts; PlanRuleReference.Assurance and the plan explanation warning. 2027.Q1-full: 1,491 rules (46 curated + 1,445 of 1,492 drafts; excluded superseded 27, deferred-u14 14, error-findings 6), bundle sha256:656b621d8e4a5d629532edeafc4cb66cdeb93670b6d75cca7d87f09b44f1789e, 3,179,014 bytes, identical across builds; 0 verified. 2027.Q1-draft rebuilt from aa79bdb7ec to match its manifest; releases/** in .prettierignore. Tests: Rules 2,580, Cli 167, Migration 251, ArchTests~Rules 84, golden 244 cases 0 failed. Not run here: adversarial review, commit/PR and task 202 CI. Details and owner decisions: notes/task-213-full-rule-set-release.md.
+  <notes>Created 2026-12-09 from the owner direction "use the full rule set". Task 702 should import 2027.Q1-full-draft instead of 2027.Q1-draft on DEV.</notes>
+  <notes>2026-12-09 completed (build side): CLI assemble + build-bundle --allow-uncited-drafts; PlanRuleReference.Assurance and the plan explanation warning. 2027.Q1-full-draft: 1,491 rules (46 curated + 1,445 of 1,492 drafts; excluded superseded 27, deferred-u14 14, error-findings 6), first built as 2027.Q1-full, bundle sha256:656b621d...789e (commit 76700564df); 0 verified. 2027.Q1-draft rebuilt from aa79bdb7ec to match its manifest; releases/** in .prettierignore. Tests: Rules 2,580, Cli 167, Migration 251, ArchTests~Rules 84, golden 244 cases 0 failed. Not run here: adversarial review, commit/PR and task 202 CI. Details and owner decisions: notes/task-213-full-rule-set-release.md.
 rework: none task 213</notes>
+  <notes>2026-12-09 review fixes and owner answers: F2 PAT.RESP.EXAM can be closed as Extended (draft catalog and migration generator; SA104 4 to 0), every warning on an included draft listed per rule in coverage.json/coverage.md, no warning code excludes a draft (decision in the notes); F1 refusal message "rule {key}" restored with an exact-text test. Owner: U-14 drafts stay excluded; asset.dates.expiry stays allowed (confirmed 2026-12-09); release renamed 2027.Q1-full-draft and rebuilt: sha256:ac96b139f1794c74ea2ac0d22219b3d12f2a5542e1823ce079aec7041b0b6383, 3,179,049 bytes.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -93,7 +93,7 @@ internal static class TraceText
 
         // The tier first: a trace with no readable tier is refused before any line of it is written. A caller that passes none gets
         // the tier the plan itself carries on the rule reference (task 213); a plan written before that carries none and is refused.
-        var tier = AssuranceText.Require(assurance ?? trace.Rule.Assurance, "rule" + trace.Rule.RuleKey + " version " + ExplanationFormat.Number(trace.Rule.Version));
+        var tier = AssuranceText.Require(assurance ?? trace.Rule.Assurance, "rule " + trace.Rule.RuleKey + " version " + ExplanationFormat.Number(trace.Rule.Version));
 
         var lines = new ExplanationLines();
         lines.Add("Rule: " + trace.Rule.RuleKey + " version " + ExplanationFormat.Number(trace.Rule.Version));

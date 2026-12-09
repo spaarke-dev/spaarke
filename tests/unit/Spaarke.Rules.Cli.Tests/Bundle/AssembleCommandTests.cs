@@ -112,6 +112,42 @@ public sealed class AssembleCommandTests
             .Count(a => a.Kind == ReleaseArtifactKinds.Rule).Should().Be(3);
     }
 
+    [Fact(DisplayName = "213 review F2: every warning left on an included draft is listed per rule in coverage.json and coverage.md, and does not leave it out")]
+    public void Assemble_ListsTheWarningsOfEachIncludedDraft()
+    {
+        using var content = TempContent.WithValidRule();
+        using var drafts = Drafts();
+        // ext1 starts when reportClient is closed as Extended, but PAT.REPORT.CLIENT cannot be closed so (SA104: it can never start).
+        drafts.Edit("rules/US/PAT/US-PAT-DRAFT-A.json", r =>
+            r["members"]!.AsArray().Single(m => m!["key"]!.GetValue<string>() == "ext1")!["activation"] =
+                new JsonObject { ["on"] = "outcome", ["member"] = "reportClient", ["outcome"] = "Extended" });
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree, "--label", "test-full");
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        var coverage = JsonNode.Parse(File.ReadAllText(Path.Combine(tree, "coverage.json")))!.AsObject();
+        var rules = coverage["rules"]!.AsArray().Select(r => r!.AsObject()).ToDictionary(r => r["ruleKey"]!.GetValue<string>());
+        rules["US-PAT-DRAFT-A"]["included"]!.GetValue<bool>().Should().BeTrue();
+        var warnings = rules["US-PAT-DRAFT-A"]["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).ToList();
+        warnings.Should().Contain(w => w.StartsWith("warning SA104 rules/US/PAT/US-PAT-DRAFT-A.json#", StringComparison.Ordinal));
+        warnings.Should().Contain(w => w.StartsWith("warning RV026 rules/US/PAT/US-PAT-DRAFT-A.json#", StringComparison.Ordinal));
+        rules["US-PAT-DRAFT-WIDE"]["warnings"]!.AsArray().Select(w => w!.GetValue<string>()).Should().OnlyContain(w => w.StartsWith("warning RV026 ", StringComparison.Ordinal));
+        rules["US-PAT-DRAFT-BAD"].ContainsKey("warnings").Should().BeFalse("an excluded draft lists its findings, not warnings");
+
+        // Every warning of the release is accounted for: on a draft rule or in otherWarnings, and the counts agree.
+        var perRule = rules.Values.Sum(r => r["warnings"]?.AsArray().Count ?? 0);
+        var other = coverage["otherWarnings"]!.AsArray().Count;
+        (perRule + other).Should().Be(coverage["warnings"]!.AsObject().Sum(p => p.Value!.GetValue<int>()));
+
+        var markdown = File.ReadAllText(Path.Combine(tree, "coverage.md"));
+        markdown.Should().Contain("### Warnings other than the missing citation (1)");
+        markdown.Should().Contain("- US-PAT-DRAFT-A (drafts/rules/US/PAT/US-PAT-DRAFT-A.json)");
+        markdown.Should().Contain("  - `warning SA104 rules/US/PAT/US-PAT-DRAFT-A.json#");
+        markdown.Should().Contain("- US (1): US-PAT-DRAFT-WIDE");
+    }
+
     [Fact(DisplayName = "213: assembling twice gives the same tree and the same coverage report, byte for byte")]
     public void Assemble_IsDeterministic()
     {

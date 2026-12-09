@@ -1,4 +1,4 @@
-# Task 213: full migrated rule set release (2027.Q1-full)
+# Task 213: full migrated rule set release (2027.Q1-full-draft)
 
 > Draft - not counsel-verified. Date 2026-12-09. Owner direction: "use the full rule set": every migrated draft, every jurisdiction, in a release the engine runs; unverified rules run with a warning; gaps stay flagged.
 
@@ -6,9 +6,9 @@
 
 | Item | Value |
 |---|---|
-| Release | `content/docketing/releases/2027.Q1-full/` (`bundle.json`, `manifest.json`, `RELEASE-NOTES.md`, `coverage.json`, `coverage.md`) |
-| Release id / label | `docketing/full/2027.Q1-full` / `2027.Q1-full` |
-| Bundle hash | `sha256:656b621d8e4a5d629532edeafc4cb66cdeb93670b6d75cca7d87f09b44f1789e`, 3,179,014 bytes, identical across builds (also rebuilt from the final code: same bytes, same coverage files) |
+| Release | `content/docketing/releases/2027.Q1-full-draft/` (`bundle.json`, `manifest.json`, `RELEASE-NOTES.md`, `coverage.json`, `coverage.md`) |
+| Release id / label | `docketing/full/2027.Q1-full-draft` / `2027.Q1-full-draft` |
+| Bundle hash | `sha256:ac96b139f1794c74ea2ac0d22219b3d12f2a5542e1823ce079aec7041b0b6383`, 3,179,049 bytes, identical across two builds (bundle, manifest, coverage.json and coverage.md byte for byte). Superseded: the first build as `2027.Q1-full` (`sha256:656b621d...789e`, commit 76700564df), before the review fixes and the rename |
 | Rules | 1,491 = 46 curated US + 1,445 migrated drafts; 1,534 artifacts; tiers: 1,474 migrated-draft rules, 17 authored-draft, 0 verified |
 | Drafts read | 1,492 (drafts/rules 1,468, spike 10, _deferred 14): included 1,445, excluded 47 (superseded 27, deferred-u14 14, error-findings 6) |
 | 2027.Q1-draft | rebuilt from its source commit `aa79bdb7ec` (`git archive` into a scratch folder, `build-bundle` with the 212 id and label): `sha256:de3fe6e3...4ac97`, 371,499 bytes, matching its manifest again; the manifest is the builder's bytes again (prettier had reformatted both) |
@@ -36,7 +36,7 @@ Assembly decisions:
 
 Exclusions with errors (6, findings in `coverage.md`): SA123 CN-DES-L3753, CN-PAT-L1400, CN-PAT-L1402, CN-UM-L3754 (a member anchored on a member that is itself anchored on another member: the migration emitted chained anchors); SA231 IL-DES-D3743 and IL-DES-D3744 (both write a different expiry date for the same right). Not fixed: changing an anchor chain or choosing between two expiry readings is a legal reading, not a mechanical transform. Hand-off to the migration owner (task 203 generator: anchor CN member t4 on the same date as t2/t3).
 
-Warnings left (accepted for a draft, listed in the release notes): RV026 1,445 (no citation), SA113 385 (Action types nothing records automatically), SA114 53, SA131 5, SA104 4, SA211 2.
+Warnings left (accepted for a draft, listed in the release notes and per rule in the coverage report): RV026 1,445 (no citation, one on each included draft), SA113 385 and SA114 53 (on the draft catalogs), SA131 5 and SA211 2 (on curated US rules of 2027.Q1-draft). The 4 SA104 of the first build are fixed (review F2 below).
 
 ## The warning design
 
@@ -67,18 +67,26 @@ Jurisdiction cases (trigger, rule): US L120, EP L1235, WO L2119, CN L2399, JP L1
 
 | To | What |
 |---|---|
-| 702 | Import `releases/2027.Q1-full` on DEV instead of `2027.Q1-draft` (3.2 MB bundle; `ReleaseManifest.Parse` + `FindBundleMismatch` as in 210). The release label does not contain `draft`. |
+| 702 | Import `releases/2027.Q1-full-draft` on DEV instead of `2027.Q1-draft` (3.2 MB bundle; `ReleaseManifest.Parse` + `FindBundleMismatch` as in 210). |
 | 401 | The persisted plan now has `assurance` on each intent's rule reference (canonical JSON and plan hash change for the same inputs; ids do not). Nothing to change unless a test pins a plan hash. |
 | 402 | Stamp or carry the tier onto the created `sprk_event` (or show it from the plan); never drop it. |
 | 419 / 601 | Show the warning: `RuleExplainer.ExplainPlan(plan)` (no lookup) or a badge from `intent.Rule.Assurance`. Assert on `AssuranceText.NotVerified`. |
 | 114 / 420 | Next steps carry `Rule.Assurance` too. |
 | 203 owner | SA123 chained anchors in the 4 CN drafts; SA231 conflicting IL design expiry drafts. |
-| 202 (CI) | Optional: a CI step that re-assembles and rebuilds `2027.Q1-full` and compares the hash (as for 2027.Q1-draft). |
+| 202 (CI) | Optional: a CI step that re-assembles and rebuilds `2027.Q1-full-draft` and compares the hash (as for 2027.Q1-draft). |
 
-## Owner decisions
+## Owner decisions (answered 2026-12-09, "Yes, as recommended")
 
-1. **U-14 deferred drafts (Q-203-3)**: include the 14 (they would apply to filings the legacy rule excluded) or keep them out (current).
-2. **UpdateField allow-list (U-05, IP OQ-3)**: the release was validated with `asset.dates.expiry` allowed; confirm, or the 14 expiry drafts must be excluded.
-3. **Release label**: `2027.Q1-full` has no `draft` in it (ADR-015 wording for 2027.Q1-draft); confirm or rename (`2027.Q1-full-draft`), which changes the bundle hash.
+1. **U-14 deferred drafts (Q-203-3, Q-213-1)**: the 14 stay excluded.
+2. **UpdateField allow-list (U-05, IP OQ-3, Q-213-2)**: `asset.dates.expiry` stays allowed for this release; owner's confirmation 2026-12-09.
+3. **Release label (Q-213-3)**: renamed `2027.Q1-full-draft` (ADR-015 wording). The folder `releases/2027.Q1-full/` is gone; the bundle was rebuilt under the new id and label (new hash above).
+
+## Review fixes (adversarial review of 76700564df)
+
+- **F2**: `spike/EP-PCT/EP-PAT-ART94-3-P2M.json` starts `ext1`, `ext2`, `ext3` and `bar` on `Outcome(previous, Extended)`, but `PAT.RESP.EXAM` in `drafts/catalog/MIGRATED-PAT.json` had no `Extended` (4 x SA104: an Extended close planned no extension and no bar). Fixed in the draft catalog and in the generator: `CodeRegistry.RegisterDraft` calls `AllowExtended` on a spike member's Task type when another member starts on its `Extended` close, as `FullMigration` already does for T-EXT tiers (`FullMigrationTests.ASpikeTierActivatedOnExtended_*`, fails on the old registry). The release now carries `Extended` on `PAT.RESP.EXAM` (`FullReleaseEvaluationTests.EpExaminationResponse_CanBeClosedAsExtended`).
+- **Per-rule warnings**: `DraftOutcome.Warnings` and `AssemblyResult.OtherWarnings`; `coverage.json` writes `rules[].warnings` (included drafts) and `otherWarnings`; `coverage.md` has "Warnings on included drafts, per rule" (all warnings of each draft with one other than RV026, then the RV026-only drafts by jurisdiction, then the other warnings by code and source). `coverage.json` grows from 0.5 MB to 1.1 MB (one RV026 line per draft). Test: `AssembleCommandTests.Assemble_ListsTheWarningsOfEachIncludedDraft` (fails on the old assembler).
+- **Decision: no warning code excludes a draft.** Every SA warning on a rule marks a part of it that cannot act (SA104 a member, SA127 a closing Action, SA131 a late fact, SA103 a completion trigger); the rest of the rule still plans. Excluding the rule would drop its live deadlines (in EP-PAT-ART94-3-P2M the 4-month response itself), a worse failure than a flagged dead branch. Rules that can never fire at all are SA101/SA102 errors and are already excluded. The per-rule list makes any such warning visible; after F2 no included draft carries one.
+- **F1**: `TraceText.Block` builds "rule " + key again (the space was lost); `PlanAssuranceTests.ExplainPlan_WithoutAnyTier_IsRefused` asserts the exact message for `ExplainPlan`, `ExplainTrace` and `ExplainIntent` (fails on the old text).
+- **Tests after the fixes**: Spaarke.Rules.Tests 2,580 pass; Spaarke.Rules.Cli.Tests 169 pass (+2); Spaarke.Rules.Migration.Tests 253 pass (+2); golden 46 rules, 244 cases, 0 failed. `dotnet format whitespace --verify-no-changes` clean on the changed files.
 
 Not done here: the adversarial review pass for this FULL task (one per change set; the main session decides), commit, PR and the task 202 CI run. ArchTests: see the completion report.

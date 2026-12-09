@@ -125,10 +125,16 @@ internal static class CoverageReport
                     Strings(w, "findings", d.Findings);
                 }
 
+                if (d.Warnings.Count > 0)
+                {
+                    Strings(w, "warnings", d.Warnings);
+                }
+
                 w.WriteEndObject();
             }
 
             w.WriteEndArray();
+            Strings(w, "otherWarnings", result.OtherWarnings);
             w.WriteEndObject();
         }
 
@@ -225,6 +231,7 @@ internal static class CoverageReport
         }
 
         lines.Add(string.Empty);
+        WarningsPerRule(lines, result);
         lines.Add("## Excluded drafts");
         lines.Add(string.Empty);
         foreach (var group in result.Drafts.Where(d => !d.Included).GroupBy(d => d.Reason!, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -244,6 +251,70 @@ internal static class CoverageReport
         }
 
         return string.Join("\n", lines).TrimEnd('\n') + "\n";
+    }
+
+    /// <summary>
+    /// Every warning left on an included draft, per rule (task 213 review F2). A draft whose only warning is the missing citation
+    /// (RV026, every migrated draft) is named under its jurisdiction; every other draft with a warning is listed with all of them.
+    /// <c>coverage.json</c> carries the same warnings on each rule entry (<c>warnings</c>) and the rest in <c>otherWarnings</c>.
+    /// </summary>
+    private static void WarningsPerRule(List<string> lines, AssemblyResult result)
+    {
+        var withWarnings = result.Drafts.Where(d => d.Included && d.Warnings.Count > 0).ToList();
+        var citationOnly = withWarnings.Where(d => d.Warnings.All(IsCitation)).ToList();
+        var other = withWarnings.Where(d => !d.Warnings.All(IsCitation)).ToList();
+        lines.Add("## Warnings on included drafts, per rule");
+        lines.Add(string.Empty);
+        lines.Add("No warning code leaves a draft out: a warning on one part of a rule (for example SA104, one member can never start) leaves its other parts planning, so the rule stays in and the warning is listed here. " +
+            N(withWarnings.Count) + " included drafts carry a warning; " + N(other.Count) + " carry one other than the missing citation.");
+        lines.Add(string.Empty);
+        lines.Add("### Warnings other than the missing citation (" + N(other.Count) + ")");
+        lines.Add(string.Empty);
+        if (other.Count == 0)
+        {
+            lines.Add("None.");
+        }
+        foreach (var d in other)
+        {
+            lines.Add("- " + d.RuleKey + " (drafts/" + d.Source + ")");
+            foreach (var warning in d.Warnings)
+            {
+                lines.Add("  - `" + warning.Replace("`", "'", StringComparison.Ordinal) + "`");
+            }
+        }
+
+        lines.Add(string.Empty);
+        lines.Add("### Only the missing citation, RV026 (" + N(citationOnly.Count) + "), by jurisdiction");
+        lines.Add(string.Empty);
+        foreach (var group in citationOnly.GroupBy(d => d.Jurisdiction, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            lines.Add("- " + group.Key + " (" + N(group.Count()) + "): " + string.Join(", ", group.Select(d => d.RuleKey)));
+        }
+
+        lines.Add(string.Empty);
+        lines.Add("### Warnings not on a draft rule (" + N(result.OtherWarnings.Count) + ")");
+        lines.Add(string.Empty);
+        lines.Add("Catalog entries no rule uses (SA113, SA114) and other findings on catalogs, maps or curated content; each is in `coverage.json` (`otherWarnings`).");
+        lines.Add(string.Empty);
+        lines.Add("| Code | Source | Warnings |");
+        lines.Add("|---|---|---|");
+        foreach (var group in result.OtherWarnings.Select(Split).GroupBy(p => (p.Code, p.Source)).OrderBy(g => g.Key.Code, StringComparer.Ordinal).ThenBy(g => g.Key.Source, StringComparer.Ordinal))
+        {
+            lines.Add("| " + group.Key.Code + " | " + group.Key.Source + " | " + N(group.Count()) + " |");
+        }
+
+        lines.Add(string.Empty);
+    }
+
+    private static bool IsCitation(string warning) => warning.StartsWith("warning RV026 ", StringComparison.Ordinal);
+
+    // "warning {code} {source}#{pointer}: {message}" (CliFinding.ToString).
+    private static (string Code, string Source) Split(string warning)
+    {
+        var parts = warning.Split(' ', 3);
+        var location = parts.Length > 2 ? parts[2] : string.Empty;
+        var hash = location.IndexOf('#', StringComparison.Ordinal);
+        return (parts.Length > 1 ? parts[1] : string.Empty, hash > 0 ? location[..hash] : "-");
     }
 
     private static string Meaning(string reason) => reason switch

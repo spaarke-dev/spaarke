@@ -10,7 +10,7 @@ using Xunit;
 namespace Spaarke.Rules.Cli.Tests.Bundle;
 
 /// <summary>
-/// Task 213 (owner direction 2026-12-09, "use the full rule set"): the committed release <c>2027.Q1-full</c> is read the way the
+/// Task 213 (owner direction 2026-12-09, "use the full rule set"): the committed release <c>2027.Q1-full-draft</c> is read the way the
 /// importer reads it (manifest, then the bundle checked against it), unpacked, loaded by the one content reader and evaluated. For
 /// each major jurisdiction one representative migrated-draft rule fires on its trigger and plans a deadline, and every intent names
 /// its rule's tier, so the plan carries the not-counsel-verified warning.
@@ -40,14 +40,22 @@ public sealed class FullReleaseEvaluationTests : IClassFixture<FullReleaseEvalua
         { "EM", "ACTION.EXAMINATION_REPORT_RECEIVED", "DESIGN", "EM-DES-RCD", "EM-DES-L2146", "P2M" },
     };
 
-    [Fact(DisplayName = "213: the committed 2027.Q1-full bundle matches its manifest, holds about 1,500 rules and nothing verified")]
+    [Fact(DisplayName = "213: the committed 2027.Q1-full-draft bundle matches its manifest, holds about 1,500 rules and nothing verified")]
     public void Bundle_MatchesItsManifest()
     {
         _release.Manifest.FindBundleMismatch(_release.Bundle).Should().BeNull();
+        _release.Manifest.ReleaseId.Should().Be("docketing/full/2027.Q1-full-draft");
+        _release.Manifest.VersionLabel.Should().Be("2027.Q1-full-draft");
         _release.Manifest.AssuranceCounts.Verified.Should().Be(0);
         _release.Tree.Findings.Should().BeEmpty();
         _release.Rules.Count.Should().BeGreaterThan(1400);
         _release.Tree.Rules.Select(r => r.Source.Split('/')[1]).Distinct().Should().Contain(["US", "EP", "WO", "CN", "JP", "KR", "GB", "CA", "AU", "EM"]);
+    }
+
+    [Fact(DisplayName = "213 review F2: the EP Art. 94(3) response Task type can be closed as Extended, so the extension tiers and the bar can start")]
+    public void EpExaminationResponse_CanBeClosedAsExtended()
+    {
+        _release.Tree.Catalog!.FindTaskType("PAT.RESP.EXAM")!.FindOutcome(ContentCompletionOutcome.Extended).Should().NotBeNull();
     }
 
     [Theory(DisplayName = "213: a representative trigger per jurisdiction plans a deadline from the full release, with the not-verified warning")]
@@ -96,7 +104,7 @@ public sealed class FullReleaseEvaluationTests : IClassFixture<FullReleaseEvalua
 
         public Release()
         {
-            var release = Path.Combine(RepoContent.Root, "releases", "2027.Q1-full");
+            var release = Path.Combine(RepoContent.Root, "releases", "2027.Q1-full-draft");
             Manifest = ReleaseManifest.Parse(File.ReadAllBytes(Path.Combine(release, "manifest.json")));
             Bundle = File.ReadAllBytes(Path.Combine(release, "bundle.json"));
 

@@ -155,6 +155,58 @@ public class FullMigrationTests
         return Run(fixture);
     }
 
+    private static AssemblyOutput SpikeWithActivation(string outcome)
+    {
+        var draft = new JsonObject
+        {
+            ["ruleKey"] = "EP-PAT-SPIKE-EXT",
+            ["scope"] = new JsonObject { ["offices"] = new JsonArray("EP"), ["ipTypes"] = new JsonArray("PATENT") },
+            ["migratedFrom"] = new JsonArray(9001L, 9002L),
+            ["match"] = new JsonObject { ["trigger"] = "PAT.SPIKE.TRIGGER" },
+            ["members"] = new JsonArray(
+                new JsonObject { ["key"] = "first", ["taskType"] = "PAT.SPIKE.RESP", ["activation"] = new JsonObject { ["on"] = "trigger" } },
+                new JsonObject
+                {
+                    ["key"] = "second",
+                    ["taskType"] = "PAT.SPIKE.EXT",
+                    ["activation"] = new JsonObject { ["on"] = "outcome", ["member"] = "first", ["outcome"] = outcome },
+                }),
+        };
+        var drafts = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["EP-PCT/EP-PAT-SPIKE-EXT.json"] = draft.ToJsonString() };
+        return new AssemblyOutput(drafts, string.Empty, []);
+    }
+
+    private static IEnumerable<string> OutcomesOf(FullMigrationOutput output, string taskCode) =>
+        output.Drafts.Where(d => d.Key.StartsWith("catalog/", StringComparison.Ordinal))
+            .SelectMany(d => JsonNode.Parse(d.Value)!["taskTypes"]!.AsArray())
+            .Single(t => t!["code"]!.GetValue<string>() == taskCode)!["completionOutcomes"]!.AsArray()
+            .Select(o => o!["outcome"]!.GetValue<string>());
+
+    [Fact]
+    public void ASpikeTierActivatedOnExtended_MakesThePreviousTaskTypeOfferExtended()
+    {
+        // Task 213 review F2: EP-PAT-ART94-3-P2M starts ext1, ext2, ext3 and bar on Outcome(Extended) of PAT.RESP.EXAM, but the
+        // spike registration never allowed Extended on that Task type, so those tiers could never start (SA104).
+        using var fixture = new LegacyFixture();
+        var (data, rules) = fixture.Load();
+
+        var output = FullMigration.Run(data, rules, RuleClassifier.ClassifyAll(rules, data.Lookups), SpikeWithActivation("Extended"));
+
+        OutcomesOf(output, "PAT.SPIKE.RESP").Should().Contain("Extended");
+        OutcomesOf(output, "PAT.SPIKE.EXT").Should().NotContain("Extended");
+    }
+
+    [Fact]
+    public void ASpikeTierActivatedOnCompleted_LeavesThePreviousTaskTypeWithoutExtended()
+    {
+        using var fixture = new LegacyFixture();
+        var (data, rules) = fixture.Load();
+
+        var output = FullMigration.Run(data, rules, RuleClassifier.ClassifyAll(rules, data.Lookups), SpikeWithActivation("Completed"));
+
+        OutcomesOf(output, "PAT.SPIKE.RESP").Should().NotContain("Extended");
+    }
+
     private static JsonNode Draft(FullMigrationOutput output, string path) =>
         JsonNode.Parse(output.Drafts[path]) ?? throw new InvalidDataException(path);
 

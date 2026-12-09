@@ -1,13 +1,13 @@
 {
   "manifestFormat": "1.0",
-  "releaseId": "docketing/full/2027.Q1-full",
-  "versionLabel": "2027.Q1-full",
+  "releaseId": "docketing/full/2027.Q1-full-draft",
+  "versionLabel": "2027.Q1-full-draft",
   "schemaVersion": "1.0",
   "engineVersion": "1.0.0",
   "dateLibraryVersion": "NodaTime 3.3.7",
   "tzdbVersion": "2026f",
-  "bundleHash": "sha256:656b621d8e4a5d629532edeafc4cb66cdeb93670b6d75cca7d87f09b44f1789e",
-  "bundleBytes": 3179014,
+  "bundleHash": "sha256:ac96b139f1794c74ea2ac0d22219b3d12f2a5542e1823ce079aec7041b0b6383",
+  "bundleBytes": 3179049,
   "assuranceCounts": {
     "authored-draft": 42,
     "helios-draft": 0,
@@ -349,8 +349,8 @@
     {
       "kind": "catalog",
       "path": "catalog/MIGRATED-PAT.json",
-      "hash": "sha256:e8cd24e94320ccda2548ddf80e7d73da74a966e222b89a08f7a173747456954a",
-      "bytes": 249108,
+      "hash": "sha256:f3352f1b5f737097c985d90e343e27f5c2c034bdc4cd801c849793fdaa00596b",
+      "bytes": 249131,
       "assurance": "migrated-draft"
     },
     {

@@ -19,6 +19,11 @@ namespace Spaarke.Rules.Cli.Drafts;
 /// <param name="Reason">Why it is left out (<see cref="DraftReasons"/>); null when included.</param>
 /// <param name="Detail">The reason in words, naming the rules that supersede it; null when included.</param>
 /// <param name="Findings">The error findings that left it out (validation or analysis), as the CLI prints them.</param>
+/// <param name="Warnings">
+/// The warnings left on it in the assembled release when it is included (validation with <see cref="UncitedDraftPolicy"/>, and
+/// analysis), as the CLI prints them, in finding order. No warning code leaves a draft out (task 213 review F2): a warning that one
+/// member can never start (SA104) still leaves the rule's other members planning, so the rule stays in and the warning is listed.
+/// </param>
 internal sealed record DraftOutcome(
     string Source,
     string RuleKey,
@@ -29,7 +34,8 @@ internal sealed record DraftOutcome(
     string? ReleasePath,
     string? Reason,
     string? Detail,
-    IReadOnlyList<string> Findings);
+    IReadOnlyList<string> Findings,
+    IReadOnlyList<string> Warnings);
 
 /// <summary>What happened to one draft catalog file.</summary>
 internal sealed record CatalogOutcome(string Source, int Entries, int Kept, int DroppedAsCurated, string? ReleasePath);
@@ -41,6 +47,7 @@ internal sealed record ScopeWidening(string Catalog, string Code, IReadOnlyList<
 internal sealed record SignalMapOutcome(string Source, int Entries, bool Included, string? ReleasePath, string? Reason);
 
 /// <summary>The assembled tree and the account of every draft.</summary>
+/// <param name="OtherWarnings">The warnings of the assembled release that are not on a draft rule (catalogs, curated content, maps), as the CLI prints them.</param>
 internal sealed record AssemblyResult(
     IReadOnlyList<DraftOutcome> Drafts,
     IReadOnlyList<CatalogOutcome> Catalogs,
@@ -48,6 +55,7 @@ internal sealed record AssemblyResult(
     IReadOnlyList<SignalMapOutcome> SignalMaps,
     int CuratedRules,
     IReadOnlyDictionary<string, int> WarningCounts,
+    IReadOnlyList<string> OtherWarnings,
     int Passes);
 
 /// <summary>The reasons a draft is left out of the assembled release.</summary>
@@ -119,6 +127,7 @@ internal static class DraftAssembler
         var widenings = new List<ScopeWidening>();
         var maps = new List<SignalMapOutcome>();
         var warnings = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var finalWarnings = new List<CliFinding>();
         var pass = 0;
         while (true)
         {
@@ -148,7 +157,9 @@ internal static class DraftAssembler
             if (onDrafts.Count == 0 && onMaps.Count == 0)
             {
                 warnings.Clear();
-                foreach (var group in all.Where(f => f.Severity == ContentSeverity.Warning).GroupBy(f => f.Code, StringComparer.Ordinal))
+                finalWarnings = all.Where(f => f.Severity == ContentSeverity.Warning).ToList();
+                finalWarnings.Sort(CliFinding.Order);
+                foreach (var group in finalWarnings.GroupBy(f => f.Code, StringComparer.Ordinal))
                 {
                     warnings[group.Key] = group.Count();
                 }
@@ -173,9 +184,10 @@ internal static class DraftAssembler
             }
         }
 
+        var onDraft = finalWarnings.Where(f => candidates.ContainsKey(f.Source)).ToLookup(f => f.Source, StringComparer.Ordinal);
         foreach (var (file, path) in candidates.Values)
         {
-            outcomes[file.Source] = Outcome(file, included: true, path, null, null, []);
+            outcomes[file.Source] = Outcome(file, included: true, path, null, null, []) with { Warnings = onDraft[path].Select(f => f.ToString()).ToList() };
         }
 
         return new AssemblyResult(
@@ -185,6 +197,7 @@ internal static class DraftAssembler
             maps.ToList(),
             curatedRules.Count,
             warnings,
+            finalWarnings.Where(f => !candidates.ContainsKey(f.Source)).Select(f => f.ToString()).ToList(),
             pass);
     }
 
@@ -310,7 +323,8 @@ internal static class DraftAssembler
             releasePath,
             reason,
             detail,
-            findings);
+            findings,
+            []);
 
     private static string Jurisdiction(DraftFile draft)
     {

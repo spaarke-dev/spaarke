@@ -8109,6 +8109,9 @@
           "outcome": "Completed"
         },
         {
+          "outcome": "Extended"
+        },
+        {
           "outcome": "Abandoned"
         },
         {

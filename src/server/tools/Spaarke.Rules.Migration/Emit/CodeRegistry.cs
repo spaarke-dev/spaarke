@@ -144,6 +144,23 @@ public sealed class CodeRegistry
             }
         }
 
+        // A member that starts when another member is closed as Extended (a T-EXT tier, as the full migration's AllowExtended): that
+        // member's Task type must offer Extended, or the tier can never start (SA104; task 213 review F2, EP-PAT-ART94-3-P2M).
+        var taskOfMember = (document["members"] as JsonArray ?? [])
+            .Where(m => m?["key"] is not null)
+            .ToDictionary(m => m!["key"]!.GetValue<string>(), m => m!["taskType"]!.GetValue<string>(), StringComparer.Ordinal);
+        foreach (var member in document["members"] as JsonArray ?? [])
+        {
+            if (member!["activation"] is JsonObject { } activation
+                && activation["on"]?.GetValue<string>() == "outcome"
+                && activation["outcome"]?.GetValue<string>() == "Extended"
+                && activation["member"]?.GetValue<string>() is { } previous
+                && taskOfMember.TryGetValue(previous, out var previousTask))
+            {
+                AllowExtended(previousTask);
+            }
+        }
+
         foreach (var group in document["closureGroups"] as JsonArray ?? [])
         {
             foreach (var closing in group!["closingActions"] as JsonArray ?? [])

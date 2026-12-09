@@ -94,6 +94,9 @@ public sealed class PlanAssuranceTests
         var older = PlanJson.Parse(Encoding.UTF8.GetBytes(
             Encoding.UTF8.GetString(PlanJson.Canonical(plan)).Replace("\"assurance\":\"migrated-draft\",", string.Empty, StringComparison.Ordinal)));
 
-        Assert.Throws<ExplanationException>(() => RuleExplainer.ExplainPlan(older));
+        const string Expected = "No assurance tier is known for rule US-PAT-OA-NONFINAL version 1; refusing to explain it without one (it is never shown as verified).";
+        Assert.Equal(Expected, Assert.Throws<ExplanationException>(() => RuleExplainer.ExplainPlan(older)).Message);
+        Assert.Equal(Expected, Assert.Throws<ExplanationException>(() => RuleExplainer.ExplainTrace(older.Intents[0].Trace, null, older.Release)).Message);
+        Assert.Equal(Expected, Assert.Throws<ExplanationException>(() => RuleExplainer.ExplainIntent(older.Intents[0], null, older.Release)).Message);
     }
 }
