@@ -338,6 +338,7 @@ public class RelocatedFileIndexingTests
                 Source = "DocumentAttach",
                 UploaderObjectId = uploader,
                 CallerTenantId = callerTenant,
+                FirstIndex = true,
             });
 
         outcome.Settled.Should().BeTrue();
@@ -349,6 +350,7 @@ public class RelocatedFileIndexingTests
         payload.ParentEntity.Should().BeNull("the job decides the parent from the document row");
         payload.TenantId.Should().Be(callerTenant);
         payload.UploaderObjectId.Should().Be(uploader);
+        payload.FirstIndex.Should().BeTrue("task 030 review: the attach route's first index reaches the job, which then clears no parent");
         _rag.VerifyNoOtherCalls();
     }
 

@@ -125,6 +125,9 @@ public interface IPostUploadIndexingEnqueuer
 /// file, taken from the validated token of the attach request (<c>POST /api/v1/documents/{id}/file</c>). Set only by that
 /// route; the app-only job sends that person one bell when the index fails on its final delivery. Null (every other caller):
 /// no bell. The OBO path does not read it.</param>
+/// <param name="FirstIndex">bff-performance-r1 task 030 review: the file's first index (set only by the attach route). The app-only
+/// job then clears no parent when the document row names no record. False (every other caller): unchanged. The OBO path does not
+/// read it.</param>
 public sealed record PostUploadIndexingRequest(
     string TenantId,
     string DriveId,
@@ -137,7 +140,8 @@ public sealed record PostUploadIndexingRequest(
     string Source,
     string CorrelationId,
     string? VersionDiscriminator = null,
-    string? UploaderObjectId = null);
+    string? UploaderObjectId = null,
+    bool FirstIndex = false);
 
 /// <summary>
 /// Outcome of an enqueue attempt. Returned for observability + test assertions —

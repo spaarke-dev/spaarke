@@ -345,6 +345,7 @@ public sealed class PostUploadIndexingEnqueuer : IPostUploadIndexingEnqueuer
                 Source = request.Source,
                 EnqueuedAt = DateTimeOffset.UtcNow,
                 UploaderObjectId = string.IsNullOrWhiteSpace(request.UploaderObjectId) ? null : request.UploaderObjectId,
+                FirstIndex = request.FirstIndex,
             };
 
             var job = new JobContract

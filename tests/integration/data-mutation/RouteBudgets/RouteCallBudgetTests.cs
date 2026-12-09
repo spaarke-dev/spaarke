@@ -312,6 +312,24 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
             builder.Services.AddSingleton(Mock.Of<IRecordOwnershipResolver>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<IGenericEntityService>(MockBehavior.Strict));
 
+            // Task 030: a first attach queues the file's app-only index job — the REAL indexing facade over the REAL enqueuer, whose
+            // job queue is counted at Service Bus. The marker store and the bell are reached only when the job cannot be queued.
+            var enqueuer = new Sprk.Bff.Api.Services.Ai.PostUploadIndexingEnqueuer(
+                Mock.Of<Sprk.Bff.Api.Services.Ai.IFileIndexingService>(MockBehavior.Strict), _profile.JobQueue().Object,
+                Mock.Of<IDocumentDataverseService>(MockBehavior.Strict), TestDocumentIndexParentResolver.Over(),
+                Mock.Of<Sprk.Bff.Api.Services.Ai.ISearchIndexNameResolver>(MockBehavior.Strict),
+                Microsoft.Extensions.Options.Options.Create(new Sprk.Bff.Api.Configuration.PostUploadIndexingOptions()),
+                NullLogger<Sprk.Bff.Api.Services.Ai.PostUploadIndexingEnqueuer>.Instance);
+            builder.Services.AddSingleton<Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing>(
+                new Sprk.Bff.Api.Services.Ai.PublicContracts.RelocatedFileIndexing(
+                    enqueuer, Mock.Of<Sprk.Bff.Api.Services.Ai.IRagService>(MockBehavior.Strict),
+                    new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["AzureAd:TenantId"] = "03000000-0000-4000-8000-0000000000a1", // the caller principal here carries no tenant claim
+                    }).Build(), NullLogger<Sprk.Bff.Api.Services.Ai.PublicContracts.RelocatedFileIndexing>.Instance));
+            builder.Services.AddSingleton(Mock.Of<IIdempotencyService>(MockBehavior.Strict));
+            builder.Services.AddSingleton<Sprk.Bff.Api.Services.NotificationService>();
+
             builder.WebHost.UseTestServer();
             _app = builder.Build();
             _app.UseRouting();

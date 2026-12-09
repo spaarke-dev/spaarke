@@ -114,6 +114,8 @@ public sealed record RefiledDocumentIndexRequest(
 /// <param name="CallerTenantId">bff-performance-r1 FR-02: the attaching caller's tenant from their validated token — the tenant the
 /// inline <c>index-file</c> route this job replaces writes the chunks under, so search finds them for the same callers. Null (every
 /// other caller): the configured tenant, as every app-only producer uses.</param>
+/// <param name="FirstIndex">bff-performance-r1 task 030 review: the attach route's file is always a first index, so the job clears no
+/// parent when the document row names no record. False (every other caller): unchanged.</param>
 public sealed record UploadedDocumentIndexRequest(
     string DriveId,
     string ItemId,
@@ -124,7 +126,8 @@ public sealed record UploadedDocumentIndexRequest(
     string Source,
     string CorrelationId,
     string? UploaderObjectId = null,
-    string? CallerTenantId = null);
+    string? CallerTenantId = null,
+    bool FirstIndex = false);
 
 /// <summary>The result of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/>,
 /// <see cref="IRelocatedFileIndexing.RefreshRefiledDocumentIndexAsync"/> and

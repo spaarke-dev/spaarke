@@ -617,10 +617,11 @@ public class DocumentContainerRelocatorTests
                 [new System.Security.Claims.Claim("oid", Creator)], "test")),
         };
 
+        var bells = new BellRecorder();
         await Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
             DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
-            rig.Relocator, Mock.Of<IRelocatedFileIndexing>(), NullLogger<Program>.Instance, context,
-            CancellationToken.None, resolver.Object);
+            rig.Relocator, Mock.Of<IRelocatedFileIndexing>(), bells.Idempotency.Object, bells.Notifications,
+            NullLogger<Program>.Instance, context, CancellationToken.None, resolver.Object);
 
         var fields = world.Updates.Should().ContainSingle().Subject.Fields;
         if (callerResolves)
@@ -638,17 +639,54 @@ public class DocumentContainerRelocatorTests
     private const string AttachTenant = "03000000-0000-4000-8000-0000000000a1";
 
     private static Task<Microsoft.AspNetCore.Http.IResult> PostDocumentFileAsync(
-        Rig rig, Mock<IRelocatedFileIndexing> enqueuer, string caller)
+        Rig rig, Mock<IRelocatedFileIndexing> enqueuer, string caller, BellRecorder? bells = null)
     {
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext
         {
             User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
                 [new System.Security.Claims.Claim("oid", caller), new System.Security.Claims.Claim("tid", AttachTenant)], "test")),
         };
+        bells ??= new BellRecorder();
         return Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
             DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
-            rig.Relocator, enqueuer.Object, NullLogger<Program>.Instance, context, CancellationToken.None);
+            rig.Relocator, enqueuer.Object, bells.Idempotency.Object, bells.Notifications, NullLogger<Program>.Instance, context,
+            CancellationToken.None);
     }
+
+    private static readonly Guid UploaderSystemUser = Guid.Parse("03000000-0000-4000-8000-0000000000f1");
+
+    /// <summary>
+    /// The index-failed bell's two boundaries (decision #enqueue-fail): the marker store, and Dataverse under the real
+    /// <see cref="Sprk.Bff.Api.Services.NotificationService"/> (the uploader's systemuser lookup and the appnotification create).
+    /// <see cref="Steps"/> records the marker writes and the creates, in order.
+    /// </summary>
+    internal sealed class BellRecorder
+    {
+        public BellRecorder(bool alreadyBelled = false)
+        {
+            Idempotency.Setup(i => i.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(alreadyBelled);
+            Idempotency.Setup(i => i.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+                .Callback((string key, TimeSpan? _, CancellationToken _) => Steps.Add($"mark:{key}"))
+                .Returns(Task.CompletedTask);
+            Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([new Entity("systemuser", UploaderSystemUser)]));
+            Entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+                .Callback((Entity e, CancellationToken _) => { Created.Add(e); Steps.Add($"create:{e.LogicalName}"); })
+                .ReturnsAsync(Guid.NewGuid());
+            Notifications = new Sprk.Bff.Api.Services.NotificationService(
+                Entities.Object, NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance);
+        }
+
+        public Mock<IIdempotencyService> Idempotency { get; } = new();
+        public Mock<IGenericEntityService> Entities { get; } = new();
+        public Sprk.Bff.Api.Services.NotificationService Notifications { get; }
+        public List<string> Steps { get; } = new();
+        public List<Entity> Created { get; } = new();
+    }
+
+    /// <summary>The steps of exactly one index-failed bell for <see cref="DocumentId"/>: the job's marker, then the create.</summary>
+    private static string[] OneIndexFailedBell() =>
+        [$"mark:{Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.IndexFailedBellKeyFor(DocumentId.ToString("D"))}", "create:appnotification"];
 
     [Fact]
     public async Task PostDocumentFileRoute_ASuccessfulAttach_QueuesOneAppOnlyIndex_WithTheDocumentAndTheUploader()
@@ -668,9 +706,28 @@ public class DocumentContainerRelocatorTests
                 && r.FileName == "brief.docx" && r.FileSizeBytes == 10
                 && r.CallerTenantId == AttachTenant
                 && r.UploaderObjectId == Creator
+                && r.FirstIndex
                 && r.Source == Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachIndexingSource),
             It.IsAny<CancellationToken>()), Times.Once);
         indexing.VerifyNoOtherCalls();
+    }
+
+    /// <summary>Task 030 review K1: a same-file replay (the file is already attached) queues nothing and bells nobody.</summary>
+    [Fact]
+    public async Task PostDocumentFileRoute_ASameFileReplay_QueuesNothing()
+    {
+        var world = Environment();
+        world.Rows[("sprk_document", DocumentId)] = Doc(drive: CustomerA1Container, item: Item);
+        var rig = new Rig(world);
+        var indexing = new Mock<IRelocatedFileIndexing>();
+        var bells = new BellRecorder();
+
+        var result = await PostDocumentFileAsync(rig, indexing, Creator, bells);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>()
+            .Which.Value!.AlreadyAttached.Should().BeTrue();
+        indexing.VerifyNoOtherCalls();
+        bells.Steps.Should().BeEmpty();
     }
 
     [Fact]
@@ -686,19 +743,74 @@ public class DocumentContainerRelocatorTests
         enqueuer.VerifyNoOtherCalls();
     }
 
+    /// <summary>
+    /// Decision #enqueue-fail: an enqueue that throws, or that answers "not queued" (the facade's own report of a Service Bus fault),
+    /// does not fail the attach, and the uploader gets the index-failed bell at once, under the job's marker (set first).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostDocumentFileRoute_AnEnqueueFault_DoesNotFailTheAttach_AndBellsTheUploader(bool throws)
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+        var setup = enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()));
+        if (throws)
+            setup.ThrowsAsync(new InvalidOperationException("Service Bus unavailable"));
+        else
+            setup.ReturnsAsync(RelocatedFileIndexOutcome.Pending("ServiceBusException"));
+        var bells = new BellRecorder();
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator, bells);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        world.Updates.Should().ContainSingle().Which.Fields["sprk_graphitemid"].Should().Be(Item, "the pointer stays stamped");
+        bells.Steps.Should().Equal(OneIndexFailedBell(), "one bell, its marker set before the create");
+        var bell = bells.Created.Single();
+        bell.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(UploaderSystemUser);
+        bell.GetAttributeValue<string>("title").Should().Be(Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.IndexFailedBellTitle);
+        bell.GetAttributeValue<string>("data").Should().Contain("\"kind\":\"document-index-failed\"");
+    }
+
+    /// <summary>
+    /// Decision #enqueue-fail: a queue that does not answer (a Service Bus outage the SDK keeps retrying) holds the attach no longer
+    /// than the route's bound; the attach still succeeds and the uploader gets the bell.
+    /// </summary>
     [Fact]
-    public async Task PostDocumentFileRoute_AnEnqueueFault_DoesNotFailTheAttach()
+    public async Task PostDocumentFileRoute_AnEnqueueThatDoesNotAnswer_TimesOut_AndBellsTheUploader()
     {
         var world = AttachableWorld();
         var rig = new Rig(world);
         var enqueuer = new Mock<IRelocatedFileIndexing>();
         enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Service Bus unavailable"));
+            .Returns(new TaskCompletionSource<RelocatedFileIndexOutcome>().Task); // never answers, ignores cancellation
+        var bells = new BellRecorder();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        var result = await PostDocumentFileAsync(rig, enqueuer, Creator);
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator, bells);
+
+        clock.Stop();
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        clock.Elapsed.Should().BeLessThan(Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachIndexEnqueueTimeout + TimeSpan.FromSeconds(10),
+            "the attach waits for the queue only up to its bound");
+        bells.Steps.Should().Equal(OneIndexFailedBell());
+    }
+
+    /// <summary>Decision #enqueue-fail: the bell already went for this document (its marker is set), so an enqueue fault adds none.</summary>
+    [Fact]
+    public async Task PostDocumentFileRoute_AnEnqueueFault_AfterTheDocumentWasBelled_SendsNoSecondBell()
+    {
+        var rig = new Rig(AttachableWorld());
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+        enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Service Bus unavailable"));
+        var bells = new BellRecorder(alreadyBelled: true);
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator, bells);
 
         result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
-        world.Updates.Should().ContainSingle().Which.Fields["sprk_graphitemid"].Should().Be(Item, "the pointer stays stamped");
+        bells.Steps.Should().BeEmpty();
     }
 
     [Fact]

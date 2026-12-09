@@ -9,7 +9,7 @@
       "metadataReads": 4,
       "duplicateMetadataReads": 0
     },
-    "document-attach": { "dataverse": 7, "graph": 1, "serviceBus": 0, "metadataReads": 0, "duplicateMetadataReads": 0 },
+    "document-attach": { "dataverse": 7, "graph": 1, "serviceBus": 1, "metadataReads": 0, "duplicateMetadataReads": 0 },
     "communication-send": {
       "dataverse": 22,
       "graph": 1,

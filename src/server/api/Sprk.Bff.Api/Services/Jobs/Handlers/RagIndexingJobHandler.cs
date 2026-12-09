@@ -96,9 +96,9 @@ public class RagIndexingJobHandler : IJobHandler
     /// <summary>
     /// The index-failed bell (bff-performance-r1 FR-02): ONE per document, to the person who attached the file (the payload's
     /// <see cref="RagIndexingJobPayload.UploaderObjectId"/>, from the attach request's validated token), resolved to their
-    /// enabled systemuser. A payload without a document or an uploader (every producer but the attach route) sends none. The
-    /// marker is set BEFORE the create, so a redelivery or a re-drive never adds a second bell; a create that faults is logged
-    /// and not retried (at most once). Never fails the job: its outcome is already decided.
+    /// enabled systemuser. A payload without a document or an uploader (every producer but the attach route) sends none, and
+    /// neither does a document whose row no longer exists (deleted after the attach: there is nothing left to send to index).
+    /// Never fails the job: its outcome is already decided.
     /// </summary>
     private async Task BellIndexFailedOnceAsync(JobContract job, CancellationToken ct)
     {
@@ -108,28 +108,68 @@ public class RagIndexingJobHandler : IJobHandler
             return;
         }
 
-        var bellKey = IndexFailedBellKeyFor(payload.DocumentId);
+        // Task 030 review: one read. A row that is gone (null) sends no bell; a read that faults does not prove the row is
+        // gone, so the bell still goes (a failure is never made silent by a failed check).
         try
         {
-            if (await _idempotencyService.IsEventProcessedAsync(bellKey, ct))
+            if (await _documentService.GetDocumentAsync(payload.DocumentId, ct) is null)
+            {
+                _logger.LogInformation(
+                    "RAG indexing job {JobId}: document {DocumentId} no longer exists; no index-failed bell.",
+                    job.JobId, payload.DocumentId);
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "RAG indexing job {JobId}: whether document {DocumentId} still exists could not be read ({ExceptionType}); the bell still goes.",
+                job.JobId, payload.DocumentId, ex.GetType().Name);
+        }
+
+        await RaiseIndexFailedBellOnceAsync(
+            _idempotencyService, _notifications, _logger, payload.DocumentId, payload.UploaderObjectId,
+            $"RAG indexing job {job.JobId}", ct);
+    }
+
+    /// <summary>
+    /// Sends the index-failed bell (<see cref="NotificationKind.DocumentIndexFailed"/>, fixed text) to the uploader, at most ONE
+    /// per document: the <see cref="IndexFailedBellKeyFor"/> marker is set BEFORE the create, so a redelivery, a re-drive, or a
+    /// job failure after the attach route already belled (decision #enqueue-fail) adds none. A create that faults is logged and
+    /// not retried (at most once). Shared by the job's final failure and the attach route's enqueue failure.
+    /// </summary>
+    /// <param name="origin">Who raises it, for the log (the job, or the attach route).</param>
+    internal static async Task RaiseIndexFailedBellOnceAsync(
+        IIdempotencyService idempotency,
+        NotificationService notifications,
+        ILogger logger,
+        string documentId,
+        string uploaderObjectId,
+        string origin,
+        CancellationToken ct)
+    {
+        var bellKey = IndexFailedBellKeyFor(documentId);
+        try
+        {
+            if (await idempotency.IsEventProcessedAsync(bellKey, ct))
             {
                 return;
             }
 
-            var recipient = Guid.TryParse(payload.UploaderObjectId, out var uploader) && uploader != Guid.Empty
-                ? await _notifications.ResolveSystemUserIdAsync(uploader, ct)
+            var recipient = Guid.TryParse(uploaderObjectId, out var uploader) && uploader != Guid.Empty
+                ? await notifications.ResolveSystemUserIdAsync(uploader, ct)
                 : null;
             if (recipient is not { } userId || userId == Guid.Empty)
             {
-                _logger.LogError(
-                    "RAG indexing job {JobId}: index-failed bell not raised for document {DocumentId}: the uploader's enabled user could not be resolved (correlation {CorrelationId}).",
-                    job.JobId, payload.DocumentId, job.CorrelationId);
+                logger.LogError(
+                    "{Origin}: index-failed bell not raised for document {DocumentId}: the uploader's enabled user could not be resolved.",
+                    origin, documentId);
                 return;
             }
 
-            await _idempotencyService.MarkEventAsProcessedAsync(bellKey, BellMarkerRetention, CancellationToken.None);
+            await idempotency.MarkEventAsProcessedAsync(bellKey, BellMarkerRetention, CancellationToken.None);
 
-            await _notifications.CreateNotificationAsync(
+            await notifications.CreateNotificationAsync(
                 userId: userId,
                 title: IndexFailedBellTitle,
                 body: IndexFailedBellBody,
@@ -137,15 +177,15 @@ public class RagIndexingJobHandler : IJobHandler
                 kind: NotificationKind.DocumentIndexFailed,
                 cancellationToken: ct);
 
-            _logger.LogInformation(
-                "RAG indexing job {JobId}: the index-failed bell for document {DocumentId} went to user {UserId}.",
-                job.JobId, payload.DocumentId, userId);
+            logger.LogInformation(
+                "{Origin}: the index-failed bell for document {DocumentId} went to user {UserId}.",
+                origin, documentId, userId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogError(
-                "RAG indexing job {JobId}: the index-failed bell for document {DocumentId} was not created ({ExceptionType}).",
-                job.JobId, payload.DocumentId, ex.GetType().Name);
+            logger.LogError(
+                "{Origin}: the index-failed bell for document {DocumentId} was not created ({ExceptionType}).",
+                origin, documentId, ex.GetType().Name);
         }
     }
 
@@ -234,7 +274,12 @@ public class RagIndexingJobHandler : IJobHandler
                     }
 
                     parentEntity = decision.Parent;
-                    replaceParent = true;
+
+                    // bff-performance-r1 task 030 review: a first index (the attach route) replaces the parent only when the row
+                    // names a record (a fail-closed "none" about a named record still clears it). A row that names nothing
+                    // leaves the chunks' parent alone, so a parent another index of the same new file already wrote (the
+                    // wizard's, #3299) is not cleared. Every other producer keeps the #3223 rule.
+                    replaceParent = !payload.FirstIndex || parentEntity is not null || decision.Named.Count > 0;
                     if (parentEntity is not null)
                     {
                         _logger.LogInformation(
@@ -497,6 +542,13 @@ public class RagIndexingJobPayload
     /// when the index fails on its final delivery. Null (every other producer, and payloads queued before the change): no bell.
     /// </summary>
     public string? UploaderObjectId { get; set; }
+
+    /// <summary>
+    /// bff-performance-r1 task 030 review: the producer knows this is the file's FIRST index (set only by the document attach
+    /// route). With no parent in the payload and a document row that names no record, the job then leaves the parent on the
+    /// chunks alone instead of clearing it. False (every other producer, and payloads queued before the change): unchanged.
+    /// </summary>
+    public bool FirstIndex { get; set; }
 
     // No index name (field-mapping-server-write-path-r1 task 041, FR-40): a payload queued before the change that still
     // carries "searchIndexName" deserializes and the value is ignored.

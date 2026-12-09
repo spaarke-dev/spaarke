@@ -88,3 +88,61 @@ POML status only (current-task.md and TASK-INDEX.md belong to the coordinating s
 - Reviews: self code-review and adr-check (ADR-004, ADR-008, ADR-010, ADR-013 path C, ADR-052) done in-session; the
   independent adversarial review is pending for the coordinator.
 - Publish size (Release, framework-dependent, zipped Optimal, fresh short-path worktrees): master d2b48b089e 42.21 MB, this commit b61ecc27e6 42.12 MB, delta -0.09 MB (-97,915 bytes). The branch base is work/bff-performance-r1, so the figure is branch-vs-master; this task adds no package.
+
+## Review fixes (2026-12-08)
+
+Findings from the independent review of f9b7e55b4f + 6ea4e2851d, each fixed in scope.
+
+- **F1 — parent cleared on a first index.** An attach-queued job with no parent, for a document row that names no record,
+  replaced the chunks' parent with none, racing the wizard's own inline index of the same new file that kept the parent the
+  wizard sent (the #3299 behaviour). Fix: an additive payload flag `FirstIndex` (`RagIndexingJobPayload`, carried by
+  `UploadedDocumentIndexRequest` → `PostUploadIndexingRequest`; default false, old payloads unchanged), set only by the attach
+  route. With it, the job replaces the parent only when the payload names one or the row names a record (a fail-closed "none"
+  about a named record still clears); a row that names nothing leaves the parent alone. Every other producer keeps #3223.
+- **F1 — attach could wait minutes on the queue.** The enqueue ran with `CancellationToken.None` and the SDK's default
+  retries. Now it is bounded by `DataverseDocumentsEndpoints.AttachIndexEnqueueTimeout` (8 s; its own timer plus
+  `WaitAsync`, not the request's token, so a client disconnect still does not stop it). Per decision #enqueue-fail, a fault, a
+  "not queued" outcome or the timeout sends the uploader the `DocumentIndexFailed` bell at once (same fixed text, same
+  `rag-index-bell:{doc}` marker set first, so a later job failure does not bell again), itself bounded by the same 8 s. The
+  attach still answers 200 with the same body. The bell code moved to `RagIndexingJobHandler.RaiseIndexFailedBellOnceAsync`
+  (internal static), shared by the job and the route; no new service.
+- **F1 (low) — bell for a deleted document.** On the bell path the job now reads the row once
+  (`IDocumentDataverseService.GetDocumentAsync`): gone (null) → no bell and no marker; a read fault does not prove it is
+  gone, so the bell still goes.
+- **K1 — missing tests** added: the bell on the poisoned branch; a same-file replay queues nothing and bells nobody.
+- **Test hosts.** 030 added a required `IRelocatedFileIndexing` to the attach route, but the two HTTP hosts of that route
+  (`DocumentFileAttachContractTests`, `RouteCallBudgetTests.AttachHost`) did not register it, so their attach requests
+  answered 500 ("No service for type IRelocatedFileIndexing"). Both now register it and the two bell dependencies
+  (`IIdempotencyService`, `NotificationService`); the budget host uses the REAL facade over the REAL enqueuer, so the job is
+  counted at its Service Bus boundary.
+- **Baseline edit (reviewed).** `route-call-budgets.json` `document-attach.serviceBus` 0 → 1: the one `RagIndexing` job task
+  030 adds (`PostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync` → `SubmitJobAsync`). It was the only violation;
+  Dataverse (7), Graph (1) and the metadata counts are unchanged.
+
+Tests (one per finding):
+- `RagIndexingJobHandlerTests.AFirstIndex_OfADocumentThatNamesNoRecord_LeavesTheParentAlone` (3 rows: first index + row names
+  nothing → no replace; first index + row names a record → replace; no flag → #3223 unchanged).
+- `RagIndexingJobHandlerTests.FinalFailure_ForADocumentThatNoLongerExists_SendsNoBell`, `...PoisonedIndex_OfAnAttachQueuedFile_BellsTheUploaderOnce`.
+- `DocumentContainerRelocatorTests.PostDocumentFileRoute_AnEnqueueFault_DoesNotFailTheAttach_AndBellsTheUploader` (throws /
+  answers not-queued), `..._AnEnqueueThatDoesNotAnswer_TimesOut_AndBellsTheUploader` (200 + bell within the bound),
+  `..._AnEnqueueFault_AfterTheDocumentWasBelled_SendsNoSecondBell`, `..._ASameFileReplay_QueuesNothing`; the success test also
+  checks `FirstIndex`. `RelocatedFileIndexingTests` checks the flag reaches the job payload.
+- Fail-before proof: with the old behaviour put back in place (replace always, no existence read, no bell on enqueue failure,
+  flag not sent) 6 of the new/changed tests fail (the F1 parent row, the deleted-document bell, both enqueue-fault rows, the
+  timeout, the flag on the success test); with the fixes all pass. The poisoned-bell, replay and already-belled tests pass on
+  both (coverage of behaviour that was already right). Under the true old code the timeout test could not finish at all (no bound).
+
+Results:
+- Sprk.Bff.Api.Tests build: 0 warnings, 0 errors. Scoped run (RagIndexingJobHandler*, EnvelopeSerializationTests,
+  DocumentContainerRelocatorTests, RelocatedFileIndexingTests, DocumentModifiedByPersonWriteTests, VersionSaveAiRefreshSeamTests,
+  RouteCallBudgetTests, DocumentFileAttachContractTests, PostUploadIndexingEnqueuer, NotificationService, PostUploadFollowUp,
+  DataverseDocumentsEndpoints): 333 passed, 0 failed. Before these fixes `RouteCallBudgetTests` attach failed (500, see above).
+- Spaarke.ArchTests: 3096 passed, 0 failed.
+- Publish size vs the starting tip 3f6e0b9706 (Release, same worktree, zipped Optimal): 44,166,267 → 44,169,572 bytes,
+  delta +3,305 bytes (+0.003 MB). No package added.
+
+Known limits:
+- K2: when the enqueue times out but the message did reach the queue, the uploader may get the bell although the job later
+  indexes the file. Accepted by decision #enqueue-fail (a short bound beats a silent gap); the bell text tells them to use Send
+  to Index, which is harmless on an indexed file.
+- K4: `ResolveSystemUserIdAsync` still folds a lookup fault into "no user" (no bell, an Error log), on both paths.

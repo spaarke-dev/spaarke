@@ -238,7 +238,8 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
                     ParentEntity: null,
                     Source: request.Source,
                     CorrelationId: request.CorrelationId,
-                    UploaderObjectId: request.UploaderObjectId),
+                    UploaderObjectId: request.UploaderObjectId,
+                    FirstIndex: request.FirstIndex),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
