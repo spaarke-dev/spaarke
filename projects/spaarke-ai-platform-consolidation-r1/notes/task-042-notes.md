@@ -1,6 +1,24 @@
 # Task 042 notes — records index fills organizations and people
 
-Status: STOPPED again (2026-12-09 second run) at the owner-decision verification: two columns in the owner's mapping are missing or point at a different table than the owner named, so no code, test or index change was made. The POML `<status>`, TASK-INDEX.md and `current-task.md` are untouched. Section "Verification of the 2026-12-09 mapping" below is the finding; the earlier first-run list follows it unchanged.
+Status: BUILT (2026-12-09, third run). The first two runs stopped at the POML escalation (which lookup means "organization" or "person", then a column check that found `sprk_billingresponsible` targeting an organization, no billing-contact column, and `sprk_assignedoutsidecounsel` absent from the solution). The owner answered "yes, go ahead" to the recommendation (POML criterion, commit 199faaada6). The POML `<status>`, TASK-INDEX.md and `current-task.md` are not edited by this run.
+
+## What was built
+
+- `RecordSyncJob.cs`: `EntityConfig` gained two optional members, `PersonLookups` and `OrganizationLookups` (the `_<name>_value` select forms). `SelectFields` of matter, project, invoice and contact gained those columns. `MapToSearchDocument` fills `Organizations` and `People` from each column's `@OData.Community.Display.V1.FormattedValue` annotation (`ReadLookupNames`: column order, trimmed, repeats removed ignoring case with the first spelling kept, nothing added for an empty lookup or one with no annotation). The TODO is gone. The `Prefer` text is the shared constant `RecordSyncJob.FormattedValuePreference`.
+- `DataverseIndexSyncService.cs`: the admin re-sync's `HttpClient` now sends the same `Prefer` header (include-annotations only; its page size is untouched), so a MergeOrUpload from it carries the names instead of wiping them.
+- Final mapping (owner, 2026-12-09):
+  - sprk_matter and sprk_project: people = `sprk_assignedattorney1`, `sprk_assignedattorney2`, `sprk_assignedparalegal1`, `sprk_assignedparalegal2`, `sprk_assignedtointernal`, `sprk_assignedtoexternal` (contact); organizations = `sprk_assignedlawfirm1`, `sprk_assignedlawfirm2`, `sprk_billingfirm`, `sprk_billingresponsible` (sprk_organization). No billing contact. No `sprk_assignedoutsidecounsel`.
+  - sprk_invoice: organizations = `sprk_vendororg`; people empty.
+  - contact: organizations = `sprk_organization`; `parentcustomerid` ignored (still selected, as before); people empty.
+  - account: both empty; its select and sync are unchanged.
+- No per-record request, no `$expand`, page size 200 unchanged (ADR-016), no names in logs (ADR-015), index schema unchanged. Placement Justification for the PR: BFF, existing scheduled job and existing admin service, no new host or type; no package change, so no publish-size delta.
+- Docs: `docs/architecture/AI-SEARCH-INDEX-CATALOG.md` gained "Party names on the records index".
+
+## Tests
+
+- `tests/unit/Sprk.Bff.Api.Tests/Services/Jobs/RecordSyncJobTests.cs` (14 new): matter with law firm + attorney; billing firm + billing responsible (and no outside counsel or billing contact in the select); matter and project with all ten lookups, in order; empty lookups still indexed (matter, project); lookup id with no annotation adds nothing; duplicates ignoring case; a name with a comma kept whole; invoice (vendor in, creator not in people); contact (own organization in, parentcustomerid ignored, people empty); account (both empty, select unchanged; this is the rewritten criterion-3 test, "entity type with no party lookups"); every mapped lookup is selected in `_x_value` form; the sync logs no names.
+- `tests/integration/regression/Issue3655_RecordsIndexOneWriterTests.cs` (15 new): every path writes the catalogue's names for every record type (the in-memory Dataverse answers the annotations only to a request that sends the `Prefer` header, so the admin path without it would fail); matter and project fill ten names; the admin bulk, incremental and single-record reads each send the `Prefer` header and the MergeOrUpload keeps the names; the job reads three records in one request (query count per page unchanged), with the new columns in `$select`, `$top=200`, no `$expand`, and the `Prefer` header with include-annotations and `odata.maxpagesize=200`.
+- Results are in the commit report (RECORDS_TEST_RESULTS below).
 
 ## Verification of the 2026-12-09 mapping (second run)
 
@@ -22,51 +40,11 @@ Sources: `src/dataverse/solutions/SpaarkeMaster/Entities/<entity>/Entity.xml` (c
 
 Matter and project lookups that are `sprk_organization` targets besides those above: none other that is a party. So, per the owner's rule "organizations = sprk_organization rows only", `sprk_billingresponsible` itself belongs in organizations if kept at all.
 
-### What the owner must decide before this task can resume
 
-1. Billing contact. Two readings, neither is a column that exists as the owner described:
-   - (a) `sprk_billingresponsible` is the "billing" party the notes meant, but it targets sprk_organization, so it goes to `organizations`, and `people` has no billing entry on matter and project. (Matches the owner's own table rule.)
-   - (b) The billing contact is the contact on the billing organization (`sprk_organization.sprk_billingcontact`). That is not a column on matter or project; reading it needs a second hop (an expand or a join), which the agreed design and ADR-016 rule out, or a new column.
-   - (c) Drop the billing contact from people.
-   Recommended: (a) plus (c): add `sprk_billingresponsible` to `organizations` and leave `people` without a billing entry.
-2. `sprk_assignedoutsidecounsel`. It is not in `SpaarkeMaster` Entity.xml or relationships (matter or project) and the dumps show it on matter only. Options: (a) include it for matter only, selected as `_sprk_assignedoutsidecounsel_value`, after reading it on dev to confirm it exists and targets sprk_organization (a query against a missing column would fail the whole page, so this check matters); (b) leave it out until it is added to the solution. Recommended: (b) now, because an unverified column in the select can break every matter sync page; add it in a follow-up once it is in the solution files or confirmed on dev by an owner-go read. For project: leave out (no evidence the column exists).
-3. If the owner prefers (a) for the outside counsel, say who reads dev (uac-r2 owner-go) to confirm the column and its target before the code is written.
+### Resolved by the owner (2026-12-09, "Yes, go ahead")
 
-The design in the section below is unchanged and ready: with the answers it is about one source file, one admin-path line and one test file.
-
-## What was checked
-
-- Trigger 2 does not fire: task 012 is in. `RecordSyncJob.MapToSearchDocument` / `WriteBatchWithRetryAsync` are the one writer, and `DataverseIndexSyncService` delegates to them (`DataverseIndexSyncService.cs:18-22`, `:366`, `:403`). The TODO is still at `RecordSyncJob.cs:891-892` (the POML says :886-887).
-- The POML's acceptance criterion 1 ("a matter with an account lookup and a contact lookup set") does not match the schema. `sprk_matter` has no `account` lookup. Its party lookups are below.
-
-## The list the trigger asks for
-
-Sources: `docs/data-model/sprk_matter-related-tables.md` §1.1 and §4; `MembershipOptions.CanonicalAccessConferringRegistry` (`Services/Ai/Membership/MembershipOptions.cs:300-337`). Column names are logical names; the Web API select form is `_<name>_value`.
-
-| Record type | Person lookups (target `contact`) | Organization lookups (target custom `sprk_organization`, not `account`) | Other |
-|---|---|---|---|
-| `sprk_matter` | `sprk_assignedattorney1`, `sprk_assignedattorney2`, `sprk_assignedparalegal1`, `sprk_assignedparalegal2`, `sprk_assignedtointernal`, `sprk_assignedtoexternal` | `sprk_assignedlawfirm1`, `sprk_assignedlawfirm2`, `sprk_billingfirm`, `sprk_billingresponsible` | `sprk_assignedoutsidecounsel`: target not stated in the docs (verify on dev) |
-| `sprk_project` | same six as matter | same four as matter (the registry lists `assignedlawfirm1/2`; the doc §4 adds `billingfirm`, `billingresponsible` for matter, project and workassignment) | |
-| `sprk_invoice` | `sprk_createdbyperson` (target `systemuser`, field-secured, BFF-only writes) | `sprk_vendororg` (target not verified) | `sprk_matter` / project lookups are parents, not parties |
-| `contact` | none (the record is itself a person) | `parentcustomerid` (polymorphic: account or contact; already selected as `_parentcustomerid_value`) | |
-| `account` | none (`primarycontactid` exists on the OOTB table) | none (`parentaccountid` exists on the OOTB table) | |
-
-Why it is ambiguous: several contact lookups with different roles (two attorneys, two paralegals, internal, external) and several organization lookups with different roles (the assigned law firms against the billing firm and the client's billing entity, which the doc says confers no access and means something else). The index fields carry no role, so "all of them" is one reading, "assigned parties only" is another, and neither is stated in the spec or the POML.
-
-## Decisions needed from the owner
-
-1. Matter and project: do `people` and `organizations` take every lookup in the table, or only the assigned-party ones (attorney 1/2, paralegal 1/2, internal, external; law firm 1/2) and not `sprk_billingfirm` / `sprk_billingresponsible`? Recommended: the assigned-party set only (the same set as the access registry), no roles kept, duplicates removed ignoring case (the same rule as `ProfilePartyNames`).
-2. `sprk_assignedoutsidecounsel`: in or out? Its target is not documented. Recommended: leave out until its target is read on dev.
-3. Invoice: is `sprk_vendororg` an `organizations` entry and `sprk_createdbyperson` a `people` entry? Recommended: vendor org yes; created-by person no (an internal requester, field-secured).
-4. Contact and account: contact's `parentcustomerid` into `organizations` when it points at an account (read `@Microsoft.Dynamics.CRM.lookuplogicalname`), nothing else; account: both lists empty. Recommended: yes. This also changes the meaning of acceptance criterion 3 ("an entity type with no party lookups has empty lists"): only `account` would then be empty, and the criterion's test would use it.
-5. Acceptance criterion 1 needs rewording to the real schema ("a matter with an assigned law firm and an assigned attorney set"). The POML is the project's contract, so the owner or the project session rewords it, not this run.
-
-## Design I would implement once 1-4 are answered (not started)
-
-- Names come from the formatted value of each selected `_x_value` column (`_x_value@OData.Community.Display.V1.FormattedValue`), which the job's query already asks for with `Prefer: odata.include-annotations=...FormattedValue`. No `$expand`, no per-record request, page size unchanged (ADR-016). If the contact case needs the lookup's target type, the Prefer value becomes `odata.include-annotations="OData.Community.Display.V1.FormattedValue,Microsoft.Dynamics.CRM.lookuplogicalname"` (quoted, because the comma would otherwise start a new preference).
-- `EntityConfig` gets two optional members (person lookup columns, organization lookup columns), and `SelectFields` gains the `_x_value` forms. `MapToSearchDocument` reads the annotations into `Organizations` / `People`. Empty or missing lookup gives an empty list and the record is still indexed. ADR-015: no names in logs.
-- Admin re-sync gap to close in the same change: `DataverseIndexSyncService` builds its own `HttpClient` headers and sends no `Prefer` header, so its records would carry empty lists and, on a MergeOrUpload, would overwrite the names the scheduled job wrote. Add the same `Prefer` header to its client (one line in `DataverseIndexSyncService.cs`) and test it in `Issue3655_RecordsIndexOneWriterTests` or a unit test.
-- Tests in `RecordSyncJobTests.cs`: matter with law firm + attorney set; lookups empty (still indexed); `account` (no party lookups); query-count test (one request per page, the select carries the new columns); the admin path sends the `Prefer` header.
+- Billing contact: not read. `sprk_billingresponsible` goes to organizations (it targets sprk_organization); people has no billing entry.
+- `sprk_assignedoutsidecounsel`: not read, on matter or project. It can be added in a follow-up once the column is in the solution files or confirmed on dev, because a select naming a missing column fails the whole page.
 
 ## Deploy-order and backfill notes
 
@@ -76,7 +54,8 @@ Why it is ambiguous: several contact lookups with different roles (two attorneys
 
 ## Owed items
 
-- Owner answers to decisions 1-5 above (this is the escalation).
-- Re-run the task after the answers; it is a small change (about one source file, one admin-path line, one test file).
-- Defects found outside scope: none filed. `DataverseIndexSyncService` sending no `Prefer` header is in scope of this task once it resumes.
+- Admin full re-sync on dev to backfill names into existing rows (owner-go, through the uac-r2 session); not part of this task.
+- Follow-up, owner's call: `sprk_assignedoutsidecounsel` (matter only, per the dumps) once it is in the solution files or confirmed on dev.
+- Deviations: none from the owner's final mapping. Beyond the stated contract: the "lookup with no annotation adds nothing", "comma name kept whole" and "sync logs no names" tests are edge cases of the same mapping (one line each in the test names above).
+- Defects found outside scope: none filed.
 - The rework line is written when the task completes.

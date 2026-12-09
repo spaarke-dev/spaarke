@@ -188,6 +188,23 @@ Rolling back to 1536-dim would require: (a) re-deploying the OpenAI `text-embedd
 - **Limits.** A name that itself holds a comma (`Acme, Inc.`) is stored as two entries; the profile cannot tell it from two names. Names are index content only and are never logged (ADR-015).
 - **Deploy order: schema first, then the BFF.** The change is additive (no existing field changes, so no rebuild), but a document write that names a field the live index lacks is rejected (`400`), and the writer sends both fields (an empty list when the profile found none) on every document that has a row. Deploy the index schema (dev: uac-r2, with the owner's go; consolidation-r1 task 044 checks the filter on dev) before the BFF build that carries this writer. Chunks indexed before the deploy have no names until the document is re-indexed.
 
+### Party names on the records index (spaarke-ai-platform-consolidation-r1 task 042, FR-20)
+
+`spaarke-records-index` already declares `organizations` and `people` (`Collection(Edm.String)`); no schema change. `RecordSyncJob` (the one writer; the admin re-sync `DataverseIndexSyncService` maps through it) fills them from each record's party lookups. **People** are `contact` rows only; **organizations** are `sprk_organization` rows only; `account` is not used.
+
+| Record type | `people` | `organizations` |
+|---|---|---|
+| `sprk_matter`, `sprk_project` | `sprk_assignedattorney1`, `sprk_assignedattorney2`, `sprk_assignedparalegal1`, `sprk_assignedparalegal2`, `sprk_assignedtointernal`, `sprk_assignedtoexternal` | `sprk_assignedlawfirm1`, `sprk_assignedlawfirm2`, `sprk_billingfirm`, `sprk_billingresponsible` |
+| `sprk_invoice` | empty (`sprk_createdbyperson` is a systemuser) | `sprk_vendororg` |
+| `contact` | empty | `sprk_organization` (`parentcustomerid` is ignored) |
+| `account` | empty | empty |
+
+- **Source of the names.** The lookup's formatted-value annotation (`_<column>_value@OData.Community.Display.V1.FormattedValue`) in the same page response: the select adds the `_<column>_value` columns, no `$expand`, no request per record, page size unchanged (200). Both readers send `Prefer: odata.include-annotations=OData.Community.Display.V1.FormattedValue` (`RecordSyncJob.FormattedValuePreference`); without it the admin re-sync would write empty lists and a MergeOrUpload would wipe the names.
+- **States.** A set lookup with a name: the name. An empty lookup, or a lookup the response carries no name for: nothing added; the record is still indexed with empty lists. Names are trimmed and repeats (ignoring case) kept once, first spelling wins (the `ProfilePartyNames` rule); a name holding a comma is kept whole.
+- **Left out on purpose.** `sprk_assignedoutsidecounsel` is not in the `SpaarkeMaster` solution files, and selecting a column that does not exist fails the whole page, so it is not read. Matter and project have no billing-contact column (`sprk_billingresponsible` targets `sprk_organization`).
+- **Backfill.** The sync is watermark-based, so existing rows get names when their record next changes; a full admin re-sync (`BulkSyncAsync`) on dev backfills them (an owner-go action through uac-r2).
+- ADR-015: names are index content only and are never logged.
+
 ### Write-time routing: the index follows the content type (FR-40, #2502)
 
 Binding since `field-mapping-server-write-path-r1` task 041:
