@@ -34,7 +34,7 @@ public sealed record OnboardingCapabilityDecision(Guid? SystemUserId, Onboarding
 /// Decides whether the caller holds an onboarding capability (task 036c; uac-r2 rulings 2026-12-08, ADR-008, ADR-028): the caller is
 /// resolved from their OWN token (WhoAmI over the OBO exchange, <see cref="CallerRecordAccessProbe.GetCallerSystemUserIdAsync"/>), the
 /// team is resolved exactly as the ownership resolver resolves the batch approver team (<see cref="ConfiguredOwnerTeam.ResolveInCustomerUnitAsync"/>:
-/// one non-default Owner team, in the customer subtree), and membership is read app-only from <c>teammembership</c> on every call, never
+/// one non-default Owner team, in the customer subtree; for batch approval only ever by its configured id, <see cref="RequiresTeamId"/>), and membership is read app-only from <c>teammembership</c> on every call, never
 /// from a token claim and never cached. Fails closed: an unresolved caller or team, a non-member, a fault or a timeout all refuse.
 /// </summary>
 public class OnboardingCapabilityAuthority
@@ -62,6 +62,13 @@ public class OnboardingCapabilityAuthority
         _ => throw new ArgumentOutOfRangeException(nameof(capability), "Not an onboarding capability."),
     };
 
+    /// <summary>
+    /// uac-r2 gate K-a (2026-12-09): whether the capability's team must be configured by its immutable id. Batch approval does: found by
+    /// name, an administrator who renames the team and gives another team in that business unit its name would choose who may approve.
+    /// Scoped to the capability: <see cref="ConfiguredOwnerTeam"/> and the ownership resolver keep their name-and-business-unit path.
+    /// </summary>
+    internal static bool RequiresTeamId(OnboardingCapability capability) => capability == OnboardingCapability.ApproveBatch;
+
     /// <summary>Decides the capability for the caller of <paramref name="callerBearerToken"/>. Throws only for the caller's own cancellation.</summary>
     public virtual async Task<OnboardingCapabilityDecision> DecideAsync(
         string? callerBearerToken, OnboardingCapability capability, CancellationToken ct)
@@ -77,11 +84,22 @@ public class OnboardingCapabilityAuthority
                 return Refused(null, capability, OnboardingCapabilityReason.CallerUnresolved);
             }
 
+            var reference = TeamOf(capability, _configuration);
+            if (RequiresTeamId(capability) && reference.TeamId is null)
+            {
+                // uac-r2 gate K-a (defence in depth behind the start-up validation): this capability's team is bound by its immutable id
+                // and is never resolved by name. With no id, nothing is read and everyone is refused.
+                _logger.LogError(
+                    "Onboarding capability {Capability}: the team is not configured by id ({Setting}); a name and business unit alone are not used for this capability",
+                    capability, ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey);
+                return Refused(systemUserId, capability, OnboardingCapabilityReason.TeamUnresolved);
+            }
+
             var customerUnit = Guid.TryParse(_configuration[ExternalAccessOptionsValidator.CustomerBusinessUnitKey]?.Trim(), out var unit)
                 ? unit
                 : (Guid?)null;
             var team = await ConfiguredOwnerTeam.ResolveInCustomerUnitAsync(
-                _dataverse, _configuration, TeamOf(capability, _configuration), customerUnit, timeout.Token).ConfigureAwait(false);
+                _dataverse, _configuration, reference, customerUnit, timeout.Token).ConfigureAwait(false);
             if (!team.IsResolved)
             {
                 _logger.LogError("Onboarding capability {Capability}: the team cannot be used ({Status}: {Reason})", capability, team.Status, team.Reason);

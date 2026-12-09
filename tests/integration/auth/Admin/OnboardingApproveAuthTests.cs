@@ -44,6 +44,8 @@ public sealed class OnboardingApproveAuthTests
     public OnboardingApproveAuthTests()
     {
         _directory.CustomerBusinessUnitSetting = Directory.ChildBu.ToString();
+        // uac-r2 gate K-a: the approver team is configured by its id; the name and unit beside it only narrow the id.
+        _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey] = ApproverTeam.ToString();
         _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey] = TeamName;
         _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverBusinessUnitIdKey] = Directory.ChildBu.ToString();
         _directory.WithTeam(ApproverTeam, Directory.ChildBu, isDefault: false, teamType: 0, TeamName);
@@ -164,10 +166,10 @@ public sealed class OnboardingApproveAuthTests
         _membershipReads.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "036c must-fire: an unset, missing or ambiguous approver team refuses everyone")]
+    [Theory(DisplayName = "036c must-fire: an unset or missing approver team (an id no team has, or an id whose team no longer carries the configured name) refuses everyone")]
     [InlineData("unset")]
     [InlineData("missing")]
-    [InlineData("ambiguous")]
+    [InlineData("no-such-id")]
     public async Task AnUnusableTeam_RefusesEveryone(string shape)
     {
         switch (shape)
@@ -179,7 +181,7 @@ public sealed class OnboardingApproveAuthTests
                 _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey] = "No Such Team";
                 break;
             default:
-                _directory.WithTeam(Guid.NewGuid(), Directory.ChildBu, isDefault: false, teamType: 0, TeamName);
+                _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey] = Guid.NewGuid().ToString();
                 break;
         }
 
@@ -188,6 +190,52 @@ public sealed class OnboardingApproveAuthTests
         decision.IsGranted.Should().BeFalse();
         decision.Reason.Should().Be(OnboardingCapabilityReason.TeamUnresolved);
         _membershipReads.Should().BeEmpty();
+    }
+
+    // ── uac-r2 gate (2026-12-09) K-a: the approver team by its immutable id ──────────────────────────────────────────────
+
+    /// <summary>The name an administrator gives ANOTHER team in the approver team's business unit after renaming the configured one.</summary>
+    private const string ConfiguredName = "Batch Approvers (configured)";
+
+    /// <summary>
+    /// The rename scenario: the configured approver team (<see cref="ApproverTeam"/>, member <see cref="Member"/>) no longer carries
+    /// <see cref="ConfiguredName"/>; an impostor team in the same business unit, whose member is <see cref="NonMember"/>, now does.
+    /// </summary>
+    private void ImpostorTakesTheConfiguredName()
+    {
+        var impostor = Guid.NewGuid();
+        _directory.WithTeam(impostor, Directory.ChildBu, isDefault: false, teamType: 0, ConfiguredName);
+        _members.Add((impostor, NonMember));
+    }
+
+    [Fact(DisplayName = "uac-r2 K-a must-fire: with the approver team configured by name and business unit only, the impostor's member is refused (403) and no membership is read")]
+    public async Task ANameOnlyConfiguration_RefusesEveryone_TheImpostorsMemberIncluded()
+    {
+        ImpostorTakesTheConfiguredName();
+        _directory.ExtraSettings.Remove(ConfiguredOwnerTeamReference.ImportBatchApproverTeamIdKey);
+        _directory.ExtraSettings[ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey] = ConfiguredName;
+
+        var impostorMember = await DecideAsync(NonMember);
+        var member = await DecideAsync(Member);
+
+        impostorMember.IsGranted.Should().BeFalse("a team found by name is never this capability's team");
+        impostorMember.Reason.Should().Be(OnboardingCapabilityReason.TeamUnresolved);
+        member.IsGranted.Should().BeFalse();
+        member.Reason.Should().Be(OnboardingCapabilityReason.TeamUnresolved);
+        _membershipReads.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "uac-r2 K-a must-not-fire: with the team configured by id, the rename does not move the capability: the member is granted, the impostor's member refused")]
+    public async Task AnIdConfiguration_IsUnmovedByARename()
+    {
+        ImpostorTakesTheConfiguredName();
+        _directory.ExtraSettings.Remove(ConfiguredOwnerTeamReference.ImportBatchApproverTeamNameKey);
+        _directory.ExtraSettings.Remove(ConfiguredOwnerTeamReference.ImportBatchApproverBusinessUnitIdKey);
+
+        (await DecideAsync(Member)).IsGranted.Should().BeTrue();
+        var impostorMember = await DecideAsync(NonMember);
+        impostorMember.IsGranted.Should().BeFalse();
+        impostorMember.Reason.Should().Be(OnboardingCapabilityReason.NotAMember);
     }
 
     [Fact(DisplayName = "036c must-fire: a faulting membership read refuses (fail closed)")]

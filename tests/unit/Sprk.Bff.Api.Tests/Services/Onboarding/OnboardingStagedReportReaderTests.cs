@@ -2,8 +2,12 @@ using System.Security.Cryptography;
 using System.Text;
 using Azure.Core;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Storage;
 using Sprk.Bff.Api.Services.Onboarding;
 using Sprk.Bff.Api.Tests.Finance.Files;
@@ -137,7 +141,7 @@ public sealed class OnboardingStagedReportReaderTests
     public void UnsetOptions_Validate() =>
         new OnboardingAdminOptionsValidator().Validate(null, new OnboardingAdminOptions()).Succeeded.Should().BeTrue();
 
-    [Fact(DisplayName = "036c must-not-fire: a team by id, or by name and unit, with a managed-identity endpoint validates")]
+    [Fact(DisplayName = "036c / uac-r2 K-a must-not-fire: a team by id (alone, or with its name and unit beside it), with a managed-identity endpoint, validates")]
     public void WellFormedOptions_Validate()
     {
         var validator = new OnboardingAdminOptionsValidator();
@@ -148,15 +152,105 @@ public sealed class OnboardingStagedReportReaderTests
         }).Succeeded.Should().BeTrue();
         validator.Validate(null, new OnboardingAdminOptions
         {
+            BatchApproverTeamId = Guid.NewGuid().ToString(),
             BatchApproverTeamName = "Onboarding Batch Approvers",
             BatchApproverBusinessUnitId = Guid.NewGuid().ToString(),
         }).Succeeded.Should().BeTrue();
     }
 
+    [Fact(DisplayName = "uac-r2 K-a must-fire: the approver team by name and business unit alone (no id) fails options validation")]
+    public void ANameOnlyTeam_FailsValidation()
+    {
+        var result = new OnboardingAdminOptionsValidator().Validate(null, new OnboardingAdminOptions
+        {
+            BatchApproverTeamName = "Onboarding Batch Approvers",
+            BatchApproverBusinessUnitId = Guid.NewGuid().ToString(),
+        });
+
+        result.Failed.Should().BeTrue();
+        result.FailureMessage.Should().Contain("BatchApproverTeamId is required");
+    }
+
+    [Fact(DisplayName = "uac-r2 K-a must-fire: the host's start-up validation refuses a name-only approver team (ValidateOnStart); with the id it starts")]
+    public void TheStartUpValidation_RefusesANameOnlyTeam()
+    {
+        static IStartupValidator StartupOf(Dictionary<string, string?> settings) =>
+            new ServiceCollection()
+                .AddLogging()
+                .AddOnboardingAdminModule(new ConfigurationBuilder().AddInMemoryCollection(settings).Build())
+                .BuildServiceProvider()
+                .GetRequiredService<IStartupValidator>();
+
+        var nameOnly = StartupOf(new()
+        {
+            ["OnboardingAdmin:BatchApproverTeamName"] = "Onboarding Batch Approvers",
+            ["OnboardingAdmin:BatchApproverBusinessUnitId"] = Guid.NewGuid().ToString(),
+        });
+        FluentActions.Invoking(nameOnly.Validate).Should().Throw<OptionsValidationException>()
+            .Which.Message.Should().Contain("BatchApproverTeamId is required");
+
+        var byId = StartupOf(new()
+        {
+            ["OnboardingAdmin:BatchApproverTeamId"] = Guid.NewGuid().ToString(),
+            ["OnboardingAdmin:BatchApproverTeamName"] = "Onboarding Batch Approvers",
+            ["OnboardingAdmin:BatchApproverBusinessUnitId"] = Guid.NewGuid().ToString(),
+        });
+        FluentActions.Invoking(byId.Validate).Should().NotThrow();
+    }
+
+    // ── uac-r2 gate (2026-12-09) K-d: four-eyes off is logged at start ───────────────────────────────────────────────
+
+    [Fact(DisplayName = "uac-r2 K-d must-fire: RequireFourEyes=false logs one start-up Warning with ids and flags only")]
+    public void FourEyesOff_LogsAWarning_WithIdsAndFlagsOnly()
+    {
+        var log = new CapturingLogger();
+        var team = Guid.NewGuid();
+
+        var result = new OnboardingAdminOptionsValidator(log).Validate(null, new OnboardingAdminOptions
+        {
+            BatchApproverTeamId = team.ToString(),
+            RequireFourEyes = false,
+        });
+
+        result.Succeeded.Should().BeTrue("four-eyes off is an owner decision, not a start failure");
+        var entry = log.Entries.Should().ContainSingle().Which;
+        entry.Level.Should().Be(LogLevel.Warning);
+        entry.Message.Should().Contain("RequireFourEyes is False").And.Contain(team.ToString());
+        entry.Values.Keys.Should().BeEquivalentTo(new[] { "Section", "RequireFourEyes", "BatchApproverTeamId", "{OriginalFormat}" },
+            "only the switch and the team id are logged");
+        entry.Values["RequireFourEyes"].Should().Be(false);
+        entry.Values["BatchApproverTeamId"].Should().Be(team);
+    }
+
+    [Fact(DisplayName = "uac-r2 K-d must-not-fire: four-eyes on (the default) logs nothing")]
+    public void FourEyesOn_LogsNothing()
+    {
+        var log = new CapturingLogger();
+
+        new OnboardingAdminOptionsValidator(log).Validate(null, new OnboardingAdminOptions { BatchApproverTeamId = Guid.NewGuid().ToString() })
+            .Succeeded.Should().BeTrue();
+
+        log.Entries.Should().BeEmpty();
+    }
+
+    /// <summary>Records every entry the validator logs: level, formatted message and the structured values.</summary>
+    private sealed class CapturingLogger : ILogger<OnboardingAdminOptionsValidator>
+    {
+        public List<(LogLevel Level, string Message, Dictionary<string, object?> Values)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception),
+                state is IEnumerable<KeyValuePair<string, object?>> values ? values.ToDictionary(v => v.Key, v => v.Value) : []));
+    }
+
     public static TheoryData<string> BadOptions() => new()
     {
-        "team-id-not-a-guid", "team-id-empty-guid", "name-without-unit", "unit-without-name", "endpoint-with-key", "endpoint-http",
-        "container-invalid", "cap-zero", "cap-too-large",
+        "team-id-not-a-guid", "team-id-empty-guid", "name-without-unit", "unit-without-name", "name-and-unit-without-id", "endpoint-with-key",
+        "endpoint-http", "container-invalid", "cap-zero", "cap-too-large",
     };
 
     [Theory(DisplayName = "036c must-fire: a malformed option fails at start")]
@@ -169,6 +263,11 @@ public sealed class OnboardingStagedReportReaderTests
             "team-id-empty-guid" => new OnboardingAdminOptions { BatchApproverTeamId = Guid.Empty.ToString() },
             "name-without-unit" => new OnboardingAdminOptions { BatchApproverTeamName = "Approvers" },
             "unit-without-name" => new OnboardingAdminOptions { BatchApproverBusinessUnitId = Guid.NewGuid().ToString() },
+            "name-and-unit-without-id" => new OnboardingAdminOptions
+            {
+                BatchApproverTeamName = "Approvers",
+                BatchApproverBusinessUnitId = Guid.NewGuid().ToString(),
+            },
             "endpoint-with-key" => new OnboardingAdminOptions { StagingBlobEndpoint = "DefaultEndpointsProtocol=https;AccountName=a;AccountKey=b" },
             "endpoint-http" => new OnboardingAdminOptions { StagingBlobEndpoint = "http://staging.blob.core.windows.net" },
             "container-invalid" => new OnboardingAdminOptions { StagingContainer = "Bad_Name" },

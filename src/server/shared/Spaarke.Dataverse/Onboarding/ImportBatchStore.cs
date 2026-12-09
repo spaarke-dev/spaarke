@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.ServiceModel;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 
@@ -251,6 +252,23 @@ public class ImportBatchStore
     /// <summary><c>sprk_decisionoutcome</c>: what the person decided (Authorized, Denied, Dismissed).</summary>
     internal const string DecisionRecordOutcomeColumn = "sprk_decisionoutcome";
 
+    /// <summary><c>sprk_factsnapshot</c>: the record's facts (<c>{ "facts": { ... } }</c>); a batch approval states there what it approved.</summary>
+    internal const string DecisionRecordFactSnapshotColumn = "sprk_factsnapshot";
+
+    /// <summary>The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a batch approval states the report hash it approved
+    /// (lowercase hex). The BFF's Decision Record writer writes the facts under these names; the store reads them back (uac-r2 gate K-b).</summary>
+    public const string ApprovalFactReportHash = "reportHash";
+
+    /// <summary>The fact under which a batch approval states the mapping version it approved (a JSON number).</summary>
+    public const string ApprovalFactMappingVersion = "mappingVersion";
+
+    /// <summary>The fact under which a batch approval states the trigger policy hash it approved (lowercase hex).</summary>
+    public const string ApprovalFactTriggerPolicyHash = "triggerPolicyHash";
+
+    /// <summary>The fact under which a batch approval states the validation cycle it approved: the batch's <c>sprk_statuschangedon</c>
+    /// while Validated, UTC, round-trip (<c>"O"</c>) text.</summary>
+    public const string ApprovalFactValidatedOn = "validatedOn";
+
     /// <summary>
     /// The action code of a batch approval's Decision Record (<c>onboarding.batch.approve</c>, the BFF catalog's code for it). An approval
     /// link counts only when its record carries this code: a record of any other decision about the batch never approves it.
@@ -461,13 +479,18 @@ public class ImportBatchStore
             : snapshot.ApprovedFieldsMatch;
         if (approvalHolds && ImportBatchStateMachine.NeedsApproval(from, target))
         {
-            // The approval link names a Decision Record; it counts only when that record exists and is regarding this batch.
+            // The approval link names a Decision Record; it counts only when that record exists and is regarding this batch. For the
+            // approval itself (Validated to Approved) the record must also state the values this move writes and the validation cycle
+            // read (uac-r2 gate K-b).
             var approvalId = target == ImportBatchStatus.Approved ? ApprovalIdAsWritten(snapshot, fields) : snapshot.ApprovalId;
-            approvalHolds = approvalId is { } id && await ApprovalIsForThisBatchAsync(id, snapshot.Id, ct).ConfigureAwait(false);
+            var binding = from == ImportBatchStatus.Validated && target == ImportBatchStatus.Approved
+                ? ApprovalBindingAsWritten(snapshot, fields)
+                : null;
+            approvalHolds = approvalId is { } id && await ApprovalIsForThisBatchAsync(id, snapshot.Id, binding, ct).ConfigureAwait(false);
             if (!approvalHolds)
             {
                 _logger.LogInformation(
-                    "Import batch {BatchId}: the approval {ApprovalId} is not a Decision Record regarding this batch; move {From} to {Target} refused",
+                    "Import batch {BatchId}: the approval {ApprovalId} is not a Decision Record regarding this batch that states the approved values; move {From} to {Target} refused",
                     snapshot.Id, approvalId, from, target);
             }
         }
@@ -607,9 +630,21 @@ public class ImportBatchStore
     /// </summary>
     private static bool ApprovalAsWrittenMatches(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields)
     {
-        var supplied = Supplied(fields);
-
         var approvalId = ApprovalIdAsWritten(snapshot, fields);
+        var approved = ApprovalBindingAsWritten(snapshot, fields);
+
+        return ImportBatchStateMachine.ApprovedFieldsMatch(
+            snapshot.MappingVersion, approved.MappingVersion, snapshot.ReportHash, approved.ReportHash,
+            snapshot.TriggerPolicy, approved.TriggerPolicyHash, approvalId);
+    }
+
+    /// <summary>
+    /// The values an approval binds, as this move writes them: the approved mapping version, approved report hash and approved policy
+    /// hash each as supplied in <paramref name="fields"/>, else as stored, and the validation cycle (<c>sprk_statuschangedon</c> as read).
+    /// </summary>
+    private static ApprovalBinding ApprovalBindingAsWritten(ImportBatchSnapshot snapshot, IReadOnlyDictionary<string, object>? fields)
+    {
+        var supplied = Supplied(fields);
         int? approvedMappingVersion = supplied.TryGetValue(ApprovedMappingVersionColumn, out var version)
             ? (version is long number and >= int.MinValue and <= int.MaxValue ? (int?)number : null)
             : snapshot.ApprovedMappingVersion;
@@ -619,11 +654,11 @@ public class ImportBatchStore
         var approvedPolicyHash = supplied.TryGetValue(TriggerPolicyHashColumn, out var policyHash)
             ? policyHash as string
             : snapshot.TriggerPolicyHash;
-
-        return ImportBatchStateMachine.ApprovedFieldsMatch(
-            snapshot.MappingVersion, approvedMappingVersion, snapshot.ReportHash, approvedReportHash,
-            snapshot.TriggerPolicy, approvedPolicyHash, approvalId);
+        return new ApprovalBinding(approvedMappingVersion, approvedReportHash, approvedPolicyHash, snapshot.StatusChangedOn);
     }
+
+    /// <summary>What an approval's Decision Record must state for Validated to Approved (<see cref="RecordStatesTheApproval"/>).</summary>
+    private sealed record ApprovalBinding(int? MappingVersion, string? ReportHash, string? TriggerPolicyHash, DateTime? ValidatedOn);
 
     /// <summary>The caller's fields by canonical column name, each in its comparable form (<see cref="Normalize"/>).</summary>
     private static Dictionary<string, object?> Supplied(IReadOnlyDictionary<string, object>? fields) =>
@@ -638,8 +673,12 @@ public class ImportBatchStore
     /// and IS an approval: its action code is <see cref="ApprovalActionCode"/> and its outcome <see cref="ApprovalAuthorizedOutcome"/>
     /// (uac-r2 re-check, 2026-12-08). A record that does not exist, is regarding nothing or another batch, records another action (a
     /// rejection, say) or another outcome, is false (fail closed). Any other read fault propagates.
+    /// uac-r2 gate (2026-12-09, K-b): with a <paramref name="binding"/> (Validated to Approved), the record must also STATE what is being
+    /// approved — its facts' report hash, mapping version, trigger policy hash and validation cycle equal the approved columns this move
+    /// writes and the batch's <c>sprk_statuschangedon</c> as read (<see cref="RecordStatesTheApproval"/>). An approval of an earlier cycle,
+    /// or of other values, of this same batch is false.
     /// </summary>
-    private async Task<bool> ApprovalIsForThisBatchAsync(Guid approvalId, Guid batchId, CancellationToken ct)
+    private async Task<bool> ApprovalIsForThisBatchAsync(Guid approvalId, Guid batchId, ApprovalBinding? binding, CancellationToken ct)
     {
         if (approvalId == Guid.Empty)
         {
@@ -651,7 +690,10 @@ public class ImportBatchStore
         {
             record = await _entities.RetrieveAsync(
                     DecisionRecordEntityName, approvalId,
-                    [DecisionRecordRegardingBatchColumn, DecisionRecordActionCodeColumn, DecisionRecordOutcomeColumn], ct)
+                    binding is null
+                        ? [DecisionRecordRegardingBatchColumn, DecisionRecordActionCodeColumn, DecisionRecordOutcomeColumn]
+                        : [DecisionRecordRegardingBatchColumn, DecisionRecordActionCodeColumn, DecisionRecordOutcomeColumn, DecisionRecordFactSnapshotColumn],
+                    ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (IsRecordNotFound(ex))
@@ -662,7 +704,46 @@ public class ImportBatchStore
         return record?.GetAttributeValue<EntityReference>(DecisionRecordRegardingBatchColumn) is { } regarding
             && regarding.Id == batchId
             && string.Equals(record.GetAttributeValue<string>(DecisionRecordActionCodeColumn), ApprovalActionCode, StringComparison.Ordinal)
-            && record.GetAttributeValue<OptionSetValue>(DecisionRecordOutcomeColumn)?.Value == ApprovalAuthorizedOutcome;
+            && record.GetAttributeValue<OptionSetValue>(DecisionRecordOutcomeColumn)?.Value == ApprovalAuthorizedOutcome
+            && (binding is null || RecordStatesTheApproval(record, binding));
+    }
+
+    /// <summary>
+    /// Whether the record's facts (<c>sprk_factsnapshot</c> → <c>facts</c>, as the BFF's Decision Record writer stores them) state
+    /// exactly <paramref name="binding"/>: <see cref="ApprovalFactReportHash"/> and <see cref="ApprovalFactTriggerPolicyHash"/> equal
+    /// (case-insensitive hex), <see cref="ApprovalFactMappingVersion"/> the same whole number, and <see cref="ApprovalFactValidatedOn"/>
+    /// the same instant as the cycle. A value missing on either side, of another type, or facts that do not parse, are false (fail closed).
+    /// </summary>
+    private static bool RecordStatesTheApproval(Entity record, ApprovalBinding binding)
+    {
+        if (binding.MappingVersion is not { } version
+            || string.IsNullOrEmpty(binding.ReportHash)
+            || string.IsNullOrEmpty(binding.TriggerPolicyHash)
+            || binding.ValidatedOn is not { } cycle)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var snapshot = JsonDocument.Parse(record.GetAttributeValue<string>(DecisionRecordFactSnapshotColumn) ?? "{}");
+            return snapshot.RootElement.ValueKind == JsonValueKind.Object
+                && snapshot.RootElement.TryGetProperty("facts", out var facts) && facts.ValueKind == JsonValueKind.Object
+                && facts.TryGetProperty(ApprovalFactReportHash, out var hash) && hash.ValueKind == JsonValueKind.String
+                && string.Equals(hash.GetString(), binding.ReportHash, StringComparison.OrdinalIgnoreCase)
+                && facts.TryGetProperty(ApprovalFactMappingVersion, out var stated) && stated.ValueKind == JsonValueKind.Number
+                && stated.TryGetInt32(out var statedVersion) && statedVersion == version
+                && facts.TryGetProperty(ApprovalFactTriggerPolicyHash, out var policyHash) && policyHash.ValueKind == JsonValueKind.String
+                && string.Equals(policyHash.GetString(), binding.TriggerPolicyHash, StringComparison.OrdinalIgnoreCase)
+                && facts.TryGetProperty(ApprovalFactValidatedOn, out var validatedOn) && validatedOn.ValueKind == JsonValueKind.String
+                && DateTime.TryParseExact(validatedOn.GetString(), "O", CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var statedCycle)
+                && statedCycle == (cycle.Kind == DateTimeKind.Local ? cycle.ToUniversalTime() : cycle);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>A count as the whole-number column holds it (<see cref="int"/>); anything else, or a value outside 0 to int.MaxValue, throws.</summary>

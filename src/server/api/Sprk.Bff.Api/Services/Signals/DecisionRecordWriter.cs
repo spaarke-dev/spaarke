@@ -2527,10 +2527,12 @@ public sealed class DecisionRecordWriter
         {
             ["batchId"] = r.BatchId,
             ["approver"] = r.ApproverSystemUserId,
-            ["reportHash"] = r.ReportHash.ToLowerInvariant(),
-            ["mappingVersion"] = r.MappingVersion,
-            ["triggerPolicyHash"] = r.TriggerPolicyHash.ToLowerInvariant(),
-            ["validatedOn"] = ImportBatchDecisionCycle(r.ValidatedOn),
+            // uac-r2 gate K-b: the store reads these four back (ImportBatchStore.ApprovalFact*) and refuses Validated to Approved unless
+            // they equal the approved columns written and the validation cycle read.
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactReportHash] = r.ReportHash.ToLowerInvariant(),
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactMappingVersion] = r.MappingVersion,
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactTriggerPolicyHash] = r.TriggerPolicyHash.ToLowerInvariant(),
+            [Spaarke.Dataverse.Onboarding.ImportBatchStore.ApprovalFactValidatedOn] = ImportBatchDecisionCycle(r.ValidatedOn),
             ["stagedBy"] = r.StagedBy,
             ["stageRunPersons"] = (r.StageRunPersons ?? []).ToArray(),
             ["fourEyes"] = r.FourEyesRequired ? "on" : "off",

@@ -172,6 +172,69 @@ Known limits recorded: K2, a lost race whose winning approval has already moved 
 - `CreateForAppAsync` is the intended path (a caller that has already authorized the work); the row's owner is the approver team (`ImportBatchFilingLookups`). `FlipToServableAsync`, the reconcile job (maps ImportBatch to `onboarding-reports`) and retention (the batch's lifetime) assume no billing parent. The report reader has no findings.
 - Cardinality: the file id is keyed on batch + report hash only (`OnboardingApprovalService` ~:140), so there is ONE stored file per (batch, report), not one per approval attempt. Any approver's attempt on the same report reuses the row, which keeps the first attempt's approver as `sprk_createdbyperson`; the Decision Record names the real approver. A report copied by an attempt that then lost the transition stays Servable under the batch beside a later cycle's report; nothing assumes one file per batch.
 - Decided (fail closed): the generic eBilling download route `GET /api/finance/files/{fileId}/content` never serves `ImportReport` (`StoredFileEndpoints.DecideRowAsync`; the uniform 404, after the parent Read check, as the copy rule). Before, any internal caller with Read on the batch could download it, behind the eBilling kill switch. Test `ImportReport_WithBatchRead_404`. A report download, if wanted, is its own onboarding route behind the approver capability (out of scope).
+## uac-r2 gate (2026-12-09): conditions
+
+uac-r2 approved 036c on three conditions (K-a, K-b, K-d). All three are implemented; none is committed here.
+
+| # | Condition | Change |
+|---|---|---|
+| K-a | The approver team is bound by its immutable id | `OnboardingAdminOptionsValidator` (`OnboardingAdminOptions.cs`:96-101): a team name or business unit without `BatchApproverTeamId` fails options validation, so the BFF does not start (`ValidateOnStart`). This replaces the old rule "id, or name together with business unit". Defence in depth: `OnboardingCapabilityAuthority.RequiresTeamId` (:70) and its check in `DecideAsync` (:87-96). For `ApproveBatch` with no configured id, no team is read and the decision is `TeamUnresolved`, which the filter turns into the uniform 403. With the id set, a name or unit beside it only narrows the id (the query is by id AND name/unit). A renamed team then refuses everyone (fail closed) and is never replaced by another team. |
+| K-b | The approval record must state the values being approved | `ImportBatchStore.ApprovalIsForThisBatchAsync` (:681; binding built at :486) also reads `sprk_factsnapshot` on Validated→Approved. `RecordStatesTheApproval` (:717) requires the record's `facts.reportHash`, `facts.mappingVersion`, `facts.triggerPolicyHash` and `facts.validatedOn` to equal the approved columns this move writes (`ApprovalBindingAsWritten`) and the snapshot's `sprk_statuschangedon`. A missing, mistyped or unparsable fact is refused. A mismatch is the existing refusal: `WrongState` / `ONBOARDING_BATCH_WRONG_STATE` from the state check, and nothing is written. The fact names are now public constants (`ImportBatchStore.ApprovalFact*`, :256-270), and `DecisionRecordWriter.ImportBatchFactsOf` writes under those constants, so the writer and the reader cannot drift apart. |
+| K-b doc | Approver-role prerequisites | `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` §7.6 adds two rows: no Write on `sprk_importbatch` and no Create on `sprk_decisionrecord`. The settings table now says the team id is required, and that four-eyes off logs a Warning at start. |
+| K-d | Warn when four-eyes is off | The same validator (:77, :103-109) takes an optional `ILogger`, following the `IdentityConfigurationValidator` pattern. It is still directly constructible. With `RequireFourEyes=false` it logs one Warning at start. The Warning names the section, the switch and the approver team id, and nothing else. |
+
+**K-a scope: the ownership resolver is unchanged.** `ConfiguredOwnerTeam` / `ConfiguredOwnerTeamReference` and
+`RecordOwnershipResolver.ImportBatchApproverTeamAsync` keep their name-and-business-unit path in code. Task 054's crosswalk signer
+team, or any later configured team, can still use it. The id requirement is scoped to the onboarding approver capability:
+`OnboardingCapabilityAuthority.RequiresTeamId` and `OnboardingAdminOptionsValidator`. That scoping has one consequence. The resolver
+reads the same `OnboardingAdmin:BatchApprover*` keys, and the options validation now stops the BFF on a name-only configuration. So
+in a running BFF, the approver team that owns batch records is in practice also configured by id. The resolver's own tests
+(`ImportBatchDecisionOwnerTests`, `StoredFileServiceOwnershipTests`, `DecisionRecordWriterTests.ImportBatch`) still configure it by
+name and pass unchanged.
+
+**K-b scope: the approval move only.** The cycle is compared only on Validated→Approved. On a load (Approved/Failed→Loading) the
+row's `sprk_statuschangedon` is the approval's time or later, not the validation cycle. There the record is bound transitively: it
+was checked against the approved columns when it was linked, a re-map voids the link, and `ApprovedFieldsMatch` holds the approved
+columns equal to the batch's own. This supersedes known limit K1 from pass 2: the store no longer accepts just any approve-coded
+Authorized record that regards the batch.
+
+**Tests.**
+
+| Test | File | Kind |
+|---|---|---|
+| `ANameOnlyTeam_FailsValidation`; `MalformedOptions_Fail(name-and-unit-without-id)` | `OnboardingStagedReportReaderTests.cs` | K-a must-fire (validation) |
+| `TheStartUpValidation_RefusesANameOnlyTeam` (real `AddOnboardingAdminModule` + `IStartupValidator`; with the id it starts) | same | K-a must-fire / must-not-fire (start-up) |
+| `WellFormedOptions_Validate` (id alone; id with name and unit) | same | K-a must-not-fire (replaces "name and unit validates") |
+| `ANameOnlyConfiguration_RefusesEveryone_TheImpostorsMemberIncluded` (rename scenario: the impostor team carries the configured name) | `OnboardingApproveAuthTests.cs` | K-a must-fire (capability 403, no membership read) |
+| `AnIdConfiguration_IsUnmovedByARename` | same | K-a must-not-fire (member granted, impostor's member `NotAMember`) |
+| `AnUnusableTeam_RefusesEveryone(no-such-id)` | same | Replaces the `ambiguous` case: a team found by id cannot be ambiguous. The class's default configuration is now id + name + unit |
+| `Store_ValidatedToApproved_UnderARecordThatDoesNotStateTheApproval_IsRefused_AndNothingIsWritten` (9 cases: an earlier cycle of this batch, another report hash, mapping version or policy hash, mapping version as text, no cycle stated, no facts, facts not JSON, a row with no cycle) | `ImportBatchStateMachineTests.cs` | K-b must-fire |
+| `Store_ValidatedToApproved_UnderARecordStatingTheApproval_IsApplied_AndTheFactsAreRead` (upper-case hex; cycle read as Unspecified kind) | same | K-b must-not-fire |
+| `Store_ApprovedToLoading_DoesNotCompareTheCycle` | same | K-b scope control |
+| `FourEyesOff_LogsAWarning_WithIdsAndFlagsOnly` / `FourEyesOn_LogsNothing` | `OnboardingStagedReportReaderTests.cs` | K-d must-fire / must-not-fire (capturing logger; the structured values are exactly Section, RequireFourEyes, BatchApproverTeamId) |
+
+The store rig now gives every row `sprk_statuschangedon` and every approval record facts in the writer's shape. The service tests
+(`OnboardingApprovalServiceTests`) run the real writer against the real store, so they prove that the facts as written are accepted
+as read.
+
+**Seeding (2026-12-09).** One scripted run disabled all four guards, each with a non-constant never-true condition: the store's
+facts check, the validator's id rule, the authority's id check and the four-eyes Warning. The BFF and the tests were rebuilt and the
+filtered suites run. Result: **16 failed / 7418 passed (7440, 6 skipped)**. Every failure was one of the new must-fire tests or an
+existing one guarded by the same clause:
+
+- K-a validator, 5 failures: name-only, start-up, `name-and-unit-without-id`, and the existing `name-without-unit` and `unit-without-name`. The new clause replaced the old one, so disabling it removes those checks too.
+- K-a authority, 1 failure: the impostor test.
+- K-b, 9 failures: all nine cases.
+- K-d, 1 failure: the Warning test.
+
+All must-not-fire tests passed both ways. The three files were copied back and touched, and matched their post-change MD5s. No
+disable marker remains.
+
+**Known limits accepted by uac-r2 (recorded, not fixed).**
+
+- **K-e:** a Dataverse fault in the caller's Read probe answers 404 `ONBOARDING_BATCH_NOT_FOUND`, the same as a missing or unreadable batch. That is the shared rights gate's design (`GetCallerRightsForAuthorizationGateAsync`), not 036c's. The approval writes nothing, and the probe's 404 is logged with ids.
+- **K-f:** a team member removed while their approval is in flight can still complete it, within about 1 s. Membership is read on every call, never cached, but not re-read between the filter and the transition.
+
 ## Out of scope
 
 Item (k) (task 045), batch create (048, and item f's implementation), stage start (042), the report download route, the role changes for (b)/(j).

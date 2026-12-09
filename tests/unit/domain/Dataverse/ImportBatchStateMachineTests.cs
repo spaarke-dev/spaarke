@@ -424,9 +424,13 @@ public class ImportBatchStateMachineTests
                     Updates.Add((entity, id, version, fields));
                     return UpdateFault?.Invoke() is { } fault ? Task.FromException(fault) : Task.CompletedTask;
                 });
-            SetUpApprovals(Entities, () => ApprovalRegarding, () => (ApprovalActionCode, ApprovalOutcome));
+            SetUpApprovals(Entities, () => ApprovalRegarding, () => (ApprovalActionCode, ApprovalOutcome), () => ApprovalFacts);
             Store = new ImportBatchStore(Entities.Object, Clock, NullLogger<ImportBatchStore>.Instance);
         }
+
+        /// <summary>The approval record's <c>sprk_factsnapshot</c> (by default it states <see cref="Row"/>'s defaults and
+        /// <see cref="ValidatedAt"/>, as the BFF's writer stores them); null: the record has no facts.</summary>
+        public string? ApprovalFacts { get; set; } = StatedFacts();
 
         /// <summary>The batch every approval's Decision Record is regarding (this batch by default); null: the record does not exist.</summary>
         public Func<Guid, Guid?> ApprovalRegarding { get; set; } = _ => BatchId;
@@ -443,7 +447,8 @@ public class ImportBatchStateMachineTests
     /// action code and outcome <paramref name="decision"/> gives, or the ObjectDoesNotExist fault when it names none.
     /// </summary>
     private static void SetUpApprovals(
-        Mock<IGenericEntityService> entities, Func<Func<Guid, Guid?>> regarding, Func<(string? Code, int? Outcome)>? decision = null) =>
+        Mock<IGenericEntityService> entities, Func<Func<Guid, Guid?>> regarding, Func<(string? Code, int? Outcome)>? decision = null,
+        Func<string?>? facts = null) =>
         entities.Setup(e => e.RetrieveAsync("sprk_decisionrecord", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string _, Guid id, string[] _, CancellationToken _) =>
             {
@@ -457,8 +462,34 @@ public class ImportBatchStateMachineTests
                 var record = new Entity("sprk_decisionrecord", id) { ["sprk_regardingimportbatch"] = new EntityReference("sprk_importbatch", batch) };
                 if (code is not null) record["sprk_actioncode"] = code;
                 if (outcome is { } value) record["sprk_decisionoutcome"] = new OptionSetValue(value);
+                if ((facts is null ? StatedFacts() : facts()) is { } snapshot) record["sprk_factsnapshot"] = snapshot;
                 return Task.FromResult(record);
             });
+
+    /// <summary>When the batch entered Validated (<c>sprk_statuschangedon</c> on every <see cref="Row"/>): the cycle an approval states.</summary>
+    private static readonly DateTime ValidatedAt = new(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>
+    /// An approval record's <c>sprk_factsnapshot</c> in the BFF writer's shape (<c>{ "facts": { ... }, "decidedBy": ... }</c>), stating
+    /// <see cref="Row"/>'s defaults (report hash "aaaa", mapping version 4, <see cref="PolicyHash"/>) and <see cref="ValidatedAt"/>
+    /// unless told otherwise.
+    /// </summary>
+    private static string StatedFacts(
+        string reportHash = "aaaa", object? mappingVersion = null, string? policyHash = null, DateTime? validatedOn = null) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            facts = new Dictionary<string, object?>
+            {
+                ["batchId"] = BatchId,
+                [ImportBatchStore.ApprovalFactReportHash] = reportHash,
+                [ImportBatchStore.ApprovalFactMappingVersion] = mappingVersion ?? 4,
+                [ImportBatchStore.ApprovalFactTriggerPolicyHash] = policyHash ?? PolicyHash,
+                [ImportBatchStore.ApprovalFactValidatedOn] = (validatedOn ?? ValidatedAt).ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                ["fourEyes"] = "on",
+            },
+            decidedBy = new { role = "onboarding-batch-approver" },
+            because = (string?)null,
+        });
 
     /// <summary>The acting person a move into <paramref name="to"/> needs (Staged, Released, Rolled back); null for every other move.</summary>
     private static Guid? PersonFor(ImportBatchStatus to) => ImportBatchStore.PersonColumnFor(to) is null ? null : Person;
@@ -471,13 +502,15 @@ public class ImportBatchStateMachineTests
         ImportBatchStatus? status, int? mapping = 4, string? hash = "aaaa", int? approvedMapping = null, string? approvedHash = null,
         string? failureCode = null, Guid? approval = null, string? rowVersion = RowVersion,
         string? policy = Policy, string? policyHash = "<derive>", DateTime? baselinePassCompletedOn = null, int? baselined = null, int? willRaise = null,
-        Guid? person = null)
+        Guid? person = null, bool noStatusTime = false)
     {
         var row = new Entity("sprk_importbatch", BatchId) { RowVersion = rowVersion };
         if (status is { } s)
         {
             row["sprk_batchstatus"] = new OptionSetValue((int)s);
         }
+
+        if (!noStatusTime) row["sprk_statuschangedon"] = ValidatedAt;
 
         if (mapping is { } m) row["sprk_mappingversion"] = m;
         if (hash is not null) row["sprk_reporthash"] = hash;
@@ -1137,6 +1170,67 @@ public class ImportBatchStateMachineTests
         result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
         rig.Entities.Verify(e => e.RetrieveAsync("sprk_decisionrecord", ApprovalRecord,
             It.Is<string[]>(c => c.Contains("sprk_regardingimportbatch")), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ── uac-r2 gate (2026-12-09) K-b: the approval record states what is approved ─────────────────────────────────
+
+    public static TheoryData<string> RecordsThatDoNotStateTheApproval() => new()
+    {
+        "an-earlier-cycle", "another-report-hash", "another-mapping-version", "another-policy-hash", "mapping-version-as-text",
+        "no-cycle-stated", "no-facts", "facts-not-json", "the-row-has-no-cycle",
+    };
+
+    [Theory(DisplayName = "uac-r2 K-b must-fire: Validated to Approved under a record of this batch (approve, Authorized) that does not state the approved values and cycle is refused")]
+    [MemberData(nameof(RecordsThatDoNotStateTheApproval))]
+    public async Task Store_ValidatedToApproved_UnderARecordThatDoesNotStateTheApproval_IsRefused_AndNothingIsWritten(string shape)
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Validated, noStatusTime: shape == "the-row-has-no-cycle"));
+        rig.ApprovalFacts = shape switch
+        {
+            // An approval of THIS batch written in an earlier validation cycle, used after the batch was re-validated.
+            "an-earlier-cycle" => StatedFacts(validatedOn: ValidatedAt.AddHours(-3)),
+            "another-report-hash" => StatedFacts(reportHash: "bbbb"),
+            "another-mapping-version" => StatedFacts(mappingVersion: 5),
+            "another-policy-hash" => StatedFacts(policyHash: "ffff"),
+            "mapping-version-as-text" => StatedFacts(mappingVersion: "4"),
+            "no-cycle-stated" => StatedFacts().Replace(ImportBatchStore.ApprovalFactValidatedOn, "otherFact", StringComparison.Ordinal),
+            "no-facts" => null,
+            "facts-not-json" => "not json",
+            _ => StatedFacts(),
+        };
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.WrongState, shape);
+        result.Code.Should().Be(ImportBatchStateMachine.WrongStateCode, "the existing refusal code");
+        rig.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "uac-r2 K-b must-not-fire: a record stating exactly the approved values and this cycle is accepted (hex case and a cycle read without a kind included)")]
+    public async Task Store_ValidatedToApproved_UnderARecordStatingTheApproval_IsApplied_AndTheFactsAreRead()
+    {
+        var row = Row(ImportBatchStatus.Validated);
+        row["sprk_statuschangedon"] = DateTime.SpecifyKind(ValidatedAt, DateTimeKind.Unspecified);
+        var rig = new Rig(row) { ApprovalFacts = StatedFacts(reportHash: "AAAA", policyHash: PolicyHash.ToUpperInvariant()) };
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Approved, null, FullApproval(), CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
+        rig.Entities.Verify(e => e.RetrieveAsync("sprk_decisionrecord", ApprovalRecord,
+            It.Is<string[]>(c => c.Contains("sprk_factsnapshot")), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "uac-r2 K-b must-not-fire: a load (Approved to Loading) is not judged on the record's cycle, which the row's status time no longer shows")]
+    public async Task Store_ApprovedToLoading_DoesNotCompareTheCycle()
+    {
+        var rig = new Rig(Row(ImportBatchStatus.Approved, approvedMapping: 4, approvedHash: "aaaa", approval: ApprovalRecord))
+        {
+            ApprovalFacts = StatedFacts(validatedOn: ValidatedAt.AddHours(-3)),
+        };
+
+        var result = await rig.Store.TransitionAsync(BatchId, ImportBatchStatus.Loading, null, null, CancellationToken.None);
+
+        result.Outcome.Should().Be(ImportBatchTransitionOutcome.Applied);
     }
 
     [Theory]
