@@ -51,6 +51,46 @@ Only the structure is checked here (D-ON-23 §1); column names are checked by th
 - (d) **Fix the code, not the doc.** The create writes content the approval covers (the trigger policy request, the source system), so the creator shaped it. `OnboardingApprovalService` four-eyes now also bars the batch's own `sprk_createdbyperson`; an unknown creator fails closed (409 STAGER_UNKNOWN), as an unknown stager does. Tests: `FourEyesOn_TheCreator_IsRefused`, `FourEyesOff_TheCreatorMayApprove`, and `no-creator` in `FourEyesOn_AnUnknownPerson_IsStagerUnknown`.
 - The data-model doc now states the batch owner (D-ON-24) and that the PUT on a Validated batch also moves it to Staged. Its old "never with a status move" wording contradicted the POML.
 
+## Tests and publish size (2026-12-09)
+
+- Full BFF suite on the pre-gate commit 0393f05620: 62,297 passed, 7 failed.
+  - Three failed under load and pass alone (`ProvisionProjectIdempotency`, `DocumentEmailIdentity`, `ChatMessageStreaming`).
+  - Two were ours: 036c's `decision_import_batch_lookup_failed` had no class in `RecordProcedureDecisionJob` (its K1 guard). Fixed in the same commit, as Retryable (a lookup fault).
+  - Two are `DataverseEntitySchemaTests` (`ModifiedByPersonId`). Master fixed them in #2060 after our merge base; they clear with the next master merge.
+- Publish size: two fresh worktrees, `dotnet publish -c Release`, zipped with Optimal compression.
+  - Master c1f4d88b2e: 44,280,244 B, 186 files.
+  - Branch 0393f05620: 44,431,963 B, 186 files.
+  - Task 048 itself is about +19 KB over 040's 44,412,986 B; the rest is the branch's earlier tasks. No package was added.
+
+## Reviews (2026-12-09)
+
+Two Opus adversarial passes on 0393f05620: authorization, and correctness.
+
+- **F1 (both passes): a policy PUT on a Draft or Staged batch records nobody, so its author can approve.** This needs a ruling and was sent to uac-r2 with options:
+  - (A) a new person column for the last request writer;
+  - (B) Staged re-stages in place (`sprk_stagedby` = caller), and Draft accepts a PUT only from the creator.
+- Fixed in 3045c5cb5c (no ruling needed):
+  - dates before 1753-01-01 are a 400 (they were a 500);
+  - the request parser moved to `Spaarke.Dataverse/Onboarding/TriggerPolicyRequest` so task 034 shares it;
+  - a repeat create is answered from a read, so no error is logged;
+  - stale doc lines fixed;
+  - task 034's POML gained the row-version and stay-Staged constraints.
+- Known limits accepted:
+  - A member who creates a batch whose customer and name match a foreign batch gets a 409, which reveals that name exists. This reaches members only.
+  - The owner could change between the filter's `ownerid` read and the row-version write. No role grants Assign on `sprk_importbatch`.
+  - A create that commits but times out reports `Created:false`. The data is correct.
+  - Names that differ only in case are two batches.
+  - The batch-row resolver rule ignores parent lookups; the batch has none.
+- Sound, per the passes:
+  - 404 parity: a non-member's batch is never read;
+  - the strict body allow-list;
+  - fail-closed timeouts;
+  - the 0x80040299 mapping;
+  - the canonical request;
+  - the DateOnly round trip;
+  - the census and ledger edits;
+  - non-vacuous tests.
+
 ## Live steps (owner)
 
 - Run `Set-ChildRecordCreatorPersonSchema.ps1 -VerifyOnly` on DEV: `sprk_importbatch` is now in its table list (check only; 011 created the column under the same profile pair).
