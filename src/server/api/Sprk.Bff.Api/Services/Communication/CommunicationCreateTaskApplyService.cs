@@ -195,11 +195,9 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
 
     // sprk_event FR-E5 fields PATCHed under impersonation (dataverse-describe-verified 2026-08-06): base/final-due/
     // completed are Date-Only; status is statuscode + its paired statecode (task 066, D-28). due + owner are set at create via the facade.
+    // #3933: the completed date and the status columns are the status triple's one owner's (EventStateColumns), not named here.
     private const string EventBaseDateField = "sprk_basedate";
     private const string EventFinalDueDateField = "sprk_finalduedate";
-    private const string EventCompletedDateField = "sprk_completeddate";
-    private const string EventStatusField = "statuscode";
-    private const string EventStateField = "statecode";
 
     // Soft-cancel undo target: the live statuscode (task 066, D-28; the deprecated 0-7 status column is not written).
     private const int EventStatusCancelled = EventStatusCode.Cancelled;
@@ -713,7 +711,14 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
         if (finalDueDate is { } f)
             mappings.Add(new ActionFieldMapping(EventFinalDueDateField, ActionFieldType.String, FormatDate(f)));
         if (completedDate is { } c)
-            mappings.Add(new ActionFieldMapping(EventCompletedDateField, ActionFieldType.String, FormatDate(c)));
+        {
+            // #3933: the completion date's column comes from the status triple's one owner (EventStateColumns). The person picked
+            // it for a task created already complete (a create-time value, so not tied to a status transition).
+            var completed = new Dictionary<string, object?>(StringComparer.Ordinal);
+            EventStateColumns.AddCompletedDate(completed, c);
+            mappings.AddRange(ToMappings(completed));
+        }
+
         if (status is { } s)
             mappings.AddRange(StatusMappings(s));
 
@@ -726,19 +731,24 @@ public sealed class CommunicationCreateTaskApplyService : ICommunicationCreateTa
     /// <see cref="EventStatusCode.GetStateCode"/>). Task 066 (D-28): <c>statuscode</c> is the one status column.
     /// A value outside the live option set is sent as a String mapping so the metadata-driven coercion rejects it
     /// fail-loud (the same 422 an invalid status always produced) instead of writing a guess. Internal for tests.
+    /// #3933 (ADR-002): a live status's columns are built by the status triple's one owner, <see cref="EventStateColumns.Status"/>.
     /// </summary>
     internal static ActionFieldMapping[] StatusMappings(int status) =>
         EventStatusCode.IsDefined(status)
-            ? new[]
-            {
-                new ActionFieldMapping(EventStatusField, ActionFieldType.Number, status.ToString(CultureInfo.InvariantCulture)),
-                new ActionFieldMapping(EventStateField, ActionFieldType.Number,
-                    EventStatusCode.GetStateCode(status).ToString(CultureInfo.InvariantCulture)),
-            }
+            ? ToMappings(EventStateColumns.Status(status))
             : new[]
             {
-                new ActionFieldMapping(EventStatusField, ActionFieldType.String, status.ToString(CultureInfo.InvariantCulture)),
+                // Never written: the metadata-driven coercion refuses a value outside the option set (the guard's reviewed exception).
+                new ActionFieldMapping(EventStateColumns.StatusCode, ActionFieldType.String, status.ToString(CultureInfo.InvariantCulture)),
             };
+
+    /// <summary>The owner's columns as the seam's typed mappings: a number (a Choice) as Number, a date (already in the Date Only
+    /// wire shape) as String, which the metadata-driven coercion passes verbatim.</summary>
+    private static ActionFieldMapping[] ToMappings(IReadOnlyDictionary<string, object?> columns) =>
+        columns.Select(column => column.Value is int number
+                ? new ActionFieldMapping(column.Key, ActionFieldType.Number, number.ToString(CultureInfo.InvariantCulture))
+                : new ActionFieldMapping(column.Key, ActionFieldType.String, Convert.ToString(column.Value, CultureInfo.InvariantCulture)))
+            .ToArray();
 
     private async Task<Entity?> LoadReviewLogRowAsync(Guid reviewLogId, CancellationToken ct)
     {
