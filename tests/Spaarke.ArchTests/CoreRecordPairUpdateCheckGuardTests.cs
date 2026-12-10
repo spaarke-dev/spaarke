@@ -92,6 +92,11 @@ public class CoreRecordPairUpdateCheckGuardTests
             "spaarke-ip-module-r1 task 023: the ONE typed change of an IP right's stage, closed reason and approval columns (ParseChange refuses " +
             "any other column), which every generic update refuses; written as the caller after the classification and status checks, " +
             "version-conditional. Not a generic update."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
+            "spaarke-ip-module-r1 task 035 (DEF-6; owner E1): the ONE typed change of an inventor link's or ownership row's rule columns (order, " +
+            "share, owner, period), which every generic update refuses (RecordTableRule.FixedAfterCreateColumns); a closed column set " +
+            "(ParseChange refuses any other column and every target column), written as the caller after IpPartyRules.CheckAsync on the row as " +
+            "it will be, version-conditional. Not a generic update."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same typed change's family move, the caller's write run inside the ONE reparent; the body is the one " +
             "ApplyAsync built (its closed key-field set plus the family stamp). Not a generic update."),

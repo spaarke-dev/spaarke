@@ -410,6 +410,9 @@ public class InvoiceFamilyFieldLockGuardTests
         (typeof(Sprk.Bff.Api.Services.Ip.IpStageChange), "ApplyAsync",
             "spaarke-ip-module-r1 task 023: PATCHes, as the caller, a sprk_ipright only, and only its stage, closed reason, derived status and "
             + "approval columns (ParseChange refuses any other column): no invoice-family table, so no locked column."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
+            "spaarke-ip-module-r1 task 035: PATCHes, as the caller, a sprk_ipinventorlink or sprk_ipownership only (IpPartyChange.EntitySetByTable), "
+            + "and only their rule columns and inherited flag (ParseChange refuses any other column): no invoice-family table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same change's family move of a sprk_ipright, PATCHed as the caller inside the ONE reparent: no "
             + "invoice-family table, so no locked column."),
