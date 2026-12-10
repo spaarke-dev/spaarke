@@ -17,7 +17,17 @@ Definition: `config/product-content-owner-role.json` (rules-engine branch, ad658
 
 Also document rollback: role off the team, delete the root role, delete the team; once releases exist, reassign the rows they own first.
 
+Additions after uac-r2's two review passes (rules-engine fixes at fdb17f31a3, 2026-12-10; step sequence unchanged):
+
+- Verify also checks role assignment: the root role and every BU copy (`_parentrootroleid_value`) has 0 users and exactly this one team; any other holder is drift and fails closed.
+- A run interrupted after the role is created but before the injected-privilege strip is refused until repaired (see the hand-off note's recovery section).
+- Rollback order: role off the team, delete the root role, delete the team; reassign owned rows first.
+- DEV already has the team and role (created by rules-engine-r1's script; verify clean).
+
 ## Implementation notes (this project)
+
+- Dependency: `config/product-content-owner-role.json` is not on master yet (it arrives with rules-engine PR #3971). The step cannot embed it until it is; never copy the file.
+- A stamp whose installed SpaarkeMaster lacks `sprk_ruleset` has no `prvReadsprk_ruleset` in metadata: the step reports Deferred (as H12b does for an absent schema), never Failed, and never creates a partial role.
 
 - Placement: a new H7b step, reusing the Secure Record Owners machinery in `SecureRecordSetupProcedure.cs` (root resolution, named-team lookup, creator strip, role association, verify), adapted to conditions 2, 4 and 6.
 - Condition 8 vs the Worker publish (no `config/` folder at runtime): link the config file into the L2 Core project as an EmbeddedResource, so the handler reads the file itself with no copy, plus a test that the embedded file is byte-identical to `config/product-content-owner-role.json`.
