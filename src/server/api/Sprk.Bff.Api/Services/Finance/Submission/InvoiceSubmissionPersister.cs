@@ -884,7 +884,7 @@ public sealed class InvoiceSubmissionPersister : IInvoiceSubmissionPersister
             // old invoice's own row (nothing of the new submission or its source), and Superseded is terminal, so a re-index lost to a gate
             // fault (a resume never comes back here) would leave it stale for good. If the gate undoes the commit, the undo's reopen queues its
             // own re-index (SubmissionCommitGate.CompensateAsync), and each job reads the row as it then is. Best effort.
-            await InvoiceIndexingJobHandler.TryEnqueueAsync(
+            await InvoiceChangeJobs.TryEnqueueAsync(
                 _jobs, _logger, supersede.InvoiceId, $"v{supersede.RowVersion.ToString(CultureInfo.InvariantCulture)}").ConfigureAwait(false);
         }
 

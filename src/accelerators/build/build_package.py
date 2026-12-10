@@ -274,6 +274,21 @@ def build_individual_base(out, nda_skills, work):
     return root, stems
 
 
+TEST_FOLDERS = {"NDA batch": 16, "One-way NDAs": 2}  # kit Inbox folder -> how many agreements it must hold
+
+
+def copy_kit_folder(src_dir, dest, count):
+    """Copy every .docx and .pdf of one kit folder; fail unless there are exactly `count` of them."""
+    names = sorted(f for f in os.listdir(src_dir) if f.lower().endswith((".docx", ".pdf"))) \
+        if os.path.isdir(src_dir) else []
+    if len(names) != count:
+        raise GateFailure(f"test documents: {src_dir} holds {len(names)} agreements, expected {count}")
+    os.makedirs(dest)
+    for name in names:
+        shutil.copy2(os.path.join(src_dir, name), os.path.join(dest, name))
+    return names
+
+
 def build_test_documents(out, kit, method_md):
     pkg = os.path.join(out, "package")
     parent = os.path.join(pkg, "test-documents")
@@ -287,8 +302,6 @@ def build_test_documents(out, kit, method_md):
     lk = os.path.join(kit, "kit", "Legal Knowledge")
     for src, name in ((os.path.join(lk, "Matters", "Brightwater Systems", "Brightwater Mutual NDA.docx"),
                        "Brightwater Mutual NDA.docx"),
-                      (os.path.join(lk, "Inbox", "NDA batch", "b01 - Kestrel Mutual Non-Disclosure Agreement.docx"),
-                       "b01 - Kestrel Mutual Non-Disclosure Agreement.docx"),
                       # Word round 2, R-1 and R-2: reference documents (a precedent and a policy)
                       (os.path.join(lk, "Precedents", "NDA", "Acme Mutual NDA (model form).docx"),
                        os.path.join("References", "Acme Mutual NDA (model form).docx")),
@@ -298,6 +311,10 @@ def build_test_documents(out, kit, method_md):
         if not os.path.isfile(src):
             raise GateFailure(f"test document source missing: {src}")
         shutil.copy2(src, os.path.join(top, name))
+    # whole kit folders: the library review runs on all 16 batch NDAs (b14-b16 are PDFs), and the one-way NDAs
+    # (one where Acme receives, one where it discloses) are reviewed against the side baselines
+    for folder in TEST_FOLDERS:
+        copy_kit_folder(os.path.join(lk, "Inbox", folder), os.path.join(top, folder), TEST_FOLDERS[folder])
     # the Harbor Point drafts: the kit script's own writers (it is imported, not run, so its answer key and
     # user-steps files in the repo are not rewritten); KIT_OUT keeps anything it would write out of the repo
     kit_src = os.path.join(kit, "kit-src")

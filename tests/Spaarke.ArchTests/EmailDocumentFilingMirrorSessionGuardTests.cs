@@ -140,7 +140,7 @@ public class EmailDocumentFilingMirrorSessionGuardTests
             if (AllowedFiles.Contains(relative, StringComparer.OrdinalIgnoreCase))
                 continue;
 
-            problems.AddRange(SessionCallSitesIn(File.ReadAllText(file)).Select(hit => $"{relative}: {hit}"));
+            problems.AddRange(SessionCallSitesIn(SourceScan.ReadText(file)).Select(hit => $"{relative}: {hit}"));
         }
 
         Assert.True(problems.Count == 0,
@@ -156,7 +156,7 @@ public class EmailDocumentFilingMirrorSessionGuardTests
         {
             var path = Path.Combine(SourceScan.RepoRoot, allowed.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(File.Exists(path), $"{allowed} does not exist: the guard lost its signal.");
-            var source = File.ReadAllText(path);
+            var source = SourceScan.ReadText(path);
             var hits = SessionCallSitesIn(source);
             Assert.True(hits.Any(h => h.Contains("AlignAsync", StringComparison.Ordinal)),
                 $"{allowed} no longer aligns a session: the guard lost its signal.");
@@ -169,11 +169,11 @@ public class EmailDocumentFilingMirrorSessionGuardTests
     {
         var path = Path.Combine(SourceScan.RepoRoot, AllowedFiles[0].Replace('/', Path.DirectorySeparatorChar));
 
-        var problems = MirrorEntryProblemsIn(File.ReadAllText(path));
+        var problems = MirrorEntryProblemsIn(SourceScan.ReadText(path));
 
         Assert.True(problems.Count == 0, string.Join("\n", problems));
         Assert.Contains("RetryMarkedAsync", AllowedMirrorEntries);
-        Assert.Contains(SessionCallSitesByMethod(File.ReadAllText(path)), h =>
+        Assert.Contains(SessionCallSitesByMethod(SourceScan.ReadText(path)), h =>
             h.Method == "RetryMarkedAsync" && h.Hit.Contains("AlignAsync", StringComparison.Ordinal));
     }
 
@@ -272,10 +272,10 @@ public class EmailDocumentFilingMirrorSessionGuardTests
         var mirror = Path.Combine(SourceScan.RepoRoot, AllowedFiles[0].Replace('/', Path.DirectorySeparatorChar));
         var classifier = Path.Combine(SourceScan.RepoRoot, ClassifierFile.Replace('/', Path.DirectorySeparatorChar));
 
-        Assert.Empty(ClassifierProblemsIn(File.ReadAllText(mirror)));
+        Assert.Empty(ClassifierProblemsIn(SourceScan.ReadText(mirror)));
 
         Assert.True(File.Exists(classifier), "the classifier file is gone: the guard lost its signal.");
-        var rule = SourceScan.CodeText(File.ReadAllText(classifier).Split('\n'));
+        var rule = SourceScan.CodeText(SourceScan.ReadText(classifier).Split('\n'));
         Assert.Contains("659490003", rule, StringComparison.Ordinal);
         Assert.Contains("659490004", rule, StringComparison.Ordinal);
         Assert.Contains("sprk_sourcetype", rule, StringComparison.Ordinal);
@@ -361,7 +361,7 @@ public class EmailDocumentFilingMirrorSessionGuardTests
     public void TheBackfillAndTheStamp_RunNoSession_AndTheBackfillHoldsNoCopyOfTheWrite()
     {
         var path = Path.Combine(SourceScan.RepoRoot, AllowedFiles[0].Replace('/', Path.DirectorySeparatorChar));
-        var source = File.ReadAllText(path);
+        var source = SourceScan.ReadText(path);
 
         Assert.Empty(SessionlessEntryProblemsIn(source));
         Assert.Empty(MirrorEntryProblemsIn(source)); // and neither entry shows up as a session site

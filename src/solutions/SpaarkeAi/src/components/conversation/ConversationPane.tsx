@@ -2263,12 +2263,12 @@ export function ConversationPane(): React.JSX.Element {
     acceptChips: chips.acceptChips,
   });
   const playbook = usePlaybookSelection({ setPlaybookId, toLoading, reset, dispatch });
+  // #3650: a picker click runs the playbook as a chat turn through the SAME `pendingOutboundMessage`
+  // host→send seam `LOCAL_CHIP.emailSummarize` uses; SprkChat POSTs it to /api/ai/chat/sessions/{id}/messages.
   const playbookOptions = usePlaybookOptions({
-    bffBaseUrl,
-    authenticatedFetch,
     chatSessionId,
     inject: injection.inject,
-    getLastSentMessage: eventBatch.getLastSentMessage,
+    sendChatTurn: setPendingOutboundMessage,
   });
   // task 043 / FR-G1: the SNS cards' "More" affordance opens the SAME
   // existing library modal the `/playbooks` hard slash + playbook_options

@@ -950,7 +950,7 @@ public sealed class InvoiceLineAddService
 
             if (totalsFailure is null)
             {
-                await InvoiceIndexingJobHandler.TryEnqueueAsync(
+                await InvoiceChangeJobs.TryEnqueueAsync(
                     _jobs, _logger, command.InvoiceId, $"a{decisionId.ToString("N", CultureInfo.InvariantCulture)}").ConfigureAwait(false);
             }
         }

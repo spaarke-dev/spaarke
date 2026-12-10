@@ -169,6 +169,13 @@ public sealed partial class EmailDocumentFilingMirror
         private readonly SecureChildShareSynchronizer? _shares;
         private readonly EmailDocumentFilingMirror? _mirror;
 
+        /// <summary>
+        /// bff-performance-r1 task 010 (FR-06): the email send request's or the post-send job run's business-unit and team
+        /// configuration cache (<see cref="RecordOwnerLookupCache"/>), read by this create's owner question and its secure sharee
+        /// mirror. <see langword="null"/> (every other caller): each reads, as before.
+        /// </summary>
+        internal RecordOwnerLookupCache? OwnerLookups { get; init; }
+
         /// <param name="appOnly">THE app-only entity service (the BFF's own identity): C is read and its marker written through it.</param>
         /// <param name="shares">uac-r2's per-child sharee mirror (<see cref="SecureChildShareSynchronizer.SyncChildAsync(string, Guid, CancellationToken)"/>),
         /// run for a document created filed (round 5b, item 6); <see langword="null"/> where the host composes none (the */2
@@ -421,7 +428,8 @@ public sealed partial class EmailDocumentFilingMirror
             RecordOwnerResolution owner;
             try
             {
-                owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(staged) with { RequestedBy = requestedBy }, ct)
+                owner = await _ownership.ResolveOwnerAsync(
+                        RecordOwnershipContext.ForChild(staged) with { RequestedBy = requestedBy, LookupCache = OwnerLookups }, ct)
                     .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -530,7 +538,7 @@ public sealed partial class EmailDocumentFilingMirror
 
             try
             {
-                var result = await _shares.SyncChildAsync(DocumentTable, documentId, CancellationToken.None).ConfigureAwait(false);
+                var result = await _shares.SyncChildAsync(DocumentTable, documentId, CancellationToken.None, OwnerLookups).ConfigureAwait(false);
                 if (result.Status is SecureChildShareSyncStatus.Failed or SecureChildShareSyncStatus.Incomplete)
                 {
                     _logger.LogWarning(

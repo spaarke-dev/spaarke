@@ -201,7 +201,7 @@ public class DocumentReparentSingleCoreGuardTests
 
     private static IReadOnlyList<ReparentCallSite> ServerCalls() =>
         CallsIn(SourceScan.ServerSourceFiles().Select(f =>
-            (SourceScan.Relative(f).Replace('\\', '/'), (IReadOnlyList<string>)File.ReadAllLines(f))));
+            (SourceScan.Relative(f).Replace('\\', '/'), (IReadOnlyList<string>)SourceScan.ReadLines(f))));
 
     [Fact]
     public void ReparentAsyncForADocument_IsCalledOnlyByTheDocumentRefileCore()

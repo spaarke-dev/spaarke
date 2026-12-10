@@ -14,7 +14,7 @@ import { ChevronLeft20Regular, ChevronRight20Regular } from '@fluentui/react-ico
 import { ModalWindowControls } from '../ModalWindowControls/ModalWindowControls';
 import { ModalScrollArea } from './ModalScrollArea';
 import { getSurfaceStyle, SIZE_SPEC, type SprkModalSize, type SprkModalLayout } from './sizes';
-import { useSidePaneLayering } from './sidePaneLayering';
+import { SidePaneYieldContext, useSidePaneLayering } from './sidePaneLayering';
 import { isFramedWindow, scheduleFocusReturn } from '../../utils/focusReturn';
 import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { SprkModalProps } from './SprkModal.types';
@@ -295,7 +295,7 @@ export const SprkModal: React.FC<SprkModalProps> = ({
   dismiss = 'light',
   nonBlocking = false,
   hidden = false,
-  yieldToSidePane = false,
+  yieldToSidePane: yieldToSidePaneProp = false,
   uiScale = 1,
   maximizable = true,
   defaultMaximized = false,
@@ -308,6 +308,9 @@ export const SprkModal: React.FC<SprkModalProps> = ({
   children,
 }) => {
   const styles = useStyles();
+  // A host may ask every modal below it to yield (SidePaneYieldContext, task 060): same as the prop.
+  const hostAsksYield = React.useContext(SidePaneYieldContext);
+  const yieldToSidePane = yieldToSidePaneProp || hostAsksYield;
   const [maximized, setMaximized] = React.useState(defaultMaximized && maximizable);
   // Stable per-instance title id so the surface announces its accessible name
   // (aria-labelledby) — we render a custom header, not Fluent's DialogTitle,

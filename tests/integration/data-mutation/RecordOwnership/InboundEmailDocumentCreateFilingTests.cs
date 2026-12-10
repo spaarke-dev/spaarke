@@ -207,6 +207,8 @@ public sealed class InboundEmailDocumentCreateFilingTests
         var securableEntities = new Mock<ISecurableEntityRegistry>();
         securableEntities.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_matter" });
+        securableEntities.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_matter" });
         securableEntities.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(
                 name, securable, new HashSet<string>(StringComparer.Ordinal) { "sprk_matter", "sprk_communication" }));

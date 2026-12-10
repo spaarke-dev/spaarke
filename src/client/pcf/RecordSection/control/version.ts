@@ -1,0 +1,20 @@
+/**
+ * RecordSection PCF - single source of truth for the control version.
+ *
+ * Keep in sync (ADR-020; pcf-deploy also reads pack.ps1):
+ *   1. control/ControlManifest.Input.xml                (version="X.Y.Z")
+ *   2. control/version.ts                               (CONTROL_VERSION - this file)
+ *   3. Solution/solution.xml                            (<Version>X.Y.Z.0</Version>)
+ *   4. Solution/Controls/sprk_Spaarke.Records.RecordSection/ControlManifest.xml
+ *      (build artifact - do NOT hand-edit; it is copied from out/ after build)
+ *   5. Solution/pack.ps1                                ($version = "X.Y.Z.0")
+ *
+ * 1.0.0 (2026-12-07) - initial release (ebilling-r1 task 200). A READ-ONLY
+ *   record section for any Dataverse form: a titled grid of stored values
+ *   (text, number, currency, percent, date, boolean, option set, lookup and a
+ *   timeline bar chart), with optional collapse, an optional Refresh button
+ *   that POSTs a BFF route, subgrid-triggered refresh and the shared toolbar
+ *   slots. A separate control from RecordHeader (owner decision 2026-12-07):
+ *   RecordHeader is unchanged.
+ */
+export const CONTROL_VERSION = '1.0.0';

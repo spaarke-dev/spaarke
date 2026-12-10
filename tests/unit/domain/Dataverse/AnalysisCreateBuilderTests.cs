@@ -66,7 +66,7 @@ public class AnalysisCreateBuilderTests
             RegardingServiceRequestId = ServiceRequest,
             Name = "NDA review",
             OwningTeamId = Team,
-            SourceStandard = "Spaarke NDA - Mutual v1.2",
+            SourceStandard = "Spaarke NDA – Mutual v1.3",
         });
 
         row.Id.Should().Be(FixedId);
@@ -76,7 +76,7 @@ public class AnalysisCreateBuilderTests
         row["sprk_regardingrecordid"].Should().Be(ServiceRequest.ToString("D"));
         row["sprk_regardingrecordname"].Should().Be("SR-0001", "the true name is read from the request");
         row.GetAttributeValue<EntityReference>("sprk_regardingrecordtype").Id.Should().Be(RecordTypeRef);
-        row["sprk_sourcestandard"].Should().Be("Spaarke NDA - Mutual v1.2");
+        row["sprk_sourcestandard"].Should().Be("Spaarke NDA – Mutual v1.3");
         row.Contains("sprk_regardingmatter").Should().BeFalse();
         row.Contains("sprk_regardingproject").Should().BeFalse();
         row.Contains("sprk_regardingrecordurl").Should().BeFalse("sprk_analysis carries the reduced ADR-024 set");

@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Deployment, wiring and architecture docs match the code</title>
+    <phase>1 Defects</phase>
+    <gate>after 001</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation only, but with explicit project constraints (doc shared with PRs #3665/#3213) and path checks</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation correction against named code files</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shares SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md with PRs #3665/#3213; and AI-DEPLOYMENT-GUIDE.md with 033 (note: §7.12 is in SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md, so the 033 overlap applies only if this task also edits AI-DEPLOYMENT-GUIDE.md)</parallel-reason>
+    <deps>001</deps>
+    <tags>docs</tags>
+  </metadata>
+
+  <prompt>Correct three documents so they describe the AI code as it is today: the customer deployment guide §7.12, the consumer wiring guide's routing statement, and the canonical AI architecture doc's component list.</prompt>
+  <role>SPAARKE platform developer and technical writer. Follow ADRs strictly. Expert in the BFF AI layer (PublicContracts facades, Binding routing, run record) and the docs-guide conventions.</role>
+  <goal>Each of the three docs states current behaviour, cites the source files it describes, and passes Test-InstructionPaths.ps1 and validate-markdown-links.ps1.</goal>
+
+  <context>
+    <background>FR-06, issue #3662 (spec.md "Phase 1"). (1) docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md §7.12 (:2425, "Per-customer Copilot agent") tells operators to deploy the retired per-customer agent; the current procedure is the MCP runbook from PR #3508 (related #3173). (2) docs/guides/ai-guide-consumer-wiring.md:36 says the Binding table is "THE only routing surface"; Copilot MCP tools also route by playbook id, analysis record or direct service call. (3) docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md omits the Context Binder, the run record (sprk_playbookrun), the stated profile, IPlaybookRunAi, IAgreementAi and the intake harness, and lists 7 facades where Services/Ai/PublicContracts/ holds about 27. Task 001 merges PR #3213 with PR #3665 first; this task edits on top of that result.</background>
+    <relevant-files>
+      <file role="modify">docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file role="modify">docs/guides/ai-guide-consumer-wiring.md</file>
+      <file role="modify">docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md</file>
+      <file role="canonical-reference">docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md (likely the PR #3508 MCP runbook; confirm with `git log --oneline --grep=3508`)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ (facade list)</file>
+      <file role="canonical-reference">docs/architecture/ai-architecture-playbook-consumer-routing.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">PR #3213 and PR #3665 merged, so the architecture doc and the platform model doc are settled</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Edit SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md only after task 001 has merged; if PR #3665 or #3213 is still open, stop (project CLAUDE.md §4 shared files).</constraint>
+    <constraint source="project">Every component named in the three edited sections links to its source file by repo-relative path; no restated code.</constraint>
+    <constraint source="ADR-013">The architecture doc's facade list in this task is generated from the files in Services/Ai/PublicContracts/, not from older docs.</constraint>
+    <constraint source="ADR-039">The wiring guide change keeps the Binding table as the routing surface for Console and chat, and names the other entry paths (MCP tools) as they are coded.</constraint>
+    <constraint source="project">Do not edit .claude/ files (main-session-only) or docs/adr/; route any ADR wording issue to the main session.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/CLAUDE.md</file>
+      <file>.claude/skills/docs-guide/SKILL.md</file>
+      <file>.claude/skills/doc-drift-audit/SKILL.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>docs/architecture/ai-architecture-playbook-runtime.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm task 001 merged; rebase on master.</step>
+    <step order="2">Rewrite §7.12 of the customer deployment guide to point at the current MCP procedure and mark the per-customer agent retired.</step>
+    <step order="3">Correct ai-guide-consumer-wiring.md:36 to list every routing entry path as coded.</step>
+    <step order="4">Add the missing components to the architecture doc and replace the facade list with the current PublicContracts set, each with its path.</step>
+    <step order="5">Run `pwsh scripts/quality/Test-InstructionPaths.ps1` and `pwsh scripts/validate-markdown-links.ps1`; fix failures in the edited files.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the current Copilot deployment procedure is unclear (no runbook from PR #3508 found), STOP and ask the main session rather than writing steps from memory.</trigger>
+    <trigger>If correcting a doc would contradict an ADR's text, STOP and escalate (root CLAUDE.md §6.5).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">pwsh path and link checks; git log</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</output>
+    <output type="docs">docs/guides/ai-guide-consumer-wiring.md</output>
+    <output type="docs">docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">§7.12 no longer instructs deploying the per-customer Copilot agent and links to the current procedure.</criterion>
+    <criterion testable="true">ai-guide-consumer-wiring.md no longer calls the Binding table the only routing surface; each entry path it names cites a source file.</criterion>
+    <criterion testable="true">The architecture doc names the Context Binder, sprk_playbookrun run record, stated profile, IPlaybookRunAi, IAgreementAi and intake harness with paths, and its facade list equals the interfaces in Services/Ai/PublicContracts/.</criterion>
+    <criterion testable="true">Test-InstructionPaths.ps1 and validate-markdown-links.ps1 report no failure in the three files.</criterion>
+    <criterion testable="true">Negative: no file under .claude/ or docs/adr/ is changed by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-06. The brief named docs/guides/AI-DEPLOYMENT-GUIDE.md §7.12; that file has no §7.12 (its Phase 7 is Email-to-Document). Issue #3662 places §7.12 in SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

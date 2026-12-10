@@ -303,7 +303,7 @@ public sealed class RuleSetVisibleToFirmsReaderGuardTests
     }
 
     private static Dictionary<(string File, string Member), int> Scan(IEnumerable<string> files) => files
-        .SelectMany(f => Occurrences(File.ReadAllLines(f)).Select(o => (File: SourceScan.Relative(f).Replace('\\', '/'), o.Member)))
+        .SelectMany(f => Occurrences(SourceScan.ReadLines(f)).Select(o => (File: SourceScan.Relative(f).Replace('\\', '/'), o.Member)))
         .GroupBy(o => o)
         .ToDictionary(g => g.Key, g => g.Count());
 
@@ -326,7 +326,7 @@ public sealed class RuleSetVisibleToFirmsReaderGuardTests
     {
         var file = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "Finance", "RuleSetService.cs");
         Assert.True(File.Exists(file), $"{file} was not found; the control would be vacuous.");
-        var lines = File.ReadAllLines(file);
+        var lines = SourceScan.ReadLines(file);
         var occurrences = Occurrences(lines);
 
         Assert.DoesNotContain(occurrences, o => o.Member is "ReadFirmClauseAsync" or "GetFirmClauseAsync" or "ForFirm");

@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="052" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Converge briefing on one component</title>
+    <phase>5 Pairs</phase>
+    <gate>after 051</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactors a live Assistant tool handler (.cs).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The two sides may answer different questions (portfolio metrics vs notification digest); deciding what converges needs judgment, beside files another project owns.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>May share Assistant handler DI registration and the FR-08 baseline with 050/051; runs after 051.</parallel-reason>
+    <deps>021, 051</deps>
+    <tags>bff-api, ai, refactoring</tags>
+  </metadata>
+
+  <prompt>Make the Console Assistant's briefing come from the component Copilot's `spaarke_get_briefing` uses (`DailyBriefingEndpoints.RenderForCallerAsync` over `DailyBriefingCompositeService`). Parity test on recorded inputs first; switch only when it passes; then remove the Assistant's duplicate path and shrink the FR-08 baseline.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Daily Briefing composite and the BFF tool-handler framework.</role>
+  <goal>The Assistant's briefing tool answers through `RenderForCallerAsync` (CAPABILITY-INDEX row 46); the parity test passed before the switch; the Assistant no longer reaches `BriefingService`; its FR-08 baseline entry is removed.</goal>
+
+  <context>
+    <background>FR-23, #3664 (pair "Briefing": `DailyBriefingCompositeService` vs `BriefingService` for the Assistant); design §6 Phase 5; NFR-06. Assistant: `DailyBriefingOverviewHandler` (tool `spaarke.daily_briefing_overview`, `:52`) wraps `BriefingService.GetBriefingAsync` (portfolio counts plus optional `IBriefingAi` narrative). Copilot: `GetBriefingTool.cs` → `DailyBriefingEndpoints.cs:142` `RenderForCallerAsync` → `Narrators/DailyBriefingCompositeService.cs`. `BriefingService` stays: `GET /api/workspace/briefing` (`WorkspaceEndpoints.cs:236`) uses it. Narrators are shared with spaarke-daily-update-service-r5 (project CLAUDE.md §4); open PR #1507 edits `DailyBriefingCollector.cs` and `AnalysisServicesModule.cs`.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DailyBriefingOverviewHandler.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DailyBriefingOverviewHandlerTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/Convergence/BriefingParityTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Briefing/GetBriefingTool.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Ai/DailyBriefingEndpoints.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Workspace/BriefingService.cs</file>
+      <file role="canonical-reference">infra/dataverse/sprk_analysistool-daily-briefing-overview-row.json</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">FR-08 ratchet and baseline</dependency>
+      <dependency task="051" status="pending">Serial on the shared baseline and parity-test folder</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: this pair. The parity test passes before any production switch (NFR-06).</constraint>
+    <constraint source="project">Scope: `Services/Ai/Narrators/**`. No edits in this task. Before the PR, confirm the narrators' current owner via `coordination/coordination-map.md` and `/conflict-check` and tell them.</constraint>
+    <constraint source="ADR-028">Scope: the switched tool. As the caller through `RenderForCallerAsync` (fails closed); never resolve the composite directly or copy the route's rules.</constraint>
+    <constraint source="ADR-039">Scope: the tool row. Tool id and no-argument shape stay; row description and the handler's mirrored `Description` stay byte-equal.</constraint>
+    <constraint source="ADR-015">Scope: telemetry and fixtures. User id, counts, duration only; never narrative text or matter names.</constraint>
+    <constraint source="project">Scope: `BriefingService` and `GET /api/workspace/briefing`. Unchanged.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: coordination. Tell mcp-r2 before merge; check PR #1507 before touching `AnalysisServicesModule.cs`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md</file>
+    </files>
+    <patterns>
+      <pattern name="Briefing as caller" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Briefing/GetBriefingTool.cs">Call RenderForCallerAsync, map the outcome, never copy the failure detail.</pattern>
+      <pattern name="Endpoint definition and filters" location=".claude/patterns/api/endpoint-filters.md">API tag mapping (see also api/endpoint-definition.md).</pattern>
+      <pattern name="Streaming endpoints" location=".claude/patterns/ai/streaming-endpoints.md">AI tag mapping.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Map `BriefingResponse` (counts, top-priority matter, narrative) against `DailyBriefingNarrateResponse` (channels, TL;DR); record the field mapping in notes.</step>
+    <step order="2">Record inputs: synthetic portfolios and notification sets, saved windows, a user with no data.</step>
+    <step order="3">Write `BriefingParityTests` comparing the facts each answer states and the record ids cited; it must pass before step 4.</step>
+    <step order="4">Switch the handler to `RenderForCallerAsync` and reshape into its `ToolResult`.</step>
+    <step order="5">Remove the handler's `BriefingService` dependency and dead tests; remove the FR-08 baseline entry.</step>
+    <step order="6">Run tests: parity, DailyBriefingOverviewHandlerTests, DailyBriefingCompositeServiceTests, workspace briefing tests, tests/Spaarke.ArchTests.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If step 1 or the parity test shows the sides answer different questions (portfolio metrics vs notification digest), STOP and escalate to the owner; do not add metrics to the composite to force parity.</trigger>
+    <trigger>If the switch needs any change under `Services/Ai/Narrators/**`, STOP and coordinate with the narrators' owner first.</trigger>
+    <trigger>If PR #1507 is still open and the switch needs `AnalysisServicesModule.cs`, STOP and sequence after it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Target: CAPABILITY-INDEX row 46. notes/reuse-scan.md: no parity-test row. Only new file: the parity test.</existing>
+    <extension>No: handler and composite tests each cover one side.</extension>
+    <cost-of-doing-nothing>NFR-06 blocks the switch, so the Assistant and Copilot keep giving the same user different briefings (#3664).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api, Sprk.Bff.Api.Tests, Spaarke.ArchTests</tool>
+    <tool name="gh">PR #1507 check; notices</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DailyBriefingOverviewHandler.cs</output>
+    <output type="test">tests/integration/seam/Ai/Convergence/BriefingParityTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/052-briefing-parity.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The parity test passes on the recorded inputs before the switch commit; the run is recorded in notes.</criterion>
+    <criterion testable="true">For a signed-in user, the Assistant's briefing tool states the same facts and cites the same record ids as `spaarke_get_briefing`.</criterion>
+    <criterion testable="true">Negative: no user identity fails closed with a validation error; a render timeout or unconfigured dispatch returns a tool error, not an unhandled exception.</criterion>
+    <criterion testable="true">`GET /api/workspace/briefing` behaviour is unchanged (existing tests pass).</criterion>
+    <criterion testable="true">The handler has no `BriefingService` dependency; the FR-08 baseline entry is removed and the ratchet passes.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-23, NFR-06; #3664. spaarke-daily-update-service-r5 is marked Complete in its README (2026-07-10); find the narrators' current owner before merge. `DailyBriefingNarrator.cs:322` calling `IOpenAiClient` directly (design §4) is out of scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

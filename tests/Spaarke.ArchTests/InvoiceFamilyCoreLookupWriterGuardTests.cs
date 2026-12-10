@@ -209,8 +209,9 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes the ontology's own policy and version rows",
             ["PublishVersionAsync", "SavePolicyAsync", "StampAndMoveAsync", "StampInForceToAsync"]),
         ["Sprk.Bff.Api.Services.Workspace.TodoGenerationService"] = new(
-            "(a) creates to-do rows with their own regarding pair; the invoice and matter are query targets and regarding record types",
-            ["CreateTodoAsync"]),
+            "(a) creates to-do rows with their own regarding pair; the invoice and matter are query targets and regarding record types. "
+            + "ebilling-r1 202b: CloseSettledInvoiceTodosAsync updates only a sprk_todo's statecode and statuscode (it reads the invoice's status)",
+            ["CloseSettledInvoiceTodosAsync", "CreateTodoAsync"]),
     };
 
     /// <summary>

@@ -1180,11 +1180,6 @@
       "count": 1
     }
   },
-  "src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/HeaderToolbar.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    }
-  },
   "src/client/shared/Spaarke.UI.Components/src/components/InlineAiToolbar/InlineAiToolbar.tsx": {
     "@typescript-eslint/no-deprecated": {
       "count": 3
@@ -1559,9 +1554,6 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -1932,7 +1924,7 @@
       "count": 3
     },
     "no-restricted-syntax": {
-      "count": 3
+      "count": 2
     }
   },
   "src/solutions/DocumentUploadWizard/src/components/AssociateToStep.tsx": {
@@ -2003,10 +1995,7 @@
   },
   "src/solutions/DocumentUploadWizard/src/services/uploadOrchestrator.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 9
-    },
-    "no-restricted-syntax": {
-      "count": 1
+      "count": 8
     }
   },
   "src/solutions/InvoiceReview/src/components/InvoiceReviewPage.tsx": {

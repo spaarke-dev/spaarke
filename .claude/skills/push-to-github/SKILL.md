@@ -445,6 +445,8 @@ gh pr create --title "{commit message}" --body "{PR body}"
 gh pr create --title "{title}" --body-file .claude/skills/push-to-github/references/pr-template.md
 ```
 
+**Push in batches (Actions cost, 2026-12-09).** Actions minutes are billed since the repo went private. A full CI run takes about 220 runner-minutes, and a push that lands after the 5-minute start delay cancels a run that has already spent minutes. Push when a piece of work is done, not after every commit. If you know many pushes will follow, open the PR with `--draft`: draft PRs skip the heavy jobs. Then run `gh pr ready <number>` to start the run that decides `CI / Router`. Detail: `docs/procedures/ci-cd-workflow.md` (Key Concepts).
+
 **PR body template**: See [`references/pr-template.md`](references/pr-template.md) for the full Spaarke PR body convention (Summary, Related, Changes, Testing, Checklist) — plus customizations for PCF, BFF deploy, Dataverse schema PRs.
 
 #### Create New PR: Manual (Browser)

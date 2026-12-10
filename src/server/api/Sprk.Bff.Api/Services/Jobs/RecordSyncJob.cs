@@ -95,6 +95,11 @@ public sealed record EntityConfig(
 /// Represents a single document in the spaarke-records-index Azure AI Search index.
 /// Field names match the index JSON schema exactly.
 /// </summary>
+/// <remarks>
+/// The one write model of the records index (GitHub #3655): the scheduled <see cref="RecordSyncJob"/> and the admin re-sync
+/// (<c>DataverseIndexSyncService</c>) both map a Dataverse record through <see cref="RecordSyncJob.MapToSearchDocument"/> and upload it
+/// through <see cref="RecordSyncJob.WriteBatchAsync"/>. <c>SearchIndexDocument</c> is the read model only.
+/// </remarks>
 public sealed class RecordSearchDocument
 {
     [JsonPropertyName("id")]
@@ -195,7 +200,7 @@ public class RecordSyncJob : IScheduledJob
     private const string IndexName = "spaarke-records-index";
     private const string WatermarkKeyPrefix = "recordsync:watermark:";
     private const string SweepKeyPrefix = "recordsync:sweep:";
-    private const int AiSearchBatchSize = 50;
+    internal const int AiSearchBatchSize = 50;
     private const int DeleteBatchSize = 1000;
     private const int IndexPageSize = 1000;
     private const int DataversePageSize = 200;
@@ -915,7 +920,20 @@ public class RecordSyncJob : IScheduledJob
             return 0;
         }, entityType, ct);
 
-    private async Task<T> WithThrottleRetryAsync<T>(Func<Task<T>> call, string entityType, CancellationToken ct)
+    private Task<T> WithThrottleRetryAsync<T>(Func<Task<T>> call, string entityType, CancellationToken ct) =>
+        RetryOnThrottleAsync(call, entityType, _logger, _timeProvider, GetRetryDelay, ct);
+
+    /// <summary>
+    /// Runs <paramref name="call"/>, retrying with backoff on HTTP 429 from AI Search (ADR-017); any other failure, and a 429 on the last
+    /// attempt, is thrown. The one retry loop of every records-index write (the job's and the admin re-sync's).
+    /// </summary>
+    internal static async Task<T> RetryOnThrottleAsync<T>(
+        Func<Task<T>> call,
+        string entityType,
+        ILogger logger,
+        TimeProvider timeProvider,
+        Func<int, TimeSpan> retryDelay,
+        CancellationToken ct)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -929,19 +947,19 @@ public class RecordSyncJob : IScheduledJob
             {
                 if (attempt >= MaxRetries)
                 {
-                    _logger.LogError(ex,
+                    logger.LogError(ex,
                         "RecordSyncJob: AI Search 429 after {MaxRetries} retries for {EntityType} — giving up on this batch.",
                         MaxRetries, entityType);
                     throw;
                 }
 
-                var delay = GetRetryDelay(attempt);
-                _logger.LogWarning(
+                var delay = retryDelay(attempt);
+                logger.LogWarning(
                     "RecordSyncJob: AI Search 429 for {EntityType} (attempt {Attempt}/{MaxRetries}). " +
                     "Retrying in {DelaySeconds}s.",
                     entityType, attempt, MaxRetries, delay.TotalSeconds);
 
-                await Task.Delay(delay, _timeProvider, ct);
+                await Task.Delay(delay, timeProvider, ct);
             }
         }
     }
@@ -950,41 +968,71 @@ public class RecordSyncJob : IScheduledJob
     /// Returns the delay to wait after a 429 before the next retry attempt.
     /// Virtual so tests can return <see cref="TimeSpan.Zero"/> to avoid slow delays.
     /// </summary>
-    public virtual TimeSpan GetRetryDelay(int attempt) =>
-        TimeSpan.FromSeconds(Math.Pow(2, attempt));
+    public virtual TimeSpan GetRetryDelay(int attempt) => DefaultRetryDelay(attempt);
+
+    /// <summary>The backoff after a 429: 2 s, then 4 s.</summary>
+    internal static TimeSpan DefaultRetryDelay(int attempt) => TimeSpan.FromSeconds(Math.Pow(2, attempt));
 
     /// <summary>
     /// Performs the actual AI Search IndexDocuments call for one batch.
     /// Virtual so tests can override to simulate 429 or other failures without
     /// replacing the retry orchestration in <see cref="UploadBatchWithRetryAsync"/>.
     /// </summary>
-    public virtual async Task DoUploadBatchAsync(
+    public virtual Task DoUploadBatchAsync(
         List<RecordSearchDocument> batch,
         string entityType,
+        CancellationToken ct) =>
+        WriteBatchAsync(Search, batch, entityType, _logger, ct);
+
+    /// <summary>
+    /// Writes one batch to a records index with 429 backoff: the upload path of the admin re-sync
+    /// (<c>DataverseIndexSyncService</c>), the same <see cref="WriteBatchAsync"/> and retry loop the scheduled job runs. Returns how many
+    /// documents the index accepted; throws when the batch could not be written.
+    /// </summary>
+    internal static Task<int> WriteBatchWithRetryAsync(
+        SearchClient client,
+        IReadOnlyList<RecordSearchDocument> batch,
+        string entityType,
+        ILogger logger,
+        TimeProvider timeProvider,
+        CancellationToken ct) =>
+        RetryOnThrottleAsync(
+            () => WriteBatchAsync(client, batch, entityType, logger, ct),
+            entityType, logger, timeProvider, DefaultRetryDelay, ct);
+
+    /// <summary>
+    /// The one records-index write: MergeOrUpload of one batch of <see cref="RecordSearchDocument"/>. A document the index rejects is
+    /// logged (key and status only) and not counted; the batch itself was accepted. Returns how many documents were accepted.
+    /// </summary>
+    internal static async Task<int> WriteBatchAsync(
+        SearchClient client,
+        IReadOnlyList<RecordSearchDocument> batch,
+        string entityType,
+        ILogger logger,
         CancellationToken ct)
     {
         var actions = batch
             .Select(IndexDocumentsAction.MergeOrUpload)
-            .ToList();
+            .ToArray();
 
-        var indexBatch = IndexDocumentsBatch.Create(actions.ToArray());
-
-        var result = await Search.IndexDocumentsAsync(
-            indexBatch,
+        var result = await client.IndexDocumentsAsync(
+            IndexDocumentsBatch.Create(actions),
             new IndexDocumentsOptions { ThrowOnAnyError = false },
             ct);
 
         // Log any per-document failures (non-fatal — the whole batch was accepted by AI Search)
         foreach (var r in result.Value.Results.Where(r => !r.Succeeded))
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "RecordSyncJob: AI Search rejected document {Key} (status {Status}): {Message}",
                 r.Key, r.Status, r.ErrorMessage);
         }
 
-        _logger.LogDebug(
+        logger.LogDebug(
             "RecordSyncJob: uploaded batch of {Count} documents for {EntityType}",
             batch.Count, entityType);
+
+        return result.Value.Results.Count(r => r.Succeeded);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
