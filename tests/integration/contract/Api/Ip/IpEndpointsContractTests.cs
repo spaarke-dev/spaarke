@@ -141,6 +141,7 @@ public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
     [InlineData((int)RecordCreationRefusalKind.Conflict, IpErrorCodes.IdentityDuplicate, StatusCodes.Status409Conflict)]
     [InlineData((int)RecordCreationRefusalKind.Invalid, IpErrorCodes.FamilyMissing, StatusCodes.Status400BadRequest)]
     [InlineData((int)RecordCreationRefusalKind.Invalid, IpErrorCodes.ReferenceRowProtected, StatusCodes.Status400BadRequest)]
+    [InlineData((int)RecordCreationRefusalKind.Invalid, IpErrorCodes.NonRoutineCloseNeedsStageChange, StatusCodes.Status400BadRequest)]
     [InlineData((int)RecordCreationRefusalKind.Undecided, IpErrorCodes.CheckFailed, StatusCodes.Status500InternalServerError)]
     public void ChildRecordRefusal_AnIpCode_IsTheSharedMapsProblem_WithTheIpCode(int kind, string code, int status)
     {

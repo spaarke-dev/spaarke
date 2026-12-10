@@ -77,13 +77,20 @@ public class IpStageChangeTests
     private void Stage(Guid id, string code, long lifecycle, long state, long stage) =>
         _caller.Rows[$"sprk_ipstage_refs({id:D})"] = new Dictionary<string, object?>
         {
-            ["sprk_code"] = code, ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = lifecycle, ["sprk_st27state"] = state, ["sprk_st27stage"] = stage,
+            ["sprk_code"] = code,
+            ["sprk_iptype"] = Patent,
+            ["sprk_lifecycle"] = lifecycle,
+            ["sprk_st27state"] = state,
+            ["sprk_st27stage"] = stage,
         };
 
     private void Reason(Guid id, string code, bool nonRoutine, long state) =>
         _caller.Rows[$"sprk_ipclosedreason_refs({id:D})"] = new Dictionary<string, object?>
         {
-            ["sprk_code"] = code, ["sprk_nonroutine"] = nonRoutine, ["sprk_st27state"] = state, ["sprk_continuedinlaterfilings"] = false,
+            ["sprk_code"] = code,
+            ["sprk_nonroutine"] = nonRoutine,
+            ["sprk_st27state"] = state,
+            ["sprk_continuedinlaterfilings"] = false,
         };
 
     private Task<IResult> Change(object body) =>
@@ -204,13 +211,14 @@ public class IpStageChangeTests
     }
 
     [Fact]
-    public async Task ApplyAsync_ANonRoutineClose_IsRefusedFailClosed_NothingWritten_UntilTheDecisionRecordPathIsDecided()
+    public async Task ApplyAsync_ANonRoutineClose_WithNoCloseWriter_IsRefusedFailClosed_NothingWritten()
     {
-        var problem = Problem(await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") }),
-            StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        // Task 023 c4 slice B: a non-routine close is the writer's transaction after a caller access check
+        // (IpStageChangeNonRoutineCloseTests); with no writer wired the access is unverified, so it fails closed.
+        Problem(await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") }),
+            StatusCodes.Status403Forbidden, IpErrorCodes.CloseAccessUnverified);
 
-        problem.ProblemDetails.Detail.Should().Contain("Decision");
-        _caller.Patches.Should().BeEmpty("a non-routine close without its Decision Record must never be written");
+        _caller.Patches.Should().BeEmpty("a non-routine close is never the caller's PATCH, and never written without its Decision Record");
     }
 
     [Fact]

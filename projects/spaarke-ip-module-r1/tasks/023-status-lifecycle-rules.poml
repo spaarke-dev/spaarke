@@ -4,8 +4,8 @@
     <title>Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>021 and 017 complete</gate>
-    <status>completed-partial</status>
-    <notes>Partial 2026-12-09 on branch ip-r1/task-023. See notes/task-023-notes.md. Criterion 4 (non-routine close writes a Decision Record entry) NOT met: escalation trigger fired, the stage change refuses a non-routine close fail closed pending the owner. rework: none task 023</notes>
+    <status>completed</status>
+<notes>Completed 2026-12-10 on branch ip-r1/task-023b (criterion 4 decided as owner option a, built in slices A/B/C; criteria 1-11 met in code). The writer role's live grant (scripts/Set-OntologyWriterIpCloseGrant.ps1) is a gated deploy step, not a criterion. See notes/task-023-notes.md "Criterion 4 (owner option a)". rework: none task 023</notes>
     <rigor>FULL</rigor>
     <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -319,7 +319,10 @@ public sealed class CoreAncestorResolver
             // typed sprk_matter / sprk_project / sprk_workassignment and the decision context (sprk_corerecordid,
             // sprk_corerecordtype, the policy version, the snapshot) are not stamp columns and are never written here (D-34).
             ["sprk_signal"] = OntologySubjectSources(),
-            ["sprk_decisionrecord"] = OntologySubjectSources(),
+            // spaarke-ip-module-r1 task 023 criterion 4: a Decision Record about an IP right (a non-routine close) is filed under the right
+            // (TodoRegardingBuilder.DecisionRecordRegardingLookupByEntity) and stamped with the right's family in one hop, like an activity
+            // regarding a right. Not the Signal: no R1 producer files a Signal under a right (uac-r2, 2026-12-09).
+            ["sprk_decisionrecord"] = [.. OntologySubjectSources(), IpRightSource],
         };
 
     /// <summary>spaarke-ip-module-r1 task 030: an activity regarding an IP right (task 015's typed lookup) is stamped with

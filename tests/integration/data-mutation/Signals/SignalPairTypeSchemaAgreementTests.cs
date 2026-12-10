@@ -92,7 +92,40 @@ public class SignalPairTypeSchemaAgreementTests
 
         foreach (var (subject, column) in lookups)
         {
+            if (PendingSourceSync.ContainsKey($"{host}.{column}"))
+            {
+                // A ratchet: once the unpacked source declares it, the entry is stale and must be deleted (task 046 can't forget it).
+                DeclaredTypeOrNull(entityFolder, column).Should().BeNull(
+                    $"{host}.{column} is now in the solution source: delete its PendingSourceSync entry ({PendingSourceSync[$"{host}.{column}"]})");
+                continue;
+            }
+
             DeclaredType(entityFolder, column).Should().Be(new ColumnType("lookup", subject), $"{host}.{column}");
+        }
+    }
+
+    /// <summary>
+    /// Subject lookups the builder writes that are live but not yet in the unpacked solution source, each with its reason. A ratchet: an entry
+    /// whose column the source then declares fails as stale (above).
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> PendingSourceSync = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sprk_decisionrecord.sprk_regardingipright"] =
+            "column live in DEV 2026-12-09 via Set-IpRegardingSchema.ps1; unpacked source sync is task 046 (DEF-13); remove this entry there",
+        ["sprk_decisionrecord.sprk_regardingipfamily"] =
+            "column live in DEV 2026-12-09 via Set-IpRegardingSchema.ps1; unpacked source sync is task 046 (DEF-13); remove this entry there",
+    };
+
+    /// <summary>The declared type of <paramref name="column"/>, or null when the solution source does not declare the column.</summary>
+    private static ColumnType? DeclaredTypeOrNull(string entityFolder, string column)
+    {
+        try
+        {
+            return DeclaredType(entityFolder, column);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or Xunit.Sdk.XunitException)
+        {
+            return null;
         }
     }
 

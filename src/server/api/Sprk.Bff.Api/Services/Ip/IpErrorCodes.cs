@@ -141,6 +141,20 @@ public static class IpErrorCodes
     /// <summary>The record does not exist or the caller cannot see it (one uniform answer). 404.</summary>
     public const string RecordNotFound = "ip_record_not_found";
 
+    /// <summary>Task 023 criterion 4 (uac-r2 condition 1): the caller's rights for a non-routine close (Write and Append on the right,
+    /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
+    public const string CloseAccessUnverified = "ip_close_access_unverified";
+
+    /// <summary>Task 023 criterion 4 (slice C): a right written ALREADY closed for a non-routine reason (abandoned, withdrawn,
+    /// surrendered, stop prosecution) on a path that cannot record the Decision (the create). Create the right open, then close it
+    /// through <c>PATCH /api/ip/rights/{id}/stage</c>, which writes the close and its Decision Record together. Nothing was written. 400.</summary>
+    public const string NonRoutineCloseNeedsStageChange = "ip_nonroutine_close_needs_stage_change";
+
+    /// <summary>Task 023 criterion 4 (uac-r2 review item 7): the close's Decision Record id is already taken while the right is unchanged
+    /// since it was read, so a record that existed before this change (not a retry of it) blocks the close. Retrying cannot help; an
+    /// administrator must resolve the existing record. Nothing was written. 500.</summary>
+    public const string CloseBlockedByExistingRecord = "ip_close_blocked_by_existing_record";
+
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => code is not null && code.StartsWith(Prefix, StringComparison.Ordinal);
 }

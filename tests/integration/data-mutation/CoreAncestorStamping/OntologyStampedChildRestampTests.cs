@@ -45,7 +45,10 @@ public class OntologyStampedChildRestampTests
             ("sprk_regardingtodo", "sprk_todo"),
             // ebilling-r1 task 026 (FR-15, D-94): the invoice-line subject.
             ("sprk_regardinginvoiceline", "sprk_billingevent"),
-        });
+        }.Concat(table == "sprk_decisionrecord"
+            // spaarke-ip-module-r1 task 023 c4 (uac-r2, 2026-12-09): a Decision Record is filed under an IP right; a Signal never is.
+            ? new[] { ("sprk_regardingipright", "sprk_ipright") }
+            : []));
 
         CoreAncestorResolver.StampSourceColumns[table].Select(s => s.Column).Should().NotIntersectWith(
             CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute),

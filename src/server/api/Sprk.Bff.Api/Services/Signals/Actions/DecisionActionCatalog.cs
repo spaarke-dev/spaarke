@@ -783,6 +783,87 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──
+
+    /// <summary>
+    /// The gate of a non-routine IP close: Tier2b, NOT reversible (an abandoned or surrendered right may not be revivable, and reviving one
+    /// is a new decision, not an undo), record-of-truth impact (the right's lifecycle and ST.27 state change). Change it here, and only here.
+    /// </summary>
+    private static readonly DecisionGateFactors IpCloseGate = new(GateRiskTier.Tier2b, Reversible: false, RecordOfTruthImpact: true);
+
+    /// <summary>
+    /// The closed-reason codes (<c>sprk_ipclosedreason_ref.sprk_code</c>) flagged non-routine in the seed
+    /// (<c>scripts/seed-data/reference/sprk_ipclosedreason_ref.json</c>, <c>sprk_nonroutine = true</c>), each with the catalog code its
+    /// Decision Record is written under. A firm-added reason flagged non-routine that is not listed here has no code, so the writer refuses
+    /// it (fail closed) rather than record it under a guessed one; add a row here with the reference data.
+    /// </summary>
+    public static readonly FrozenDictionary<string, string> IpCloseActionCodeByClosedReason = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["ABANDONED"] = "ip-close-abandoned",
+        ["WITHDRAWN"] = "ip-close-withdrawn",
+        ["SURRENDERED"] = "ip-close-surrendered",
+        ["STOP_PROSECUTION"] = "ip-close-stop-prosecution",
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    private static DecisionActionDefinition IpClose(string code, string label, string effect) =>
+        new(code, label, PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("closedReason", "Closed reason", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipclosedreason_ref"),
+                new("stage", "Stage", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipstage_ref"),
+            ],
+            [effect],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = IpCloseGate };
+
+    /// <summary>
+    /// The non-routine IP closes, a closed set of their own, recorded ONLY by <c>DecisionRecordWriter.BuildIpCloseDecisionAsync</c>: not in
+    /// <see cref="All"/>, <see cref="BillingActions"/> or <see cref="RecordProcedureActions"/>, so no other entry accepts one. Judgement: a person
+    /// decided to give the right up. Each parameter code is the <c>Values</c> key the writer records.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpCloseDefinitions = SeparateIpClose(
+    [
+        IpClose("ip-close-abandoned", "Abandon IP right", "Closes the right as abandoned"),
+        IpClose("ip-close-withdrawn", "Withdraw IP right", "Closes the right as withdrawn"),
+        IpClose("ip-close-surrendered", "Surrender IP right", "Closes the right as surrendered"),
+        IpClose("ip-close-stop-prosecution", "Stop prosecution of IP right", "Closes the right: prosecution stopped"),
+    ]);
+
+    /// <summary>Throws when an IP close code is also a code of another set, or a mapped closed reason names a code that is not declared.</summary>
+    private static DecisionActionDefinition[] SeparateIpClose(DecisionActionDefinition[] ipClose)
+    {
+        foreach (var clash in ipClose.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: IP close code '{clash.Code}' is also a code of another set.");
+        }
+
+        foreach (var mapped in IpCloseActionCodeByClosedReason.Values.Where(v => ipClose.All(d => d.Code != v)))
+        {
+            throw new InvalidOperationException($"Action catalog: closed reason maps to IP close code '{mapped}', which is not declared.");
+        }
+
+        return ipClose;
+    }
+
+    private static readonly FrozenDictionary<string, DecisionActionDefinition> IpCloseByCode =
+        IpCloseDefinitions.ToFrozenDictionary(d => d.Code, StringComparer.Ordinal);
+
+    /// <summary>Task 023 criterion 4: every non-routine IP close action, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpCloseActions => IpCloseDefinitions;
+
+    /// <summary>Resolves an IP close code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpClose(string? code, out DecisionActionDefinition definition)
+    {
+        if (code is not null && IpCloseByCode.TryGetValue(code, out var found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = null!;
+        return false;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

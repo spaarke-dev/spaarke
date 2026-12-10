@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Access;
@@ -337,9 +338,90 @@ public sealed record RecordProcedureDecisionRecordRequest(
     Guid? DeciderContactId = null,
     DateTimeOffset? DecidedOn = null);
 
+/// <summary>
+/// spaarke-ip-module-r1 task 023 criterion 4: the ONE idempotency key of a non-routine IP close's Decision Record, deterministic from the right
+/// and the row version the close was decided on (read by the server in the same request, never a client value). Its prefix
+/// (<c>ip-close-dr-</c>) differs from every other key's. The record's primary id is <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
+/// </summary>
+public static class IpCloseDecisionKey
+{
+    /// <summary>The key as the log carries it: <c>ip-close-dr-sprk_ipright-{rightId}-{rowVersion}</c>.</summary>
+    public static string Of(Guid rightId, string rowVersion) =>
+        $"ip-close-dr-sprk_ipright-{rightId.ToString("D", CultureInfo.InvariantCulture)}-{rowVersion}";
+
+    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid rightId, string rowVersion) =>
+        new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(rightId, rowVersion))).AsSpan(0, 16));
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 023 criterion 4: ONE non-routine close of an IP right, for
+/// <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/>. Codes and ids only (ADR-015).
+/// </summary>
+/// <param name="RightId">The IP right closed: the record's subject.</param>
+/// <param name="RowVersion">The right's row version the server read for this change; with the right, the key (<see cref="IpCloseDecisionKey"/>).</param>
+/// <param name="ClosedReasonId">The closed reason row.</param>
+/// <param name="ClosedReasonCode">Its code; only a non-routine code the catalog maps has an action.</param>
+/// <param name="StageId">The closing stage row.</param>
+/// <param name="StageCode">Its code.</param>
+/// <param name="ConfirmedByUserId">The acting person, resolved server-side from the caller (<c>systemuserid</c>); never from the body.</param>
+/// <param name="DeciderContactId">The person's linked internal contact (D-129), written to <c>sprk_assignedtointernal</c>.</param>
+/// <param name="DecidedOn">When decided; the writer's clock when null.</param>
+public sealed record IpCloseDecisionRecordRequest(
+    Guid RightId,
+    string RowVersion,
+    Guid ClosedReasonId,
+    string ClosedReasonCode,
+    Guid StageId,
+    string StageCode,
+    Guid ConfirmedByUserId,
+    Guid? DeciderContactId = null,
+    DateTimeOffset? DecidedOn = null);
+
+/// <summary>A non-routine IP close's Decision Record as built (not created): its derived id, the create's entity, its class, and the
+/// Secure Record Owners team when the owner answer is secure (read back after the commit).</summary>
+/// <remarks>uac-r2 review item 1 (task 023 criterion 4): a class with a PRIVATE constructor, not a positional record, so nothing but
+/// <see cref="Of"/> (called only by <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/>, pinned by <c>IpCloseWriterCallSiteGuardTests</c>)
+/// makes one, and no <c>with</c> expression copies one with another entity. <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> still checks
+/// the create's table and id (the entity itself is mutable).</remarks>
+public sealed class IpCloseDecisionRecord
+{
+    private IpCloseDecisionRecord(Guid recordId, Entity create, RecordedDecisionClass recordClass, Guid? secureOwnerTeamId)
+    {
+        RecordId = recordId;
+        Create = create;
+        RecordClass = recordClass;
+        SecureOwnerTeamId = secureOwnerTeamId;
+    }
+
+    /// <summary>The record's derived primary id (<see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of <see cref="IpCloseDecisionKey"/>).</summary>
+    public Guid RecordId { get; }
+
+    /// <summary>The create's entity (<c>sprk_decisionrecord</c>, <see cref="RecordId"/>).</summary>
+    public Entity Create { get; }
+
+    /// <summary>The record's class.</summary>
+    public RecordedDecisionClass RecordClass { get; }
+
+    /// <summary>The Secure Record Owners team when the owner answer is secure; null otherwise.</summary>
+    public Guid? SecureOwnerTeamId { get; }
+
+    /// <summary>The one factory: called only by <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/> (IL-pinned).</summary>
+    internal static IpCloseDecisionRecord Of(Guid recordId, Entity create, RecordedDecisionClass recordClass, Guid? secureOwnerTeamId) =>
+        new(recordId, create, recordClass, secureOwnerTeamId);
+}
+
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
 {
+    /// <summary>spaarke-ip-module-r1 task 023 criterion 4: the IP close's derived record id is taken (this change is already recorded), so the
+    /// transaction (the right's close with it) wrote nothing.</summary>
+    public const string IpCloseAlreadyRecorded = "decision_ip_close_already_recorded";
+
+    /// <summary>spaarke-ip-module-r1 task 023 criterion 4: the IP right's row version moved between the read and the transaction, so the
+    /// transaction (the record with it) wrote nothing.</summary>
+    public const string IpCloseRightChanged = "decision_ip_close_right_changed";
+
     /// <summary>Task 042: the consumer's gate-decision write failed for a reason the writer did not classify (an unexpected exception
     /// out of <see cref="DecisionRecordWriter.WriteGateDecisionAsync"/>). The writer's own refusals keep their reasons.</summary>
     public const string GateRecordFailed = "decision_gate_record_failed";
@@ -2306,6 +2388,274 @@ public sealed class DecisionRecordWriter
             DecisionRecordRefusalReason.RecordProcedureLookupFailed,
             "Whether the Procedure change's Decision Record already exists could not be checked, so nothing was written.",
             ct);
+
+    // ── spaarke-ip-module-r1 task 023 criterion 4 (FR-14; owner option a, 2026-12-09): the non-routine close of an IP right ──────────
+
+    /// <summary>The IP right table: the subject of a non-routine close's record.</summary>
+    internal const string IpRightTable = "sprk_ipright";
+
+    /// <summary>The IP family table: the one core record a right is filed under.</summary>
+    internal const string IpFamilyTable = "sprk_ipfamily";
+
+    /// <summary>
+    /// Builds, WITHOUT creating it, the ONE Decision Record of a non-routine close of an IP right (abandoned, withdrawn, surrendered, stop
+    /// prosecution), so the caller can create it in the same transaction as the right's close (<see cref="CommitIpCloseAsync"/>): neither
+    /// lands without the other (owner option a). Below the request it is the SAME code as every other entry: <see cref="Content"/>,
+    /// <see cref="FiledAndOwnedAsync"/> (filed under the right through the shared regarding builder, stamped with the right's family by
+    /// <see cref="CoreAncestorResolver"/>, owned by uac-r2's answer over every parent, so a secure family makes the record secure) and the
+    /// derived primary id (<see cref="DecisionRecordIdOf"/> of <see cref="IpCloseDecisionKey"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>No review validation.</b> A close has no Signal, no policy version and no plan; <see cref="ValidateIpClose"/> checks what it
+    /// has: an IP close code (<see cref="DecisionActionCatalog.TryGetIpClose"/>, reached only from a closed reason flagged non-routine), the
+    /// right, the version read, the deciding person. Codes and ids only (ADR-015): never the right's title or number.</para>
+    /// <para><b>Attribution.</b> <see cref="IpCloseDecisionRecordRequest.ConfirmedByUserId"/> is the caller the server resolved, written to
+    /// <c>sprk_confirmedby</c> and, as the requester, to <c>sprk_createdbyperson</c> (<see cref="OwnershipContextOf"/>). It is outside the key.</para>
+    /// <para><b>Idempotency.</b> The key is the right and the row version read for the change, so two attempts of ONE change derive one
+    /// record id (Dataverse refuses the second create, and the transaction with it); a later change of the same right reads another version.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the reason has no
+    /// IP close code, the right cannot be filed under exactly one family, or the owner was refused. Nothing was read for a write, nothing written.</exception>
+    internal async Task<IpCloseDecisionRecord> BuildIpCloseDecisionAsync(IpCloseDecisionRecordRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var reviewId = request.RightId;
+        try
+        {
+            var plan = ValidateIpClose(request);
+            var key = IpCloseDecisionKey.IdOf(request.RightId, request.RowVersion);
+            reviewId = key;
+            var subject = new DecisionRecordRef(IpRightTable, request.RightId);
+
+            // The right's one core record (its family): the decision context (sprk_corerecordtype / sprk_corerecordid).
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The IP right is not filed under exactly one family, so its close cannot be recorded; nothing was written.");
+            }
+
+            var review = IpCloseReview(request, plan, key, core);
+            var content = Content(review, plan);
+            var (entity, owner) = await FiledAndOwnedAsync(review, handed: null, ct, derived).ConfigureAwait(false);
+            foreach (var (column, value) in content)
+            {
+                entity[column] = value;
+            }
+
+            var recordId = DecisionRecordIdOf(key);
+            entity.Id = recordId;
+            return IpCloseDecisionRecord.Of(recordId, entity, plan.Class, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(reviewId, ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Creates <paramref name="record"/> and applies <paramref name="rightUpdate"/> (the right's close, version-conditional) in ONE
+    /// <c>ExecuteTransaction</c> on the writer identity's connection: both land or neither does. After it commits, a Secure-team record's owner
+    /// is read back (<see cref="VerifySecureOwnerAsync"/>, never throws). Which identity runs the transaction, and the caller's access check
+    /// before it, are the IP stage change's to decide (slice B); this method is only the Decision Record's side of the one write.
+    /// </summary>
+    /// <exception cref="DecisionRecordRefusedException">Nothing was written: <see cref="DecisionRecordRefusalReason.IpCloseAlreadyRecorded"/>
+    /// (the derived id is taken: this change is already recorded), <see cref="DecisionRecordRefusalReason.IpCloseRightChanged"/> (the right's
+    /// version moved), <see cref="DecisionRecordRefusalReason.DataverseAccessDenied"/>, or <see cref="DecisionRecordRefusalReason.CreateFailed"/>
+    /// (after a timeout the transaction may have committed).</exception>
+    internal async Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        ArgumentNullException.ThrowIfNull(rightUpdate);
+        // RequestName is settable on OrganizationRequest: the request must still be an Update (not a Delete/Assign renamed into this type).
+        if (!string.Equals(rightUpdate.RequestName, "Update", StringComparison.Ordinal)
+            || rightUpdate.Target is not { LogicalName: IpRightTable } || rightUpdate.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches
+            || string.IsNullOrWhiteSpace(rightUpdate.Target.RowVersion))
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "An IP close is written only with a version-conditional update of the IP right; nothing was written.");
+        }
+
+        // uac-r2 review item 3 (K1): the writer holds a Global grant on sprk_ipright, so the update may carry the close's columns only (never
+        // sprk_familyid, an owner or a secure column): IpStageChange.NonRoutineCloseColumns, plus the right's own primary key naming this right.
+        var stray = IpCloseStrayAttributes(rightUpdate.Target);
+        if (rightUpdate.Target.Id == Guid.Empty || stray.Count > 0)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                $"An IP close sets only the close's columns ({string.Join(", ", stray)} is not one); nothing was written.");
+        }
+
+        // uac-r2 review item 1 (F4): the transaction's create is THE Decision Record of THIS change: the Decision Record table, at the id derived
+        // from the right and the version the update is conditional on (so it cannot be another table's row or another change's record).
+        var expectedId = DecisionRecordIdOf(IpCloseDecisionKey.IdOf(rightUpdate.Target.Id, rightUpdate.Target.RowVersion));
+        if (record.Create is not { LogicalName: Table } || record.Create.Id != expectedId || record.RecordId != expectedId)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "An IP close creates only its own Decision Record (the Decision Record table, at the id derived from the right and its version); nothing was written.");
+        }
+
+        // uac-r2 round 3 (F4): nothing else rides on either request. Related records on an entity are written by Dataverse as their own rows,
+        // under the writer's grant; a key addresses another row than the Id checked above; an extra request parameter changes what the message does.
+        var carried = IpCloseCarriedExtras(rightUpdate, record.Create);
+        if (carried.Count > 0)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                $"An IP close carries only the right's close columns and its own Decision Record ({string.Join(", ", carried)} is not allowed); nothing was written.");
+        }
+
+        try
+        {
+            await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var refusal = IsDuplicateRecord(ex)
+                ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpCloseAlreadyRecorded,
+                    "This close is already recorded (its Decision Record id is taken); nothing was written.", innerException: ex)
+                : IsConcurrencyVersionMismatch(ex)
+                    ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.IpCloseRightChanged,
+                        "The IP right changed after it was read; nothing was written.", innerException: ex)
+                    : IsDataverseAccessDenied(ex)
+                        ? new DecisionRecordRefusedException(DecisionRecordRefusalReason.DataverseAccessDenied,
+                            "Dataverse refused the IP close for lack of a privilege; nothing was written.", innerException: ex)
+                        : new DecisionRecordRefusedException(DecisionRecordRefusalReason.CreateFailed,
+                            "The IP close transaction failed; the right and its record may not have been written.", innerException: ex);
+            LogRefusal(record.RecordId, refusal);
+            throw refusal;
+        }
+
+        if (record.SecureOwnerTeamId is { } expectedTeam)
+        {
+            await VerifySecureOwnerAsync(record.RecordId, expectedTeam, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation("Decision Record {RecordId} written with the close of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+    }
+
+    /// <summary>The request parameters an IP close's update may carry: its target and the version condition (what the stage route builds).</summary>
+    private static readonly string[] IpCloseUpdateParameters = ["Target", "ConcurrencyBehavior"];
+
+    /// <summary>uac-r2 round 3 (F4): what <paramref name="rightUpdate"/> or the record's <paramref name="create"/> carries beyond the close: related
+    /// records or alternate keys on either entity (the right is addressed by its Id, the record by its derived Id), and any request parameter other
+    /// than <see cref="IpCloseUpdateParameters"/>. The create REQUEST is built inside <see cref="CommitIpCloseAsync"/> (one <c>newobj</c>, IL-pinned)
+    /// with only its target, so its parameters are not the caller's to set. Names only, never values (ADR-015). Empty when nothing extra rides along.</summary>
+    internal static IReadOnlyList<string> IpCloseCarriedExtras(UpdateRequest rightUpdate, Entity create)
+    {
+        var extras = new List<string>();
+        if (rightUpdate.Target.RelatedEntities.Count > 0)
+            extras.Add("related records on the right");
+        if (create.RelatedEntities.Count > 0)
+            extras.Add("related records on the Decision Record");
+        if (rightUpdate.Target.KeyAttributes.Count > 0)
+            extras.Add("a key on the right");
+        if (create.KeyAttributes.Count > 0)
+            extras.Add("a key on the Decision Record");
+        extras.AddRange(rightUpdate.Parameters.Keys.Where(k => !IpCloseUpdateParameters.Contains(k, StringComparer.Ordinal)).Select(k => $"the parameter {k}"));
+        return extras;
+    }
+
+    /// <summary>The right's primary key column: allowed on the close's update only when it names the update's own right.</summary>
+    private const string IpRightPrimaryKey = "sprk_iprightid";
+
+    /// <summary>uac-r2 review item 3: the attributes of <paramref name="right"/> outside <see cref="Ip.IpStageChange.NonRoutineCloseColumns"/>
+    /// (the primary key is allowed only when it equals the target's id). Empty when the update is the close's own column set.</summary>
+    internal static IReadOnlyList<string> IpCloseStrayAttributes(Entity right)
+    {
+        var stray = new List<string>();
+        foreach (var (column, value) in right.Attributes)
+        {
+            if (Ip.IpStageChange.NonRoutineCloseColumns.Contains(column, StringComparer.Ordinal))
+                continue;
+            if (string.Equals(column, IpRightPrimaryKey, StringComparison.Ordinal) && value is Guid id && id == right.Id)
+                continue;
+            stray.Add(column);
+        }
+
+        return stray;
+    }
+
+    /// <summary>Dataverse's ConcurrencyVersionMismatch fault (<c>0x80060882</c>): a version-conditional update of a row that changed.</summary>
+    private const int ConcurrencyVersionMismatchFault = unchecked((int)0x80060882);
+
+    /// <summary>True for <see cref="ConcurrencyVersionMismatchFault"/>, by typed fault code first and the code in the message second.</summary>
+    private static bool IsConcurrencyVersionMismatch(Exception ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is System.ServiceModel.FaultException<OrganizationServiceFault> fault && fault.Detail?.ErrorCode == ConcurrencyVersionMismatchFault)
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrEmpty(e.Message) && e.Message.Contains("0x80060882", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The non-routine close's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized).</summary>
+    private static Plan ValidateIpClose(IpCloseDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (r.RightId == Guid.Empty) throw Invalid("RightId is required.");
+        if (string.IsNullOrWhiteSpace(r.RowVersion)) throw Invalid("RowVersion is required: the record's key is the version the close was decided on.");
+        if (r.ClosedReasonId == Guid.Empty || r.StageId == Guid.Empty) throw Invalid("The closed reason and the stage are required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a close is always a person's decision.");
+        if (string.IsNullOrWhiteSpace(r.StageCode)) throw Invalid("StageCode is required.");
+
+        // Only a closed reason the catalog maps (a non-routine one) has a code; any other, a firm-added non-routine reason included, is refused.
+        if (r.ClosedReasonCode is null
+            || !DecisionActionCatalog.IpCloseActionCodeByClosedReason.TryGetValue(r.ClosedReasonCode, out var code)
+            || !DecisionActionCatalog.TryGetIpClose(code, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The closed reason has no IP close action in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["closedReason"] = r.ClosedReasonId,
+            ["stage"] = r.StageId,
+        };
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Closed", [new DecisionRecordRef(IpRightTable, r.RightId)]);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps);
+    }
+
+    /// <summary>The review shape the shared builders read: no policy version, no Signal, filed under the right, the family as the core.</summary>
+    private static DecisionRecordRequest IpCloseReview(IpCloseDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpRightTable, r.RightId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["rightId"] = r.RightId.ToString("D", CultureInfo.InvariantCulture),
+            ["closedReason"] = r.ClosedReasonCode,
+            ["stage"] = r.StageCode,
+        },
+        DeciderRole: "ip-right-editor",
+        Because: null,
+        Reason: r.ClosedReasonCode,
+        DeciderContactId: r.DeciderContactId);
 
     /// <summary>
     /// The fact (in <c>sprk_factsnapshot</c>'s <c>facts</c>) under which a human billing decision stores the D-122 set it read before its

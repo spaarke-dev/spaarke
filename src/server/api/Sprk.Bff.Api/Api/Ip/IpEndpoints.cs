@@ -71,7 +71,10 @@ public static class IpEndpoints
                 "(required), sprk_closedreasonid (a closing stage needs one), and optionally sprk_approvedbyuserid or " +
                 "sprk_approvedbycontactid and sprk_approvedtofileon. A move to Approved to file stamps the acting user and today when " +
                 "none is given. Read and written as the caller; the classification and status checks run on the right as it will be. " +
-                "A close without a reason is 400 ip_close_without_reason.")
+                "A close without a reason is 400 ip_close_without_reason. A close for a non-routine reason (abandoned, withdrawn, " +
+                "surrendered, stop prosecution) is written with its Decision Record in one transaction, after the caller's Write and Append " +
+                "on the right and AppendTo on the stage and closed reason are confirmed; when they cannot be, it is 403 " +
+                "ip_close_access_unverified and nothing is written.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -99,10 +102,14 @@ public static class IpEndpoints
         [FromBody] JsonElement body,
         [FromServices] IDataverseUserClient user,
         [FromServices] IGenericEntityService entities,
+        [FromServices] Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records,
+        [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccess,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct) =>
-        IpStageChange.ApplyAsync(id, body, user, entities, logger, httpContext.TraceIdentifier, ct);
+        IpStageChange.ApplyAsync(id, body, user, entities, logger, httpContext.TraceIdentifier, ct, clock: null,
+            closeWriter: new IpStageChange.NonRoutineCloseWriter(records, callerAccess,
+                Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext)));
 
     internal static Task<IResult> ChangeKeyFieldsAsync(
         string table,

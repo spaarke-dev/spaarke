@@ -3121,7 +3121,12 @@ public class RecordOwnerAssignmentCensusTests
         ["IpStageChange.cs"] = "spaarke-ip-module-r1 task 023: the caller's own version-conditional PATCH of an IP right's stage, closed "
                                + "reason, derived status columns (choices) and approver (a user or contact). The stage and closed reason are "
                                + "lookups to reference rows, not ownership parents, so the PATCH files the right under nothing and decides no owner. "
-                               + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's).",
+                               + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's). "
+                               + "Task 023 criterion 4 slice B: a NON-ROUTINE close is not this PATCH but a writer-identity transaction "
+                               + "(DecisionRecordWriter.CommitIpCloseAsync, after the caller's Write/Append/AppendTo are probed as the caller): the "
+                               + "right's update sets the same fixed columns (IpStageChange.NonRoutineCloseColumns: stage, closed reason, derived "
+                               + "status), so it too files the right under nothing and decides no owner; the Decision Record it creates is the "
+                               + "writer's, owned by the resolver's answer (FiledAndOwnedAsync).",
         ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
                                 + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
                                 + "written, so the PATCHes file the row under nothing and decide no owner.",

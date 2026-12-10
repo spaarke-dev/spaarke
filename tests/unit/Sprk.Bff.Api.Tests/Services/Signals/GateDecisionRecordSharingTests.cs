@@ -85,7 +85,7 @@ internal sealed class GateSharingWorld
                     return Task.FromException<EntityCollection>(communicationFault);
                 // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): Dataverse faults a query naming a column its table lacks.
                 if (query.EntityName == Record && !query.ColumnSet.AllColumns
-                    && query.ColumnSet.Columns.FirstOrDefault(c => !DecisionRecordColumns.Contains(c)) is { } missing)
+                    && query.ColumnSet.Columns.FirstOrDefault(c => !RecordColumns.Contains(c)) is { } missing)
                 {
                     return Task.FromException<EntityCollection>(new InvalidOperationException(
                         $"Test: '{Record}' entity doesn't contain attribute with Name = '{missing}'."));
@@ -113,25 +113,32 @@ internal sealed class GateSharingWorld
             Ownership.Object, Cache.Object, Log,
             directLookup ? Directory.Lookup() : null,
             directLookup ? new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build() : null,
-            DecisionRecordProbe(Entities.Object));
+            DecisionRecordProbe(Entities.Object, () => RecordColumns));
     }
 
     /// <summary>
-    /// spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the columns <c>sprk_decisionrecord</c> has, as the live schema does —
-    /// every core-ancestor stamp EXCEPT the IP family stamp (<c>sprk_regardingipfamily</c> is on the IP tables and five activity
-    /// tables only), plus the owner, creator and subject columns the gate read selects.
+    /// spaarke-ip-module-r1 task 030 fix (uac-r2 review F2), as amended by task 023 criterion 4 (2026-12-09): the columns
+    /// <c>sprk_decisionrecord</c> has, as the live schema does — every core-ancestor stamp, the IP family stamp included (live on
+    /// spaarkedev1 since 2026-12-09), plus the owner, creator and subject columns the gate read selects.
     /// </summary>
     public static readonly IReadOnlySet<string> DecisionRecordColumns = new HashSet<string>(
-        CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute).Where(c => c != "sprk_regardingipfamily")
+        CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)
             .Concat(["owninguser", "owningteam", "ownerid", "createdby", "createdonbehalfby", "createdon", "sprk_confirmedby",
                 "sprk_regardingcommunication", "sprk_decisionrecordid"]),
         StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The same schema WITHOUT the IP family stamp: an environment the 2026-12-09 schema has not reached yet.</summary>
+    public static readonly IReadOnlySet<string> DecisionRecordColumnsWithoutIpFamily = new HashSet<string>(
+        DecisionRecordColumns.Where(c => c != "sprk_regardingipfamily"), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The columns this world's <c>sprk_decisionrecord</c> has (default: the live schema). Read lazily by the fault and the probe.</summary>
+    public IReadOnlySet<string> RecordColumns { get; set; } = DecisionRecordColumns;
+
     /// <summary>The host's column probe (<see cref="CoreAncestorResolver.ProbeColumnsAsync"/>) over that schema.</summary>
-    public static CoreAncestorResolver DecisionRecordProbe(IGenericEntityService entities) => new(
+    public static CoreAncestorResolver DecisionRecordProbe(IGenericEntityService entities, Func<IReadOnlySet<string>>? columns = null) => new(
         entities,
         (table, _) => Task.FromResult<IReadOnlySet<string>>(table == Record
-            ? DecisionRecordColumns
+            ? columns?.Invoke() ?? DecisionRecordColumns
             : throw new InvalidOperationException($"Test: no schema for '{table}'.")),
         NullLogger<CoreAncestorResolver>.Instance);
 
@@ -772,23 +779,30 @@ public sealed class GateDecisionRecordSharingTests
 
     // ── spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the gate read selects only the stamps sprk_decisionrecord HAS ─────
 
-    [Fact]
-    public async Task Filing_ADecisionRecordWithoutTheIpFamilyStamp_IsReowned_AndTheGateReadNamesOnlyItsOwnStampColumns()
+    // uac-r2 pin change (task 023 criterion 4, 2026-12-09). OLD rule: the Decision Record has no IP family column, so the gate read never
+    // names it. NEW rule: the read names EXACTLY the stamp columns the table has (the probe): the live schema has sprk_regardingipfamily
+    // since 2026-12-09, so it is read; an environment the schema has not reached does not have it, so it is not (and nothing faults).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Filing_ADecisionRecord_IsReowned_AndTheGateReadNamesTheIpFamilyStamp_ExactlyWhenTheTableHasIt(bool tableHasIpFamilyStamp)
     {
         var world = FiledWithASharedRecord();
+        world.RecordColumns = tableHasIpFamilyStamp ? GateSharingWorld.DecisionRecordColumns : GateSharingWorld.DecisionRecordColumnsWithoutIpFamily;
         var gateQueries = new List<QueryExpression>();
         world.Entities.Invocations.Clear();
 
         await world.Sharing.ReownAfterFilingAsync(CommunicationId);
 
         world.Rows[(GateSharingWorld.Record, RecordId)].GetAttributeValue<EntityReference>("owningteam").Id.Should().Be(MatterTeam,
-            "the gate record is re-owned for a communication although the Decision Record has no IP family column");
+            "the gate record is re-owned for a communication whichever schema the Decision Record has");
         gateQueries.AddRange(world.Entities.Invocations
             .Where(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync))
             .Select(i => i.Arguments[0]).OfType<QueryExpression>().Where(q => q.EntityName == GateSharingWorld.Record));
         gateQueries.Should().NotBeEmpty();
-        gateQueries.SelectMany(q => q.ColumnSet.Columns).Should().NotContain("sprk_regardingipfamily")
-            .And.Contain("sprk_regardingmatter", "the stamps the table has are still read");
+        var columns = gateQueries.SelectMany(q => q.ColumnSet.Columns).ToList();
+        columns.Should().Contain("sprk_regardingmatter", "the stamps the table has are still read");
+        columns.Contains("sprk_regardingipfamily").Should().Be(tableHasIpFamilyStamp);
         world.Log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
     }
 

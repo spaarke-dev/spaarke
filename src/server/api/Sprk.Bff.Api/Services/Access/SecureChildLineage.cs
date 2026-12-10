@@ -272,6 +272,10 @@ internal static class SecureChildLineage
                 }
                 .Concat(Regarding("sprk_communication", "sprk_document", "sprk_event", "sprk_invoice", Matter, Project,
                     "sprk_todo", WorkAssignment))
+                // spaarke-ip-module-r1 task 023 criterion 4: a non-routine close's record, filed under the IP right with the family
+                // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1). Appended last, so no existing primary order changes;
+                // a secure family makes the record secure like any other parent. Not on the Signal row (uac-r2, 2026-12-09).
+                .Concat(IpRegarding)
                 .ToArray()),
         // A document's record links come from the ONE declaration of that vocabulary (DocumentLinkFields — a second copy
         // drifts silently; DocumentLinkVocabularyGuardTests), minus the links that are relationships rather than filing

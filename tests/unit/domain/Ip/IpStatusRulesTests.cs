@@ -39,13 +39,18 @@ public class IpStatusRulesTests
 
     private static Entity Stage(string code, long ipType, long lifecycle, long? state, long? stage) => new("sprk_ipstage_ref")
     {
-        ["sprk_code"] = code, ["sprk_iptype"] = ipType.ToString(), ["sprk_lifecycle"] = lifecycle.ToString(),
-        ["sprk_st27state"] = state?.ToString(), ["sprk_st27stage"] = stage?.ToString(),
+        ["sprk_code"] = code,
+        ["sprk_iptype"] = ipType.ToString(),
+        ["sprk_lifecycle"] = lifecycle.ToString(),
+        ["sprk_st27state"] = state?.ToString(),
+        ["sprk_st27stage"] = stage?.ToString(),
     };
 
     private static Entity Reason(string code, bool nonRoutine, long? state, bool continued = false) => new("sprk_ipclosedreason_ref")
     {
-        ["sprk_code"] = code, ["sprk_nonroutine"] = nonRoutine ? "true" : "false", ["sprk_st27state"] = state?.ToString(),
+        ["sprk_code"] = code,
+        ["sprk_nonroutine"] = nonRoutine ? "true" : "false",
+        ["sprk_st27state"] = state?.ToString(),
         ["sprk_continuedinlaterfilings"] = continued ? "true" : "false",
     };
 
@@ -115,7 +120,9 @@ public class IpStatusRulesTests
         result.Refusal.Should().BeNull();
         result.AdditionalColumns.Should().BeEquivalentTo(new Dictionary<string, object?>
         {
-            ["sprk_lifecycle"] = Pending, ["sprk_st27state"] = Active, ["sprk_st27stage"] = StageFiling,
+            ["sprk_lifecycle"] = Pending,
+            ["sprk_st27state"] = Active,
+            ["sprk_st27stage"] = StageFiling,
         });
     }
 
@@ -194,13 +201,29 @@ public class IpStatusRulesTests
     public async Task TheCreatePathCore_RefusesANonRoutineClose_FailClosed_AndAdmitsARoutineOne()
     {
         var nonRoutine = await IpStatusRules.CheckAsync(Right(Patent, ClosedStage, Abandoned), new Reference().Reader, CancellationToken.None);
-        nonRoutine.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
-        nonRoutine.Refusal.IsUndecided.Should().BeTrue();
+        nonRoutine.Refusal!.Code.Should().Be(IpErrorCodes.NonRoutineCloseNeedsStageChange, "task 023 c4 slice C: its own 400 code");
+        nonRoutine.Refusal.IsUndecided.Should().BeFalse("a refusal the client acts on (create open, close via the stage route), not a 500");
+        nonRoutine.Refusal.Detail.Should().Contain("PATCH /api/ip/rights/{id}/stage");
         nonRoutine.AdditionalColumns.Should().BeEmpty();
 
         var routine = await IpStatusRules.CheckAsync(Right(Patent, ClosedStage, Expired), new Reference().Reader, CancellationToken.None);
         routine.Refusal.Should().BeNull();
         routine.AdditionalColumns["sprk_lifecycle"].Should().Be(Closed);
+    }
+
+    [Fact]
+    public async Task TheCore_OnAStoredStatus_AdmitsANonRoutineClose_TheStageRouteAlreadyRecorded_ButStillChecksIt()
+    {
+        // Task 023 c4 slice C: the key-field change reads the stored stage and closed reason and writes neither; a right the stage
+        // route closed with its Decision Record keeps its key fields editable (as a routine close does).
+        var stored = Right(Patent, ClosedStage, Abandoned) with { StatusIsStored = true };
+        var result = await IpStatusRules.CheckAsync(stored, new Reference().Reader, CancellationToken.None);
+        result.Refusal.Should().BeNull();
+
+        // The other status rules still run on a stored row: a closing stage with no reason is still refused.
+        var noReason = Right(Patent, ClosedStage) with { StatusIsStored = true };
+        (await IpStatusRules.CheckAsync(noReason, new Reference().Reader, CancellationToken.None)).Refusal!.Code
+            .Should().Be(IpErrorCodes.CloseWithoutReason);
     }
 
     [Fact]

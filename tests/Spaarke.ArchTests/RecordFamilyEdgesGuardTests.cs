@@ -1,6 +1,7 @@
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Workspace;
 using Xunit;
 using Edge = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.Edge;
 using EdgeKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.EdgeKind;
@@ -108,8 +109,10 @@ public class RecordFamilyEdgesGuardTests
             "the right a link points to: a peer link, not its filing; a link is filed under its from-right (task 030)",
         // This guard's model gives every stamped child every sprk_regarding{core} column; the restamper writes only the
         // columns a table has (ProbeColumnsAsync). An IP link, inventor link or ownership row carries the family stamp alone
-        // (its source, a right, has the family as its one root), and a Decision Record or Signal has no family stamp column.
-        [Only("CoreAncestorResolver children", "sprk_decisionrecord.sprk_regardingipfamily -> sprk_ipfamily")] = IpModelOnly,
+        // (its source, a right, has the family as its one root), and a Signal has no family stamp column in the BFF's model.
+        // Task 023 criterion 4 (uac-r2 pin change, 2026-12-09): the Decision Record line that stood here is GONE because the rule
+        // changed: a Decision Record now carries the family stamp in both models (RecordFamilyEdges and the stamp topology), filed
+        // under an IP right. Re-adding it fails as stale; DecisionRecordIpFamilyStamp_IsInBothModels_AndTheSignalsIsNot asserts it.
         [Only("CoreAncestorResolver children", "sprk_signal.sprk_regardingipfamily -> sprk_ipfamily")] = IpModelOnly,
         [Only("CoreAncestorResolver children", "sprk_iprightlink.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
         [Only("CoreAncestorResolver children", "sprk_iprightlink.sprk_regardingproject -> sprk_project")] = IpModelOnly,
@@ -201,6 +204,35 @@ public class RecordFamilyEdgesGuardTests
         var problems = ParityProblems(views, baseline);
 
         Assert.Equal(new[] { "STALE: " + Only("SecureChildLineage", "a.gone -> d") }, problems);
+    }
+
+    // uac-r2 pin change (task 023 criterion 4, 2026-12-09): the NEW rule the removed baseline line stood against. A Decision Record is filed
+    // under an IP right and carries the IP family stamp in every model (the family registry, the stamp topology, the secure lineage and the
+    // regarding builder's map); a Signal carries neither in any model (no R1 producer files one under a right).
+    [Fact(DisplayName = "Task 023 c4: a Decision Record's IP right subject and family stamp are in every model; a Signal's are in none")]
+    public void DecisionRecordIpFamilyStamp_IsInBothModels_AndTheSignalsIsNot()
+    {
+        static bool InFamilyEdges(string table, string column) =>
+            RecordFamilyEdges.All.Any(e => e.ChildTable == table && e.LookupColumn == column);
+        static bool InStampSources(string table) =>
+            CoreAncestorResolver.StampSourceColumns[table].Contains(("sprk_regardingipright", "sprk_ipright"));
+        static bool InLineage(string table, string column) => SecureChildLineage.Children[table].Lookups.ContainsKey(column);
+        static bool InBuilderMap(string table, string column) => TodoRegardingBuilder.RegardingLookupsByHostTable[table].Values.Contains(column);
+
+        foreach (var column in new[] { "sprk_regardingipright", "sprk_regardingipfamily" })
+        {
+            Assert.True(InFamilyEdges("sprk_decisionrecord", column), column);
+            Assert.True(InLineage("sprk_decisionrecord", column), column);
+            Assert.True(InBuilderMap("sprk_decisionrecord", column), column);
+            Assert.False(InFamilyEdges("sprk_signal", column), column);
+            Assert.False(InLineage("sprk_signal", column), column);
+            Assert.False(InBuilderMap("sprk_signal", column), column);
+        }
+
+        Assert.Equal(EdgeKind.Stamp,
+            RecordFamilyEdges.All.Single(e => e.ChildTable == "sprk_decisionrecord" && e.LookupColumn == "sprk_regardingipfamily").EdgeKind);
+        Assert.True(InStampSources("sprk_decisionrecord"));
+        Assert.False(InStampSources("sprk_signal"));
     }
 
     /// <summary>One existing registry, as edge keys, beside the registry's view of the same shape.</summary>
@@ -366,6 +398,9 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_decisionrecord.sprk_regardingcommunication -> sprk_communication | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingdocument -> sprk_document | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingevent -> sprk_event | LineageHop | secure",
+        // UAC-r2 review: task 023 criterion 4 (accepted 2026-12-09, Decision Record only; the Signal gets neither).
+        "Filing | sprk_decisionrecord.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_decisionrecord.sprk_regardingipright -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardinginvoice -> sprk_invoice | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardinginvoiceline -> sprk_billingevent | LineageHop | secure",
         "Filing | sprk_decisionrecord.sprk_regardingmatter -> sprk_matter | Stamp | secure",
