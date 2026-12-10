@@ -1,13 +1,12 @@
 # Spaarke Legal AI Accelerator: setup and user guide (individual edition) — DRAFT for owner review
 
 > Draft 2026-11-26, from the tests to date (`notes/poc-e2e/results.md`, through Word desktop round 2). **Checked
-> 2026-12-02** against the built package (`Spaarke Legal Accelerator - Individual base v0.1.zip`, built 2026-12-02)
-> and the tests through C-2 and L-1; the changes are listed under "Accuracy check 2026-12-02" at the end. Once the
-> owner approves it, this text replaces the Word and Cowork sections of the package's *Read me first*
-> (`src/accelerators/build/package_docs.py`, `WORD_STEPS` and `render_readme`), and becomes the source for the
-> one-page quick cards. **Not done yet: the shipped *Read me first* is still the older text** (it tells Word users to
-> attach the playbook and type a request, where this guide says start with `/`). Items marked **[TO CONFIRM]** need
-> an answer from the owner or one more test.
+> 2026-12-10** against the RC1 package (`Spaarke Legal Accelerator - Individual base v1.0.0-rc.1.zip`, built
+> 2026-12-09 from master 9e02a350, 81 entries) and the RC1 skills; the changes are listed under the accuracy checks at
+> the end. The package's *Read me first* (`src/accelerators/build/package_docs.py`) carries the same install, Word
+> and Cowork steps in short form from PR #4068; this guide is the long form and the source for the one-page quick
+> cards. Items marked **[TO CONFIRM]** need an answer from the owner or one more test. The RC1 proof pass (P1–P9)
+> has not run yet, so the steps are as tested on earlier builds.
 
 ---
 
@@ -29,15 +28,13 @@ and Cowork are turned on. You use it in two places:
 | **Word** (the desktop app for Windows) | The Copilot pane inside Word | Review the contract you have open and apply the changes as tracked changes with comments. Draft from a template or precedent |
 | **Cowork** (in the Microsoft 365 Copilot app) | Copilot's workspace for longer tasks | Build a full review package (redline, clean copy, summary page) without opening Word. Review a folder of NDAs at once |
 
-Everything Copilot produces is **a draft for attorney review, not legal advice**.
-
 ## 2. Three words to keep apart
 
 People get confused because "playbook" and "skill" each mean more than one thing in Copilot.
 
 | Word | What it is | Where it lives |
 |---|---|---|
-| **Playbook file** | Our file for one document type, for example `Spaarke NDA – Mutual v1.2.docx`. This is the master you keep up to date | `Documents/Cowork/Playbooks/<document type>/` in your OneDrive |
+| **Playbook file** | Our file for one document type, for example `Spaarke NDA – Mutual v1.3.docx`. This is the master you keep up to date | `Documents/Cowork/Playbooks/<document type>/` in your OneDrive |
 | **Saved playbook** | A copy Word keeps after you choose *Save playbook*. It is **not a file**: you won't find it in OneDrive. It **does not change** when the file changes | Inside Copilot. You see the list when you choose *Review contract with a playbook* |
 | **Skill** | A procedure Copilot follows. **Microsoft's** skills come with the Legal plugin (in Word: *Review contract*, *Draft new contract from a precedent*, *Create playbook*). **Ours** run in Cowork (`/spaarke-nda-review`, `/spaarke-legal-hold-review`, `/spaarke-nda-library-review`, `/spaarke-accelerator-setup`) | Microsoft's: built into Copilot. Ours: `Documents/Cowork/Skills/` |
 
@@ -71,9 +68,10 @@ Documents/
    ├─ Playbooks/                   ← OURS. Your playbook files
    │  ├─ Start here/               ← Read me first, the custom instruction text, two agent recipes
    │  ├─ NDA/
-   │  │  ├─ Spaarke NDA – Mutual v1.2.docx                  ← for Word (attach it, or save it as a saved playbook)
-   │  │  ├─ Spaarke NDA – Mutual v1.2 (agent knowledge).docx ← for the optional agents only
-   │  │  └─ Playbook master/Spaarke NDA – Mutual v1.2.md     ← for Cowork (our skills read it)
+   │  │  ├─ Spaarke NDA – Mutual v1.3.docx                  ← for Word (attach it, or save it as a saved playbook)
+   │  │  ├─ Spaarke NDA – Mutual v1.3 (agent knowledge).docx ← for the optional agents only
+   │  │  ├─ Spaarke NDA – Receiving v1.0 …, Disclosing v1.0 … ← the same two files for one-way NDAs, one per side
+   │  │  └─ Playbook master/                                 ← for Cowork (our skills read these): the three .md masters
    │  ├─ Legal Hold Notice/        ← the same three files for the legal hold notice playbook
    │  └─ Review method/
    │     └─ Spaarke Review Method.docx  ← for the rated chart in Word (optional)
@@ -112,8 +110,9 @@ Two other folders you may notice, both **Copilot's own**. Put nothing of yours i
 4. **Save each contract playbook in Word** (once per playbook version):
    1. Open Word for Windows and any NDA.
    2. In the Copilot pane, type `/` and choose **Review contract with a playbook** → **New playbook**.
-   3. Attach `Documents/Cowork/Playbooks/NDA/Spaarke NDA – Mutual v1.2.docx` **from OneDrive** (**+** › attach a
-      cloud file), not from your PC.
+   3. Attach `Documents/Cowork/Playbooks/NDA/Spaarke NDA – Mutual v1.3.docx` **from OneDrive** (**+** › attach a
+      cloud file), not from your PC. If you review one-way NDAs, repeat steps 2–4 for the Receiving and Disclosing
+      files.
    4. When Copilot shows the playbook card, choose **Save playbook**. (If it asks what to do with the file, choose
       **Extract playbook only**.)
    5. If an older saved playbook for the same document type is in the list, delete it: **[TO CONFIRM: the owner's
@@ -139,7 +138,7 @@ Before you start, save a copy of the document under a new name (File › Save a 
 
 1. Open the contract in Word for Windows. (In the browser: **Editing › Open in Desktop App**.)
 2. In the Copilot pane, type `/` and choose **Review contract with a playbook** (or click that suggested prompt).
-3. Pick the saved playbook **with the newest version in its name** (for example *Spaarke NDA – Mutual v1.2*).
+3. Pick the saved playbook **with the newest version in its name** (for example *Spaarke NDA – Mutual v1.3*; for a one-way NDA, Receiving or Disclosing, for the side you represent).
    No saved playbook yet? Choose **New playbook** and attach the file from `Cowork/Playbooks/<type>/`.
 4. Wait. A review takes about 3 to 5 minutes. Copilot lists each topic as acceptable, needs review or not
    acceptable, with a suggested edit.
@@ -193,7 +192,8 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 4. Cowork shows the review in the chat: the topics that need attention (🔴 must change, 🟡 acceptable fallback or
    small difference) and the list of changes. With *Review first*, one card asks you to approve the changes; with
    *Straight to the redline*, it builds at once. If a card offers email, choose **No email**.
-5. It builds five files: an internal redline with a summary page and a comment on each change, an external redline
+5. The legal hold review saves one redline next to the original, with a colour-coded Review summary on page 1.
+   The NDA review builds five files: an internal redline with a summary page and a comment on each change, an external redline
    without comments, a clean copy, a review dashboard and an Excel audit pack. They're saved in this task's Cowork
    output folder, and the reply ends with a card for each one; they're also listed under **Output** on the right.
    - **Click the redline card** to open it in Word on the right, with the tracked changes and comments. **Open in
@@ -220,9 +220,12 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
 
 - **The playbook file is the master.** When you receive a new version, extract the new package into `Documents`
   (replace the files). Cowork uses the new file straight away; agents within about 15 minutes.
+- **Extracting deletes nothing.** After an update, delete each older playbook version from `Cowork/Playbooks/`
+  (for example Mutual v1.2 once you have v1.3): the Word file, the *(agent knowledge)* copy and the `.md` in
+  *Playbook master*. Then run `/spaarke-accelerator-setup` again.
 - **Word does not.** A saved playbook is a copy taken when you saved it. For each new version: save the new file as
   a saved playbook (section 5, step 4) and **delete the old one**.
-- The version is in every name (*v1.2*). If the saved playbook's version doesn't match the file in
+- The version is in every name (*v1.3*). If the saved playbook's version doesn't match the file in
   `Cowork/Playbooks/`, it is out of date.
 - Keep only the current file. Copilot's search finds old copies anywhere in your OneDrive, so don't keep copies or
   old versions next to them, and don't rename the files.
@@ -271,8 +274,19 @@ Attach the policy (for example `Acme NDA Approval and Signature Authority Policy
    `(agent knowledge)` files, and its *Read me first* says "Agents are optional". This guide (and the standing rule
    that agents belong to the advanced tiers only) says the base is files only. One of them has to change: drop the
    recipes and agent-knowledge files from the base build, or say in this guide that the base includes them.
-8. **The shipped *Read me first* is still the old text.** Once you approve this guide, it goes into
-   `package_docs.py` by its own PR to master.
+8. **Read me first:** brought in line with this guide by PR #4068 (2026-12-10). The RC1 zips built on 2026-12-09
+   still carry the old text until they are rebuilt after that PR merges.
+
+## Giving the accelerator to a new user (owner note, not part of the guide)
+
+1. Check their prerequisites (§5 step 1). Nothing to install and no tenant upload: the base edition is files only.
+2. Send the install zip, `Spaarke Legal Accelerator - Individual base v<version>.zip`, and point them to *Start
+   here/Spaarke – Read me first.docx* inside it (or this guide once approved). For a trial, also send
+   `Spaarke test documents v<version>.zip`, extracted into `Documents/`. Never send `answer-key/`.
+3. They follow §5: extract, wait and check the four skills, run `/spaarke-accelerator-setup`, save the contract
+   playbooks in Word.
+4. A first run to check it works: `/spaarke-nda-review` in Cowork on `Brightwater Mutual NDA.docx` from the test
+   documents, and the same NDA in Word with the saved playbook.
 
 ## Accuracy check 2026-12-02 (what changed in this draft)
 
@@ -288,3 +302,16 @@ Checked against the built zip (entries listed from the file) and the tests throu
 | §9, §10 | — | Output places updated; three new troubleshooting rows | C-2, L-1 |
 | §7, §9, §10 (later 2026-12-02) | Saved next to the original | Cowork output folder; file cards; one-click preview on the right; color tables; *Straight to the redline*. **Depends on PR #3547 merging and a fresh re-test** | D-1 |
 | Unchanged and still right | §2–§4 (names, folders, the four skills, playbook files v1.2 and Legal Hold v1.0, Start here contents), §6 Word steps, §8 | | zip listing; Word rounds 1–2 |
+
+## Accuracy check 2026-12-10 (RC1)
+
+Checked against the RC1 install zip (entries listed from the file) and the RC1 skills' SKILL.md.
+
+| Section | Was | Now | Evidence |
+|---|---|---|---|
+| Header | Read me first still the old text | Read me first carries the same steps (PR #4068) | #4068 |
+| §1 | "a draft for attorney review, not legal advice" | Removed | Owner 2026-12-04: no disclaimers |
+| §2, §4, §5, §6, §8 | NDA Mutual v1.2 only | Mutual v1.3, plus Receiving v1.0 and Disclosing v1.0 for one-way NDAs | zip listing; #3855, #3974 |
+| §8 | Replace files on update | Extracting deletes nothing: delete older playbook versions, then run setup again | v1.2 deleted in #3974 |
+| §7 | Depends on #3547 and a re-test | #3547 merged; five files in the task output folder and cards match the RC1 skill. Legal Hold still saves next to the original. Re-test is P3/P6 | SKILL.md §Deliver |
+| Owner note | — | Giving the accelerator to a new user | — |
