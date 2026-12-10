@@ -56,7 +56,11 @@ public sealed class RunArgumentsStartValidationSeamTests
         var matter = Guid.NewGuid();
         var check = Check(Schema, new()
         {
-            ["matterId"] = matter.ToString(), ["requestType"] = "3", ["urgent"] = "true", ["dueBy"] = "2026-12-31", ["focus"] = "indemnity",
+            ["matterId"] = matter.ToString(),
+            ["requestType"] = "3",
+            ["urgent"] = "true",
+            ["dueBy"] = "2026-12-31",
+            ["focus"] = "indemnity",
         });
 
         check.IsValid.Should().BeTrue();
@@ -229,7 +233,9 @@ public sealed class RunArgumentsStartValidationSeamTests
 
         var untyped = RunInputContext.Serialize([document], RunArguments.FromStringMap(new Dictionary<string, string>
         {
-            ["userId"] = "x", ["onBehalfOf"] = "y", ["matterDescription"] = ValueSentinel,
+            ["userId"] = "x",
+            ["onBehalfOf"] = "y",
+            ["matterDescription"] = ValueSentinel,
         }));
         untyped.Should().NotContain("userId").And.NotContain("onBehalfOf").And.NotContain(ValueSentinel);
         RunInputContext.Read(untyped).Arguments["matterDescription"].Length.Should().Be(ValueSentinel.Length);
