@@ -20,6 +20,7 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-35 | IP create wizard: family lookup cannot search by reference number (task 042) | IP module (wizard / lookups) | #4097 |
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
 | DEF-33 | Writer-only columns not refused on the chat-confirm update path, platform-wide (IP example: sprk_localfields) | Chat/AI update path owners; uac-r2 | #4076 |
 | DEF-30 | Family push: party-row propagation executor (task 035 D1) | IP module / rules engine R4 (task 037) | #4071 |
