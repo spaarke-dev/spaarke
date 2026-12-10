@@ -39,7 +39,7 @@
 | 035 | Inherited vs local fields and family propagation with Confirm (FR-13, FR-20) | 1 | 🔲 [open] | 034 | W7 |
 | 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | 🔲 [open] | 022, 024, 025, 026, 035 | W8 |
 | 037 | Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02) | 1 | 🔲 [open] | 036 | W9 |
-| 040 | Matter Management: IP areas, patent and family forms, views (FR-24) | 1 | 🔲 [open] | 012, 013, 014, 016 | W7 |
+| 040 | Matter Management: IP areas, patent and family forms, views (FR-24) | 1 | 🟡 [merged; owner: add 11 IP tables to the Matter Management app in the app designer, UI hand check; re-run Deploy-IpMatterManagementUi.ps1 -Apply after 050 for the two date fields] | 012, 013, 014, 016 | W7 |
 | 041 | Console IP section with a grid filterable by type (FR-25) | 1 | ✅ [done] | 021 | W7 |
 | 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🔲 [open] | 041, 028 | W8 |
 | 043 | Family wizard code page on SprkModal (FR-19, FR-26, NFR-07) | 1 | 🔲 [open] | 037, 028 | W10 |
