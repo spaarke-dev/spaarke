@@ -47,6 +47,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
+using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
 using Sprk.Provisioning.ControlPlane.Handlers.Credentials;
@@ -854,6 +855,8 @@ builder.Services.AddHttpClient<IDataverseGuestUserWriter, DataverseWebApiGuestUs
 builder.Services.AddScoped<H11UserProvisioningHandler>();
 // P2 B: H11b — the Model 1 guest external flag (after H11; same identity; H11's timeouts).
 builder.Services.AddH11bGuestExternalFlagHandler();
+// P3: H11c — the Billing Administrator role step (after H9, H7b, H11b; H7b's Dataverse identity, H11b's flagged-user list).
+builder.Services.AddH11cBillingAdminRoleHandler();
 
 // Task 072 (Batch 3F): H12c runtime references handler + ONE collaborator
 // seam (IModelDeploymentReferenceWriter = DataverseWebApiModelDeployment

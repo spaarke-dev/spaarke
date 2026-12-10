@@ -310,6 +310,24 @@ public static class HandlerRunInputs
                 // P2-C: either key marks a run against an existing stamp (as in H2a and POST /api/runs) — never fresh.
                 RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
             ],
+            [HandlerIds.H11c] =
+            [
+                // The stamp's directory: the tenant the Worker and the BFF app registration sign in to.
+                Tenant,
+                // The stamp BFF whose flagged-user placement setting check 4 reads (production slot, name only).
+                Subscription,
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                // The environment whose roles it checks and edits, as the BFF app registration (H7b's identity).
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                RunInput.Output(nameof(InterStepState.BffAppRegId)),
+                // Absent or false = skipped (eBilling not deployed): never a missing-input failure.
+                RunInput.Output(nameof(InterStepState.EbillingDeployed), required: false),
+                // uac-r2 ruling 5: the deployed build's commit and required-ancestors map (H9). Absent = the ancestry gate.
+                RunInput.Output(nameof(InterStepState.BffSourceSha), required: false),
+                RunInput.Output(nameof(InterStepState.BffRequiredAncestors), required: false),
+                RunInput.Output(nameof(InterStepState.BffBuildId), required: false),   // evidence only
+            ],
             [HandlerIds.H12a] =
             [
                 Tenant,

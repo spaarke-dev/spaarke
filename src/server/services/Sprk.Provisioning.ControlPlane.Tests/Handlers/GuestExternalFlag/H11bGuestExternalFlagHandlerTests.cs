@@ -1732,6 +1732,11 @@ public sealed class H11bGuestExternalFlagHandlerTests
                 : new GuestSystemUserListOutcome.Listed(_listed.Values.ToList()));
         }
 
+        // P3 (H11c's flagged-user list): H11b never calls it.
+        public Task<FlaggedExternalSystemUserListOutcome> ListFlaggedExternalSystemUsersAsync(
+            string environmentUrl, string tenantId, CancellationToken ct)
+            => throw new InvalidOperationException("H11b does not list flagged users.");
+
         public Task<GuestSystemUserLookupOutcome> GetAsync(string environmentUrl, string tenantId, Guid systemUserId, CancellationToken ct)
         {
             GetCalls.Add(systemUserId);

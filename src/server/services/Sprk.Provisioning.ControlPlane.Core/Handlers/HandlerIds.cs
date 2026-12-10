@@ -6,7 +6,7 @@
 //
 // PURPOSE:
 //   Single source of truth for every HandlerId literal used across the L2
-//   control plane: DagAdvancer's dependency-DAG map, each of the 23 handler
+//   control plane: DagAdvancer's dependency-DAG map, each of the 24 handler
 //   classes' own HandlerId-backing const, the keyed-DI registration surface
 //   (HandlerDispatchRegistrationModule), and (task 102) the dispatcher's
 //   envelope-driven GetKeyedService<IProvisioningHandler> resolution.
@@ -17,7 +17,7 @@
 //   DagAdvancer's dependency map is string-keyed.
 //
 // DISPATCHABLE VS SUB-STEP:
-//   23 of the 25 handler ids are independently enqueued via
+//   24 of the 26 handler ids are independently enqueued via
 //   HandlerEnvelope.HandlerId and therefore need a keyed DI registration --
 //   these are <see cref="Dispatchable"/>. The remaining two (H14a, and H14m since
 //   task 263) are orchestrated IN-PROCESS by H14IntegrationWiringHandler (ONE
@@ -118,6 +118,16 @@ public static class HandlerIds
     /// </summary>
     public const string H11b = "H11b";
 
+    /// <summary>
+    /// H11c -- the "Spaarke Billing Administrator" role step (P3; a port of scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1
+    /// as its -Verify equivalent with the script's own planned writes): the placement pre-check (the External Collaborators
+    /// default team, Entra group teams, the flagged-user walk), placement automation on (the deployed BFF contains #3786 and
+    /// its placement writes are on — else a named manual gate), then the role's privileges, the D-185 sprk_ruleset Read
+    /// strip and Core User's O-6 Reads, each read back. Never creates the role. Runs only when eBilling is deployed
+    /// (InterStepState.EbillingDeployed); Model 2: skipped. Runs after H9, H7b and H11b; H13 waits for it.
+    /// </summary>
+    public const string H11c = "H11c";
+
     /// <summary>H12a -- AI seed chain.</summary>
     public const string H12a = "H12a";
 
@@ -158,6 +168,6 @@ public static class HandlerIds
     /// </summary>
     public static readonly IReadOnlyList<string> Dispatchable =
     [
-        H0, H05, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11, H11b, H12a, H12b, H12c, H13, H14,
+        H0, H05, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11, H11b, H11c, H12a, H12b, H12c, H13, H14,
     ];
 }

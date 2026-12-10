@@ -7,6 +7,8 @@
 //
 //   List:   GET systemusers?$select=…&$filter=contains(domainname,'%23EXT%23') (all pages; '#' URL-encoded, else the
 //           URL ends at a fragment and the filter is silently dropped — the script's lesson)
+//   Flagged (P3, H11c): GET systemusers?$select=systemuserid,_businessunitid_value&$filter=<flag> eq true (all pages;
+//           read-only — the Billing Administrator role step's placement walk)
 //   Get:    GET systemusers({id})?$select=…                     (404 → NotFound)
 //   Find:   GET systemusers?$select=…&$filter=azureactivedirectoryobjectid eq {oid}
 //           — a query, NEVER the alternate-key read systemusers(azureactivedirectoryobjectid=…), which ADDS a member of
@@ -122,6 +124,76 @@ public sealed class DataverseWebApiGuestSystemUserStore : IGuestSystemUserStore
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new GuestSystemUserListOutcome.Failure($"Dataverse Web API error: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<FlaggedExternalSystemUserListOutcome> ListFlaggedExternalSystemUsersAsync(
+        string environmentUrl, string tenantId, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(environmentUrl, UriKind.Absolute, out var envUri))
+        {
+            return new FlaggedExternalSystemUserListOutcome.Failure($"Environment URL '{environmentUrl}' is not an absolute URI.");
+        }
+
+        try
+        {
+            var token = await AcquireTokenAsync(envUri, tenantId, cancellationToken).ConfigureAwait(false);
+            var users = new List<FlaggedExternalSystemUser>();
+            Uri? next = new(envUri, $"/api/data/v9.2/systemusers?$select=systemuserid,_businessunitid_value&$filter={ExternalColumn} eq true");
+            for (var page = 0; next is not null; page++)
+            {
+                if (page >= MaxPages)
+                {
+                    return new FlaggedExternalSystemUserListOutcome.Failure(
+                        $"More than {MaxPages} pages of flagged systemusers; refusing a partial list.");
+                }
+                using var request = new HttpRequestMessage(HttpMethod.Get, next);
+                ApplyHeaders(request, token);
+                request.Headers.TryAddWithoutValidation("Prefer", "odata.maxpagesize=5000");
+                using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    return new FlaggedExternalSystemUserListOutcome.Failure(
+                        $"GET systemusers (flagged) failed: {(int)response.StatusCode} {response.StatusCode}. Body: {Truncate(body, 300)}");
+                }
+                using var doc = JsonDocument.Parse(body);
+                if (!doc.RootElement.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
+                {
+                    return new FlaggedExternalSystemUserListOutcome.Failure("GET systemusers (flagged) returned no 'value' array.");
+                }
+                foreach (var value in values.EnumerateArray())
+                {
+                    var id = value.TryGetProperty("systemuserid", out var idProp) && Guid.TryParse(idProp.GetString(), out var parsed)
+                             && parsed != Guid.Empty
+                        ? parsed
+                        : throw new InvalidOperationException("A flagged systemuser row has no usable 'systemuserid'.");
+                    Guid? unit = value.TryGetProperty("_businessunitid_value", out var buProp) && buProp.ValueKind == JsonValueKind.String
+                                 && Guid.TryParse(buProp.GetString(), out var bu) && bu != Guid.Empty
+                        ? bu
+                        : null;
+                    users.Add(new FlaggedExternalSystemUser(id, unit));
+                }
+                next = doc.RootElement.TryGetProperty("@odata.nextLink", out var link) && link.GetString() is { Length: > 0 } nextLink
+                    ? new Uri(nextLink)
+                    : null;
+                if (next is not null && !string.Equals(next.GetLeftPart(UriPartial.Authority), envUri.GetLeftPart(UriPartial.Authority),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    // The token is sent with every page: never to another host.
+                    return new FlaggedExternalSystemUserListOutcome.Failure("GET systemusers (flagged) returned a next page on another host.");
+                }
+            }
+            return new FlaggedExternalSystemUserListOutcome.Listed(users);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new FlaggedExternalSystemUserListOutcome.Failure("GET systemusers (flagged) timed out.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new FlaggedExternalSystemUserListOutcome.Failure($"Dataverse Web API error: {ex.GetType().Name}: {ex.Message}");
         }
     }
 
