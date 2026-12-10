@@ -3402,3 +3402,40 @@ The Financials section now shows approved spend (Total Spend to Date) and, with 
 **Related**: D-14, D-103, D-104, task 203, task 204
 
 ---
+
+### ISS-072 — Invoice date hint shows the next day for users at UTC+12 and later
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-10 |
+| **Source** | Codex review comment on PR #4054 (task 208) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4061 |
+
+**Description**
+
+`sprk_document.sprk_invoicedatehint` is a date-only column with UserLocal behavior. Task 208's `InvoiceAttachmentClassificationJobHandler` writes the extracted invoice date at 12:00 UTC.
+
+- This replaced midnight UTC, which showed the previous day west of UTC (review finding F1).
+- Noon UTC shows the right calendar day from UTC-12 to UTC+11, but the next day at UTC+12 and later.
+- Example: an extracted 2026-11-30 shows as 2026-12-01 in the Invoice Review Queue for a user at UTC+13.
+
+The only fully correct fix is DateOnly behavior on the column.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Document/Entity.xml`, attribute `sprk_invoicedatehint` (~line 3644)
+- `src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/InvoiceAttachmentClassificationJobHandler.cs`, the `ColDateHint` write (~line 513)
+
+**Suggested fix**
+
+1. Add an idempotent script under `scripts/ebilling` that sets DateTimeBehavior to DateOnly. This is one-way; only this job writes the column. The dev apply needs the owner's OK and uac-r2 notices.
+2. Update Entity.xml from an export.
+3. Change the handler to write midnight with Unspecified kind, and update its test.
+
+**Estimated effort**: 1-2 hours
+**Blockers**: PR #4054 merged
+**Related**: EB-D-281, task 208, PR #4054
+
+---
