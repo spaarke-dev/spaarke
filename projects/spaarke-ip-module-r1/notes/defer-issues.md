@@ -20,6 +20,7 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | PLANNED: task 032 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-23 | Playbook System runs create tasks app-only under any regarding record (uac-r2, task 032 review; predates IP) | [#4032](https://github.com/spaarke-dev/spaarke/issues/4032) | OPEN: playbook owners |
 
 ## DEF-1 — `sprk_importbatchid` on the family and the right
 
@@ -302,3 +303,9 @@ Task 032 wired IP family and right as BFF regarding targets (both RegardingLooku
 **Found**: 2026-12-09, task 032. **GitHub Issue**: #4024. **Status**: open.
 
 (1) `EventsCapability` takes an integer `RegardingRecordType` 0-7 (no service request, no IP); adding IP codes is a client contract change for the events UI. (2) `AssignedToDefaults` has no responsible-contact column for a family or right, so a task under a right gets `todo_unassigned` unless the caller names someone. Both belong to the IP UI tasks (040-043). Evidence: `notes/task-032-notes.md` D3, D4.
+
+## DEF-23 — Playbook System runs create tasks under any regarding record without a rights check
+
+**Found**: 2026-12-09, uac-r2 review of task 032. **GitHub Issue**: #4032. **Status**: open (cross-project; predates IP).
+
+A System run (no acting user) creates a task app-only under the template's regarding record, matters included, and the id can come from upstream node output. IP targets are refused (`task_regarding_ip_needs_a_person`); every other target is unchanged. Owner of the next step: playbook / action-engine owners. Evidence: `CreateTaskNodeExecutor.cs` ~:144, `notes/task-032-notes.md`.
