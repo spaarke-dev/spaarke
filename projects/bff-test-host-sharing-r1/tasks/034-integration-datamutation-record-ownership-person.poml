@@ -28,6 +28,7 @@
       <file role="modify">tests/integration/data-mutation/RecordOwnership/TodoOwnershipParityTests.cs</file>
       <file role="modify">tests/integration/data-mutation/CreatorPerson/RecordCreatorPersonStampTests.cs</file>
       <file role="modify">tests/integration/data-mutation/DocumentModifiedByPerson/DocumentModifierPersonToleranceTests.cs</file>
+      <file role="modify">tests/integration/data-mutation/RouteBudgets/RouteCallBudgetTests.cs</file>
       <file role="modify">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</file>
       <file role="canonical-reference">tests/integration/data-mutation/OfficeVersionSave/OfficeVersionSaveRevertTests.cs</file>
       <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs</file>

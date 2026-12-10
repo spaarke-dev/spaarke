@@ -513,6 +513,11 @@
       "reason": "baseline 2026-12-09, converted in task 034"
     },
     {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RouteBudgets.RouteCallBudgetTests",
+      "maxHosts": 2,
+      "reason": "measured 2026-12-09 (added on master by bff-performance-r1 task 021 while Phase 0 was open), converted in task 034"
+    },
+    {
       "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue2762_AuthFailureLogTests",
       "maxHosts": 2,
       "reason": "baseline 2026-12-09, converted in task 035"

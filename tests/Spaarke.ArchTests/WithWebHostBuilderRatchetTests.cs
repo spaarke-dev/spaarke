@@ -271,6 +271,11 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeSaveConfirmsSuggestedFilingTests.cs"] = (1, "013"),
 
+        // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
+        // added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open.
+        // Citation: ADR-038 Amendment A1; spec FR-12.
+        ["tests/integration/data-mutation/RouteBudgets/RouteCallBudgetTests.cs"] = (1, "034"),
+
         // Reason: the test adds a per-test capturing logger provider and a rate-limit setup with a derived host (log capture,
         // P1). Not named in task 042's file list; assigned to 042 here (Regression namespace).
         // Citation: ADR-038 Amendment A1; spec FR-12.
