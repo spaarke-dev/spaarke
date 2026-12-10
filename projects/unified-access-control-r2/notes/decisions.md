@@ -1343,3 +1343,14 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The only failing check, Dependencies audit, is master-wide: new HIGH GHSA-jhxf-6qff-p2jg on transitive Microsoft.Bcl.Cryptography 10.0.2, tracked by quality alert #3950. Not from #4025.
   - Rules-engine lands second and deletes the 4 OPEN entries.
   - The dev live role apply still needs the owner's go. ACME steps sent to provisioning-r1.
+- **2026-12-10: candidate 74 BUILT** on the owner's "Yes, build 74": 7fc6201c40 = live 98b63bd83c + master a575733be4 (worktree C:/wtdep74). The only conflict, projects/INDEX.md, was resolved by keeping both rows.
+  - Edge check: the new names `sprk_document.sprk_relatedcommunication` (Lookup) and `sprk_sourcetype` option 659490004 exist on DEV. No appsettings or JobTypeName change.
+  - Release build clean. ArchTests 3189/3189. Focused BFF tests (post-send, RAG, attach, relocation, send contract, rules, processing job, record table rules, workforce scheme) 2364/2364.
+- **2026-12-10: rules-engine Official release ownership** (owner decided in their session: Official rules releases are root-BU product content). ACCEPTED in principle; consistent with owner round 136. Conditions:
+  1. A NEW named memberless Owner team in the root BU with its own config key and name (not "Restricted Content Owners").
+  2. Its role is Read Basic on sprk_ruleset and sprk_storedfile only, plus a guard.
+  3. Importer, Official scope only, single call site; AnswerIsRootBusinessUnit stays a refusal elsewhere.
+  4. Fail closed, no fallback.
+  5. Reads only through the BFF.
+  6. Provisioning creates the team per environment; the DEV team is the owner's live step.
+  7. Two passes. Next candidate (after 74).
