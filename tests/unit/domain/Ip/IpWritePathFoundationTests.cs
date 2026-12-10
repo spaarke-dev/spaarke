@@ -104,6 +104,41 @@ public class IpWritePathFoundationTests
         result.AdditionalColumns[IpIdentity.DiscriminatorColumn].Should().Be(IpIdentity.BaseDiscriminator);
     }
 
+    /// <summary>A reader that answers one office row with the given ST.3 code (any other record: missing).</summary>
+    private static InvoiceFamilyCoreRecordGuard.RecordLookup OfficeReader(string code) => (table, id, columns, _) =>
+        Task.FromResult<Entity?>(table == "sprk_countryregion_ref" && id == Office
+            ? new Entity(table, id) { ["sprk_st3code"] = code }
+            : null);
+
+    [Theory]
+    [InlineData("EP 23 123 456.7")]
+    [InlineData("23 123 456.7")]
+    public async Task IdentityDerive_ReadsTheRightsOffice_AndKeysTheOfficeCanonicalNumber(string printed)
+    {
+        // DEF-27 (#4057): both spellings of one EP application write the same identity number, so the alternate key refuses the second.
+        var result = await IpIdentity.DeriveAsync(
+            Right((IpIdentity.ApplicationNumberColumn, printed), (IpIdentity.OfficeColumn, Office)), OfficeReader("ep"), CancellationToken.None);
+
+        result.Refusal.Should().BeNull();
+        result.AdditionalColumns[IpIdentity.IdentityNumberColumn].Should().Be("231234567");
+        result.AdditionalColumns[IpIdentity.ApplicationNumberNormColumn].Should().Be(IpNumberNormalizer.Normalise(printed), "the norm column keeps the printed form");
+    }
+
+    [Fact]
+    public async Task IdentityDerive_WhenTheOfficeCannotBeRead_IsUndecided_AndWhenItDoesNotExist_IsNotFound()
+    {
+        InvoiceFamilyCoreRecordGuard.RecordLookup unreadable = (table, id, _, _) => Task.FromResult<Entity?>(new Entity(table, id));
+        var undecided = await IpIdentity.DeriveAsync(
+            Right((IpIdentity.ApplicationNumberColumn, "23 123 456.7"), (IpIdentity.OfficeColumn, Office)), unreadable, CancellationToken.None);
+        undecided.Refusal!.IsUndecided.Should().BeTrue("an office that could not be read never keys the plain form (fail closed)");
+        undecided.Refusal.Code.Should().Be(IpErrorCodes.CheckFailed);
+
+        var missing = await IpIdentity.DeriveAsync(
+            Right((IpIdentity.ApplicationNumberColumn, "23 123 456.7"), (IpIdentity.OfficeColumn, Office)), FilingTypeReader("UP"),
+            CancellationToken.None);
+        missing.Refusal!.ParentUnavailable.Should().BeTrue("an office that does not exist is the uniform not-found");
+    }
+
     [Fact]
     public async Task SeamsAndAllocator_WithNoCaller_AdmitEveryRow()
     {
@@ -125,20 +160,53 @@ public class IpWritePathFoundationTests
     // Identity derive (FR-10; acceptance criterion 11, option 1: the printed form is compared)
     // =====================================================================================
 
+    // DEF-27 (#4057): the identity number is office-canonical, so one number typed two ways is ONE identity at its office; the
+    // normalised application number column keeps the form as printed.
     [Theory]
-    [InlineData("EP 23 123 456.7", "EP231234567")]
-    [InlineData("23 123 456.7", "231234567")]
-    public void Derive_TheTwoPrintedFormsOfOneNumber_AreTwoIdentities_AsPrinted(string printed, string expected) =>
-        IpIdentity.Derive(printed, null, null).IdentityNumber.Should().Be(expected);
+    [InlineData("EP", "EP 23 123 456.7", "EP231234567")]
+    [InlineData("EP", "23 123 456.7", "231234567")]
+    public void Derive_TheTwoPrintedFormsOfOneEpNumber_AreOneIdentity_TheNormColumnKeepsThePrintedForm(
+        string office, string printed, string normalisedAsPrinted)
+    {
+        var values = IpIdentity.Derive(office, printed, null, null);
+
+        values.IdentityNumber.Should().Be("231234567");
+        values.ApplicationNumberNorm.Should().Be(normalisedAsPrinted);
+    }
+
+    [Theory]
+    [InlineData("PCT/US2023/050012", "PCTUS2023050012")]
+    [InlineData("US2023/050012", "2023050012")]
+    public void Derive_TheTwoPrintedFormsOfOnePctNumber_AreOneIdentity_AtWo(string printed, string normalisedAsPrinted)
+    {
+        var values = IpIdentity.Derive("WO", printed, null, null);
+
+        values.IdentityNumber.Should().Be("US2023050012");
+        values.ApplicationNumberNorm.Should().Be(normalisedAsPrinted);
+    }
+
+    [Fact]
+    public void Derive_AnotherOfficesPrefix_IsKept_AndARightWithNoOffice_KeysThePlainForm()
+    {
+        IpIdentity.Derive("DE", "EP 23 123 456.7", null, null).IdentityNumber.Should().Be("EP231234567");
+        IpIdentity.Derive(null, "EP 23 123 456.7", null, null).IdentityNumber.Should().Be("EP231234567");
+    }
+
+    [Fact]
+    public void Derive_TheInternationalNumber_IsOfficeCanonicalToo_WhenThereIsNoApplicationNumber()
+    {
+        IpIdentity.Derive("WO", null, "PCT/US2023/050012", null).IdentityNumber
+            .Should().Be(IpIdentity.Derive("WO", null, "US2023/050012", null).IdentityNumber).And.Be("US2023050012");
+    }
 
     [Fact]
     public void Derive_TheUsLabel_IsDropped_SoBothSpellingsAreOneIdentity() =>
-        IpIdentity.Derive("US 17/123,456", null, null).IdentityNumber.Should().Be(IpIdentity.Derive("17123456", null, null).IdentityNumber);
+        IpIdentity.Derive("US", "US 17/123,456", null, null).IdentityNumber.Should().Be(IpIdentity.Derive("US", "17123456", null, null).IdentityNumber);
 
     [Fact]
     public void Derive_TheApplicationNumberWinsOverTheInternationalNumber()
     {
-        var values = IpIdentity.Derive("17/123,456", "PCT/US2023/012345", null);
+        var values = IpIdentity.Derive("US", "17/123,456", "PCT/US2023/012345", null);
 
         values.IdentityNumber.Should().Be("17123456");
         values.InternationalNumberNorm.Should().Be("PCTUS2023012345");
@@ -149,11 +217,14 @@ public class IpWritePathFoundationTests
     [InlineData("  ", "BASE")]
     [InlineData(" up ", "UP")]
     public void Derive_TheDiscriminator_IsThePartUpperCased_ElseBase(string? part, string expected) =>
-        IpIdentity.Derive("1", null, part).Discriminator.Should().Be(expected);
+        IpIdentity.Derive("EP", "1", null, part).Discriminator.Should().Be(expected);
 
-    [Fact]
-    public void Derive_ARightWithNoNumber_HasNoIdentityNumber_SoItIsNotKeyed() =>
-        IpIdentity.Derive(null, "  ", null).IdentityNumber.Should().BeNull();
+    [Theory]
+    [InlineData(null)]
+    [InlineData("EP")]
+    [InlineData("WO")]
+    public void Derive_ARightWithNoNumber_HasNoIdentityNumber_SoItIsNotKeyed(string? office) =>
+        IpIdentity.Derive(office, null, "  ", null).IdentityNumber.Should().BeNull();
 
     // =====================================================================================
     // Key path and duplicate query (acceptance criterion 12)

@@ -100,7 +100,69 @@ public static class IpNumberNormalizer
             forms.Add(pct);
         }
 
+        // DEF-27 (#4057): the identity form is always one of the forms, so a mail match finds a right by its identity number.
+        if (IdentityNumber(office, printed) is { } identity && !forms.Contains(identity, StringComparer.Ordinal))
+        {
+            forms.Add(identity);
+        }
+
         return forms;
+    }
+
+    /// <summary>
+    /// DEF-27 (#4057; FR-10): the office-canonical identity number of a right at <paramref name="officeSt3Code"/>, so one
+    /// application number typed two ways keys one right. The identity alternate key, the create's duplicate confirmation and
+    /// onboarding's in-batch duplicate check all use this; the printed and the <see cref="Normalise"/> columns are unchanged.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Rules</b>, applied to the <see cref="Normalise"/> result (null input stays null, so a right with no number is not keyed):</para>
+    /// <list type="number">
+    /// <item><b>The right's own office prefix is removed.</b> When the number starts with the office's two-letter ST.3 code followed by a
+    /// digit, the code is removed (<c>EP</c>: <c>EP23123456.7</c> and <c>23123456.7</c> both give <c>231234567</c>). A prefix of a
+    /// DIFFERENT office is never removed (<c>DE…</c> at <c>EP</c> stays <c>DE…</c>). <c>US</c> needs nothing more: <see cref="Normalise"/>
+    /// already drops it.</item>
+    /// <item><b>At <c>WO</c>, the <c>PCT</c> marker is removed</b> and the receiving office kept: <c>PCT/US2023/050012</c> and
+    /// <c>US2023/050012</c> both give <c>US2023050012</c> (built from the printed text, because <see cref="Normalise"/> would drop the
+    /// <c>US</c> receiving office of the bare form). A marker with no receiving office (<c>PCT/2023/050012</c>) gives the bare digits,
+    /// as <c>2023/050012</c> does. Then rule 1 (a leading <c>WO</c> is removed).</item>
+    /// <item><b>No office</b> (null, or not two ASCII letters): the <see cref="Normalise"/> result, unchanged.</item>
+    /// </list>
+    /// <para>Idempotent per office. The result is always one of the forms <see cref="NormaliseForOffice"/> returns for the same office
+    /// and number. Pure; no I/O.</para>
+    /// </remarks>
+    /// <param name="officeSt3Code">The right's office, as its WIPO ST.3 code (two letters, any case).</param>
+    /// <param name="printed">The number as printed.</param>
+    public static string? IdentityNumber(string? officeSt3Code, string? printed)
+    {
+        var normalised = Normalise(printed);
+        if (normalised is null)
+        {
+            return null;
+        }
+
+        var office = officeSt3Code?.Trim().ToUpperInvariant();
+        if (office is not { Length: 2 } || !char.IsAsciiLetter(office[0]) || !char.IsAsciiLetter(office[1]))
+        {
+            return normalised;
+        }
+
+        if (office == "WO")
+        {
+            // The PCT form of the number, built from the printed text when it carries no PCT marker (keeps a US receiving office).
+            var pct = normalised.StartsWith("PCT", StringComparison.Ordinal) ? normalised : Normalise("PCT/" + printed)!;
+            if (pct.Length > 3 && char.IsAsciiDigit(pct[3]))
+            {
+                normalised = pct[3..];
+            }
+            else if (pct.Length > 5 && char.IsAsciiLetter(pct[3]) && char.IsAsciiLetter(pct[4]) && char.IsAsciiDigit(pct[5]))
+            {
+                normalised = pct[3..];
+            }
+        }
+
+        return normalised.Length > 2 && normalised.StartsWith(office, StringComparison.Ordinal) && char.IsAsciiDigit(normalised[2])
+            ? normalised[2..]
+            : normalised;
     }
 
     /// <summary>
