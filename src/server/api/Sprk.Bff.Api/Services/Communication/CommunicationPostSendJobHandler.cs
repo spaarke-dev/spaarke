@@ -331,7 +331,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;
             }
-            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code == "ARCHIVE_NOT_CONFIGURED")
+            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code is "ARCHIVE_NOT_CONFIGURED" or "ATTACHMENT_NOT_FOUND" or "ATTACHMENT_MISSING_SPE_REF")
             {
                 LogArchiveFailedFinal(job, id, ex.GetType().Name, ex.Code);
                 archiveFailure = JobOutcome.Poisoned(job.JobId, JobType, $"{ex.GetType().Name} {ex.Code}", job.Attempt, stopwatch.Elapsed);

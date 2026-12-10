@@ -423,6 +423,21 @@ public partial class CommunicationPostSendTests
         h.Bells.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("ATTACHMENT_NOT_FOUND", 404)]
+    [InlineData("ATTACHMENT_MISSING_SPE_REF", 422)]
+    public async Task TheJob_ASentAttachmentIsGoneAfterTheSend_BellsAtOnce_WithoutRetries(string code, int status)
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        var job = h.PostSendJobs.Single(); // first delivery: a retry cannot bring the attachment back
+        h.UploadFault = new SdapProblemException(code, "Attachment unavailable", "the attachment cannot be read", status);
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        h.Bells.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task TheJob_ASharedMailboxSendWithNoSender_RaisesNoBell()
     {
