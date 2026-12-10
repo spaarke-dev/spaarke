@@ -401,22 +401,28 @@ internal static partial class RecordTableRules
             WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
             GenericCreateOnlyRefused = true,
         },
-        // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the run row's two person columns, the starter
-        // (sprk_triggeredby) and the person the run acts on behalf of (sprk_onbehalfofuser), each let that person read the run's full output
-        // (PlaybookRunRecordStore.DecideReadAsync, FR-15). Only PlaybookRunRecordStore writes them, from a verified source, and it reaches
-        // Dataverse through IGenericEntityService, which asks no refusal. So every generic writer that asks InheritedAccessPermission.RefuseAppOnlyWrite
-        // (the Update Record node, a playbook's output mapping, the field-mapping push) is refused a payload naming either, for every identity:
-        // an app-only node of a System run could otherwise hand a run's output to any user. Registered for those two columns only (the 165d /
-        // DEF-061 mechanism); every other column of the table is as it was. Run rows are created only by the store, so the generic create is
-        // refused (GenericCreateOnlyRefused: before the entry it was record_creation.table_unsupported, an unregistered table), and Repair and
-        // the repair pass do not touch it (RecordCreationService.NotCreatedHereTables).
+        // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads
+        // (PlaybookRunRecordStore.DecideReadAsync, FR-15). The two person columns, the starter (sprk_triggeredby) and the person the run acts
+        // on behalf of (sprk_onbehalfofuser), each let that person read the run's full output. At uac-r2's direction (2026-12-10) also the
+        // inputs of the unattended branch: the trigger source (a flip from Person to System would move a person's run into it) and the input
+        // context and regarding pair (re-pointing them picks whose document or record access reaches the run's status). Only
+        // PlaybookRunRecordStore writes them, and it reaches Dataverse through IGenericEntityService, which asks no refusal. So every generic
+        // writer that asks InheritedAccessPermission.RefuseAppOnlyWrite (the Update Record node, a playbook's output mapping, the field-mapping
+        // push) is refused a payload naming any of them, for every identity. Registered for those six columns only (the 165d / DEF-061
+        // mechanism); every other column of the table is as it was. Run rows are created only by the store, so the generic create is refused
+        // (GenericCreateOnlyRefused: before the entry it was record_creation.table_unsupported, an unregistered table), and Repair and the
+        // repair pass do not touch it (RecordCreationService.NotCreatedHereTables).
         new RecordTableRule
         {
             Table = "sprk_playbookrun",
             Kind = RecordTableKind.Child,
             WriterOnlyColumns = Columns(
                 Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.TriggeredByColumn,
-                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.OnBehalfOfColumn),
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.OnBehalfOfColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.TriggerSourceColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.InputContextColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.RegardingEntityTypeColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.RegardingRecordIdColumn),
             GenericCreateOnlyRefused = true,
         },
 

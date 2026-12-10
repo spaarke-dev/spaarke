@@ -117,7 +117,7 @@ public class BillingExportClaimWriterOnlyTests
         RecordTableRules.Get(Invoice).WriterOnlyColumns.Should().BeEquivalentTo([Claim]);
         RecordTableRules.Get(Invoice).MappingProtectedColumns.Should().Contain(Claim);
         // DEF-061 added the Procedure Version's publish stamp; the claim is still the invoice's only (ProcedureVersionPublishedOnWriterOnlyTests).
-        // Consolidation task 062 (uac-r2 review) added the run row's two person columns (PlaybookRunPersonColumnsWriterOnlyTests).
+        // Consolidation task 062 (uac-r2 review) added the run row's six read-decision columns (PlaybookRunDecisionColumnsWriterOnlyTests).
         RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().Equal(Invoice, "sprk_procedureversion", "sprk_playbookrun");
 
         RecordTableRules.RefuseWriterOnlyColumns(Invoice, ["sprk_description"]).Should().BeNull();
