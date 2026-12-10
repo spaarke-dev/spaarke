@@ -32,6 +32,9 @@ internal static class EngineEventColumns
     /// <c>EngineEventWriter</c>; the user due-date route never names it. A generic person writer can still set it as a manual value (owner question Q-305-2).</summary>
     internal const string FinalDueDate = "sprk_finalduedate";
 
+    /// <summary>The base date (Date Only): a system Action's own date at create (task 403), and an allow-listed <c>UpdateField</c> column of the engine route (task 404; anchor-date recalculation, task 413).</summary>
+    internal const string BaseDate = "sprk_basedate";
+
     // ── Provenance stamps ──
     internal const string RuleKey = "sprk_rulekey";
     internal const string RuleVersion = "sprk_ruleversion";

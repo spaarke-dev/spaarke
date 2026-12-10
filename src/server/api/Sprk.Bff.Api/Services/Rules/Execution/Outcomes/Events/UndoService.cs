@@ -63,8 +63,9 @@ internal sealed record UndoDecision(UndoState State, IReadOnlyList<Guid> Rows, I
 /// what it will create is unknown, so the answer is <see cref="UndoState.Pending"/>, never an empty Ready. The run's status is believed only
 /// from a row the application alone created and modified that is this completion's run (<see cref="RunRecorder.IsTrustedRunOf"/>); any other
 /// row, or one the job marked tampered, is <see cref="UndoState.Refused"/> <see cref="UndoCodes.RunTampered"/> (uac-r2 access review F1).</para>
-/// <para><b>The cancel write is not here.</b> Cancelling writes the status triple, which has four server-side owners today (issue #3933 D1).
-/// The cancel waits for #3933's single owner (hand-off to 404 and the #3933 fix); this decision is what that write asks first. The IP renewal
+/// <para><b>The cancel write is not here.</b> Cancelling writes the status triple, whose one owner is <c>EventStateColumns</c> since issue
+/// #3933 (PR #4009). The cancel waits on owner question Q-404-2 (the undo's run route, an all-or-nothing write, an SDK form of the owner;
+/// <c>notes/owner-questions.md</c>); this decision is what that write asks first. The IP renewal
 /// rows a completion raises through W3 (task 405) are the IP module's to undo.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the communication apply's undo
 /// (<c>CommunicationCreateTaskApplyService</c>), which cancels its own Task with no touched check and no engine stamps. (2) Extension: that

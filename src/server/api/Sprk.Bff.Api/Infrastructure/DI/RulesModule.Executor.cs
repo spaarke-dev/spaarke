@@ -11,7 +11,7 @@ public static partial class RulesModule
 {
     static partial void AddExecutor(IServiceCollection services)
     {
-        // Task 305's engine update route and its manual-value guard (fail closed until task 412 builds the real one).
+        // Task 305's engine update route and its manual-value guard: fail closed by default; task 404's RulesModule.FieldOutcomes.cs replaces it with the trust-order guard (TrustOrderManualValueGuard).
         services.TryAddSingleton<IEngineManualValueGuard>(FailClosedManualValueGuard.Instance);
         services.TryAddScoped<EngineEventWriter>();
 

@@ -34,5 +34,12 @@
       "migratedFrom": [1187, 4005]
     }
   ],
-  "taskTypes": []
+  "taskTypes": [
+    {
+      "code": "SYS.HELD_FIELD_CHANGE",
+      "label": "Held field change",
+      "category": "review",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    }
+  ]
 }

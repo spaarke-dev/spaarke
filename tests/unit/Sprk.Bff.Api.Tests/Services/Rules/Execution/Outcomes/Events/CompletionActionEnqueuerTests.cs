@@ -63,7 +63,7 @@ public sealed class CompletionActionEnqueuerTests
         var (key, row) = _claims.Rows.Single();
         key.Should().Be(CompletionActionKey.For(Right, EventOutcomeTestData.RenewalFiled, 2), "the claim is keyed (right, completion Action type code, period)");
         row.Create.Columns[CreateTaskHandler.TypeCodeColumn].Should().Be(EventOutcomeTestData.RenewalFiled);
-        row.Create.Columns[CreateTaskHandler.BaseDateColumn].Should().Be("2027-01-15");
+        row.Create.Columns[EngineEventColumns.BaseDate].Should().Be("2027-01-15");
         row.Create.SourceActionId.Should().Be(SourceAction, "filed under the completed Task's source Action (C4)");
         row.Create.Stamp.RuleKey.Should().Be(EventOutcomeTestData.RuleKey);
         var job = _submitted.Should().ContainSingle().Subject;

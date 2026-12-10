@@ -59,8 +59,9 @@ internal sealed record StoredBlockMember(Guid EventId, string BlockId, string? C
 /// <para><b>Outcomes from the catalog.</b> A close records an outcome the release's catalog declares for the Task's type; any other is refused
 /// (<see cref="CloseCodes"/>).</para>
 /// <para><b>The write is not here.</b> Closing writes the status triple (<c>statecode</c>, <c>statuscode</c>, <c>sprk_completeddate</c>), which
-/// has four server-side owners today (issue #3933 D1). The engine's close write, and so the CloseTask handler, wait for #3933's single owner
-/// (hand-off to 404 and the #3933 fix); until then the executor holds CloseTask intents (<c>HeldNoHandler</c>), writing nothing.</para>
+/// has one owner since issue #3933 (PR #4009, <c>EventStateColumns</c>). The engine's close write, and so the CloseTask handler, wait on owner
+/// question Q-404-1 (which open Tasks a CloseTask closes, the statuscode per outcome, the claim row; <c>notes/owner-questions.md</c>); until
+/// then the executor holds CloseTask intents (<c>HeldNoHandler</c>), writing nothing.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>BlockKeys</c> (the key scheme, task 107) and
 /// <c>CompletionActions.Decide</c> (what a close records); neither decides siblings. (2) Extension: both are pure core in
 /// <c>Spaarke.Rules</c>, which has no stored row; this is the host-side decision over stored members. (3) Cost of doing nothing: a

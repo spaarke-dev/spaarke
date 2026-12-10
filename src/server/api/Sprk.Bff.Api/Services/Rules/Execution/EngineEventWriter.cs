@@ -22,6 +22,12 @@ internal enum EngineRunKind
 
     /// <summary>Applying a new release (task 210 onwards).</summary>
     ReleaseApply = 4,
+
+    /// <summary>
+    /// A person accepting a held field change (task 404): the run id is the held change's own event id, and the write is the person's
+    /// (<see cref="EngineEventUpdate.AcceptedBy"/> is required), recorded as an override in the field's provenance.
+    /// </summary>
+    HeldChangeAccept = 5,
 }
 
 /// <summary>
@@ -68,13 +74,41 @@ internal sealed record EngineEventStamp(string RuleKey, string RuleVersion, stri
 }
 
 /// <summary>
-/// One engine update of an existing event. <see cref="FinalDueDate"/> is the only non-stamp field the route writes in R1 (Path A); task 404
-/// adds its <c>UpdateField</c> allow-list here, never in a second writer.
+/// One engine update of an existing event. Its field members ARE the <c>sprk_event</c> part of the <c>UpdateField</c> allow-list (task 404,
+/// as task 305 handed off: here, never in a second writer): <see cref="FinalDueDate"/> (Path A) and <see cref="BaseDate"/>
+/// (<c>notes/block-id-and-field-writes.md</c> section 4.1, the "yes" rows). No other non-stamp column can be named, so a field not on the
+/// list cannot reach the write. <c>Outcomes/Fields/FieldAllowList</c> maps a field path onto these members.
 /// </summary>
 internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 {
     /// <summary>The statutory bar (Date Only). Null: not changed.</summary>
     public DateOnly? FinalDueDate { get; init; }
+
+    /// <summary>The base date (Date Only; anchor-date recalculation, task 413). Null: not changed.</summary>
+    public DateOnly? BaseDate { get; init; }
+
+    /// <summary>
+    /// The person (system user id) accepting a held change. Required when the route is <see cref="EngineRunKind.HeldChangeAccept"/>, and
+    /// refused on any other route: only an acceptance writes as a person.
+    /// </summary>
+    public Guid? AcceptedBy { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.HeldChangeAccept"/> only (ignored on any other route): the value the held change was raised over
+    /// (<see langword="null"/>: the field was empty). The acceptance is refused as stale
+    /// (<see cref="Outcomes.Fields.AcceptHeldChangeService.HeldChangeStaleCode"/>) unless every field still holds it in the row this write
+    /// reads, the same read the conditional update is bound to, so a newer value is never overwritten by an older proposal (task 404 review F1).
+    /// </summary>
+    public DateOnly? RaisedOver { get; init; }
+
+    /// <summary>The allow-listed fields this update asks to change, in a fixed order (column, proposed value).</summary>
+    internal IEnumerable<(string Column, DateOnly Value)> Fields()
+    {
+        if (FinalDueDate is { } finalDue)
+            yield return (EngineEventColumns.FinalDueDate, finalDue);
+        if (BaseDate is { } baseDate)
+            yield return (EngineEventColumns.BaseDate, baseDate);
+    }
 }
 
 /// <summary>How an engine write ended.</summary>
@@ -103,6 +137,14 @@ internal sealed record EngineEventWriteResult(
     IReadOnlyList<string> Written,
     IReadOnlyList<EngineHeldField> Held)
 {
+    private static readonly IReadOnlyDictionary<string, object?> NoValues = new Dictionary<string, object?>();
+
+    /// <summary>
+    /// Task 404: the stored value of each held field as read (null when empty), so the caller's held change can show the old value beside the
+    /// new one. Client data: written only into the held change's own Dataverse row, never logged (ADR-015).
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> HeldCurrentValues { get; init; } = NoValues;
+
     internal static EngineEventWriteResult Refused(string code) => new(EngineEventWriteOutcome.Refused, code, [], []);
 }
 
@@ -120,12 +162,15 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// </summary>
 /// <remarks>
 /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route names a known run kind and a run id,
-/// else <see cref="RouteUnknownCode"/>; (2) the stamp carries the four required values, well formed, else <see cref="StampIncompleteCode"/>;
+/// else <see cref="RouteUnknownCode"/>; an acceptance route names its person and no other route does, else
+/// <see cref="AcceptWithoutPersonCode"/> (task 404); (2) the stamp carries the four required values, well formed, else <see cref="StampIncompleteCode"/>;
 /// (3) the row is read app-only with its row version; absent is <see cref="EngineEventWriteOutcome.NotFound"/>; (4) the row is an engine Task
 /// (<see cref="EngineEventColumns.IsEngineStamped"/>), else <see cref="NotEngineEventCode"/>: the final due date of a person's Task is never
-/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (6) the
-/// manual-value guard decides each field (a hold is reported, never overwritten); (7) one conditional update of the stamps and the admitted
-/// fields, applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
+/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (6) on an
+/// acceptance, each field still holds the value its held change was raised over (<see cref="EngineEventUpdate.RaisedOver"/>), else refused
+/// stale (task 404); then the manual-value guard decides each field (a hold is reported, never overwritten); (7) one conditional update of the
+/// stamps (an acceptance stamps only its run id), the admitted
+/// fields and their provenance (<c>sprk_fieldprovenance</c>, task 404: only for a value that changes), applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
 /// never overwritten, and a row deleted in between (Dataverse <c>0x80040217</c>) is <see cref="EngineEventWriteOutcome.NotFound"/> (task 404).</para>
 /// <para><b>Creates.</b> The engine create (task 403) takes its stamp columns from <see cref="CreateStampColumns"/>, so the create and the
 /// update stamp one way. <b>DI.</b> Not registered by task 305 (it owns no <c>RulesModule</c> area); the executor area registers it with
@@ -145,6 +190,7 @@ internal sealed class EngineEventWriter
     internal const string RowVersionUnknownCode = "engine_write.row_version_unknown";
     internal const string RowChangedCode = "engine_write.row_changed";
     internal const string InvalidEventCode = "engine_write.invalid_event";
+    internal const string AcceptWithoutPersonCode = "engine_write.accept_without_person";
 
     private const string VersionNumberColumn = "versionnumber";
 
@@ -191,6 +237,14 @@ internal sealed class EngineEventWriter
         if (update.EventId == Guid.Empty)
             return EngineEventWriteResult.Refused(InvalidEventCode);
 
+        // Task 404: only an acceptance writes as a person, and it must name that person.
+        if ((route.Kind == EngineRunKind.HeldChangeAccept) != (update.AcceptedBy is { } person && person != Guid.Empty))
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused an engine event write whose person does not match its route: event {EventId}, run {RunId}.",
+                update.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(AcceptWithoutPersonCode);
+        }
+
         if (update.Stamp is null || update.Stamp.Problem() is not null)
         {
             _logger.LogWarning("[RULES-WRITE] Refused an engine event write with an incomplete stamp: event {EventId}, run {RunId}.",
@@ -225,25 +279,60 @@ internal sealed class EngineEventWriter
 
         var fields = new Dictionary<string, object>(StringComparer.Ordinal);
         var held = new List<EngineHeldField>();
-        if (update.FinalDueDate is { } finalDue)
+        var heldValues = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var changed = new List<(string Column, DateOnly Value)>();
+        foreach (var (column, proposed) in update.Fields())
         {
-            var current = row.GetAttributeValue<DateTime?>(EngineEventColumns.FinalDueDate) is { } stored ? DateOnly.FromDateTime(stored) : (DateOnly?)null;
+            var current = row.GetAttributeValue<DateTime?>(column) is { } stored ? DateOnly.FromDateTime(stored) : (DateOnly?)null;
+
+            // Task 404 review F1: an acceptance applies only over the value its held change was raised over (or is a repeat that finds its
+            // own value already written). Anything else is a newer value the proposal never saw: refused, nothing written.
+            if (route.Kind == EngineRunKind.HeldChangeAccept && current != update.RaisedOver && current != proposed)
+            {
+                _logger.LogInformation("[RULES-WRITE] Refused a stale held-change acceptance: the value changed since it was raised: event {EventId}, run {RunId}.",
+                    update.EventId, route.RunId);
+                return EngineEventWriteResult.Refused(Outcomes.Fields.AcceptHeldChangeService.HeldChangeStaleCode);
+            }
+
             var decision = await _manualValues.DecideAsync(
-                new EngineFieldWrite(update.EventId, EngineEventColumns.FinalDueDate, current, finalDue, row, route), ct).ConfigureAwait(false);
+                new EngineFieldWrite(update.EventId, column, current, proposed, row, route), ct).ConfigureAwait(false);
             if (decision.Kind == EngineFieldDecisionKind.Write)
-                fields[EngineEventColumns.FinalDueDate] = AsCalendarDate(finalDue);
+            {
+                fields[column] = AsCalendarDate(proposed);
+
+                // Task 404: an unchanged value keeps its provenance (re-stamping it would turn a person's value into the engine's).
+                if (current != proposed)
+                    changed.Add((column, proposed));
+            }
             else
-                held.Add(new EngineHeldField(EngineEventColumns.FinalDueDate, decision.ReasonCode));
+            {
+                held.Add(new EngineHeldField(column, decision.ReasonCode));
+                heldValues[column] = current;
+            }
         }
 
         if (fields.Count == 0 && held.Count > 0)
-            return new EngineEventWriteResult(EngineEventWriteOutcome.Held, null, [], held);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Held, null, [], held) { HeldCurrentValues = heldValues };
+
+        // Task 404: the provenance of every changed field (FR-17): who wrote it (the engine, or a person accepting a held change, recorded as
+        // an override), the value's hash, the run and the time. Written in the same conditional update as the values, so the two cannot drift.
+        if (changed.Count > 0)
+        {
+            fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(
+                row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance),
+                changed.Select(c => (c.Column, ProvenanceEntry(route, update, c.Value))));
+        }
 
         foreach (var (column, value) in StampColumns(route, update.Stamp))
         {
-            // The identity stamps were checked above (the rule key) or are the create's alone: an update never rewrites them.
-            if (!EngineEventColumns.IdentityStamps.Contains(column))
+            // The identity stamps were checked above (the rule key) or are the create's alone: an update never rewrites them. An acceptance
+            // (task 404 review K4) is a person's write, not a rule's: it stamps only its run id, so the row keeps the rule version, release and
+            // content hash of the engine write that produced it (the held change's stamp may be older).
+            if (!EngineEventColumns.IdentityStamps.Contains(column)
+                && (route.Kind != EngineRunKind.HeldChangeAccept || column == EngineEventColumns.RunId))
+            {
                 fields[column] = value;
+            }
         }
 
         try
@@ -254,7 +343,7 @@ internal sealed class EngineEventWriter
         {
             _logger.LogInformation("[RULES-WRITE] The event changed between the read and the engine write; nothing written: event {EventId}, run {RunId}.",
                 update.EventId, route.RunId);
-            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], held);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], held) { HeldCurrentValues = heldValues };
         }
         catch (Exception ex) when (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRecordNotFound(ex))
         {
@@ -262,13 +351,51 @@ internal sealed class EngineEventWriter
             // event is gone, so the answer is NotFound, as for a row absent at the read, never a fault the job retries.
             _logger.LogInformation("[RULES-WRITE] The event was deleted between the read and the engine write; nothing written: event {EventId}, run {RunId}.",
                 update.EventId, route.RunId);
-            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], held);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], held) { HeldCurrentValues = heldValues };
         }
 
         _logger.LogInformation("[RULES-WRITE] Engine write applied: event {EventId}, run {RunId}, {Count} column(s), {Held} held.",
             update.EventId, route.RunId, fields.Count, held.Count);
-        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, fields.Keys.Order(StringComparer.Ordinal).ToList(), held);
+        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, fields.Keys.Order(StringComparer.Ordinal).ToList(), held)
+        {
+            HeldCurrentValues = heldValues,
+        };
     }
+
+    /// <summary>
+    /// Task 404: the provenance column of an engine CREATE, for the allow-listed fields the create sets (<c>sprk_finalduedate</c>,
+    /// <c>sprk_basedate</c> as <c>yyyy-MM-dd</c> text): each is recorded as the engine's, so a later engine write may change its own value and a
+    /// person's edit after it reads as manual (the hash no longer matches). Empty when the create sets none of them.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, object> CreateProvenanceColumns(EngineRunRoute route, IReadOnlyDictionary<string, object?> columns)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        ArgumentNullException.ThrowIfNull(columns);
+        var entries = new List<(string Column, Outcomes.Fields.FieldProvenanceEntry Entry)>();
+        foreach (var column in (string[])[EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate])
+        {
+            if (columns.TryGetValue(column, out var value) && value is string text
+                && DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date))
+            {
+                entries.Add((column, Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Engine, date, route.RunId)));
+            }
+        }
+
+        return entries.Count == 0
+            ? new Dictionary<string, object>(StringComparer.Ordinal)
+            : new Dictionary<string, object>(StringComparer.Ordinal) { [EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(null, entries) };
+    }
+
+    /// <summary>The provenance of one field this update changes: the engine's, or a person's accepted override.</summary>
+    private static Outcomes.Fields.FieldProvenanceEntry ProvenanceEntry(EngineRunRoute route, EngineEventUpdate update, DateOnly value) =>
+        route.Kind == EngineRunKind.HeldChangeAccept
+            ? Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Human, value, route.RunId) with
+            {
+                Override = true,
+                HeldChange = route.RunId.ToString("D"),
+                AcceptedBy = update.AcceptedBy?.ToString("D"),
+            }
+            : Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Engine, value, route.RunId);
 
     /// <summary>The stamp columns both writes carry (no origin: an update never changes it).</summary>
     private static Dictionary<string, object> StampColumns(EngineRunRoute route, EngineEventStamp stamp)
@@ -295,7 +422,8 @@ internal sealed class EngineEventWriter
         {
             ColumnSet = new ColumnSet(
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, VersionNumberColumn,
+                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
+                VersionNumberColumn,
                 "modifiedby", "modifiedon"),
             TopCount = 1,
             NoLock = false,

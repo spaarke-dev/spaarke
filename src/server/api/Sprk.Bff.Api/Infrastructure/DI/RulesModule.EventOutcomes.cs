@@ -12,8 +12,8 @@ public static partial class RulesModule
     {
         // The CreateTask handler: an IOutcomeHandler the executor's closed registry (task 402) resolves. EngineEventWriter, the engine
         // creator and the manual-value guard are registered by the Executor area (task 402), so this area adds none of them again.
-        // No CloseTask handler is registered: the close writes the status triple, which waits for issue #3933's single owner; until then
-        // the executor holds CloseTask intents (HeldNoHandler) and writes nothing.
+        // No CloseTask handler is registered: the close waits on owner question Q-404-1 (issue #3933 gave the status triple its one owner,
+        // EventStateColumns); until then the executor holds CloseTask intents (HeldNoHandler) and writes nothing.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, CreateTaskHandler>());
 
         // Completion Actions (keyed claim + rules.evaluate) and the undo decision (it reads the completion's run through the Evaluation

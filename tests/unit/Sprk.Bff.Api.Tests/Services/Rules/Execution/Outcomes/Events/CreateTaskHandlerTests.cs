@@ -150,7 +150,7 @@ public sealed class CreateTaskHandlerTests
 
         var columns = new CreateTaskHandler().ClaimColumns(Context(intent));
 
-        columns[CreateTaskHandler.BaseDateColumn].Should().Be("2027-07-01");
+        columns[EngineEventColumns.BaseDate].Should().Be("2027-07-01");
         columns.Should().NotContainKey(EngineEventColumns.FinalDueDate);
         columns[CreateTaskHandler.TypeCodeColumn].Should().Be("SYS.LAPSED");
     }
@@ -188,8 +188,9 @@ public sealed class CreateTaskHandlerTests
     }
 
     [Fact]
-    public void TheRulesModule_RegistersTheCreateTaskHandler_AndNoCloseTaskHandlerYet()
+    public void TheRulesModule_RegistersTheCreateTaskHandler_AndNoCloseTaskHandlerUntilQ404_1()
     {
+        // Task 404 (D-404-1): the UpdateField handler is not in the registry, so resolving it builds no engine route and needs no stand-ins.
         using var provider = new ServiceCollection().AddLogging().AddRulesModule().BuildServiceProvider();
         using var scope = provider.CreateScope();
 
@@ -198,7 +199,7 @@ public sealed class CreateTaskHandlerTests
         registry.Resolve(IntentKind.CreateTask).Status.Should().Be(OutcomeHandlerStatus.Available);
         registry.Resolve(IntentKind.CreateTask).Handler.Should().BeOfType<CreateTaskHandler>();
         registry.Resolve(IntentKind.CloseTask).Status.Should().Be(OutcomeHandlerStatus.NotAvailable,
-            "the close writes the status triple, which waits for #3933: the executor holds CloseTask intents, writing nothing");
+            "the close waits on owner question Q-404-1 (which Tasks it closes, the statuscode per outcome, the claim row): the executor holds CloseTask intents, writing nothing");
     }
 
     private PlanExecutor Executor() =>

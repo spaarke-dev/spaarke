@@ -132,7 +132,7 @@ internal sealed record CompletionRecordResult(CompletionRecordState State, strin
 /// <para><b>Rows and identity.</b> The Action is filed under the completed Task's source Action (uac-r2 condition C4: the one parent an engine
 /// row is filed under) and carries the completed Task's rule stamps (the rule whose Task recorded it). App-only, background (PersonLessWriters:
 /// no person is recorded; the person who closed the Task is the closing route's to record, task 409).</para>
-/// <para><b>Not here.</b> The Task close itself (status triple: issue #3933, hand-off to 404); the IP raise path and the renewal-state-first
+/// <para><b>Not here.</b> The Task close itself (status triple through <c>EventStateColumns</c>; waits on owner question Q-404-1); the IP raise path and the renewal-state-first
 /// ordering (wave 3b K1: record the W5 renewal state for period N BEFORE enqueueing, task 405); the facts a confirm close collects and the
 /// Action's regarding member, which the evaluation job does not read yet (hand-off to 409 and 401).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>CompletionActions.Decide</c> (pure decision),
@@ -207,7 +207,7 @@ internal sealed class CompletionActionEnqueuer
             {
                 [CreateTaskHandler.NameColumn] = action.TypeCode.Length > CreateTaskHandler.NameMaxLength ? action.TypeCode[..CreateTaskHandler.NameMaxLength] : action.TypeCode,
                 [CreateTaskHandler.TypeCodeColumn] = action.TypeCode,
-                [CreateTaskHandler.BaseDateColumn] = CreateTaskHandler.DateText(action.BaseDate),
+                [EngineEventColumns.BaseDate] = CreateTaskHandler.DateText(action.BaseDate),
             },
         };
 

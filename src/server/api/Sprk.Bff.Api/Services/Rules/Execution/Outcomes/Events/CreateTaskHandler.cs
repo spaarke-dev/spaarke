@@ -41,9 +41,6 @@ internal sealed class CreateTaskHandler : IOutcomeHandler
     /// <summary>The <c>sprk_event</c> type code column (text 100): what rules and the evaluation job read (FR-06, design 6.7).</summary>
     internal const string TypeCodeColumn = "sprk_eventtypecode";
 
-    /// <summary>The <c>sprk_event</c> base date column (Date Only): a system Action's own date.</summary>
-    internal const string BaseDateColumn = "sprk_basedate";
-
     /// <summary>The <c>sprk_event</c> name column's length.</summary>
     internal const int NameMaxLength = 200;
 
@@ -78,7 +75,7 @@ internal sealed class CreateTaskHandler : IOutcomeHandler
         switch (intent.EventKind)
         {
             case PlanEventKind.SystemAction when intent.BaseDate is { } baseDate:
-                columns[BaseDateColumn] = DateText(baseDate);
+                columns[EngineEventColumns.BaseDate] = DateText(baseDate);
                 break;
             case PlanEventKind.Task:
                 // Task 404 (#3933 fixed): the working due date, at create only (no reschedule stamps: see the class remarks).

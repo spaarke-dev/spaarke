@@ -181,6 +181,11 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         foreach (var (column, value) in EngineEventWriter.CreateStampColumns(route, create.Stamp))
             body[column] = value is OptionSetValue choice ? choice.Value : value;
 
+        // Task 404: the allow-listed dates the create sets are recorded as the engine's (the writer builds the column), so a later engine
+        // write may change its own value and a person's edit after it reads as manual.
+        foreach (var (column, value) in EngineEventWriter.CreateProvenanceColumns(route, create.Columns))
+            body[column] = value;
+
         body[EngineEventColumns.IntentKey] = create.IntentKey;
         if (!string.IsNullOrWhiteSpace(create.MemberKey))
             body[EngineEventColumns.MemberKey] = create.MemberKey;
