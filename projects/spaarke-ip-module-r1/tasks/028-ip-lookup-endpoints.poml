@@ -4,7 +4,7 @@
     <title>IP lookup endpoints: valid offices, filing types, allowed parents, inventor matches (FR-13, FR-25)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>022 and 026 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds BFF read endpoints (.cs) with authorization and tests.</rigor-reason>
     <model-tier>sonnet</model-tier>

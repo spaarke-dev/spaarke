@@ -186,35 +186,47 @@ internal static class IpFilingTypeReader
                 return null;
             }
 
-            var result = new List<Entity>();
-            foreach (var row in rows.EnumerateArray())
+            return ToEntities(rows, IpIdentity.FilingTypeTable, FilingTypeIdColumn, FilingTypeColumns);
+        };
+    }
+
+    /// <summary>
+    /// Task 028: the rows of a caller's Web API list answer (<paramref name="rows"/>, the <c>value</c> array) as entities in the caller
+    /// reader's text form: <paramref name="columns"/> only, a number or a yes/no as its invariant text, a lookup under its
+    /// <c>_column_value</c> key. <c>null</c> when a row is malformed (no id): the caller fails closed. One conversion for the sibling
+    /// read and the lookup endpoints, so the text form is defined once.
+    /// </summary>
+    internal static List<Entity>? ToEntities(JsonElement rows, string table, string idColumn, IEnumerable<string> columns)
+    {
+        var columnList = columns as IReadOnlyCollection<string> ?? columns.ToArray();
+        var result = new List<Entity>();
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object
+                || !row.TryGetProperty(idColumn, out var idValue) || !Guid.TryParse(idValue.GetString(), out var id))
             {
-                if (row.ValueKind != JsonValueKind.Object
-                    || !row.TryGetProperty(FilingTypeIdColumn, out var idValue) || !Guid.TryParse(idValue.GetString(), out var id))
-                {
-                    return null;
-                }
-
-                var entity = new Entity(IpIdentity.FilingTypeTable, id);
-                foreach (var column in FilingTypeColumns)
-                {
-                    entity[column] = row.TryGetProperty(column, out var value)
-                        ? value.ValueKind switch
-                        {
-                            JsonValueKind.String => value.GetString(),
-                            JsonValueKind.Number => value.GetRawText(),
-                            JsonValueKind.True => "true",
-                            JsonValueKind.False => "false",
-                            _ => null,
-                        }
-                        : null;
-                }
-
-                result.Add(entity);
+                return null;
             }
 
-            return result;
-        };
+            var entity = new Entity(table, id);
+            foreach (var column in columnList)
+            {
+                entity[column] = row.TryGetProperty(column, out var value)
+                    ? value.ValueKind switch
+                    {
+                        JsonValueKind.String => value.GetString(),
+                        JsonValueKind.Number => value.GetRawText(),
+                        JsonValueKind.True => "true",
+                        JsonValueKind.False => "false",
+                        _ => null,
+                    }
+                    : null;
+            }
+
+            result.Add(entity);
+        }
+
+        return result;
     }
 
     /// <summary>
