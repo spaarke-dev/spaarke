@@ -152,3 +152,12 @@ Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`
 - Platform-injected privileges removed: prvReadSdkMessage, prvReadSdkMessageProcessingStep, prvReadSdkMessageProcessingStepImage, prvReadPluginType, prvReadPluginAssembly, prvReadSharePointDocument, prvReadSharePointData, prvWriteSharePointData, prvCreateSharePointData.
 - `-Verify` PASS on 3 consecutive polls.
 - The import still needs a BFF candidate carrying ad658bb682 (live candidate 74 does not).
+
+## 2026-12-10: release 2027.Q1-full-draft imported on DEV (owner "Yes, both"; uac-r2 GATE PASS on candidate 75 a1af4ab364)
+
+- `Import-RulesRelease.ps1 -Import`: Status applied, HandlerFailures 0, ReleaseId docketing/full/2027.Q1-full-draft, content hash sha256:ac96b139f1794c74ea2ac0d22219b3d12f2a5542e1823ce079aec7041b0b6383 (matches the manifest; unsigned, K-4a-1), RuleSetId 5e7ffa8f-b856-5764-9dbb-10bf95b2cc81, BundleFileId f840dce5-6b67-5753-91f4-222632db26cb, applied 11:18:21Z. Assurance: 42 authored-draft, 1,492 migrated-draft, 0 verified.
+- Re-post: Status alreadyApplied, same ids, HandlerFailures 0 (idempotent).
+- `-Current`: 2027.Q1-full-draft, schema 1.0, appliedBy the owner's user.
+- Ownership (read-only): the sprk_ruleset row and the bundle sprk_storedfile are both owned by "Spaarke Product Content Owners" (c12fd856-57f4-f111-a5ee-002248359bb2) in the root BU "Spaarke"; the team has 0 members; `Deploy-RulesProductContentOwnerTeam.ps1 -Verify` PASS.
+- Catalog sync (task 301): 1,611 event types now carry sprk_catalogkind (hidden from the lookup view and the code pickers; the quick-find view is unfiltered, see above).
+- Next: the smoke test (`Invoke-RulesSmokeTest.ps1`), which needs the owner's OK and the two SyntheticPortfolio app settings set by the owner.
