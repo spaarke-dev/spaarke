@@ -4,7 +4,7 @@
     <title>Live verification on dev in both themes and both OS modes</title>
     <phase>Deploy (phases 1-4)</phase>
     <gate>blocked: needs 045, 041</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Post-deployment verification (integration/deployment phase) with explicit success criteria; creates the verification note; no code authored</rigor-reason>
     <model-tier>sonnet</model-tier>
