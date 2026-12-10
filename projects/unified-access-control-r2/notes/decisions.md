@@ -1405,3 +1405,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Also asked: K1, Commit refuses columns outside NonRoutineCloseColumns; K2, a grant-script -Rollback.
   - Recorded: K3, the role pin is exact only for sprk_ip*; K4, Read on the right is likely unneeded, to be proved by one real close on DEV.
   - Rules ad658bb682 pass 1 started (the slot freed up).
+- **2026-12-10: IP 023 writer grant APPLIED on DEV** by ip-module-r1 on the owner's approval in their session, to the Spaarke Ontology Service role, root BU.
+  - The six privileges went on at Global: 59 → 65 held. -Verify PASS (exactly the 6); no Read added.
+  - No live close run yet (023b isn't deployed).
+- **IP 032 F3** fixed in 4fb6ef9071.
+- **Pre-existing CreateTask items** filed as #4039.
