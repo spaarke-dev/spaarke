@@ -115,3 +115,21 @@ These come from onboarding's invariant registry contract (`projects/spaarke-data
 - uac-r2 confirms condition 3.
 - This project creates the extraction task with `/task-create`. Scope: move the IP Check/Derive cores and the numbering plan into `Spaarke.Dataverse` in the registry-contract shapes; add the held-numbers snapshot read; keep `IpNumberNormalizer` public; add the IP tables to the owner-resolution admin route's lineage, if uac-r2 agrees.
 - Onboarding task 070 holds on #4043 until that task lands.
+
+## 9. Write and required links (2026-12-10)
+
+- **Lookup cycles in DEV:**
+  - `sprk_ipfamily.sprk_firstfilingrightid` points to `sprk_ipright`, and `sprk_ipright.sprk_familyid` points back to the family;
+  - `sprk_ipright.sprk_parentrightid` points to its own table.
+
+  These columns are written in onboarding's second pass, so the migration identity needs Write on `sprk_ipfamily` and `sprk_ipright`, at a depth that reaches the owner teams.
+- **Proposed narrowing (sent to uac-r2):**
+  - one second-pass updater that sets only those two columns, plus the row key and version;
+  - pinned by the core's column allowlist and an IL one-call-site guard;
+  - never `ownerid`, state, the family stamp or the landing columns;
+  - only on rows of the current Released batch.
+- **What onboarding is changing:** its writer skips resume re-updates by etag.
+- **IP delta:** not in R1.
+- **Required links:** the rule stays one pure core with no bypass. Its "existing links" fact comes from Dataverse in the BFF; in the job it comes from Dataverse plus the staged links of the same Released batch.
+  - `ip_link_target_incomplete` and status derivation don't depend on the order links are loaded.
+- **Waiting on uac-r2:** rulings on ownership through the BFF admin route (§8 condition 3) and on this Write narrowing. Then this project creates the extraction task.
