@@ -45,6 +45,7 @@ $webResources = @(
     @{ Name = 'sprk_createeventwizard';              DisplayName = 'Create New Event';               Type = 1; Path = 'src\solutions\CreateEventWizard\dist\index.html' }
     @{ Name = 'sprk_createinvoicewizard';            DisplayName = 'Create Invoice';                 Type = 1; Path = 'src\solutions\CreateInvoiceWizard\dist\index.html' }
     @{ Name = 'sprk_createreportcardwizard';         DisplayName = 'Create Report Card';             Type = 1; Path = 'src\solutions\CreateReportCardWizard\dist\index.html' }
+    @{ Name = 'sprk_createiprightwizard';            DisplayName = 'Create IP Right';                Type = 1; Path = 'src\solutions\CreateIpRightWizard\dist\index.html' }
     @{ Name = 'sprk_createtodowizard';               DisplayName = 'Create New To Do';               Type = 1; Path = 'src\solutions\CreateTodoWizard\dist\index.html' }
     @{ Name = 'sprk_createworkassignmentwizard';     DisplayName = 'Create Work Assignment';         Type = 1; Path = 'src\solutions\CreateWorkAssignmentWizard\dist\index.html' }
     @{ Name = 'sprk_summarizefileswizard';           DisplayName = 'Summarize Files';                Type = 1; Path = 'src\solutions\SummarizeFilesWizard\dist\index.html' }

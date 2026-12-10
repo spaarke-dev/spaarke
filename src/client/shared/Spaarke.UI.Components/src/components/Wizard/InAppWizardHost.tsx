@@ -14,6 +14,7 @@
  *
  * ebilling-r1 def071 adds `sprk_createinvoicewizard` (the Console's Create Invoice card); spaarke-mda-darkmode-theme-r3
  * task 060 adds `sprk_createreportcardwizard` (launched from record forms).
+ * spaarke-ip-module-r1 task 042 adds `sprk_createiprightwizard` (IP lists, family and right forms).
  *
  * Task 113 (D-26) adds three more that live in code-page solutions this library cannot import
  * (`DocumentUploadWizard`, `FindSimilarCodePage`, `WorkspaceLayoutWizard`):
@@ -74,6 +75,8 @@ import WorkAssignmentWizardDialog from '../CreateWorkAssignmentWizard/WorkAssign
 import { SummarizeFilesDialog } from '../SummarizeFilesWizard/SummarizeFilesDialog';
 import { CreateInvoiceWizard } from '../CreateInvoiceWizard/CreateInvoiceWizard';
 import { CreateReportCardWizard } from '../CreateReportCardWizard/CreateReportCardWizard';
+import { CreateIpRightWizard } from '../CreateIpRightWizard/CreateIpRightWizard';
+import { readIpLaunchSeed } from '../CreateIpRightWizard/ipRightRules';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { SidePaneYieldContext } from '../SprkModal/sidePaneLayering';
 import { isFramedWindow } from '../../utils/focusReturn';
@@ -405,6 +408,15 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
   const eventValues = React.useMemo(() => mapEventHandoffSeed(seed), [seed]);
   // A launch from a record (the form-level host, task 060) pre-links it as the wizard's code page does.
   const prelink = React.useMemo(() => launchPrelink(active.name, active.data), [active.name, active.data]);
+  // IP create wizard (spaarke-ip-module-r1 task 042): a launch may preset the type, family, parent and matter. The data is
+  // untrusted text; `readIpLaunchSeed` keeps only well-formed values.
+  const ipLaunchSeed = React.useMemo(
+    () =>
+      active.name === 'sprk_createiprightwizard'
+        ? readIpLaunchSeed(parseDataParams(`?data=${encodeURIComponent(active.data)}`))
+        : undefined,
+    [active.name, active.data]
+  );
 
   // A successful create writes the committed hand-off result (honest ack), then closes. Cancel
   // closes without writing — `launchSurface` infers cancellation from the absent result.
@@ -543,6 +555,22 @@ const InAppWizard: React.FC<IInAppWizardProps> = ({
           bffBaseUrl={bffBaseUrl}
           initialAssociation={prelink.initialAssociation}
           lockAssociation={prelink.lockAssociation}
+        />
+      );
+    case 'sprk_createiprightwizard':
+      // spaarke-ip-module-r1 task 042: built as `CreateIpRightWizard/main.tsx` builds it, non-embedded. Like Report Card it has
+      // no `onComplete` (nothing to hand off); the caller refreshes its grid when the launcher's promise resolves.
+      return (
+        <CreateIpRightWizard
+          open
+          embedded={false}
+          uiScale={uiScale}
+          onClose={onClose}
+          dataService={dataService}
+          navigationService={navigationService}
+          authenticatedFetch={authenticatedFetch}
+          bffBaseUrl={bffBaseUrl}
+          seed={ipLaunchSeed}
         />
       );
     case 'sprk_summarizefileswizard':

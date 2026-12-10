@@ -21,14 +21,16 @@
  *   [1] Add file(s)  -- always skip-able (canAdvance: true); OMITTED entirely
  *                       when config.hideFilesStep is true (task 040)
  *   [2] Entity info  -- from config.infoStep
- *   [3] Next Steps   -- follow-on action card selection
+ *   [3] Next Steps   -- follow-on action card selection; OMITTED when config.hideNextSteps
+ *                       is true (task 042)
  *   [4+] Dynamic     -- Assign Resources, Draft Summary, Send Email
  *
  * Steps (without associateToStep):
  *   [0] Add file(s)  -- always skip-able (canAdvance: true); OMITTED entirely
  *                       when config.hideFilesStep is true (task 040)
  *   [1] Entity info  -- from config.infoStep
- *   [2] Next Steps   -- follow-on action card selection
+ *   [2] Next Steps   -- follow-on action card selection; OMITTED when config.hideNextSteps
+ *                       is true (task 042)
  *   [3+] Dynamic     -- Assign Resources, Draft Summary, Send Email
  *
  * @see WizardShell -- underlying generic dialog shell
@@ -806,6 +808,8 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
     // comment. Every other consumer leaves this undefined, so `filesSteps`
     // is `[addFilesStep]` exactly as before.
     const filesSteps: IWizardStepConfig[] = config.hideFilesStep ? [] : [addFilesStep];
+    // task 042 (IP create wizard): `config.hideNextSteps` omits "Next Steps" entirely, so the info step is last and has Finish.
+    const tailSteps: IWizardStepConfig[] = config.hideNextSteps ? [] : [nextStepsConfig];
 
     if (config.associateToStep) {
       const { entityTypes, navigationService, lockAssociation } = config.associateToStep;
@@ -816,7 +820,7 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
       // (set by the reset-on-open effect above), so the created child is
       // regarding the host record without the user ever seeing the picker.
       if (lockAssociation) {
-        return [...filesSteps, infoStepConfig, nextStepsConfig];
+        return [...filesSteps, infoStepConfig, ...tailSteps];
       }
 
       const associateStepConfig: IWizardStepConfig = {
@@ -837,10 +841,10 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
           />
         ),
       };
-      return [associateStepConfig, ...filesSteps, infoStepConfig, nextStepsConfig];
+      return [associateStepConfig, ...filesSteps, infoStepConfig, ...tailSteps];
     }
 
-    return [...filesSteps, infoStepConfig, nextStepsConfig];
+    return [...filesSteps, infoStepConfig, ...tailSteps];
   }, [
     fileState.uploadedFiles,
     fileState.validationErrors,
