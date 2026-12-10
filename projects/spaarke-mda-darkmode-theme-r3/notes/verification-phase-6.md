@@ -23,9 +23,12 @@ Task 065. Environment: spaarkedev1. Owner go recorded per write in `task-065-not
 | List-view New | Unchanged (navigateTo), decision 063 (a) |
 | Document Upload | not-handled → navigateTo (known limit) |
 | Required name on new Invoice/Analysis | Save not blocked; no regression |
-
-## Not verified in this pass
-Summarize Files dialog stacking; launch from a form opened inside a platform dialog; lookup yield (side pane) inside the in-app wizard; auth error state; "busy" second launch (unit-tested in task 061).
+| Launch from a form opened in a platform dialog (Matter via navigateTo target 2 → Projects New) | PASS: in-app wizard above the platform dialog (z-index 1000000) and takes clicks; Cancel leaves the platform dialog open, which then closes normally |
+| Lookup yield (Create New Event → Assigned To) | PASS: lookup pane above the wizard and takes clicks; Cancel → wizard open and clickable again |
+| Summarize Files stacking (Work on Analysis → Playbook Library, platform dialog) | PASS: library on top and clickable, wizard yields (pointer-events none); library closed → wizard clickable again. Created document ef91ed1b-1cb0-455f-89e4-904123ac2f78 |
+| Auth error state (simulated in the browser tab only: sign-in network blocked, cached access tokens set aside, BFF answering 401) | PASS: the wizard's own error state with Retry ("No access token could be acquired; the request was not sent"); no unhandled rejection; after restoring, Retry succeeds |
 
 ## Test records on dev (cleanup needs owner OK; uac-r2 does not need them; the secure project has its own container)
-Projects 6321b0e9-cb5c-4075-b9a0-92002fe45c6f, b95739fb-65b4-4cbb-bde0-5783c9db4934; analysis 5f066340-51f4-f111-a5ee-000d3a9c9c16; event 178d7168-2097-45aa-abdc-9003040940ae.
+Projects 6321b0e9-cb5c-4075-b9a0-92002fe45c6f, b95739fb-65b4-4cbb-bde0-5783c9db4934; analysis 5f066340-51f4-f111-a5ee-000d3a9c9c16; event 178d7168-2097-45aa-abdc-9003040940ae; document ef91ed1b-1cb0-455f-89e4-904123ac2f78 (test-065-memo.pdf, file in the matter container).
+
+Not live-checked: a second launch while a wizard is open ("busy"), unit-tested in task 061.
