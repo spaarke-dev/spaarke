@@ -272,3 +272,24 @@ Anything beyond that gets a one-line justification here.
 
 **K2 fail-before evidence.** With only `OfficeService.cs` reverted to 4572045888 and the test file kept, the file ran 1 failed / 11 passed: case 8 failed with "Expected child.RelatedCommunicationId to be {…00c7} … but found {…00c1}" (the child linked to C2). The new K3 cases (3b, 3c and case 2's added asserts) pass on both trees: they pin behaviour 479a42fcbd already had. `OfficeService.cs` was then restored, its `LastWriteTime` touched, and the file ran 12/12.
 
+
+## 155 test-host conversion (bff-test-host-sharing-r1)
+
+**Why.** Master's `WithWebHostBuilderRatchetTests` (FR-12) flagged `EmailFilingSaveHost.Build`, a host per test. Owner decision: convert, no baseline entry. Test-only change; `src/**` unchanged. Commit d68d855d26.
+
+**What.** New class fixture `OfficeVersionSaveEmailFilingHost` (derives from `OfficeVersionSaveCaptureHost`). It registers once: the reconciled filing over the request's own caller probe, `CoreAncestorResolver` over a per-test column-probe slot, and `ISecurableEntityRegistry` as a slot proxy. `EmailFilingSaveHost` stays the tests' API, now over the fixture. When it is made it sets the world and the document owner (`UseWorld`, `UseOwnership`). At the first request, when the per-test host used to be built, it sets the capture, the communication store (the host's own Dataverse, as before), the column probe (`SecureChildShareWorld.ColumnProbe()`, less the document record column when `DocumentsLackAccessRecordColumn`) and the registry (the base host's world-backed one, or the known-tables double when `KnownNonSecurableTables`). The ten classes derive from `SharedHostTest<OfficeVersionSaveEmailFilingHost>`. Only arrange code changed: no assertion, name or attribute. One private static helper became an instance method. `OfficeEmailResaveFollowsCommunicationFilingTests` moved to `tests/integration/data-mutation/OfficeVersionSave/` (same assembly and namespace, so the same test names).
+
+**Not converted.** `ChildAccessPermissionReconcileTests` (Task155 partial, 2 tests) belongs to uac-r2. Sharing would put every one of its tests on the fixture, so it keeps a host per test through `EmailFilingSaveHost(bool existing)`, marked `// Keeps its own host: …`. That file is unchanged. No test asserts on host start-up.
+
+**Counts (per class, before → after; all passed, 0 failed, 0 skipped).** AttachmentSaveFollowsEmailFiling 10 → 10; EmailAttachmentAddCopiesEmlFiling 5 → 5; AtCreateExternalPlane 4 → 4; AtCreate 10 → 10; CarriedToWorker 5 → 5; Gate 4 → 4; Organization 4 → 4; ReviewFix 7 → 7; SecureContainer 6 → 6; Resave 12 → 12; ChildAccessPermission Task155 2 → 2. Name lists are identical (69). BFF hosts went from 65 (one per test that sends a request) to 12: one per converted class plus the 2 kept. Test-seconds went from 583.5 to 263.6, and wall time from 105.6 s to 75.3 s.
+
+**Leak check** (`Invoke-TestLeakCheck.ps1`, the 10 converted classes, 67 tests): before **IDENTICAL** (67 passed in all three runs); after, on the committed tree, **IDENTICAL** (67 passed in all three). There are no LFS exclusions.
+
+**Must-fire.** Each `src` seed was run on the base 76b8b41999 (a throwaway worktree, since removed) and on the conversion, then restored. Failing lists before = after:
+- S1 `OfficeService.cs` ~2139: the AppendTo check is dropped from the M5 rights test. Fails 4 (Resave no-AppendTo, AttachmentSave no-AppendTo, AtCreate no-AppendTo on a related record, Organization no-AppendTo).
+- S2 ~2136: an unanswered rights read refuses as insufficient rights instead of a retryable OFFICE_014. Fails 1 (ReviewFix F4).
+- S3 ~1688: `emailFiledTo` is skipped. Fails 4 (AttachmentSave ResolvedToX, AtCreate ResolvedToX, ReviewFix F2 × 2).
+
+Leak seed: the helper shares one static world across tests. The leak check over `OfficeEmailSaveFilingGateTests` gave **DIFFERENT** (4 of 4; for example, Normal Failed / Alone Passed). The file was then restored and its LastWriteTime touched.
+
+**Gates** (committed tree): `dotnet build src/server/api/Sprk.Bff.Api/` 0 errors, 0 warnings. `FullyQualifiedName~Office` 1556 passed / 0 failed / 7 skipped. UploadFinalization 62/0/0, EmailDocumentFiling 468/0/0, AccessInheritance 10/0/0, CrossPathLink 10/0/0, EmailArchiveCommunicationLinkSweep 37/0/0, Communication 4275/0/2. `tests/Spaarke.ArchTests` 3316 passed / 0 failed (`WithWebHostBuilderRatchetTests` passes; the baseline is not edited).
