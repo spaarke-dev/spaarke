@@ -4,7 +4,7 @@
     <title>IP admin UI: filing types, numbering pattern, renumber (FR-27)</title>
     <phase>1 Patents end to end (UI)</phase>
     <gate>027 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds React/TypeScript admin UI and a code page; frontend tags.</rigor-reason>
     <model-tier>sonnet</model-tier>
