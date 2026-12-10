@@ -106,3 +106,8 @@ Our answer (intake-r1): approved with one amendment. The positions path is a **n
 
 Intake reviewed the facade part of 74a6f419d1 (branch work/specialist-legal-agents-contracts-r2): one new method with its own request/answer types, a new ConsumerTypes.AgreementRedlineSummary, and the NullAgreementAi peer. AgreementAi.cs, the four existing methods, AgreementEditPlan, Services/Intake and src/accelerators are untouched; the intake test bed uses loose mocks; the new log lines carry ids and counts only (ADR-015). The owner approved the addition in this session ("Yes, approve it"). Approval covers the facade only; any later change to the facade part comes back to intake for review.
 
+
+## 2026-12-10 — task 042 redesigned (invoice-classification producer)
+
+Consolidation task 032 (f359ab1972, #4019) deleted the never-enqueued AttachmentClassificationJobHandler wrapper; the IInvoiceAi.ClassifyAsync facade, Action and Binding remain. Agreed with consolidation-r1 and ebilling-r1: option 1 — ebilling-r1 writes a fresh single-delivery InvoiceAttachmentClassificationJobHandler in Services/Finance after its UAT (IDocumentTextSource text, IInvoiceAi.ClassifyAsync, classification + confidence + the four hint columns, sprk_invoicereviewstatus ToReview only when empty; no matter suggestion — RecordMatchService goes in #3970). Intake 042 is enqueue-only at intake mailboxes: payload { DocumentId }, key InvoiceClassification:{documentId}, correlation = communication id, closed extension list .pdf .png .jpg .jpeg .tif .tiff, sent only when the job type is registered with ServiceBusJobProcessor; lands after ebilling-r1's job is on master (no enqueue with the check off). #1920 stays open, re-scoped. Consolidation confirmed the shape fits its guards.
+
