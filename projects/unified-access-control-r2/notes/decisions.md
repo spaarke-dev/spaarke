@@ -1354,3 +1354,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   5. Reads only through the BFF.
   6. Provisioning creates the team per environment; the DEV team is the owner's live step.
   7. Two passes. Next candidate (after 74).
+- **2026-12-10: #4025 applied on ACME** by provisioning-r1 on the owner's go in their session, at master 18cfb1ac3c.
+  - The processing-job script: dry run, then -Apply at 03:28Z, then -Verify PASS. 6 privileges removed, Read kept; the BU copies followed; U1–U3 PASS.
+  - The AI-tables -Verify fully PASSES (U1 now clean).
+  - Plain Set-FeatureRolePrivileges -Verify PASSES on ACME, with informational depth drift only.
+  - DEV apply still pending the owner's go here.
