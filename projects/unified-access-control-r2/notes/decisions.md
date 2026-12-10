@@ -1287,3 +1287,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - U1 FAIL only on a built-in platform support role holding Basic Read on two chat tables. Its member is a platform support account, not an end user. Accepted as a known limit; details in the private note.
   - Follow-up: classify that account type as platform in the scripts.
   - Evidence is kept privately (it contains member ids), not in this repo.
+- **2026-12-10: #4025 commit:** both role-removal scripts now treat the platform support account (accessmode 3) as non-human. The read-only `-Verify` of #4013 on DEV then gave **PASS** on U1, U2 and U3. The U1 limit above is closed.
