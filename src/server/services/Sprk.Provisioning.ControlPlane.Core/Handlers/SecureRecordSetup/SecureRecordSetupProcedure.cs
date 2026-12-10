@@ -254,11 +254,14 @@ public sealed class SecureRecordSetupProcedure
         "-BffWritesInvoiceFamilyLinksAsApp -Apply, then -Verify) with the owner's OK, then resume. Nothing was written.";
 
     /// <summary>
-    /// S28 (task 270; field-mapping-server-write-path-r1 tasks 054b, 056b): the eight message-access columns that decide who
-    /// may read a message (or, for the three private-context references, where its participants see it), as (table, column)
-    /// — field-secured with the BFF-managed Readers/Writers grants in SpaarkeMaster: the first four from 1.3.1.0, the direct
-    /// recipient and the three private-context references from 1.3.6.0 (#3729), which also creates those four columns. S28
-    /// requires every one: an absent column or an incomplete lock refuses. Exactly scripts/Set-ThreadFlagFieldSecurity.ps1's
+    /// S28 (task 270; field-mapping-server-write-path-r1 tasks 054b, 056b; spaarkeai-word-add-in-r1 task 154): the nine
+    /// message-access columns that decide who may read a message (or, for the three private-context references, where its
+    /// participants see it; for the document-filing retry marker, whether the email documents of that communication are shown to
+    /// external callers: while it is set CommunicationOpenThreadGate hides them), as (table,
+    /// column) — field-secured with the BFF-managed Readers/Writers grants in SpaarkeMaster: the first four from 1.3.1.0, the
+    /// direct recipient and the three private-context references from 1.3.6.0 (#3729), which also creates those four columns,
+    /// and the retry marker from 1.3.7.0, which also creates that column. S28 requires every one: an absent column or an
+    /// incomplete lock refuses. Exactly scripts/Set-ThreadFlagFieldSecurity.ps1's
     /// $Targets; BffManagedLinkColumnLockListTests pins this list to the script and the package. Whether the Direct-message
     /// feature is on is a separate matter: the DirectMessage:* settings (deployment guide §7.4), which provisioning does not set.
     /// </summary>
@@ -272,6 +275,7 @@ public sealed class SecureRecordSetupProcedure
         ("sprk_communication", "sprk_privatecontextmatter"),
         ("sprk_communication", "sprk_privatecontextproject"),
         ("sprk_communication", "sprk_privatecontextworkassignment"),
+        ("sprk_communication", "sprk_documentfilingpending"),
     ];
 
     /// <summary>
@@ -280,11 +284,16 @@ public sealed class SecureRecordSetupProcedure
     /// the operator rule (H8 would create a second container). The shape follows <see cref="StandingGrantLocksRemedy"/>.
     /// </summary>
     internal const string MessageAccessLockRemedy =
-        "SpaarkeMaster creates and locks all eight message-access columns from 1.3.6.0 (#3729; the first four from 1.3.1.0). " +
+        "SpaarkeMaster creates and locks eight of the nine message-access columns from 1.3.6.0 (#3729; the first four from " +
+        "1.3.1.0) and the ninth, the document-filing retry marker sprk_communication.sprk_documentfilingpending, from " +
+        "1.3.7.0. " +
         "A run imports at H6 the release the published dataverse-solutions-latest.json names, and a resume does not re-run a " +
-        "completed H6. So: (1) this environment holds SpaarkeMaster older than 1.3.6.0: once 1.3.6.0 or later is published, " +
+        "completed H6. So: (1) this environment holds SpaarkeMaster older than 1.3.7.0 (older than 1.3.6.0 for the other " +
+        "eight): once 1.3.7.0 or later is published, " +
         "import it by hand with " + SpaarkeMasterImportScript + " -EnvironmentUrl <org> -PackageType managed with the " +
-        "owner's OK, then RESUME this run; (2) it already holds 1.3.6.0 or later: an unmanaged layer overrides the shipped " +
+        "owner's OK, then RESUME this run (or, where this Worker's procedure 15 was deployed before that release is " +
+        "published, roll the Worker back below procedure 15 until it is published, then RESUME this run); (2) it already " +
+        "holds 1.3.7.0 or later: an unmanaged layer overrides the shipped " +
         "lock (H6 skips an import at the installed version): with the owner's OK remove that layer (maker portal: the column's " +
         "and the two BFF-managed field security profiles' Solution layers > remove the active customization), or, only where " +
         "H7b has completed on this environment before (on a stamp's first H7b run the profiles have no members and the script " +
@@ -358,6 +367,16 @@ public sealed class SecureRecordSetupProcedure
     /// writer inherits nothing (FR-21). Defined here, once.
     /// </summary>
     public const string OntologyWriterBusinessUnitName = "Spaarke Ontology Writer";
+
+    /// <summary>
+    /// #3780 (owner decision OQ-1 (a), 2026-12-06; unified-access-control-r2 task 191d): the business unit every systemuser
+    /// flagged <c>sprk_isexternal = true</c> lives in. Its default team holds NO field-security profile, reader or writer —
+    /// the same rule as the <see cref="OntologyWriterBusinessUnitName"/> unit's team: S11/S16 skip it, the verify does not
+    /// demand it, and S24 refuses it in any profile. Most stamps have no such unit (nothing changes then). The name is
+    /// <c>businessUnit.name</c> in <c>config/external-collaborator-role.json</c> (the BFF's
+    /// <c>ExternalCollaboratorPlacement.BusinessUnitName</c>); pinned to both by ExternalCollaboratorsBusinessUnitPinTests.
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitName = "External Collaborators";
 
     /// <summary>
     /// S25 (task 267, #2618): the role (shipped in SpaarkeMaster, copied into every unit) the customer unit's default team
@@ -805,6 +824,31 @@ public sealed class SecureRecordSetupProcedure
                 "membership is an operator decision; nothing is removed here. Nothing was written.");
         }
 
+        // S24 (#3780, owner decision OQ-1 (a)) — the External Collaborators unit's default team is in NO field-security
+        // profile, reader or writer, like the writer unit's. Found by Dataverse's own `name eq` filter (uac-r2's operator
+        // scripts skip this unit too — companion change to #3780): none is normal (nothing to leave out); two or more refuse
+        // (which one is reserved is not guessable, and S11/S16 must not add it on a guess); so does a unit that is the
+        // customer's, the root or not a direct child of the root (the BFF's ExternalCollaboratorPlacement also refuses a unit
+        // that is the root or not a direct child of the root).
+        var external = await ResolveExternalCollaboratorsUnitAsync(dv, t, root, customerUnit.Id, ct).ConfigureAwait(false);
+        if (external.Refusal is { } externalRefusal)
+        {
+            return Refuse(externalRefusal.Class, externalRefusal.Code, externalRefusal.Diagnostic + " Nothing was written.");
+        }
+        var externalUnit = external.Unit;
+        var externalDefaultTeam = external.DefaultTeam;
+        // A finding names the profiles H7b knows by name (display names only), the ontology-writer ones resolved above included.
+        var resolvedProfileNames = writerProfiles.Select(p => (p.Id, p.Name)).ToArray();
+        if (externalDefaultTeam is not null
+            && await ExternalCollaboratorsTeamProfilesAsync(dv, t, externalDefaultTeam, resolvedProfileNames, ct).ConfigureAwait(false)
+                is { } externalTeamAccess)
+        {
+            return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
+                $"The {externalTeamAccess}. A user holds every profile of its unit's default team, so every flagged external " +
+                $"user would read or write those secured columns (owner decision OQ-1 (a)). {ExternalCollaboratorsTeamRemedy} " +
+                "Nothing is removed here. Nothing was written.");
+        }
+
         // S4 (root half) — a role of this name in the ROOT unit is copied into every unit, so a unit created below would
         // already hold a replica beside the one S4 creates, assignable everywhere (T218e: why the role never ships).
         var rootRoles = await dv.FindRolesAsync(t, set.RoleName, root.Id, ct).ConfigureAwait(false);
@@ -1063,8 +1107,9 @@ public sealed class SecureRecordSetupProcedure
             }
         }
 
-        // S28 (task 270; field-mapping tasks 054b, 056b) — the message-access lock on all eight columns, which SpaarkeMaster
-        // 1.3.6.0 (#3729) creates and locks: an absent column or an incomplete lock refuses. Verify only.
+        // S28 (task 270; field-mapping tasks 054b, 056b; word-add-in-r1 task 154) — the message-access lock on all nine columns,
+        // which SpaarkeMaster creates and locks (eight from 1.3.6.0, #3729; the retry marker from 1.3.7.0): an absent column or
+        // an incomplete lock refuses. Verify only.
         foreach (var (table, column) in MessageAccessColumns)
         {
             var refusal = await CheckBffManagedColumnLockAsync(dv, t, table, column, readerProfileId, writerProfileId,
@@ -1693,9 +1738,11 @@ public sealed class SecureRecordSetupProcedure
         }
 
         // S11 — every business unit's default team reads the BFF-managed columns (a new unit is a re-run of this step) —
-        // except the ontology writer unit's (task 267): it is in NO field-security profile, so the writer inherits none.
+        // except the ontology writer unit's (task 267): it is in NO field-security profile, so the writer inherits none —
+        // and the External Collaborators unit's (#3780, OQ-1 (a)), for the same reason: flagged users inherit none.
         var allDefaultTeams = (await dv.FindDefaultTeamsAsync(t, null, ct).ConfigureAwait(false))
             .Where(d => d.Id != writerDefaultTeam.Id && d.BusinessUnitId != writerBusinessUnit.Id)
+            .Where(d => externalUnit is null || (d.Id != externalDefaultTeam!.Id && d.BusinessUnitId != externalUnit.Id))
             .ToArray();
         var readerTeams = await dv.ListProfileTeamsAsync(t, readerProfileId, ct).ConfigureAwait(false);
         foreach (var defaultTeam in allDefaultTeams.Where(d => !readerTeams.Contains(d.Id)).ToArray())
@@ -1715,7 +1762,8 @@ public sealed class SecureRecordSetupProcedure
                 () => dv.AssociateProfileUserAsync(t, writerProfileId, bffUser, ct)).ConfigureAwait(false);
         }
 
-        // S16 — as S11: every business unit's default team reads the identity-binding columns (the writer unit's excepted).
+        // S16 — as S11: every business unit's default team reads the identity-binding columns (the writer unit's and the
+        // External Collaborators unit's excepted).
         var linkReaderTeams = await dv.ListProfileTeamsAsync(t, linkReaderProfileId, ct).ConfigureAwait(false);
         foreach (var defaultTeam in allDefaultTeams.Where(d => !linkReaderTeams.Contains(d.Id)).ToArray())
         {
@@ -1797,10 +1845,14 @@ public sealed class SecureRecordSetupProcedure
 
         // ============================ PHASE 3 — verify (S9) ============================
 
+        // S24 (#3780): the External Collaborators unit re-read by name (refused below, after the writer's re-check), so a
+        // unit created while H7b ran is neither demanded by the verify nor missed by the profile re-check.
+        var externalAfter = await ResolveExternalCollaboratorsUnitAsync(dv, t, root, customerUnit.Id, ct).ConfigureAwait(false);
         var problems = await VerifyAsync(dv, t, set, wantedIds, businessUnitId!.Value, teamId!.Value, roleId!.Value,
             defaultTeamId!.Value, [(readerProfileId, ReaderProfileName), (linkReaderProfileId, IdentityLinkReaderProfileName)],
             [(writerProfileId, WriterProfileName), (linkWriterProfileId, IdentityLinkWriterProfileName)],
-            standingProfileId, bffUsers, lockedIdentities, writerDefaultTeam.Id, ct).ConfigureAwait(false);
+            standingProfileId, bffUsers, lockedIdentities, writerDefaultTeam.Id,
+            [.. new[] { externalDefaultTeam?.Id, externalAfter.DefaultTeam?.Id }.OfType<Guid>()], ct).ConfigureAwait(false);
         // S25 verify: the association is visible (missing = a write not yet visible, Resumable).
         var basicUserHeld = (await dv.ListTeamRolesAsync(t, customerDefaultTeam.Id, ct).ConfigureAwait(false))
             .Any(r => r.Id == basicUserRole.Id);
@@ -1869,6 +1921,24 @@ public sealed class SecureRecordSetupProcedure
                 string.Join("; ", writerExtras.Concat(writerProblems).Concat(problems)) +
                 ". Something changed the writer between the read and the re-read; nothing is removed here - an operator decides.");
         }
+        // S24 verify (#3780): the unit is looked up by name AGAIN — it may have been created while H7b ran (an operator's
+        // Set-ExternalCollaboratorRole.ps1 -Apply), after which S11/S16 took its team for an ordinary default team. Its team
+        // in any profile now is refused as at the read, and so is a unit that would be refused at the read.
+        if (externalAfter.Refusal is { } externalAfterRefusal)
+        {
+            return Refuse(externalAfterRefusal.Class, externalAfterRefusal.Code,
+                externalAfterRefusal.Diagnostic + " (Re-read after the writes.) Nothing is removed here.");
+        }
+        if (externalAfter.DefaultTeam is { } externalTeamAfter
+            && await ExternalCollaboratorsTeamProfilesAsync(dv, t, externalTeamAfter, resolvedProfileNames, ct).ConfigureAwait(false)
+                is { } externalVerifyAccess)
+        {
+            var cause = externalDefaultTeam is null
+                ? "The unit did not exist when H7b read the environment, so S11/S16 added its team as an ordinary default team."
+                : "Something added it between the read and the re-read (H7b never does for a unit it found at the read).";
+            return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
+                $"The {externalVerifyAccess} after the writes. {cause} {ExternalCollaboratorsTeamRemedy} Nothing is removed here.");
+        }
         problems.AddRange(writerProblems);
         if (problems.Count > 0)
         {
@@ -1926,7 +1996,7 @@ public sealed class SecureRecordSetupProcedure
         Guid businessUnitId, Guid teamId, Guid roleId, Guid defaultTeamId,
         IReadOnlyList<(Guid Id, string Name)> readerProfiles, IReadOnlyList<(Guid Id, string Name)> writerProfiles,
         Guid standingProfileId, IReadOnlyList<Guid> bffUsers, IReadOnlyList<SecureSetupTableIdentity> lockedTables,
-        Guid ontologyWriterDefaultTeamId, CancellationToken ct)
+        Guid ontologyWriterDefaultTeamId, IReadOnlyCollection<Guid> externalCollaboratorsDefaultTeamIds, CancellationToken ct)
     {
         var problems = new List<string>();
 
@@ -1975,9 +2045,10 @@ public sealed class SecureRecordSetupProcedure
         }
 
         // S11/S16: every default team but the ontology writer unit's in each reader profile, and that one in neither (task
-        // 267); S12/S17: each writer profile = the BFF's application users.
+        // 267); the External Collaborators unit's team, where that unit exists, is not demanded either (#3780, OQ-1 (a)) —
+        // the post-write re-check refuses it in any profile; S12/S17: each writer profile = the BFF's application users.
         var allDefaultTeams = (await dv.FindDefaultTeamsAsync(t, null, ct).ConfigureAwait(false))
-            .Where(d => d.Id != ontologyWriterDefaultTeamId).ToArray();
+            .Where(d => d.Id != ontologyWriterDefaultTeamId && !externalCollaboratorsDefaultTeamIds.Contains(d.Id)).ToArray();
         foreach (var (readerProfileId, readerProfileName) in readerProfiles)
         {
             var readerTeams = await dv.ListProfileTeamsAsync(t, readerProfileId, ct).ConfigureAwait(false);
@@ -2167,6 +2238,119 @@ public sealed class SecureRecordSetupProcedure
                                 $"member of field-security profiles [{Ids(teamProfiles)}] (it must be in none)");
         }
         return (teamAccess, profileProblems.Count > 0 ? string.Join("; ", profileProblems) : null);
+    }
+
+    /// <summary>
+    /// S24 (#3780): the remedy when the External Collaborators unit's default team is in a field-security profile. Agreed with
+    /// unified-access-control-r2, which has no removal script: its scripts only report.
+    /// </summary>
+    private const string ExternalCollaboratorsTeamRemedy =
+        "Remove the External Collaborators unit's default team from every profile it holds (an operator step, owner OK), then " +
+        "confirm with scripts/Set-ExternalCollaboratorRole.ps1 -EnvironmentUrl <url> -Verify, which names any profile the team " +
+        "still holds.";
+
+    /// <summary>
+    /// S24 (#3780, OQ-1 (a)): the field-security profiles the External Collaborators unit's default team is a member of — it
+    /// must be in none, reader or writer — each named where H7b knows it by name (display names only; the name reads happen
+    /// only when there is something to report). Null when none.
+    /// </summary>
+    private static async Task<string?> ExternalCollaboratorsTeamProfilesAsync(
+        ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, SecureSetupTeam externalDefaultTeam,
+        IEnumerable<(Guid Id, string Name)> resolvedProfileNames, CancellationToken ct)
+    {
+        var teamProfiles = await dv.ListTeamProfilesAsync(t, externalDefaultTeam.Id, ct).ConfigureAwait(false);
+        if (teamProfiles.Count == 0)
+        {
+            return null;
+        }
+        var knownProfileNames = await KnownProfileNamesAsync(dv, t, resolvedProfileNames, ct).ConfigureAwait(false);
+        var shown = teamProfiles.Take(NamedPrincipalLimit)
+            .Select(id => knownProfileNames.TryGetValue(id, out var name) ? $"'{name}' {id}" : id.ToString());
+        var more = teamProfiles.Count > NamedPrincipalLimit ? $", +{teamProfiles.Count - NamedPrincipalLimit} more" : string.Empty;
+        return $"External Collaborators unit's default team '{externalDefaultTeam.Name}' {externalDefaultTeam.Id} is a member of " +
+               $"field-security profiles [{string.Join(", ", shown)}{more}] (it must be in none, reader or writer)";
+    }
+
+    /// <summary>
+    /// S24 (#3780): id → display name of the field-security profiles H7b knows by name (the five it resolves later, the
+    /// platform System Administrator profile by its fixed id, and the ontology-writer profiles already resolved). A name that
+    /// is missing or ambiguous here is simply not named — this lookup never refuses (the step that resolves it does). Reads only.
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<Guid, string>> KnownProfileNamesAsync(
+        ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, IEnumerable<(Guid Id, string Name)> resolved, CancellationToken ct)
+    {
+        var names = new Dictionary<Guid, string> { [SystemAdministratorFieldSecurityProfileId] = SystemAdministratorProfileName };
+        foreach (var (id, name) in resolved)
+        {
+            names.TryAdd(id, name);
+        }
+        foreach (var name in new[] { ReaderProfileName, WriterProfileName, IdentityLinkReaderProfileName, IdentityLinkWriterProfileName, StandingGrantProfileName })
+        {
+            var found = await dv.FindFieldSecurityProfilesAsync(t, name, ct).ConfigureAwait(false);
+            if (found.Count == 1)
+            {
+                names.TryAdd(found[0], name);
+            }
+        }
+        return names;
+    }
+
+    /// <summary>S24 (#3780): the External Collaborators unit and its default team, or why it is refused.</summary>
+    private sealed record ExternalCollaboratorsUnit(SecureSetupBusinessUnit? Unit, SecureSetupTeam? DefaultTeam, LockRefusal? Refusal);
+
+    /// <summary>
+    /// S24 (#3780, OQ-1 (a)): finds the External Collaborators unit by name. None = (null, null, no refusal) — normal on most
+    /// stamps. Refused: two or more units of the name, or a unit with other than one default team (Resumable); a unit that is
+    /// the customer's own unit or is not a DIRECT child of the root, the root included (QuarantineRequired; the BFF's
+    /// ExternalCollaboratorPlacement.ResolveUnitAsync also treats a unit that is the root or not a direct child of the root
+    /// as ambiguous and places nobody). Reads only.
+    /// </summary>
+    private static async Task<ExternalCollaboratorsUnit> ResolveExternalCollaboratorsUnitAsync(
+        ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, SecureSetupBusinessUnit root, Guid customerUnitId,
+        CancellationToken ct)
+    {
+        var units = await dv.FindBusinessUnitsByNameAsync(t, ExternalCollaboratorsBusinessUnitName, ct).ConfigureAwait(false);
+        if (units.Count > 1)
+        {
+            return new(null, null, new LockRefusal(FailureClass.Resumable,
+                SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitUnresolved,
+                $"Found {units.Count} business units named '{ExternalCollaboratorsBusinessUnitName}' ({Ids(units.Select(u => u.Id))}). " +
+                "Exactly one may exist: every flagged external user lives in it, and its default team is kept out of every " +
+                "field-security profile. Resolve the duplicate by hand, then resume."));
+        }
+        if (units.Count == 0)
+        {
+            return new(null, null, null);
+        }
+        var unit = units[0];
+        if (unit.Id == customerUnitId)
+        {
+            return new(null, null, new LockRefusal(FailureClass.QuarantineRequired,
+                SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitIsCustomerUnit,
+                $"The business unit Dataverse finds for the External Collaborators name '{ExternalCollaboratorsBusinessUnitName}' is " +
+                $"the customer's own unit ({unit.Id}, '{unit.Name}', recorded by H10): Dataverse matches business-unit names without " +
+                "case or accents, so the customer's display name collides with it. The customer's unit holds the BFF's users and " +
+                "its default team reads the BFF-managed columns; it can never be the External Collaborators unit. Renaming a unit " +
+                "or moving its users is an owner decision."));
+        }
+        if (unit.ParentId != root.Id)
+        {
+            return new(null, null, new LockRefusal(FailureClass.QuarantineRequired,
+                SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitWrongParent,
+                $"Business unit '{unit.Name}' ({unit.Id}), found for the External Collaborators name, has parent " +
+                $"{unit.ParentId?.ToString() ?? "(none — it is the root)"}, not the root unit {root.Id}. It must be a DIRECT child " +
+                "of the root (config/external-collaborator-role.json businessUnit.parent); the BFF places no flagged user in it " +
+                "otherwise. Re-parenting or renaming a unit is an owner decision."));
+        }
+        var defaultTeams = await dv.FindDefaultTeamsAsync(t, unit.Id, ct).ConfigureAwait(false);
+        if (defaultTeams.Count != 1)
+        {
+            return new(null, null, new LockRefusal(FailureClass.Resumable,
+                SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitUnresolved,
+                $"The External Collaborators business unit '{unit.Name}' ({unit.Id}) reports {defaultTeams.Count} default teams " +
+                "(expected one)."));
+        }
+        return new(unit, defaultTeams[0], null);
     }
 
     private static string Ids(IEnumerable<Guid> ids)

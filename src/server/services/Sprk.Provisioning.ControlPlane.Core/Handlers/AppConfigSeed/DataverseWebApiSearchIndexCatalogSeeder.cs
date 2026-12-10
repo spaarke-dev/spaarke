@@ -6,15 +6,19 @@
 // picker shows "No indexes configured for your role" on every customer stamp. No business unit gets sprk_ai_search_index (this
 // seeder never touches businessunit).
 //
-// THE FOUR ROWS (SeedRows; the shape of the working rows on the dev environment). The picker routes a row by the LABEL of its
+// THE FIVE ROWS (SeedRows; the shape of the working rows on the dev environment). The picker routes a row by the LABEL of its
 // sprk_targetentitytype (src/client/code-pages/SemanticSearch/src/services/targetEntityNormalize.ts and App.tsx): "Document" runs
 // a document search on that index (keeping the host record's scope), "Matter" / "Project" / "Invoice" run a record search
 // (/api/ai/search/records) on that index, "All" a tenant-wide document search. A document search works only on a files-shaped
-// index, so the files index gets one Document row and the records index one row per record type it holds:
-//   spaarke-files-index    Files     Document (100000004)  10  the default (sprk_isdefault), see below
-//   spaarke-records-index  Matters   Matter   (100000001)  20
-//   spaarke-records-index  Projects  Project  (100000002)  30
-//   spaarke-records-index  Invoices  Invoice  (100000003)  40
+// index, so each files-shaped index (files; discovery, the same schema with 1024-token chunks) gets one Document row and the
+// records index one row per record type it holds:
+//   spaarke-files-index      Files      Document (100000004)  10  the default (sprk_isdefault), see below
+//   spaarke-records-index    Matters    Matter   (100000001)  20
+//   spaarke-records-index    Projects   Project  (100000002)  30
+//   spaarke-records-index    Invoices   Invoice  (100000003)  40
+//   spaarke-discovery-index  Discovery  Document (100000004)  50  ISS-071: dev's active "Discovery Tier" row
+// Dev's other picker row the parity audit named, spaarke-knowledge-index-v2, is NOT seeded: the index is retired
+// (CanonicalIndexCatalog.RetiredIndexNames), H2b never builds it, and dev's row for it is inactive.
 // Each row also carries sprk_endpoint = the stamp's search endpoint (InterStepState.AiSearchEndpoint, H2a; scheme + host). The
 // option values are pinned to Entity.xml (optionset sprk_aisearchindex_sprk_targetentitytype) by the ArchTest
 // SearchIndexCatalogSeedParityTests, which also pins each name to a canonical, non-retired index.
@@ -29,7 +33,7 @@
 //     the search endpoint is an absolute https URL that fits the column (H2a); both seeded index names are in
 //     InterStepState.AiSearchIndexNames (the indexes H2b built and verified; H12b <- H11 <- H7 <- H9 <- H4b <- H2b) and are
 //     canonical, non-retired names (ICanonicalIndexCatalog). Any miss fails the scope closed.
-//   - KEY = (sprk_searchindexname, sprk_targetentitytype). The table's rows (active and inactive) are read once and all four keys
+//   - KEY = (sprk_searchindexname, sprk_targetentitytype). The table's rows (active and inactive) are read once and all five keys
 //     are judged before any write. A key with a row is never written: a managed column that differs, an inactive row or a second
 //     row for the key is reported as drift and left unchanged (the administrator's values win). Only missing keys are created.
 //   - RE-OWN (design §13.3a "an existing row whose owner is not the team is reassigned to it"; owner decision 2026-12-01): every
@@ -93,6 +97,7 @@ public sealed class DataverseWebApiSearchIndexCatalogSeeder : IAppConfigSeeder
         new("spaarke-records-index", "Matters", 100000001, 20, IsDefaultCandidate: false),
         new("spaarke-records-index", "Projects", 100000002, 30, IsDefaultCandidate: false),
         new("spaarke-records-index", "Invoices", 100000003, 40, IsDefaultCandidate: false),
+        new("spaarke-discovery-index", "Discovery", 100000004, 50, IsDefaultCandidate: false),
     ];
 
     /// <summary><c>sprk_endpoint</c> is nvarchar(100).</summary>

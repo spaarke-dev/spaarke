@@ -4,7 +4,7 @@
     <title>InvoiceReviewService invoice create goes through RecordCreationService with the reviewing user as caller (FR-20)</title>
     <phase>3 W3 Product creators onto the service</phase>
     <gate>019 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs in Sprk.Bff.Api; tags include bff-api, finance; the create is part of a compensating create-then-link transaction (data-mutation); adds tests at KEEP paths (TEST-MODIFYING override).</rigor-reason>
     <model-tier>sonnet</model-tier>

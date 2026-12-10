@@ -64,8 +64,8 @@ MANUAL_HEADING = "Changes to make by hand"
 NOT_APPLIED = "Not applied – make this change by hand: "
 SUMMARY_BOOKMARK = "Sprk_Summary"
 DEFAULT_RATINGS_INTRO = ("This page is an internal review aid. It rates each playbook topic against {{review_basis}}; "
-                         "the colour of the Rating cell follows the rating. Draft for attorney review; not legal "
-                         "advice. Remove this page and the margin comments before the document is used.")
+                         "the colour of the Rating cell follows the rating. "
+                         "Remove this page and the margin comments before the document is used.")
 DEFAULT_INTRO = ("This page is an internal review aid. It lists each proposed revision, linked to the clause, "
                  "based on {{review_basis}}, for the {{side}} party with a {{posture}} posture. "
                  "Remove this page and the margin comments before sending the agreement to the other side.")

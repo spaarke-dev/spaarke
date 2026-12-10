@@ -42,6 +42,8 @@ interface Row {
   createdon?: string;
   hasFile?: boolean;
   _sprk_createdbycontact_value?: string;
+  /** D-58 (#3744): the BFF's per-row delete answer (written on every row; only `true` offers Delete). */
+  canDelete?: boolean;
 }
 
 const row = (n: number, name: string, extra: Partial<Row> = {}): Row => ({
@@ -163,6 +165,7 @@ describe('column sizing and truncation (replaces the D-12 width classes)', () =>
           sprk_documenttype: 'Engagement letter (signed counterpart)',
           sprk_summary: 'S'.repeat(120),
           _sprk_createdbycontact_value: ME,
+          canDelete: true,
         }),
       ],
       canCreate: true,
@@ -463,9 +466,10 @@ describe("the grid's own incomplete-list and empty states replace the SPA's", ()
 
 describe('row actions follow the caller (hide, never disable)', () => {
   const docs = (): Row[] => [
-    row(1, 'Mine.pdf', { _sprk_createdbycontact_value: ME }),
-    row(2, 'Theirs.pdf', { _sprk_createdbycontact_value: SOMEONE }),
-    row(3, 'NoFile.pdf', { _sprk_createdbycontact_value: ME, hasFile: false }),
+    // The BFF's per-row answer (D-58, #3744): true on the caller's own rows, false on someone else's.
+    row(1, 'Mine.pdf', { _sprk_createdbycontact_value: ME, canDelete: true }),
+    row(2, 'Theirs.pdf', { _sprk_createdbycontact_value: SOMEONE, canDelete: false }),
+    row(3, 'NoFile.pdf', { _sprk_createdbycontact_value: ME, hasFile: false, canDelete: true }),
   ];
 
   it(
@@ -649,8 +653,8 @@ describe('row actions name their document (D-26, #2961)', () => {
     async () => {
       listReturns({
         value: [
-          row(1, 'Mine.pdf', { _sprk_createdbycontact_value: ME }),
-          row(2, 'Other.pdf', { _sprk_createdbycontact_value: ME }),
+          row(1, 'Mine.pdf', { _sprk_createdbycontact_value: ME, canDelete: true }),
+          row(2, 'Other.pdf', { _sprk_createdbycontact_value: ME, canDelete: true }),
         ],
         canCreate: true,
         canDelete: true,

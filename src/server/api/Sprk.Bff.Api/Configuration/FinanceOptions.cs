@@ -11,24 +11,11 @@ public class FinanceOptions
     /// </summary>
     public const string SectionName = "Finance";
 
-    /// <summary>
-    /// Below this confidence an attachment classification is written as Unknown (and so goes to review), whatever the model
-    /// answered, InvoiceCandidate or NotInvoice. Read by <c>AttachmentClassificationJobHandler</c> (ebilling-r1 DEF-018, #1988).
-    /// </summary>
-    public decimal ClassificationConfidenceThreshold { get; set; } = 0.5m;
+    // spaarke-ai-platform-consolidation-r1 task 032 (#3653): Finance:ClassificationConfidenceThreshold (ebilling-r1 DEF-018, #1988) is
+    // retired with the only job that read it. No deployment sets it; a value left behind binds to nothing.
 
     /// <summary>
-    /// Fire BudgetWarning signal at this percentage of budget consumed.
-    /// </summary>
-    public decimal BudgetWarningPercentage { get; set; } = 80m;
-
-    /// <summary>
-    /// Fire VelocitySpike signal when spend increases by this percentage month-over-month.
-    /// </summary>
-    public decimal VelocitySpikePct { get; set; } = 50m;
-
-    /// <summary>
-    /// Finance summary cache TTL in minutes. Explicit invalidation is primary; TTL is safety net.
+    /// Finance summary cache TTL in minutes. Nothing calls the summary invalidation, so this TTL is how a cached summary refreshes.
     /// </summary>
     public int FinanceSummaryCacheTtlMinutes { get; set; } = 5;
 

@@ -69,8 +69,6 @@ export type {
   SdapClientConfig,
   DriveItem,
   ParentEntityContext,
-  IndexFileRequest,
-  IndexFileResult,
   AttachDocumentFileResult,
 } from './sdap';
 
@@ -290,6 +288,7 @@ export type {
 export {
   createChildRecordViaBff,
   updateChildRecordViaBff,
+  changeCommunicationStatusViaBff,
   fileProjectUnderMatter,
   PROJECT_ALREADY_FILED_CODE,
   withBffChildWrites,

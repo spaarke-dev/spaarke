@@ -283,7 +283,9 @@ public sealed class ExternalChildOwnershipTestFixture : ExternalCollaborationTes
             var registry = new Mock<ISecurableEntityRegistry>();
             registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(EntitySecurability.Securable);
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
             var records = new Mock<IGenericEntityService>();
+
             records.Setup(r => r.RetrieveAsync("sprk_project", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) => new Entity(entity, id)
                 {

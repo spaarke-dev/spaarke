@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-05
+> **Last Updated**: 2026-12-08
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -635,7 +635,7 @@ Every handler is idempotent, resumable, and has a verified post-condition. Full 
 | **H5** | Dataverse env **adoption** | Adopts the environment the **operator created** (intake `dataverseEnvUrl`; PRQ-C-09) — never creates one (T228). Checks the URL is this customer's (`spaarke-{customerId}[-{environmentName}]`, the rule POST /api/runs applies) and that `GET /WhoAmI` answers for the L2 Worker identity | `InterStepState.DataverseEnvUrl` = the canonical URL; `env-url-invalid` / `worker-not-app-user` / `env-health-check-failed` are Resumable | `dvenv-{customerId}` |
 | **H6** | Solution package import | **One solution, `SpaarkeMaster`** — **managed by default, unmanaged only on explicit instruction** (intake `solutionPackageType`; ADR-027 §3 amended 2026-10-07, owner D8). Refuses a managed↔unmanaged switch and a downgrade. Before the import it applies the org-settings contract (`organization.maxuploadfilesize` ≥ 25 MB — F14; `isauditenabled` = true and `auditretentionperiodv2` = -1, audit kept Forever — #2027, owner decision 2026-10-18; `isuseraccessauditenabled` = true, "Log access": each user's sign-in to the environment is recorded — owner decision 2026-11-10) with one Dataverse Web API PATCH as its importer identity, then reads the row back and fails the step on any setting that did not take (a PATCH of an ignored column still returns 204) (T253: no pac — the Worker host has none; `org-settings-contract-failed` is Resumable). It installs **no** application: the CI-built package needs none a fresh environment lacks (F13's Power BI dependency is gone; `SpaarkeMasterApplicationDependencyTests`). Runbook: [`SPAARKE-SOLUTION-RELEASE-PROCESS.md`](../procedures/SPAARKE-SOLUTION-RELEASE-PROCESS.md). ⚠️ *A real run fails here until the package is published in the one-package manifest format (T218c–e).* | SpaarkeMaster present at the package version, `ismanaged` = requested type | `solimport-{customerId}-{packageType}` |
 | **H7** | Dataverse env-var values | Set 7 per-customer env vars per §10.3 (`sprk_BffApiBaseUrl`, `sprk_BffApiAppId`, `sprk_MsalClientId`, `sprk_TenantId`, `sprk_AzureOpenAiEndpoint`, `sprk_ShareLinkBaseUrl`, `sprk_SharePointEmbeddedContainerId`). First links the environment's **root business unit** to H8's container (`businessunit.sprk_containerid` — unified-access-control-r2 task 076's non-secure default); a root unit already naming another container → Resumable `root-business-unit-container-conflict` naming both, never overwritten (task 227g). **T259:** then links the **customer's own unit** (H10's `customerBusinessUnitId`) to the same container with the same rules (`customer-business-unit-unresolved` / `customer-business-unit-container-conflict`) — every user owns its records there, and the BFF resolves a non-secure record's container from its owning unit | Client startup validates no hardcoded URL fallbacks; the root unit's container reads back | `envvars-{customerId}-{configVer}` |
-| **H7b** | Secure Record setup (T256 — unified-access-control-r2 INCOMING-145) | Read-then-write, as the BFF app registration (H6/H7's identity). **Checks** `sprk_noaccessentry` is readable with the BFF deny-list reader's columns (else Resumable `secure_setup.noaccessentry_missing` — the BFF is never deployed: H9 waits for H7b), `sharetopreviousowneronassign` is off, and the root unit's default team reaches no secure table at Deep/Global. **Creates what is missing**: the `Secure Record` unit (a direct child of the root, no users ever), the named memberless Owner team `Secure Record Owners`, and the `Secure Record Owner` role **inside that unit** (a child-unit role cannot ship in SpaarkeMaster) with exactly the Read-at-Basic set of `config/secure-record-owner-role.json` (metadata names, then the §5.4 strip of what Dataverse injects, every time). Puts the role on the named team only; removes it and System Administrator from the unit's default team. Adds every default team but the ontology writer unit's (task 267: that team is in **no** field-security profile; verify fails if it is in a reader profile) to `Spaarke BFF-Managed Field Readers` and `Spaarke Identity Link Readers`, and H10's two application users (the BFF's) to `Spaarke BFF-Managed Field Writers` and `Spaarke Identity Link Writers` — nobody else (profiles, the `sprk_issecure` lock and the contact identity-binding lock on `contact.sprk_externalobjectid` / `systemuser.sprk_primarycontact` ship in SpaarkeMaster — verified, never created; T255 / INCOMING-141); sets NULL `sprk_issecure` to false. **Procedure version 8 (task 267):** S24 gives the ontology writer, alone in its unit `Spaarke Ontology Writer`, exactly that unit's copy of `Spaarke Ontology Service` and its two profiles, and S25 gives the customer unit's default team its copy of `Spaarke Basic User` (§7.7). **Procedure version 9 (task 268):** S26 verifies, never repairs, ebilling task 166's lock on the seven `sprk_invoice` amounts and firm (Resumable `secure_setup.invoice_money_lock_incomplete` until a SpaarkeMaster release **above 1.3.0.0** carrying task 166 is imported, or, only where H7b completed before, ebilling's script is run). **Procedure version 10 (task 270):** S27 verifies, never repairs, the #2799 lock on the 24 invoice-family lookups (Resumable `secure_setup.invoice_family_lock_incomplete` until SpaarkeMaster 1.3.2.0 or later is imported (#2859; 1.3.1.0 does not carry it), or, only where H7b completed before, `Set-InvoiceFamilyFieldSecurity.ps1` is run), and S28 the message-access lock on all eight columns (field-mapping 054b, 056b; `secure_setup.message_access_lock_incomplete`, an absent column included, until 1.3.6.0 or later (#3729) is in the environment: a by-hand import or an unmanaged layer removed, then a resume of the same run — §7.4). The platform's System Administrator profile is excused from every other-writer check **by its fixed id**, never by name. Refusals that need an owner decision (users in the unit, team members, wrong parent, a stray member of either writer profile, another profile that may write a locked column — `secure_setup.invoice_money_lock_other_writer`, `invoice_family_lock_other_writer` and `message_access_lock_other_writer` included) quarantine. Dry run: intake `secureRecordSetupDryRun=true` writes nothing, records the plan in gate `h7b-secure-setup-plan` and stops the run | **T259 (ISS-010, §6 T1/T3):** also refuses, QuarantineRequired, a customer business unit (H10's `customerBusinessUnitId`) that is missing (`secure_setup.customer_bu_missing`) or not a direct child of the root (`secure_setup.customer_bu_wrong_parent`), and a BFF application user outside it (`secure_setup.app_user_outside_customer_bu`); a unit found for the `Secure Record` name whose **id** is the customer unit's (a name differing only by case or accents — H10 had nothing to compare against on a fresh stamp) is `secure_setup.bu_is_customer_bu`; any user of any kind in the `Secure Record` unit is `secure_setup.bu_has_users` | Re-read: role privileges = the file exactly (all Basic), role held by the named team alone, no members/users, all four profiles' memberships exact, no NULL flag | `secure-setup-{customerId}-{setHash}` |
+| **H7b** | Secure Record setup (T256 — unified-access-control-r2 INCOMING-145) | Read-then-write, as the BFF app registration (H6/H7's identity). **Checks** `sprk_noaccessentry` is readable with the BFF deny-list reader's columns (else Resumable `secure_setup.noaccessentry_missing` — the BFF is never deployed: H9 waits for H7b), `sharetopreviousowneronassign` is off, and the root unit's default team reaches no secure table at Deep/Global. **Creates what is missing**: the `Secure Record` unit (a direct child of the root, no users ever), the named memberless Owner team `Secure Record Owners`, and the `Secure Record Owner` role **inside that unit** (a child-unit role cannot ship in SpaarkeMaster) with exactly the Read-at-Basic set of `config/secure-record-owner-role.json` (metadata names, then the §5.4 strip of what Dataverse injects, every time). Puts the role on the named team only; removes it and System Administrator from the unit's default team. Adds every default team but the ontology writer unit's (task 267: that team is in **no** field-security profile; verify fails if it is in a reader profile) and the `External Collaborators` unit's where that unit exists (#3780, owner decision OQ-1 (a), **procedure version 16**: that team is in no profile either; S24 quarantines it in any profile, `secure_setup.external_collaborators_team_holds_profile`) to `Spaarke BFF-Managed Field Readers` and `Spaarke Identity Link Readers`, and H10's two application users (the BFF's) to `Spaarke BFF-Managed Field Writers` and `Spaarke Identity Link Writers` — nobody else (profiles, the `sprk_issecure` lock and the contact identity-binding lock on `contact.sprk_externalobjectid` / `systemuser.sprk_primarycontact` ship in SpaarkeMaster — verified, never created; T255 / INCOMING-141); sets NULL `sprk_issecure` to false. **Procedure version 8 (task 267):** S24 gives the ontology writer, alone in its unit `Spaarke Ontology Writer`, exactly that unit's copy of `Spaarke Ontology Service` and its two profiles, and S25 gives the customer unit's default team its copy of `Spaarke Basic User` (§7.7). **Procedure version 9 (task 268):** S26 verifies, never repairs, ebilling task 166's lock on the seven `sprk_invoice` amounts and firm (Resumable `secure_setup.invoice_money_lock_incomplete` until a SpaarkeMaster release **above 1.3.0.0** carrying task 166 is imported, or, only where H7b completed before, ebilling's script is run). **Procedure version 10 (task 270):** S27 verifies, never repairs, the #2799 lock on the 24 invoice-family lookups (Resumable `secure_setup.invoice_family_lock_incomplete` until SpaarkeMaster 1.3.2.0 or later is imported (#2859; 1.3.1.0 does not carry it), or, only where H7b completed before, `Set-InvoiceFamilyFieldSecurity.ps1` is run), and S28 the message-access lock on all nine columns (field-mapping 054b, 056b; word-add-in-r1 154; procedure 15; `secure_setup.message_access_lock_incomplete`, an absent column included, until 1.3.7.0 or later is in the environment (eight columns from 1.3.6.0, #3729; the document-filing retry marker from 1.3.7.0): a by-hand import or an unmanaged layer removed, then a resume of the same run — §7.4). The platform's System Administrator profile is excused from every other-writer check **by its fixed id**, never by name. Refusals that need an owner decision (users in the unit, team members, wrong parent, a stray member of either writer profile, another profile that may write a locked column — `secure_setup.invoice_money_lock_other_writer`, `invoice_family_lock_other_writer` and `message_access_lock_other_writer` included) quarantine. Dry run: intake `secureRecordSetupDryRun=true` writes nothing, records the plan in gate `h7b-secure-setup-plan` and stops the run | **T259 (ISS-010, §6 T1/T3):** also refuses, QuarantineRequired, a customer business unit (H10's `customerBusinessUnitId`) that is missing (`secure_setup.customer_bu_missing`) or not a direct child of the root (`secure_setup.customer_bu_wrong_parent`), and a BFF application user outside it (`secure_setup.app_user_outside_customer_bu`); a unit found for the `Secure Record` name whose **id** is the customer unit's (a name differing only by case or accents — H10 had nothing to compare against on a fresh stamp) is `secure_setup.bu_is_customer_bu`; any user of any kind in the `Secure Record` unit is `secure_setup.bu_has_users` | Re-read: role privileges = the file exactly (all Basic), role held by the named team alone, no members/users, all four profiles' memberships exact, no NULL flag | `secure-setup-{customerId}-{setHash}` |
 | **H7c** | Customer owner teams (#2429) | Read-then-write, the procedure of `scripts/Set-CustomerOwnerTeams.ps1` (customer mode) from the same three role files (`restricted-content-owner-role.json`, `customer-configuration-owner-role.json`, `billing-rule-readers-role.json`). In the customer's top unit (H10): the memberless Owner teams `Spaarke Restricted Content Owners` and `Spaarke Customer Configuration Owners`, each with its role (Read at Basic on exactly its tables, platform-injected privileges stripped); the role `Billing Rule Reader` (isinherited 0, Read at Deep) is created but **never assigned** (the customer's billing admins get it later with the script's `-AssignBillingRuleReader`). Sets `EnableOwnershipAcrossBusinessUnits` as its own step; Dataverse's two companion settings (`OwnershipAcrossBusinessUnitNotInitialized=true`, `RecomputeOwnershipAcrossBusinessUnits=false`) are accepted, anything else fails closed (ISS-053). Refuses the root, `Secure Record`, the ontology writer's unit and the Direct-message unit as a customer unit. Records both team ids for H12b. After H7b, before H9 | The teams, roles and org setting read back as declared; H13 re-checks them | `customer-owner-teams-{customerId}-{setHash}` |
 | **H8** | SPE container | Creates ONE customer container in the pre-existing container type, then activates and verifies it, app-only as that type's **owning app** (signed in through the Worker UAMI's federated credential on the owning app named in `SpeContainerOptions:ContainerTypeOwners` — never the customer BFF app or the BFF's UAMI; **T6** trap — delegated 403s). **Binds the container to the new environment's ROOT business unit** (custom property `spaarkeBusinessUnitId`, read back, container removed if it did not land — unified-access-control-r2 task 165, owner round 35 item 1), so it needs **H5**. Before creating, grants the customer's BFF identities on the container-type registration (stamp UAMI application `full`, BFF app delegated `full` — task 227b). **Records what it created at once and RESUMES with it** (rounds 41 + 49): a recorded container is never created again, and one whose activation failed is re-activated. A create whose answer was lost is QuarantineRequired `spe-container-creation-in-doubt`: never repeated, never auto-adopted (§7.5). **A later run reuses the customer's existing container** — the one the environment records in `sprk_SharePointEmbeddedContainerId` — and never removes it; the run's record and the environment naming different containers stops the run naming both (task 227e). After the bind it writes the `spaarkeCustomerId` marker the BFF recognises its containers by (T227d) | Container GET succeeds; stamp reads back; container ID handed to H7 only once bound | `spe-{customerId}` |
 | **H9** | BFF deploy | CI-published artifact (`latest.json` manifest) → scheduled-jobs slot guard on the staging slot (`Scheduling__RunScheduledJobs=false`, slot-sticky — ADR-036 A1 rule 2) → Kudu zip-deploy to staging → slot swap; hardened `Deploy-Release.ps1` Phase 4 scanned for a `spaarkedev1` hardcode | `/health` = 200; slot-swap smoke test produces no cold-start KV-ref failures | `bff-{customerId}-{buildId}` |
@@ -1007,7 +1007,7 @@ binding and on `systemuser.sprk_primarycontact`, both identity-link profiles wit
 view ship in SpaarkeMaster, which H6 imports before H9 deploys the BFF (no shell tool). The package rule includes the
 alternate key on the mirror (`sprk_ExternalObjectIdUniqueKey`, an OOB-table key) since T255; until the next release
 export brings it into git, the committed package lacks it (`ContactIdentityBindingSchemaPackagedTests` pins the gap).
-The profile MEMBERSHIPS (readers = every business unit's default team but the ontology writer unit's, writers = the BFF's application users) are per
+The profile MEMBERSHIPS (readers = every business unit's default team but the ontology writer unit's and the External Collaborators unit's (#3780), writers = the BFF's application users) are per
 environment — no package carries them: **H7b adds them on every run** (S15–S18, as it does the BFF-managed profiles'),
 verifies the shipped lock, and quarantines a writer-profile member that is not one of the BFF's application users or
 another profile that may write either column (`secure_setup.identity_link_*`). On a stamp, a business unit created
@@ -1029,6 +1029,15 @@ differs by script, so do not read an `-Apply` exit 0 as "the team is clean":** `
 `Set-ChildRecordCreatorPersonSchema.ps1` (also its dry run), `Set-WorkforceHomeIdentitySchema.ps1` (its dry run exits 0) and
 `Set-ChildRecordCreatorContactSchema.ps1` (every mode); the three read-only checks refuse `-Apply` (exit 1, nothing written).
 Two units with that name stop the script before any write.
+
+**The External Collaborators unit stays out too (owner decision OQ-1 (a), 2026-12-06; unified-access-control-r2 191d).**
+The default team of the business unit every flagged external user sits in (`businessUnit.name` in
+`config/external-collaborator-role.json`, `External Collaborators`) holds **no** field-security profile, reader or writer:
+flagged users work only in the partner SPA, which reads through the BFF app-only. The same helper treats it exactly like the
+ontology writer's unit in every script above (and the access-marker, thread-flag, ebilling and Direct-message scripts): never
+added, never demanded, a `FAIL` row in every mode when it IS on a profile (remove it by hand), and two units with the name
+stop the script. H7b (procedure 16, #3780) follows the same rule: S11/S16 skip that team, its verify does not demand it,
+and S24 quarantines the run if the team holds any profile (`secure_setup.external_collaborators_team_holds_profile`).
 
 ```powershell
 .\scripts\Set-ContactIdentityBindingSchema.ps1 -EnvironmentUrl https://<org>.crm.dynamics.com `
@@ -1078,6 +1087,18 @@ the stamp's `-OntologyWriterApplicationId` — dry run, then `-Apply`, then `-Ve
 skips the ontology writer unit's default team and fails if that team is on the reader profile). In source, the
 ArchTest `CreatorPersonColumnSecuredGuardTests` fails a build where a stamped table's `Entity.xml` does not declare
 the column `<IsSecured>1</IsSecured>`; it cannot see the environment, so the `-Verify` run is the deploy gate.
+
+**Dataverse prerequisite for the document "Modified by" change (#3677): run
+`scripts/Set-DocumentModifiedByPersonSchema.ps1 -Verify` before and after deploying a BFF that carries it; it must exit 0.**
+That BFF selects `sprk_modifiedbyperson` (a lookup to `systemuser` on `sprk_document` only) in the document search details
+read, the record documents list and Find Similar, and stamps it with the calling person on a document create, a document
+PUT, a file attach, an Office save, a Compose save and a check-in. Dataverse refuses a query or write naming a column it
+does not have; the BFF recognises that refusal, repeats the read or write once without the column, and leaves the column
+out for about ten minutes (one Warning, event `DocumentModifiedByPersonColumnMissing`, per latch). So deploy order is no
+longer an outage, but the column is still needed for the feature: until it exists no person shows as "Modified by". Run it with `-EnvironmentUrl` only —
+dry run, then `-Apply`, then `-Verify`. Unlike `sprk_createdbyperson` this column is **not** field-secured, on purpose: it is
+informational (nothing decides access from it) and `-Verify` FAILs if it is secured. Details:
+`docs/data-model/sprk_document-modified-by-person.md`.
 
 **Dataverse prerequisite — contact access-level and identity bookkeeping columns are field-secured.** Only the BFF and
 Standing Grant Administrators write them; every user keeps reading the ones a person needs to see.
@@ -1249,7 +1270,7 @@ none — registration approval, the first resolution of a licensed user, and the
 existing contact never re-owns it.
 The rule is plane-independent: every **identity** contact the BFF creates in its own environment gets this team.
 
-> **A fifth contact create is outside this rule.** The chat tool `dataverse.create_record` can create a `contact` row (a user asks the assistant to "add a person"). That create is app-only, runs after an as-the-caller check, and is owned by the **caller's own business-unit default team, record-first**, through the general record-ownership resolver (`OwnedChildWrite`); it does **not** read `ExternalAccess__CustomerBusinessUnitId`. It creates no sign-in identity (no `oid`, no plane) and is not refused when this setting is unset.
+> **The chat create and the repair pass use the same team** (field-mapping-server-write-path-r1 task 052b, owner 2026-11-08; `RecordOwnershipResolver` `CustomerContactOwnerAsync`). The chat tool `dataverse.create_record` can create a `contact` row (a user asks the assistant to "add a person"); it is owned by this settings default Owner team, never the callers team. A contact created outside the product (a native form, an import) is re-owned to that team by the repair pass. When the setting is unset, names the Secure Record unit, or the unit has no single default Owner team, the chat create is refused (`record_owner_customer_contact_team_unresolved`, HTTP 409) and the repair pass leaves contacts alone. These creates make no sign-in identity (no `oid`, no plane).
 
 | | |
 |---|---|
@@ -1465,37 +1486,64 @@ role loses a privilege the release removed only on a stage-and-upgrade, so a lef
 privilege added by hand. A leftover Signal Write or Decision Record Create lets callers bypass the BFF commit route. Add
 an expectations file for every release that changes roles (the owning project supplies the list).
 
+**eBilling stamps: after every SpaarkeMaster import**, run `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1
+-EnvironmentUrl <stamp>` (ebilling-r1 task 121; unified-access-control-r2 agreement e0d6279d0a). Spaarke Core User's Read on
+the Procedure tables is not in the role source, so no release carries it; this script is the only thing that applies it, and
+a role import can reset it. The script first runs a placement pre-check and writes nothing if the check fails or cannot
+read (exit 2); outside dev a plain run also needs `-FlaggedUserPlacementConfirmed`, given only after confirming
+flagged-external user placement with unified-access-control-r2 (the script's help). On a managed SpaarkeMaster it leaves
+the role's creation and solution membership to the release. `-Verify` is read-only and reports the Read missing as drift.
+
 **Message-access columns: field security on every environment** (field-mapping-server-write-path-r1 task
 054b). Five columns decide who may read a message, and only the BFF writes them: `sprk_communicationthread.sprk_threadtype`
 and `.sprk_isdefaultthread`, and `sprk_communication.sprk_sentby`, `.sprk_directrecipient` and `.sprk_communicationthread`.
 Field-mapping task 056b added three more, the private-message context references `sprk_communication.sprk_privatecontextmatter`,
-`.sprk_privatecontextproject` and `.sprk_privatecontextworkassignment`. `scripts/Set-ThreadFlagFieldSecurity.ps1` secures all
-eight, next to `Set-SecureFlagFieldSecurity.ps1` ([SECURE-PROJECT-ENVIRONMENT-SETUP.md](SECURE-PROJECT-ENVIRONMENT-SETUP.md)
+`.sprk_privatecontextproject` and `.sprk_privatecontextworkassignment`. Spaarke Word add-in r1 task 154 added a ninth, the
+email-document filing retry marker `sprk_communication.sprk_documentfilingpending` (Multiline Text, a small JSON value, nullable,
+MaxLength 42000): the BFF sets it when an email's documents could not all be re-filed with it, and only the alignment pass clears
+it; while it is set the BFF hides that communication's email documents from every external caller
+(`CommunicationOpenThreadGate`), so it is an access-model column (uac-r2). `scripts/Set-ThreadFlagFieldSecurity.ps1` secures all nine, next to `Set-SecureFlagFieldSecurity.ps1` ([SECURE-PROJECT-ENVIRONMENT-SETUP.md](SECURE-PROJECT-ENVIRONMENT-SETUP.md)
 §7d) and `Set-DocumentPointerFieldSecurity.ps1` (the BFF settings list above).
-- The SpaarkeMaster solution source marks all eight `IsSecured` and carries both BFF-managed profiles' permissions on
+- The SpaarkeMaster solution source marks all nine `IsSecured` and carries both BFF-managed profiles' permissions on
   them (readers: Read; writers: Read, Create, Update): the first four from 1.3.1.0; the direct recipient and the three
-  private-context references from 1.3.6.0 (#3729, ISS-055), which also creates those four columns. Before 1.3.6.0 they
-  existed only where `scripts/Set-DirectRecipientSchema.ps1 -Apply` / `scripts/Set-PrivateContextSchema.ps1 -Apply` ran,
-  and this script refuses (exit 1, nothing written) wherever one of the eight is absent. The import is not enough on its
-  own: the profiles' members (every business unit's default team on the reader profile, the BFF application users on the
+  private-context references from 1.3.6.0 (#3729, ISS-055), which also creates those four columns; the retry marker from
+  **1.3.7.0**, which also creates that column. Before 1.3.6.0 the four existed only where `scripts/Set-DirectRecipientSchema.ps1
+  -Apply` / `scripts/Set-PrivateContextSchema.ps1 -Apply` ran, and before 1.3.7.0 the marker exists only where
+  `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` ran (dev only: it refuses an environment with the managed
+  SpaarkeMaster installed, because on a stamp it would add an unmanaged column under the managed import; it creates and
+  verifies the column and never touches a field-security profile or a team). This script refuses (exit 1, nothing written)
+  wherever one of the nine is absent. The import is not enough on its
+  own: the profiles' members (every business unit's default team but the ontology writer unit's and the External
+  Collaborators unit's (#3780) on the reader profile, the BFF application users on the
   writer profile) are per environment.
-- **New environment (stamp):** provisioning does **not** run this script. SpaarkeMaster 1.3.6.0 and later create and
-  secure all eight columns at import (H6), H7b adds the two profiles' members (S11/S12), and H7b S28 (task 270; procedure
-  14) verifies all eight and refuses the stamp (`secure_setup.message_access_lock_incomplete`, Resumable) where a column
+- **New environment (stamp):** provisioning does **not** run this script. SpaarkeMaster 1.3.7.0 and later create and
+  secure all nine columns at import (H6; 1.3.6.0 creates eight of them), H7b adds the two profiles' members (S11/S12), and
+  H7b S28 (task 270; procedure 15) verifies all nine and refuses the stamp (`secure_setup.message_access_lock_incomplete`, Resumable) where a column
   is absent or its lock is not whole. **Remedy — always resume the same run, never start a new one for a half-built
   customer** (H6's idempotency key is per customer and package type, so a resume never re-imports; a new run would also
   let H8 create a second container):
-  (a) a run that has not reached H6 imports the release the published `dataverse-solutions-latest.json` names, so 1.3.6.0
-  or later must be published there before the run;
-  (b) a run already past H6 on an older SpaarkeMaster: with the owner's OK import 1.3.6.0 or later by hand
+  (a) a run that has not reached H6 imports the release the published `dataverse-solutions-latest.json` names, so 1.3.7.0
+  or later must be published there before the run (where a Worker with procedure 15 was deployed before that release, either
+  publish the release, or roll the Worker back below procedure 15 until it is published, then resume the same run);
+  (b) a run already past H6 on an older SpaarkeMaster: with the owner's OK import 1.3.7.0 or later by hand (until it is
+  published, roll a Worker with procedure 15 back below procedure 15)
   (`scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1 -EnvironmentUrl <org> -PackageType managed`), then
   resume. Known limit: H13 then records the version the run's H6 imported, not the hand-imported one, in
   `sprk_solutionversion` (H13 writes it from the run's own H6 output);
-  (c) SpaarkeMaster already at 1.3.6.0 or later but the lock incomplete: an unmanaged layer overrides it (H6 skips an
+  (c) SpaarkeMaster already at 1.3.7.0 or later but the lock incomplete: an unmanaged layer overrides it (H6 skips an
   import at the installed version, so re-importing changes nothing). With the owner's OK remove the active
   customization from the column's and the two BFF-managed profiles' solution layers, or, only where H7b has completed
   on this environment before (on a stamp's first H7b run the profiles have no members and this script refuses), run this
   script (dry run, `-Apply`, `-Verify`); then resume.
+  **A BFF build that contains task 154 must not deploy to an environment before the marker column exists there.** Without
+  the column the external document narrowing's read of a communication (it selects the marker;
+  `CommunicationOpenThreadGate`) throws, so external callers lose every communication-linked document (on the external
+  routes the batch's read fails closed: none of that batch is shown, a list says truncated and the error is logged; on the
+  assistant's tools and the internal routes' app-only narrowing the request fails with no data), and the BFF's marker write
+  fails and is logged CRITICAL, so nothing would bring the alignment pass back to a communication whose documents could not
+  all be re-filed. On a stamp the column exists after the SpaarkeMaster 1.3.7.0 import; on dev, after
+  `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and
+  `-Verify`. The order in which the release, the Worker and the BFF artifact are published is in §7.6.
   The columns being present does **not** turn the Direct-message feature on: that stays governed by the `DirectMessage:*`
   settings (binding rule below), which provisioning does not set. To turn the feature on for a stamp: this script's
   `-Verify` must exit 0 there first, then the owner's Direct setup.
@@ -1760,6 +1808,24 @@ in Dataverse today, so the person behind each later version is in the BFF logs, 
 
 **Blue-green** via staging slot in upgrade mode; rollback via re-swap.
 
+**Release order for a BFF that contains spaarkeai-word-add-in-r1 task 154 (the email-document filing retry marker).**
+Publishing a BFF artifact (`publish-bff-artifact.yml` with `publish: true`, which moves `latest.json`) is what puts a BFF
+build on every later H9 run, so the order is:
+
+1. publish the SpaarkeMaster release containing the marker (1.3.7.0) as `dataverse-solutions-latest.json`;
+2. only then deploy an L2 Worker with H7b procedure 15 (S28 requires the marker, §7.11);
+3. only then publish a BFF artifact built from a master that contains task 154.
+
+Why: Worker 15 makes H9 unreachable without the column (a stamp without it stops at H7b with
+`secure_setup.message_access_lock_incomplete`, and H9 waits for H7b), so once steps 1 and 2 are done a task 154 BFF cannot
+reach a stamp that lacks the column. Before step 2 nothing stops it. **Scenario:** after #3777 merges, an unrelated BFF
+publish from master (the `sha` input empty, so master's head) while `dataverse-solutions-latest.json` still names 1.3.6.0
+and the Worker is still on procedure 14 publishes a task 154 BFF; procedure 14's S28 checks eight columns and passes on
+stamps that have no marker, and H9 deploys that BFF onto them: external callers lose every communication-linked document
+and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publish only with `sha` set to a master commit that
+does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
+for the Worker.
+
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors
 - ~~God-class ratchet~~ — retired 2026-08-20 (root CLAUDE.md §11.5: complexity is judged at review, with a non-blocking `scripts/report-large-server-files.ps1` observation report)
@@ -1940,6 +2006,35 @@ internal-only message.
 >
 > The same applies to a customer staffer whose address resolves to another directory: the dry run proposes "set Yes", so
 > add them to `-InternalUserIds` before `-Apply`. §12.2 Phase 7b has the commands.
+
+**Flagged-external users inside Dataverse: the per-environment checklist** (unified-access-control-r2 task 191, #2179;
+owner rounds 113–116; I-14 in `docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`). A user flagged
+`sprk_isexternal = Yes` must reach no internal-only record in the model-driven app, the Web API or Dataverse search, not
+only through the BFF. The BFF builds this from three parts:
+- a business unit that owns no rows (`External Collaborators`) holding a Basic-only role;
+- a Read + AppendTo share of each visible row with that unit's team;
+- field security on the access markers.
+
+Every step that writes is an **owner go** for this environment. Each setting change restarts the BFF. Record each step's
+evidence (ids and counts only, never a name or a person's role holdings).
+
+| # | Step | How | Pass when |
+|---|---|---|---|
+| 0 | Prerequisites | The BFF build carries tasks 191b–191h, and none of the four settings below is set. The B2B flag above is settled (`-Verify` exit 0); on Model 1, run it with `-CustomerTenantIds`. ⛔ A wrong flag here moves customer staff into the External unit at step 6. | `[EXTERNAL-TEAM-SHARE] heartbeat` shows `writes=False`; the placement heartbeat shows `REPORT-ONLY` |
+| 1 | The unit and the role (**owner go**) | `scripts/Set-ExternalCollaboratorRole.ps1` with `config/external-collaborator-role.json`: dry run, then `-Apply`, then `-Verify`. Run `-Verify` twice, because the privilege cache lags. It writes the unit, the role and its privileges only: never a user, team, share or profile. | `-Verify` exit 0: the unit is a direct child of the root with no container, the role has no copies and no holders |
+| 2 | The unit's default team holds no field-security profile | Nothing to write: H7b (procedure 16) and S24 keep that team off every profile (owner decision OQ-1 (a)) | `Set-ExternalCollaboratorRole.ps1 -Verify` shows the default team with 0 roles and 0 profiles |
+| 3 | The External-team share, report only | Watch the heartbeat across one full sweep (it runs at instance start and then hourly) | Stable `examined` / `teamGrants` / `undecided` counts between sweeps. Undecided rows get no share (fail closed). |
+| 4 | Share writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__WritesEnabled = true` | The next full sweep's `teamGrants` matches step 3's plan, with `failures=0` |
+| 5 | Access-marker field security (**owner go**) | `scripts/Set-AccessMarkerFieldSecurity.ps1`: dry run, then `-Apply`, then `-Verify`. **Run `-Verify` again after every SpaarkeMaster import:** the solution source carries these columns unsecured, so an import can clear the lock. | `-Verify` exit 0 |
+| 6 | Placement writes on (**owner go**) | `ExternalAccess__FlaggedUserPlacement__WritesEnabled = true`. The job writes only when there is exactly one unit named `External Collaborators`, it is not `ExternalAccess:CustomerBusinessUnitId`, and it has one default owner team; otherwise it fails closed. | Within 2 min plus a run: placement `moved` = the flagged count, and the External unit holds 0 unflagged users. The next secure census shows 0 Placement findings. |
+| 7 | Re-own writes on (**owner go**) | `ExternalAccess__ExternalTeamShare__ReownWritesEnabled = true`: rows a flagged user owns are re-owned through the ownership resolver | The heartbeat's `reowns` settles to 0 |
+| 8 | Office edit for flagged users, and the sweep of their container roles (**owner go**) | `ExternalAccess__FlaggedOfficeEdit__Enabled` turns on two things: the flagged Office edit AND the membership sync's removal of every role a flagged user holds on a secure container (#3943 will separate them). **An environment that existed before this checklist:** turn it ON after step 6. A user flagged after receiving an Office-edit container role keeps that role while the setting is off, and the role reaches every file in the container. With it on, the flagged Office edit still fails closed until #3861 is fixed (no grant, no container role). **A fresh stamp** (no Office-edit grant ever made): it may stay off until #3861 is fixed, and then a flagged user's Office open is view-only. | Existing environments: the `[SPE-MEMBERSHIP-SYNC]` run reports the sweep ran, and the flagged users' container roles on secure containers reach 0 (read back) |
+| 9 | Live gate | A test user flagged external, with must-fire and must-not-fire checks: design AC-1 to AC-7 and AC-10 (`projects/unified-access-control-r2/notes/task-191i-migration-and-live-gate.md` is the dev record). Then undo the test user's flag, unit, roles and shares, and compare the read-back. | Each hidden kind answers 403 or no row; each visible row reads; the undo read-back matches the before state |
+
+Windows (no plugins, ADR-002): a newly flagged user keeps their old unit's reach until the placement job runs. A marker
+changed outside the BFF is followed by the share job within 2 min plus its run. Open defect #3836: a per-user share to a flagged user made outside the product on a hidden row that does not change waits for the hourly sweep (up to about 60 minutes).
+`SecureRecordIsolationCensusJob` raises one CRITICAL line per placement, depth, team, ownership or role drift every
+15 minutes.
 
 ### 7.8 Phase 8 — Configuration Seed (H12a, H12b, H12c)
 
@@ -2177,12 +2272,13 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   `config/secure-record-owner-role.json`, on that team only;
 - the BFF-managed field-security memberships: `Spaarke BFF-Managed Field Writers` holds the stamp's BFF application
   users only, and `Spaarke BFF-Managed Field Readers` holds the default team of every business unit that exists when
-  H7b runs except the ontology writer's unit (task 267: that team is in no profile) (ACME, 2026-11-06: 2 BFF users; 3 of
-  3 default teams). **When the customer adds a business unit later**, its
+  H7b runs except the ontology writer's unit (task 267: that team is in no profile) and the `External Collaborators` unit
+  (#3780, owner decision OQ-1 (a), procedure version 16: that team is in no profile either; most stamps have no such
+  unit) (ACME, 2026-11-06: 2 BFF users; 3 of 3 default teams). **When the customer adds a business unit later**, its
   default team is not a Reader until H7b runs again or an operator runs
   `scripts/Deploy-ExternalRecordAccessContactGrantor.ps1` (dry run, then `-Apply`); until then that unit's users cannot
-  read the BFF-managed fields. That script, like H7b, skips the ontology writer unit's default team, and its `-Verify`
-  fails if that team is on the Readers profile (remove it by hand);
+  read the BFF-managed fields. That script, like H7b, skips the ontology writer unit's default team (and, unlike H7b,
+  the External Collaborators unit's), and its `-Verify` fails if either team is on the Readers profile (remove it by hand);
 - the contact identity-link memberships;
 - the BFF's two application users as members of the `Standing Grant Administrators` field-security profile (without
   it the platform hides `contact.sprk_standinggrant` from the BFF and every standing grant reads as not held; ISS-020 /
@@ -2233,6 +2329,24 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   The verification failure is `secure_setup.ontology_writer_not_configured`: Resumable when the role or a membership is
   not yet visible, QuarantineRequired when the re-read shows the writer holding more than them (another role, team,
   profile, profile member, or its unit's default team in a profile appeared while H7b ran);
+- (S24, #3780, owner decision OQ-1 (a) 2026-12-06 — unified-access-control-r2 task 191d; procedure version 16) the
+  default team of the **`External Collaborators`** unit (`businessUnit.name` in `config/external-collaborator-role.json`,
+  where every user flagged `sprk_isexternal = true` lives) is in **no** field-security profile, reader or writer — the
+  same rule as the ontology writer unit's team. H7b finds the unit by name. **No such unit is normal** (most stamps,
+  ACME today) and changes nothing. Where it exists, S11/S16 skip its default team and the verify does not demand it.
+  H7b never removes anything. It refuses `secure_setup.external_collaborators_bu_unresolved` (Resumable) when two or more
+  units carry the name, or the unit reports other than one default team: resolve the duplicate by hand, then resume. It
+  refuses QuarantineRequired, as for the writer's unit, when the unit found for the name is the customer's own unit
+  (`secure_setup.external_collaborators_bu_is_customer_bu` — names match without case or accents) or is not a direct
+  child of the root, the root itself included (`secure_setup.external_collaborators_bu_wrong_parent`); the BFF places no
+  flagged user in a unit that is the root or not a direct child of the root either. It refuses `secure_setup.external_collaborators_team_holds_profile`
+  (QuarantineRequired) when that team is in **any** field-security profile (the finding names each profile), before
+  writing anything and again after the writes, when it looks the unit up by name again — so a unit created while H7b
+  runs (whose team S11/S16 then added as an ordinary default team) is caught too. Remove the team from every profile it
+  holds (an operator step, owner OK), then confirm with
+  `scripts/Set-ExternalCollaboratorRole.ps1 -EnvironmentUrl <url> -Verify`, which names any profile the team still holds. A stamp that
+  procedure 14 or earlier ran on after the unit existed has the team in both reader profiles: the re-run refuses until
+  the operator removes it;
 - (S25, task 267 / #2618; procedure version 8) the **customer unit's default team** holds the customer-unit copy of
   `Spaarke Basic User` — the role H11 gives every customer user — so it can own ordinary records, contacts included
   (Dataverse requires an owner to hold Read on the table; external access §6.5). H7b adds it when missing, never removes
@@ -2266,19 +2380,27 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   `scripts/Set-InvoiceFamilyFieldSecurity.ps1` with the owner's OK and resume (§7.4). **Release ordering:** do not
   deploy an L2 Worker with procedure version 10 before SpaarkeMaster 1.3.2.0 is published, or every new run, and every re-run
   of an existing stamp (the procedure version salts H7b's idempotency key), stops at H7b;
-- the same read-only check (S28, task 270; field-mapping tasks 054b, 056b; procedure version 14) on all eight
-  message-access columns: `sprk_communicationthread.sprk_threadtype` and `.sprk_isdefaultthread`, and
+- the same read-only check (S28, task 270; field-mapping tasks 054b, 056b; word-add-in-r1 task 154; procedure version 15) on
+  all nine message-access columns: `sprk_communicationthread.sprk_threadtype` and `.sprk_isdefaultthread`, and
   `sprk_communication.sprk_sentby` and `.sprk_communicationthread` (SpaarkeMaster 1.3.1.0 on), plus
   `sprk_communication.sprk_directrecipient` and the three private-context references `.sprk_privatecontextmatter`,
   `.sprk_privatecontextproject` and `.sprk_privatecontextworkassignment` (SpaarkeMaster 1.3.6.0 on, #3729, which creates
-  them) — an absent column or an incomplete lock refuses `secure_setup.message_access_lock_incomplete` (Resumable), another
+  them), plus the email-document filing retry marker `sprk_communication.sprk_documentfilingpending` (SpaarkeMaster
+  **1.3.7.0** on, which creates it) — an absent column or an incomplete lock refuses `secure_setup.message_access_lock_incomplete` (Resumable), another
   writer `secure_setup.message_access_lock_other_writer` (QuarantineRequired). The remedy is in §7.4: resume the same
-  run after a by-hand import of 1.3.6.0 or later (a resume never re-runs a completed H6), or after removing an unmanaged
-  layer — never a new run for a half-built customer. Whether the Direct-message feature is on stays a matter of the
+  run after a by-hand import of 1.3.7.0 or later with the owner's OK (a resume never re-runs a completed H6; where the Worker
+  with procedure 15 was deployed before that release is published, instead roll the Worker back below procedure 15 until it
+  is), or after removing an unmanaged layer — never a new run for a half-built customer. Whether the Direct-message feature is on stays a matter of the
   `DirectMessage:*` settings (§7.4), which provisioning does not set. **Release ordering:** do not deploy an L2 Worker
-  with procedure version 14 before SpaarkeMaster 1.3.6.0 is what H6 imports (the `dataverse-solutions-latest.json`
-  manifest), or every new run, and every re-run of an existing stamp, stops at H7b. The same holds in reverse: rolling
-  `dataverse-solutions-latest.json` back below 1.3.6.0 requires rolling the Worker back below procedure 14 too;
+  with procedure version 15 anywhere before the SpaarkeMaster release containing the retry marker (1.3.7.0) is published
+  as `dataverse-solutions-latest.json` (the manifest H6 imports from), or every new run, and every re-run of an existing
+  stamp, stops at H7b. The same holds in reverse: rolling `dataverse-solutions-latest.json` back below 1.3.7.0 requires
+  rolling the Worker back below procedure 15 too. (Procedure 14 had the same rule for 1.3.6.0; 1.3.7.0 includes 1.3.6.0.)
+  **Order, in full in §7.6:** (1) publish the release containing the marker (1.3.7.0) as `dataverse-solutions-latest.json`,
+  (2) only then deploy the Worker with procedure 15, (3) only then publish a BFF artifact built from a master that contains
+  task 154. A task 154 BFF on an environment without the column makes external callers lose every communication-linked
+  document (the narrowing's read of the communication throws) and fails the marker write CRITICAL (§7.4); Worker 15 makes H9
+  unreachable without the column, but only once it is deployed;
 - a check that `sprk_noaccessentry` is readable, and that the `Spaarke Access Administrator` role holds Read on it at
   Global while `Spaarke Core User` holds none (unified-access-control-r2 task 154; verified, never repaired — H7b
   refuses `secure_setup.no_access_entry_roles_incomplete` and names `scripts/Set-NoAccessEntryRolePrivileges.ps1`);
@@ -2905,8 +3027,10 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # until it is settled (§7.7): an outsider gets Yes by hand; customer staff go in -InternalUserIds (same list every run).
 # ORDER: in an EXISTING environment this runs BEFORE Phase 6 deploys the BFF carrying task 114 (the BFF before it already
 # treats a blank flag as external, so running this first changes nothing for it). If that BFF was deployed first: run
-# this at once, and allow 10 minutes after -Apply — the identity resolver caches sprk_isexternal for 10 minutes, and that
-# cached answer also decides a licensed user's Restricted-record access on the SPA/Teams plane.
+# this at once. Flagging a user external (what -Apply does) takes effect on the next check, with no wait: the identity
+# resolver never caches an internal answer. Un-flagging (setting a user back to No by hand) can take up to 10 minutes,
+# because an external answer is cached for 10 minutes — and that answer also decides a licensed user's Restricted-record
+# access on the SPA/Teams plane.
 # Within 5 minutes of -Apply the BFF removes each newly flagged guest's share on every Restricted record.
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>"   # Model 1 dry run (read-only)
 .\scripts\Set-ExternalFlagForB2BGuests.ps1 -EnvironmentUrl "<dv-org-url>" -CustomerTenantIds "<customer-tenant-guid>" -Apply
@@ -3359,6 +3483,9 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-01 | §5 H12b row, §7.8 and §7.11: H12b's new `search-index-catalog` scope creates the four Semantic Search picker rows (`sprk_aisearchindex`: Files/Document on `spaarke-files-index`, the default unless another active row is; Matters, Projects and Invoices on `spaarke-records-index`), owned by `Spaarke Customer Configuration Owners` with the field-mapping scope's rules (including the re-own of an existing row of a seeded key with another owner). The BFF's index allow-list becomes `AiSearch__AllowedIndexes` plus the active rows (rows never narrow it); a stamp's BFF must carry that change before a Worker with the new scope runs against it. In both scopes, any created row that does not read back as written (another owner, another column value, a failed read-back) deletes the rows that run created before the scope fails. A stamp whose run already completed H12b gets the rows only from a new L2 run or by hand (§7.8); §5's H12b key corrected to `h12b-{customerId}-{manifestHash}`. | #3515 |
 | 2026-12-03 | §5 H12b row, §7.8 "External record Documents grid configuration" and §7.10: H12b's `external-record-documents` scope creates the external record Documents row on a new stamp (lint, create or update, read-back; the generic worklist seeder registered a second time), and H13 step 7g checks it is IN SYNC (`h13-external-record-documents-configuration`); closes D-51. | `customer-provisioning-orchestration-r1` D-51 (#3426) |
 | 2026-12-05 | §5 H7b row, §7.4 (message-access columns) and §7.11 S28: H7b procedure 14 requires all eight message-access columns and their lock. SpaarkeMaster 1.3.6.0 (#3729, ISS-055) creates and locks `sprk_communication.sprk_directrecipient` and the three private-context references, so S28 no longer notes their absence and passes: an absent one refuses `secure_setup.message_access_lock_incomplete` (Resumable; remedy: a by-hand import of 1.3.6.0 or later, or the unmanaged layer removed, then a resume of the same run — never a new run; H6 key `solimport-{customerId}-{packageType}` means a resume never re-imports). The Direct-message feature stays governed by the `DirectMessage:*` settings. Release ordering: no L2 Worker with procedure 14 before 1.3.6.0 is what H6 imports, and rolling the manifest back below 1.3.6.0 rolls the Worker back too. Also §5 H6 row: the key is `{packageType}`, not `{solutionVer}`. | `customer-provisioning-orchestration-r1` (fix of `BffManagedLinkColumnLockListTests` after #3729) |
+| 2026-12-06 | §5 H7b row + §7.11 S11/S16/S24: H7b procedure 16 keeps the `External Collaborators` unit's default team (where the unit exists) out of both reader profiles and the verify demand, quarantines it in any profile (`secure_setup.external_collaborators_team_holds_profile`; remove it by hand, confirm with `Set-ExternalCollaboratorRole.ps1 -EnvironmentUrl <url> -Verify`), looks the unit up again after the writes (a unit created mid-run), refuses two units of the name (`secure_setup.external_collaborators_bu_unresolved`) and a unit that is the customer's or not a direct child of the root (`..._bu_is_customer_bu`, `..._bu_wrong_parent`) | `customer-provisioning-orchestration-r1` (#3780, owner decision OQ-1 (a)) |
+| 2026-12-05 | §5 H7b row, §7.4 (message-access columns) and §7.11 S28: H7b procedure 15 requires a ninth message-access column, the email-document filing retry marker `sprk_communication.sprk_documentfilingpending` (Multiline Text, a small JSON value, MaxLength 42000, nullable; BFF-owned and locked like the other eight), which SpaarkeMaster **1.3.7.0** creates and locks (Entity.xml `IsSecured` 1; Readers 4/0/0, Writers 4/4/4). An absent or unlocked marker refuses `secure_setup.message_access_lock_incomplete` (Resumable; remedy: a by-hand import of 1.3.7.0 or later with the owner's OK, or, where the Worker with procedure 15 was deployed before that release is published, a roll-back of the Worker below procedure 15 until it is, or the unmanaged layer removed, then a resume of the same run — never a new run). Release ordering (§7.6): (1) publish 1.3.7.0 as `dataverse-solutions-latest.json`, (2) only then deploy a Worker with procedure 15 (before 1.3.7.0 is published, every run stops at H7b), (3) only then publish a BFF artifact built from a master that contains task 154; a task 154 BFF on an environment without the column makes external callers lose every communication-linked document (the narrowing's read throws) and fails the marker write CRITICAL, and an unrelated BFF publish after #3777 merges, while `dataverse-solutions-latest.json` is 1.3.6.0 and the Worker is on procedure 14, would deploy it onto stamps without the column. Dev (unmanaged, never imports SpaarkeMaster) creates the column with the new `scripts/Set-DocumentFilingMarkerSchema.ps1`, which refuses an environment with the managed SpaarkeMaster installed. | `spaarkeai-word-add-in-r1` task 154 (S28 edited here with the release owner's agreement; provisioning-r1 cuts 1.3.7.0) |
+| 2026-12-08 | §7.7 "Flagged-external users inside Dataverse: the per-environment checklist" (unified-access-control-r2 task 191j, #2179): steps 0–9 for the External Collaborators unit and role, the External-team share, access-marker field security, placement, re-own, Office edit (held off until #3861) and the live gate; each write is an owner go. |
 
 ---
 

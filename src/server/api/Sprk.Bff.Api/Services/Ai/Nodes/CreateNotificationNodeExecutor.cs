@@ -365,7 +365,9 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
             // NotificationActionCore (task 031). Template rendering + recipient/regarding/membership
             // resolution stay here; source:"playbook" + correlationId:RunId preserve today's exact
             // appnotification field values (sprk_source / sprk_playbookrunid).
-            var actionResult = await new NotificationActionCore(_entityService, _logger).CreateAsync(
+            // #1548: no recipient access check here. The notification playbooks this executor serves are retired (D-100) and
+            // its code is deleted by #1507; the live writes go through ActionSeam, which checks.
+            var actionResult = await new NotificationActionCore(_entityService, recipientAccess: null, _logger).CreateAsync(
                 new NotificationActionInput(
                     Title: title,
                     Body: body,
@@ -545,7 +547,8 @@ public sealed class CreateNotificationNodeExecutor : INodeExecutor
             }
 
             // Idempotency check + entity build + create — delegated to the shared core (task 031).
-            var itemResult = await new NotificationActionCore(_entityService, _logger).CreateAsync(
+            // #1548: unchecked, as above (dead under D-100, deleted by #1507).
+            var itemResult = await new NotificationActionCore(_entityService, recipientAccess: null, _logger).CreateAsync(
                 new NotificationActionInput(
                     Title: title,
                     Body: body,

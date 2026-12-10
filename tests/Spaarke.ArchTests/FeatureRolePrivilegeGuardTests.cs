@@ -512,8 +512,18 @@ public class FeatureRolePrivilegeGuardTests
 
         // Billing (ebilling-r1 task 089e, owner-approved): removing or previewing a Procedure override asks Read on the Procedure.
         // The route (ProcedureAssignmentEndpoints.cs) comes with ebilling-r1 089e; on this branch the requirement is its task.
-        .. For("Billing: Procedure override remove / preview", [BillingAdmin], "Deep",
+        // ebilling-r1 task 121 (D-76, uac-r2 agreement e876f5b6ff) raised it to Global: Procedure rows are written as the application, so
+        // the caller's Record-path checks below reach them only at Global.
+        .. For("Billing: Procedure override remove / preview", [BillingAdmin], "Global",
             "projects/ebilling-r1/tasks/089-assignment-override-service.poml:40,113 (the route comes with ebilling-r1 089e)", "prvReadsprk_procedure"),
+        // Billing (ebilling-r1 task 121, D-76): creating a Procedure asks Create on it; changing one asks the caller's Record-path Write on
+        // the row; the record lists (084, EB-D-218) check the caller's Read on every exposed Procedure Version.
+        .. For("Billing: Procedure create", [BillingAdmin], "Global",
+            Bff + "Api/Finance/BillingAdminAuthorization.cs:107-111", "prvCreatesprk_procedure"),
+        .. For("Billing: Procedure change (Record-path Write)", [BillingAdmin], "Global",
+            Bff + "Api/Finance/BillingAdminAuthorization.cs:121,334", "prvWritesprk_procedure"),
+        .. For("Billing: Procedure Version read (record lists)", [BillingAdmin], "Global",
+            Bff + "Services/Finance/Procedures/RecordProcedureReadService.cs:568,783,1114", "prvReadsprk_procedureversion"),
     ];
 
     internal enum RoleKind { Base, AddOn, AppUsers }
@@ -701,6 +711,23 @@ public class FeatureRolePrivilegeGuardTests
             ["prvAssignsprk_Event"], [Core],
             "src/server/api/Sprk.Bff.Api/Api/Filters/CommunicationRecordAuthorizationFilter.cs:721; "
             + "projects/unified-access-control-r2/notes/assign-privilege-audit-2026-11-26.md"),
+        // #4013 (uac-r2 2026-12-09): the AI run and chat tables are read and written by the BFF as the app only, and no client reads
+        // them, so no person role holds any privilege on them (removals gap APPONLY-AI-4013). AppOnlyAiTableRoleGuardTests pins the
+        // same 32 names over every role file.
+        new("App-only AI tables (sprk_playbookrun, sprk_playbooknoderun, sprk_AIChatMessage, sprk_AIChatSummary): no person role holds "
+            + "any privilege; the BFF reads and writes them as the app (#4013, uac-r2 2026-12-09)",
+            [.. AppOnlyAiTableRoleGuardTests.AppOnlyTablePrivileges], [],
+            "tests/Spaarke.ArchTests/AppOnlyAiTableRoleGuardTests.cs"),
+        // #4025 (uac-r2 2026-12-09): processing job rows are written by the BFF as the app only; end users keep Read (removals gap
+        // PROCESSINGJOB-4025). Assign is in the Assign rule above; ProcessingJobRoleGuardTests pins all seven non-Read names.
+        new("Processing job (sprk_processingjob) Create, Write, Delete, Share, Append and AppendTo: no person role; the BFF writes the rows "
+            + "as the app and end users keep Read (#4025, uac-r2 2026-12-09)",
+            [
+                "prvCreatesprk_ProcessingJob", "prvWritesprk_ProcessingJob", "prvDeletesprk_ProcessingJob",
+                "prvSharesprk_ProcessingJob", "prvAppendsprk_ProcessingJob", "prvAppendTosprk_ProcessingJob",
+            ],
+            [],
+            "tests/Spaarke.ArchTests/ProcessingJobRoleGuardTests.cs"),
     ];
 
     /// <summary>A rule that the named roles hold <paramref name="Privileges"/> at no more than <paramref name="MaxDepth"/> (a ceiling;
@@ -2115,11 +2142,15 @@ public class FeatureRolePrivilegeGuardTests
         var removals = LoadRemovals(RuledChangesPath);
         var changes = LoadRuledChanges(RuledChangesPath);
         // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables), the 5 of ISS028 (correction rows: native write
-        // hardening) and the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26)
-        Assert.Equal(124, removals.Count);
+        // hardening), the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26), the 8 of
+        // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables) and the 6 of PROCESSINGJOB-4025 (#4025:
+        // Office Add In User's non-Read privileges on sprk_processingjob)
+        Assert.Equal(138, removals.Count);
         Assert.Equal(80, removals.Count(r => r.Gap == "R3" && r.Role == Basic));
         Assert.Equal(5, removals.Count(r => r.Gap == WriterOnlyRemovalGap));
         Assert.Equal(38, removals.Count(r => r.Gap == "ASSIGN-3245"));
+        Assert.Equal(8, removals.Count(r => r.Gap == "APPONLY-AI-4013"));
+        Assert.Equal(6, removals.Count(r => r.Gap == "PROCESSINGJOB-4025"));
         var personRoles = PersonRoles(SolutionsDirectory);
         var roles = LoadRoles(RolesDirectory, removals.Select(r => r.Role));
 
@@ -2130,11 +2161,12 @@ public class FeatureRolePrivilegeGuardTests
 
         foreach (var r in removals)
         {
-            // each removed privilege is covered by a must-not-hold rule for that role (or, for Basic User, by the read-only rule; for the
-            // ISS028 entries, by the writer-only guard), so the role file cannot get it back unseen
+            // each removed privilege is covered by a must-not-hold rule for that role (or, for Basic User's non-Read privileges, by the
+            // read-only rule; for the ISS028 entries, by the writer-only guard), so the role file cannot get it back unseen. The
+            // read-only rule allows Read on a Spaarke table, so a removed Basic User Read (APPONLY-AI-4013) needs a must-not-hold rule.
             var seededRole = new Dictionary<string, string>(personRoles[r.Role], StringComparer.OrdinalIgnoreCase) { [r.Privilege] = r.ExpectedDepth };
             var seeded = new Dictionary<string, IReadOnlyDictionary<string, string>>(personRoles) { [r.Role] = seededRole };
-            if (r.Role == Basic)
+            if (r.Role == Basic && !Same(r.Privilege, "prvRead" + PrivilegeTable(r.Privilege)))
                 Assert.Contains(ReadOnlyProblems(seededRole, BasicUserPlatformPrivileges), f => f.StartsWith($"{r.Privilege} at {r.ExpectedDepth}: ", StringComparison.Ordinal));
             else if (r.Gap == WriterOnlyRemovalGap)
                 Assert.Contains(
@@ -2259,19 +2291,31 @@ public class FeatureRolePrivilegeGuardTests
     /// <summary>Removal gaps that no expectations file carries yet, each with the newest expectations version it was raised against. The
     /// next release's role-privilege expectations file must carry their entries (managed stage-and-upgrade); then the gap leaves this list.
     /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list; ASSIGN-3245
-    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. None now.</summary>
+    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. Pending now: APPONLY-AI-4013 (#4013) and PROCESSINGJOB-4025
+    /// (#4025), both raised against 1.3.8.0.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseRemovalGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
+            // #4013 (uac-r2 2026-12-09): Basic and Core User's Reads on the app-only AI run and chat tables, raised against 1.3.8.0. The
+            // next release's expectations file carries each entry in its role's absent list.
+            ["APPONLY-AI-4013"] = new Version(1, 3, 8, 0),
+            // #4025 (uac-r2 2026-12-09): Office Add In User's Create, Write, Delete, Share, Append and AppendTo on sprk_processingjob,
+            // raised against 1.3.8.0. The next release's expectations file carries each entry in its role's absent list.
+            ["PROCESSINGJOB-4025"] = new Version(1, 3, 8, 0),
         };
 
     /// <summary>Change gaps that no expectations file carries yet, each with the newest expectations version it was raised against; the same
     /// rule as <see cref="PendingNextReleaseRemovalGaps"/> for the config's <c>changes</c>: the published files are not edited, so the next
-    /// release's expectations file must carry each entry in its role's present list; then the gap leaves this list. None now: ISS-042
-    /// (event types readable at Global, raised against 1.3.2.0) and ISS-043 (Core User's AppendTo on the contact type table) are carried
-    /// by 1.3.3.0.</summary>
+    /// release's expectations file must carry each entry in its role's present list; then the gap leaves this list. ISS-042 (event types
+    /// readable at Global, raised against 1.3.2.0) and ISS-043 (Core User's AppendTo on the contact type table) are carried by 1.3.3.0.
+    /// G5 (the Billing Administrator's Procedure grants from ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff, raised against
+    /// 1.3.7.0) is carried by 1.3.8.0 (Create, Read and Write on sprk_procedure and Read on sprk_procedureversion, all Global) and left the
+    /// list. None now. Core User's Read on the Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a,
+    /// option A): Deploy-EbillingBillingAdminRole.ps1 applies it per environment after every release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
-        new Dictionary<string, Version>(StringComparer.Ordinal);
+        new Dictionary<string, Version>(StringComparer.Ordinal)
+        {
+        };
 
     /// <summary>One expectations file: its version and its roles.</summary>
     internal sealed record ExpectationsRelease(Version Version, IReadOnlyDictionary<string, RoleExpectation> Roles);
@@ -2434,8 +2478,9 @@ public class FeatureRolePrivilegeGuardTests
 
         // The pending gaps (the next release's expectations file takes them) are left out here, and held by their own ratchet, which
         // fails once a newer expectations file than the one a gap was raised against leaves the gap's entries out.
-        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. None pending now.
-        Assert.Equal(Array.Empty<string>(), PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
+        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. APPONLY-AI-4013 (#4013)
+        // and PROCESSINGJOB-4025 (#4025) wait for the release after 1.3.8.0.
+        Assert.Equal(new[] { "APPONLY-AI-4013", "PROCESSINGJOB-4025" }, PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
         var pendingProblems = PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, LoadAllExpectations(ExpectationsDirectory));
         Assert.True(pendingProblems.Count == 0, "Pending removal gaps:\n  " + string.Join("\n  ", pendingProblems));
         var removals = allRemovals.Where(r => !PendingNextReleaseRemovalGaps.ContainsKey(r.Gap)).ToList();
@@ -2490,10 +2535,10 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         var allReleases = LoadAllExpectations(ExpectationsDirectory);
 
-        // must-not-fire: the real files and list (no gap is pending; 1.3.4.0 carries ASSIGN-3245)
+        // must-not-fire: the real files and list (APPONLY-AI-4013 and PROCESSINGJOB-4025 are pending, raised against the newest file)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
-        // The controls below replay ISS028's history, so they keep firing while no gap is pending: raised against 1.3.1.0, before
+        // The controls below replay ISS028's history, whatever gaps are pending now: raised against 1.3.1.0, before
         // 1.3.2.0 carried it. Only the files up to the raised-against version count as the releases of that moment.
         var raised = new Version(1, 3, 1, 0);
         var pendingGaps = new Dictionary<string, Version>(StringComparer.Ordinal) { [WriterOnlyRemovalGap] = raised };
@@ -2770,10 +2815,12 @@ public class FeatureRolePrivilegeGuardTests
             ReadOnlyProblems(Privileges(("prvCreateAccount", "Basic"), ("prvReadContact", "Basic")), [.. platform, "prvDeleteAccount"]));
     }
 
-    [Fact(DisplayName = "046c seeded proof: putting any one of the config's Basic User removals back on a copy of the role file fails the read-only rule, and so does a new unlisted platform privilege")]
+    [Fact(DisplayName = "046c seeded proof: putting any one of the config's Basic User R3 removals back on a copy of the role file fails the read-only rule, and so does a new unlisted platform privilege")]
     public void ReadOnlyRuleFiresOnSeededRoleFiles()
     {
-        var removals = LoadRemovals(RuledChangesPath).Where(r => r.Role == Basic).ToList();
+        // The R3 removals (046c: Basic User's non-Read privileges). Basic User's APPONLY-AI-4013 removals are Reads, which the read-only
+        // rule allows; the must-not-hold rule covers them (RemovalsAreAbsentFromTheRoleFilesAndForbidden).
+        var removals = LoadRemovals(RuledChangesPath).Where(r => r.Role == Basic && r.Gap == "R3").ToList();
         Assert.Equal(80, removals.Count);
         var dir = Path.Combine(Path.GetTempPath(), "sprk-feature-roles-" + Guid.NewGuid().ToString("N"));
         try

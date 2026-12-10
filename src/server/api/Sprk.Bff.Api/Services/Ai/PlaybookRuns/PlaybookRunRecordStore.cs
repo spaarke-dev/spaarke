@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 
@@ -48,6 +49,7 @@ public sealed class PlaybookRunRecordStore
     internal const string StartedOnColumn = "sprk_startedon";
     internal const string CompletedOnColumn = "sprk_completedon";
     internal const string ErrorMessageColumn = "sprk_errormessage";
+    internal const string ModifiedOnColumn = "modifiedon";
 
     internal const string PlaybookColumn = "sprk_playbookid";
     internal const string TriggeredByColumn = "sprk_triggeredby";
@@ -259,7 +261,7 @@ public sealed class PlaybookRunRecordStore
         {
             ColumnSet = new ColumnSet(
                 PlaybookColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorMessageColumn,
-                TriggeredByColumn, InputContextColumn),
+                TriggeredByColumn, InputContextColumn, ErrorCodeColumn, ModifiedOnColumn),
             TopCount = 1,
         };
         runQuery.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
@@ -314,7 +316,9 @@ public sealed class PlaybookRunRecordStore
                 TokensIn: nodeRow.GetAttributeValue<int?>(TokensInColumn),
                 TokensOut: nodeRow.GetAttributeValue<int?>(TokensOutColumn),
                 Confidence: nodeRow.GetAttributeValue<decimal?>(ConfidenceColumn) is { } confidence ? (double)confidence : null,
-                ErrorMessage: nodeRow.GetAttributeValue<string>(ErrorMessageColumn)));
+                ErrorMessage: nodeRow.GetAttributeValue<string>(ErrorMessageColumn),
+                CompletedAt: ToOffset(nodeRow.GetAttributeValue<DateTime?>(CompletedOnColumn)),
+                StartedAt: ToOffset(nodeRow.GetAttributeValue<DateTime?>(StartedOnColumn))));
         }
 
         nodes.Sort((a, b) => a.Sequence.CompareTo(b.Sequence));
@@ -332,7 +336,9 @@ public sealed class PlaybookRunRecordStore
             ErrorMessage: row.GetAttributeValue<string>(ErrorMessageColumn),
             DocumentIds: ReadDocumentIds(row.GetAttributeValue<string>(InputContextColumn)),
             StartedByOid: startedByOid,
-            Nodes: nodes);
+            Nodes: nodes,
+            ErrorCode: row.GetAttributeValue<string>(ErrorCodeColumn),
+            ModifiedAt: ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
     }
 
     /// <summary>
@@ -388,7 +394,7 @@ public sealed class PlaybookRunRecordStore
         var query = new QueryExpression(RunEntity)
         {
             ColumnSet = new ColumnSet(
-                RunKindColumn, BindingColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorCodeColumn, TriggeredByColumn,
+                RunKindColumn, BindingColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorCodeColumn, TriggeredByColumn, ModifiedOnColumn,
                 RegardingEntityTypeColumn, RegardingRecordIdColumn),
             TopCount = 1,
         };
@@ -428,12 +434,82 @@ public sealed class PlaybookRunRecordStore
             ToOffset(row.GetAttributeValue<DateTime?>(StartedOnColumn)) ?? DateTimeOffset.MinValue,
             ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
             row.GetAttributeValue<string>(ErrorCodeColumn),
-            regarding);
+            regarding,
+            ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
     }
 
     /// <summary>Same Entra object id: both parse as GUIDs and are equal (case and format insensitive).</summary>
     internal static bool IsSameOid(string? storedOid, string callerOid) =>
         Guid.TryParse(storedOid, out var stored) && Guid.TryParse(callerOid, out var caller) && stored == caller;
+
+    // ---- FR-04 (spaarke-ai-platform-consolidation-r1 task 013, #3658): the shared cancel request -------------------------------------
+    // A run's stop is shared state, so a cancel taken on one BFF instance reaches the instance running the run (ADR-009: the existing
+    // distributed cache through ITenantCache; no new store, column or table). It lives beside the run record because the engine and the
+    // detached runner both use it; it is not a Dataverse write.
+
+    /// <summary>The cache resource of a recorded stop (key <c>tenant:{tid}:playbook-run-cancel:{runId}:v1</c>).</summary>
+    internal const string CancelRequestResource = "playbook-run-cancel";
+
+    internal const int CancelRequestVersion = 1;
+
+    /// <summary>A recorded stop outlives any run that could read it (<see cref="PlaybookRunLimits.StaleRunningAfter"/>), then expires.</summary>
+    internal static readonly TimeSpan CancelRequestTtl = PlaybookRunLimits.StaleRunningAfter;
+
+    /// <summary>The bound on one between-steps read of the stop, so a slow cache never holds a run.</summary>
+    internal static readonly TimeSpan CancelCheckBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>Outcome code of a between-steps read that faulted or timed out (the run carries on).</summary>
+    internal const string CancelCheckFailedOutcome = "playbook_run_cancel_check_failed";
+
+    /// <summary>
+    /// Records a stop for run <paramref name="runId"/> under the caller's tenant. The caller's ownership of the run is checked BEFORE this
+    /// (<c>IPlaybookRunAi.CancelAsCallerAsync</c>). <c>false</c> when nothing can be recorded (no tenant claim, no cache); a cache fault throws.
+    /// </summary>
+    internal static async Task<bool> RequestCancelAsync(HttpContext caller, Guid runId, CancellationToken cancellationToken)
+    {
+        var tenantId = Infrastructure.Authentication.TenantResolution.ResolveTenantId(caller.User);
+        if (tenantId is null || runId == Guid.Empty || caller.RequestServices?.GetService<Infrastructure.Cache.ITenantCache>() is not { } cache)
+        {
+            return false;
+        }
+
+        await cache.SetStringAsync(
+            tenantId, CancelRequestResource, runId.ToString("D"), CancelRequestVersion, "1", ttl: CancelRequestTtl, ct: cancellationToken)
+            .ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a stop is recorded for run <paramref name="runId"/> under the tenant of the principal the run acts as
+    /// (<paramref name="runContext"/>: the run's own caller context, the request's or the detached one). Read between steps by
+    /// the run's own execution path (no background work, ADR-052). Never throws: a run with no request services, tenant or cache has no
+    /// shared stop, and a faulted or slow read (bounded by <see cref="CancelCheckBudget"/>) is logged with its outcome code and error type
+    /// only (ADR-015) and reads as "not cancelled", so the run carries on.
+    /// </summary>
+    internal static async Task<bool> IsCancelRequestedAsync(HttpContext? runContext, Guid runId, ILogger logger)
+    {
+        try
+        {
+            var tenantId = Infrastructure.Authentication.TenantResolution.ResolveTenantId(runContext?.User);
+            if (tenantId is null || runId == Guid.Empty || runContext?.RequestServices?.GetService<Infrastructure.Cache.ITenantCache>() is not { } cache)
+            {
+                return false;
+            }
+
+            using var bound = new CancellationTokenSource(CancelCheckBudget);
+            var stop = await cache
+                .GetStringAsync(tenantId, CancelRequestResource, runId.ToString("D"), CancelRequestVersion, ct: bound.Token)
+                .WaitAsync(CancelCheckBudget)
+                .ConfigureAwait(false);
+            return stop is not null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Playbook run cancel check failed; the run continues - Outcome: {Outcome}, RunId: {RunId}, ErrorType: {ErrorType}",
+                CancelCheckFailedOutcome, runId, ex.GetType().Name);
+            return false;
+        }
+    }
 
     private async Task<string?> ReadTriggeredByOidAsync(EntityReference? triggeredBy, CancellationToken cancellationToken)
     {
@@ -683,7 +759,50 @@ public sealed record StoredCodedRun(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
     string? ErrorCode,
-    PlaybookRunRegarding? Regarding);
+    PlaybookRunRegarding? Regarding,
+    DateTimeOffset? ModifiedAt = null)
+{
+    /// <summary>The latest sign of life of the run (#3178): the newest of the row's <c>modifiedon</c>, its start and its completion.</summary>
+    public DateTimeOffset? LastActivityAt => StoredRunStaleness.Latest(ModifiedAt, CompletedAt, StartedAt);
+
+    /// <summary>
+    /// #3178: this Binding run as a read reports it, by the same rule as <see cref="StoredPlaybookRun.AsTimedOutIfStale"/>
+    /// (<see cref="StoredRunStaleness"/>): a run still Pending or Running with no update past <paramref name="limit"/> was lost (a restart
+    /// mid-run, or a final write that failed) and reads Failed with <see cref="PlaybookRunReasonCodes.TimedOut"/>. <c>null</c> when not
+    /// stale. Pure: the stored row is not changed.
+    /// </summary>
+    public StoredCodedRun? AsTimedOutIfStale(DateTimeOffset now, TimeSpan limit) =>
+        StoredRunStaleness.IsStale(State, LastActivityAt, now, limit)
+            ? this with { State = PlaybookRunState.Failed, ErrorCode = PlaybookRunReasonCodes.TimedOut, CompletedAt = null }
+            : null;
+}
+
+/// <summary>
+/// #3178: the one read-time staleness rule for a stored run, shared by <see cref="StoredPlaybookRun"/> (playbook runs, REST and MCP status)
+/// and <see cref="StoredCodedRun"/> (Binding runs, MCP) so the two cannot drift: a run still Pending or Running whose latest activity is more
+/// than the limit (<see cref="PlaybookRunLimits.StaleRunningAfter"/>) before now was lost. A run with no recorded time is never stale.
+/// </summary>
+internal static class StoredRunStaleness
+{
+    /// <summary>The newest of the given times, ignoring null and <see cref="DateTimeOffset.MinValue"/> (an unknown start); <c>null</c> if none.</summary>
+    public static DateTimeOffset? Latest(params DateTimeOffset?[] times)
+    {
+        DateTimeOffset? latest = null;
+        foreach (var time in times)
+        {
+            if (time is { } value && value != DateTimeOffset.MinValue && (latest is null || value > latest))
+            {
+                latest = value;
+            }
+        }
+
+        return latest;
+    }
+
+    /// <summary>True when the run is Pending or Running and its <paramref name="lastActivity"/> is more than <paramref name="limit"/> before <paramref name="now"/>.</summary>
+    public static bool IsStale(PlaybookRunState state, DateTimeOffset? lastActivity, DateTimeOffset now, TimeSpan limit) =>
+        state is PlaybookRunState.Running or PlaybookRunState.Pending && lastActivity is { } last && now - last > limit;
+}
 
 /// <summary>A node row read back from <c>sprk_playbooknoderun</c>.</summary>
 public sealed record StoredPlaybookNodeRun(
@@ -695,7 +814,9 @@ public sealed record StoredPlaybookNodeRun(
     int? TokensIn,
     int? TokensOut,
     double? Confidence,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    DateTimeOffset? CompletedAt = null,
+    DateTimeOffset? StartedAt = null);
 
 /// <summary>
 /// A run read back from Dataverse, mapped to the same response types the in-memory run produces
@@ -712,8 +833,37 @@ public sealed record StoredPlaybookRun(
     string? ErrorMessage,
     Guid[] DocumentIds,
     string? StartedByOid,
-    IReadOnlyList<StoredPlaybookNodeRun> Nodes)
+    IReadOnlyList<StoredPlaybookNodeRun> Nodes,
+    string? ErrorCode = null,
+    DateTimeOffset? ModifiedAt = null)
 {
+    /// <summary>The error text of a run read as timed out (#3178): fixed and non-sensitive.</summary>
+    internal const string TimedOutMessage = "The run did not finish and was marked timed out.";
+
+    /// <summary>
+    /// The latest sign of life of the run: the newest of the run row's <c>modifiedon</c>, its start and completion, and each node row's
+    /// start and completion. <c>null</c> when the record holds no time at all (a record with none is never judged stale).
+    /// </summary>
+    public DateTimeOffset? LastActivityAt =>
+        StoredRunStaleness.Latest([.. Nodes.SelectMany(n => new[] { n.StartedAt, n.CompletedAt }), ModifiedAt, CompletedAt, StartedAt]);
+
+    /// <summary>
+    /// #3178: this run as a read reports it. A run still Pending or Running whose <see cref="LastActivityAt"/> is more than
+    /// <paramref name="limit"/> before <paramref name="now"/> was lost (a restart, or a final write that failed): it reads Failed with
+    /// <see cref="PlaybookRunReasonCodes.TimedOut"/> (category transient). <c>null</c> when the run is not stale. Pure: the stored row is
+    /// not changed.
+    /// </summary>
+    public StoredPlaybookRun? AsTimedOutIfStale(DateTimeOffset now, TimeSpan limit) =>
+        StoredRunStaleness.IsStale(State, LastActivityAt, now, limit)
+            ? this with
+            {
+                State = PlaybookRunState.Failed,
+                ErrorMessage = TimedOutMessage,
+                ErrorCode = PlaybookRunReasonCodes.TimedOut,
+                CompletedAt = null,
+            }
+            : null;
+
     /// <summary>
     /// The run's metrics, derived the way <see cref="PlaybookRunContext.GetMetrics"/> counts them: every node that stored
     /// an output (Completed or Failed row) is in the total, tokens are summed over successful nodes, and skipped nodes
@@ -749,6 +899,8 @@ public sealed record StoredPlaybookRun(
         Metrics = GetMetrics(now),
         Outputs = null,
         StartedByOid = StartedByOid,
+        FailureCode = State == PlaybookRunState.Failed ? ErrorCode : null,
+        FailureCategory = State == PlaybookRunState.Failed ? PlaybookFailureCategories.FromCode(ErrorCode) : null,
     };
 
     /// <summary>The detail the run detail route serializes.</summary>

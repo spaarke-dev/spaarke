@@ -20,21 +20,6 @@
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_matter.OpenAssociatedGridViewStandard.Hide" Location="Mscrm.SubGrid.sprk_matter.OpenAssociatedGridViewStandard" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_matter.RunReport.Hide" Location="Mscrm.SubGrid.sprk_matter.RunReport" />
     <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_matter.RunWorkflow.Hide" Location="Mscrm.SubGrid.sprk_matter.RunWorkflow" />
-    <CustomAction Id="sprk.ThemeMenu.Matter.FlyoutAnchor.CustomAction" Location="Mscrm.HomepageGrid.sprk_matter.MainTab.Actions.Controls._children" Sequence="0">
-      <CommandUIDefinition>
-        <FlyoutAnchor Command="sprk.ThemeMenu.Matter.FlyoutCommand" Id="sprk.ThemeMenu.Matter.FlyoutAnchor" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" LabelText="$LocLabels:sprk.ThemeMenu.Matter.FlyoutAnchor.LabelText" Sequence="0" TemplateAlias="o1" ToolTipTitle="$LocLabels:sprk.ThemeMenu.Matter.FlyoutAnchor.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.ThemeMenu.Matter.FlyoutAnchor.ToolTipDescription" ModernImage="$webresource:sprk_/icons/cmd/theme-dark.svg">
-          <Menu Id="sprk.ThemeMenu.Matter.FlyoutAnchor.Menu">
-            <MenuSection Id="sprk.ThemeMenu.Matter.MenuSection" Title="$LocLabels:sprk.ThemeMenu.Matter.MenuSection.Title" Sequence="10" DisplayMode="Menu16">
-              <Controls Id="sprk.ThemeMenu.Matter.MenuSection.Controls">
-                <Button Command="sprk.ThemeMenu.Matter.SetAuto" Id="sprk.ThemeMenu.Matter.Auto" Image16by16="$webresource:sprk_ThemeAuto16.svg" LabelText="$LocLabels:sprk.ThemeMenu.Matter.Auto.LabelText" Sequence="10" ToolTipTitle="$LocLabels:sprk.ThemeMenu.Matter.Auto.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.ThemeMenu.Matter.Auto.ToolTipDescription" />
-                <Button Command="sprk.ThemeMenu.Matter.SetLight" Id="sprk.ThemeMenu.Matter.Light" Image16by16="$webresource:sprk_ThemeLight16.svg" LabelText="$LocLabels:sprk.ThemeMenu.Matter.Light.LabelText" Sequence="20" ToolTipTitle="$LocLabels:sprk.ThemeMenu.Matter.Light.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.ThemeMenu.Matter.Light.ToolTipDescription" />
-                <Button Command="sprk.ThemeMenu.Matter.SetDark" Id="sprk.ThemeMenu.Matter.Dark" Image16by16="$webresource:sprk_ThemeDark16.svg" LabelText="$LocLabels:sprk.ThemeMenu.Matter.Dark.LabelText" Sequence="30" ToolTipTitle="$LocLabels:sprk.ThemeMenu.Matter.Dark.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.ThemeMenu.Matter.Dark.ToolTipDescription" />
-              </Controls>
-            </MenuSection>
-          </Menu>
-        </FlyoutAnchor>
-      </CommandUIDefinition>
-    </CustomAction>
     <CustomAction Id="sprk.Wizard.Matter.CreateEvent.Button.CustomAction" Location="Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children" Sequence="0">
       <CommandUIDefinition>
         <Button Alt="$LocLabels:sprk.Wizard.Matter.CreateEvent.Button.Alt" Command="sprk.Wizard.Matter.CreateEvent.Command" Id="sprk.Wizard.Matter.CreateEvent.Button" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" LabelText="$LocLabels:sprk.Wizard.Matter.CreateEvent.Button.LabelText" Sequence="0" TemplateAlias="o1" ToolTipTitle="$LocLabels:sprk.Wizard.Matter.CreateEvent.Button.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.Matter.CreateEvent.Button.ToolTipDescription" />
@@ -82,40 +67,6 @@
       </DisplayRules>
       <Actions>
         <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openCreateMatterStandalone" Library="$webresource:sprk_wizard_commands" />
-      </Actions>
-    </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Matter.FlyoutCommand">
-      <EnableRules>
-        <EnableRule Id="sprk.ThemeMenu.Matter.EnableRule" />
-      </EnableRules>
-      <DisplayRules />
-      <Actions />
-    </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Matter.SetAuto">
-      <EnableRules />
-      <DisplayRules />
-      <Actions>
-        <JavaScriptFunction FunctionName="Spaarke.Theme.setTheme" Library="$webresource:sprk_ThemeMenu.js">
-          <StringParameter Value="auto" />
-        </JavaScriptFunction>
-      </Actions>
-    </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Matter.SetDark">
-      <EnableRules />
-      <DisplayRules />
-      <Actions>
-        <JavaScriptFunction FunctionName="Spaarke.Theme.setTheme" Library="$webresource:sprk_ThemeMenu.js">
-          <StringParameter Value="dark" />
-        </JavaScriptFunction>
-      </Actions>
-    </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Matter.SetLight">
-      <EnableRules />
-      <DisplayRules />
-      <Actions>
-        <JavaScriptFunction FunctionName="Spaarke.Theme.setTheme" Library="$webresource:sprk_ThemeMenu.js">
-          <StringParameter Value="light" />
-        </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
     <CommandDefinition Id="sprk.Wizard.Matter.CreateEvent.Command">
@@ -241,9 +192,6 @@
       </DisplayRule>
     </DisplayRules>
     <EnableRules>
-      <EnableRule Id="sprk.ThemeMenu.Matter.EnableRule">
-        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
-      </EnableRule>
       <EnableRule Id="sprk.Wizard.Matter.Form.EnableRule">
         <FormStateRule State="Existing" Default="true" />
       </EnableRule>
@@ -268,71 +216,6 @@
     <LocLabel Id="sprk.Matter.NewWizard.Grid.Button.ToolTipTitle">
       <Titles>
         <Title description="New Matter" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Auto.LabelText">
-      <Titles>
-        <Title description="Auto (follows system)" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Auto.ToolTipDescription">
-      <Titles>
-        <Title description="Uses your operating system's theme preference" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Auto.ToolTipTitle">
-      <Titles>
-        <Title description="Auto" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Dark.LabelText">
-      <Titles>
-        <Title description="Dark" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Dark.ToolTipDescription">
-      <Titles>
-        <Title description="Dark background with light text" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Dark.ToolTipTitle">
-      <Titles>
-        <Title description="Dark" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.FlyoutAnchor.LabelText">
-      <Titles>
-        <Title description="Dark Mode" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.FlyoutAnchor.ToolTipDescription">
-      <Titles>
-        <Title description="Choose your preferred color theme" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.FlyoutAnchor.ToolTipTitle">
-      <Titles>
-        <Title description="Dark Mode" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Light.LabelText">
-      <Titles>
-        <Title description="Light" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Light.ToolTipDescription">
-      <Titles>
-        <Title description="Light background with dark text" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.Light.ToolTipTitle">
-      <Titles>
-        <Title description="Light" languagecode="1033" />
-      </Titles>
-    </LocLabel>
-    <LocLabel Id="sprk.ThemeMenu.Matter.MenuSection.Title">
-      <Titles>
-        <Title description="Color Theme" languagecode="1033" />
       </Titles>
     </LocLabel>
     <LocLabel Id="sprk.Wizard.Matter.CreateEvent.Button.Alt">

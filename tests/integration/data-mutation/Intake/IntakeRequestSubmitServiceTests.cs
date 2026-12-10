@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Intake;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Intake;
 using Xunit;
@@ -131,7 +132,9 @@ public sealed class IntakeRequestSubmitServiceTests
 
         await world.Submit();
 
-        world.Indexing.Invocations.Should().NotBeEmpty("the document is indexed best-effort after the upload (decision 13)");
+        world.Indexing.Verify(
+            i => i.IndexBffUploadedDocumentAsync(It.Is<UploadedDocumentIndexRequest>(r => r.Source == "ConsoleUpload" && r.DocumentId != null && r.ItemId.Length > 0), It.IsAny<CancellationToken>()),
+            Times.Once, "the document is indexed best-effort after the upload through the ADR-013 facade (decision 13)");
         world.Bed.Enqueued.Count(j => j.JobType != IntakeRunJobHandler.JobTypeName).Should().Be(1, "and profiled once");
     }
 
@@ -208,6 +211,7 @@ public sealed class IntakeRequestSubmitServiceTests
         if (kind is "secure" or "fail-closed")
         {
             world.Registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(EntitySecurability.Securable);
+            world.Registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
             world.Bed.Dataverse.PlatformDefaults[IntakeRunStore.RequestEntity] = row =>
             {
                 row["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId);

@@ -199,9 +199,22 @@ function installNet(key: RecordKey, net: Net): void {
         return row;
       }
       const list = answer(net.events);
-      return created.length > 0 && list && typeof list === 'object' && 'value' in list
-        ? { ...list, value: [...(list as { value: unknown[] }).value, ...created] }
-        : list;
+      const listed =
+        created.length > 0 && list && typeof list === 'object' && 'value' in list
+          ? { ...list, value: [...(list as { value: unknown[] }).value, ...created] }
+          : list;
+      // D-58 (#3744): the BFF answers every event row's own canDelete (the delete route's row decision); this fake answers it as
+      // the list-level answer AND the caller's own stamp, filed nowhere else. A row that names its own is sent as is.
+      if (!listed || typeof listed !== 'object' || !('value' in listed)) return listed;
+      const envelope = listed as { canDelete?: unknown; value: Array<Record<string, unknown>> };
+      return {
+        ...envelope,
+        value: envelope.value.map(row =>
+          'canDelete' in row
+            ? row
+            : { ...row, canDelete: envelope.canDelete === true && row._sprk_createdbycontact_value === ME }
+        ),
+      };
     }
     throw new Error(`unexpected BFF call ${method} ${path}`);
   });

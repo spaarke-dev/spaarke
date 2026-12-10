@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "set", "bar": "Form", "row": "fx-move-within-group", "control": "sprk.Wizard.Matter.FindSimilar.Button", "attributes": { "Sequence": "49" }, "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

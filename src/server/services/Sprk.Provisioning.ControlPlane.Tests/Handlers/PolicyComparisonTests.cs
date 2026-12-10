@@ -20,7 +20,7 @@ public sealed class PolicyComparisonTests
 {
     private static readonly Guid Owner = Guid.Parse("11111111-aaaa-4aaa-8aaa-111111111111");
 
-    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single();
+    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
 
     /// <summary>Every label of every column gets its own number (the lookup a caller builds from the live picklists).</summary>
     private static int? Option(string entity, string column, string? label)

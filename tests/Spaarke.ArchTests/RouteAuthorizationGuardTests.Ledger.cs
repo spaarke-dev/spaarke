@@ -212,7 +212,8 @@ public partial class RouteAuthorizationGuardTests
             + "precondition (task 161; sweep S-07, S-33..S-35, S-58..S-62); GET /{id}/status was DELETED (S-79)."),
         new GovernedFile("Api/CommunicationTemplateEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's template render: Read on the regarding record and an impersonated template read (task 161; "
-            + "sweep S-08)."),
+            + "sweep S-08); and the template LIST (GET /api/communications/templates, ontology task 189, #3806): one query run "
+            + "AS the caller, no id, no app-only read."),
         new GovernedFile("Api/CommunicationDraftEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's AI draft over caller-supplied text."),
         new GovernedFile("Api/AcsEventGridEndpoints.cs", Scope.RouteLevelGate,
@@ -1960,7 +1961,9 @@ public partial class RouteAuthorizationGuardTests
         new AdminOnlyGroup("Api/Admin/JobsEndpoints.cs", SystemAdminPolicy,
             "Background-job inspection, history, trigger and enable/disable: the scheduler is an operator control "
             + "plane, behind SystemAdmin by owner decision Q6 (R3 task 020). The record repair pass's on-demand run (fm task "
-            + "052c) is in the same group: 401/403/202 proven by tests/integration/auth/Admin/RecordRepairPassTriggerAuthTests.cs.",
+            + "052c) is in the same group: 401/403/202 proven by tests/integration/auth/Admin/RecordRepairPassTriggerAuthTests.cs. So is the "
+            + "email-document filing job's manual run (spaarkeai-word-add-in-r1 task 158 part 2C2): 401/403/202 proven by "
+            + "tests/integration/auth/Admin/EmailDocumentFilingRunRouteTests.cs.",
             new[]
             {
                 "GET /api/admin/jobs",
@@ -1970,6 +1973,7 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/jobs/{jobId}/enable",
                 "POST /api/admin/jobs/{jobId}/disable",
                 "POST /api/admin/jobs/record-repair-pass/runs",
+                "POST /api/admin/jobs/email-document-filing-alignment/runs",
             }),
         new AdminOnlyGroup("Api/Admin/IntakeRunsAdminEndpoints.cs", SystemAdminPolicy,
             "Intake run inspection and recovery: the run list and detail, the intake dead-letter lists and the re-drive of a dead-lettered "
@@ -2304,6 +2308,10 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("GET /api/communications/threads", "ListThreadsAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ListThreadsAsync" },
             "The thread list is a query run AS the caller (CommunicationThreadReadService.cs:747): the query is "
             + "the gate."),
+        new HandlerDecision("GET /api/communications/templates", "ListTemplatesAsync", "IImpersonatedCommunicationQuery", Array.Empty<string>(),
+            "The template list is ONE query run AS the caller (CommunicationTemplateEndpoints.cs:385, caller resolved "
+            + ":352, unresolved = 403 CALLER_NOT_RESOLVED and a failed caller lookup = 503, both before any read): the query is the gate, no app-only read, no "
+            + "post-filter. Takes no id (CallerScopedOnly): it selects nothing by a caller-chosen id (ontology task 189, #3806)."),
         new HandlerDecision("GET /api/communications/by-regarding/{entityType}/{id:guid}", "GetCommunicationsByRegardingAsync", "IImpersonatedCommunicationQuery", new[] { "CommunicationThreadReadService.ReadByRegardingAsync" },
             "Threads and messages for the caller-chosen record are queried AS the caller "
             + "(CommunicationThreadReadService.cs:330)."),
@@ -3706,10 +3714,11 @@ public partial class RouteAuthorizationGuardTests
             + "durable record for the caller who started it only (PlaybookRunRecordStore.cs:203). Another "
             + "caller's run is a 404."),
         Permanent("POST /api/ai/playbooks/runs/{runId:guid}/cancel", PermanentBasis.CallerScopedOnly, "167",
-            "Cancels only a run in the current request's scoped in-memory store (AnalysisServicesModule.cs:1342; "
-            + "PlaybookOrchestrationService.cs:63). Its not-found check reads GetRunStatusAsync, which returns a stored "
-            + "run to its starter only (PlaybookRunRecordStore.cs:203); another caller's run is a 404 and is "
-            + "never cancelled."),
+            "Cancels through IPlaybookRunAi.CancelAsCallerAsync (task 013, FR-04; DetachedPlaybookRunner.cs:864), whose owner "
+            + "check is ReadAsCallerAsync's: the instance's run table by StartedByOid (DetachedPlaybookRunner.cs:814), else "
+            + "GetRunStatusAsync, which returns a stored run to its starter only (PlaybookRunRecordStore.cs:258; "
+            + "DetachedPlaybookRunner.cs:836). Another caller's run is a 404 and nothing is recorded; only then is the stop "
+            + "written to the caller's tenant cache key for that run id."),
         Permanent("GET /api/ai/playbooks/runs/{runId:guid}/detail", PermanentBasis.CallerScopedOnly, "167",
             "The request's own in-memory run (AnalysisServicesModule.cs:1342; PlaybookOrchestrationService.cs:63), "
             + "else the durable record for the caller who started it only (ReadOwnedStoredRunAsync, "

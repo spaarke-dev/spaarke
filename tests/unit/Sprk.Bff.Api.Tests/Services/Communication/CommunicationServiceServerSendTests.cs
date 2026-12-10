@@ -143,9 +143,9 @@ public class CommunicationServiceServerSendTests
         await rig.Service.SendAsync(Request(Options() with { SkipEnrichment = false }), RecordingUserEmailRig.UserContext());
 
         rig.Channel.Sent.Should().ContainSingle();
-        rig.Enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never, "category routing would re-own the communication");
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        rig.Enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync),
+            "category routing would re-own the communication");
     }
 
     /// <summary>MUTATION (D2 b): not passing the marker to the channel sends the server-only email without its header.</summary>
@@ -184,9 +184,9 @@ public class CommunicationServiceServerSendTests
         var rig = Rig();
 
         await rig.Service.SendAsync(Request(), RecordingUserEmailRig.UserContext());
-        rig.Enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never, "no AI indexing, triage, proposals or category routing for the AP export email");
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        rig.Enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync),
+            "no AI indexing, triage, proposals or category routing for the AP export email");
 
         var normal = new SendCommunicationRequest
         {
@@ -198,7 +198,8 @@ public class CommunicationServiceServerSendTests
         };
         await rig.Service.SendAsync(normal, RecordingUserEmailRig.UserContext());
         rig.Enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), CommunicationDirection.Outgoing, It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
+            e => e.EnrichAsync(It.IsAny<Guid>(), CommunicationDirection.Outgoing, It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
+                It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 

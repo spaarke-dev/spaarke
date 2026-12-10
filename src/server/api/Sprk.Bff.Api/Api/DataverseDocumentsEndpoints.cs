@@ -112,7 +112,10 @@ public static class DataverseDocumentsEndpoints
             [FromServices] Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe callerAccessProbe,
             [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
             ILogger<Program> logger,
-            HttpContext context) =>
+            HttpContext context,
+            // Explicit and optional (#3677): an un-attributed interface parameter is inferred as a second body when a host does not
+            // register it, and the route then fails to map. Absent -> the change records no modifier person.
+            [FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null) =>
         {
             var traceId = context.TraceIdentifier;
 
@@ -175,6 +178,12 @@ public static class DataverseDocumentsEndpoints
                         traceId
                     });
                 }
+
+                // GitHub #3677: this update is a change the signed-in caller made, written app-only (modifiedby is the application
+                // user), so the caller is recorded as the modifier person. [JsonIgnore] on the property means the body cannot name
+                // one; a caller that does not resolve to a systemuser records nobody.
+                request.ModifiedByPersonId = await Sprk.Bff.Api.Services.Documents.DocumentModifierPerson.ResolveAsync(
+                    callerResolver, context.User, logger, context.RequestAborted);
 
                 // Task 146 / task 159 (word-add-in-r1; uac-r2 review M2): the update runs through THE document re-file core.
                 // An update that sets or clears a parent lookup (a matter, project, parent document, …) is a reparent —
@@ -1016,9 +1025,14 @@ public static class DataverseDocumentsEndpoints
         string id,
         [FromBody] AttachDocumentFileRequest? request,
         [FromServices] Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator relocator,
+        [FromServices] Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
+        [FromServices] Sprk.Bff.Api.Services.Jobs.IIdempotencyService idempotency,
+        [FromServices] Sprk.Bff.Api.Services.NotificationService notifications,
         ILogger<Program> logger,
         HttpContext context,
-        CancellationToken ct)
+        CancellationToken ct,
+        // Explicit and optional (#3677): see the PUT route. Absent -> the attach records no modifier person.
+        [FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver? callerResolver = null)
     {
         var traceId = context.TraceIdentifier;
         if (!Guid.TryParse(id, out var documentId) || documentId == Guid.Empty)
@@ -1033,12 +1047,23 @@ public static class DataverseDocumentsEndpoints
 
         try
         {
+            // GitHub #3677: attaching the file is the signed-in caller's change, written app-only; the caller is recorded as the
+            // modifier person (unresolvable -> nobody; never the request body).
+            var modifier = await Sprk.Bff.Api.Services.Documents.DocumentModifierPerson.ResolveAsync(
+                callerResolver, context.User, logger, ct);
+
             var result = await relocator.AttachFileAsync(
                 documentId, CallerResolution.ResolveObjectId(context.User), request.DriveId, request.ItemId, ct,
-                callerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User));
+                callerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User),
+                callerSystemUserId: modifier);
 
             if (result.Outcome == Sprk.Bff.Api.Services.Documents.PointerAttachOutcome.Attached)
             {
+                if (!result.AlreadyAttached)
+                {
+                    await EnqueueAttachedFileIndexingAsync(fileIndexing, idempotency, notifications, documentId, result, context, logger);
+                }
+
                 return TypedResults.Ok(new AttachDocumentFileResponse(
                     documentId, result.DriveId!, result.ItemId!, result.AlreadyAttached));
             }
@@ -1078,6 +1103,99 @@ public static class DataverseDocumentsEndpoints
                 extensions: new Dictionary<string, object?> { ["traceId"] = traceId });
         }
     }
+
+    /// <summary>The <c>Source</c> tag of the index job the attach route queues (telemetry / debugging).</summary>
+    internal const string AttachIndexingSource = "DocumentAttach";
+
+    /// <summary>
+    /// bff-performance-r1 FR-02: after a FIRST successful attach, queue the app-only RAG index of the file through the ADR-013 indexing
+    /// facade (<see cref="Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/>, over
+    /// <c>IPostUploadIndexingEnqueuer</c>): the document id and no parent (the job reads the bytes app-only after the
+    /// document-pointer check and takes the parent from the row), the caller's tenant and the uploader's Entra object id from the
+    /// validated token (the job sends that person one bell if the index fails on its final delivery), and the first-index flag (the
+    /// job clears no parent when the row names no record). A same-file replay queues nothing: its first attach did. Never fails
+    /// the attach.
+    /// <para>Decision #enqueue-fail: the enqueue is bounded by <see cref="AttachIndexEnqueueTimeout"/> (its own timer, not the
+    /// request's cancellation, so a client that disconnects after the pointer was stamped does not leave the file unqueued). When
+    /// it faults, answers pending, or runs out of time, the uploader gets the same index-failed bell at once (same marker as the
+    /// job's, so at most one per document), also bounded; the attach response is unchanged.</para>
+    /// </summary>
+    private static async Task EnqueueAttachedFileIndexingAsync(
+        Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing fileIndexing,
+        Sprk.Bff.Api.Services.Jobs.IIdempotencyService idempotency,
+        Sprk.Bff.Api.Services.NotificationService notifications,
+        Guid documentId,
+        Sprk.Bff.Api.Services.Documents.PointerAttachResult attached,
+        HttpContext context,
+        ILogger logger)
+    {
+        var uploader = CallerResolution.ResolveObjectId(context.User);
+        string? notQueued;
+        using (var enqueueTimeout = new CancellationTokenSource(AttachIndexEnqueueTimeout))
+        {
+            try
+            {
+                var outcome = await fileIndexing.IndexBffUploadedDocumentAsync(
+                    new Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest(
+                        DriveId: attached.DriveId!,
+                        ItemId: attached.ItemId!,
+                        FileName: attached.FileName ?? string.Empty,
+                        FileSizeBytes: attached.FileSizeBytes,
+                        ContentType: null,
+                        DocumentId: documentId.ToString("D"),
+                        Source: AttachIndexingSource,
+                        CorrelationId: context.TraceIdentifier,
+                        UploaderObjectId: uploader,
+                        CallerTenantId: Sprk.Bff.Api.Infrastructure.Authentication.TenantResolution.ResolveTenantId(context.User),
+                        FirstIndex: true),
+                    enqueueTimeout.Token).WaitAsync(AttachIndexEnqueueTimeout);
+
+                notQueued = outcome.Settled ? null : outcome.Detail;
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+            {
+                notQueued = $"not queued within {AttachIndexEnqueueTimeout.TotalSeconds:0} s";
+            }
+            catch (Exception ex)
+            {
+                notQueued = ex.GetType().Name;
+            }
+        }
+
+        if (notQueued is null)
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            "Document {DocumentId}: the file was attached but its search index was not queued ({Detail}); the uploader is told.",
+            documentId, notQueued);
+
+        if (string.IsNullOrWhiteSpace(uploader))
+        {
+            return; // unreachable: the attach succeeds only for the caller who uploaded the file
+        }
+
+        try
+        {
+            using var bellTimeout = new CancellationTokenSource(AttachIndexEnqueueTimeout);
+            await Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.RaiseIndexFailedBellOnceAsync(
+                    idempotency, notifications, logger, documentId.ToString("D"), uploader, "Document attach", bellTimeout.Token)
+                .WaitAsync(AttachIndexEnqueueTimeout);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(
+                "Document {DocumentId}: the index-failed bell for an unqueued index was not created ({ExceptionType}).",
+                documentId, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// How long the attach route waits for its index job to be queued (and, if it was not, for the bell): short, so a queue outage
+    /// never holds the attach near the App Service request limit (the Service Bus SDK's own retries can take minutes).
+    /// </summary>
+    internal static readonly TimeSpan AttachIndexEnqueueTimeout = TimeSpan.FromSeconds(8);
 }
 
 /// <summary>The file a client uploaded (the drive and item ids the upload route returned). Task 166 f1.</summary>

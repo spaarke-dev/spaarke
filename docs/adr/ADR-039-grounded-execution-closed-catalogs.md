@@ -132,6 +132,8 @@ Readers repeatedly concluded "playbooks are not used" because this ADR freezes t
 
 The freeze applies to the node-graph **engine** only (`PlaybookOrchestrationService` and its executors). The Playbook **concept** (ontology D-209: one concept, three formats) and **composite capabilities** (prompted Actions and `coded` workflows invoked through Bindings) are the live model. Canonical entry point: `docs/architecture/playbook-architecture.md`.
 
+**Durable hosts.** A multi-step durable workflow runs on exactly one of two hosts: the BFF durable runner (intake's runner, for light durable work) or Durable Task in the rules-engine project's own host (for everything else); which host a workflow uses is decided by [ADR-052](ADR-052-workload-placement.md) §7, not here, and a coded workflow's runs are recorded on `sprk_playbookrun` either way.
+
 ### New rules
 
 - **MUST** record every AI run — engine, prompted, coded — on `sprk_playbookrun` (display name "AI Run"), with run kind, Action/Binding, caller and parent run.

@@ -595,6 +595,29 @@ public static class CommunicationModule
         // scoped service from root provider" at the first upload — visible only on the path that actually
         // writes bytes. Unconditional (no feature gate → no ADR-032 Null-Object peer required).
         services.AddScoped<Sprk.Bff.Api.Services.Communication.Engine.CommunicationContainerResolver>();
+
+        // spaarkeai-word-add-in-r1 task 154 — THE email-document mirror (invariant E-1): after a re-file of an email
+        // communication that moves one of its own ownership-parent lookups, its email documents follow its filing. Concrete
+        // (ADR-010: one implementation). SCOPED, because the SecureChildReconciler it composes is. The RecordOwnershipResolver
+        // (a singleton) resolves it from a scope of its own per re-file: that scope factory is where the constructor cycle
+        // resolver → mirror → document re-file core → resolver is broken (uac-r2 review R2-S8 N1). Every dependency is registered
+        // unconditionally (the resolver and restamper in AddDataverseMetadataServices, the reconciler in ExternalAccessModule, the
+        // app-only IGenericEntityService in GraphModule, the index enqueuer in AnalysisServicesModule).
+        services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>();
+
+        // spaarkeai-word-add-in-r1 task 158 (uac-r2 condition j) — the safety net behind the mirror: every 2 minutes it retries
+        // EVERY communication that carries the mirror's retry marker, whenever it was last modified, through the mirror's own
+        // marked-C entry (ADR-036 IScheduledJob, ADR-052 "BFF, schedule"). Registered ENABLED; it writes only while
+        // EmailDocumentFilingAlignment:WritesEnabled is true (absent, false or unrecognised: report only, #3876). Beside the mirror it calls, so it exists wherever the mirror does
+        // (bff-extensions.md §F.1); it takes the Scoped mirror from a scope of its own per communication.
+        services.AddScheduledJob<EmailDocumentFilingAlignmentJob>(
+            EmailDocumentFilingAlignmentJob.DefaultCronSchedule, enabled: true);
+
+        // Task 158 part 2C2 — the manual run's report reads (an external path, Restricted, a secure container) over the records a
+        // backfill would file documents to. SCOPED: it composes the scoped RecordContainerResolver and app-only entity service; the job
+        // takes one per run from a scope of its own. Concrete (ADR-010); its dependencies are registered unconditionally elsewhere
+        // (DataverseWebApiClient in SpeAdminModule, ExternalDataService in ExternalAccessModule).
+        services.AddScoped<EmailDocumentBackfillEnrichment>();
     }
 
     /// <summary>

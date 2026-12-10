@@ -68,6 +68,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private readonly ITrackingTokenSigner? _trackingTokenSigner;
     private readonly TrackingFooterGate? _trackingFooterGate;
     private readonly CommunicationOptions _options;
+
+    /// <summary>Step timings (bff-performance-r1 task 004, FR-08). Optional so existing unit constructions keep compiling; production DI supplies it.</summary>
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+
+    /// <summary>The <c>route</c> tag of the send's inline stage timings.</summary>
+    internal const string SendRoute = "communication-send";
     private readonly ILogger<CommunicationService> _logger;
 
     /// <param name="threadResolver">
@@ -128,11 +134,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         TrackingFooterGate? trackingFooterGate = null,
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares = null,
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? contactIdentities = null,
-        Access.DirectMessageOwnerStep? directMessageOwnerStep = null)
+        Access.DirectMessageOwnerStep? directMessageOwnerStep = null,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
         _recordShares = recordShares;
         _contactIdentities = contactIdentities;
         _directMessageOwnerStep = directMessageOwnerStep;
+        _telemetry = telemetry;
         _channelDispatcher = channelDispatcher;
         _senderValidator = senderValidator;
         _communicationService = communicationService;
@@ -282,9 +290,23 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <param name="requestedBy">Task 146 c1-r1: the caller asking for the archive, recorded on the documents it creates.</param>
     /// <param name="archiveLockOwner">ISS-010 part E (Q3): who holds the archive lock (the job id, or the request's trace id); a new id when null.</param>
+    /// <param name="archiveSentAttachments">bff-performance-r1 task 020: null for the on-demand archive (unchanged). Set by the
+    /// <c>CommunicationPostSend</c> job archiving a SENT email, so its output is the send's inline archive: the .eml embeds the
+    /// attachments the send transmitted (<paramref name="sentAttachments"/>), the on-demand attachment pass does not run, and
+    /// <c>true</c> (the send asked for the archive, <c>ArchiveToSpe</c>) also saves each attachment as its own document after the
+    /// .eml; <c>false</c> (the D-217 auto-archive of a filed send) creates the .eml alone.</param>
+    /// <param name="sentAttachments">Task 020 review fix (owner decision #archive-pin), with <paramref name="archiveSentAttachments"/>
+    /// only: the documents the send attached, in send order, each with the file version it sent. Exactly those versions are read
+    /// again (app-only, through SpeFileStore); the attachment rows are not read. A recorded version that cannot be read is a 409
+    /// <see cref="AttachmentVersionUnavailableCode"/> and nothing is archived.</param>
+    /// <param name="ownerLookups">bff-performance-r1 task 010 (FR-06): the <c>CommunicationPostSend</c> job run's configuration cache
+    /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForJobRun"/>), read by the .eml's and the attachment copies'
+    /// owner questions and share sync. <see langword="null"/> (the on-demand route): every question reads, as before.</param>
     public async Task<ArchiveCommunicationResult> ArchiveExistingAsync(
         Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
-        string? archiveLockOwner = null)
+        string? archiveLockOwner = null, bool? archiveSentAttachments = null,
+        IReadOnlyList<CommunicationPostSendAttachment>? sentAttachments = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         // 1. Load the persisted communication.
         DataverseEntity record;
@@ -293,11 +315,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             record = await _genericEntityService.RetrieveAsync(
                 "sprk_communication",
                 communicationId,
-                // Ontology task 177 A3: plus the regarding (its typed lookups and the primary's id), from which an outbound
-                // archive chooses its record link (StageArchiveRecordLink).
                 // ISS-010 part E (Q2): plus the body format and Bcc, so an outgoing row's .eml matches the one the send would have archived.
-                new[] { "sprk_subject", "sprk_from", "sprk_to", "sprk_cc", "sprk_body", "sprk_communicationtype", "sprk_direction", "sprk_sentat", "sprk_graphmessageid", "statuscode", "sprk_regardingrecordid", "sprk_bodyformat", "sprk_bcc" }
-                    .Concat(Engine.RegardingFieldMap.AllRegardingFields).ToArray(),
+                // Task 158 round 5 (item 2): the documents' filing is NOT taken from this read: the create-time helper
+                // (EmailDocumentFilingMirror.CreateFiling) reads the communication itself just before each create.
+                new[] { "sprk_subject", "sprk_from", "sprk_to", "sprk_cc", "sprk_body", "sprk_communicationtype", "sprk_direction", "sprk_sentat", "sprk_graphmessageid", "statuscode", "sprk_bodyformat", "sprk_bcc" },
                 ct);
         }
         catch (Exception ex)
@@ -313,7 +334,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // 2. Archive any attachments that lack a Document — run INDEPENDENTLY of the .eml
         // gate so an attachment added after a prior archive is still picked up on a later
         // call (code-review W3/S5). Each created Document is linked back onto its attachment.
-        var (attachmentsCreated, attachmentsRefused) = await ArchiveExistingAttachmentsAsync(communicationId, ct, requestedBy);
+        // Task 020: not for a sent email archived by its post-send job — the send's inline archive never runs this pass.
+        var (attachmentsCreated, attachmentsRefused) = archiveSentAttachments is null
+            ? await ArchiveExistingAttachmentsAsync(communicationId, ct, requestedBy)
+            : (0, 0);
 
         // 3. Idempotency for the .eml archive — already archived? Return the existing archive
         // Document (plus any newly-archived attachments above), no .eml duplicate.
@@ -323,6 +347,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             _logger.LogInformation(
                 "Communication {CommunicationId} .eml already archived (Document {DocumentId}); returning idempotently",
                 communicationId, existingArchiveId);
+
+            // Task 020 review fix: a redelivery of the post-send job after the .eml was archived still owes the copies a stopped run
+            // did not make. Only the missing ones are created.
+            if (archiveSentAttachments == true)
+                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy, ownerLookups);
+
             return new ArchiveCommunicationResult
             {
                 CommunicationId = communicationId,
@@ -339,6 +369,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         await using var archiveLock = await AcquireArchiveLockAsync(communicationId, archiveLockOwner, ct);
         if (archiveLock.Held && await FindExistingArchiveDocumentAsync(communicationId, ct) is { } archivedMeanwhile)
         {
+            if (archiveSentAttachments == true)
+                await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent: null, requestedBy, ownerLookups);
+
             return new ArchiveCommunicationResult
             {
                 CommunicationId = communicationId,
@@ -394,13 +427,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             From = from,
         };
 
+        // Task 020: a sent email's post-send job embeds the bytes the send transmitted, as the inline archive does (Review F1b). Review
+        // fix (#archive-pin): exactly the documents and file versions the send recorded, in its order, read again app-only through
+        // SpeFileStore (ADR-007) behind the same pointer check as the send's download; the attachment rows do not decide. A recorded
+        // version that cannot be read is a 409 (the job bells at once); any other failed read is a fault (retried, then the bell).
+        var sent = archiveSentAttachments is null ? null : await DownloadSentAttachmentsAsync(sentAttachments ?? [], communicationId, ct);
+
         // 5. Archive the .eml (reuses the same path as send-side archival; ADR-045 archiver seam),
         // stamping the correct direction on the archive Document.
         Guid archiveDocumentId;
         try
         {
             archiveDocumentId = await ArchiveToSpeAsync(
-                request, response, communicationId, ct, emailDirection, requestedBy, filedCommunication: record, recheckBeforeCreate: true);
+                request, response, communicationId, ct, emailDirection, requestedBy,
+                sentAttachments: sent?.Attachments, sentSources: sent?.Sources, recheckBeforeCreate: true, ownerLookups: ownerLookups);
         }
         catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException refused)
         {
@@ -426,6 +466,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // with the outbound-send path (SendAsync) and the auto-inbound path (UAT #5). Best-effort/non-fatal —
         // EnqueueDocumentAnalysisAsync swallows and logs any failure internally.
         await EnqueueDocumentAnalysisAsync(archiveDocumentId, Guid.NewGuid().ToString(), ct);
+
+        // Task 020: the send's ArchiveToSpe rule (review F1a). Only when the send asked for the archive, as inline: each attachment
+        // is saved as its own new file and document. Best-effort, as inline, and on CancellationToken.None as inline (review fix F4):
+        // once the .eml exists a host stop must not cut the copies short. A redelivery that finds the .eml archived creates only the
+        // copies still missing (above).
+        if (archiveSentAttachments == true)
+            await ArchiveSentAttachmentCopiesAsync(communicationId, sentAttachments ?? [], sent, requestedBy, ownerLookups);
 
         return new ArchiveCommunicationResult
         {
@@ -737,7 +784,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 };
                 ApplyContentOwner(attachmentDoc, docOwner); // task 146
 
-                var documentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
+                // its filing, owner and Access Permission in this one create (EmailDocumentFilingMirror.CreateFiling).
+                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct))
+                    .DocumentId;
 
                 // Link the Document back onto the attachment so a later archive skips it (W3). Fix round 2 (F1): once the
                 // document exists the link-back is not cancellable by the caller, so a cancellation cannot orphan it; the
@@ -888,8 +938,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// (<c>InReplyToMessageId</c> set) joins its parent's thread and a fresh email creates one; the thread anchors
     /// to the record's regarding (mapped at create time, ADR-024 reuse). Both paths MUST NOT fail the send.
     /// </summary>
+    /// <param name="ownerLookups">bff-performance-r1 task 010 (FR-06): the post-send job run's configuration cache; <see langword="null"/>
+    /// takes the send request's (<see cref="SendCommunicationRequest.OwnerConfigurationReads"/>, itself null off the send route).</param>
     internal async Task ResolveOutboundThreadAsync(
-        Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct)
+        Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         // (1) FR-19 explicit target: mirror the Message path — stamp the supplied thread directly and skip
         // find-or-create. AssignExplicitThreadAsync is self-contained best-effort / non-fatal (NFR-02): a stamp
@@ -924,6 +977,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     AcsThreadId = null, // outbound ACS thread id is assigned by the inbound echo path in R1
                     // Ontology task 176 (D-216): the budget inquiry's new thread is created Private.
                     CreatePrivate = request.CreateThreadPrivate,
+                    // Task 010 (FR-06): a new record thread's owner reads the send's or the job run's configuration cache.
+                    OwnerLookups = ownerLookups ?? request.OwnerConfigurationReads,
                 },
                 ct);
         }
@@ -2544,16 +2599,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "A reply parent set by server code must be on a shared-mailbox email that names its parent message.");
         }
 
-        // ISS-010 part E (#3184): the deferred post-send tail is defined for a plain email only. Refused before anything is sent.
+        // ISS-010 part E (#3184): the deferred post-send tail is defined for an email only. bff-performance-r1 task 021 (FR-01): since task
+        // 020 the job archives exactly the attachment versions the send read and stamps the thread the send named, so attachments and an
+        // explicit thread are allowed. Server-send options (in-memory attachments the job cannot read again) and system mail keep their
+        // tail inline. Refused before anything is sent.
         if (request.DeferPostSend
             && (request.CommunicationType != CommunicationType.Email
-                || request.AttachmentDocumentIds is { Length: > 0 }
                 || request.ServerSend is not null
-                || request.SystemMail is not null
-                || request.ThreadId.HasValue))
+                || request.SystemMail is not null))
         {
             throw new InvalidOperationException(
-                "A deferred post-send must be an email with no attachments, thread, server-send options or system mail.");
+                "A deferred post-send must be an email with no server-send options or system mail.");
         }
 
         // Ebilling-r1 task 151c-2 (uac-r2 K5): the batch the email is linked to and the record its owner follows are one decision made twice. If
@@ -2613,8 +2669,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
-            var prepared = await DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken);
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -2677,10 +2733,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // the email is sent. A refusal is a 409 and nothing is sent or created; a fault is the request's 5xx. Deciding
         // the owner after the send (in the best-effort record step) answered success for a delivered email that had no
         // record.
-        var preparedRecord = await BuildDataverseRecordAsync(
+        var preparedRecord = await TimeSendStage("prepare-record", () => BuildDataverseRecordAsync(
             request, senderResult,
             httpContext is null ? null : CallerResolution.ResolveObjectId(httpContext.User),
-            correlationId, cancellationToken, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+            correlationId, cancellationToken, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User)));
 
         // Step 2d (task 006, uac-r2): the reply-parent access check of an app-only threaded reply. The answer rides to the sender, which
         // refuses an unauthorized reply at its mailbox lookup with the same 404 as a parent missing from the mailbox.
@@ -2695,7 +2751,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // the original `request` is kept for the Dataverse record below.
             var sendRequest = await ApplyTrackingFooterAsync(request, correlationId, cancellationToken);
 
-            var sendResult = await _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
+            var sendResult = await TimeSendStage("graph-send", () => _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
                 new ChannelSendRequest
                 {
                     Communication = sendRequest,
@@ -2706,7 +2762,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     CorrelationId = correlationId,
                     ReplyParentAuthorized = replyParentAuthorized
                 },
-                cancellationToken);
+                cancellationToken));
 
             // Task 243 fix round 1: the email has gone out, so its send count, its record and its Internet-Message-Id stamp are
             // written whatever the caller does now. The sender's Sent Items capture can wait a few seconds, long enough for a request
@@ -2734,7 +2790,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
+                communicationId = await TimeSendStage("create-record", () => CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt));
             }
             catch (Exception dvEx)
             {
@@ -2748,15 +2804,60 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // feeds W1 thread rung). Channel-agnostic Dataverse stamp; best-effort.
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
-                await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
+                await TimeSendStage("stamp-message-id", () => StampInternetMessageIdAsync(
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt));
             }
 
-            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
-            if (communicationId.HasValue && !request.DeferPostSend)
+            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Inline also for a deferred interactive
+            // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
+            if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
-                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
             }
+
+            // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
+            string? attachmentRecordWarning = null;
+            async Task CreateAttachmentRowsAsync()
+            {
+                if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
+                {
+                    // Extract file names from the downloaded attachments for display names
+                    var attachmentNames = fileAttachments?
+                        .Select(fa => fa.Name ?? "Unknown")
+                        .ToArray() ?? Array.Empty<string>();
+
+                    try
+                    {
+                        await TimeSendStage("attachment-rows", () => CreateAttachmentRecordsAsync(
+                            communicationId.Value,
+                            request.AttachmentDocumentIds,
+                            attachmentNames,
+                            correlationId,
+                            afterSendCt,
+                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
+                            request.OwnerConfigurationReads));
+                    }
+                    catch (Exception attEx)
+                    {
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        _logger.LogWarning(
+                            attEx,
+                            "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                            communicationId.Value,
+                            correlationId);
+                    }
+                }
+                else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
+                {
+                    attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
+                    _logger.LogWarning(
+                        "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
+                        correlationId);
+                }
+            }
+
+            if (request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
             // Check ArchiveOutgoingOptIn on the sender's CommunicationAccount (default true if not set)
@@ -2783,8 +2884,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
             }
 
-            // ISS-010 part E (#3184): a deferred send hands the thread, archive, enrichment, participant index and arrived steps to the
-            // CommunicationPostSend job. When the job cannot be queued within its bound they run inline below, as before.
+            // ISS-010 part E (#3184): a deferred send hands the archive, enrichment, participant index and arrived steps (and the thread,
+            // unless it ran above) to the CommunicationPostSend job, queued after the attachment rows exist. When the job cannot be queued
+            // within its bound they run inline below, as before.
             var deferred = false;
             string? inlinePostSendOwner = null;
             // Fix round 2 (task 243): EVERY step after a successful send, inline or deferred, runs on afterSendCt (None). The email has gone out,
@@ -2792,19 +2894,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
-                deferred = await TryEnqueuePostSendAsync(
-                    communicationId.Value, archive && archiveOutgoingOptIn, request,
-                    CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
-                    correlationId);
+                // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
+                deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
+                    && await TimeSendStage("enqueue-post-send", () => TryEnqueuePostSendAsync(
+                        communicationId.Value, archive && archiveOutgoingOptIn, request,
+                        CallerResolution.ResolveObjectId(httpContext?.User), preparedRecord.GetAttributeValue<EntityReference>("sprk_sentby")?.Id,
+                        correlationId, attachmentSources));
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
                     // landed late does only what is left.
                     inlinePostSendOwner = await ClaimInlinePostSendAsync(communicationId.Value, correlationId);
                     deferred = inlinePostSendOwner is null;
-                    if (!deferred)
+                    if (!deferred && !request.ResolveThreadInline)
                     {
-                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
                     }
                 }
             }
@@ -2831,13 +2935,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                 try
                 {
-                    // Review F1b: embed the bytes just sent (the attachment rows are created in Step 7, after this).
-                    archivedDocumentId = await ArchiveToSpeAsync(
+                    // Review F1b: embed the bytes just sent (an inline tail creates the attachment rows in Step 7, after this).
+                    archivedDocumentId = await TimeSendStage("archive", () => ArchiveToSpeAsync(
                         request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
                         sentAttachments: fileAttachments ?? [],
-                        sentSources: attachmentSources ?? [],
-                        filedCommunication: preparedRecord);
+                        sentSources: attachmentSources ?? []));
 
                     // Enqueue AI analysis for the archived .eml document (best-effort)
                     await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, afterSendCt);
@@ -2858,9 +2961,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     try
                     {
-                        await ArchiveOutboundAttachmentsAsync(
+                        await TimeSendStage("archive-attachments", () => ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User),
+                            ownerLookups: request.OwnerConfigurationReads));
                     }
                     catch (Exception attArchEx)
                     {
@@ -2879,42 +2983,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     correlationId);
             }
 
-            // Step 7: Create sprk_communicationattachment records (best-effort)
-            string? attachmentRecordWarning = null;
-            if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
-            {
-                // Extract file names from the downloaded attachments for display names
-                var attachmentNames = fileAttachments?
-                    .Select(fa => fa.Name ?? "Unknown")
-                    .ToArray() ?? Array.Empty<string>();
-
-                try
-                {
-                    await CreateAttachmentRecordsAsync(
-                        communicationId.Value,
-                        request.AttachmentDocumentIds,
-                        attachmentNames,
-                        correlationId,
-                        afterSendCt,
-                        Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext?.User));
-                }
-                catch (Exception attEx)
-                {
-                    attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
-                    _logger.LogWarning(
-                        attEx,
-                        "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
-                        communicationId.Value,
-                        correlationId);
-                }
-            }
-            else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
-            {
-                attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
-                _logger.LogWarning(
-                    "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
-                    correlationId);
-            }
+            // Step 7: Create sprk_communicationattachment records (best-effort); a deferred send created them before the enqueue.
+            if (!request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 8: Direction-agnostic enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-06).
             // Closes the previously-missing OUTBOUND RAG-indexing half; full association/analysis
@@ -2925,12 +2996,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    await _enrichmentService.EnrichAsync(
+                    await TimeSendStage("enrichment", () => _enrichmentService.EnrichAsync(
                         communicationId.Value,
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, senderResult.Email!),
                         archivedDocumentId,
-                        afterSendCt);
+                        request.OwnerConfigurationReads,
+                        afterSendCt));
                     enrichedInline = true;
                 }
                 catch (Exception enrichEx)
@@ -2946,15 +3018,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // resolve via the shared email→contact resolver (no pre-resolved sender identity on this path).
             if (communicationId.HasValue && !deferred)
             {
-                await WriteParticipantIndexAsync(
+                await TimeSendStage("participant-index", () => WriteParticipantIndexAsync(
                     communicationId.Value, senderResult.Email, null,
-                    request.To, request.Cc, request.Bcc, afterSendCt);
+                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads));
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
                 // spine-owned producer + emit point as the other four persist paths (channel-identical).
                 if (_arrivedProducer is not null)
-                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt);
+                    await TimeSendStage("arrived", () => _arrivedProducer!.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt));
             }
 
             if (inlinePostSendOwner is not null)
@@ -3041,8 +3113,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
         if (request.AttachmentDocumentIds is { Length: > 0 })
         {
-            var prepared = await DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, ct);
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend));
             fileAttachments = prepared.Attachments;
             attachmentSources = prepared.Sources;
         }
@@ -3086,8 +3158,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         // Step 2c (task 146 r1, verifier item 10): the record — its filing and OWNER — is prepared BEFORE the send: a
         // refusal is a 409 and nothing is sent or created; a fault is the request's 5xx.
-        var preparedRecord = await BuildDataverseRecordForUserAsync(
-            request, userEmail, senderSystemUserId, correlationId, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+        var preparedRecord = await TimeSendStage("prepare-record", () => BuildDataverseRecordForUserAsync(
+            request, userEmail, senderSystemUserId, correlationId, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId)));
 
         // Step 3+4: Send via the email channel seam in user (OBO) mode — dispatch by CommunicationType.
         // The sender resolves the OBO Graph client and sends as /me; provider failures surface as
@@ -3101,7 +3173,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // Task 151c-1a (D2 b): a server-only send carries a signed marker bound to its attachments (best effort: none without a key).
             var serverSendMarker = await SignServerSendMarkerAsync(request, correlationId, ct);
 
-            var sendResult = await _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
+            var sendResult = await TimeSendStage("graph-send", () => _channelDispatcher.ResolveSender(request.CommunicationType).SendAsync(
                 new ChannelSendRequest
                 {
                     Communication = sendRequest,
@@ -3112,7 +3184,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     CorrelationId = correlationId,
                     ServerSendMarker = serverSendMarker
                 },
-                ct);
+                ct));
 
             // Task 243 fix round 1: the email has gone out, so its record and its Internet-Message-Id stamp are written whatever the
             // caller does now (see the shared-mailbox path above).
@@ -3122,7 +3194,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             Guid? communicationId = null;
             try
             {
-                communicationId = await CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt);
+                communicationId = await TimeSendStage("create-record", () => CreatePreparedRecordAsync(preparedRecord, correlationId, afterSendCt));
             }
             catch (Exception dvEx)
             {
@@ -3136,15 +3208,61 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // feeds W1 thread rung). Channel-agnostic Dataverse stamp; best-effort.
             if (communicationId.HasValue && sendResult.ProviderMessageId is not null)
             {
-                await StampInternetMessageIdAsync(
-                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt);
+                await TimeSendStage("stamp-message-id", () => StampInternetMessageIdAsync(
+                    communicationId.Value, sendResult.ProviderMessageId, correlationId, afterSendCt));
             }
 
-            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02).
-            if (communicationId.HasValue && !request.DeferPostSend)
+            // Step 5c: Resolve the thread (task 040 / FR-06) — best-effort, non-fatal (NFR-02). Inline also for a deferred interactive
+            // send (bff-performance-r1 task 021): the message is on its record's timeline when the response returns.
+            if (communicationId.HasValue && (!request.DeferPostSend || request.ResolveThreadInline))
             {
-                await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
             }
+
+            // Step 7 (best-effort), at its place below for an inline tail; for a deferred tail BEFORE the job is queued (task 021, FR-01).
+            string? attachmentRecordWarning = null;
+            async Task CreateAttachmentRowsAsync()
+            {
+                if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
+                {
+                    // Document attachments come first in the list; a server-only attachment (task 151c-1a) has no row.
+                    var attachmentNames = fileAttachments?
+                        .Take(request.AttachmentDocumentIds.Length)
+                        .Select(fa => fa.Name ?? "Unknown")
+                        .ToArray() ?? Array.Empty<string>();
+
+                    try
+                    {
+                        await TimeSendStage("attachment-rows", () => CreateAttachmentRecordsAsync(
+                            communicationId.Value,
+                            request.AttachmentDocumentIds,
+                            attachmentNames,
+                            correlationId,
+                            afterSendCt,
+                            Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
+                            request.OwnerConfigurationReads));
+                    }
+                    catch (Exception attEx)
+                    {
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        _logger.LogWarning(
+                            attEx,
+                            "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                            communicationId.Value,
+                            correlationId);
+                    }
+                }
+                else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
+                {
+                    attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
+                    _logger.LogWarning(
+                        "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
+                        correlationId);
+                }
+            }
+
+            if (request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 6: Archive to SPE when requested or when the created row is filed to a record (D-217; best-effort)
             // For user mode, check ArchiveOutgoingOptIn on the sender's account (default true). The sender is always the signed-in user: the
@@ -3175,8 +3293,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
             }
 
-            // ISS-010 part E (#3184): a deferred send hands the thread, archive, enrichment, participant index and arrived steps to the
-            // CommunicationPostSend job. When the job cannot be queued within its bound they run inline below, as before.
+            // ISS-010 part E (#3184): a deferred send hands the archive, enrichment, participant index and arrived steps (and the thread,
+            // unless it ran above) to the CommunicationPostSend job, queued after the attachment rows exist. When the job cannot be queued
+            // within its bound they run inline below, as before.
             var deferred = false;
             string? inlinePostSendOwner = null;
             // Fix round 2 (task 243): EVERY step after a successful send, inline or deferred, runs on afterSendCt (None). The email has gone out,
@@ -3184,17 +3303,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             var enrichedInline = false;
             if (request.DeferPostSend && communicationId.HasValue)
             {
-                deferred = await TryEnqueuePostSendAsync(
-                    communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId);
+                // Review fix (task 021, #d021): an attachment whose version was not recorded keeps the tail inline (see AttachmentVersionsPinned).
+                deferred = AttachmentVersionsPinned(attachmentSources, communicationId.Value, correlationId)
+                    && await TimeSendStage("enqueue-post-send", () => TryEnqueuePostSendAsync(
+                        communicationId.Value, archive && archiveOutgoingOptIn, request, userObjectId, senderSystemUserId, correlationId,
+                        attachmentSources));
                 if (!deferred)
                 {
                     // The fallback takes the job's lock and leaves the markers of the steps it completed, so a job whose submit
                     // landed late does only what is left.
                     inlinePostSendOwner = await ClaimInlinePostSendAsync(communicationId.Value, correlationId);
                     deferred = inlinePostSendOwner is null;
-                    if (!deferred)
+                    if (!deferred && !request.ResolveThreadInline)
                     {
-                        await ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt);
+                        await TimeSendStage("thread", () => ResolveOutboundThreadAsync(communicationId.Value, request, correlationId, afterSendCt));
                     }
                 }
             }
@@ -3220,13 +3342,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                 try
                 {
-                    // Review F1b: embed the bytes just sent (the attachment rows are created in Step 7, after this).
-                    archivedDocumentId = await ArchiveToSpeAsync(
+                    // Review F1b: embed the bytes just sent (an inline tail creates the attachment rows in Step 7, after this).
+                    archivedDocumentId = await TimeSendStage("archive", () => ArchiveToSpeAsync(
                         request, partialResponse, communicationId.Value, afterSendCt,
                         requestedBy: Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
                         sentAttachments: fileAttachments ?? [],
-                        sentSources: attachmentSources ?? [],
-                        filedCommunication: preparedRecord);
+                        sentSources: attachmentSources ?? []));
 
                     // Enqueue AI analysis for the archived .eml document (best-effort)
                     await EnqueueDocumentAnalysisAsync(archivedDocumentId.Value, correlationId, afterSendCt);
@@ -3247,9 +3368,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 {
                     try
                     {
-                        await ArchiveOutboundAttachmentsAsync(
+                        await TimeSendStage("archive-attachments", () => ArchiveOutboundAttachmentsAsync(
                             communicationId.Value, fileAttachments, attachmentSources!,
-                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
+                            correlationId, afterSendCt, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId),
+                            ownerLookups: request.OwnerConfigurationReads));
                     }
                     catch (Exception attArchEx)
                     {
@@ -3268,43 +3390,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     correlationId);
             }
 
-            // Step 7: Create sprk_communicationattachment records (best-effort)
-            string? attachmentRecordWarning = null;
-            if (request.AttachmentDocumentIds is { Length: > 0 } && communicationId.HasValue)
-            {
-                // Document attachments come first in the list; a server-only attachment (task 151c-1a) has no row.
-                var attachmentNames = fileAttachments?
-                    .Take(request.AttachmentDocumentIds.Length)
-                    .Select(fa => fa.Name ?? "Unknown")
-                    .ToArray() ?? Array.Empty<string>();
-
-                try
-                {
-                    await CreateAttachmentRecordsAsync(
-                        communicationId.Value,
-                        request.AttachmentDocumentIds,
-                        attachmentNames,
-                        correlationId,
-                        afterSendCt,
-                        Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userObjectId));
-                }
-                catch (Exception attEx)
-                {
-                    attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
-                    _logger.LogWarning(
-                        attEx,
-                        "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
-                        communicationId.Value,
-                        correlationId);
-                }
-            }
-            else if (request.AttachmentDocumentIds is { Length: > 0 } && !communicationId.HasValue)
-            {
-                attachmentRecordWarning = "Email sent successfully but attachment records skipped: Dataverse communication record was not created.";
-                _logger.LogWarning(
-                    "Attachment record creation skipped because Dataverse record creation failed | CorrelationId: {CorrelationId}",
-                    correlationId);
-            }
+            // Step 7: Create sprk_communicationattachment records (best-effort); a deferred send created them before the enqueue.
+            if (!request.DeferPostSend)
+                await CreateAttachmentRowsAsync();
 
             // Step 8: Direction-agnostic enrichment (ADR-045 / FR-08) — best-effort, non-fatal (NFR-06).
             // Closes the previously-missing OUTBOUND RAG-indexing half; full association/analysis
@@ -3315,12 +3403,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             {
                 try
                 {
-                    await _enrichmentService.EnrichAsync(
+                    await TimeSendStage("enrichment", () => _enrichmentService.EnrichAsync(
                         communicationId.Value,
                         CommunicationDirection.Outgoing,
                         BuildOutboundEnvelope(request, userEmail),
                         archivedDocumentId,
-                        afterSendCt);
+                        request.OwnerConfigurationReads,
+                        afterSendCt));
                     enrichedInline = true;
                 }
                 catch (Exception enrichEx)
@@ -3337,15 +3426,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // record's sprk_sentby lookup; the junction is additive and back-fillable).
             if (communicationId.HasValue && !deferred)
             {
-                await WriteParticipantIndexAsync(
+                await TimeSendStage("participant-index", () => WriteParticipantIndexAsync(
                     communicationId.Value, userEmail, null,
-                    request.To, request.Cc, request.Bcc, afterSendCt);
+                    request.To, request.Cc, request.Bcc, afterSendCt, request.OwnerConfigurationReads));
 
                 // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
                 // AFTER thread resolution + participant index (fan-out junction + thread lookup populated). Same
                 // spine-owned producer + emit point as the other four persist paths (channel-identical).
                 if (_arrivedProducer is not null)
-                    await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt);
+                    await TimeSendStage("arrived", () => _arrivedProducer!.EmitCommunicationArrivedAsync(communicationId.Value, afterSendCt));
             }
 
             if (inlinePostSendOwner is not null)
@@ -3510,12 +3599,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ? Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf(record.EntityLogicalName, record.RecordId) with
             {
                 RequestedBy = requestedBy,
+                LookupCache = request.OwnerConfigurationReads,
             }
             : Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForChild(communication) with
             {
                 WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
                 // Task 146 c1-r1 (owner round 13 item 9): the sender asked for this app-created record.
                 RequestedBy = requestedBy,
+                // bff-performance-r1 task 010 (FR-06): the send route's request cache (null elsewhere: every read as before).
+                LookupCache = request.OwnerConfigurationReads,
             };
         var owner = await _ownership.ResolveOwnerAsync(ownershipContext, ct);
 
@@ -3565,13 +3657,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// itself — when it is still unfiled (E1).
     /// </summary>
     /// <remarks>Task 146 c1-r1 (owner round 13 item 9): <paramref name="requestedBy"/> — the person whose send or archive
-    /// creates the row — is recorded on it (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.ApplyTo"/>).</remarks>
+    /// creates the row — is recorded on it (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.ApplyTo"/>).
+    /// bff-performance-r1 task 010 (FR-06): <paramref name="ownerLookups"/> is the send request's or the post-send job run's
+    /// configuration cache (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>); <see langword="null"/> reads as before.</remarks>
     private Task<Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution> ResolveContentOwnerAsync(
-        Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null) =>
+        Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null) =>
         _ownership.ResolveOwnerAsync(
             Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId) with
             {
                 RequestedBy = requestedBy,
+                LookupCache = ownerLookups,
             },
             ct);
 
@@ -3981,11 +4077,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// when <paramref name="sentAttachments"/> is null: the on-demand archive takes the sources of the rows it embeds from
     /// <see cref="FetchEmlAttachmentsForEmbedAsync"/> (uac-r2 F-177-R2-1).
     /// </param>
-    /// <param name="filedCommunication">
-    /// Ontology task 177 A3 (D-218): the communication as written — the row the send created, or the row the on-demand archive
-    /// read — from whose regarding an OUTBOUND archive takes its record link (<see cref="StageArchiveRecordLink"/>). An inbound
-    /// archive is never linked here (its ingestion files it). Null: no link.
-    /// </param>
     private async Task<Guid> ArchiveToSpeAsync(
         SendCommunicationRequest request,
         SendCommunicationResponse partialResponse,
@@ -3995,9 +4086,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
         IReadOnlyList<ChannelAttachment>? sentAttachments = null,
         IReadOnlyList<OutboundAttachmentSource>? sentSources = null,
-        DataverseEntity? filedCommunication = null,
-        bool recheckBeforeCreate = false)
+        bool recheckBeforeCreate = false,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
+        // bff-performance-r1 task 010 (FR-06): the post-send job run's cache, else the send request's (null: every read as before).
+        ownerLookups ??= request.OwnerConfigurationReads;
+
         // 1. Fetch the communication's attachment bytes from SPE (best-effort per attachment; NFR-06)
         // and generate the archival artifact via the channel archiver seam (dispatch by CommunicationType
         // — ADR-045 rule 4) WITH those attachments embedded, so opening the .eml reproduces the original
@@ -4005,7 +4099,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // sprk_document records elsewhere; both copies exist by design.
         // Task 146: the archive document is owned like its communication. Resolved FIRST, so a refusal leaves neither
         // bytes in SPE nor a row (the callers' existing handling: non-fatal on both send paths, a 409 on demand).
-        var archiveOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy);
+        var archiveOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy, ownerLookups);
         if (archiveOwner.IsRefused)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_document", archiveOwner);
 
@@ -4118,12 +4212,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ["sprk_emaildirection"] = new OptionSetValue(emailDirection), // 100000001 Sent (default) / 100000000 Received
             ["sprk_emaildate"] = partialResponse.SentAt.DateTime,
         };
-        ApplyContentOwner(document, archiveOwner); // task 146 — unchanged by the record link below
+        ApplyContentOwner(document, archiveOwner); // task 146 — C's answer, kept unless the document is filed below
         StageEmbeddedAttachmentNarrowing(document, embeddedNarrowing); // review F1b + uac-r2: in this same create
-
-        // Ontology task 177 A3 (D-218, uac-r2 Option A): an outbound archive is linked to the record its communication is
-        // filed to, in this same create, so it shows in that record's Documents. Inbound (on-demand re-archive) is not.
-        var linked = emailDirection == SentEmailDirection && StageArchiveRecordLink(document, filedCommunication);
 
         // ISS-010 part E (Q3, field-mapping-r1): the on-demand archive asks again, after the PUT and before the create, whether another
         // archive of this communication created its Document meanwhile (the lock fails open, #984). No second row is created, and the
@@ -4140,72 +4230,46 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             return racedDocumentId;
         }
 
-        var documentId = await _genericEntityService.CreateAsync(document, ct);
+        // Ontology task 177 A3 (D-218), widened by task 154 (option A) and task 158 round 4a (uac-r2 create-path conditions, Q2):
+        // the archive of a Resolved email — sent or received — is created filed like its communication: its governing record in
+        // the column D-218's map gives it, every other record in its related column, the owner the resolver answers for the
+        // DOCUMENT and its Access Permission, all in this one create (no refresh after it).
+        var documentId = (await CreateEmailDocumentAsync(document, communicationId, requestedBy, ct, ownerLookups)).DocumentId;
 
         _logger.LogInformation(
             "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, CommunicationId: {CommunicationId}",
             documentId, communicationId);
 
-        if (linked)
-            await RefreshLinkedArchiveAccessPermissionAsync(documentId, communicationId, ct);
-
         return documentId;
     }
 
-    /// <summary>The archive document's <c>sprk_emaildirection</c> for a sent email (Received is 100000000).</summary>
-    private const int SentEmailDirection = 100000001;
-
     /// <summary>
-    /// Ontology task 177 A3 (D-218, uac-r2 Option A): stages the archived .eml's record link onto its create row from the
-    /// communication as written: the primary regarding (the typed lookup whose id is <c>sprk_regardingrecordid</c>) when the
-    /// document association map maps its table, otherwise the first typed regarding lookup, in
-    /// <see cref="Engine.RegardingFieldMap.All"/> order, that it maps (a budget inquiry filed to a service request and its matter
-    /// links to the matter). <see cref="Spaarke.Dataverse.DocumentAssociationMap.TryApply(Microsoft.Xrm.Sdk.Entity, string?, Guid?)"/>
-    /// alone chooses the column and its target. No mappable regarding: nothing is written.
+    /// spaarkeai-word-add-in-r1 task 158 round 4a: creates an email document of <paramref name="communicationId"/> (its .eml
+    /// archive or an attachment document) through THE create-time filing helper (<see cref="EmailDocumentFilingMirror.CreateFiling"/>):
+    /// filed like the communication, with the document's own owner and Access Permission, in the one create when it is a Resolved
+    /// email; created as the caller built it otherwise (and marked for the alignment pass when its filing could not be decided).
+    /// Task 158 round 5 (item 2): the helper reads the communication itself, just before the create (never the row this path
+    /// read or built before the send and the uploads: a re-file in between would leave the document on the old filing), and
+    /// marks the document for the retry when the communication was re-filed during the create.
+    /// Round 5b item 6: a document created filed under a secure communication gets its secure record's sharees at once, through
+    /// uac-r2's per-child mirror (Scoped, so resolved from a scope of its own for this create).
     /// </summary>
-    /// <returns>Whether a link was written.</returns>
-    internal static bool StageArchiveRecordLink(DataverseEntity document, DataverseEntity? communication)
+    private async Task<EmailDocumentFilingMirror.CreateFilingResult> CreateEmailDocumentAsync(
+        DataverseEntity document, Guid communicationId,
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
-        ArgumentNullException.ThrowIfNull(document);
-        if (communication is null)
-            return false;
-
-        var filed = Engine.RegardingFieldMap.All
-            .Select(m => (Table: m.EntityLogicalName, Id: communication.GetAttributeValue<EntityReference>(m.RegardingField)?.Id ?? Guid.Empty))
-            .Where(r => r.Id != Guid.Empty)
-            .ToList();
-        var primaryId = communication.GetAttributeValue<string>("sprk_regardingrecordid");
-        var primaryFirst = filed.Where(r => SameRecord(primaryId, r.Id.ToString())).Concat(filed);
-
-        foreach (var (table, id) in primaryFirst)
+        using var scope = _scopeFactory?.CreateScope();
+        var shares = scope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>();
+        // Task 158 round 6 (item 1): the scoped mirror un-files a document created filed when the communication was
+        // un-confirmed during its create.
+        var mirror = scope?.ServiceProvider.GetService<EmailDocumentFilingMirror>();
+        // bff-performance-r1 task 010 (FR-06): the document's owner and its share sync read the send's or the job run's cache.
+        return await new EmailDocumentFilingMirror.CreateFiling(_ownership, _coreAncestors, _genericEntityService, _logger, shares, mirror)
         {
-            if (Spaarke.Dataverse.DocumentAssociationMap.TryApply(document, table, id))
-                return true;
+            OwnerLookups = ownerLookups,
         }
-
-        return false;
-    }
-
-    /// <summary>
-    /// Ontology task 177 A3: a linked archive takes its record's inherited Access Permission at once (I-16), as a created child
-    /// does (<c>RecordCreationService</c>'s after-create step, through <c>CoreAncestorRestamper</c>'s pass-through to this same
-    /// <see cref="Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver.RefreshInheritedAccessPermissionAsync"/>). The refresh keeps
-    /// max(own, inherited), so it never lowers an own narrowing the create wrote. A failure never fails the archive: it is
-    /// logged, and the secure-child reconciliation job decides the document within its cycle.
-    /// </summary>
-    private async Task RefreshLinkedArchiveAccessPermissionAsync(Guid documentId, Guid communicationId, CancellationToken ct)
-    {
-        try
-        {
-            await _coreAncestors.RefreshInheritedAccessPermissionAsync("sprk_document", documentId, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(ex,
-                "The archived .eml's inherited Access Permission was not refreshed after it was linked to its record; the " +
-                "reconciliation job decides it within its cycle | DocumentId: {DocumentId}, CommunicationId: {CommunicationId}",
-                documentId, communicationId);
-        }
+            .CreateAsync(document, communicationId, current: null, requestedBy, ct);
     }
 
     /// <summary>
@@ -4282,6 +4346,92 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         => speScope.ServiceProvider
             .GetRequiredService<Engine.CommunicationContainerResolver>()
             .ResolveContainerAsync(communicationId, _options.ArchiveContainerId, ct);
+
+    /// <summary>The 409 code of a post-send archive whose recorded attachment version cannot be read (task 020 review fix,
+    /// owner decision #archive-pin): nothing is archived and the job raises the archive bell at once.</summary>
+    internal const string AttachmentVersionUnavailableCode = "ATTACHMENT_VERSION_UNAVAILABLE";
+
+    /// <summary>
+    /// bff-performance-r1 task 020 (review fix, owner decision #archive-pin): the attachments a SENT email transmitted, for its
+    /// post-send job's archive — exactly the documents and file versions the send recorded, in send order, downloaded through the
+    /// send's own <see cref="DownloadAndBuildAttachmentsAsync"/> (app-only, the same pointer check) pinned to those versions. The
+    /// attachment rows are not read. None when the send had none. A failed read throws.
+    /// </summary>
+    private async Task<PreparedAttachments> DownloadSentAttachmentsAsync(
+        IReadOnlyList<CommunicationPostSendAttachment> sent, Guid communicationId, CancellationToken ct) =>
+        sent.Count == 0
+            ? new PreparedAttachments([], [])
+            : await DownloadAndBuildAttachmentsAsync(
+                sent.Select(a => a.DocumentId).ToArray(), communicationId.ToString(), ct,
+                pinnedVersionIds: sent.Select(a => a.VersionId).ToArray());
+
+    /// <summary>
+    /// Task 020 (review fix F4): the attachment copies of a sent email's post-send archive (<c>ArchiveToSpe</c>), on
+    /// <see cref="CancellationToken.None"/> as the inline path runs them: once the .eml exists, a host stop must not cut the copies
+    /// short. Creates only the copies not made yet (<see cref="CountAttachmentCopiesAsync"/>: a copy is known by its document name,
+    /// which the attachment's ordinal decides), so a redelivery after a stopped run completes them without a second copy of any.
+    /// <paramref name="sent"/> is the bytes already read for the .eml (null: read the
+    /// recorded versions now). Best-effort, as inline: a failure is logged and never fails the archive.
+    /// </summary>
+    private async Task ArchiveSentAttachmentCopiesAsync(
+        Guid communicationId, IReadOnlyList<CommunicationPostSendAttachment> sentAttachments, PreparedAttachments? sent,
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
+    {
+        if (sentAttachments.Count == 0)
+            return;
+
+        var afterArchiveCt = CancellationToken.None;
+        try
+        {
+            var existingCopies = await CountAttachmentCopiesAsync(communicationId, afterArchiveCt);
+            if (existingCopies.Values.Sum() >= sentAttachments.Count)
+                return;
+
+            sent ??= await DownloadSentAttachmentsAsync(sentAttachments, communicationId, afterArchiveCt);
+            if (sent.Attachments.Count == 0)
+                return;
+
+            await ArchiveOutboundAttachmentsAsync(
+                communicationId, sent.Attachments, sent.Sources, Guid.NewGuid().ToString(), afterArchiveCt, requestedBy, existingCopies,
+                ownerLookups);
+        }
+        catch (Exception attArchEx)
+        {
+            _logger.LogWarning(
+                attArchEx,
+                "Outbound attachment archival failed (non-fatal) | CommunicationId: {CommunicationId}",
+                communicationId);
+        }
+    }
+
+    /// <summary>
+    /// Task 020 (review fix F4): how many attachment copies (<c>sprk_document</c>, source type Email Attachment, related to the
+    /// communication) already exist per document name (<c>sprk_documentname</c>, case-insensitive, as the copies' stored names are
+    /// kept apart). PR #3999 review fix: by document name, not by the attachment's own name — the document name carries the " (n)"
+    /// planned for the attachment's ordinal, so a copy is matched to the attachment that made it, not to the first of its name.
+    /// </summary>
+    private async Task<Dictionary<string, int>> CountAttachmentCopiesAsync(Guid communicationId, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_document")
+        {
+            ColumnSet = new ColumnSet("sprk_documentname"),
+            Criteria =
+            {
+                Conditions =
+                {
+                    new ConditionExpression("sprk_relatedcommunication", ConditionOperator.Equal, communicationId),
+                    new ConditionExpression("sprk_sourcetype", ConditionOperator.Equal, 659490004), // Email Attachment
+                },
+            },
+        };
+
+        var rows = await _genericEntityService.RetrieveMultipleAsync(query, ct);
+        return rows.Entities
+            .Select(row => row.GetAttributeValue<string>("sprk_documentname") ?? string.Empty)
+            .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+    }
 
     /// <summary>
     /// Fetches each attachment's bytes from SPE — via its own <c>sprk_graphdriveid</c>/<c>sprk_graphitemid</c>,
@@ -4408,13 +4558,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string[] attachmentNames,
         string correlationId,
         CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var createdCount = 0;
 
         // Task 146: attachment rows carry the communication's attachment names — owned like the communication. A
         // refusal throws before any row (the caller's non-fatal catch turns it into the attachment-record warning).
-        var rowOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy);
+        var rowOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy, ownerLookups);
         if (rowOwner.IsRefused)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communicationattachment", rowOwner);
 
@@ -4502,11 +4653,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         IReadOnlyList<OutboundAttachmentSource> sources,
         string correlationId,
         CancellationToken ct,
-        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null)
+        Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy = null,
+        IReadOnlyDictionary<string, int>? existingCopies = null,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         // Task 146: each attachment document is owned like its communication. Resolved FIRST, so a refusal leaves
         // neither bytes in SPE nor a row (logged; best-effort — the send is already complete).
-        var docOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy);
+        var docOwner = await ResolveContentOwnerAsync(communicationId, ct, requestedBy, ownerLookups);
         if (docOwner.IsRefused)
         {
             _logger.LogWarning(
@@ -4537,10 +4690,49 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             .GroupBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
 
+        // bff-performance-r1 task 020 (PR #3999 review fix): each attachment's stored name and document name are planned up front, in
+        // order, for EVERY attachment — also one skipped below — so both depend on the attachment's ordinal alone: a repeated name's
+        // n-th attachment is always " (n)", whichever others are skipped. A post-send job redelivered after a stopped run (review fix
+        // F4) knows a copy already made by that planned document name and skips exactly the attachments that have one (one existing
+        // copy consumed per skip, so identical planned names — an over-long name written without its suffix — count as before).
+        var storedNames = new string[attachments.Count];
+        var documentNames = new string[attachments.Count];
+        for (var i = 0; i < attachments.Count; i++)
+        {
+            var ownName = string.IsNullOrWhiteSpace(attachments[i].Name) ? $"Attachment {i + 1}" : attachments[i].Name;
+
+            // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
+            storedNames[i] = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(ownName), usedNames);
+
+            // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)" on the
+            // attachment's own name. sprk_filename keeps the own name.
+            documentNames[i] = TruncateTo(
+                // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
+                SpeUploadPath.AttachmentDocumentName(
+                    ownName, storedNames[i], ownNameCounts.TryGetValue(ownName, out var occurrences) && occurrences > 1, maxLength: 200),
+                200);
+        }
+
+        var copiesMade = existingCopies is null
+            ? null
+            : new Dictionary<string, int>(existingCopies, StringComparer.OrdinalIgnoreCase);
+
         for (var i = 0; i < attachments.Count; i++)
         {
             var attachment = attachments[i];
             var fileName = string.IsNullOrWhiteSpace(attachment.Name) ? $"Attachment {i + 1}" : attachment.Name;
+
+            if (copiesMade is not null)
+            {
+                if (copiesMade.TryGetValue(documentNames[i], out var made) && made > 0)
+                {
+                    copiesMade[documentNames[i]] = made - 1;
+                    _logger.LogInformation(
+                        "Outbound attachment {Index}/{Total} already archived; not copied again | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                        i + 1, attachments.Count, communicationId, correlationId);
+                    continue;
+                }
+            }
 
             try
             {
@@ -4573,7 +4765,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     // put the source there, so its own derived container, task 166's pointer check and task 146's
                     // secure-if-any owner all see the secure record — not just the communication.
                     copyOwner = await _ownership.ResolveOwnerAsync(
-                        SecureCopyOwnershipOf(attachmentDoc, placement.SecureLinks, requestedBy), ct);
+                        SecureCopyOwnershipOf(attachmentDoc, placement.SecureLinks, requestedBy) with { LookupCache = ownerLookups }, ct);
                     if (copyOwner.IsRefused)
                     {
                         _logger.LogWarning(
@@ -4585,17 +4777,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     driveId = secureContainerId;
                 }
 
-                // One archive's attachments are apart by SpeUploadPath's one rule: a repeated name gets " (n)" (task 145).
-                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
-                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
-
-                // Task 146 (owner 2026-11-30): the second copy of a repeated name is "scan (2).pdf" — its stored file's " (n)"
-                // on the attachment's own name. sprk_filename keeps the own name.
-                attachmentDoc["sprk_documentname"] = TruncateTo(
-                    // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
-                    SpeUploadPath.AttachmentDocumentName(
-                        fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200),
-                    200);
+                // The names planned for this attachment above (task 145's stored " (n)"; task 146's document name).
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedNames[i])}"; // re-sanitizing is a no-op; the flat-path guard reads it here
+                attachmentDoc["sprk_documentname"] = documentNames[i];
                 using var stream = new MemoryStream(attachment.Content, writable: false);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ConflictBehavior.Fail, ct);
                 if (fileHandle?.Id is null)
@@ -4611,7 +4795,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 attachmentDoc["sprk_graphdriveid"] = driveId;
                 ApplyContentOwner(attachmentDoc, copyOwner);
 
-                var documentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                // Task 158 round 4a (uac-r2 create-path conditions): filed like its communication when that is a Resolved email —
+                // its filing, owner and Access Permission in this one create. A secure source's copy, carrying a record link outside
+                // the email's filing, is left exactly as built here (round 5b; owner ruling 2026-10-06, option A): no filing of C.
+                var documentId = (await CreateEmailDocumentAsync(attachmentDoc, communicationId, requestedBy, ct, ownerLookups))
+                    .DocumentId;
 
                 _logger.LogInformation(
                     "Archived outbound attachment as a new file | DocumentId: {DocumentId}, FileName: {FileName}, ItemId: {ItemId}, CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -4742,6 +4930,40 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     internal static readonly TimeSpan PostSendEnqueueTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
+    /// The <c>CommunicationPostSend</c> payload of a sent email (ids and flags only, ADR-004): the archive decision already made,
+    /// the request's <c>ArchiveToSpe</c> (whether the attachments are archived as their own documents too, task 020) and its
+    /// explicit thread, and the sender's object id, which the job passes as the archive's requester exactly as the inline path
+    /// does (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId"/>). Review fix (#archive-pin):
+    /// <paramref name="sentAttachments"/> are the documents the send attached, in send order, with the file version of each as sent;
+    /// null or empty when it attached none.
+    /// </summary>
+    internal static CommunicationPostSendPayload PostSendPayloadFor(
+        Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
+        IReadOnlyList<CommunicationPostSendAttachment>? sentAttachments = null) =>
+        new(
+            communicationId,
+            Guid.TryParse(requestedByObjectId, out var oid) && oid != Guid.Empty ? oid : null,
+            Archive: archive,
+            Enrich: request.SystemMail is null && request.ServerSend is null,
+            CreateThreadPrivate: request.CreateThreadPrivate,
+            SenderSystemUserId: senderSystemUserId is { } sender && sender != Guid.Empty ? sender : null,
+            ArchiveAttachments: request.ArchiveToSpe,
+            ThreadId: request.ThreadId,
+            SentAttachments: sentAttachments is { Count: > 0 } ? sentAttachments : null);
+
+    /// <summary>
+    /// Times one inline stage of the send (bff-performance-r1 task 004, FR-08): runs <paramref name="work"/> exactly as written and
+    /// records its duration on <c>bff.step.duration</c> with route <see cref="SendRoute"/>, the stage name and the outcome. The work's
+    /// result and exceptions are unchanged; with no telemetry it just runs.
+    /// </summary>
+    private Task<T> TimeSendStage<T>(string stage, Func<Task<T>> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, SendRoute, stage, work);
+
+    /// <inheritdoc cref="TimeSendStage{T}"/>
+    private Task TimeSendStage(string stage, Func<Task> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, SendRoute, stage, work);
+
+    /// <summary>
     /// ISS-010 part E (#3184): queues the <c>CommunicationPostSend</c> job for a sent, persisted email
     /// (<see cref="SendCommunicationRequest.DeferPostSend"/>). True when it was queued. False when the queue faulted or did not answer
     /// within <see cref="PostSendEnqueueTimeout"/>: one Warning with the communication id, and the caller runs today's inline tail, so
@@ -4752,18 +4974,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <param name="senderSystemUserId">The sending systemuser resolved at send time (the row's <c>sprk_sentby</c>); the job bells it
     /// when the row names no sender (ontology-r1 condition b).</param>
+    /// <param name="attachmentSources">The documents the send attached and the version of each it read (task 020 review fix).</param>
     private async Task<bool> TryEnqueuePostSendAsync(
         Guid communicationId, bool archive, SendCommunicationRequest request, string? requestedByObjectId, Guid? senderSystemUserId,
-        string correlationId)
+        string correlationId, IReadOnlyList<OutboundAttachmentSource>? attachmentSources)
     {
         var job = CommunicationPostSendJobHandler.CreateJob(
-            new CommunicationPostSendPayload(
-                communicationId,
-                Guid.TryParse(requestedByObjectId, out var oid) && oid != Guid.Empty ? oid : null,
-                Archive: archive,
-                Enrich: request.SystemMail is null && request.ServerSend is null,
-                CreateThreadPrivate: request.CreateThreadPrivate,
-                SenderSystemUserId: senderSystemUserId is { } sender && sender != Guid.Empty ? sender : null),
+            PostSendPayloadFor(
+                communicationId, archive, request, requestedByObjectId, senderSystemUserId,
+                attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId)).ToArray()),
             correlationId);
 
         using var timeout = new CancellationTokenSource(PostSendEnqueueTimeout);
@@ -4785,10 +5004,27 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>
+    /// Review fix (task 021, #d021): true when the send attached nothing, or recorded the file version of every attachment it read, so
+    /// the queued job can archive exactly the bytes sent. False when one has no version (it could not be read, or the file changed
+    /// while it was read): the job could then only fail the archive and raise the bell, while this request holds the exact bytes, so
+    /// the post-send work runs inline instead (the caller's fallback path, response fields filled as an inline send's).
+    /// </summary>
+    private bool AttachmentVersionsPinned(IReadOnlyList<OutboundAttachmentSource>? attachmentSources, Guid communicationId, string correlationId)
+    {
+        if (attachmentSources is null || attachmentSources.All(s => s.VersionId is not null))
+            return true;
+
+        _logger.LogInformation(
+            "An attachment's version was not recorded; post-send work runs inline from the bytes sent | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+            communicationId, correlationId);
+        return false;
+    }
+
+    /// <summary>
     /// ISS-010 part E (#3184): claims the <c>CommunicationPostSend</c> processing lock for an inline fallback (the job could not be queued
     /// in time, but a late submit may still land). Returns the owner when this request may run the tail, or null when the job already
-    /// holds it (the job does the work). Without the cache, or on a cache fault, it answers the owner: the lock fails open (#984), and the
-    /// job's durable guards remain.
+    /// holds it (the job does the work) or has already completed it (its done marker is set; task 021 review fix). Without the cache, or
+    /// on a cache fault, it answers the owner: the lock fails open (#984), and the job's durable guards remain.
     /// </summary>
     private async Task<string?> ClaimInlinePostSendAsync(Guid communicationId, string correlationId)
     {
@@ -4802,9 +5038,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             if (scope.ServiceProvider.GetService<IIdempotencyService>() is not { } idempotency)
                 return owner;
 
-            if (await idempotency.TryAcquireProcessingLockAsync(
-                    CommunicationPostSendJobHandler.KeyFor(communicationId), owner, CommunicationPostSendJobHandler.LockDuration, CancellationToken.None))
-                return owner;
+            var key = CommunicationPostSendJobHandler.KeyFor(communicationId);
+            if (await idempotency.TryAcquireProcessingLockAsync(key, owner, CommunicationPostSendJobHandler.LockDuration, CancellationToken.None))
+            {
+                // Review fix (task 021, #d021): a job whose submit landed late may already have finished (its done marker is set and
+                // its lock released): the tail is not run a second time.
+                if (!await idempotency.IsEventProcessedAsync(key, CancellationToken.None))
+                    return owner;
+
+                await idempotency.ReleaseProcessingLockAsync(key, owner, CancellationToken.None);
+                _logger.LogInformation(
+                    "Post-send work already completed in its job; the inline fallback does not run it again | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return null;
+            }
 
             _logger.LogInformation(
                 "Post-send work is already running in its job; the inline fallback leaves it there | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -5000,8 +5247,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     }
 
     /// <summary>The source document an attachment's bytes were read from: its <c>sprk_document</c> id and the drive its
-    /// row points at (already verified by task 166's pointer check on the download).</summary>
-    private sealed record OutboundAttachmentSource(string DocumentId, string DriveId);
+    /// row points at (already verified by task 166's pointer check on the download). bff-performance-r1 task 020 (review fix,
+    /// #archive-pin): <paramref name="VersionId"/> is the file version the bytes are, when the download recorded or was pinned to
+    /// one; null otherwise.</summary>
+    private sealed record OutboundAttachmentSource(string DocumentId, string DriveId, string? VersionId = null);
 
     /// <summary>The attachments a send transmits, index-aligned with the source documents they were read from.</summary>
     private sealed record PreparedAttachments(
@@ -5087,10 +5336,19 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Thrown when attachment count exceeds 150, total size exceeds 35MB,
     /// or an individual file download fails.
     /// </exception>
+    /// <param name="recordVersions">bff-performance-r1 task 020 (review fix, #archive-pin): a send whose post-send work is queued
+    /// records the file version of each attachment it reads (<see cref="OutboundAttachmentSource.VersionId"/>), so the job archives
+    /// exactly those bytes. The version is read before and after the download; when it moved meanwhile, or cannot be read, none is
+    /// recorded (the send is never failed for it; the job then raises the archive bell).</param>
+    /// <param name="pinnedVersionIds">Task 020 (review fix): the post-send job reads, index-aligned, exactly these versions
+    /// (<see cref="ReadPinnedVersionAsync"/>). The send already applied the size limit to these bytes, so it is not applied again
+    /// against today's file size.</param>
     private async Task<PreparedAttachments> DownloadAndBuildAttachmentsAsync(
         string[] attachmentDocumentIds,
         string correlationId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool recordVersions = false,
+        IReadOnlyList<string?>? pinnedVersionIds = null)
     {
         // Validate count limit
         if (attachmentDocumentIds.Length > MaxAttachmentCount)
@@ -5253,7 +5511,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // Track total size and validate before downloading content
             totalSize += metadata.Size ?? 0;
-            if (totalSize > MaxTotalAttachmentSizeBytes)
+            if (pinnedVersionIds is null && totalSize > MaxTotalAttachmentSizeBytes)
             {
                 throw new SdapProblemException(
                     code: "ATTACHMENT_LIMIT_EXCEEDED",
@@ -5269,6 +5527,25 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                         ["failedAtIndex"] = i
                     });
             }
+
+            // bff-performance-r1 task 020 (review fix, #archive-pin): the post-send job reads exactly the version the send recorded.
+            if (pinnedVersionIds is not null)
+            {
+                var pinnedVersionId = i < pinnedVersionIds.Count ? pinnedVersionIds[i] : null;
+                var pinnedBytes = await ReadPinnedVersionAsync(
+                    speFileStore, sprkDocumentId, driveId, itemId, pinnedVersionId, correlationId, i, ct);
+                attachments.Add(new ChannelAttachment
+                {
+                    Name = metadata.Name ?? "attachment",
+                    ContentType = InferContentType(metadata.Name ?? "attachment"),
+                    Content = pinnedBytes
+                });
+                sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId, pinnedVersionId));
+                continue;
+            }
+
+            // Task 020 (review fix): the version a send whose post-send work is queued reads — before the download, checked after it.
+            var versionId = recordVersions ? await TryReadCurrentVersionIdAsync(speFileStore, driveId, itemId, correlationId, ct) : null;
 
             // Download file content
             Stream? contentStream;
@@ -5320,13 +5597,24 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 contentBytes = ms.ToArray();
             }
 
+            // The file changed while it was read: these bytes are not a version the job could read again, so none is recorded.
+            if (versionId is not null
+                && !string.Equals(
+                    await TryReadCurrentVersionIdAsync(speFileStore, driveId, itemId, correlationId, ct), versionId, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "Attachment {Index}/{Total} changed while it was read; its version is not recorded | CorrelationId: {CorrelationId}",
+                    i + 1, attachmentDocumentIds.Length, correlationId);
+                versionId = null;
+            }
+
             attachments.Add(new ChannelAttachment
             {
                 Name = metadata.Name ?? "attachment",
                 ContentType = InferContentType(metadata.Name ?? "attachment"),
                 Content = contentBytes
             });
-            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId));
+            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId, versionId));
 
             _logger.LogDebug(
                 "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
@@ -5338,6 +5626,95 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             attachments.Count, totalSize, correlationId);
 
         return new PreparedAttachments(attachments, sources);
+    }
+
+    /// <summary>Task 020 (review fix, #archive-pin): the file's current version id (app-only, SpeFileStore), or null when it cannot be
+    /// read. Never fails the send: an unrecorded version keeps the send's post-send work inline (task 021 review fix, #d021).</summary>
+    private async Task<string?> TryReadCurrentVersionIdAsync(
+        SpeFileStore speFileStore, string driveId, string itemId, string correlationId, CancellationToken ct)
+    {
+        try
+        {
+            return await speFileStore.GetCurrentVersionIdAsync(driveId, itemId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Attachment version could not be read ({ExceptionType}); it is not recorded | CorrelationId: {CorrelationId}",
+                ex.GetType().Name, correlationId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Task 020 (review fix, owner decision #archive-pin): the bytes of exactly <paramref name="versionId"/> of one attachment's file,
+    /// app-only through SpeFileStore (ADR-007). Graph does not serve the CURRENT version through the versions API, so when the recorded
+    /// version is still current the file itself is read, and the version is checked again after the read (a version id only ever moves
+    /// forward, so an unchanged id means the bytes are that version); when it moved, the recorded version is now a prior one and is
+    /// read through the versions API. A version that was not recorded, or that no longer exists, is a 409
+    /// <see cref="AttachmentVersionUnavailableCode"/>: the caller archives nothing rather than different bytes.
+    /// </summary>
+    private async Task<byte[]> ReadPinnedVersionAsync(
+        SpeFileStore speFileStore, string documentId, string driveId, string itemId, string? versionId, string correlationId, int index,
+        CancellationToken ct)
+    {
+        SdapProblemException Unavailable(string why) => new(
+            code: AttachmentVersionUnavailableCode,
+            title: "Attachment version unavailable",
+            detail: $"The version of document '{documentId}' that was sent {why}.",
+            statusCode: 409,
+            extensions: new Dictionary<string, object>
+            {
+                ["correlationId"] = correlationId,
+                ["failedDocumentId"] = documentId,
+                ["attachmentIndex"] = index
+            });
+
+        if (string.IsNullOrWhiteSpace(versionId))
+            throw Unavailable("was not recorded");
+
+        try
+        {
+            if (string.Equals(await speFileStore.GetCurrentVersionIdAsync(driveId, itemId, ct), versionId, StringComparison.Ordinal)
+                && await speFileStore.DownloadFileAsync(driveId, itemId, ct) is { } current)
+            {
+                var bytes = await ReadAllBytesAsync(current, ct);
+                if (string.Equals(await speFileStore.GetCurrentVersionIdAsync(driveId, itemId, ct), versionId, StringComparison.Ordinal))
+                    return bytes;
+            }
+
+            var prior = await speFileStore.DownloadFileVersionAsync(driveId, itemId, versionId, ct);
+            return prior is null ? throw Unavailable("can no longer be read") : await ReadAllBytesAsync(prior, ct);
+        }
+        catch (Exception ex) when (ex is not SdapProblemException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            _logger.LogError(
+                ex,
+                "Failed to download the sent version of an attachment | ItemId: {ItemId}, CorrelationId: {CorrelationId}",
+                itemId, correlationId);
+
+            throw new SdapProblemException(
+                code: "ATTACHMENT_DOWNLOAD_FAILED",
+                title: "Attachment Download Failed",
+                detail: $"Failed to download the sent version of document '{itemId}': {ex.Message}",
+                statusCode: 502,
+                extensions: new Dictionary<string, object>
+                {
+                    ["correlationId"] = correlationId,
+                    ["failedDocumentId"] = itemId,
+                    ["attachmentIndex"] = index
+                });
+        }
+
+        static async Task<byte[]> ReadAllBytesAsync(Stream stream, CancellationToken ct)
+        {
+            await using (stream)
+            {
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms, ct);
+                return ms.ToArray();
+            }
+        }
     }
 
     /// <summary>
@@ -5424,7 +5801,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string[]? to,
         string[]? cc,
         string[]? bcc,
-        CancellationToken ct)
+        CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         if (_participantIndexer is null)
             return Task.CompletedTask;
@@ -5439,6 +5817,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 Cc = cc,
                 Bcc = bcc,
             },
-            ct);
+            ct,
+            ownerLookups);
     }
 }

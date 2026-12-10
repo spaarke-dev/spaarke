@@ -45,7 +45,7 @@ import { EMPTY_EVENT_FORM } from './formTypes';
 import type { ICreateEventFormState } from './formTypes';
 
 import { EntityCreationService } from '../../services/EntityCreationService';
-import type { IDocumentLinkResult, ISpeFileMetadata } from '../../services/EntityCreationService';
+import type { IUploadedFile } from '../FileUpload/fileUploadTypes';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import {
   searchContactsAsLookup,
@@ -55,7 +55,12 @@ import {
   searchPracticeAreas,
 } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
-import { EMAIL_NOT_SENT_NO_SERVER, sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import {
+  EMAIL_NOT_SENT_NO_SERVER,
+  attachWizardFilesToEmail,
+  emailAttachesWizardFiles,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -72,19 +77,23 @@ import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWeb
 export const EVENT_DOCUMENT_NAV_PROP = 'sprk_RelatedEvent';
 
 /**
- * Creates the `sprk_document` row of each file uploaded for a new event, filed under the event through
- * {@link EVENT_DOCUMENT_NAV_PROP}. The rows are created through the BFF (`POST /api/v1/child-records/sprk_document`,
- * task 147) by {@link EntityCreationService.createDocumentRecords}; a refusal is a per-file warning.
+ * Uploads the wizard's files for a new event and creates each one's `sprk_document` row, filed under the event through
+ * {@link EVENT_DOCUMENT_NAV_PROP}: one chain per file (upload → document → attach), several at once
+ * ({@link EntityCreationService.uploadAndCreateDocuments}, bff-performance-r1 FR-03). The rows are created through the
+ * BFF (`POST /api/v1/child-records/sprk_document`, task 147); a refusal is a per-file warning.
  */
-export function createEventDocumentRecords(
-  entityService: Pick<EntityCreationService, 'createDocumentRecords'>,
+export function uploadEventDocuments(
+  entityService: Pick<EntityCreationService, 'uploadAndCreateDocuments'>,
   eventId: string,
   eventName: string,
-  uploadedFiles: ISpeFileMetadata[]
-): Promise<IDocumentLinkResult> {
-  return entityService.createDocumentRecords('sprk_events', eventId, EVENT_DOCUMENT_NAV_PROP, uploadedFiles, {
+  files: IUploadedFile[]
+): ReturnType<EntityCreationService['uploadAndCreateDocuments']> {
+  return entityService.uploadAndCreateDocuments({ entityLogicalName: 'sprk_event', recordId: eventId }, files, {
+    parentEntityName: 'sprk_events',
+    parentEntityId: eventId,
+    navigationProperty: EVENT_DOCUMENT_NAV_PROP,
     // No `containerId` — `sprk_graphdriveid` comes from the server's upload response.
-    parentRecordName: eventName,
+    options: { parentRecordName: eventName },
   });
 }
 
@@ -190,10 +199,8 @@ export interface ICreateEventWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * AAD tenant ID. Forwarded to `EntityCreationService.indexUploadedFiles()` so
-   * post-upload RAG indexing via the SDAP client (`services/sdap`) can route to the
-   * correct multi-tenant index. When omitted, indexing is skipped (files still
-   * upload to SPE successfully). Typically sourced from solution
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling. Typically sourced from solution
    * `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;
@@ -279,7 +286,6 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
   authenticatedFetch: authFetch,
   bffBaseUrl,
   resolveSpeContainerId,
-  tenantId,
   initialAssociation,
   lockAssociation,
   showAssociateToStep,
@@ -421,79 +427,88 @@ const CreateEventWizard: React.FC<ICreateEventWizardProps> = ({
         const eventName = result.eventName!;
         const warnings: string[] = [...result.warnings];
 
-        // Upload files to SPE + create document records
+        // Files and email overlapped (bff-performance-r1 FR-03, task 033): once the event exists, the files' chains
+        // (upload → document → attach per file) and the email start together. An email that attaches wizard files waits
+        // for their documents; one without them does not. Warnings keep their old order (files, then email).
         //
         // Task 076: keyed on the EVENT. `sprk_event` was added to
         // `EntityAccessFilter.EntitySetByType` by item 7 (`f85796f70`) with its `sprk_document`
         // lookup column verified present, so the record-keyed route resolves for this type.
-        if (context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
-          try {
-            const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
-
-            const uploadResult = await entityService.uploadFilesToSpe('sprk_event', eventId, context.uploadedFiles);
-
-            if (uploadResult.errors.length > 0) {
-              for (const err of uploadResult.errors) {
-                warnings.push(`File upload failed for "${err.fileName}": ${err.error}`);
-              }
-            }
-
-            if (uploadResult.uploadedFiles.length > 0) {
+        // #3897: the document created for each wizard file, by the file's id, for the Finish email's attachments.
+        const filesStep = (async (): Promise<{
+          warnings: string[];
+          documentIdByFileId: Record<string, string>;
+          documentProfile: Promise<void>;
+        }> => {
+          const stepWarnings: string[] = [];
+          let documentIdByFileId: Record<string, string> = {};
+          let documentProfile: Promise<void> = Promise.resolve();
+          if (context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
+            try {
+              const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
               // UAC-r2 task 147 r1c (round 34 item 6): filed through `sprk_RelatedEvent` — `sprk_document` has NO
               // `sprk_event` column; the old `sprk_Event` bind failed every event-filed document save.
-              const docResult = await createEventDocumentRecords(
-                entityService,
-                eventId,
-                eventName,
-                uploadResult.uploadedFiles
-              );
+              const filed = await uploadEventDocuments(entityService, eventId, eventName, context.uploadedFiles);
+              documentProfile = filed.documentProfile;
 
-              if (docResult.warnings.length > 0) {
-                warnings.push(...docResult.warnings);
+              for (const err of filed.upload.errors) {
+                stepWarnings.push(`File upload failed for "${err.fileName}": ${err.error}`);
               }
-
-              // Trigger RAG indexing per file (canonical sync OBO path via
-              // SdapApiClient.indexFile in services/sdap). Non-fatal.
-              const indexingWarnings = await entityService.indexUploadedFiles(
-                uploadResult.uploadedFiles,
-                tenantId ?? '',
-                {
-                  entityType: 'sprk_event',
-                  entityId: eventId,
-                  entityName: eventName,
-                },
-                docResult.createdDocumentIds
-              );
-              if (indexingWarnings.length > 0) {
-                warnings.push(...indexingWarnings);
+              if (filed.upload.uploadedFiles.length > 0) {
+                stepWarnings.push(...filed.documents.warnings);
+                documentIdByFileId = filed.documents.documentIdByClientFileId ?? {};
               }
+              // No indexing call here (bff-performance-r1, FR-02): the server queues indexing when the file is attached.
+            } catch (err) {
+              const message = err instanceof Error ? err.message : 'File processing failed';
+              stepWarnings.push(`File pipeline error: ${message}`);
             }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'File processing failed';
-            warnings.push(`File pipeline error: ${message}`);
+          } else if (context.uploadedFiles.length > 0 && !context.speContainerId) {
+            stepWarnings.push('SPE container not configured — files were not uploaded to SharePoint Embedded.');
           }
-        } else if (context.uploadedFiles.length > 0 && !context.speContainerId) {
-          warnings.push('SPE container not configured — files were not uploaded to SharePoint Embedded.');
-        }
+          return { warnings: stepWarnings, documentIdByFileId, documentProfile };
+        })();
 
         // Send email (if selected)
-        if (
-          context.selectedActions.includes('send-email') &&
-          context.followOn.email.to.length > 0 &&
-          authFetch &&
-          bffBaseUrl
-        ) {
-          // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the event.
-          const emailResult = await sendComposedEmail(context.followOn.email, {
-            associations: [{ entityType: 'sprk_event', entityId: eventId, entityName: eventName }],
-            authenticatedFetch: authFetch,
-            bffBaseUrl,
-            onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
-          });
-          if (!emailResult.success && emailResult.warning) warnings.push(emailResult.warning);
-        } else if (context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0) {
-          warnings.push(EMAIL_NOT_SENT_NO_SERVER);
-        }
+        const emailStep = (async (): Promise<string[]> => {
+          const stepWarnings: string[] = [];
+          if (
+            context.selectedActions.includes('send-email') &&
+            context.followOn.email.to.length > 0 &&
+            authFetch &&
+            bffBaseUrl
+          ) {
+            // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the event.
+            // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+            const documentIdByFileId = emailAttachesWizardFiles(context.followOn.email, context.uploadedFiles)
+              ? (await filesStep).documentIdByFileId
+              : {};
+            const withFiles = attachWizardFilesToEmail(
+              context.followOn.email,
+              context.uploadedFiles,
+              documentIdByFileId
+            );
+            if (withFiles.warning) stepWarnings.push(withFiles.warning);
+            const emailResult = await sendComposedEmail(withFiles.email, {
+              associations: [{ entityType: 'sprk_event', entityId: eventId, entityName: eventName }],
+              authenticatedFetch: authFetch,
+              bffBaseUrl,
+              onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
+            });
+            if (!emailResult.success && emailResult.warning) stepWarnings.push(emailResult.warning);
+          } else if (context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0) {
+            stepWarnings.push(EMAIL_NOT_SENT_NO_SERVER);
+          }
+          return stepWarnings;
+        })();
+
+        // Both settle before either result is read, so no request is left running behind the result screen.
+        await Promise.allSettled([filesStep, emailStep]);
+        const filesOutcome = await filesStep;
+        warnings.push(...filesOutcome.warnings);
+        warnings.push(...(await emailStep));
+        // The Document Profile requests went out when the last document existed; the Finish ends after them.
+        await filesOutcome.documentProfile;
 
         const hasWarnings = warnings.length > 0;
 

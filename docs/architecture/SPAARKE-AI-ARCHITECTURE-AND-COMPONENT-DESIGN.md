@@ -16,7 +16,9 @@
 > Execution evidence: `projects/spaarke-ai-architecture-redesign-r1/tasks/TASK-INDEX.md`
 > + `notes/g-p*-*.md`. §0-3 unchanged from v0.2.6.
 >
-> **Last updated**: 2026-07-07 (see §9 revision log for full history).
+> **Last updated**: 2026-07-07 (see §9 revision log for full history); §4.2 engine row corrected 2026-12-04.
+>
+> **Read with**: [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md) (2026-12-04) — the owner's platform rules: one platform with several orchestrators, surfaces by persona, what "playbook" means, specialist capabilities with two doors, and the known divergences (issues #3650–#3664).
 >
 > **Purpose**: single canonical reference for the Spaarke AI platform's target
 > architecture and component design, anchored in real use cases. Consolidates
@@ -2265,7 +2267,7 @@ Every Action declares `kind`:
 |---|---|---|---|
 | **`prompted`** | JPS render → one structured-output LLM call | `ActionRunner` + `PromptSchemaRenderer` (+`PromptSchemaOverrideMerger`, `ActionResolver`) — `Services/Ai/LinearConsumers/`, exists | The overwhelming majority: summarize, classify, extract, pre-fill proposal, reminder text, refusal template |
 | **`coded`** | registered C# workflow class (E-1 `ICodedWorkflow` convention); reads its prompts from child Action rows | `DailyBriefingNarrator`+`DailyBriefingCollector` are the first instances (Wave-11 pattern) | Genuinely compound flows: briefing collect-narrate-deliver, negotiation-cycle steps, future composite analyses |
-| *(frozen)* node-graph engine | `PlaybookOrchestrationService` + 33 executors | exists; **TL** — no new capability lands on it | ONLY the existing Insights pipelines, until they next restructure (OQ-2) |
+| *(frozen)* node-graph engine | `PlaybookOrchestrationService` + 33 executors | exists; **TL** — no new capability lands on it | Intended: ONLY the existing Insights pipelines (OQ-2). **As of 2026-12-04 it also serves** profile on upload and email analysis (`AppOnlyAnalysisService`), the playbook run and analysis endpoints, the scheduler, workspace prefill and MCP `spaarke_run_playbook`. Retirement by caller: issue #3663; see [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md) §4 |
 
 Consequences (all operator-ratified 2026-07-05): `PlaybookExecutionEngine`
 retires (its callers re-point); `AnalysisOrchestrationService` legacy path
@@ -2742,6 +2744,7 @@ per-task evidence: `projects/spaarke-ai-architecture-redesign-r1/tasks/TASK-INDE
 
 | Version | Date/Time | Author | Notes |
 |---|---|---|---|
+| v0.5.2 | 2026-12-04 | Claude Opus 5.5 (specialist-legal-agents-r1, owner-directed) | §4.2 frozen-engine row corrected: the engine still serves profile on upload, email analysis, run and analysis endpoints, the scheduler, prefill and MCP run_playbook (review of origin/master b222fcc4e3). Status banner links the new [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md). No other content change. |
 | v0.5.1 | 2026-11-25 | Claude Sonnet 5.5 (specialist-legal-agents-r1; owner decision 2026-11-25) | **"Playbook" terminology and AI-run record.** Added §4.2.2 (the freeze covers the node-graph engine only; the Playbook concept and composite capabilities are live; points to `playbook-architecture.md`) and §6.6 (`sprk_playbookrun` is the one AI-run record for engine, prompted and coded runs; column plan; schema decided, not yet changed). Companion: ADR-039 amendment 2026-11-25. No section renumbering. |
 | v0.5 | 2026-07-07 | Claude Fable 5 (redesign-r1 task 052, FR-P4-03) | **Status flipped CONVERGED TARGET → SHIPPED ARCHITECTURE.** P0–P3 complete (G-P0/G-P1/G-P2 passed; G-P3 through three UAT fix rounds; P4 in flight); ADR-039 + ADR-040 recorded Accepted. New **§8.1 As-built record**: landed-as-designed highlights + nine as-built deltas (SideEffectGateAIFunction, TypedHandlerResumeExecutor + 422/transcript gate outcomes, OpenAiFunctionSchemaValidator + inputschemas mirrors, honesty-directive layer, workspace_open_tab assistant-drivable layout tabs, E-2 adapter relocation, F-1 accepted-with-note residual, partial soft-slash coverage, document-creation refusal policy). No changes to §0-7 design content. |
 | v0.1 | 2026-07-04 15:00 (approx) | Claude (with operator direction) | Initial draft. §0-3 (intro, product context, competitive landscape, use case catalog) drafted for review. Architecture and component sections deferred pending §3 approval. |

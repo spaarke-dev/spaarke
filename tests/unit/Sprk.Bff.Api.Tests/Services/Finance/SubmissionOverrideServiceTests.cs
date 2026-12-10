@@ -864,6 +864,7 @@ public partial class SubmissionOverrideServiceTests
         job.JobType.Should().Be("InvoiceIndexing");
         job.SubjectId.Should().Be(World.InvoiceId.ToString());
         job.IdempotencyKey.Should().Be($"invoice-index-{World.InvoiceId:N}-o{SubmissionOverrideService.OverrideDecisionIdFor(World.SubmissionId):N}");
+        w.Queue.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-rollup-{World.InvoiceId:N}-o{SubmissionOverrideService.OverrideDecisionIdFor(World.SubmissionId):N}");
 
         var returned = await World.CreateAsync();
         (await returned.ReturnAsync()).Kind.Should().Be(BlockedDecisionKind.Decided);

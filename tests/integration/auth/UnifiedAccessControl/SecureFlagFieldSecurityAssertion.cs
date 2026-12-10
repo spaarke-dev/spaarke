@@ -24,7 +24,10 @@ namespace Sprk.Bff.Api.Tests.AccessControl;
 ///   <see cref="OntologyWriterBusinessUnitName"/> (the ontology writer's own unit, H7b v8) is exempt — and is a finding
 ///   (WRITER UNIT READS) if it IS on the profile. The writer reads no field-secured column as itself (ontology-r1
 ///   confirmed 2026-11-10), so the exemption removes nothing it needs. It applies only when exactly one unit has that
-///   name and it is a direct child of the root.</item>
+///   name and it is a direct child of the root. Owner decision OQ-1 (a), 2026-12-06 (unified-access-control-r2 191d)
+///   adds a SECOND exempt unit, <see cref="ExternalCollaboratorsBusinessUnitName"/>: its default team holds no
+///   field-security profile, so it is exempt the same way and a finding (EXTERNAL UNIT READS) if it IS on the profile,
+///   under the same exactly-one, direct-child-of-the-root condition.</item>
 ///   <item>The WRITER profile (<see cref="WriterProfileName"/>) grants Read, Create and Update on each table, and its
 ///   members are EXACTLY the BFF application user(s): each one present (explicitly — never relying on System
 ///   Administrator), and no other user and no team.</item>
@@ -76,6 +79,17 @@ public static class SecureFlagFieldSecurityAssertion
     /// </summary>
     public const string OntologyWriterBusinessUnitName = "Spaarke Ontology Writer";
 
+    /// <summary>
+    /// The business unit every systemuser flagged <c>sprk_isexternal = true</c> sits in (unified-access-control-r2 task
+    /// 191d). Owner decision OQ-1 (a), 2026-12-06: its default team holds NO field-security profile, reader or writer.
+    /// Flagged users use only the partner SPA, which reads through the BFF app-only, so the reader profile shows them
+    /// nothing there; it would also give them Read on the Stored File columns the same profile covers. So the census
+    /// exempts exactly that team from MASKED READERS and flags its presence as EXTERNAL UNIT READS.
+    /// A literal: it MUST match <c>config/external-collaborator-role.json</c> <c>businessUnit.name</c> and
+    /// <c>ExternalCollaboratorPlacement.BusinessUnitName</c>; <c>SecureFlagFieldSecurityAssertionTests</c> pins all three.
+    /// </summary>
+    public const string ExternalCollaboratorsBusinessUnitName = "External Collaborators";
+
     /// <summary>The platform's own profile, whose full permission on every secured column is created automatically.</summary>
     public const string SystemAdministratorProfileName = "System Administrator";
 
@@ -120,6 +134,7 @@ public static class SecureFlagFieldSecurityAssertion
 
             var associated = reader[0].TeamIds.ToHashSet();
             var writerUnitTeams = WriterUnitDefaultTeams(census, findings);
+            var externalUnitTeams = ReservedUnitDefaultTeams(census, ExternalCollaboratorsBusinessUnitName, "EXTERNAL UNIT", findings);
 
             // The reverse check: the writer unit's team must NOT read the flag as the ontology writer's identity (H7b v8
             // S11/S16 verify the same). Only when the exemption holds — otherwise the team is judged like any other.
@@ -132,7 +147,17 @@ public static class SecureFlagFieldSecurityAssertion
                     "(scripts/common/OntologyWriterUnit.ps1).");
             }
 
-            foreach (var team in census.DefaultTeams.Where(t => !associated.Contains(t.Id) && !writerUnitTeams.Contains(t)))
+            // OQ-1 (a), 2026-12-06: the External Collaborators unit's team holds no field-security profile at all.
+            foreach (var team in externalUnitTeams.Where(t => associated.Contains(t.Id)))
+            {
+                findings.Add(
+                    $"EXTERNAL UNIT READS: the default team '{team.Name}' ({team.Id}) of business unit '{team.BusinessUnitName}' " +
+                    $"IS associated with '{ReaderProfileName}'. Owner decision OQ-1 (a), 2026-12-06: the External Collaborators " +
+                    "unit's team holds no field-security profile. Remove the team from the profile (an operator step; " +
+                    "scripts/common/OntologyWriterUnit.ps1 keeps it out).");
+            }
+
+            foreach (var team in census.DefaultTeams.Where(t => !associated.Contains(t.Id) && !writerUnitTeams.Contains(t) && !externalUnitTeams.Contains(t)))
             {
                 findings.Add(
                     $"MASKED READERS: business unit '{team.BusinessUnitName}' — its default team '{team.Name}' ({team.Id}) is " +
@@ -231,9 +256,17 @@ public static class SecureFlagFieldSecurityAssertion
     /// </summary>
     private static IReadOnlyList<CensusDefaultTeam> WriterUnitDefaultTeams(
         SecureFlagFieldSecurityCensus census, List<string> findings)
+        => ReservedUnitDefaultTeams(census, OntologyWriterBusinessUnitName, "WRITER UNIT", findings);
+
+    /// <summary>
+    /// The default team(s) of the one business unit named <paramref name="unitName"/>, under the rule
+    /// <see cref="WriterUnitDefaultTeams"/> states; the findings start with <paramref name="label"/>.
+    /// </summary>
+    private static IReadOnlyList<CensusDefaultTeam> ReservedUnitDefaultTeams(
+        SecureFlagFieldSecurityCensus census, string unitName, string label, List<string> findings)
     {
         var named = census.BusinessUnits
-            .Where(u => string.Equals(u.Name, OntologyWriterBusinessUnitName, StringComparison.OrdinalIgnoreCase))
+            .Where(u => string.Equals(u.Name, unitName, StringComparison.OrdinalIgnoreCase))
             .ToArray();
         if (named.Length == 0)
             return Array.Empty<CensusDefaultTeam>();
@@ -241,7 +274,7 @@ public static class SecureFlagFieldSecurityAssertion
         if (named.Length > 1)
         {
             findings.Add(
-                $"WRITER UNIT AMBIGUOUS: {named.Length} business units are named '{OntologyWriterBusinessUnitName}' " +
+                $"{label} AMBIGUOUS: {named.Length} business units are named '{unitName}' " +
                 "— exactly one is required, so no default team is exempted from the reader profile.");
             return Array.Empty<CensusDefaultTeam>();
         }
@@ -250,13 +283,13 @@ public static class SecureFlagFieldSecurityAssertion
         if (roots.Length != 1 || named[0].ParentId != roots[0].Id)
         {
             findings.Add(
-                $"WRITER UNIT PLACEMENT: business unit '{OntologyWriterBusinessUnitName}' ({named[0].Id}) is not a direct " +
+                $"{label} PLACEMENT: business unit '{unitName}' ({named[0].Id}) is not a direct " +
                 "child of the root business unit, so no default team is exempted from the reader profile.");
             return Array.Empty<CensusDefaultTeam>();
         }
 
         return census.DefaultTeams
-            .Where(t => string.Equals(t.BusinessUnitName, OntologyWriterBusinessUnitName, StringComparison.OrdinalIgnoreCase))
+            .Where(t => string.Equals(t.BusinessUnitName, unitName, StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 
@@ -297,8 +330,8 @@ public static class SecureFlagFieldSecurityAssertion
 /// <param name="Permissions">Every <c>fieldpermission</c> row on the column.</param>
 /// <param name="DefaultTeams">Every business unit's default team.</param>
 /// <param name="BusinessUnits">
-/// Every business unit (id, name, parent), so the writer-unit exemption can require exactly one unit of that name that is
-/// a direct child of the root.
+/// Every business unit (id, name, parent), so the writer-unit and External Collaborators exemptions can each require
+/// exactly one unit of that name that is a direct child of the root.
 /// </param>
 /// <param name="BffApplicationUsers">The application users of the supplied BFF application ids.</param>
 /// <param name="UnresolvedBffApplicationIds">Supplied BFF application ids with no application user.</param>
@@ -353,7 +386,7 @@ public sealed record SecureFlagFieldSecurityOutcome(
 
     public string Message =>
         (Passed
-            ? $"sprk_issecure field security: PASS — every business unit's default team reads it, and only the BFF " +
+            ? $"sprk_issecure field security: PASS — every business unit's default team but the reserved units' reads it, and only the BFF " +
               "application user(s) and the platform's System Administrator profile can write it."
             : $"sprk_issecure field security: FAIL ({Findings.Count}):{Environment.NewLine}  - " +
               string.Join(Environment.NewLine + "  - ", Findings))

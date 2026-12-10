@@ -222,17 +222,37 @@ public sealed class ExternalDocumentDto
     public bool HasFile { get; init; }
 
     /// <summary>
-    /// #3433: the per-row half of the document list's <c>canDelete</c>, for a caller whose access Dataverse decides only:
-    /// <c>true</c> when the list-level <c>canDelete</c> holds, the caller created the row, and Dataverse grants the caller Delete
-    /// on THIS row (the delete route's own step 2b, <c>RowDeleteDecisionAsync</c>; the privilege's depth against the row's owner
-    /// is per row). Every other row of that caller is <c>false</c>, and so is an unanswered question. Above the row limit
-    /// (<c>RowDeleteAffordanceRowLimit</c> rows the caller created) those rows are not asked and the field is omitted: the client
-    /// falls back to the list-level answer and the creator stamp, and the delete route decides. Omitted for every other caller (a contact's per-row rule is the creator stamp, which the client reads) and on
-    /// every other route. A UI hint only: the delete route still decides every delete.
+    /// The per-row answer of the document list for the delete route (#3433, D-58 #3744): <c>true</c> only when the list-level
+    /// <c>canDelete</c> holds AND the delete route's own row decision (<c>DeleteOwnRowDecisionAsync</c>: the creator stamp, the
+    /// row filed to at least one parent this plane authorizes and to no unreadable one, Read on EVERY parent, and for a caller
+    /// whose access Dataverse decides Dataverse's Delete on THIS row) admits it. A row the caller did not create, and any
+    /// question left unanswered (a parent read that faulted, a parent or row past the request's bound), is <c>false</c>. Written
+    /// on every row of the document lists, for every caller; omitted on every other route. A UI hint only: the delete route
+    /// still decides every delete.
     /// </summary>
     [JsonPropertyName("canDelete")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CanDelete { get; set; }
+
+    /// <summary>
+    /// D-58 (#3744): the facts the delete-own decision reads for this row (its creator stamps and every parent lookup the delete
+    /// route consults, parsed exactly as that route parses its own read, <c>ExternalDataService.ParseDeleteTarget</c>), taken
+    /// from the columns the list read already selected, so the list's per-row <see cref="CanDelete"/> asks no further row read.
+    /// Server-side only: internal and <see cref="JsonIgnoreAttribute"/>, never on the wire. Null means the facts were not read,
+    /// and the row's <see cref="CanDelete"/> is <c>false</c> (fail closed).
+    /// </summary>
+    [JsonIgnore]
+    internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.DeleteTarget? DeleteTarget { get; init; }
+
+    /// <summary>
+    /// D-58 (#3744) review F1: the multi-root rule input the list decided this row on (its root links and the live roots of its
+    /// other parents, <c>ExternalDataService.GetDocumentsAsync</c>), so the per-row <see cref="CanDelete"/> can decide the same
+    /// rule for the principal the delete route would hand its handler, without reading the row again. Server-side only: internal
+    /// and <see cref="JsonIgnoreAttribute"/>. The default (not set by a list read) is withheld, so the row's answer is <c>false</c>
+    /// whenever that principal differs from the list's (fail closed).
+    /// </summary>
+    [JsonIgnore]
+    internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ChildRowRoots RuleRoots { get; init; }
 
     /// <summary>
     /// ebilling-r1 task 130-0 fix round 1: the invoices this row links to (<c>InvoiceLinks</c>), so the route can hide a row whose
@@ -604,15 +624,12 @@ public sealed class ExternalEventDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CanReassign { get; set; }
 
-    /// <summary>R4 review F1: whether <c>DELETE /events/{id}</c> would admit this caller (the lists' <c>canDelete</c> rule: the
-    /// delete ceiling and, for a Dataverse-decided caller, the <c>sprk_event</c> Delete privilege; Read on every parent is what
-    /// <c>GET /events/{id}</c> just proved; the client also reads the creator stamp from the stamps below) and, since #3433,
-    /// for that caller Dataverse's Delete on THIS row (the delete route's own step 2b, <c>RowDeleteDecisionAsync</c>). Set by
-    /// <c>GET /events/{id}</c> for every caller, <c>false</c> without asking anything for an event the caller did not create (#3433);
-    /// on the events lists' rows only for a Dataverse-decided caller (the list-level answer, the creator stamp and the row's
-    /// Delete; a row the caller did not create is <c>false</c>; above the row limit the rows the caller created carry none, and
-    /// the client falls back to the list-level answer and the stamp); omitted elsewhere. An unanswered Dataverse question is
-    /// <c>false</c>.</summary>
+    /// <summary>Whether <c>DELETE /events/{id}</c> would admit this caller on THIS row (D-58, #3744): the list-level answer (the
+    /// delete ceiling, Read on the route's record and, for a Dataverse-decided caller, the <c>sprk_event</c> Delete privilege) AND
+    /// the delete route's own row decision (<c>DeleteOwnRowDecisionAsync</c>: the creator stamp, Read on EVERY record the event is
+    /// filed under, and for a Dataverse-decided caller Dataverse's Delete on the row). Set for every caller on the events lists'
+    /// rows and by <c>GET /events/{id}</c>; omitted elsewhere. A row the caller did not create, an answer that could not be made
+    /// and a row past the row limit are <c>false</c>. The client offers Delete only on an explicit <c>true</c>.</summary>
     [JsonPropertyName("canDelete")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CanDelete { get; set; }
@@ -637,6 +654,26 @@ public sealed class ExternalEventDto
     /// </summary>
     [JsonIgnore]
     internal IReadOnlyList<Guid>? InvoiceLinks { get; init; }
+
+    /// <summary>
+    /// D-58 (#3744): the facts the delete-own decision reads for this row (its creator stamps and its three root lookups, parsed
+    /// exactly as the delete route parses its own read, <c>ExternalDataService.ParseDeleteTarget</c>), taken from the columns the
+    /// list read already selected, so the list's per-row <see cref="CanDelete"/> asks no further row read. Server-side only:
+    /// internal and <see cref="JsonIgnoreAttribute"/>, never on the wire. Null means the facts were not read, and the row's
+    /// <see cref="CanDelete"/> is <c>false</c> (fail closed).
+    /// </summary>
+    [JsonIgnore]
+    internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.DeleteTarget? DeleteTarget { get; init; }
+
+    /// <summary>
+    /// D-58 (#3744) review F1: the multi-root rule input the read decided this row on (its three root stamps and the live roots of
+    /// its other parents, <c>ExternalDataService.GetEventsAsync</c> / <c>GetEventByIdAsync</c>), so the per-row
+    /// <see cref="CanDelete"/> can decide the same rule for the principal the delete route would hand its handler. Server-side
+    /// only: internal and <see cref="JsonIgnoreAttribute"/>. The default (not set by a read) is withheld, so the row's answer is
+    /// <c>false</c> whenever that principal differs from the caller's (fail closed).
+    /// </summary>
+    [JsonIgnore]
+    internal Sprk.Bff.Api.Infrastructure.ExternalAccess.ChildRowRoots RuleRoots { get; init; }
 }
 
 /// <summary>A root an event is filed under (server-side only; R4 task 014b).</summary>

@@ -185,13 +185,14 @@ if ($reader) {
     $onReader = @($reader.teamprofiles_association | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
     $allDefaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true&$expand=businessunitid($select=name)').value)
     if ($allDefaultTeams.Count -eq 0) { Report 'FAIL' '(p2) no business-unit default team was read — the query is wrong' }
-    # Task 267 (#2618): every default team but the ontology writer unit's belongs on the reader profile; that one must be in NO
-    # field-security profile (H7b S24), so finding it there is a FAIL.
+    # Task 267 (#2618) + OQ-1 (a) 2026-12-06: every default team but the reserved units' (the ontology writer unit's, H7b S24; the
+    # External Collaborators unit's) belongs on the reader profile; those must be in NO field-security profile, so finding one there is a FAIL.
     $defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams $allDefaultTeams
     $defaultTeams = $defaultTeamSplit.ReaderTeams
     foreach ($t in $defaultTeamSplit.WriterUnitTeams) {
-        if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$OntologyWriterBusinessUnitName' business unit is on the reader profile -- the ontology writer's unit team must be in NO field-security profile (H7b S24 refuses it); remove it by hand" }
-        else { Report 'OK' "(p2) the '$OntologyWriterBusinessUnitName' business unit's default team is not on the reader profile" }
+        $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+        if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'FAIL' "(p2) default team '$($t.name)' of the '$($ru.Name)' business unit is on the reader profile -- $($ru.Reason); remove it by hand" }
+        else { Report 'OK' "(p2) the '$($ru.Name)' business unit's default team is not on the reader profile" }
     }
     foreach ($t in $defaultTeams) {
         if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Report 'OK' "(p2) reader profile on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }

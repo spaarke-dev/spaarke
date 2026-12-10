@@ -204,6 +204,11 @@ public static class FinanceBaseValues
     /// column's precision on store).</summary>
     public static decimal? UtilizationPercent(decimal spend, decimal budget) => budget > 0 ? spend / budget * 100m : null;
 
+    /// <summary>Month-over-month velocity, <c>(current - prior) / prior * 100</c>; null when the prior month has no spend. Unrounded:
+    /// this is what <see cref="FinanceRollupService"/> writes. Defined here with the other percent formulas (task 025b); moved from the
+    /// retired spend snapshot service by ebilling-r1 task 197.</summary>
+    public static decimal? VelocityPercent(decimal current, decimal prior) => prior == 0m ? null : (current - prior) / prior * 100m;
+
     /// <summary>The value <c>sprk_budgetutilizationpercent</c> would hold after a recalculation: the percent rounded to the column's
     /// precision (2, live metadata), the way Dataverse stores it. The evaluator compares and states THIS number, so a Signal never
     /// shows a figure the column could not hold.</summary>
@@ -359,7 +364,7 @@ public static class FinanceBaseValues
     /// The COUNTED invoices of <paramref name="parentIds"/> (task 165b-4, EB-D-208; ontology-r1 option (b)): the parents' invoices whose status is
     /// one of <see cref="CountedInvoiceStatuses"/> AND that have their approve Decision Record (<see cref="InvoiceApproveRecord"/>: writer-created,
     /// under the approval's own key). Every spend reader sums or buckets these rows (<see cref="ReadAsync"/>, <see cref="FinanceRollupService"/>,
-    /// the finance tool), so the readers cannot disagree. Each row carries the parent lookup, the two <see cref="SpendAmountColumns"/> and
+    /// the finance tool, and since task 198 <see cref="FinanceSummaryService"/>), so the readers cannot disagree. Each row carries the parent lookup, the two <see cref="SpendAmountColumns"/> and
     /// <paramref name="extraColumns"/>.
     /// </summary>
     /// <remarks>

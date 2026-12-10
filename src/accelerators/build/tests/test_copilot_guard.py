@@ -58,6 +58,17 @@ class CopilotGuardTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertTrue(any("[test-name]" in ln for ln in lines), lines)
 
+    def test_must_not_fire_product_package_without_test_marker(self):
+        """A release-candidate or release build is product (R3): no 'test' in its name, and that passes."""
+        passed, lines = build_accelerator.copilot_guard(package(self.tmp, full="Spaarke NDA Accelerator"),
+                                                        product=True, register=self.register)
+        self.assertTrue(passed, lines)
+
+    def test_must_fire_product_package_with_test_marker(self):
+        passed, lines = build_accelerator.copilot_guard(package(self.tmp), product=True, register=self.register)
+        self.assertFalse(passed)
+        self.assertTrue(any("[test-name]" in ln for ln in lines), lines)
+
     def test_missing_guard_script_fails_closed(self):
         saved = build_accelerator.COPILOT_GUARD
         build_accelerator.COPILOT_GUARD = os.path.join(self.tmp, "absent.py")
@@ -90,6 +101,16 @@ class BuildWiringTests(unittest.TestCase):
         code, log = self.build("--for-upload")
         self.assertEqual(code, 1, log)
         self.assertIn("BUILD FAILED: Copilot registration guard (--for-upload)", log)
+
+    def test_release_candidate_status_runs_the_guard_as_product_and_mvp_test_as_test(self):
+        status = build_accelerator.PRODUCT_STATUSES
+        self.assertIn("release-candidate", status)
+        self.assertIn("release", status)
+        self.assertNotIn("mvp-test", status)
+        with mock.patch.object(build_accelerator, "copilot_guard", return_value=(True, [])) as guard, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(build_accelerator.main(["--practice", "nda", "--skip-tests", "--out", self.tmp]), 0)
+        self.assertTrue(guard.call_args.kwargs["product"], "the NDA accelerator is release-candidate: a product name")
 
     def test_must_not_fire_normal_build_records_and_says_not_uploadable(self):
         code, log = self.build()

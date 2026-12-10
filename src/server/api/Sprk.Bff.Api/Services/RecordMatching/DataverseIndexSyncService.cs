@@ -1,20 +1,25 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text.Json;
-using Azure;
 using Azure.Core;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Indexes;
-using Azure.Search.Documents.Models;
 using Microsoft.Extensions.Options;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.RecordMatching;
 
 /// <summary>
-/// Syncs Dataverse records (Matters, Projects, Invoices) to Azure AI Search index.
+/// Syncs Dataverse records (Matters, Projects, Invoices, Contacts, Accounts) to Azure AI Search index on demand (the admin re-sync).
 /// Enables record matching for document intelligence features.
 /// </summary>
+/// <remarks>
+/// GitHub #3655: this service no longer writes the index its own way. It reads Dataverse and hands every record to the scheduled job's
+/// writer: <see cref="RecordSyncJob.Entities"/> says what to read, <see cref="RecordSyncJob.MapToSearchDocument"/> maps a record and
+/// <see cref="RecordSyncJob.WriteBatchWithRetryAsync"/> uploads it. Both paths therefore emit the same fields for the same record
+/// (including <c>privilege_group_ids</c> and <c>tenantId</c>). The job's <c>SearchIndexDocument</c> counterpart is a read model only.
+/// </remarks>
 public class DataverseIndexSyncService : IDataverseIndexSyncService
 {
     private readonly HttpClient _httpClient;
@@ -27,47 +32,32 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
     private AccessToken? _currentToken;
     private readonly string _apiUrl;
 
-    // Supported entity types for indexing
-    private static readonly Dictionary<string, EntityConfig> SupportedEntities = new()
-    {
-        ["sprk_matter"] = new EntityConfig
-        {
-            EntitySetName = "sprk_matters",
-            NameField = "sprk_mattername",
-            DescriptionField = "sprk_description",
-            ReferenceField = "sprk_matternumber",
-            SelectFields = "sprk_matterid,sprk_mattername,sprk_description,sprk_matternumber,modifiedon,_sprk_client_value,_sprk_mattertype_value"
-        },
-        ["sprk_project"] = new EntityConfig
-        {
-            EntitySetName = "sprk_projects",
-            NameField = "sprk_projectname",
-            DescriptionField = "sprk_description",
-            ReferenceField = "sprk_projectnumber",
-            SelectFields = "sprk_projectid,sprk_projectname,sprk_description,sprk_projectnumber,modifiedon,_sprk_mattertype_value"
-        },
-        ["sprk_invoice"] = new EntityConfig
-        {
-            EntitySetName = "sprk_invoices",
-            NameField = "sprk_invoicename",
-            DescriptionField = "sprk_description",
-            ReferenceField = "sprk_invoicenumber",
-            SelectFields = "sprk_invoiceid,sprk_invoicename,sprk_description,sprk_invoicenumber,modifiedon,_sprk_matter_value"
-        }
-    };
-
     public DataverseIndexSyncService(
         HttpClient httpClient,
         IOptions<DocumentIntelligenceOptions> options,
         IConfiguration configuration,
         TokenCredential credential,
         ILogger<DataverseIndexSyncService> logger)
+        : this(httpClient, options.Value, configuration, credential, logger, CreateSearchClients(options.Value, configuration, credential))
+    {
+    }
+
+    /// <summary>Test seam: the same service over search clients the caller supplies (an in-memory index transport).</summary>
+    internal DataverseIndexSyncService(
+        HttpClient httpClient,
+        DocumentIntelligenceOptions options,
+        IConfiguration configuration,
+        TokenCredential credential,
+        ILogger<DataverseIndexSyncService> logger,
+        (SearchClient Search, SearchIndexClient Index) searchClients)
     {
         _httpClient = httpClient;
-        _options = options.Value;
+        _options = options;
         _configuration = configuration;
         _logger = logger;
         _credential = credential;
+        _searchClient = searchClients.Search;
+        _indexClient = searchClients.Index;
 
         // Initialize Dataverse connection
         var dataverseUrl = configuration["Dataverse:ServiceUrl"]
@@ -75,24 +65,36 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
         _apiUrl = $"{dataverseUrl.TrimEnd('/')}/api/data/v9.2";
 
-        _httpClient.BaseAddress = new Uri(_apiUrl);
+        // The trailing slash keeps "v9.2" in every relative request: without it the base's last segment is replaced, and a read of
+        // "sprk_matters" goes to /api/data/sprk_matters.
+        _httpClient.BaseAddress = new Uri(_apiUrl + "/");
         _httpClient.DefaultRequestHeaders.Add("OData-MaxVersion", "4.0");
         _httpClient.DefaultRequestHeaders.Add("OData-Version", "4.0");
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        // The same Prefer the scheduled job sends: lookup names arrive as formatted values, so a MergeOrUpload from this path carries the
+        // organizations and people the job wrote instead of emptying them (task 042). Page size is not set here, as before.
+        _httpClient.DefaultRequestHeaders.Add("Prefer", RecordSyncJob.FormattedValuePreference);
 
+        _logger.LogInformation("Initialized DataverseIndexSyncService for index {IndexName}", _options.AiSearchIndexName);
+    }
+
+    private static (SearchClient Search, SearchIndexClient Index) CreateSearchClients(
+        DocumentIntelligenceOptions options,
+        IConfiguration configuration,
+        TokenCredential credential)
+    {
         // Initialize Azure AI Search clients
-        var searchEndpoint = _options.AiSearchEndpoint
+        var searchEndpoint = options.AiSearchEndpoint
             ?? throw new InvalidOperationException("DocumentIntelligence:AiSearchEndpoint is required for record matching");
         // auth-v4 task 053 (FR-E4): the key is optional now - absent selects Entra (managed identity)
         // via the shared SearchClientFactory. It previously threw, which made the admin key mandatory.
-        var searchKey = _options.AiSearchKey;
+        var searchKey = options.AiSearchKey;
 
-        _searchClient = Sprk.Bff.Api.Infrastructure.Auth.SearchClientFactory.CreateSearchClient(
-            new Uri(searchEndpoint), _options.AiSearchIndexName, searchKey, configuration, credential);
-        _indexClient = Sprk.Bff.Api.Infrastructure.Auth.SearchClientFactory.CreateIndexClient(
-            new Uri(searchEndpoint), searchKey, configuration, credential);
-
-        _logger.LogInformation("Initialized DataverseIndexSyncService for index {IndexName}", _options.AiSearchIndexName);
+        return (
+            Sprk.Bff.Api.Infrastructure.Auth.SearchClientFactory.CreateSearchClient(
+                new Uri(searchEndpoint), options.AiSearchIndexName, searchKey, configuration, credential),
+            Sprk.Bff.Api.Infrastructure.Auth.SearchClientFactory.CreateIndexClient(
+                new Uri(searchEndpoint), searchKey, configuration, credential));
     }
 
     private async Task EnsureAuthenticatedAsync(CancellationToken ct)
@@ -107,11 +109,15 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         }
     }
 
+    /// <summary>The record types an admin sync accepts: the scheduled job's catalogue, so there is one list of what the index holds.</summary>
+    private static EntityConfig? FindEntity(string entityName) =>
+        RecordSyncJob.Entities.FirstOrDefault(e => string.Equals(e.EntityLogicalName, entityName, StringComparison.Ordinal));
+
     public async Task<IndexSyncResult> BulkSyncAsync(IEnumerable<string>? recordTypes = null, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
         var result = new IndexSyncResult();
-        var typesToSync = recordTypes?.ToList() ?? SupportedEntities.Keys.ToList();
+        var typesToSync = recordTypes?.ToList() ?? RecordSyncJob.Entities.Select(e => e.EntityLogicalName).ToList();
 
         _logger.LogInformation("Starting bulk sync for record types: {Types}", string.Join(", ", typesToSync));
 
@@ -119,11 +125,12 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         {
             await EnsureAuthenticatedAsync(cancellationToken);
 
-            var allDocuments = new List<SearchIndexDocument>();
+            var allDocuments = new List<RecordSearchDocument>();
 
             foreach (var entityName in typesToSync)
             {
-                if (!SupportedEntities.TryGetValue(entityName, out var config))
+                var config = FindEntity(entityName);
+                if (config is null)
                 {
                     _logger.LogWarning("Unsupported entity type: {EntityName}", entityName);
                     result.Errors.Add($"Unsupported entity type: {entityName}");
@@ -132,7 +139,7 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
                 try
                 {
-                    var documents = await FetchAndTransformRecordsAsync(entityName, config, null, cancellationToken);
+                    var documents = await FetchAndTransformRecordsAsync(config, null, cancellationToken);
                     allDocuments.AddRange(documents);
                     result.RecordsByType[entityName] = documents.Count;
                     _logger.LogInformation("Fetched {Count} records for {EntityName}", documents.Count, entityName);
@@ -149,7 +156,7 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
             // Upload to search index in batches
             if (allDocuments.Count > 0)
             {
-                var indexed = await UploadDocumentsAsync(allDocuments, cancellationToken);
+                var indexed = await UploadViaSharedWriterAsync(allDocuments, cancellationToken);
                 result.RecordsIndexed = indexed;
                 result.RecordsFailed = allDocuments.Count - indexed;
             }
@@ -177,7 +184,7 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
     {
         var stopwatch = Stopwatch.StartNew();
         var result = new IndexSyncResult();
-        var typesToSync = recordTypes?.ToList() ?? SupportedEntities.Keys.ToList();
+        var typesToSync = recordTypes?.ToList() ?? RecordSyncJob.Entities.Select(e => e.EntityLogicalName).ToList();
 
         _logger.LogInformation("Starting incremental sync since {Since} for types: {Types}", since, string.Join(", ", typesToSync));
 
@@ -185,18 +192,19 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         {
             await EnsureAuthenticatedAsync(cancellationToken);
 
-            var allDocuments = new List<SearchIndexDocument>();
+            var allDocuments = new List<RecordSearchDocument>();
 
             foreach (var entityName in typesToSync)
             {
-                if (!SupportedEntities.TryGetValue(entityName, out var config))
+                var config = FindEntity(entityName);
+                if (config is null)
                 {
                     continue;
                 }
 
                 try
                 {
-                    var documents = await FetchAndTransformRecordsAsync(entityName, config, since, cancellationToken);
+                    var documents = await FetchAndTransformRecordsAsync(config, since, cancellationToken);
                     allDocuments.AddRange(documents);
                     result.RecordsByType[entityName] = documents.Count;
                 }
@@ -211,7 +219,7 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
             if (allDocuments.Count > 0)
             {
-                var indexed = await UploadDocumentsAsync(allDocuments, cancellationToken);
+                var indexed = await UploadViaSharedWriterAsync(allDocuments, cancellationToken);
                 result.RecordsIndexed = indexed;
                 result.RecordsFailed = allDocuments.Count - indexed;
             }
@@ -233,7 +241,8 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
 
     public async Task SyncRecordAsync(string entityName, Guid recordId, CancellationToken cancellationToken = default)
     {
-        if (!SupportedEntities.TryGetValue(entityName, out var config))
+        var config = FindEntity(entityName);
+        if (config is null)
         {
             _logger.LogWarning("Cannot sync unsupported entity type: {EntityName}", entityName);
             return;
@@ -251,12 +260,20 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         }
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
-        var record = JsonDocument.Parse(json).RootElement;
+        using var parsed = JsonDocument.Parse(json);
 
-        var document = TransformToDocument(entityName, config, record);
-        await _searchClient.MergeOrUploadDocumentsAsync(new[] { document }, cancellationToken: cancellationToken);
+        var document = RecordSyncJob.MapToSearchDocument(parsed.RootElement, config, TenantId());
+        var accepted = await RecordSyncJob.WriteBatchWithRetryAsync(
+            _searchClient, new[] { document }, entityName, _logger, TimeProvider.System, cancellationToken);
 
-        _logger.LogInformation("Synced record {EntityName}/{RecordId}", entityName, recordId);
+        if (accepted == 1)
+        {
+            _logger.LogInformation("Synced record {EntityName}/{RecordId}", entityName, recordId);
+        }
+        else
+        {
+            _logger.LogWarning("The index rejected record {EntityName}/{RecordId}", entityName, recordId);
+        }
     }
 
     public async Task RemoveRecordAsync(string entityName, Guid recordId, CancellationToken cancellationToken = default)
@@ -282,11 +299,11 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
             // customer-provisioning-orchestration-r1 §4D tenant-isolation invariant I2 / FR-29
             // (task 065): scope the facet count to this BFF's tenant. The BFF runs against a
             // single Dataverse environment which is itself tied to one Azure AD tenant; the
-            // canonical tenant source is AzureAd:TenantId (same source the write side uses at
-            // TransformToDocument line 364 when it stamps `tenantId` onto each indexed record).
+            // canonical tenant source is AzureAd:TenantId (same source the write side uses in
+            // RecordSyncJob.MapToSearchDocument when it stamps `tenantId` onto each indexed record).
             // Without this filter the status counts would include documents from other tenants
             // once the records index moves to a shared-index-multi-tenant shape.
-            var tenantId = _configuration["AzureAd:TenantId"] ?? string.Empty;
+            var tenantId = TenantId();
             var statusFilter = string.IsNullOrEmpty(tenantId)
                 ? null
                 : $"tenantId eq '{tenantId.Replace("'", "''")}'";
@@ -318,13 +335,13 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         return status;
     }
 
-    private async Task<List<SearchIndexDocument>> FetchAndTransformRecordsAsync(
-        string entityName,
+    private async Task<List<RecordSearchDocument>> FetchAndTransformRecordsAsync(
         EntityConfig config,
         DateTimeOffset? modifiedSince,
         CancellationToken cancellationToken)
     {
-        var documents = new List<SearchIndexDocument>();
+        var documents = new List<RecordSearchDocument>();
+        var tenantId = TenantId();
         var filter = modifiedSince.HasValue
             ? $"modifiedon gt {modifiedSince.Value:yyyy-MM-ddTHH:mm:ssZ}"
             : null;
@@ -343,14 +360,13 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
             response.EnsureSuccessStatusCode();
 
             var json = await response.Content.ReadAsStringAsync(cancellationToken);
-            var doc = JsonDocument.Parse(json);
+            using var doc = JsonDocument.Parse(json);
 
             if (doc.RootElement.TryGetProperty("value", out var records))
             {
                 foreach (var record in records.EnumerateArray())
                 {
-                    var searchDoc = TransformToDocument(entityName, config, record);
-                    documents.Add(searchDoc);
+                    documents.Add(RecordSyncJob.MapToSearchDocument(record, config, tenantId));
                 }
             }
 
@@ -363,111 +379,44 @@ public class DataverseIndexSyncService : IDataverseIndexSyncService
         return documents;
     }
 
-    private SearchIndexDocument TransformToDocument(string entityName, EntityConfig config, JsonElement record)
+    /// <summary>
+    /// FR-12: the tenant stamped onto each indexed record, so the records-index can enforce tenant isolation at the search layer. The BFF
+    /// runs against a single Dataverse environment which is itself tied to one Azure AD tenant; the canonical tenant source is
+    /// AzureAd:TenantId (the source <see cref="RecordSyncJob"/> uses too).
+    /// </summary>
+    private string TenantId() => _configuration["AzureAd:TenantId"] ?? string.Empty;
+
+    /// <summary>
+    /// Hands the documents to the scheduled job's writer, one batch at a time, and returns how many the index accepted. A batch that cannot
+    /// be written is logged and counted as failed, and the next batch is still tried (the admin result reports <c>RecordsFailed</c>).
+    /// </summary>
+    private async Task<int> UploadViaSharedWriterAsync(List<RecordSearchDocument> documents, CancellationToken cancellationToken)
     {
-        var recordId = GetPropertyString(record, $"{entityName}id");
-        var name = GetPropertyString(record, config.NameField);
-        var description = GetPropertyString(record, config.DescriptionField);
-        var reference = GetPropertyString(record, config.ReferenceField);
-        var modifiedOn = GetPropertyDateTime(record, "modifiedon");
-
-        // FR-12: populate tenantId from Azure AD tenant context so the records-index can
-        // enforce tenant isolation at the search layer. The BFF runs against a single
-        // Dataverse environment which is itself tied to one Azure AD tenant; the canonical
-        // tenant source is AzureAd:TenantId (matches the pattern used by Email, Workers/Office,
-        // Communication background services that lack user context).
-        var tenantId = _configuration["AzureAd:TenantId"] ?? string.Empty;
-
-        var document = new SearchIndexDocument
-        {
-            Id = $"{entityName}_{recordId}",
-            TenantId = tenantId,
-            RecordType = entityName,
-            DataverseEntityName = entityName,
-            DataverseRecordId = recordId,
-            RecordName = name,
-            RecordDescription = description,
-            LastModified = modifiedOn,
-            // Matter and project carry a matter type; other record types select no such column (empty -> null).
-            MatterTypeId = NullIfEmpty(GetPropertyString(record, "_sprk_mattertype_value"))?.ToLowerInvariant()
-        };
-
-        // Add reference number if present
-        if (!string.IsNullOrEmpty(reference))
-        {
-            document.ReferenceNumbers = new List<string> { reference };
-        }
-
-        // Build keywords from name, description, and reference
-        var keywordParts = new List<string>();
-        if (!string.IsNullOrEmpty(name)) keywordParts.Add(name);
-        if (!string.IsNullOrEmpty(reference)) keywordParts.Add(reference);
-        document.Keywords = string.Join(" ", keywordParts);
-
-        // TRACKED: GitHub #233 - Expand lookups for organization/people names
-        // For now, leave Organizations and People empty
-
-        return document;
-    }
-
-    private async Task<int> UploadDocumentsAsync(List<SearchIndexDocument> documents, CancellationToken cancellationToken)
-    {
-        const int batchSize = 1000;
         var indexed = 0;
 
-        for (var i = 0; i < documents.Count; i += batchSize)
+        foreach (var group in documents.GroupBy(d => d.RecordType, StringComparer.Ordinal))
         {
-            var batch = documents.Skip(i).Take(batchSize).ToList();
-
-            try
+            var ofType = group.ToList();
+            for (var i = 0; i < ofType.Count; i += RecordSyncJob.AiSearchBatchSize)
             {
-                var response = await _searchClient.MergeOrUploadDocumentsAsync(batch, cancellationToken: cancellationToken);
-                indexed += response.Value.Results.Count(r => r.Succeeded);
+                var batch = ofType.GetRange(i, Math.Min(RecordSyncJob.AiSearchBatchSize, ofType.Count - i));
 
-                var failed = response.Value.Results.Where(r => !r.Succeeded).ToList();
-                if (failed.Any())
+                try
                 {
-                    foreach (var failure in failed.Take(5))
-                    {
-                        _logger.LogWarning("Failed to index document {Key}: {Error}", failure.Key, failure.ErrorMessage);
-                    }
+                    indexed += await RecordSyncJob.WriteBatchWithRetryAsync(
+                        _searchClient, batch, group.Key, _logger, TimeProvider.System, cancellationToken);
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to upload batch starting at index {Index}", i);
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to upload a batch of {Count} {EntityName} documents starting at {Index}", batch.Count, group.Key, i);
+                }
             }
         }
 
         return indexed;
-    }
-
-    private static string? NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;
-
-    private static string GetPropertyString(JsonElement element, string propertyName)
-    {
-        return element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String
-            ? prop.GetString() ?? string.Empty
-            : string.Empty;
-    }
-
-    private static DateTimeOffset? GetPropertyDateTime(JsonElement element, string propertyName)
-    {
-        if (element.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String)
-        {
-            var str = prop.GetString();
-            if (DateTimeOffset.TryParse(str, out var dt))
-                return dt;
-        }
-        return null;
-    }
-
-    private class EntityConfig
-    {
-        public string EntitySetName { get; set; } = string.Empty;
-        public string NameField { get; set; } = string.Empty;
-        public string DescriptionField { get; set; } = string.Empty;
-        public string ReferenceField { get; set; } = string.Empty;
-        public string SelectFields { get; set; } = string.Empty;
     }
 }

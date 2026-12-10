@@ -8,6 +8,7 @@ export { FilterPanel } from './FilterPanel';
 export { ResultsList } from './ResultsList';
 export { EmptyState } from './EmptyState';
 export { ErrorState } from './ErrorState';
+export { AccessNoticeBar } from './AccessNoticeBar';
 export { ResultCard } from './ResultCard';
 export { SimilarityBadge } from './SimilarityBadge';
 export { HighlightedSnippet } from './HighlightedSnippet';

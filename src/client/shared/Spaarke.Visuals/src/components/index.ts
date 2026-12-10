@@ -22,6 +22,7 @@
 
 export * from './BarChart';
 export * from './CalendarVisual';
+export * from './ChartThemeBridge';
 export * from './DonutChart';
 export * from './DueDateCard';
 export * from './DueDateCardList';

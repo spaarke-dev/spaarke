@@ -111,6 +111,13 @@ internal static class IlCallScan
     /// that compares these by METADATA identity (<see cref="MemberInfo.HasSameMetadataDefinitionAs"/>) cannot be
     /// satisfied by an overload that shares a pinned method's name (task 132 verifier seed N2).
     /// </summary>
+    /// <remarks>
+    /// The answer for a compiler-generated type depends on that type alone, so it is computed once per type and kept
+    /// for the life of the test process (<see cref="NestedOwners"/>). Before this cache, every IL reference made from a
+    /// closure or state machine re-read <see cref="StateMachineAttribute"/> off every method of the outermost type, and
+    /// that lookup was most of the arch suite's run time (bff-test-host-sharing-r1 design §13, R1).
+    /// <c>IlCallScanSourceMethodCacheTests</c> pins the cached answer to the uncached one for every nested type the IL guards scan.
+    /// </remarks>
     internal static MethodBase? SourceMethod(Type caller, MethodBase callerMethod)
     {
         var outermost = Outermost(caller);
@@ -119,6 +126,25 @@ internal static class IlCallScan
             return callerMethod;
         }
 
+        return NestedOwners.GetOrAdd(caller, NestedOwner);
+    }
+
+    /// <summary>
+    /// The per-process cache behind <see cref="SourceMethod"/>, keyed by the calling nested type exactly as passed (a
+    /// definition or a constructed generic type). It lives in this test process's memory only: nothing on disk, nothing
+    /// shared between processes or sessions.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, MethodBase?> NestedOwners = new();
+
+    /// <summary>
+    /// The outermost type's own method that the compiler-generated type <paramref name="caller"/> was built from — the
+    /// method whose <see cref="StateMachineAttribute"/> names its definition — or <c>null</c> (a lambda's closure, or a
+    /// state machine of a method declared on a nested type). The lookup <see cref="SourceMethod"/> always did; only the
+    /// caching is new.
+    /// </summary>
+    private static MethodBase? NestedOwner(Type caller)
+    {
+        var outermost = Outermost(caller);
         var stateMachine = caller.IsGenericType ? caller.GetGenericTypeDefinition() : caller;
         var owner = WithNested(outermost)
             .SelectMany(t => t.GetMethods(Declared))

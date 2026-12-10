@@ -52,6 +52,15 @@ public class RefileWriterUnfileRuleGuardTests
         new NeverUnfilesEntry(typeof(DocumentRefileCore), nameof(DocumentRefileCore.RefileAsync),
             "The document re-file core: re-files a sprk_document only (EntityLogicalName is the literal sprk_document), never a " +
             "communication."),
+        // Task 158 part 3f, defect a (word-add-in-r1, uac-r2 2026-12-07): a plain writer's move of the regarding pair, routed to the
+        // one owner path.
+        new NeverUnfilesEntry(typeof(EmailDocumentFilingMirror), "ReparentPairMoveAsync",
+            "A plain writer's change of a communication that moves its regarding pair, routed to ReparentAsync so the new primary " +
+            "decides the owner. A plain writer reaches EmailDocumentFilingMirror.AroundPlainWriteAsync only when its change moves no " +
+            "ownership-parent lookup and clears none, except the inbound engine's write to a row it just created " +
+            "(IncomingAssociationResolver.ApplyToNewRecordAsync), which only adds lookups (KeepCreator). So no parent the row is " +
+            "filed under is taken away and it is never unfiled; it carries the plain writer's own WhenUnfiled, and the plain write " +
+            "applied no unfile rule before the routing either."),
     };
 
     private const string UnfiledOwnershipForMember = $"{nameof(DirectMessageOwnerStep)}.{nameof(DirectMessageOwnerStep.UnfiledOwnershipFor)}";

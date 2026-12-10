@@ -28,15 +28,15 @@ import type { ILookupItem } from '../../types/LookupTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { readSseStream, parseSseEvent } from '../../hooks/useSseStream';
 import { EntityCreationService } from '../../services/EntityCreationService';
-import type {
-  IUploadProgress,
-  AuthenticatedFetchFn,
-  IUserBuCascadeDefaults,
-} from '../../services/EntityCreationService';
+import type { IUploadProgress, AuthenticatedFetchFn } from '../../services/EntityCreationService';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { createRecordViaBffWithWarnings } from '../../utils/adapters/bffChildWriteAdapter';
 import { cleanGuid, discoverNavProps, toNavPropMap } from '../../services/PolymorphicResolverService';
-import { sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import {
+  attachWizardFilesToEmail,
+  emailAttachesWizardFiles,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IComposedEmail } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -123,7 +123,6 @@ function _resolveNavProp(navPropMap: Record<string, string>, columnLogical: stri
 export class MatterService {
   private readonly _dataService: IDataService;
   private readonly _entityService: EntityCreationService;
-  private readonly _tenantId: string;
   /** Drives the BFF create (`createRecordViaBffWithWarnings`) and the post-create access sync in `createMatter`. */
   private readonly _authenticatedFetch: AuthenticatedFetchFn;
   private readonly _bffBaseUrl: string;
@@ -134,14 +133,11 @@ export class MatterService {
     bffBaseUrl: string,
     private readonly _containerId?: string,
     /**
-     * AAD tenant ID. Required to trigger post-upload RAG indexing via
-     * `EntityCreationService.indexUploadedFiles()`. When omitted or empty,
-     * the file upload still succeeds but indexing is skipped with a warning.
-     * Provided by the host solution (e.g. `config.tenantId` in main.tsx).
+     * AAD tenant ID. No longer read: the server queues post-upload RAG indexing (bff-performance-r1, FR-02), so the
+     * client sends no index request. Kept so existing hosts keep compiling.
      */
-    tenantId?: string
+    _tenantId?: string
   ) {
-    this._tenantId = tenantId ?? '';
     this._dataService = dataService;
     this._authenticatedFetch = authenticatedFetch;
     this._bffBaseUrl = bffBaseUrl;
@@ -170,10 +166,6 @@ export class MatterService {
    * @param form Form state captured by the wizard.
    * @param uploadedFiles Files to upload to SPE after the matter is created.
    * @param followOnActions Optional follow-on workflow steps (assign counsel, etc.).
-   * @param _cascadeDefaults Optional BU-derived defaults. Accepted so existing hosts keep compiling, but
-   *   not read: it is never written onto the matter (the index columns are the server's, FR-38), and
-   *   the uploaded files are indexed without naming an index (the server's `FileIndexRequest` has no
-   *   `searchIndexName`; the index follows the content type, FR-40).
    * @param onUploadProgress Optional callback fired during SPE file uploads.
    * @param association Optional parent record selected via the wizard's AssociateToStep
    *   (Project/Account today; same-entity Matter parents are not precluded, ADR-024). It is sent to
@@ -185,7 +177,6 @@ export class MatterService {
     form: ICreateMatterFormState,
     uploadedFiles: IUploadedFile[],
     followOnActions: IFollowOnActions,
-    _cascadeDefaults?: IUserBuCascadeDefaults,
     onUploadProgress?: (progress: IUploadProgress) => void,
     association?: AssociationResult | null
   ): Promise<ICreateMatterResult> {
@@ -294,102 +285,48 @@ export class MatterService {
     // backstop). So there is no client access sync here (task 021 fix round 1; the work-assignment wizard dropped its call
     // the same way, task 046) and an assigned attorney or paralegal may see the matter a moment after the wizard closes.
 
-    // -- Step 2: Upload files to SPE via BFF + create document records --
+    // -- Steps 2 and 3, overlapped (bff-performance-r1 FR-03, task 033) --
     //
-    // Task 076: the upload is keyed on the MATTER, not on a container this service resolved when the
-    // wizard opened. The `&& this._containerId` guard is gone with it — it made the upload silently
-    // depend on a client-side lookup that is no longer consulted, so retaining it would skip uploads
-    // for a caller whose BU happens to have no container stamped even though the server can resolve
-    // one from the matter itself.
-    if (uploadedFiles.length > 0) {
-      const uploadResult = await this._entityService.uploadFilesToSpe(
-        'sprk_matter',
-        matterId,
-        uploadedFiles,
-        onUploadProgress
-      );
+    // Each step starts as soon as its own inputs exist: the files' chains (upload → document → attach per file) and the
+    // follow-on actions run together once the matter exists. A send that attaches wizard files waits for their documents;
+    // a send without them never does. "Distribute summary" and "send email" go out together. Both sends are filed under
+    // the matter, so — as before — they start after the counsel update when that is chosen. Warnings are collected per
+    // step and pushed below in the order the steps used to run, whatever order they finish in.
+    const filesStep = this._fileWizardDocuments(matterId, form, uploadedFiles, onUploadProgress);
+    const counselStep = followOnActions.assignCounsel
+      ? this._assignCounsel(matterId, followOnActions.assignCounsel, navPropMap)
+      : Promise.resolve(undefined);
+    const draftSummary = followOnActions.draftSummary;
+    const summaryStep = draftSummary
+      ? counselStep.then(() => this._distributeSummary(matterId, form.matterName, draftSummary))
+      : Promise.resolve(undefined);
+    const sendEmail = followOnActions.sendEmail;
+    const emailStep = sendEmail
+      ? (emailAttachesWizardFiles(sendEmail.email, uploadedFiles)
+          ? Promise.all([counselStep, filesStep]).then(([, files]) => files.documentIdByFileId)
+          : counselStep.then(() => ({}))
+        ).then(documentIdByFileId =>
+          this._sendFollowOnEmail(matterId, form, uploadedFiles, sendEmail, documentIdByFileId)
+        )
+      : Promise.resolve(undefined);
 
-      if (!uploadResult.success) {
-        warnings.push(
-          `File upload failed (${uploadResult.failureCount} of ${uploadedFiles.length}). ` +
-            'Files can be added from the matter record.'
-        );
-      } else if (uploadResult.uploadedFiles.length > 0) {
-        // Discover nav-prop for sprk_document -> sprk_matter lookup
-        const docNavProps = toNavPropMap(await discoverNavProps('sprk_document'));
-        const docMatterNavProp = _resolveNavProp(docNavProps, 'sprk_matter');
+    // Every step settles before any result is read, so no request is left running behind a returned result.
+    await Promise.allSettled([filesStep, counselStep, summaryStep, emailStep]);
+    const files = await filesStep;
+    const counselResult = await counselStep;
+    const summaryResult = await summaryStep;
+    const emailWarnings = await emailStep;
+    // The Document Profile requests went out when the last document existed; the Finish ends after them.
+    await files.documentProfile;
 
-        // Create sprk_document records linking uploaded files to the matter
-        const linkResult = await this._entityService.createDocumentRecords(
-          'sprk_matters',
-          matterId,
-          docMatterNavProp,
-          uploadResult.uploadedFiles,
-          {
-            // No `containerId`: `sprk_graphdriveid` now comes from the drive the SERVER reported on
-            // each upload result, which is the only value that can be trusted to say where the bytes
-            // actually landed.
-            parentRecordName: form.matterName.trim(),
-          }
-        );
-        if (linkResult.warnings.length > 0) {
-          warnings.push(...linkResult.warnings);
-        }
-
-        // -- Step 2b: Trigger RAG indexing for uploaded files --
-        // Uses the canonical sync-OBO path via `SdapApiClient.indexFile()` (`services/sdap`).
-        // Non-fatal — failures are surfaced as warnings; the matter + documents are already saved.
-        const indexingWarnings = await this._entityService.indexUploadedFiles(
-          uploadResult.uploadedFiles,
-          this._tenantId,
-          {
-            entityType: 'sprk_matter',
-            entityId: matterId,
-            entityName: form.matterName.trim(),
-          },
-          linkResult.createdDocumentIds
-        );
-        if (indexingWarnings.length > 0) {
-          warnings.push(...indexingWarnings);
-        }
-      }
-
-      if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
-        warnings.push(
-          `${uploadResult.failureCount} file(s) failed to upload: ` +
-            uploadResult.errors.map(e => e.fileName).join(', ')
-        );
-      }
+    warnings.push(...files.warnings);
+    if (counselResult && !counselResult.success) {
+      warnings.push(counselResult.warning ?? 'Failed to assign counsel. Please assign manually.');
     }
-    // There is no "upload skipped, no SPE container" branch: since task 076 the upload does not depend on `_containerId`,
-    // so a caller with files always reaches the upload above (the old `else if` was unreachable).
-
-    // -- Step 3: Follow-on actions --
-    if (followOnActions.assignCounsel) {
-      const counselResult = await this._assignCounsel(matterId, followOnActions.assignCounsel, navPropMap);
-      if (!counselResult.success) {
-        warnings.push(counselResult.warning ?? 'Failed to assign counsel. Please assign manually.');
-      }
+    if (summaryResult && !summaryResult.success) {
+      warnings.push(summaryResult.warning ?? 'Failed to distribute summary email. Please send manually.');
     }
-
-    if (followOnActions.draftSummary) {
-      const summaryResult = await this._distributeSummary(matterId, form.matterName, followOnActions.draftSummary);
-      if (!summaryResult.success) {
-        warnings.push(summaryResult.warning ?? 'Failed to distribute summary email. Please send manually.');
-      }
-    }
-
-    if (followOnActions.sendEmail) {
-      const emailResult = await sendComposedEmail(followOnActions.sendEmail.email, {
-        associations: [{ entityType: 'sprk_matter', entityId: matterId, entityName: form.matterName.trim() }],
-        authenticatedFetch: this._authenticatedFetch,
-        bffBaseUrl: this._bffBaseUrl,
-        onResolveShareLink: followOnActions.sendEmail.onResolveShareLink,
-      });
-      if (!emailResult.success) {
-        warnings.push(emailResult.warning ?? 'The email was not sent. Send it from the matter.');
-      }
-    }
+    if (emailWarnings) warnings.push(...emailWarnings);
 
     return {
       status: warnings.length > 0 ? 'partial' : 'success',
@@ -400,6 +337,94 @@ export class MatterService {
   }
 
   // -- Private helpers --
+
+  /**
+   * Upload the wizard files against the matter and file each as a `sprk_document` under it, one chain per file
+   * (`uploadAndCreateDocuments`). The `sprk_document` → matter nav-prop is discovered while the uploads run. Returns the
+   * step's warnings in the order the step always produced them, the document per wizard file (#3897: the Finish email
+   * attaches the chosen ones), and the Document Profile requests to await.
+   *
+   * Task 076: the upload is keyed on the MATTER, not on a container this service resolved when the wizard opened, so a
+   * caller whose business unit has no container stamped still uploads: the server resolves one from the matter itself.
+   * No indexing call (bff-performance-r1, FR-02): the server queues the RAG indexing job when a file is attached to its
+   * document, and a final failure reaches the uploader as a notification.
+   */
+  private async _fileWizardDocuments(
+    matterId: string,
+    form: ICreateMatterFormState,
+    uploadedFiles: IUploadedFile[],
+    onUploadProgress: ((progress: IUploadProgress) => void) | undefined
+  ): Promise<{ warnings: string[]; documentIdByFileId: Record<string, string>; documentProfile: Promise<void> }> {
+    const warnings: string[] = [];
+    if (uploadedFiles.length === 0) {
+      return { warnings, documentIdByFileId: {}, documentProfile: Promise.resolve() };
+    }
+
+    const {
+      upload: uploadResult,
+      documents: linkResult,
+      documentProfile,
+    } = await this._entityService.uploadAndCreateDocuments(
+      { entityLogicalName: 'sprk_matter', recordId: matterId },
+      uploadedFiles,
+      {
+        parentEntityName: 'sprk_matters',
+        parentEntityId: matterId,
+        // Discovered during the uploads; each document create waits for it.
+        navigationProperty: discoverNavProps('sprk_document').then(entries =>
+          _resolveNavProp(toNavPropMap(entries), 'sprk_matter')
+        ),
+        // No `containerId`: `sprk_graphdriveid` comes from the drive the SERVER reported on each upload result,
+        // which is the only value that can be trusted to say where the bytes actually landed.
+        options: { parentRecordName: form.matterName.trim() },
+      },
+      onUploadProgress
+    );
+
+    if (!uploadResult.success) {
+      warnings.push(
+        `File upload failed (${uploadResult.failureCount} of ${uploadedFiles.length}). ` +
+          'Files can be added from the matter record.'
+      );
+    } else if (linkResult.warnings.length > 0) {
+      warnings.push(...linkResult.warnings);
+    }
+
+    if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
+      warnings.push(
+        `${uploadResult.failureCount} file(s) failed to upload: ` + uploadResult.errors.map(e => e.fileName).join(', ')
+      );
+    }
+
+    return { warnings, documentIdByFileId: linkResult.documentIdByClientFileId ?? {}, documentProfile };
+  }
+
+  /**
+   * The Finish email (task 182, D-219) with the wizard files the user kept attached as the documents created from them
+   * (#3897). A chosen file whose upload or document create failed is left out and named in a warning. Returns the
+   * warnings in their old order: the left-out files, then a failed send.
+   */
+  private async _sendFollowOnEmail(
+    matterId: string,
+    form: ICreateMatterFormState,
+    uploadedFiles: IUploadedFile[],
+    sendEmail: NonNullable<IFollowOnActions['sendEmail']>,
+    documentIdByFileId: Record<string, string>
+  ): Promise<string[]> {
+    const warnings: string[] = [];
+    const withFiles = attachWizardFilesToEmail(sendEmail.email, uploadedFiles, documentIdByFileId);
+    if (withFiles.warning) warnings.push(withFiles.warning);
+    const emailResult = await sendComposedEmail(withFiles.email, {
+      associations: [{ entityType: 'sprk_matter', entityId: matterId, entityName: form.matterName.trim() }],
+      authenticatedFetch: this._authenticatedFetch,
+      bffBaseUrl: this._bffBaseUrl,
+      onResolveShareLink: sendEmail.onResolveShareLink,
+    });
+    if (!emailResult.success) {
+      warnings.push(emailResult.warning ?? 'The email was not sent. Send it from the matter.');
+    }
+    return warnings;
+  }
 
   private async _assignCounsel(
     matterId: string,

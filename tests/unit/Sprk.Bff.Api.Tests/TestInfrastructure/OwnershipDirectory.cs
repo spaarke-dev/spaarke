@@ -63,6 +63,9 @@ internal sealed class OwnershipDirectory
 
     /// <summary>R4b-2: team membership rows (teamid, systemuserid).</summary>
     private readonly List<(Guid TeamId, Guid SystemUserId)> _memberships = new();
+
+    /// <summary>uac-r2 191e: team role rows (teamid, roleid); the External Collaborators unit lookup reads its default team's.</summary>
+    private readonly List<(Guid TeamId, Guid RoleId)> _teamRoles = new();
     private bool _ignoreAssignments;
 
     public List<string> QueriedEntities { get; } = new();
@@ -289,6 +292,21 @@ internal sealed class OwnershipDirectory
         // Pass 2 (K2): and its type and stamped pair, read the way the writers read them.
         foreach (var (column, value) in RecordReparent.UnfileRuleColumnsWrittenIn(entity, payload))
             changes[column] = value;
+        // spaarkeai-word-add-in-r1 task 158 part 3b: a communication's association status lands too (an option value, or null),
+        // so the mirror re-reads C confirmed (or not) after a status-only PATCH.
+        foreach (var (column, value) in payload)
+        {
+            if (!string.Equals(column, "sprk_associationstatus", StringComparison.Ordinal))
+                continue;
+            changes[column] = value switch
+            {
+                System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } n => new OptionSetValue(n.GetInt32()),
+                int v => new OptionSetValue(v),
+                OptionSetValue o => o,
+                _ => null,
+            };
+        }
+
         Write(entity, id, changes);
     }
 
@@ -534,6 +552,13 @@ internal sealed class OwnershipDirectory
         return this;
     }
 
+    /// <summary>uac-r2 191e: <paramref name="teamId"/> holds the security role <paramref name="roleId"/>.</summary>
+    public OwnershipDirectory WithTeamRole(Guid teamId, Guid roleId)
+    {
+        _teamRoles.Add((teamId, roleId));
+        return this;
+    }
+
     /// <summary>R4b-2: <paramref name="systemUserId"/> is a member of <paramref name="teamId"/>.</summary>
     public OwnershipDirectory WithTeamMember(Guid teamId, Guid systemUserId)
     {
@@ -606,6 +631,9 @@ internal sealed class OwnershipDirectory
                 .Select(b => b.Parent is { } parent
                     ? new Entity("businessunit", b.BusinessUnitId) { ["name"] = b.Name, ["parentbusinessunitid"] = new EntityReference("businessunit", parent) }
                     : new Entity("businessunit", b.BusinessUnitId) { ["name"] = b.Name }),
+            "teamroles" => _teamRoles
+                .Where(r => Matches(conditions, "teamid", r.TeamId))
+                .Select(r => new Entity("teamroles", Guid.NewGuid()) { ["teamid"] = r.TeamId, ["roleid"] = r.RoleId }),
             "teammembership" => _memberships
                 .Where(m => Matches(conditions, "teamid", m.TeamId))
                 .Select(m => new Entity("teammembership", Guid.NewGuid()) { ["systemuserid"] = m.SystemUserId }),

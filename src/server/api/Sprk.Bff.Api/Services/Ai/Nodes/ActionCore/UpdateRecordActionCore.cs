@@ -419,9 +419,57 @@ internal sealed class UpdateRecordActionCore
         var refiled = false;
         RecordOwnerResolution? refiledBy = null;
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller = null;
+        RecordOwnerResolution? plainFiling = null;
         if (parentChanges.Count == 0)
         {
-            await Patch(cancellationToken);
+            // Task 158 part 3e (owner 2026-12-06, option A): a write of a communication's filing that moves no parent — a regarding
+            // lookup that is no ownership parent, the regarding pair, or the association status — runs the email-document mirror's
+            // session around it, with the person this update runs AS (none for a system run: the mirror's no-person rule). The
+            // mirror is Scoped and this core's constructor is frozen (task 031), so it comes from a scope; a host without it
+            // writes alone, as every plain writer does.
+            var regardingLinks = RecordReparent.RegardingLinksSetIn(input.EntityLogicalName, updatePayload);
+            var status = RecordReparent.AssociationStatusSetIn(input.EntityLogicalName, updatePayload);
+            var pair = RecordReparent.RegardingPairWrittenIn(input.EntityLogicalName, updatePayload);
+            using var mirrorScope = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(input.EntityLogicalName)
+                                    && (regardingLinks.Count > 0 || status is not null || pair.SetsEither)
+                ? _scopeFactory.CreateScope()
+                : null;
+            if (mirrorScope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>() is { } mirror)
+            {
+                plainFiling = await mirror.AroundPlainWriteAsync(
+                    new RecordReparent
+                    {
+                        EntityLogicalName = input.EntityLogicalName,
+                        RecordId = input.RecordId,
+                        ParentChanges = parentChanges,
+                        RegardingLinksSet = regardingLinks,
+                        AssociationStatusSet = status,
+                        RegardingPairWritten = pair,
+                        SecureExitCaller = input.ImpersonateSystemUserId is { } person
+                            ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
+                                person, mirrorScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>())
+                            : null,
+                    },
+                    current: null,
+                    async token =>
+                    {
+                        await Patch(token).ConfigureAwait(false);
+                        return true;
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (plainFiling.IsRefused)
+                {
+                    // As the re-file below answers the mirror's refusal: nothing was written.
+                    throw plainFiling.MirrorTargetUnavailable
+                        ? DataverseUpdateHandler.RecordNotFoundRefusal(
+                            input.EntityLogicalName, input.ImpersonateSystemUserId, refersToOtherRecord: true)
+                        : new RecordOwnerUnresolvedException(input.EntityLogicalName, plainFiling);
+                }
+            }
+            else
+            {
+                await Patch(cancellationToken);
+            }
         }
         else
         {
@@ -442,6 +490,14 @@ internal sealed class UpdateRecordActionCore
                         input.EntityLogicalName, actsForAPerson: input.ImpersonateSystemUserId is not null, directOwner),
                     RegardingLinksSet = RecordReparent.RegardingLinksSetIn(input.EntityLogicalName, updatePayload),
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(input.EntityLogicalName, updatePayload),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(input.EntityLogicalName, updatePayload),
+                    // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing PATCH's signal,
+                    // so the mirror runs and finishes (a marker C carries is cleared).
+                    // Task 158 (review): the status the update SETS is carried too, so the mirror judges the row with the status it
+                    // is saved with (a write that sets Resolved and sends any null moves no parent but takes this branch).
+                    AssociationStatusSet = RecordReparent.AssociationStatusSetIn(input.EntityLogicalName, updatePayload),
+                    AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(input.EntityLogicalName, updatePayload),
                     // Task 146 c1-r1, owner round 13 item 8: a move out of a secure root (F3) is asked of the user this
                     // update IMPERSONATES — the person it acts for — with RetrievePrincipalAccess asked as that user. An
                     // update that impersonates nobody (a system run's playbook node) passes no caller and is refused such
@@ -455,7 +511,13 @@ internal sealed class UpdateRecordActionCore
                 cancellationToken).ConfigureAwait(false);
             if (reparent.IsRefused)
             {
-                throw new RecordOwnerUnresolvedException(input.EntityLogicalName, reparent);
+                // Task 154 (review M5, R1-K2): a record the communication's email documents would be filed to that the person may
+                // not read or append to is answered as a record this update refers to that is not found (the body a missing bind
+                // target gets), as the generic update handler answers it.
+                throw reparent.MirrorTargetUnavailable
+                    ? DataverseUpdateHandler.RecordNotFoundRefusal(
+                        input.EntityLogicalName, input.ImpersonateSystemUserId, refersToOtherRecord: true)
+                    : new RecordOwnerUnresolvedException(input.EntityLogicalName, reparent);
             }
 
             // Piece 3b: an unfiled Direct message returns to the Direct team now, before the step after the re-file.
@@ -497,6 +559,16 @@ internal sealed class UpdateRecordActionCore
         await Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessMaterializer.RunAfterWriteAsync(
             _scopeFactory, input.EntityLogicalName, input.RecordId, updatePayload.Keys, grantorOid: null, _logger,
             cancellationToken).ConfigureAwait(false);
+
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+        // re-filed with it fails the node AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
+        // refusal contract its callers already report (a stable code and a fixed sentence that names no record).
+        if (refiledBy?.DocumentFilingUnfinished == true || plainFiling?.DocumentFilingUnfinished == true)
+        {
+            throw new RecordOwnerUnresolvedException(
+                input.EntityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
+        }
 
         return updatePayload.Keys.ToArray();
     }

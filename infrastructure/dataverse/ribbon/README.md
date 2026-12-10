@@ -7,8 +7,8 @@ This folder contains all Ribbon XML customizations for Spaarke entity forms and 
 ```
 ribbon/
 ├── README.md                          # This file
-├── sprk_ThemeMenuRibbon.xml           # Application-level theme menu ribbon
-├── ApplicationRibbon/                 # dev ApplicationRibbon export, FR-02; source for the global Theme action
+├── ThemeSwitch/                       # The ONE Light/Dark Theme switch definition, its table list, the merge script and tests' fixtures
+├── ApplicationRibbon/                 # dev ApplicationRibbon export, FR-02 (holds the other global actions; the global Theme action is removed by ThemeSwitch/)
 │   └── Other/
 │       ├── Customizations.xml
 │       ├── RibbonCustomization.xml    # pac unpack puts the application RibbonDiffXml here
@@ -42,16 +42,14 @@ ribbon/
 ├── MatterRibbons/                     # sprk_matter entity ribbons
 │   ├── Entities/sprk_Matter/
 │   │   ├── Entity.xml
-│   │   └── RibbonDiff.xml             # Theme menu flyout
+│   │   └── RibbonDiff.xml             # Push Updates (the Theme switch is merged in by ThemeSwitch/)
 │   ├── Other/
 │   │   ├── Customizations.xml
 │   │   └── Solution.xml
 │   └── customizations.xml             # Wizard launcher buttons (UDSS-041)
 ├── CreatePrivilegeRibbons/            # Create-privilege rule on every create/wizard button (task 180)
-├── ProjectRibbons/                    # sprk_project entity ribbons
-│   └── customizations.xml             # Wizard launcher buttons (UDSS-042)
-└── ThemeMenuRibbons/                  # Theme menu solution package
-    └── Other/
+└── ProjectRibbons/                    # sprk_project entity ribbons
+    └── customizations.xml             # Wizard launcher buttons (UDSS-042)
 ```
 
 ## Wizard Ribbon Buttons (UDSS-041/042/043)
@@ -113,18 +111,21 @@ Examples:
 - `sprk.Wizard.Matter.Form.DisplayRule`
 - `sprk.Wizard.Matter.Form.EnableRule`
 
-## Theme Menu Ribbon
+## Theme switch (Light / Dark)
 
-The Theme Menu adds a flyout submenu to the command bar allowing users to switch between Auto, Light, and Dark themes.
+One definition, `ThemeSwitch/theme-switch.template.xml`, gives each listed table a "Dark Mode" flyout with Light and Dark on its
+home grid and main form command bar (Actions group). The table list is `ThemeSwitch/theme-switch.tables.json`; adding a table is
+one line. `ThemeSwitch/Set-ThemeSwitchRibbon.ps1` merges the definition (and the per-table command-bar standard) into a fresh
+export of each table's own ribbon. Never hand-copy the switch into a table's RibbonDiff, and never edit a per-table copy: the
+script removes and re-adds its own nodes. See `ThemeSwitch/README.md` for how to run it.
 
-### Theme Menu Prerequisites
+### Theme switch prerequisites
 
 | Web Resource | Source File | Description |
 |-------------|-------------|-------------|
-| `sprk_ThemeMenu.js` | `src/client/webresources/js/sprk_ThemeMenu.js` | Theme menu JavaScript handler |
-| `sprk_ThemeMenu16.svg` | `src/client/assets/icons/sprk_ThemeMenu16.svg` | Menu icon (16x16) |
-| `sprk_ThemeMenu32.svg` | `src/client/assets/icons/sprk_ThemeMenu32.svg` | Menu icon (32x32) |
-| `sprk_ThemeAuto16.svg` | `src/client/assets/icons/sprk_ThemeAuto16.svg` | Auto option icon |
+| `sprk_ThemeMenu.js` | `src/client/webresources/js/sprk_ThemeMenu.js` | Command and enable-rule functions |
+| `sprk_ThemeMenu16.svg` | `src/client/assets/icons/sprk_ThemeMenu16.svg` | Flyout icon (16x16) |
+| `sprk_ThemeMenu32.svg` | `src/client/assets/icons/sprk_ThemeMenu32.svg` | Flyout icon (32x32) |
 | `sprk_ThemeLight16.svg` | `src/client/assets/icons/sprk_ThemeLight16.svg` | Light option icon |
 | `sprk_ThemeDark16.svg` | `src/client/assets/icons/sprk_ThemeDark16.svg` | Dark option icon |
 
@@ -166,6 +167,7 @@ The `ribbon-edit` skill automates solution export, XML modification, and re-impo
 ## Related Files
 
 - Wizard commands JS: `src/client/webresources/js/sprk_wizard_commands.js`
+- Theme switch: `infrastructure/dataverse/ribbon/ThemeSwitch/` (script, definition, table list, README)
 - Theme Menu JS: `src/client/webresources/js/sprk_ThemeMenu.js`
 - SVG Icons: `src/client/assets/icons/`
 - Ribbon Edit Skill: `.claude/skills/ribbon-edit/SKILL.md`

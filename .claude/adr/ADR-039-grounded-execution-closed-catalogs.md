@@ -158,6 +158,8 @@ never the *accuracy or auditability of facts*.
   `coded` workflow (`ICodedWorkflow`) whose steps read their prompts from Action rows,
   invoked through a Binding (`sprk_playbookconsumer`). That is the "playbook" of product language.
 
+**Durable hosts.** A multi-step durable workflow runs on exactly one of two hosts: the BFF durable runner (intake's runner, for light durable work) or Durable Task in the rules-engine project's own host (for everything else); which host a workflow uses is decided by [ADR-052](ADR-052-workload-placement.md) §7, not here, and a coded workflow's runs are recorded on `sprk_playbookrun` either way.
+
 ### ✅ MUST (2026-11-25)
 - **MUST** build a new playbook as Actions + Bindings, with a `coded` workflow when it has more
   than one step. Control flow is code; prompts, positions and gates are data.

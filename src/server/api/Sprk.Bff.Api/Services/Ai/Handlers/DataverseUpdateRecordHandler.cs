@@ -101,6 +101,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     private readonly Sprk.Bff.Api.Services.Access.SecureRootFilingGate _rootFiling;
     private readonly Spaarke.Dataverse.IGenericEntityService? _appOnlyEntities;
     private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
+    private readonly IHttpContextAccessor? _requests;
 
     /// <param name="scopes">Task 142 (L1): the scope the Assigned-To materializer is resolved from after an update that
     /// wrote a root's "Assigned *" column. Optional for the same reason as on <c>DataverseCreateRecordHandler</c>.</param>
@@ -109,6 +110,9 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     /// optional so the test compositions keep compiling — absent, such a move fails closed.</param>
     /// <param name="directOwner">fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team
     /// (<c>OwnedChildWrite.RefileAsync</c>). Registered by the host; absent, an unfiled communication keeps its owner.</param>
+    /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
+    /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
+    /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
     public DataverseUpdateRecordHandler(
         IDataverseUserClient dataverse,
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp restamp,
@@ -117,8 +121,10 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         Sprk.Bff.Api.Services.Access.SecureRootFilingGate rootFiling,
         IServiceScopeFactory? scopes = null,
         Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
-        Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null)
+        Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
+        IHttpContextAccessor? requests = null)
     {
+        _requests = requests;
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         // Owner round 8 item 1: unconditionally registered beside the restamper (AddCoreAncestorResolver, which
         // AddToolFramework also calls), so this handler's registration gains no asymmetric dependency (§10 F.1).
@@ -232,8 +238,9 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             return ToolValidationResult.Success();
         }
 
-        var meta = await _dataverse.GetAsync(
-            $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName", cancellationToken).ConfigureAwait(false);
+        // Task 011: the same metadata path ExecuteChatAsync reads, asked once per request (ChatToolMetadataReads).
+        var meta = await ChatToolMetadataReads.For(_dataverse, _requests).GetAsync(
+            $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute", cancellationToken).ConfigureAwait(false);
         if (!meta.IsSuccess || GetString(meta.Body!.Value, "EntitySetName") is not { } entitySetName)
         {
             return ToolValidationResult.Success();
@@ -349,8 +356,11 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         try
         {
             // Entity-set resolution under the USER's token (read-handler pattern): a table
-            // invisible to the user 404s here, BEFORE any write is attempted.
-            var metaResponse = await _dataverse.GetAsync(
+            // invisible to the user 404s here, BEFORE any write is attempted. Task 011: this call's metadata reads (this one and
+            // the write mapper's) are asked once per request (ChatToolMetadataReads); every other read and the write stay on the
+            // caller's own client.
+            var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
+            var metaResponse = await metadata.GetAsync(
                 $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
@@ -407,7 +417,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 return LogOutcome(context, tablename, recordId, NothingToWrite(tool, tablename, recordId, startedAt), stopwatch);
             }
 
-            var mapped = await DataverseWriteItemMapper.MapAsync(_dataverse, tablename, item, cancellationToken).ConfigureAwait(false);
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, tablename, item, cancellationToken).ConfigureAwait(false);
             if (mapped.ValidationError is not null)
             {
                 return LogOutcome(context, tablename, recordId, Error(tool, mapped.ValidationError, ToolErrorCodes.ValidationFailed, startedAt), stopwatch);
@@ -579,6 +589,16 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                             ? "It is retried automatically within a few minutes."
                             : "Retrying will not change that on its own, so an administrator needs to review it."),
                         secured.ReasonCode ?? ToolErrorCodes.InternalError, startedAt),
+                    stopwatch);
+            }
+
+            // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+            // re-filed with it is a failed call (the communication's change stands; it is marked for task 158's pass). Names nothing.
+            if (refile.Resolution?.DocumentFilingUnfinished == true)
+            {
+                return LogOutcome(context, tablename, recordId,
+                    Error(tool, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode, startedAt),
                     stopwatch);
             }
 

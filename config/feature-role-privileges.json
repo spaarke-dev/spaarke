@@ -59,9 +59,36 @@
       "role": "Spaarke Billing Administrator",
       "table": "sprk_procedure",
       "privilege": "prvReadsprk_procedure",
-      "depth": "Deep",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Billing: Procedure override remove / preview (ebilling-r1 089e added it at Deep; ebilling-r1 task 121 raised it to Global with the D-76 Procedure grants, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedure",
+      "privilege": "prvCreatesprk_procedure",
+      "depth": "Global",
       "from": "None",
-      "feature": "Billing: Procedure override remove / preview (ebilling-r1 089e adds the same line)"
+      "feature": "Billing: Procedure create (ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedure",
+      "privilege": "prvWritesprk_procedure",
+      "depth": "Global",
+      "from": "None",
+      "feature": "Billing: Procedure edit, publish and retire (ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedureversion",
+      "privilege": "prvReadsprk_procedureversion",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Billing: Procedure version read (ebilling-r1 084f added it at Deep; task 121 raised it to Global, D-76, uac-r2 agreement e876f5b6ff)"
     },
     {
       "gap": "G6",
@@ -1128,6 +1155,118 @@
       "privilege": "prvWritesprk_invoicecorrection",
       "expectedDepth": "Deep",
       "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_aichatmessage",
+      "privilege": "prvReadsprk_AIChatMessage",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_aichatsummary",
+      "privilege": "prvReadsprk_AIChatSummary",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_playbooknoderun",
+      "privilege": "prvReadsprk_playbooknoderun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_playbookrun",
+      "privilege": "prvReadsprk_playbookrun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_aichatmessage",
+      "privilege": "prvReadsprk_AIChatMessage",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_aichatsummary",
+      "privilege": "prvReadsprk_AIChatSummary",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_playbooknoderun",
+      "privilege": "prvReadsprk_playbooknoderun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_playbookrun",
+      "privilege": "prvReadsprk_playbookrun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAppendsprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAppendTosprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvCreatesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvDeletesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvSharesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvWritesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
     }
   ]
 }

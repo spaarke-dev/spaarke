@@ -202,16 +202,31 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<GenerateProfileResult> GenerateProfileAsync(
+    public async Task<GenerateProfileResult> GenerateProfileAsync(
         Guid documentId,
         HttpContext httpContext,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
-        return _profileQueue.QueueAsync(
+
+        // Issue #3136: the request now has a job row the pane reads, so it records who asked, exactly as the save does
+        // (task 067): the creator OID ownership reads, and the caller's systemuser for sprk_initiatedby when it resolves.
+        // Resolved before anything is queued; an unresolved caller leaves sprk_initiatedby unset and ownership still reads
+        // the OID in the row's view.
+        Guid? initiatedBy = null;
+        var callerResolution = await _callerSystemUserResolver.ResolveAsync(httpContext.User, cancellationToken);
+        if (callerResolution.IsResolved
+            && Guid.TryParse(callerResolution.SystemUserId, out var systemUserId)
+            && systemUserId != Guid.Empty)
+        {
+            initiatedBy = systemUserId;
+        }
+
+        return await _profileQueue.QueueAsync(
             documentId,
             httpContext.TraceIdentifier,
-            CallerResolution.ResolveObjectId(httpContext.User));
+            CallerResolution.ResolveObjectId(httpContext.User),
+            initiatedBy);
     }
 
     /// <summary>
@@ -1301,7 +1316,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     return await CompleteVersionSaveAsync(
                         versionTarget, request, userId, httpContext, jobId, jobRecord, idempotencyKey,
-                        correlationId, contentStream, fileName, fileSize, cancellationToken);
+                        correlationId, contentStream, fileName, fileSize, initiatedBySystemUserId, cancellationToken);
                 }
 
                 // ══ TASK 025 (spaarkeai-word-add-in-r1) — REFUSE-BEFORE-UPLOAD, DOCUMENT CREATES ══════
@@ -2622,6 +2637,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         Stream content,
         string sanitizedFileName,
         long fileSize,
+        Guid? callerSystemUserId,
         CancellationToken cancellationToken)
     {
         var driveId = target.DriveId!;
@@ -2661,8 +2677,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         jobRecord = jobRecord with { Status = JobStatus.Running, Progress = 30, CurrentPhase = "FileUploaded" };
         await _jobs.RecordAsync(jobRecord, null, cancellationToken);
 
+        // GitHub #3677: the version is a change the signed-in person made; the row's modifiedby is the application user (this write is
+        // app-only), so the person is recorded beside it. null (the caller did not resolve to a systemuser) writes nothing.
         var metadataRefreshed = await _documentPersistence.RecordNewVersionAsync(
-            target, write.ItemName, write.WebUrl, fileSize, cancellationToken);
+            target, write.ItemName, write.WebUrl, fileSize, cancellationToken, modifiedByPersonId: callerSystemUserId);
 
         jobRecord = jobRecord with { Progress = 50, CurrentPhase = "RecordsCreated" };
         await _jobs.RecordAsync(jobRecord, null, cancellationToken);

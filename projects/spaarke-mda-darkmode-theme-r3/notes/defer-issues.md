@@ -32,3 +32,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **What**: 33 shared-library scrollers outside FR-07's wizard and modal scope keep the native scrollbar. They are dark in dark mode (task 011) but not thin.
 - **r3 handling**: planned remainder (task 012 notes). The guard caps the rule at 33, so the list can only shrink; the burn-down is #3455.
 - **Resolved (2026-12-02, branch `fix/3455-thin-scrollbar-burndown`)**: by then other merges had cut the list to 24. Twenty slots now spread `thinScrollbarStyle`. Four hide their scrollbar on purpose (`QuickActionChips` chip row, `ModalScrollArea` with its own arrows, the `WorkspaceShell` outer scroller, the `RichFilePreview` thumbnail strip). The guard now accepts `scrollbarWidth: 'none'` as a pass, with controls. Baseline empty, cap 0.
+
+## DI-006 — Scoped import reads have no timeout (2026-12-06)
+- **GitHub**: #3837
+- **Found by**: task 041 (ts8 import on dev, second run).
+- **What**: the pre-flight, plan and read-back GETs in `scripts/lib/Publish-SolutionComponents.ps1` have no timeout; only `PublishXml` is bounded. A 107-table import stopped in the pre-flight for 28 minutes with no CPU and one open connection; it was stopped by hand before anything was imported.
+- **r3 handling**: fixed in scope the two defects that misled the first run (2913bec2ad: fresh token after pac and per publish request; a failure after pac imported always says "IS imported" and prints the `-PublishOnly` resume). The read timeouts are a shared-library change filed as #3837.

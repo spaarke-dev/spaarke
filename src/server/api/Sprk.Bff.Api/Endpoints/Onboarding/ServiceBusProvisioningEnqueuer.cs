@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Infrastructure.Auth;
 
 namespace Sprk.Bff.Api.Endpoints.Onboarding;
 
@@ -41,25 +42,30 @@ namespace Sprk.Bff.Api.Endpoints.Onboarding;
 /// which are PII-adjacent). Logs only handlerId, runId, and MessageId.
 /// </para>
 /// </summary>
-public sealed class ServiceBusProvisioningEnqueuer : IProvisioningEnqueuer, IAsyncDisposable
+public sealed class ServiceBusProvisioningEnqueuer : IProvisioningEnqueuer
 {
-    private readonly ServiceBusSender _sender;
+    private readonly ServiceBusSenderCache _senderCache;
+    private readonly string _queueName;
     private readonly ILogger<ServiceBusProvisioningEnqueuer> _logger;
 
-    /// <summary>Constructs the enqueuer bound to the L2 provisioning queue.</summary>
+    /// <summary>
+    /// Constructs the enqueuer bound to the L2 provisioning queue. It sends through the shared per-queue sender of
+    /// <see cref="ServiceBusSenderCache"/> (same BFF client): the cache replaces the sender if it reports closed and disposes it at
+    /// host shutdown, so this class owns no sender and is not disposable.
+    /// </summary>
     public ServiceBusProvisioningEnqueuer(
-        ServiceBusClient serviceBusClient,
+        ServiceBusSenderCache senderCache,
         IOptions<OnboardingOptions> options,
         ILogger<ServiceBusProvisioningEnqueuer> logger)
     {
-        ArgumentNullException.ThrowIfNull(serviceBusClient);
+        ArgumentNullException.ThrowIfNull(senderCache);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
-        var queueName = string.IsNullOrWhiteSpace(options.Value.QueueName)
+        _queueName = string.IsNullOrWhiteSpace(options.Value.QueueName)
             ? "sprk-provisioning-jobs"
             : options.Value.QueueName;
-        _sender = serviceBusClient.CreateSender(queueName);
+        _senderCache = senderCache;
         _logger = logger;
     }
 
@@ -109,7 +115,7 @@ public sealed class ServiceBusProvisioningEnqueuer : IProvisioningEnqueuer, IAsy
 
         try
         {
-            await _sender.SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
+            await _senderCache.Get(_queueName).SendMessageAsync(message, cancellationToken).ConfigureAwait(false);
 
             _logger.LogInformation(
                 "Enqueued provisioning dispatch: HandlerId={HandlerId} RunId={RunId} " +
@@ -150,11 +156,5 @@ public sealed class ServiceBusProvisioningEnqueuer : IProvisioningEnqueuer, IAsy
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(value));
         return Convert.ToHexString(bytes).AsSpan(0, 8).ToString();
-    }
-
-    /// <inheritdoc/>
-    public async ValueTask DisposeAsync()
-    {
-        await _sender.DisposeAsync().ConfigureAwait(false);
     }
 }

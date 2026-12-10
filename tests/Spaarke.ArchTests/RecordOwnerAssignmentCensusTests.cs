@@ -101,8 +101,8 @@ public class RecordOwnerAssignmentCensusTests
     //   3. Never add a Waived entry to make a build green. A row that carries a secure record's content or names its
     //      participants is a child and is routed, not waived (task 146 constraint).
     //   4. KNOWN LIMITS (b2-r1, verifier b2 items 5 and 6) — shapes neither census sees. In src/server today (Grep,
-    //      2026-10-02) none of them creates a listed child table or writes an owner, except SpendSnapshotService's keyed
-    //      UpsertRequest, which is listed in UnscannedWriters (the other KeyAttributeCollection uses are keyed READS or a
+    //      2026-10-02) none of them creates a listed child table or writes an owner (the keyed UpsertRequest of the spend snapshot
+    //      writer was retired in ebilling-r1 task 197; the other KeyAttributeCollection uses are keyed READS or a
     //      non-child junction). A writer that needs one must list itself in UnscannedWriters (which must call the
     //      resolver) or extend the scanner with a negative control, never rely on the gap:
     //        - creates: a table name that is neither a literal nor a const (a variable / a computed entity set), a keyed
@@ -260,9 +260,6 @@ public class RecordOwnerAssignmentCensusTests
             + "(D-87). Its owner is ResolveOwnerAsync ForParents over the one core record it is filed against (secure-if-any) and "
             + "applied with RecordOwnerResolution.ApplyTo; an unresolved owner refuses (409) before the PDF is staged (task 092: to "
             + "the Finance file store, no SPE document) or any write."),
-        new CensusEntry("SignalEvaluationService.cs", "sprk_spendsignal", 1, Disposition.Routed,
-            "Spend signals: a deterministic-id PATCH (idempotent upsert) whose field map binds the matter's team, "
-            + "resolved by the caller of UpsertSignalAsync; a refusal skips the evaluation."),
 
         // ── Waived─────────────────────────────────────────────────────────────────────────────────────────────
         new CensusEntry("MessagingIngestor.cs", "sprk_communication", 1, Disposition.Waived,
@@ -402,8 +399,6 @@ public class RecordOwnerAssignmentCensusTests
             "transaction CreateRequest of one sprk_billingevent Fee or Expense line built with a deterministic id (ExtractionProvenance.AddedLineIdFor)",
             "ebilling-r1 task 164: ResolveOwnerAsync over the row's own question (RecordOwnershipContext.ForChild), applied with "
             + "RecordOwnerResolution.ApplyTo; an unresolved owner refuses before the write, so nothing is created."),
-        new UnscannedWriter("SpendSnapshotService.cs", "keyed UpsertRequest (sprk_spendsnapshot)",
-            "Owned by the parent matter/project's team; a refusal skips the snapshot."),
         new UnscannedWriter("ExternalProjectDataEndpoints.cs", "Web API POST to a computed URL (document, event, to-do)",
             "The external routes resolve the root's owner before the create; ExternalDataService refuses an empty team."),
         new UnscannedWriter("ExternalIntakeEndpoints.cs", "Web API POST of a sprk_servicerequest (the Legal Front Door intake)",
@@ -698,12 +693,6 @@ public class RecordOwnerAssignmentCensusTests
             "A file version is content of its document (ContentOf)."),
         new OwnerWriteEntry("TodoGenerationService.cs", "CreateTodoAsync", 1, OwnerWriteKind.Routed,
             "Generated to-dos owned from their source event."),
-        new OwnerWriteEntry("SpendSnapshotService.cs", "GenerateAsync", 1, OwnerWriteKind.Routed,
-            "Matter spend snapshots — owned by the matter's team."),
-        new OwnerWriteEntry("SpendSnapshotService.cs", "GenerateForProjectAsync", 1, OwnerWriteKind.Routed,
-            "Project spend snapshots — owned by the project's team."),
-        new OwnerWriteEntry("SignalEvaluationService.cs", "UpsertSignalAsync", 1, OwnerWriteKind.Routed,
-            "Owned by the matter's team."),
         new OwnerWriteEntry("ExternalTeamShareSynchronizer.cs", "ReownAsync", 1, OwnerWriteKind.Routed,
             "uac-r2 task 191c (design v2 §3.8): a row a user flagged sprk_isexternal = true owns is re-owned to the answer of "
             + "its own I-6 question (ForExistingRowAsync over the row, the flagged owner as the acting user), conditional on the "
@@ -2553,7 +2542,7 @@ public class RecordOwnerAssignmentCensusTests
     /// the member itself always did, so any parameter passed — proven by the verifier with
     /// <c>anchor!.RecordId</c> and <c>ParseKey(keyId)</c> in <c>ThreadResolver.FindOrCreateDefaultThreadAsync</c>.
     /// Calls from OTHER files are not followed: a builder whose owner rests on its parameters must be private to the
-    /// file in practice (the one today: <c>SignalEvaluationService.UpsertSignalAsync</c>; <c>InvoiceReviewService.BuildInvoiceCreateFields</c>
+    /// file in practice (none today: the spend signal writer's <c>UpsertSignalAsync</c> was retired in ebilling-r1 task 197; <c>InvoiceReviewService.BuildInvoiceCreateFields</c>
     /// went with ebilling-r1 050a).
     /// </summary>
     private static IReadOnlySet<string> ParametersFedByResolution(string code, string member)
@@ -3282,6 +3271,361 @@ public class RecordOwnerAssignmentCensusTests
     }
 
     // =============================================================================================
+    // field-mapping-server-write-path-r1 task 061 (spec FR-27): every server create of a registry table goes through
+    // RecordCreationService, or is a named exception.
+    // ---------------------------------------------------------------------------------------------
+    // The table list is the registry's own (RecordTableRules.All), never a second list. The scan is the census scanner
+    // (ScanSites) run over those tables instead of ChildTables, so it also sees the roots and platform tables the child
+    // census does not name (sprk_matter, sprk_project, task, contact, account, sprk_procedureversion).
+    // A create of a registry table outside the service's own files is accepted only when it is a NAMED exception:
+    //   (a) a Census entry for (file, table): a Seam, Routed or Waived writer with its reason (EveryEntryIsExplained holds the
+    //       reason to 60 characters), or
+    //   (b) the table is writer-only in the registry (RecordTableRule.GenericCreateRefused: the service refuses it, so its typed
+    //       writer is the only creator) and the file is an UnscannedWriters entry, which carries a reason and must call the resolver.
+    // The registry has no per-creator exception surface (its NamedRule exceptions are ownership and mapping rules), and adding
+    // one is production surface this test-only task does not add; the census is the one list of creators outside the service.
+    // ROOT AND PLATFORM TABLES (sprk_matter, sprk_project, task, contact, account) CANNOT BE CENSUS-EXCUSED. The census lists
+    // child tables only (ChildTables; EveryEntryIsExplained refuses an entry for any other table), and exception (a) applies to
+    // a child table only, so a create of one of them outside the service fails here. They must go through RecordCreationService,
+    // or, if the registry makes them writer-only (GenericCreateRefused), through a typed writer named in UnscannedWriters.
+    // Known limit of (b): UnscannedWriters names a file, not tables, so it excuses any writer-only table that file creates.
+    // The service's own files are the exact RecordCreationServiceFileNames, kept equal to the folder's partial declarations.
+    // Anything else is a create the service does not own: route it through RecordCreationService, or name it in the census.
+    // Enforced by: the tests below (the `Task 061` group), run by `dotnet test tests/Spaarke.ArchTests`.
+    // =============================================================================================
+
+    /// <summary>A registry entry in <c>RecordTableRules.cs</c>: <c>Table = "name"</c>. The client guard
+    /// (<c>noClientRegistryCreate.test.ts</c>) reads the table list with the same pattern; <see cref="RegistryTableListParsedFromSource_MatchesTheRegistry"/> pins it.</summary>
+    private static readonly Regex RegistryTableEntry = new(
+        @"\bTable\s*=\s*""(?<t>[A-Za-z_][A-Za-z0-9_]*)""", RegexOptions.Compiled);
+
+    /// <summary>The tables a registry source declares, lower-case, in order, without repeats.</summary>
+    private static List<string> RegistryTablesParsedFrom(string registrySource)
+        => RegistryTableEntry.Matches(SourceScan.CodeText(registrySource.Split('\n')))
+            .Select(m => m.Groups["t"].Value.ToLowerInvariant())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>The service's own files, by exact name: the class and its partials in <c>Services/RecordCreation</c>. Creating is its job,
+    /// so they are not scanned. <see cref="RecordCreationServiceFiles_AreExactlyThePartialDeclarations"/> keeps the list equal to the
+    /// folder's partial declarations, so a new partial is a decision here, never a silent exemption.</summary>
+    private static readonly string[] RecordCreationServiceFileNames =
+    {
+        "RecordCreationService.cs", "RecordCreationService.Mapping.cs", "RecordCreationService.Repair.cs",
+        "RecordCreationService.RouteAuthorized.cs", "RecordCreationService.SecureFromCreation.cs",
+    };
+
+    private static bool IsRecordCreationServiceFile(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        return RecordCreationServiceFileNames.Any(name =>
+            normalized.EndsWith("/Services/RecordCreation/" + name, StringComparison.Ordinal));
+    }
+
+    /// <summary>File name → comment-stripped code for every server source file except the service's own (same keying as <see cref="ServerFiles"/>).</summary>
+    private static Dictionary<string, string> ServerFilesOutsideTheService()
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var path in SourceScan.ServerSourceFiles().Where(p => !IsRecordCreationServiceFile(p)))
+        {
+            var name = Path.GetFileName(path);
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
+            files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;
+        }
+
+        return files;
+    }
+
+    /// <summary>
+    /// The problems of one scan: every create of a registry table in <paramref name="files"/> that is neither a Census exception
+    /// <paramref name="censusExceptions"/> nor (for a table in <paramref name="writerOnlyTables"/>) in a file of
+    /// <paramref name="unscannedWriterFiles"/>. The caller leaves the service's own files out of <paramref name="files"/>.
+    /// </summary>
+    private static List<string> RegistryCreateProblems(
+        IReadOnlyDictionary<string, string> files,
+        IReadOnlyCollection<string> registryTables,
+        IReadOnlySet<string> writerOnlyTables,
+        IReadOnlySet<(string File, string Table)> censusExceptions,
+        IReadOnlySet<string> unscannedWriterFiles)
+    {
+        var problems = new List<string>();
+        foreach (var ((fileName, table), lines) in ScanSites(files, registryTables)
+                     .OrderBy(kv => kv.Key.Table, StringComparer.Ordinal).ThenBy(kv => kv.Key.File, StringComparer.Ordinal))
+        {
+            // A census entry excuses a CHILD table only (the census is the child-record census: EveryEntryIsExplained refuses an entry for
+            // any other table). A root or platform table has no census exception, whatever a caller passes in.
+            var namedByCensus = ChildTables.Contains(table) && censusExceptions.Contains((fileName, table));
+            // Known limit: an UnscannedWriters entry names a FILE (Shape and Reason are prose, with no table list), so it excuses any
+            // writer-only table the scanner sees that file create, not one named table. The scanner only reports tables the file
+            // actually creates, and a writer-only table has no other legitimate creator, so the gap is a second writer-only table
+            // created in a file that is already a named typed writer. A per-table list would be a second list; not added.
+            var namedAsItsWriter = writerOnlyTables.Contains(table) && unscannedWriterFiles.Contains(fileName);
+            if (!namedByCensus && !namedAsItsWriter)
+                problems.Add($"{fileName} creates {table} (line{(lines.Count > 1 ? "s" : string.Empty)} {string.Join(", ", lines)})");
+        }
+
+        return problems;
+    }
+
+    private static IReadOnlyList<Sprk.Bff.Api.Services.RecordCreation.RecordTableRule> RegistryRules()
+        => Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.All;
+
+    /// <summary>The real exception sets, read from the registry, the census and the unscanned-writer list.</summary>
+    private static List<string> RealRegistryCreateProblems(IReadOnlyDictionary<string, string> files)
+    {
+        var rules = RegistryRules();
+        return RegistryCreateProblems(
+            files,
+            rules.Select(r => r.Table).ToList(),
+            rules.Where(r => r.GenericCreateRefused).Select(r => r.Table).ToHashSet(StringComparer.Ordinal),
+            Census.Where(e => !string.IsNullOrWhiteSpace(e.Reason)).Select(e => (e.FileName, e.Table)).ToHashSet(),
+            UnscannedWriters.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => w.FileName).ToHashSet(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): every server create of a registry table goes through RecordCreationService or is a named exception")]
+    public void EveryRegistryTableCreateIsTheServiceOrANamedException()
+    {
+        var problems = RealRegistryCreateProblems(ServerFilesOutsideTheService());
+
+        Assert.True(
+            problems.Count == 0,
+            "A server create of a table in the record-table registry (RecordTableRules) that neither goes through "
+            + "RecordCreationService nor is a named exception (field-mapping-server-write-path-r1 task 061, FR-27). The service "
+            + "decides the owner, applies field mapping and stamps the filing; a create beside it skips all three. Route the create "
+            + "through RecordCreationService.CreateAsync. A creator that must stay outside it (a typed writer, an ingestor) is named: "
+            + "list it in the census above (Seam / Routed / Waived, with its reason) and pin the owner classes it calls, or, for a "
+            + "writer-only registry table, in UnscannedWriters:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the scan is not vacuous — it sees registry creates outside the service and callers of the service")]
+    public void RegistryCreateScanIsNotVacuous()
+    {
+        var rules = RegistryRules();
+        var files = ServerFilesOutsideTheService();
+        var sites = ScanSites(files, rules.Select(r => r.Table).ToList());
+
+        // The scan reads the roots and platform tables the child census never named, and the census's own tables.
+        Assert.True(rules.Count >= 20, $"the registry holds {rules.Count} tables; a registry read that finds fewer than 20 read the wrong thing");
+        Assert.True(sites.Select(kv => kv.Key.Table).Distinct().Count() >= 8,
+            "the scan saw creates of fewer than 8 registry tables outside the service: it is not reading the server sources");
+
+        // Positive evidence of "goes through the service": files that depend on it, outside its own files.
+        var callers = files.Where(f => Regex.IsMatch(f.Value, @"\bRecordCreationService\b")).Select(f => f.Key).OrderBy(n => n, StringComparer.Ordinal).ToList();
+        Assert.True(callers.Count >= 8,
+            "fewer than 8 server files outside the service depend on RecordCreationService (found: " + string.Join(", ", callers) + ")");
+        Assert.Contains("ChildRecordEndpoints.cs", callers);
+        Assert.Contains("DataverseCreateRecordHandler.cs", callers);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the table list the client guard parses from RecordTableRules.cs equals the registry")]
+    public void RegistryTableListParsedFromSource_MatchesTheRegistry()
+    {
+        var source = SourceScan.ReadText(Path.Combine(
+            SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation", "RecordTableRules.cs"));
+
+        var parsed = RegistryTablesParsedFrom(source);
+        var registry = RegistryRules().Select(r => r.Table.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
+
+        // Set equality: the client reads a set of tables, so the declaration order of RecordTableRules.All does not matter.
+        Assert.True(
+            parsed.ToHashSet(StringComparer.Ordinal).SetEquals(registry),
+            "The client guard (src/client/shared/Spaarke.UI.Components/src/__tests__/architecture/noClientRegistryCreate.test.ts) "
+            + "reads the registry's tables from RecordTableRules.cs with the pattern Table = \"name\". That text no longer yields the live "
+            + "registry's tables, so the client guard would scan the wrong list. Keep every registry entry in the form "
+            + "`Table = \"name\"`, or fix both parsers.\n  parsed:   " + string.Join(", ", parsed) + "\n  registry: " + string.Join(", ", registry));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the service's file list is exactly the folder's partial declarations of RecordCreationService")]
+    public void RecordCreationServiceFiles_AreExactlyThePartialDeclarations()
+    {
+        var folder = Path.Combine(
+            SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation");
+        var declaring = Directory.EnumerateFiles(folder, "*.cs")
+            .Where(f => Regex.IsMatch(SourceScan.CodeText(SourceScan.ReadLines(f)), @"\bpartial\s+class\s+RecordCreationService\b"))
+            .Select(f => Path.GetFileName(f))
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(RecordCreationServiceFileNames.OrderBy(n => n, StringComparer.Ordinal).ToList(), declaring);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — a census exception never excuses a root or platform table; the service's list rejects lookalikes (must fire)")]
+    public void RegistryCreateGuard_RootTablesAreNotCensusExcused()
+    {
+        var registry = new[] { "sprk_matter", "task", "sprk_event" };
+        var files = new Dictionary<string, string>
+        {
+            ["ListedWriter.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class ListedWriter",
+                "{",
+                "    void A() { var m = new Entity(\"sprk_matter\"); }",
+                "    void B() { var t = new Entity(\"task\"); }",
+                "    void C() { var e = new Entity(\"sprk_event\"); }",
+                "}",
+            }),
+        };
+
+        // Even with (file, table) pairs passed as census exceptions, only the child table (sprk_event) is excused.
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string>(),
+            censusExceptions: new HashSet<(string, string)> { ("ListedWriter.cs", "sprk_matter"), ("ListedWriter.cs", "task"), ("ListedWriter.cs", "sprk_event") },
+            unscannedWriterFiles: new HashSet<string>());
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("ListedWriter.cs creates sprk_matter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("ListedWriter.cs creates task", StringComparison.Ordinal));
+
+        // The real census holds no entry for a table outside ChildTables, so none can be passed in for real.
+        Assert.DoesNotContain(Census, e => !ChildTables.Contains(e.Table));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): the client guard exists and reads the registry from its source")]
+    public void ClientRegistryCreateGuardExists()
+    {
+        var guard = Path.Combine(
+            SourceScan.RepoRoot, "src", "client", "shared", "Spaarke.UI.Components", "src", "__tests__", "architecture", "noClientRegistryCreate.test.ts");
+
+        Assert.True(File.Exists(guard), "the FR-27 client guard is missing: " + guard);
+        var text = SourceScan.ReadText(guard);
+        Assert.Contains("RecordCreation/RecordTableRules.cs", text);
+        Assert.Contains("bffChildWriteAdapter.ts", text);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — a direct create of a registry table fails the guard, whatever its shape (must fire)")]
+    public void RegistryCreateGuard_MustFire()
+    {
+        var registry = new[] { "sprk_matter", "sprk_event", "task", "contact", "sprk_procedureversion" };
+        var files = new Dictionary<string, string>
+        {
+            // Comment-stripped exactly as ServerFiles() strips the real source.
+            ["Seeded.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class Seeded",
+                "{",
+                "    private const string ContactTable = \"contact\";",
+                "    void A() { var root = new Entity(\"sprk_matter\"); }",
+                "    void B() { var child = new DataverseEntity(\"sprk_event\"); }",
+                "    void C() { _ = SendPostAsJsonAsync(\"tasks\", payload, ct); }",
+                "    void D() { var c = new Entity(ContactTable); }",
+                "    void E() { var v = new Entity(\"sprk_procedureversion\"); }",
+                "}",
+            }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_procedureversion" },
+            censusExceptions: new HashSet<(string, string)>(),
+            unscannedWriterFiles: new HashSet<string> { "SomeOtherWriter.cs" });
+
+        Assert.Equal(5, problems.Count);
+        Assert.All(new[] { "sprk_matter", "sprk_event", "task", "contact", "sprk_procedureversion" },
+            table => Assert.Contains(problems, p => p.Contains($"Seeded.cs creates {table}", StringComparison.Ordinal)));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — a census exception, a writer-only table's unscanned writer, a non-registry table and a non-create pass (must not fire)")]
+    public void RegistryCreateGuard_MustNotFire()
+    {
+        var registry = new[] { "sprk_matter", "sprk_event", "sprk_procedureversion" };
+        var files = new Dictionary<string, string>
+        {
+            // A named census exception: a (file, table) pair the census lists.
+            ["ListedWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class ListedWriter", "{", "    void A() { var e = new Entity(\"sprk_event\"); }", "}" }),
+            // A writer-only registry table created by its unscanned writer.
+            ["TypedWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class TypedWriter", "{", "    void A() { var v = new Entity(\"sprk_procedureversion\"); }", "}" }),
+            // Not creates, or not registry tables.
+            ["NotACreate.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class NotACreate",
+                "{",
+                "    void A(Guid id) { var update = new Entity(\"sprk_matter\", id); }",
+                "    // var commented = new Entity(\"sprk_matter\");",
+                "    void B() { var other = new Entity(\"appnotification\"); }",
+                "    void C() { var s = \"sprk_matter\"; }",
+                "}",
+            }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_procedureversion" },
+            censusExceptions: new HashSet<(string, string)> { ("ListedWriter.cs", "sprk_event") },
+            unscannedWriterFiles: new HashSet<string> { "TypedWriter.cs" });
+
+        Assert.Empty(problems);
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — an unscanned writer is an exception only for a writer-only table; a census entry only for its own table (must fire)")]
+    public void RegistryCreateGuard_ExceptionsAreNotBlanketPasses()
+    {
+        var registry = new[] { "sprk_matter", "sprk_event", "sprk_procedureversion" };
+        var files = new Dictionary<string, string>
+        {
+            // The unscanned writer's file creating an ordinary registry table (not writer-only): not excused.
+            ["TypedWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class TypedWriter", "{", "    void A() { var m = new Entity(\"sprk_matter\"); }", "}" }),
+            // The census lists this file for sprk_event only: a create of sprk_matter in it is not covered.
+            ["ListedWriter.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class ListedWriter",
+                "{",
+                "    void A() { var e = new Entity(\"sprk_event\"); }",
+                "    void B() { var m = new Entity(\"sprk_matter\"); }",
+                "}",
+            }),
+            // The writer-only table created by a file that is NOT an unscanned writer.
+            ["Rogue.cs"] = SourceScan.CodeText(new[] { "internal sealed class Rogue", "{", "    void A() { var v = new Entity(\"sprk_procedureversion\"); }", "}" }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_procedureversion" },
+            censusExceptions: new HashSet<(string, string)> { ("ListedWriter.cs", "sprk_event") },
+            unscannedWriterFiles: new HashSet<string> { "TypedWriter.cs" });
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("TypedWriter.cs creates sprk_matter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("ListedWriter.cs creates sprk_matter", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Rogue.cs creates sprk_procedureversion", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — the service's own files are not scanned; a lookalike file name is (must fire)")]
+    public void RegistryCreateGuard_ServiceFilesAreExemptByPathOnly()
+    {
+        const string ServiceDir = "C:\\repo\\src\\server\\api\\Sprk.Bff.Api\\Services\\RecordCreation\\";
+        Assert.True(IsRecordCreationServiceFile(ServiceDir + "RecordCreationService.cs"));
+        Assert.True(IsRecordCreationServiceFile(ServiceDir + "RecordCreationService.Mapping.cs"));
+        Assert.True(IsRecordCreationServiceFile("/repo/src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs"));
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordCreationServiceExtras.cs")); // a lookalike in the same folder
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordCreationService.Unknown.cs")); // a new partial is not exempt until listed
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordRepairPassJob.cs"));
+        Assert.False(IsRecordCreationServiceFile(ServiceDir + "RecordTableRules.cs"));
+        Assert.False(IsRecordCreationServiceFile("C:\\repo\\src\\server\\api\\Sprk.Bff.Api\\Services\\Office\\RecordCreationService.cs"));
+    }
+
+    [Fact(DisplayName = "Task 061 (FR-27): control — the registry parse reads every entry and ignores comments; a drifted source differs from the registry (must fire)")]
+    public void RegistryTableParse_Control()
+    {
+        var source = string.Join("\n", new[]
+        {
+            "new RecordTableRule { Table = \"sprk_Memo\", Kind = RecordTableKind.Child },",
+            "new RecordTableRule",
+            "{",
+            "    Table = \"sprk_matter\",",
+            "},",
+            "// new RecordTableRule { Table = \"sprk_commented\", Kind = RecordTableKind.Child },",
+            "new RecordTableRule { Table = \"sprk_matter\", Kind = RecordTableKind.Root },",
+        });
+
+        Assert.Equal(new[] { "sprk_memo", "sprk_matter" }, RegistryTablesParsedFrom(source));
+        Assert.Empty(RegistryTablesParsedFrom("public record PreWriteRow(string TableName); var x = Tables[\"sprk_matter\"];"));
+
+        // A registry entry written in another form is not parsed, so the parity test would fail on it.
+        Assert.DoesNotContain("sprk_other", RegistryTablesParsedFrom("new RecordTableRule { Kind = Root, Table=Name(\"sprk_other\") }"));
+    }
+
+    // =============================================================================================
     // ebilling-r1 task 089a (model 5.1 / 5.2, ontology O1, F3-e): the rule-set waiver covers no record scope
     // =============================================================================================
 
@@ -3888,7 +4232,7 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "Task 146 b2: the codified Secure Record Owner role set covers every table the server can hand the Secure team")]
     public void CodifiedSecureOwnerRoleSet_CoversEveryTableTheServerCanHandTheSecureTeam()
     {
-        var missing = MissingFromCodifiedSecureOwnerRoleSet(File.ReadAllText(SecureOwnerRoleConfigPath));
+        var missing = MissingFromCodifiedSecureOwnerRoleSet(SourceScan.ReadText(SecureOwnerRoleConfigPath));
         Assert.True(
             missing.Count == 0,
             "Tables the server can make the Secure Record team own, missing from config/secure-record-owner-role.json — "
@@ -3899,7 +4243,7 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "UAC 099b r3 F4: negative control — removing the grant table from the role config fails the guard")]
     public void RemovingTheGrantTableFromTheRoleConfig_FailsTheGuard()
     {
-        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SecureOwnerRoleConfigPath))!;
+        var config = System.Text.Json.Nodes.JsonNode.Parse(SourceScan.ReadText(SecureOwnerRoleConfigPath))!;
         var tables = config["tables"]!.AsArray();
         tables.Remove(tables.Single(t => (string?)t!["logicalName"] == Sprk.Bff.Api.Services.Access.SecureChildReconciler.GrantTable));
 
@@ -4076,8 +4420,6 @@ public class RecordOwnerAssignmentCensusTests
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
-        ["SignalEvaluationService.cs"] = "scheduled spend signals: system work",
-        ["SpendSnapshotService.cs"] = "scheduled spend snapshots: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
         ["AppOnlyAnalysisService.cs"] = "background document profile: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
@@ -4125,7 +4467,6 @@ public class RecordOwnerAssignmentCensusTests
     {
         var stamped = Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.StampedChildTables;
         var created = Census.Where(e => e.Disposition is Disposition.Routed or Disposition.Seam).Select(e => e.Table)
-            .Append("sprk_spendsnapshot") // an unscanned keyed UpsertRequest (SpendSnapshotService) — see UnscannedWriters
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var missing = MissingCreatorPersonColumn(created, stamped);
         Assert.True(missing.Count == 0,
@@ -4133,7 +4474,7 @@ public class RecordOwnerAssignmentCensusTests
             + "StampedChildTables (and scripts/Set-ChildRecordCreatorPersonSchema.ps1): " + string.Join(", ", missing));
 
         using var config = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", "secure-record-owner-role.json")));
+            SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, "config", "secure-record-owner-role.json")));
         var codifiedChildren = config.RootElement.GetProperty("tables").EnumerateArray()
             .Where(t => t.GetProperty("kind").GetString() == "child")
             .Select(t => t.GetProperty("logicalName").GetString()!)
@@ -4291,7 +4632,7 @@ public class RecordOwnerAssignmentCensusTests
         foreach (var path in SourceScan.ServerSourceFiles())
         {
             var name = Path.GetFileName(path);
-            var code = SourceScan.CodeText(File.ReadAllLines(path));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
             // Same-named files in different folders are concatenated: the census keys on file NAME (as the
             // credential census does), and a duplicate name must not hide one file's sites behind the other's.
             files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;
@@ -4304,8 +4645,11 @@ public class RecordOwnerAssignmentCensusTests
         => files.TryGetValue(fileName, out var code) ? code : null;
 
     /// <summary>(file, table) → the 1-based lines of each create site.</summary>
-    private static Dictionary<(string File, string Table), List<int>> ScanSites(IReadOnlyDictionary<string, string> files)
-        => ScanSiteIndexes(files).ToDictionary(
+    /// <remarks>Task 061 (field-mapping-server-write-path-r1, FR-27): <paramref name="tables"/> is the set of tables whose creates are
+    /// counted; it defaults to <see cref="ChildTables"/>, so every existing caller is unchanged.</remarks>
+    private static Dictionary<(string File, string Table), List<int>> ScanSites(
+        IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null)
+        => ScanSiteIndexes(files, tables).ToDictionary(
             kv => kv.Key,
             kv => kv.Value.Select(index => SourceScan.LineOf(files[kv.Key.File], index)).ToList());
 
@@ -4467,8 +4811,13 @@ public class RecordOwnerAssignmentCensusTests
     }
 
     /// <summary>(file, table) → the character index of each create site.</summary>
-    private static Dictionary<(string File, string Table), List<int>> ScanSiteIndexes(IReadOnlyDictionary<string, string> files)
+    /// <remarks>Task 061 (FR-27): <paramref name="tables"/> is the set of tables whose creates are counted, <see cref="ChildTables"/> when
+    /// <c>null</c> (every census caller); the registry guard passes the registry's tables.</remarks>
+    private static Dictionary<(string File, string Table), List<int>> ScanSiteIndexes(
+        IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null)
     {
+        IReadOnlyCollection<string> counted = tables ?? ChildTables;
+
         // Constants are resolved within the file first, then across the server (a qualified ComposeService.X).
         var globalConsts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var code in files.Values)
@@ -4502,7 +4851,7 @@ public class RecordOwnerAssignmentCensusTests
 
             void Add(string? table, int index)
             {
-                if (table is null || !ChildTables.Contains(table))
+                if (table is null || !counted.Contains(table))
                     return;
                 var key = (fileName, table);
                 if (!sites.TryGetValue(key, out var list))
@@ -4514,10 +4863,10 @@ public class RecordOwnerAssignmentCensusTests
                 Add(Resolve(m), m.Index);
 
             foreach (Match m in WebApiPost.Matches(code))
-                Add(TableOfEntitySet(Resolve(m)), m.Index);
+                Add(TableOfEntitySet(Resolve(m), counted), m.Index);
 
             foreach (Match m in HttpPost.Matches(code))
-                Add(TableOfEntitySet(Resolve(m)), m.Index);
+                Add(TableOfEntitySet(Resolve(m), counted), m.Index);
 
             // Task 146 b2 (verifier AC10): creates the literal shapes above cannot see, proven blind by seeding —
             // a create-by-upsert (a PATCH of a FRESH id — Guid.NewGuid(), or a variable assigned one or a generated id in
@@ -4640,7 +4989,7 @@ public class RecordOwnerAssignmentCensusTests
         RegexOptions.Compiled);
 
     /// <summary>True when <paramref name="id"/> is <c>Guid.NewGuid()</c>, or a variable the same member assigns from
-    /// <c>Guid.NewGuid()</c> or a generated id (a deterministic upsert key, as SignalEvaluationService's).</summary>
+    /// <c>Guid.NewGuid()</c> or a generated id (a deterministic upsert key).</summary>
     private static bool IsFreshId(string code, IReadOnlyList<int> members, int index, string id)
     {
         if (id.StartsWith("Guid.NewGuid", StringComparison.Ordinal))
@@ -4687,13 +5036,13 @@ public class RecordOwnerAssignmentCensusTests
             $@"\b(?:Create|Create\w*Async)\s*\(\s*{v}\s*[,)]|\bnew\s+CreateRequest\b[^;]*?\bTarget\s*=\s*{v}\b");
     }
 
-    private static string? TableOfEntitySet(string? entitySet)
+    private static string? TableOfEntitySet(string? entitySet, IReadOnlyCollection<string> tables)
     {
         if (string.IsNullOrEmpty(entitySet))
             return null;
         if (entitySet == "sprk_analyses")
             return "sprk_analysis";
-        return entitySet.EndsWith('s') && ChildTables.Contains(entitySet[..^1]) ? entitySet[..^1] : null;
+        return entitySet.EndsWith('s') && tables.Contains(entitySet[..^1]) ? entitySet[..^1] : null;
     }
 
     /// <summary>The text of the first method named <paramref name="method"/> (declaration to its closing brace).</summary>

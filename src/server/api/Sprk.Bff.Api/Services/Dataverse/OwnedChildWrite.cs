@@ -2302,7 +2302,7 @@ internal static class OwnedChildWrite
     }
 
     /// <summary>The caller's PATCH was refused by Dataverse inside the re-file — carried out so no owner is assigned.</summary>
-    private sealed class CallerWriteFailedException(DataverseUserResponse response) : Exception("The caller's update was refused.")
+    internal sealed class CallerWriteFailedException(DataverseUserResponse response) : Exception("The caller's update was refused.")
     {
         public DataverseUserResponse Response { get; } = response;
     }
@@ -2313,6 +2313,21 @@ internal static class OwnedChildWrite
     {
         public InvoiceFamilyLockedWrite.CallerPatchKind Kind { get; } = kind;
     }
+
+    /// <summary>
+    /// Task 154 (uac-r2 gate K1): whether <paramref name="failure"/>, thrown by a re-file's change, says the caller's change was
+    /// NOT written — refused by Dataverse (<see cref="CallerWriteFailedException"/>), or a locked-column write refused or
+    /// unanswered (nothing written; a partly saved one may have moved a lookup, so it is not one). The resolver then aligns no
+    /// email document of a re-filed communication: nothing of it moved.
+    /// </summary>
+    internal static bool IsCallerChangeNotWritten(Exception failure) => failure switch
+    {
+        CallerWriteFailedException => true,
+        // Task 158 part 3f, defect a: a plain writer's own change refused inside a pair move routed through the re-file.
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PlainWriteNotWrittenException => true,
+        LockedWriteNotWrittenException { Kind: not InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved } => true,
+        _ => false,
+    };
 
     /// <summary>
     /// Task 146 r2 (verifier item 2), shared by the update tool and the browser re-file routes since task 147 r1 (owner
@@ -2459,14 +2474,7 @@ internal static class OwnedChildWrite
 
         // Owner round 10 item 7 (task 146 c1): a re-file that moves the row OUT of a secure root is an un-secure. F3 is asked AS
         // THE CALLER — WhoAmI above, RetrievePrincipalAccess under their own token — before anything is written.
-        var secureExitCaller = new Sprk.Bff.Api.Services.Access.SecureRemovalCaller(
-            _ => Task.FromResult<Guid?>(me.SystemUserId),
-            (record, token) => RightsOnAsync(
-                user,
-                me.SystemUserId,
-                Sprk.Bff.Api.Services.Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName),
-                record.RecordId,
-                token));
+        var secureExitCaller = PersonCaller(user, me.SystemUserId);
 
         try
         {
@@ -2491,6 +2499,12 @@ internal static class OwnedChildWrite
                     // Piece 3b: and every other column the unfile rule reads that the update writes (its type, its stamped pair),
                     // so the rule judges the row as the update leaves it.
                     UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(table, WrittenFieldsOf(item)),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(table, WrittenFieldsOf(item)),
+                    // Task 158 fix round 1 (findings 1, 6): the status the update writes or clears (a clear reaches here as a
+                    // cleared column), so the mirror runs around it and judges the row as the update leaves it.
+                    AssociationStatusSet = AssociationStatusWrittenIn(table, item),
+                    AssociationStatusCleared = AssociationStatusClearedIn(table, item),
                     SecureExitCaller = secureExitCaller,
                 },
                 async token =>
@@ -2518,17 +2532,12 @@ internal static class OwnedChildWrite
             if (directOwner is not null && !resolution.IsRefused)
                 await directOwner.AfterReparentAsync(recordId, resolution, CancellationToken.None).ConfigureAwait(false);
 
-            return resolution switch
+            return RefusalOf(resolution) ?? new RefileOutcome
             {
-                { IsForbidden: true } => new RefileOutcome { Forbidden = resolution },
-                { IsRefused: true } => new RefileOutcome { OwnerRefusal = resolution },
-                _ => new RefileOutcome
-                {
-                    Written = true,
-                    ParentsUnchanged = resolution.ParentsUnchanged,
-                    SecureExitCaller = secureExitCaller,
-                    Resolution = resolution,
-                },
+                Written = true,
+                ParentsUnchanged = resolution.ParentsUnchanged,
+                SecureExitCaller = secureExitCaller,
+                Resolution = resolution,
             };
         }
         catch (CallerWriteFailedException failed)
@@ -2541,6 +2550,144 @@ internal static class OwnedChildWrite
             // #2799: refused or unanswered (nothing written), or partly saved (K-1, logged by the helper); no owner was assigned.
             return new RefileOutcome { LockedWrite = notWritten.Kind };
         }
+    }
+
+    /// <summary>
+    /// The person a caller's PATCH acts for (<paramref name="systemUserId"/>, under the caller's own token): F3 on a move out of a
+    /// secure record, and (task 154, review M5) the same rights question on any record a communication's email documents would
+    /// name and on each of those documents.
+    /// </summary>
+    private static Sprk.Bff.Api.Services.Access.SecureRemovalCaller PersonCaller(IDataverseUserClient user, Guid systemUserId) =>
+        new(
+            _ => Task.FromResult<Guid?>(systemUserId),
+            (record, token) => RightsOnAsync(
+                user,
+                systemUserId,
+                Sprk.Bff.Api.Services.Access.SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName),
+                record.RecordId,
+                token),
+            (entitySet, recordId, token) => RightsOnAsync(user, systemUserId, entitySet, recordId, token));
+
+    /// <summary>
+    /// How the re-file writers answer a refused resolution (<see langword="null"/>: not refused): F3's refusal, a record the
+    /// communication's email documents would be filed to that the caller may not read or append to (task 154, review M5: as a
+    /// record that does not exist; nothing was written), or the owner refusal. THE one mapping, for a re-file and (task 158) for
+    /// a plain change of a communication's filing.
+    /// </summary>
+    internal static RefileOutcome? RefusalOf(RecordOwnerResolution resolution) => resolution switch
+    {
+        { IsForbidden: true } => new RefileOutcome { Forbidden = resolution },
+        { IsRefused: true, MirrorTargetUnavailable: true } =>
+            new RefileOutcome { Denied = NotAvailableToFileUnder, ParentUnavailable = true },
+        { IsRefused: true } => new RefileOutcome { OwnerRefusal = resolution },
+        _ => null,
+    };
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A): an update that is no re-file (<see cref="RefileOutcome.NotARefile"/>)
+    /// — the caller's own PATCH, authorized by Dataverse — of a communication's filing that is no ownership parent (an organization,
+    /// an account, a contact), of its association status or of its regarding pair (task 158 part 3d) runs the email-document mirror's session around it
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>), with the caller as
+    /// the person (Read and AppendTo on every record the documents would be filed to, before the write; Write on each document).
+    /// A refusal writes nothing and is answered through <see cref="RefusalOf"/>, as the re-file's is. Any other update, or a host
+    /// without the mirror, is the caller's PATCH alone. Answers <see cref="RefileOutcome.NotARefile"/> when written (its
+    /// <see cref="RefileOutcome.Resolution"/> carries <see cref="RecordOwnerResolution.DocumentFilingUnfinished"/>), else the
+    /// PATCH's own failure.
+    /// </summary>
+    internal static async Task<RefileOutcome> PlainUpdateAsync(
+        IDataverseUserClient user,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror,
+        string table,
+        Guid recordId,
+        DataverseWriteItemMapper.MappedItem item,
+        Func<CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>> patch,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ArgumentNullException.ThrowIfNull(patch);
+
+        InvoiceFamilyLockedWrite.CallerPatch? result = null;
+        RecordOwnerResolution? mirrored = null;
+        var regardingLinks = RecordReparent.RegardingLinksSetIn(
+            table, item.Lookups.Select(l => KeyValuePair.Create(
+                l.Column, (object?)new Microsoft.Xrm.Sdk.EntityReference(l.RelatedTable, l.RecordId))));
+        var status = AssociationStatusWrittenIn(table, item);
+        // Task 158 fix round 1 (finding 1): an Undo that clears the status runs the session too (a marker C carries is cleared).
+        var statusCleared = AssociationStatusClearedIn(table, item);
+        // Task 158 part 3d: and the regarding pair (another lookup C holds made its primary) runs the session too.
+        var pair = RecordReparent.RegardingPairWrittenIn(table, WrittenFieldsOf(item));
+        if (mirror is not null
+            && Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(table)
+            && (regardingLinks.Count > 0 || status is not null || statusCleared || pair.SetsEither))
+        {
+            var me = await WhoAmIAsync(user, ct).ConfigureAwait(false);
+            if (me.Failure is { } whoAmIFailure)
+                return new RefileOutcome { ClientFailure = whoAmIFailure };
+
+            mirrored = await mirror.AroundPlainWriteAsync(
+                new RecordReparent
+                {
+                    EntityLogicalName = table,
+                    RecordId = recordId,
+                    ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                    RegardingLinksSet = regardingLinks,
+                    AssociationStatusSet = status,
+                    AssociationStatusCleared = statusCleared,
+                    RegardingPairWritten = pair,
+                    SecureExitCaller = PersonCaller(user, me.SystemUserId),
+                },
+                current: null,
+                async token =>
+                {
+                    result = await patch(token).ConfigureAwait(false);
+                    // Uac-r2 gate K1: refused or unanswered, nothing was written; a partly saved one may have moved a lookup.
+                    return result.Kind is InvoiceFamilyLockedWrite.CallerPatchKind.Written
+                        or InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved;
+                },
+                ct).ConfigureAwait(false);
+            if (RefusalOf(mirrored) is { } refused)
+                return refused;
+        }
+        else
+        {
+            result = await patch(ct).ConfigureAwait(false);
+        }
+
+        return result!.Kind switch
+        {
+            InvoiceFamilyLockedWrite.CallerPatchKind.Written => new RefileOutcome { NotARefile = true, Resolution = mirrored },
+            InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure => new RefileOutcome { ClientFailure = result.ClientFailure },
+            _ => new RefileOutcome { LockedWrite = result.Kind },
+        };
+    }
+
+    /// <summary>Task 158 fix round 1 (finding 1): whether a mapped update of a communication clears its association status (the
+    /// column in the body as <c>null</c>).</summary>
+    private static bool AssociationStatusClearedIn(string table, DataverseWriteItemMapper.MappedItem item) =>
+        RecordReparent.AssociationStatusClearedIn(table, WrittenFieldsOf(item));
+
+    /// <summary>The association status a mapped update of a communication writes (<see langword="null"/>: none, or not an
+    /// integer).</summary>
+    private static int? AssociationStatusWrittenIn(string table, DataverseWriteItemMapper.MappedItem item)
+    {
+        if (!Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(table))
+            return null;
+
+        foreach (var (column, value) in WrittenFieldsOf(item))
+        {
+            if (!string.Equals(column.Trim(), "sprk_associationstatus", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            return value switch
+            {
+                System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } n when n.TryGetInt32(out var v) => v,
+                int v => v,
+                long v when v is >= int.MinValue and <= int.MaxValue => (int)v,
+                _ => null,
+            };
+        }
+
+        return null;
     }
 
     /// <summary>

@@ -204,6 +204,54 @@ public static class ChildRecordEndpoints
         return null;
     }
 
+    /// <summary>A communication's association status column: the one non-filing column its filing route accepts, alone.</summary>
+    internal const string AssociationStatusColumn = "sprk_associationstatus";
+
+    /// <summary>The defined <c>sprk_associationstatus</c> option values (task 158 part 3b, uac-r2 condition b).</summary>
+    private static readonly IReadOnlySet<int> AssociationStatusValues = new HashSet<int>
+    {
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.PendingReview,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Unresolved,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Suggested,
+        Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Ambiguous,
+    };
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 part 3b (owner ruling 2, uac-r2 condition a): whether a communication filing route's body
+    /// is the ONE alternative to a filing — a JSON object whose only property is <c>sprk_associationstatus</c> (the review
+    /// panel's Confirm and Undo). The status beside anything else (a filing column, <c>@odata.etag</c>, any key) is no such body.
+    /// </summary>
+    internal static bool IsAssociationStatusOnly(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return false;
+
+        using var properties = body.EnumerateObject();
+        return properties.MoveNext()
+               && string.Equals(properties.Current.Name, AssociationStatusColumn, StringComparison.Ordinal)
+               && !properties.MoveNext();
+    }
+
+    /// <summary>
+    /// The request-shape rule of the COMMUNICATION filing route (no I/O, before any rights question): a filing
+    /// (<see cref="FilingShapeProblem"/>), or a status-only body (<see cref="IsAssociationStatusOnly"/>) whose value is a defined
+    /// option value or null (uac-r2 condition b; anything else is 400 <see cref="InvalidPayloadCode"/>). <c>null</c> when the body
+    /// may proceed.
+    /// </summary>
+    internal static IResult? CommunicationFilingShapeProblem(JsonElement body)
+    {
+        if (!IsAssociationStatusOnly(body))
+            return FilingShapeProblem(body, "sprk_communication");
+
+        var value = body.GetProperty(AssociationStatusColumn);
+        return value.ValueKind == JsonValueKind.Null
+               || (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var status) && AssociationStatusValues.Contains(status))
+            ? null
+            : Problem(StatusCodes.Status400BadRequest, InvalidPayloadCode,
+                "The communication's association status must be one of its defined values, or empty. Nothing was saved.");
+    }
+
     /// <summary>Registers the child-record routes.</summary>
     public static void MapChildRecordEndpoints(this WebApplication app)
     {
@@ -312,6 +360,10 @@ public static class ChildRecordEndpoints
                 callerAccess, TokenHelper.ExtractBearerTokenOrNull(httpContext), source.Table, source.Id);
         }
 
+        // Create-latency item 2: a create outside a decision commit gets an access window of its own, which the create closes
+        // before its one write; inside a commit (its window serving or suspended) none is opened.
+        using var createWindow = await OpenCreateAccessWindowAsync(user, httpContext, logger, ct).ConfigureAwait(false);
+
         var outcome = await recordCreation.CreateAsync(
                 new RecordCreationRequest(entity, new RecordCreationPayload.WebApi(body))
                 {
@@ -322,8 +374,10 @@ public static class ChildRecordEndpoints
                     MetadataReads = CallerMetadataReadMemo.RequestScope.Of(httpContext),
                     // ISS-010 D1: and its business-unit and team configuration answers (one read each per request).
                     OwnerConfigurationReads = RecordOwnerLookupCache.ForRequest(httpContext),
+                    AccessWindowClosedAtWrite = createWindow,
                 },
-                // ISS-010 C: inside a decision commit's access window, the caller's client answers its access GETs from the window.
+                // ISS-010 C: inside an access window (a decision commit's, or this create's own), the caller's client answers its
+                // access GETs from the window.
                 RecordCreationPrincipal.ForCaller(DecisionAccessWindow.Of(httpContext)?.CallerClient(user) ?? user, CallerObjectId(httpContext)),
                 ct)
             .ConfigureAwait(false);
@@ -346,6 +400,34 @@ public static class ChildRecordEndpoints
             entity, id, outcome.Isolated, outcome.Warnings.Count);
         return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
             outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+    }
+
+    /// <summary>
+    /// Create-latency design 2026-12-07, item 2 (uac-r2 conditions): the access window of this one create
+    /// (<see cref="DecisionAccessWindow.OpenForCreate"/>), keyed to the caller's own <c>WhoAmI</c> (answered through
+    /// <c>CallerWhoAmIMemo</c>, the same answer step 1 then reads). <see langword="null"/> (nothing opened) when the request already
+    /// holds a window (a decision commit's, serving or suspended), the off switch is off, the caller's client is not the
+    /// <see cref="DataverseUserClient"/> (the only client a window serves), or the caller cannot be named (step 1 then refuses).
+    /// </summary>
+    internal static async Task<DecisionAccessWindow?> OpenCreateAccessWindowAsync(
+        IDataverseUserClient user, HttpContext httpContext, ILogger logger, CancellationToken ct)
+    {
+        if (user is not DataverseUserClient
+            || DecisionAccessWindow.Of(httpContext) is not null // a commit's serving window (a suspended one: OpenForCreate refuses)
+            || !DecisionAccessWindow.IsEnabled(httpContext.RequestServices?.GetService<IConfiguration>(), logger))
+        {
+            return null;
+        }
+
+        try
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            return me.Failure is null ? DecisionAccessWindow.OpenForCreate(httpContext, me.SystemUserId, logger) : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return null; // no window: every ask goes to Dataverse, and step 1 answers for the caller as before
+        }
     }
 
     /// <summary>
@@ -747,8 +829,18 @@ public static class ChildRecordEndpoints
         bool filingOnly = false,
         IGenericEntityService? appOnlyEntities = null)
     {
-        if (filingOnly && FilingShapeProblem(body, entity) is { } shape)
+        // Task 158 part 3b: the communication's filing route also takes a status-only body (CommunicationFilingShapeProblem); the
+        // event's stays filing-only.
+        var statusOnly = filingOnly
+                         && string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+                         && IsAssociationStatusOnly(body);
+        if (filingOnly
+            && (string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+                ? CommunicationFilingShapeProblem(body)
+                : FilingShapeProblem(body, entity)) is { } shape)
+        {
             return shape;
+        }
 
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // body's shape alone, before any read or write, so the contract holds for any table a caller of this core passes.
@@ -863,6 +955,26 @@ public static class ChildRecordEndpoints
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
                 lockedFields, logger, httpContext.TraceIdentifier)
                 .ConfigureAwait(false);
+
+            // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
+            // ReparentAsync (EmailDocumentFilingMirror.AroundPlainWriteAsync), which can meet the same unsettled owner; it is
+            // answered by the same catch, never the global 500.
+            if (outcome.NotARefile)
+            {
+                // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
+                // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
+                // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
+                // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
+                // unfinished result are answered below exactly as a re-file's are.
+                var item = mapped.Item!;
+                outcome = await OwnedChildWrite.PlainUpdateAsync(
+                        user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
+                        entity, id, item,
+                        token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                            user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
+                        ct)
+                    .ConfigureAwait(false);
+            }
         }
         catch (RecordOwnerUnsettledException)
         {
@@ -873,19 +985,7 @@ public static class ChildRecordEndpoints
             return ProblemDetailsHelper.RecordOwnerUnsettled(Noun(entity), httpContext.TraceIdentifier);
         }
 
-        if (outcome.NotARefile)
-        {
-            // An update that changes nothing the row is filed under: the caller's own PATCH, authorized by Dataverse. #2799: a
-            // locked invoice-family column in it is checked as the caller and written as the app (a body without one: as before).
-            var patch = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                    user, lockedFields, entity, entitySet, id, mapped.Item!.JsonBody, logger, httpContext.TraceIdentifier, ct)
-                .ConfigureAwait(false);
-            if (patch.Kind == InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure)
-                return CallerFailure(patch.ClientFailure!, entity);
-            if (patch.Kind != InvoiceFamilyLockedWrite.CallerPatchKind.Written)
-                return LockedWriteRefused(patch.Kind, entity);
-        }
-        else if (!outcome.Written)
+        if (!outcome.NotARefile && !outcome.Written)
         {
             logger.LogWarning(
                 "[CHILD-RECORD] re-file of {Entity} {Id} refused: denied={Denied} forbidden={Forbidden} owner={OwnerCode} " +
@@ -939,8 +1039,43 @@ public static class ChildRecordEndpoints
                 CancellationToken.None).ConfigureAwait(false);
         }
 
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a written re-file of an email communication whose email documents could not
+        // all be re-filed with it is no success: 409 refile_unfinished, naming no record. The communication's change stands and it
+        // carries the retry marker for task 158's pass (EmailDocumentFilingMirror).
+        if (outcome.Resolution?.DocumentFilingUnfinished == true)
+        {
+            logger.LogWarning("[CHILD-RECORD] re-file of {Entity} {Id} written, but its email documents are not all re-filed with it",
+                entity, id);
+            // ADR-019: a title of its own — the communication's change was saved, so never "Record not saved".
+            return Problem(StatusCodes.Status409Conflict, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                title: Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedTitle);
+        }
+
+        // Task 158 part 3b (uac-r2 condition d): a status change answers how many of the email's documents the person could not
+        // re-file (left behind, the status stands), so the review panel never claims everything was filed.
+        if (statusOnly)
+            return Results.Ok(new CommunicationStatusChanged(outcome.Resolution?.EmailDocumentsNotWritable.Count ?? 0));
+
+        // Task 158 fix round 1 (finding 4e; uac-r2 Undo ruling condition 4): a filing change of a communication that left some of
+        // the email's documents behind (the person may not write them, G5) says how many, in the status change's 200 body, so the
+        // panel's Undo (which clears the filing first) never claims they moved. With none left behind it answers 204, as before.
+        if (filingOnly
+            && string.Equals(entity, "sprk_communication", StringComparison.Ordinal)
+            && outcome.Resolution?.EmailDocumentsNotWritable.Count is > 0 and var leftBehind)
+        {
+            return Results.Ok(new CommunicationStatusChanged(leftBehind));
+        }
+
         return Results.NoContent();
     }
+
+    /// <summary>
+    /// Task 158 part 3b: the 200 body of a status-only change on <c>PATCH /api/communications/{id}/filing</c> — the number of the
+    /// email's documents the caller may not write, which therefore did not follow (0 when none, or when nothing moved). Fix
+    /// round 1 (finding 4e): also the 200 body of a filing change on that route that left at least one behind.
+    /// </summary>
+    internal sealed record CommunicationStatusChanged(int DocumentsLeftBehind);
 
     /// <summary>
     /// Ontology task 228 (#1984, D-111): an update that closes the "Record the outcome" To Do of an OPEN budget inquiry is refused with
@@ -997,8 +1132,8 @@ public static class ChildRecordEndpoints
         Problem(StatusCodes.Status404NotFound, NotFoundCode,
             $"A record this {Noun(entity)} is filed under was not found. The {Noun(entity)} was not saved.");
 
-    private static IResult Problem(int status, string code, string detail) =>
-        Results.Problem(statusCode: status, title: status switch
+    private static IResult Problem(int status, string code, string detail, string? title = null) =>
+        Results.Problem(statusCode: status, title: title ?? status switch
         {
             StatusCodes.Status400BadRequest => "Invalid request",
             StatusCodes.Status403Forbidden => "Not permitted",

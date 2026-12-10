@@ -52,6 +52,8 @@ public class AccessModelSourceColumnsGuardTests
         ["sprk_document.sprk_filename"] = "the file's name (descriptive)",
         ["sprk_document.sprk_relocatedversions"] = "the relocation's version record (the target side is copy-invariant)",
         ["sprk_document.sprk_relocationpending"] = "the relocator's ledger (the target side is copy-invariant)",
+        ["sprk_document.sprk_parentdocument"] = "the parent document (a lookup; the target side keeps its own rules; secured so only the BFF writes it, as sprk_communication.sprk_communicationthread)",
+        ["sprk_document.sprk_relatedcommunication"] = "the related message (a lookup; the target side keeps its own rules; secured so only the BFF writes it, as sprk_communication.sprk_communicationthread)",
         ["sprk_communication.sprk_communicationthread"] = "the message's thread (a lookup; the target side keeps its own rules)",
         ["sprk_communication.sprk_createdbycontact"] = "the creator's contact (descriptive; the target side is copy-invariant)",
         ["sprk_communication.sprk_createdbyperson"] = "the creator's person (descriptive; the target side is copy-invariant)",
@@ -67,7 +69,7 @@ public class AccessModelSourceColumnsGuardTests
     private static readonly string[] PinnedAccessModelColumns =
     [
         "adx_identity_logonenabled", "adx_identity_passwordhash", "sprk_accessinheritance", "sprk_accesspermissiongrant",
-        "sprk_externalaccessremovedon", "sprk_externalinvitecodehash", "sprk_externalinvitedemailhash", "sprk_externalinvitedon",
+        "sprk_documentfilingpending", "sprk_externalaccessremovedon", "sprk_externalinvitecodehash", "sprk_externalinvitedemailhash", "sprk_externalinvitedon",
         "sprk_externalinvitedtenantid", "sprk_externalobjectid", "sprk_externaltenantid", "sprk_firmhold", "sprk_graphdriveid", "sprk_graphitemid",
         "sprk_graphitemidbound", "sprk_homeobjectid", "sprk_hometenantid", "sprk_identityplane", "sprk_issecure",
         "sprk_primarycontact", "sprk_restrictedbysubmission", "sprk_standinggrant", "sprk_vendororg",
@@ -190,6 +192,11 @@ public class AccessModelSourceColumnsGuardTests
         Assert.True(AccessModelSourceColumns.Contains("sprk_vendororg"));
         Assert.True(AccessModelSourceColumns.Contains(" SPRK_FirmHold "));
         Assert.True(AccessModelSourceColumns.Contains("sprk_primarycontact"));
+
+        // Must fire (word-add-in-r1 task 154, uac-r2 ruling 2026-12-06): the email-document filing retry marker. While it is set
+        // CommunicationOpenThreadGate hides that communication's email documents from every external caller, so it gates their
+        // external view and field mapping keeps the caller's view of it, never lifting it app-only from a filing parent.
+        Assert.True(AccessModelSourceColumns.Contains(" SPRK_DocumentFilingPending "));
 
         // Must not fire (owner 2026-11-27: a mapped business column is copied whatever the caller can read): the invoice amounts
         // and review label, a business column, a name that only contains an access-model name, nothing.

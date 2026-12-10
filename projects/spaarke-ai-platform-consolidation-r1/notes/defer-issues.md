@@ -1,0 +1,115 @@
+# Defer / Issue Tracking — spaarke-ai-platform-consolidation-r1
+
+> **Source of truth** for deferred work + newly-discovered issues in this project.
+> Each entry has a paired GitHub Issue. See `/project-defer-issue-tracking` skill for the protocol.
+>
+> **Rollup view**: `gh issue list --label spaarke-ai-platform-consolidation-r1` (visible to whole team via portfolio board)
+> **CLAUDE.md §11 rule**: every entry MUST name a concrete behavior or contract that fails without it.
+
+---
+
+## Open (in priority order)
+
+### DEF-001 — Cancel of a tid-less run held by another instance reports success
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 013 (FR-04, #3658) follow-up `b9c3b3d574`; question raised by mcp-r2 on the detached-run cancel |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3941 |
+
+**Description**
+
+Task 013 records a starter's cancel in the shared tenant cache under the caller's tenant, and the run reads the stop between steps under its own start principal's tenant. When the instance taking the cancel also holds the run, it now compares the two tenants and answers "could not cancel" if they differ or the run has none. When another instance holds the run, the run's tenant is unknown at cancel time: the durable run status carries no tenant.
+
+Concrete failure: a run whose start principal carries no `tid` claim (the default scheme accepts such tokens, `AuthorizationModule.cs:238`, `:257-262`) is held by instance A; its starter cancels on instance B. B writes the stop under the caller's tenant and answers `Cancelled=true`; A reads under no tenant, finds nothing, and the run completes. The caller is told the run was cancelled when it was not.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs` — `CancelAsCallerAsync` (the local tenant comparison) and `Register` (`TenantId`)
+- `src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs` — `RequestCancelAsync`, `IsCancelRequestedAsync`
+- Pinned by `tests/integration/auth/Ai/DetachedPlaybookRunnerTests.cs` `Cancel_ARemoteRunWithNoTenant_IsAKnownLimit`
+
+**Suggested fix** (if known)
+
+Make the run's tenant knowable at cancel time from any instance: either refuse a detached start whose principal has no `tid` (an MCP start behaviour change — mcp-r2 agrees first), or record the run's tenant with the durable run (task 030's run-row write, or a cache entry keyed by run id) and have the cancel compare it as the local path does.
+
+**mcp-r2 position (2026-12-08)**: prefers refusing a detached start that has no `tid`. Every Entra token reaching `/mcp/legal-operations` carries one, and the refusal fails closed (ADR-028). It would rather not add a run-row column. Conditions:
+1. `spaarke_run_playbook` answers isError with the existing `PlaybookRunReasonCodes.AuthUnavailable` (`RunPlaybookTool.cs` ~:322): no new code and no transport error (ADR-019).
+2. Nothing is persisted and no run row is written for the refused start.
+3. One contract test in `PlaybookRunToolsContractTests`: a tid-less principal gets isError with that reasonCode.
+4. The REST start route is refused the same way: one rule in the facade, not in the tool.
+5. Log only the outcome code (NFR-05).
+
+mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
+
+**Estimated effort**: 2–4 hours
+**Blockers**: none; natural fit alongside task 030 (run rows for every run kind)
+**Related**: FR-04, #3658, task 013, task 030, ADR-009, ADR-008
+
+---
+
+### DEF-002 — An array-valued `keywords` profile output is dropped with a thrown exception
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 032 review (pre-existing, not introduced by 032) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3968 |
+
+**Description**: `AppOnlyAnalysisService.ExtractStructuredOutputs` (~:1048) calls `GetString()` on `keywords`. A tool returning `"keywords": ["nda","mutual"]` throws `InvalidOperationException`, the generic tool-run catch swallows it, and the profile completes with no Keywords and a log line of only "Error executing tool".
+**Suggested fix**: accept a string or an array of strings; add a unit test for both. **Effort**: ~1 h. **Related**: FR-16, task 032.
+
+---
+
+### DEF-003 — Profile status left Pending when the Failed stamp throws
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 032 review (pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3969 |
+
+**Description**: `AppOnlyAnalysisService` (~:303) stamps summary status Pending before the pointer check. If the profile fails and the Failed stamp throws (a transient Dataverse fault), the document stays Pending indefinitely, and the UI shows a profile that never finishes.
+**Suggested fix**: stamp Pending after the pre-checks and/or retry the Failed stamp once; task 043's catch-up sweep could reset stale Pending. **Effort**: 1–2 h. **Related**: FR-16, tasks 032 and 043.
+
+---
+
+### DEF-004 — Remove RecordMatchService and stale attachment-classification docs (after #1507)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 032 (`f359ab1972`) deleted `AttachmentClassificationJobHandler` (no producer) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3970 |
+
+**Description**: `IRecordMatchService` / `RecordMatchService` and the `RecordMatchingEnabled` admin endpoints now have no caller (ADR-010 dead registration, in `AnalysisServicesModule.cs` ~:1895, which open PR #1507 also edits). `EmailAnalysisPlaybookName` and its routing branch remain. Five architecture docs, the INVOICE-CLASSIFY@v1 seed descriptions and eval case GU-142 still describe the deleted handler as live (list in `notes/task-032-notes.md` §Follow-ups).
+**Blocker**: PR #1507 merging (for the module part). **Effort**: 2–4 h. **Related**: FR-16, #3653, task 032.
+
+---
+
+## In Progress
+
+*None.*
+
+---
+
+## Closed (Done / Won't Fix / Superseded)
+
+*None.*
+
+---
+
+## Notes
+
+- IDs are sequential per kind: DEF-001, DEF-002, ... ISS-001, ISS-002, ...
+- ID never gets reused after closure — preserves traceability.
+- When a Closed entry is reopened (rare), file a NEW entry referencing the old ID — don't reopen the original.

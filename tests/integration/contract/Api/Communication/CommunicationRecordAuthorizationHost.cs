@@ -31,6 +31,7 @@ using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Jobs;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
 namespace Sprk.Bff.Api.Tests.Api.Communication;
@@ -77,6 +78,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public List<(string DriveId, string ItemId)> Downloads { get; } = new();
 
     /// <summary>
+    /// bff-performance-r1 task 021 (owner decision #d021): the job queue, a recording double that accepts every submit, as
+    /// production's queue does. An interactive email queues its post-send work (<c>CommunicationPostSend</c>); without this double the
+    /// REAL submission service on a fake namespace never answered, so every send waited the 2 s enqueue bound and ran the work inline.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentQueue<JobContract> SubmittedJobs { get; } = new();
+
+    /// <summary>
     /// Task 188 round 4b: what the BFF's app-only identity reads for THE external document narrowing (the REAL predicate
     /// behind the real seam). The caller is internal by default (<see cref="Identity"/>), so nothing is read.
     /// </summary>
@@ -116,6 +124,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         Graph.Reset();
         FieldMapping.Reset();
         Downloads.Clear();
+        SubmittedJobs.Clear();
         World = new AppOnlyDocumentWorld();
     }
 
@@ -342,6 +351,17 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             // not this host's subject (DocumentPointerContainerCheckTests is).
             services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>();
             services.AddSingleton(TestRecordContainerResolver.ForBusinessUnitContainers("b!drive-161"));
+
+            // Task 021 (#d021): the job queue answers, as production's does (see SubmittedJobs).
+            var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose,
+                Options.Create(new Sprk.Bff.Api.Configuration.ServiceBusOptions { QueueName = "sdap-jobs" }),
+                NullLogger<JobSubmissionService>.Instance,
+                new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+            jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+                .Callback((JobContract job, CancellationToken _) => SubmittedJobs.Enqueue(job))
+                .Returns(Task.CompletedTask);
+            services.RemoveAll<JobSubmissionService>();
+            services.AddSingleton(jobs.Object);
 
             var dataverseServiceMock = new Mock<IDataverseService>();
             dataverseServiceMock.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);

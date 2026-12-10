@@ -761,6 +761,16 @@ public sealed class SecureRecordSetupProcedureTests
             { "a private-context column is absent (SpaarkeMaster before 1.3.6.0)", dv =>
                     dv.RemoveColumn("sprk_communication", "sprk_privatecontextworkassignment"),
                 SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "the document-filing retry marker is not secured", dv =>
+                    dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_documentfilingpending")] = false,
+                SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "the document-filing retry marker is absent (SpaarkeMaster before 1.3.7.0)", dv =>
+                    dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending"),
+                SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable },
+            { "another profile may create the document-filing retry marker", dv =>
+                    dv.ColumnPermissions("sprk_documentfilingpending").Add(new SecureSetupFieldPermission(
+                        dv.AddProfile("Mail Admins"), "sprk_communication", 4, 4, 0)),
+                SecureRecordSetupRejectionCodes.MessageAccessLockOtherWriter, FailureClass.QuarantineRequired },
             { "another profile may update a private-context column", dv =>
                     dv.ColumnPermissions("sprk_privatecontextworkassignment").Add(new SecureSetupFieldPermission(
                         dv.AddProfile("Mail Admins"), "sprk_communication", 4, 0, 4)),
@@ -1378,9 +1388,9 @@ public sealed class SecureRecordSetupProcedureTests
     }
 
     [Fact]
-    public async Task MessageAccessLock_AllEightColumnsWhole_Passes_WithoutAMessageAccessNote()
+    public async Task MessageAccessLock_AllNineColumnsWhole_Passes_WithoutAMessageAccessNote()
     {
-        // Must not fire: SpaarkeMaster 1.3.6.0 (#3729) ships all eight columns with the whole lock (NewEnv's shape).
+        // Must not fire: SpaarkeMaster 1.3.7.0 ships all nine columns with the whole lock (NewEnv's shape).
         var applied = (await RunAsync(NewEnv())).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
 
         applied.State.Notes.Should().NotContain(n => n.Contains("sprk_communication", StringComparison.Ordinal));
@@ -1407,6 +1417,26 @@ public sealed class SecureRecordSetupProcedureTests
         // F2: an absent column is not described as a weak lock.
         refused.Diagnostic.Should().NotContain("is incomplete").And.NotContain("a user could change who may read a message");
         // F1: never the "new run" remedy (a resume never re-imports at H6; a new run for a half-built customer is refused).
+        refused.Diagnostic.Should().NotContain("(a new run, H6)");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MessageAccessLock_TheMarkerFrom1370Absent_IsRefused_NamingTheMarkerAndTheRelease()
+    {
+        // Must fire (word-add-in-r1 task 154): an environment on a SpaarkeMaster before 1.3.7.0 lacks the retry marker the BFF
+        // fails closed without, so the stamp stops until the release that creates and locks it is imported by hand and the
+        // same run is resumed (never a new run).
+        var dv = NewEnv();
+        dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending");
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete, FailureClass.Resumable);
+
+        refused.Diagnostic.Should().Contain("sprk_communication.sprk_documentfilingpending")
+            .And.Contain("sprk_communication.sprk_documentfilingpending does not exist in this environment")
+            .And.Contain("1.3.7.0")
+            .And.Contain("import it by hand with scripts/solution-authoring/Import-SpaarkeMasterPackage.ps1")
+            .And.Contain("then RESUME this run").And.Contain("Do not start a new run").And.Contain("Nothing was written");
         refused.Diagnostic.Should().NotContain("(a new run, H6)");
         dv.Writes.Should().BeEmpty();
     }
@@ -2208,6 +2238,204 @@ public sealed class SecureRecordSetupProcedureTests
         refused.Diagnostic.Should().Contain(dv.StandingGrantProfileId.ToString());
         dv.ProfileUsers[dv.StandingGrantProfileId].Should().Contain(dv.WriterAppUser);
         dv.Writes.Should().BeEmpty();
+    }
+
+    // ------------------------------------------------------------ S24 / S11 / S16: the External Collaborators unit (#3780, OQ-1 a)
+
+    [Fact]
+    public async Task ExternalCollaborators_NoSuchUnit_BehaviourUnchanged_EveryDefaultTeamButTheWritersReads()
+    {
+        // Must-not-fire: most stamps (ACME today) have no External Collaborators unit; nothing changes there.
+        var dv = NewEnv();
+
+        (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>();
+
+        var readers = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id).ToArray();
+        readers.Should().HaveCount(3, "the root's, the customer unit's and the Secure Record unit's default teams");
+        dv.ProfileTeams[dv.ReaderProfileId].Should().BeEquivalentTo(readers);
+        dv.ProfileTeams[dv.LinkReaderProfileId].Should().BeEquivalentTo(readers);
+    }
+
+    [Fact]
+    public async Task ExternalCollaborators_UnitPresent_ItsTeamInNoProfile_IsLeftOutOfS11AndS16_AndTheVerifyPasses()
+    {
+        // Must-not-fire for the refusal; must-fire for S11/S16 and the verify demand: the team is never added, and the
+        // verify (which used to demand every default team but the writer's) does not miss it.
+        var dv = NewEnv();
+        var (externalUnit, externalTeam) = dv.AddExternalCollaboratorsUnit();
+
+        var applied = (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Subject;
+
+        dv.ProfileTeams.Values.Should().NotContain(teams => teams.Contains(externalTeam),
+            "the External Collaborators unit's default team is in no field-security profile, reader or writer");
+        dv.Writes.Should().NotContain(w => w.Contains(externalTeam.ToString()));
+        applied.Actions.Should().NotContain(a => a.Contains(externalTeam.ToString()));
+        var readers = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && t.BusinessUnitId != externalUnit)
+            .Select(t => t.Id).ToArray();
+        dv.ProfileTeams[dv.ReaderProfileId].Should().BeEquivalentTo(readers, "every other default team still reads");
+        dv.ProfileTeams[dv.LinkReaderProfileId].Should().BeEquivalentTo(readers);
+
+        dv.Writes.Clear();
+        (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>().Which.Actions.Should().BeEmpty();
+        dv.Writes.Should().BeEmpty("the second run writes nothing");
+    }
+
+    [Theory]
+    [InlineData("readers")]
+    [InlineData("identity-link-readers")]
+    [InlineData("writers")]
+    [InlineData("standing-grant")]
+    public async Task S24_ExternalCollaboratorsTeamInAnyFieldSecurityProfile_IsQuarantined_AndNothingIsRemoved(string profile)
+    {
+        var dv = NewEnv();
+        var (_, externalTeam) = dv.AddExternalCollaboratorsUnit();
+        var (profileId, profileName) = profile switch
+        {
+            "readers" => (dv.ReaderProfileId, "Spaarke BFF-Managed Field Readers"),
+            "identity-link-readers" => (dv.LinkReaderProfileId, SecureRecordSetupProcedure.IdentityLinkReaderProfileName),
+            "writers" => (dv.WriterProfileId, SecureRecordSetupProcedure.WriterProfileName),
+            _ => (dv.StandingGrantProfileId, SecureRecordSetupProcedure.StandingGrantProfileName),
+        };
+        dv.ProfileTeams[profileId].Add(externalTeam);
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain(externalTeam.ToString()).And.Contain($"'{profileName}' {profileId}", "the finding names the profile")
+            .And.Contain("scripts/Set-ExternalCollaboratorRole.ps1 -EnvironmentUrl <url> -Verify")
+            .And.Contain("every profile it holds").And.Contain("owner OK");
+        dv.ProfileTeams[profileId].Should().Contain(externalTeam, "the operator removes it; H7b never does");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsTeamInAReaderProfile_IsRefusedOnADryRunToo_WithoutWriting()
+    {
+        var dv = NewEnv();
+        var (_, externalTeam) = dv.AddExternalCollaboratorsUnit();
+        dv.ProfileTeams[dv.LinkReaderProfileId].Add(externalTeam);
+
+        Refused(await RunAsync(dv, dryRun: true), SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
+            FailureClass.QuarantineRequired).Diagnostic.Should().StartWith("(dry run)");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_TwoExternalCollaboratorsUnits_IsResumable_AndWritesNothing()
+    {
+        // Which one is reserved is not guessable; S11/S16 must not add either on a guess.
+        var dv = NewEnv();
+        var (first, _) = dv.AddExternalCollaboratorsUnit();
+        var (second, _) = dv.AddExternalCollaboratorsUnit();
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitUnresolved,
+            FailureClass.Resumable);
+
+        refused.Diagnostic.Should().Contain(first.ToString()).And.Contain(second.ToString());
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsUnitWithoutOneDefaultTeam_IsResumable_AndWritesNothing()
+    {
+        var dv = NewEnv();
+        var (unit, team) = dv.AddExternalCollaboratorsUnit();
+        dv.Teams.RemoveAll(t => t.Id == team);
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitUnresolved,
+            FailureClass.Resumable);
+
+        refused.Diagnostic.Should().Contain(unit.ToString());
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsTeamJoiningAProfileDuringTheRun_FailsTheVerify_AsQuarantine()
+    {
+        var dv = NewEnv();
+        var (_, externalTeam) = dv.AddExternalCollaboratorsUnit();
+        dv.OnWrite = description =>
+        {
+            if (description.StartsWith($"AssociateUserRole {dv.WriterAppUser}", StringComparison.Ordinal))
+            {
+                dv.ProfileTeams[dv.ReaderProfileId].Add(externalTeam);
+            }
+        };
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain(externalTeam.ToString()).And.Contain(dv.ReaderProfileId.ToString());
+        dv.ProfileTeams[dv.ReaderProfileId].Should().Contain(externalTeam, "nothing is removed here");
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsUnitCreatedDuringTheRun_ItsTeamAddedByS11_IsRefusedAtTheReRead()
+    {
+        // Must-fire (review F1): an operator runs Set-ExternalCollaboratorRole.ps1 -Apply while H7b runs. The unit did not
+        // exist at the read, so S11/S16 take its team for an ordinary default team; the re-read finds it by name again.
+        var dv = NewEnv();
+        Guid? externalTeam = null;
+        dv.OnWrite = _ => externalTeam ??= dv.AddExternalCollaboratorsUnit().DefaultTeamId;
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
+            FailureClass.QuarantineRequired);
+
+        externalTeam.Should().NotBeNull("the unit is created on the run's first write, after the read");
+        refused.Diagnostic.Should().Contain(externalTeam!.Value.ToString())
+            .And.Contain($"'{SecureRecordSetupProcedure.ReaderProfileName}' {dv.ReaderProfileId}")
+            .And.Contain("did not exist when H7b read the environment");
+        dv.ProfileTeams[dv.ReaderProfileId].Should().Contain(externalTeam.Value, "nothing is removed here");
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsNameIsTheCustomersOwnUnit_IsQuarantined_AndWritesNothing()
+    {
+        // Must-fire: Dataverse matches unit names without case or accents; the customer's unit can never be the reserved one.
+        var dv = NewEnv();
+        dv.RenameUnit(dv.CustomerUnitId, "external collaborators");
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitIsCustomerUnit,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain(dv.CustomerUnitId.ToString());
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsNameIsTheRoot_IsQuarantined_AndWritesNothing()
+    {
+        var dv = NewEnv();
+        dv.RenameUnit(dv.RootUnitId, "External Collaborators");
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitWrongParent,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain(dv.RootUnitId.ToString()).And.Contain("it is the root");
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsUnitNotADirectChildOfTheRoot_IsQuarantined_AndWritesNothing()
+    {
+        var dv = NewEnv();
+        var (unit, _) = dv.AddExternalCollaboratorsUnit(parentId: dv.CustomerUnitId);
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitWrongParent,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain(unit.ToString()).And.Contain(dv.CustomerUnitId.ToString());
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task S24_ExternalCollaboratorsUnitADirectChildOfTheRoot_IsAccepted()
+    {
+        // Must-not-fire for the placement refusals: the unit as uac-r2's script creates it.
+        var dv = NewEnv();
+        dv.AddExternalCollaboratorsUnit(parentId: dv.RootUnitId);
+
+        (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>();
     }
 
     [Theory]

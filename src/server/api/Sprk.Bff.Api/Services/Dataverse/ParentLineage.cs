@@ -759,7 +759,11 @@ internal static class InheritedAccessPermission
     /// the thread participants from it). Written by the create paths' typed stamps and the one thread filing write
     /// (<c>DirectMessageRecipient.WriteThreadFilingAsync</c>). Also the three private-context references
     /// (<c>PrivateContextColumns.All</c>, fm task 056): the core record a private message is about. They only decide where the
-    /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.</item>
+    /// message is shown to its two participants; the BFF writes them once, at create, and no mapping, playbook or caller sets them.
+    /// And the retry marker <c>sprk_documentfilingpending</c> (spaarkeai-word-add-in-r1 task 154,
+    /// <c>EmailDocumentFilingMirror.PendingMarkerColumn</c>): set by the email-document mirror when the communication's email
+    /// documents could not all be re-filed with it, cleared only by task 158's alignment pass; no person, mapping or playbook
+    /// clears it.</item>
     /// </list>
     /// <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> field-secures exactly these columns for the BFF's writer profile, so a
     /// person's own write of one fails at Dataverse; the BFF's generic writers run as the BFF or carry a payload a person,
@@ -783,6 +787,7 @@ internal static class InheritedAccessPermission
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Project,
                 Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.WorkAssignment,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn,
             },
         };
 
@@ -1269,6 +1274,11 @@ internal static class InheritedAccessPermission
     /// <c>RecordTableRule.MappingProtectedColumns</c>. A field-mapping PUSH to existing rows refuses such a rule at rule selection, by
     /// this refusal as <see cref="WriteIdentity.AppOnly"/> (DI-053, <c>PushRuleSelection.TypedWriterTargetRefusal</c>): a rule is
     /// configuration, so no field-mapping rule writes a column of this registry on any surface.</item>
+    /// <item>ebilling-r1 task 197 (#2274). <c>sprk_ruleset</c>: its firm-visibility columns <c>sprk_visibletofirms</c>,
+    /// <c>sprk_scope</c> (<see cref="Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn"/>) and <c>sprk_firm</c> join
+    /// the app-only access-column refusal set. Their writers are typed: <see cref="Sprk.Bff.Api.Services.Finance.RuleSetService"/>,
+    /// <c>ProcedureService</c> and <c>ProcedureAssignmentService</c>, which write through <see cref="IGenericEntityService"/> and do
+    /// not ask this refusal. A rule set's record lookups file it (<c>SecureChildLineage</c>); its other columns are ordinary data.</item>
     /// </list>
     /// Data, not branching: a table with no entry has no such column.
     /// </summary>
@@ -1406,6 +1416,14 @@ internal static class InheritedAccessPermission
                 "sprk_lane",
                 "sprk_policy",
                 "sprk_policyversion",
+            },
+            // ebilling-r1 task 197 (#2274): the rule set firm-visibility columns join the app-only access-column refusal set. Typed writers
+            // only (RuleSetService, ProcedureService, ProcedureAssignmentService, through IGenericEntityService, not these paths).
+            [Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "sprk_visibletofirms",
+                Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn,
+                "sprk_firm",
             },
         };
 

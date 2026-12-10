@@ -78,7 +78,7 @@ public class SubmissionMarkerWriterGuardTests
     {
         var scan = new Scan();
         foreach (var f in SourceScan.ServerSourceFiles())
-            ScanFile(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f), scan);
+            ScanFile(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f), scan);
 
         // Non-vacuity: both approved writers and both approved callers are seen.
         foreach (var w in ApprovedWriters)
@@ -115,7 +115,7 @@ public class SubmissionMarkerWriterGuardTests
     public void EveryConstantHoldingTheColumnIsMatchedByTheScan()
     {
         var found = SourceScan.ServerSourceFiles()
-            .SelectMany(f => AliasesIn(File.ReadAllLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
+            .SelectMany(f => AliasesIn(SourceScan.ReadLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
             .ToList();
 
         var problems = found.Except(KnownAliases).Select(a => $"NEW constant {a.Name} in {a.File}: list it")
@@ -220,7 +220,7 @@ public class SubmissionMarkerWriterGuardTests
     {
         var uses = new List<Use>();
         foreach (var f in SourceScan.ServerSourceFiles())
-            uses.AddRange(ScanUses(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f)));
+            uses.AddRange(ScanUses(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f)));
 
         // Non-vacuity: the approved call of each is seen.
         Assert.True(uses.Any(u => u.Kind == UseKind.NarrowingPass && u.File == NarrowingCaller.File && u.Member == NarrowingCaller.Member),

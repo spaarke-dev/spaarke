@@ -289,6 +289,38 @@ public class SecureChildShareReconciliationJobExternalPassTests
         _jobLog.Matching(LogLevel.Information, "[EXTERNAL-TEAM-SHARE] heartbeat").Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task ExecuteAsync_ARevokesOnlyPassThatCarriesNothing_IsIncomplete_WithTheReason()
+    {
+        // 191e (defence in depth; fail closed): the unit's default team holds a role, so every pass is revokes only.
+        var role = Guid.NewGuid();
+        _world.Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", role));
+        var visible = FiledEvent(1);
+
+        var (_, external) = await RunExternalAsync(NewJob());
+
+        Status(external).Should().Be("incomplete");
+        Int(external, "carried").Should().Be(0);
+        external.GetProperty("failure").GetString().Should().Contain("revokes only").And.Contain(role.ToString());
+        TeamHolds(Event, visible, ReadAppendTo).Should().BeFalse("no grant is written");
+        TeamHolds(MatterTable, Matter, ReadAppendTo).Should().BeTrue("a visible row keeps the share it holds");
+        _jobLog.Single(LogLevel.Warning, "[EXTERNAL-TEAM-SHARE] heartbeat", ("Status", "incomplete"), ("RunId", _lastRunId));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ARevokesOnlyEngine_LogsTheErrorOnce_HoweverManyPassesItRuns()
+    {
+        // The host resolves one engine per scope (one per run); this test's engine is one instance across two runs.
+        _world.Add("teamroles", Guid.NewGuid(), ("teamid", ExternalTeam), ("roleid", Guid.NewGuid()));
+        FiledEvent(1, RecentlyChanged);
+        var job = NewJob();
+
+        await RunExternalAsync(job);
+        await RunExternalAsync(job);
+
+        _engineLog.Matching(LogLevel.Error, "{Tag} revokes only").Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(false, "listing-failed")]
     [InlineData(true, "failed")]

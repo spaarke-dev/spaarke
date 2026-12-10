@@ -7,6 +7,23 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-09 — Hook: refuse workspace-mode `dotnet format` (orphaned BuildHosts)
+
+The system monitor found three orphaned dotnet-format BuildHosts on one day (five on 2026-11-26). Session transcripts showed the cause: sub-agents checking formatting with `dotnet format <csproj> --verify-no-changes`, whose BuildHost outlives a run that is cut off. Root `CLAUDE.md` +111 bytes, no new lines.
+
+- **New PreToolUse hook** `scripts/quality/guard-dotnet-format-workspace.py` (Bash and PowerShell, registered in `.claude/settings.json`): denies `dotnet format` unless the command has `whitespace` and `--folder`, and names that form. About 100 ms per call. Controls in `scripts/quality/tests/test_guard_dotnet_format_workspace.py` (CI `agent-guard-tests`).
+- **Root `CLAUDE.md` §12** "Format C#" now gives `dotnet format whitespace . --folder --include <files>`; it said `dotnet format`.
+- **`code-review` skill** (`SKILL.md`, `references/report-template.md`): the same fix command.
+- **`FAILURE-MODES.md` G-26**: a rule line for this leak shape, and the hook under "Enforced by".
+
+###### 2026-12-08 — Root CLAUDE.md: write-path entry point and field-mapping trigger
+
+`field-mapping-server-write-path-r1` task 062 (spec FR-28). Root `CLAUDE.md` +262 bytes, no new lines.
+
+- **Root `CLAUDE.md` §13**: the "Dataverse write path" entry point is now `Services/RecordCreation/RecordCreationService.cs` (the create pipeline that maps, owns and stamps), with `RecordTableRules.cs` as the table registry; it was `CoreAncestorResolver.cs`, one of its steps.
+- **Root `CLAUDE.md` §17** "Touch field mapping": adds the maker guide `docs/guides/FIELD-MAPPING-ADMIN-GUIDE.md` and a guard: mapping runs only on the server, fill-only, and no client `createRecord` of a registry table. Enforced by: `noClientFieldMapping.test.ts`, `noClientRegistryCreate.test.ts` and `RecordOwnerAssignmentCensusTests` (task 061).
+- **`.claude/patterns/pcf/pcf-build-scaffold.md`**: dropped a reference to `AssociationResolver/handlers/FieldMappingHandler.ts`, deleted with that control.
+
 ###### 2026-12-03 — Code page `index.html` scrollbars: hidden until hover, theme-aware
 
 ADR-051 A1 follow-up, approved by the owner (2026-12-03).

@@ -41,7 +41,7 @@ public sealed partial class PolicyConfigurationVerifierTests
     private static readonly Guid OtherOwner = Guid.Parse("22222222-bbbb-4bbb-8bbb-222222222222");
 
     // The one policy with three versions (v1 and v2 superseded, v3 current) and a work type.
-    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single();
+    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
 
     // An intake policy: Decide lane, work type "Review intake requests" (intake-pipeline task 019).
     private static PolicyEntry Intake => PolicyDefinition.Embedded[2].Policies[0];
@@ -56,11 +56,11 @@ public sealed partial class PolicyConfigurationVerifierTests
         var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
 
         var passed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Passed>().Subject;
-        passed.Summary.Should().Contain("7 policies").And.Contain("9 versions").And.Contain("IN SYNC");
+        passed.Summary.Should().Contain("8 policies").And.Contain("10 versions").And.Contain("IN SYNC");
         fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
         fake.Requests.Should().OnlyContain(r => r.Authorization == "Bearer fake-token");
-        fake.Requests.Count(r => r.Path.Contains("/sprk_policies", StringComparison.Ordinal)).Should().Be(7);
-        fake.Requests.Count(r => r.Path.Contains("/sprk_policyversions", StringComparison.Ordinal)).Should().Be(9);
+        fake.Requests.Count(r => r.Path.Contains("/sprk_policies", StringComparison.Ordinal)).Should().Be(8);
+        fake.Requests.Count(r => r.Path.Contains("/sprk_policyversions", StringComparison.Ordinal)).Should().Be(10);
         fake.Requests.Count(r => r.Path.Contains("EntityDefinitions", StringComparison.Ordinal)).Should().Be(5);
     }
 
@@ -250,7 +250,7 @@ public sealed partial class PolicyConfigurationVerifierTests
         var outcome = await BuildVerifier(fake).VerifyAsync(Request(), CancellationToken.None);
 
         var passed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Passed>("an administrator's retire through the product wins over the seed").Subject;
-        passed.Summary.Should().Contain("policy POL-MATTER-NOBUDGET was retired by an administrator; left as is").And.Contain("6 versions");
+        passed.Summary.Should().Contain("policy POL-MATTER-NOBUDGET was retired by an administrator; left as is").And.Contain("7 versions");
         fake.Requests.Should().NotContain(r => r.Path.EndsWith("/sprk_policyversions", StringComparison.Ordinal) && r.Query.Contains(Know.Versions[1].VersionId.ToString("D")),
             "a retired policy's versions are not read");
     }
@@ -298,7 +298,7 @@ public sealed partial class PolicyConfigurationVerifierTests
 
         var passed = outcome.Should().BeOfType<PolicyConfigurationOutcome.Passed>("an administrator's publish through the product wins over the seed").Subject;
         passed.Summary.Should().Contain($"policy POL-MATTER-NOBUDGET runs version {adminVersion:D}, published by an administrator; left as is")
-            .And.Contain("9 versions");
+            .And.Contain("10 versions");
         fake.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
     }
 

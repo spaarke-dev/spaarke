@@ -34,9 +34,11 @@ public class FinanceSummaryLogTests
 
         summary.Should().NotBeNull();
         summary!.CurrentSpend.Should().Be(Spend, "the response is unchanged: the amount is in the body, only the log drops it");
+        summary.Budget.Should().Be(Budget);
+        summary.BudgetVariance.Should().Be(Variance);
         logger.Lines.Should().NotBeEmpty("the miss path logs its outcome");
-        logger.Lines.Should().Contain(l => l.Contains(matterId.ToString()) && l.Contains("ActiveSignals=1") && l.Contains("RecentInvoices=0"),
-            "the line keeps the id and the counts");
+        logger.Lines.Should().Contain(l => l.Contains(matterId.ToString()) && l.Contains("CountedInvoices=1") && l.Contains("ActiveSignals=0")
+            && l.Contains("RecentInvoices=0"), "the line keeps the id and the counts");
         foreach (var amount in new[] { Spend, Budget, Variance })
         {
             // The amount as a decimal, as a number with and without separators, and as currency in the culture-neutral and en-US forms.
@@ -59,19 +61,25 @@ public class FinanceSummaryLogTests
         var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("tid", "11111111-2222-4333-8444-555555555555") }, "Test")) };
         var accessor = new Mock<IHttpContextAccessor>();
         accessor.SetupGet(a => a.HttpContext).Returns(http);
-        return new SeededService(new Mock<IDataverseService>().Object, cache.Object, accessor.Object, Options.Create(new FinanceOptions()), logger);
+        var recorder = new BillingDecisionRecorder(new Sprk.Bff.Api.Tests.Services.Signals.DecisionRecordWriterTests.Harness().Writer,
+            new Mock<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>().Object,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BillingDecisionRecorder>.Instance);
+        return new SeededService(new Mock<IDataverseService>().Object, recorder, cache.Object, accessor.Object, Options.Create(new FinanceOptions()),
+            TimeProvider.System, logger);
     }
 
-    /// <summary>The service with its one Dataverse seam answering: a snapshot with amounts, one signal and no invoices.</summary>
+    /// <summary>The service with its one Dataverse seam answering (task 198): one counted invoice carrying the spend, the budget total (one
+    /// Budget row) and no recent invoices.</summary>
     private sealed class SeededService(
-        IDataverseService dataverse, ITenantCache cache, IHttpContextAccessor accessor, IOptions<FinanceOptions> options, ILogger<FinanceSummaryService> logger)
-        : FinanceSummaryService(dataverse, cache, accessor, options, logger)
+        IDataverseService dataverse, BillingDecisionRecorder recorder, ITenantCache cache, IHttpContextAccessor accessor, IOptions<FinanceOptions> options,
+        TimeProvider time, ILogger<FinanceSummaryService> logger)
+        : FinanceSummaryService(dataverse, recorder, cache, accessor, options, time, logger)
     {
-        internal override Task<(SpendSnapshotData? Snapshot, List<SpendSignalDto> Signals, List<RecentInvoiceDto> RecentInvoices)> ReadFinanceDataAsync(
-            Guid matterId, CancellationToken ct) =>
-            Task.FromResult<(SpendSnapshotData?, List<SpendSignalDto>, List<RecentInvoiceDto>)>((
-                new SpendSnapshotData { InvoicedAmount = Spend, BudgetAmount = Budget, BudgetVariance = Variance, VelocityPct = 3m },
-                [new SpendSignalDto { SignalType = "BudgetWarning", Severity = "Warning", Message = "m" }],
+        internal override Task<FinanceData> ReadFinanceDataAsync(Guid matterId, CancellationToken ct) =>
+            Task.FromResult(new FinanceData(
+                [new Microsoft.Xrm.Sdk.Entity(FinanceBaseValues.InvoiceEntity, Guid.NewGuid()) { [FinanceBaseValues.InvoiceApprovedTotal] = new Microsoft.Xrm.Sdk.Money(Spend) }],
+                Budget,
+                1,
                 []));
     }
 

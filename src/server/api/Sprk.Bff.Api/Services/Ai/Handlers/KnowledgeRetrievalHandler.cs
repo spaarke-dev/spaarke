@@ -696,7 +696,7 @@ public sealed class KnowledgeRetrievalHandler : IToolHandler
         {
             var result = response.Results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {result.DocumentName} (Relevance: {result.Score:P0})");
+            sb.AppendLine($"Source {marker}: {result.DocumentName} (Relevance: {RagRelevance.Of(result):P0})");
             if (!string.IsNullOrWhiteSpace(result.KnowledgeSourceName))
             {
                 sb.AppendLine($"    Knowledge Source: {result.KnowledgeSourceName}");

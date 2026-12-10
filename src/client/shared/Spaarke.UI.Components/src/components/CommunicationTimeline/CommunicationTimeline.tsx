@@ -452,7 +452,7 @@ const RegardingModeCommunicationTimeline: React.FC<CommunicationTimelineRegardin
     [onError]
   );
 
-  useRegardingPoll({
+  const { notifyUserAction } = useRegardingPoll({
     entityType,
     id,
     authenticatedFetch,
@@ -474,6 +474,8 @@ const RegardingModeCommunicationTimeline: React.FC<CommunicationTimelineRegardin
       className={mergeClasses(styles.root, className)}
       role="region"
       aria-label={`Communications for ${entityType} ${id}`}
+      onPointerDownCapture={notifyUserAction}
+      onKeyDownCapture={notifyUserAction}
     >
       {error && (
         <Text role="alert" className={styles.errorBar}>

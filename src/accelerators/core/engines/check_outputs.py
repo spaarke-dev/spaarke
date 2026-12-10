@@ -51,7 +51,8 @@ try:
     from lxml import etree
     import safe_docx
     from ooxml_redline import (BYHAND_MARKER, NO_PARAGRAPH_CODES, PlanError, RATING_FILLS, Redliner,
-                               STORY_PART, byhand_text, edit_byhand_text, norm, q, read_note_refusals, read_refusals,
+                               STORY_PART, byhand_text, edit_byhand_text, join_paragraph_marks, norm, q,
+                               read_note_refusals, read_refusals,
                                strip_drawings, validate_plan, W)
     from summary_table import MANUAL_HEADERS, NOT_APPLIED
 except ImportError as ex:
@@ -107,12 +108,32 @@ def strip_summary(root):
     return root
 
 
+def _untracked_text(el):
+    """True when el holds text (w:t) outside any w:ins or w:moveTo."""
+    return any(not any(a.tag in (q("ins"), q("moveTo")) for a in t.iterancestors()) and (t.text or "")
+               for t in el.iter(q("t")))
+
+
 def reject_all(root):
+    """A copy of the tree with every tracked change rejected, as Word does it: inserted rows and cells go
+    (unless they hold untracked text, kept so the untracked-edit check sees it), inserted and moved-here text
+    goes, a paragraph whose mark was inserted or moved here joins the next one."""
     root = copy.deepcopy(root)
+    # an inserted row or cell goes only when all its text is tracked: untracked text inside one (an edit
+    # nobody can see in Word's markup) stays, so the untracked-edit check still compares it
+    for tr in list(root.iter(q("tr"))):
+        if tr.getparent() is not None and tr.find("%s/%s" % (q("trPr"), q("ins"))) is not None \
+                and not _untracked_text(tr):
+            tr.getparent().remove(tr)
+    for tc in list(root.iter(q("tc"))):
+        if tc.getparent() is not None and tc.find("%s/%s" % (q("tcPr"), q("cellIns"))) is not None \
+                and not _untracked_text(tc):
+            tc.getparent().remove(tc)
     for tag in ("ins", "moveTo"):
         for e in list(root.iter(q(tag))):
-            if e.getparent() is not None and e.getparent().tag != q("rPr"):
+            if e.getparent() is not None and e.getparent().tag not in (q("rPr"), q("trPr")):
                 e.getparent().remove(e)
+    join_paragraph_marks(root, ("ins", "moveTo"), ("del", "moveFrom"))
     for tag in ("del", "moveFrom"):
         for e in list(root.iter(q(tag))):
             parent = e.getparent()
@@ -159,7 +180,9 @@ def accepted_texts(root):
         text = (carry or "") + "".join(parts)
         carry = None
         nxt = p.getnext()
-        if p.find("%s/%s/%s" % (q("pPr"), q("rPr"), q("del"))) is not None and nxt is not None and nxt.tag == q("p"):
+        gone = any(p.find("%s/%s/%s" % (q("pPr"), q("rPr"), q(t))) is not None
+                   for t in ("del", "moveFrom"))  # a deleted or moved-away paragraph mark
+        if gone and nxt is not None and nxt.tag == q("p"):
             carry = text
             continue
         out.append(text)

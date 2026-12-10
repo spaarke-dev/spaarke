@@ -262,7 +262,7 @@ PCFs read the same four env vars through `getEnvironmentVariable(context.webAPI,
 | Grant lifecycle and delegation | `ExternalGrantLifecycle.cs`; `DelegationRuleFilter.cs:158-204`; `ContactGrantorAuthorizationFilter.cs:160-343`; `GrantExternalAccessEndpoint` | Create/revoke explicit grants, capped by the grantor's rights |
 | `AssignedAccessMaterializer` | `AssignedAccessMaterializer.cs:130-150,1448-1470` | Turns "Assigned *" lookups into Collaborate grants or POA shares |
 | `SpeContainerMembershipSync`, `OfficeEditAccessService` | `SpeContainerMembershipSync.cs:95-237`; `BFF/Services/Documents/OfficeEditAccessService.cs:110-160` | SPE container writers: standing BU writers and just-in-time Office edit writers |
-| `SystemUserIdentityResolver` | `BFF/Services/Identity/SystemUserIdentityResolver.cs:144-316` | `oid` → `systemuser`, and the internal/external classification (`sprk_isexternal`) |
+| `SystemUserIdentityResolver` | `BFF/Services/Identity/SystemUserIdentityResolver.cs:112-439` | `oid` → `systemuser`, and the internal/external classification (`sprk_isexternal`) |
 | `RecordOwnershipResolver` | `BFF/Services/Dataverse/RecordOwnershipResolver.cs` | Owner of BFF-created child records (target record's BU default team) |
 
 ### 3.6 Provisioning control plane (L2)
@@ -735,11 +735,13 @@ Finally, remove every entry that does not hold Read.
 
 ### 5.7 User classification — `sprk_isexternal`
 
-`systemuser.sprk_isexternal` (default `0`) separates internal from external workforce users (`SystemUserIdentityResolver.cs:302-316`, cached 10 min):
+`systemuser.sprk_isexternal` (default `0`) separates internal from external workforce users (`SystemUserIdentityResolver.cs:322-417`):
 
 - only a stored `true` is external;
 - blank is internal;
 - a **missing row** is external.
+
+Only an external answer is cached (10 minutes, per tenant, `ITenantCache`); an internal answer is read live on every check, with no per-request memo. So flagging a user external takes effect on the next check; un-flagging can take up to 10 minutes (the cached `true`).
 
 It governs:
 

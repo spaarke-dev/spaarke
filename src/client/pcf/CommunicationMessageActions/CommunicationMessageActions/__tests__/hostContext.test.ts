@@ -1,9 +1,5 @@
-import {
-  resolveMessageTarget,
-  resolveInternalOnlySeed,
-  COMMUNICATION_TYPE_MESSAGE,
-  THREAD_PRIVACY_PRIVATE,
-} from '../hostContext';
+import { THREAD_PRIVACY_PRIVATE } from '@spaarke/communication-components/logic/pcf-host';
+import { resolveMessageTarget, resolveInternalOnlySeed, COMMUNICATION_TYPE_MESSAGE } from '../hostContext';
 
 describe('resolveMessageTarget', () => {
   it('placed on sprk_communicationthread → mode "thread", threadId = the host record id', () => {

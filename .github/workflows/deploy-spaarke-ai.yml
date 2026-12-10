@@ -47,6 +47,8 @@ on:
       - 'src/solutions/DocumentUploadWizard/**'
       - 'src/solutions/FindSimilarCodePage/**'
       - 'src/solutions/WorkspaceLayoutWizard/**'
+      # The page's vite.config.ts is built by this shared factory (#3052): a change to it changes the Console bundle.
+      - 'src/solutions/vite.wizard.shared.ts'
       - '.github/workflows/deploy-spaarke-ai.yml'
   workflow_dispatch:
     inputs:
