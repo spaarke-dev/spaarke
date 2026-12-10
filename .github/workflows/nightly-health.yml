@@ -669,6 +669,11 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARD_FILTER: ${{ matrix.filter }}
+          # The BFF host ledger (tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs) rides on
+          # this existing run: it appends one line per host the tests start, no extra test run. One file per shard;
+          # the `host-budget` job compares them with tests/unit/Sprk.Bff.Api.Tests/host-budget.json.
+          # Unused by the other-projects leg (no Sprk.Bff.Api.Tests assembly there).
+          SPRK_TEST_HOST_LEDGER: ${{ runner.temp }}/host-ledger-${{ matrix.shard }}.tsv
         run: |
           set -uo pipefail
           # coverage observation NEVER blocks even on test failures
@@ -715,6 +720,16 @@ jobs:
         with:
           name: nightly-coverage-shard-${{ matrix.shard }}
           path: coverage-results/
+          retention-days: 14
+
+      # The shard's host ledger, for the `host-budget` job (a few hundred KB; absent for other-projects).
+      - name: Upload host ledger
+        if: always() && matrix.shard != 'other-projects'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-host-ledger-${{ matrix.shard }}
+          path: ${{ runner.temp }}/host-ledger-${{ matrix.shard }}.tsv
+          if-no-files-found: ignore
           retention-days: 14
 
   coverage-observation:
@@ -792,6 +807,64 @@ jobs:
           name: nightly-coverage
           path: coverage-results/
           retention-days: 30
+
+  # -------------------------------------------------------------------------
+  # host-budget: compares the BFF host ledger the coverage shards wrote with the checked-in budget
+  # (bff-test-host-sharing-r1, FR-13). A test class that starts more BFF hosts than its row in
+  # tests/unit/Sprk.Bff.Api.Tests/host-budget.json (default 1) fails this job and raises the
+  # nightly-health/host-budget alert. NO test run and NO build here: it only reads the ledgers the
+  # coverage-shard job already collected, so the nightly cost is a checkout and a few seconds of
+  # PowerShell. Not run per PR (PR CI cost is unchanged). The same job runs the Pester tests of the comparison
+  # script and of Invoke-TestLeakCheck.ps1 (fake dotnet, no build), because the PR-side Pester job
+  # (ci-standalone-checks.yml) does not list them.
+  # -------------------------------------------------------------------------
+  host-budget:
+    name: Test host budget
+    needs: coverage-shard
+    # Compare whatever the shards left: a shard that failed its tests still wrote its ledger.
+    if: always() && needs.coverage-shard.result != 'skipped' && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (script, budget and tests only)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            /scripts/quality/Compare-TestHostBudget.ps1
+            /tests/scripts/Compare-TestHostBudget.Tests.ps1
+            /scripts/quality/Invoke-TestLeakCheck.ps1
+            /tests/scripts/Invoke-TestLeakCheck.Tests.ps1
+            /tests/unit/Sprk.Bff.Api.Tests/host-budget.json
+            /tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs
+          sparse-checkout-cone-mode: false
+
+      - name: Download host ledgers
+        continue-on-error: true  # nothing downloaded is judged by the comparison below (exit 2), not here
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nightly-host-ledger-*
+          merge-multiple: true  # each file is named for its shard, so none collide
+          path: host-ledgers
+
+      - name: Compare host counts with the budget
+        shell: pwsh
+        run: |
+          # -MinLedgerFiles = the Sprk.Bff.Api.Tests shards of coverage-shard (every shard except
+          # other-projects). KEEP IN SYNC with that matrix; a shard that left no ledger fails here.
+          ./scripts/quality/Compare-TestHostBudget.ps1 `
+            -LedgerPath 'host-ledgers/host-ledger-*.tsv' `
+            -MinLedgerFiles 6 `
+            -SummaryPath $env:GITHUB_STEP_SUMMARY
+          exit $LASTEXITCODE
+
+      - name: Comparison and leak-check script tests (Pester)
+        if: always()
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
+          $r = Invoke-Pester -Path tests/scripts/Compare-TestHostBudget.Tests.ps1, tests/scripts/Invoke-TestLeakCheck.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # -------------------------------------------------------------------------
   # trivy-fs: Tier 3 — full filesystem vulnerability scan.
@@ -1212,7 +1285,7 @@ jobs:
   # -------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, trivy-fs, dep-audit, graph-app-role-parity]
+    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity]
     if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1239,6 +1312,10 @@ jobs:
             jobs: full-integration
           - check: nightly-health/coverage-observation
             jobs: coverage-shard coverage-observation
+          # A test class started more BFF hosts than tests/unit/Sprk.Bff.Api.Tests/host-budget.json allows
+          # (bff-test-host-sharing-r1). The job's own output names the classes.
+          - check: nightly-health/host-budget
+            jobs: host-budget
           - check: nightly-health/trivy-fs
             jobs: trivy-fs
           - check: nightly-health/dep-audit

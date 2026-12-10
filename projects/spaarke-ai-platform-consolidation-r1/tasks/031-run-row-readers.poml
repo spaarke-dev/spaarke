@@ -49,7 +49,8 @@
     <constraint source="project">Scope: budget (mcp-r2 condition 3). The extra document or matter check fits the 30 s tool budget: one access check per read (the first document id and the regarding record, or a capped list), never a loop over all of sprk_inputcontextjson.</constraint>
     <constraint source="project">Scope: notice. Send mcp-r2 the PR number when it opens.</constraint>
     <constraint source="project">Scope: review-run reads (specialist-legal-agents-contracts-r2, 2026-12-08). GetOwnedReviewRunAsync, FindOwnedReviewRunsByRouteCodeAsync and FindOwnedReviewRunsInConversationAsync (branch work/specialist-legal-agents-contracts-r2) stay starter-only: they resolve review refs (spk-rv-…) and route codes (SPK-C-XXXX). Do not widen them, and keep them off any shared access helper this task adds.</constraint>
-  </constraints>
+  <constraint source="uac-r2, 2026-12-09 (#4013)">End users hold no Dataverse privilege on sprk_playbookrun, sprk_playbooknoderun or the AI chat tables (AppOnlyAiTableRoleGuardTests; System Administrator and System Customizer keep platform access by design). The read rule lives only in the BFF app-only read path. Add no role grant; a grant need goes to uac-r2 first. Start after #4013 is merged and its dev apply passes -Verify.</constraint>
+</constraints>
 
   <knowledge>
     <files>
