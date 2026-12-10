@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. 030 ✅; 031 built and reviewed (live checks wait for deploys 041/042) |
+| **Task** | None active. 030 ✅; 031 and 032 built and reviewed (031 live checks wait for 041/042; 032 waits on consolidation's plugin review) |
 | **Step** | Branch `work/specialist-legal-agents-contracts-r2` at 9da9bade70: BFF build 0 warnings, format clean, 1456 targeted unit tests and ArchTests 3397/3397 green |
-| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 ⛔ (portable parts built); 030 ✅; 031 🔄 (built; live checks at 041/042); 024, 032, 033 🔲; 040 🔄 |
-| **Next Action** | Next: 032 (Contracts agent in the one plugin; coordinate with mcp-r2) or 033 (routing eval). Task 042 must add the `sprk_agentprofile` row (`src\solutions\AgentProfile\dist\sprk_agentprofile.html`) to the deploy script. Open authority question: who may write Firm/Role layers and set the role link (ADR-028) |
+| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 ⛔ (portable parts built); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 🔄 (built; consolidation review); 024, 033 🔲; 040 🔄 |
+| **Next Action** | Next: 033 (routing eval). 032: answer consolidation's plugin review; the package build now needs `SPAARKE_BFF_HOST` and `SPAARKE_COPILOT_AUTH_CONFIG_ID` (or `npm run build:dry`). Task 042 must add the `sprk_agentprofile` row (`src\solutions\AgentProfile\dist\sprk_agentprofile.html`) to the deploy script. Open authority question: who may write Firm/Role layers and set the role link (ADR-028) |
 
 ### Task 030 state
 - Built: 1e620e0434. First-review fixes: 4c2de74c33 (merged 9da9bade70). Both Opus passes (auth-relevant, so two) found no auth or ratchet hole.
