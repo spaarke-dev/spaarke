@@ -52,3 +52,20 @@ Pre-write-3 check (uac-r2 condition): live `sprk_wizard_commands` and `sprk_/scr
 **Write 4, ~02:10Z 2026-12-10: DONE.** Pre-check: no master change to the 9 pages or shared UI since the build base (7ec565ee5d); 5 live pages last changed 2026-12-08 22:46Z differ from these builds only by minifier renames (+~95 B = the fd869e1cae lint fix), so nothing on dev was lost. All 9 uploaded one by one with Deploy-WebResourceInline.ps1 (type 1, existing display names kept) and published. Read-back 9/9: published == build and == draft.
 
 All four writes done. Remaining: UI checks in dark mode (creates test records on dev → owner go), uac-r2 secure-child smoke (ids only), verification-phase-6.md, close.
+| 04:11Z | "Go, run the checks" | UI checks on dev (creates test records), incl. uac-r2 secure-child smoke |
+
+## UI checks on dev (2026-12-10 ~04:10–04:40Z, in-app browser at 1440x900, dark: spaarke-theme=dark + flags=themeOption=darkmode)
+| # | Check | Result |
+|---|---|---|
+| 1 | Host publishes the opener (Matter, Event Assign Work, Analysis, Report Card) | PASS, within ~3 s of load. Earlier misses were the hidden browser pane (background page); a full reload or a visible pane fixes them. Not a defect. |
+| 2 | Secure Matter PAT-908068 → Projects subgrid New → in-app SprkModal (no platform dialog, no iframe), dark, one header "Create New Project" | PASS |
+| 3 | uac-r2 smoke, secure parent | Project 6321b0e9-cb5c-4075-b9a0-92002fe45c6f: sprk_issecure=true, owner Secure Record Owners team, own container. Wizard warned "could not be filed under that matter: a project cannot be filed under a secure matter here yet" (BFF POST child-records → 409). Server rule, same page and data as navigateTo; reported to uac-r2. |
+| 4 | uac-r2 smoke, non-secure parent COM-2026-0137 | Project b95739fb-65b4-4cbb-bde0-5783c9db4934: not secure, normal owner, linked (N:N) to the matter; "Project created!" |
+| 5 | Close → subgrid refresh | PASS (both) |
+| 6 | Required name on new Invoice / Analysis forms (K4) | Host is the only visible control of the required sprk_name (the normal control is in a hidden section, pre-existing). Save not blocked (test save created empty Analysis 5f066340-51f4-f111-a5ee-000d3a9c9c16). No regression. |
+| 7 | List-view New (Matters) | Unchanged: platform dialog + iframe, wizard shows only its step heading (one header). Decision 063 (a). |
+| 8 | Document Upload via the opener | "not-handled" → navigateTo. Known limit. |
+| 9 | Possible tab dependence (host started only after Overview was shown on one Matter) | Seen once with the pane hidden; not reproduced with a visible pane. Unconfirmed; K4. |
+
+Test records to clean up (delete needs owner OK): projects 6321b0e9…, b95739fb…; analysis 5f066340….
+Not yet done: VisualHost "+" in-app; Summarize Files stacking; launch from a form opened in a platform dialog; lookup yield; Matter pre-link; auth error state.
