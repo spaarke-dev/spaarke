@@ -20,6 +20,9 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-30 | Family push: party-row propagation executor (task 035 D1) | IP module / rules engine R4 (task 037) | #4071 |
+| DEF-31 | Edits outside the BFF child-record update do not mark a right field local (task 035 D2) | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
+| DEF-32 | Purpose-aware family push has no owning task (task 035 D3) | IP module main session: assign to a task | #4073 |
 | DEF-29 | Spaarke IP User held by a root-BU team at Deep reaches the Secure Record BU; walled IP rows would be natively readable (uac-r2 K1 on task 050). BLOCKS task 031 walls | IP module task 031 + uac-r2: design before build; census shows no IP reach | #4060 |
 | DEF-28 | Office-mail rung follow-ups (task 033): review-UI label, CoreWritableEntities App Settings override, Ambiguous on two-right matter replies, extraction gaps, scale | Communication owners / deployment / IP module | #4058 |
 | DEF-27 | Identity key is office-blind: EP23123456.7 and 23123456.7 key differently, so duplicate rights pass the alternate key (found in task 033 review) | IP module: office-canonical identity number in the one normaliser, before task 029 / onboarding 070; re-key DEV | #4057 |
