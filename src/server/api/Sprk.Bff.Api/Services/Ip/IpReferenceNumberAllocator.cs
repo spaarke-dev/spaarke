@@ -1,8 +1,8 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Invariants;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -42,6 +42,11 @@ internal sealed record IpNumberReads(
 /// <see cref="MaxAttempts"/> and refuses with <c>record_number_unavailable</c> (never a duplicate): widen the pattern. (3) A family
 /// sequence read scans at most <see cref="ScanLimit"/> numbers, the highest by text; for a firm- or type-scoped pattern that starts
 /// with <c>{client}</c> a higher sequence can sit outside the scan, which the key and the retry then absorb as in (2).</para>
+/// <para><b>Task 029a (DEF-24): the decisions are shared.</b> How a row is numbered and when a named number collides are decided by
+/// <see cref="IpNumbering"/> in <c>Spaarke.Dataverse</c> (the ONE implementation, also run by onboarding's import through the registry
+/// cores); this class loads the facts those decisions read (<see cref="IpNumberingFactLoaders"/>, the same reads as before) and keeps
+/// the write and its duplicate-key retry. <see cref="PlanAsync"/>, <see cref="WriteAsync"/> and <see cref="HoldsAsync"/> keep their
+/// signatures: they are onboarding's contract (DEF-18).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>TrackingNumberAllocator</c> (an instance service over one
 /// table's tracking number) and the platform autonumber, which cannot count per client, type or family (design 5.7). Extension:
 /// the retry loop is copied, not shared, because it is tied to that table's write and columns; this one wraps the write the create
@@ -51,10 +56,10 @@ internal sealed record IpNumberReads(
 internal static class IpReferenceNumberAllocator
 {
     /// <summary>The display number (Text 100).</summary>
-    internal const string NumberColumn = "sprk_referencenumber";
+    internal const string NumberColumn = IpNumbering.NumberColumn;
 
     /// <summary>The normalised copy: the alternate key (<c>sprk_ipfamily_refnumber</c>, <c>sprk_ipright_refnumber</c>).</summary>
-    internal const string NormColumn = "sprk_referencenumbernorm";
+    internal const string NormColumn = IpNumbering.NormColumn;
 
     /// <summary>The earlier numbers kept after an audited renumber (Text 500).</summary>
     internal const string AliasColumn = "sprk_referencenumberalias";
@@ -71,13 +76,13 @@ internal static class IpReferenceNumberAllocator
     /// <summary>The most numbers one sequence read looks at (one Dataverse page of one short column).</summary>
     internal const int ScanLimit = 5000;
 
-    internal const string ClientColumn = "sprk_clientid";
-    internal const string ClientTable = "sprk_organization";
-    internal const string ClientNumberColumn = "sprk_organization_number";
-    internal const string OfficeTable = "sprk_countryregion_ref";
-    internal const string OfficeCodeColumn = "sprk_st3code";
-    internal const string FilingTypeNumberSuffixColumn = "sprk_numbersuffix";
-    internal const string FilingTypeFirmSuffixColumn = "sprk_firmsuffixoverride";
+    internal const string ClientColumn = IpNumbering.ClientColumn;
+    internal const string ClientTable = IpNumbering.ClientTable;
+    internal const string ClientNumberColumn = IpNumbering.ClientNumberColumn;
+    internal const string OfficeTable = IpNumbering.OfficeTable;
+    internal const string OfficeCodeColumn = IpNumbering.OfficeCodeColumn;
+    internal const string FilingTypeNumberSuffixColumn = IpNumbering.FilingTypeNumberSuffixColumn;
+    internal const string FilingTypeFirmSuffixColumn = IpNumbering.FilingTypeFirmSuffixColumn;
 
     /// <summary>The create path's pre-write rule over <see cref="AllocateAsync"/>.</summary>
     internal static readonly PreWriteRule Rule = IpRuleRow.Rule(
@@ -87,9 +92,7 @@ internal static class IpReferenceNumberAllocator
         AllocateAsync);
 
     /// <summary>Whether <paramref name="table"/> carries a reference number this allocator assigns.</summary>
-    internal static bool Numbers(string? table) =>
-        string.Equals(table, IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase);
+    internal static bool Numbers(string? table) => IpNumbering.Numbers(table);
 
     /// <summary>
     /// The rule's step (the name task 021's seam gave it): the pre-write check, not the assignment (that is <see cref="PlanAsync"/> and
@@ -128,18 +131,41 @@ internal static class IpReferenceNumberAllocator
         if (!Numbers(row.Table))
             throw new ArgumentException($"'{row.Table}' carries no reference number this allocator assigns.", nameof(row));
 
-        if (row.Names(NumberColumn))
+        var facts = new IpNumberingFactLoaders(reads, now);
+        var step = await facts.PlanAsync(InputOf(row), ct).ConfigureAwait(false);
+        return step switch
         {
-            var supplied = row.Text(NumberColumn);
-            if (SuppliedProblem(supplied) is { } problem)
-                return Refuse(Invalid(row.Table, $"the reference number {problem}"));
-            return new PlanResult(IpNumberPlan.Named(row.Table, supplied!.Trim()), null);
-        }
-
-        return string.Equals(row.Table, IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase)
-            ? await PlanFamilyAsync(row, reads, now, ct).ConfigureAwait(false)
-            : await PlanRightAsync(row, reads, ct).ConfigureAwait(false);
+            IpNumberingStep.Named named => new PlanResult(IpNumberPlan.Named(row.Table, named.Number), null),
+            IpNumberingStep.Computed computed => new PlanResult(
+                IpNumberPlan.Computed(row.Table, token => facts.HighestAsync(computed.Scope, token), computed.Render), null),
+            IpNumberingStep.Refused refused => Refuse(RefusalOf(row.Table, refused)),
+            _ => throw new InvalidOperationException("The numbering plan came to no answer."),
+        };
     }
+
+    /// <summary>The shared core's input for a create row (task 029a): the row names its number when the body carries the column.</summary>
+    internal static IpNumberingInput InputOf(IpRuleRow row) => new(
+        row.Table,
+        row.Names(NumberColumn),
+        row.Text(NumberColumn),
+        row.Number(IpIdentity.IpTypeColumn),
+        row.Lookup(ClientColumn),
+        row.Lookup(IpFamilyInvariant.FamilyColumn),
+        row.Lookup(IpIdentity.OfficeColumn),
+        row.Lookup(IpIdentity.FilingTypeColumn));
+
+    /// <summary>The create path's refusal for a plan the shared core refused: the codes and texts task 024 returned.</summary>
+    private static RecordCreationRefusal RefusalOf(string table, IpNumberingStep.Refused refused) => refused.Fault switch
+    {
+        IpNumberingFault.InvalidPayload => Invalid(table, refused.Detail),
+        IpNumberingFault.SettingUnusable => new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
+            $"The IP family was not created: the firm's family numbering setting is not usable ({refused.Detail}). " +
+            "Ask an administrator to correct it."),
+        IpNumberingFault.FamilyHasNoNumber => new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, RecordCreationRefusal.NumberUnavailableCode,
+            "The IP right was not created: its family has no reference number to build the right's number from. Ask an administrator."),
+        _ => new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
+            $"A check before the {Noun(table)} was created could not be completed, so it was not created."),
+    };
 
     /// <summary>
     /// Writes the row with its number, through <paramref name="write"/> (the create path's one app-only create, given the number and
@@ -173,7 +199,9 @@ internal static class IpReferenceNumberAllocator
             }
             catch (Exception ex) when (isDuplicateKey(ex))
             {
-                if (!await HoldsAsync(plan.Table, norm, reads, ct).ConfigureAwait(false))
+                // The shared core decides who holds the number (task 029a); a fresh create has no row of its own yet.
+                var held = await new IpNumberingFactLoaders(reads, default).HeldAsync(plan.Table, norm, ct).ConfigureAwait(false);
+                if (IpNumbering.HolderOf(held, selfId: null) != IpNumberHolder.Other)
                 {
                     // The key that refused the write is not the number's (a right's identity key): not this loop's to settle.
                     throw;
@@ -209,10 +237,8 @@ internal static class IpReferenceNumberAllocator
     internal static async Task<bool> HoldsAsync(string table, string norm, IpNumberReads reads, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(reads);
-        var query = new QueryExpression(table) { ColumnSet = new ColumnSet(NormColumn), TopCount = 1 };
-        query.Criteria.AddCondition(NormColumn, ConditionOperator.Equal, norm);
-        var found = await reads.Query(query, ct).ConfigureAwait(false);
-        return found is { Entities.Count: > 0 };
+        var held = await new IpNumberingFactLoaders(reads, default).HeldAsync(table, norm, ct).ConfigureAwait(false);
+        return IpNumbering.HolderOf(held, selfId: null) == IpNumberHolder.Other;
     }
 
     /// <summary>
@@ -232,158 +258,11 @@ internal static class IpReferenceNumberAllocator
         return alias.Length > MaxAliasLength ? null : alias;
     }
 
-    // ── Families ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-    private static async Task<PlanResult> PlanFamilyAsync(IpRuleRow row, IpNumberReads reads, DateTimeOffset now, CancellationToken ct)
-    {
-        var table = row.Table;
-        var settings = await IpNumberSettings.ReadAsync(reads, ct).ConfigureAwait(false);
-        if (settings.Pattern is not { } pattern)
-        {
-            return Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
-                $"The IP family was not created: the firm's family numbering setting is not usable ({settings.Error}). " +
-                "Ask an administrator to correct it."));
-        }
-
-        var needsType = pattern.UsesType || pattern.Scope == IpNumberScope.Type;
-        var needsClient = pattern.UsesClient || pattern.Scope == IpNumberScope.Client;
-        var ipType = row.Number(IpIdentity.IpTypeColumn);
-        var typeLetter = TypeLetter(ipType);
-        if (needsType && typeLetter is null)
-            return Refuse(Invalid(table, "the numbering pattern uses the IP type and this family names none that has a number letter"));
-
-        string? clientNumber = null;
-        var clientId = row.Lookup(ClientColumn);
-        if (needsClient)
-        {
-            if (clientId is not { } client)
-                return Refuse(Invalid(table, "the numbering pattern uses the client and this family names no client"));
-
-            var clientRow = await reads.Record(ClientTable, client, [ClientNumberColumn], ct).ConfigureAwait(false);
-            clientNumber = clientRow?.GetAttributeValue<string>(ClientNumberColumn)?.Trim();
-            if (string.IsNullOrEmpty(clientNumber))
-                return Refuse(Invalid(table, "the numbering pattern uses the client's number and the client has none"));
-        }
-
-        var year = now.UtcDateTime.Year;
-        if (pattern.Render(clientNumber, typeLetter, year, long.Parse(new string('9', pattern.SequenceWidth), CultureInfo.InvariantCulture)).Length
-            > IpNumberPattern.MaxNumberLength)
-        {
-            return Refuse(Invalid(table, $"its reference number would be longer than {IpNumberPattern.MaxNumberLength} characters"));
-        }
-
-        var (lead, match) = pattern.SequenceMatch(clientNumber, typeLetter, year);
-        async Task<long> HighestAsync(CancellationToken token)
-        {
-            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(NumberColumn), TopCount = ScanLimit };
-            if (pattern.Scope == IpNumberScope.Client)
-                query.Criteria.AddCondition(ClientColumn, ConditionOperator.Equal, clientId!.Value);
-            else if (pattern.Scope == IpNumberScope.Type)
-                query.Criteria.AddCondition(IpIdentity.IpTypeColumn, ConditionOperator.Equal, (int)ipType!.Value);
-            if (lead.Length > 0)
-                query.Criteria.AddCondition(NumberColumn, ConditionOperator.BeginsWith, lead);
-            query.AddOrder(NumberColumn, OrderType.Descending);
-
-            return HighestOf(await reads.Query(query, token).ConfigureAwait(false), match);
-        }
-
-        return new PlanResult(IpNumberPlan.Computed(table, HighestAsync, seq => pattern.Render(clientNumber, typeLetter, year, seq)), null);
-    }
-
-    /// <summary>The number letter of an IP type (<c>sprk_iptype</c>: Patent, Utility model, Design, Trademark, SPC); <c>null</c> for any other value.</summary>
-    internal static string? TypeLetter(long? ipType) => ipType switch
-    {
-        659490000 => "P",
-        659490001 => "U",
-        659490002 => "D",
-        659490003 => "T",
-        659490004 => "S",
-        _ => null,
-    };
-
-    // ── Rights ───────────────────────────────────────────────────────────────────────────────────────────────────────
-
-    private static async Task<PlanResult> PlanRightAsync(IpRuleRow row, IpNumberReads reads, CancellationToken ct)
-    {
-        var table = row.Table;
-        if (row.Lookup(IpFamilyInvariant.FamilyColumn) is not { } familyId)
-            return Refuse(Invalid(table, "it names no family to take its number from"));
-
-        var family = await reads.Record(IpFamilyInvariant.FamilyTable, familyId, [NumberColumn], ct).ConfigureAwait(false);
-        var familyNumber = family?.GetAttributeValue<string>(NumberColumn)?.Trim();
-        if (string.IsNullOrEmpty(familyNumber))
-        {
-            return Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, RecordCreationRefusal.NumberUnavailableCode,
-                "The IP right was not created: its family has no reference number to build the right's number from. Ask an administrator."));
-        }
-
-        var officeId = row.Lookup(IpIdentity.OfficeColumn);
-        var office = string.Empty;
-        if (officeId is { } id)
-        {
-            var officeRow = await reads.Record(OfficeTable, id, [OfficeCodeColumn], ct).ConfigureAwait(false);
-            office = officeRow?.GetAttributeValue<string>(OfficeCodeColumn)?.Trim() ?? string.Empty;
-        }
-
-        var suffix = string.Empty;
-        if (row.Lookup(IpIdentity.FilingTypeColumn) is { } filingTypeId)
-        {
-            var filingType = await reads.Record(IpIdentity.FilingTypeTable, filingTypeId,
-                [FilingTypeNumberSuffixColumn, FilingTypeFirmSuffixColumn], ct).ConfigureAwait(false);
-            var firm = filingType?.GetAttributeValue<string>(FilingTypeFirmSuffixColumn)?.Trim();
-            suffix = !string.IsNullOrEmpty(firm) ? firm : filingType?.GetAttributeValue<string>(FilingTypeNumberSuffixColumn)?.Trim() ?? string.Empty;
-        }
-
-        string Render(long seq) => string.Create(CultureInfo.InvariantCulture, $"{familyNumber}-{office}{seq:D2}{suffix}");
-        if (Render(99).Length > IpNumberPattern.MaxNumberLength)
-            return Refuse(Invalid(table, $"its reference number would be longer than {IpNumberPattern.MaxNumberLength} characters"));
-
-        var match = new Regex($"^{Regex.Escape(familyNumber)}-{Regex.Escape(office)}(?<seq>[0-9]{{2,}}).*$",
-            RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
-        async Task<long> HighestAsync(CancellationToken token)
-        {
-            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(NumberColumn), TopCount = ScanLimit };
-            query.Criteria.AddCondition(IpFamilyInvariant.FamilyColumn, ConditionOperator.Equal, familyId);
-            if (officeId is { } officeFilter)
-                query.Criteria.AddCondition(IpIdentity.OfficeColumn, ConditionOperator.Equal, officeFilter);
-            else
-                query.Criteria.AddCondition(IpIdentity.OfficeColumn, ConditionOperator.Null);
-
-            return HighestOf(await reads.Query(query, token).ConfigureAwait(false), match);
-        }
-
-        return new PlanResult(IpNumberPlan.Computed(table, HighestAsync, Render), null);
-    }
-
-    // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-    private static long HighestOf(EntityCollection? found, Regex match)
-    {
-        long highest = 0;
-        if (found is null)
-            return highest;
-
-        foreach (var entity in found.Entities)
-        {
-            if (entity.GetAttributeValue<string>(NumberColumn) is not { } number)
-                continue;
-            var m = match.Match(number);
-            if (m.Success && long.TryParse(m.Groups["seq"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seq) && seq > highest)
-                highest = seq;
-        }
-
-        return highest;
-    }
+    /// <summary>The number letter of an IP type; <c>null</c> for any other value (the shared core's, task 029a).</summary>
+    internal static string? TypeLetter(long? ipType) => IpNumbering.TypeLetter(ipType);
 
     /// <summary>Why a named number cannot be kept, or <c>null</c> when it can.</summary>
-    internal static string? SuppliedProblem(string? number)
-    {
-        if (string.IsNullOrWhiteSpace(number))
-            return "is blank";
-        if (number.Trim().Length > IpNumberPattern.MaxNumberLength)
-            return $"is longer than {IpNumberPattern.MaxNumberLength} characters";
-        return IpNumberPattern.Normalize(number).Length == 0 ? "holds no letter or digit" : null;
-    }
+    internal static string? SuppliedProblem(string? number) => IpNumbering.SuppliedProblem(number);
 
     private static PlanResult Refuse(RecordCreationRefusal refusal) => new(null, refusal);
 

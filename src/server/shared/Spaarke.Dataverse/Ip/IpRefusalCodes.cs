@@ -1,0 +1,180 @@
+namespace Spaarke.Dataverse.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 021 (FR-07, ADR-019): the ONE list of stable refusal and warning codes the IP write path returns.
+/// Every IP refusal is ProblemDetails with one of these as its <c>errorCode</c>. The values are a client contract: they never
+/// change, and a code is never reused for another meaning.
+/// </summary>
+/// <remarks>
+/// <para><b>Owned by task 021 only.</b> Tasks 022 to 026 and later use these codes and never edit this file, so tasks that run
+/// in parallel never touch it. A task that needs a new code escalates (task 021 step 2).</para>
+/// <para><b>Shared (task 029a, DEF-24).</b> Moved from the BFF's <c>IpErrorCodes</c> so the BFF and onboarding's import (task 070)
+/// refuse with the same values; <c>IpErrorCodes</c> keeps its names and only forwards here. A code's value is written once, in this
+/// file: <c>IpRuleCoreGuardTests</c> fails when one is written as a literal in <c>Sprk.Bff.Api</c>.</para>
+/// <para>Test fixtures name them too: <c>tests/fixtures/ip-module/negative-cases.json</c>.</para>
+/// <para>ADR-010: constants only; no DI registration.</para>
+/// </remarks>
+public static class IpRefusalCodes
+{
+    /// <summary>The prefix every IP code carries.</summary>
+    public const string Prefix = "ip_";
+
+    // ── Identity and duplicates (FR-10; design §5.3, §8) ───────────────────────────────────────────────────────────────
+
+    /// <summary>Another right holds the same office, IP type, identity number and identity discriminator. 409.</summary>
+    public const string IdentityDuplicate = "ip_identity_duplicate";
+
+    /// <summary>A family-member create matches an open member of the same family (design §8). Refused.</summary>
+    public const string MemberDuplicateOpen = "ip_member_duplicate_open";
+
+    /// <summary>A family-member create may duplicate a member (design §8 v0.4.2). A WARNING: the create stands.</summary>
+    public const string MemberPossibleDuplicate = "ip_member_possible_duplicate";
+
+    // ── Family (FR-09) ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A right names no family (or a write would clear it). Every right belongs to exactly one family.</summary>
+    public const string FamilyMissing = "ip_family_missing";
+
+    // ── Filing type (FR-08) ───────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The filing type is not valid at the right's office.</summary>
+    public const string FilingTypeInvalidAtOffice = "ip_filingtype_office_invalid";
+
+    /// <summary>The filing type is a generic one (code <c>XX-</c>) at an office that has its own filing type for the same filing; the
+    /// rules engine matches the office's own code, so a right saved with the generic one would get no engine deadlines. 400.
+    /// Added by task 022 on the coordinator's instruction (2026-12-08).</summary>
+    public const string FilingTypeGenericShadowed = "ip_filingtype_generic_shadowed";
+
+    /// <summary>The filing type belongs to another IP type than the right's.</summary>
+    public const string IpTypeMismatch = "ip_filingtype_iptype_mismatch";
+
+    /// <summary>The filing type needs a procedural parent and the right names none.</summary>
+    public const string ParentMissing = "ip_parent_missing";
+
+    /// <summary>The procedural parent's filing type or IP type is not one the filing type allows.</summary>
+    public const string ParentNotAllowed = "ip_parent_not_allowed";
+
+    /// <summary>A right would get a second procedural parent (one hierarchical parent only).</summary>
+    public const string SecondParent = "ip_second_parent";
+
+    /// <summary>A link type the filing type requires is missing (unless the right is Planned).</summary>
+    public const string RequiredLinkMissing = "ip_required_link_missing";
+
+    /// <summary>A fact the filing type requires is missing (unless the right is Planned).</summary>
+    public const string RequiredFactMissing = "ip_required_fact_missing";
+
+    // ── Links (FR-11) ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The link type does not apply to the right's IP type.</summary>
+    public const string LinkTypeNotApplicable = "ip_link_type_not_applicable";
+
+    /// <summary>A link names neither a target right nor a complete outside reference.</summary>
+    public const string LinkTargetIncomplete = "ip_link_target_incomplete";
+
+    /// <summary>A link from a right to itself.</summary>
+    public const string SelfLink = "ip_self_link";
+
+    // ── Parties (FR-13) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A party row names a target that is not a right or family of the module, or names both or neither.</summary>
+    public const string PartyRowTargetInvalid = "ip_party_row_target_invalid";
+
+    /// <summary>Two inventors of one right hold the same order.</summary>
+    public const string InventorOrderDuplicate = "ip_inventor_order_duplicate";
+
+    /// <summary>An ownership share outside 0 to 100, or shares that exceed 100 together.</summary>
+    public const string ShareOutOfRange = "ip_share_out_of_range";
+
+    /// <summary>An end date before its start date.</summary>
+    public const string DateRangeInvalid = "ip_date_range_invalid";
+
+    // ── Status (FR-14, FR-06) ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A write names the lifecycle, which is derived from the stage and never written directly.</summary>
+    public const string LifecycleWrittenDirectly = "ip_lifecycle_written_directly";
+
+    /// <summary>A close with no closed reason.</summary>
+    public const string CloseWithoutReason = "ip_close_without_reason";
+
+    /// <summary>A closed reason on a right whose stage is not a closing one: the reason would describe a close that did not happen.
+    /// 400. Added by task 023 (the second half of FR-14's "closing needs a closed reason").</summary>
+    public const string ClosedReasonWithoutClose = "ip_closed_reason_without_close";
+
+    /// <summary>The stage belongs to another IP type than the right's (a stage row is per IP type, FR-06). 400. Added by task 023.</summary>
+    public const string StageIpTypeMismatch = "ip_stage_iptype_mismatch";
+
+    // ── Reference data (FR-04) ────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A create of an IP reference row (filing type, link type, stage, closed reason), or a change to a column of one
+    /// that only Spaarke maintains.</summary>
+    public const string ReferenceRowProtected = "ip_reference_row_protected";
+
+    // ── Classes and designs (FR-12) ───────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A second class row on a right at a one-class-per-application office.</summary>
+    public const string SingleClassExceeded = "ip_single_class_exceeded";
+
+    /// <summary>A second design item on a right at a one-design-per-application office.</summary>
+    public const string SingleDesignExceeded = "ip_single_design_exceeded";
+
+    // ── Numbers (FR-15) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A reference number another family or right already holds.</summary>
+    public const string NumberCollision = "ip_number_collision";
+
+    /// <summary>Task 029a (registry path only): a reference number the row names cannot be kept (blank, too long, no letter or
+    /// digit, or its key copy does not match it), or the pattern cannot number the row. The BFF answers the same faults with
+    /// <c>record_creation.invalid_payload</c>.</summary>
+    public const string NumberInvalid = "ip_number_invalid";
+
+    /// <summary>Task 029a (registry path only): the firm's family numbering setting is not usable. The BFF answers it with
+    /// <c>record_creation.check_failed</c>.</summary>
+    public const string NumberSettingUnusable = "ip_number_setting_unusable";
+
+    /// <summary>Task 029a (registry path only): a right's family has no reference number to build the right's from. The BFF
+    /// answers it with <c>record_number_unavailable</c>.</summary>
+    public const string NumberUnavailable = "ip_number_unavailable";
+
+    /// <summary>Task 029a (registry path only): a fact the numbering cores read was not loaded, so they cannot decide; the row is
+    /// refused, never accepted (contract §2.2).</summary>
+    public const string NumberUndecided = "ip_number_undecided";
+
+    // ── Renewals (FR-21) ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A renewal column that only the rules engine's schedule writes.</summary>
+    public const string RenewalColumnNotUserEditable = "ip_renewal_column_not_user_editable";
+
+    /// <summary>A renewal decision on a period that is not open.</summary>
+    public const string RenewalPeriodNotOpen = "ip_renewal_period_not_open";
+
+    // ── The write path's own (task 021) ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
+    public const string CheckFailed = "ip_check_failed";
+
+    /// <summary>A key-field change names a column the change operation does not take, or a value of the wrong shape. 400.</summary>
+    public const string KeyChangeInvalid = "ip_key_change_invalid";
+
+    /// <summary>The record changed between the key-field change's read and its write: nothing was written. 409.</summary>
+    public const string ChangeConflict = "ip_change_conflict";
+
+    /// <summary>The record does not exist or the caller cannot see it (one uniform answer). 404.</summary>
+    public const string RecordNotFound = "ip_record_not_found";
+
+    /// <summary>Task 023 criterion 4 (uac-r2 condition 1): the caller's rights for a non-routine close (Write and Append on the right,
+    /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
+    public const string CloseAccessUnverified = "ip_close_access_unverified";
+
+    /// <summary>Task 023 criterion 4 (slice C): a right written ALREADY closed for a non-routine reason (abandoned, withdrawn,
+    /// surrendered, stop prosecution) on a path that cannot record the Decision (the create). Create the right open, then close it
+    /// through <c>PATCH /api/ip/rights/{id}/stage</c>, which writes the close and its Decision Record together. Nothing was written. 400.</summary>
+    public const string NonRoutineCloseNeedsStageChange = "ip_nonroutine_close_needs_stage_change";
+
+    /// <summary>Task 023 criterion 4 (uac-r2 review item 7): the close's Decision Record id is already taken while the right is unchanged
+    /// since it was read, so a record that existed before this change (not a retry of it) blocks the close. Retrying cannot help; an
+    /// administrator must resolve the existing record. Nothing was written. 500.</summary>
+    public const string CloseBlockedByExistingRecord = "ip_close_blocked_by_existing_record";
+
+    /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
+    public static bool IsIpCode(string? code) => code is not null && code.StartsWith(Prefix, StringComparison.Ordinal);
+}
