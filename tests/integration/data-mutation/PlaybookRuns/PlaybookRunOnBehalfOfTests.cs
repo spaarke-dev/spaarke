@@ -290,7 +290,8 @@ public sealed class PlaybookRunOnBehalfOfTests
         var namesTheColumn = sources
             .Where(kv => kv.Value.Contains("OnBehalfOfColumn", StringComparison.Ordinal) || kv.Value.Contains("\"sprk_onbehalfofuser\"", StringComparison.Ordinal))
             .Select(kv => Path.GetFileName(kv.Key)).Order().ToList();
-        namesTheColumn.Should().Equal(["PlaybookRunRecordStore.cs"], "only the run-record store reads or writes the column");
+        // RecordTableRules.cs names it only to REFUSE it to every generic writer (uac-r2 review, WriterOnlyColumns); it writes nothing.
+        namesTheColumn.Should().Equal(["PlaybookRunRecordStore.cs", "RecordTableRules.cs"], "only the run-record store reads or writes the column");
     }
 
     // ── Reads: the on-behalf-of person reads the run as its starter does (FR-15) ─────────────────────────────────────────────────
@@ -400,7 +401,7 @@ public sealed class PlaybookRunOnBehalfOfTests
 
     // ── The solution schema and the script ───────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "062 schema: Entity.xml has sprk_onbehalfofuser (lookup, RequiredLevel none, 'On Behalf Of User') and its systemuser relationship; the script creates it idempotently")]
+    [Fact(DisplayName = "062 schema: Entity.xml has sprk_onbehalfofuser (lookup, RequiredLevel none, 'On Behalf Of User') and its systemuser relationship as the script creates it (name, navigation properties, audit off); the script creates it idempotently")]
     public void TheSolutionSchema_AndScript_HaveTheAgreedColumn()
     {
         var entityXml = Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_playbookrun", "Entity.xml");
@@ -412,16 +413,41 @@ public sealed class PlaybookRunOnBehalfOfTests
         column.Descendants("displayname").Single().Attribute("description")!.Value.Should().Be("On Behalf Of User");
         attributes.Keys.Should().NotContain("sprk_onbehalfof", "not the name that reads like CreatedOnBehalfBy");
 
-        var relationships = XDocument.Load(Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "Relationships", "SystemUser.xml"));
-        var relationship = relationships.Descendants("EntityRelationship")
-            .Single(r => (string?)r.Attribute("Name") == "sprk_systemuser_sprk_playbookrun_onbehalfofuser");
-        ((string?)relationship.Element("ReferencingEntityName")).Should().Be("sprk_playbookrun");
-        ((string?)relationship.Element("ReferencedEntityName")).Should().Be("SystemUser");
-        ((string?)relationship.Element("ReferencingAttributeName")).Should().Be("sprk_onbehalfofuser");
-        ((string?)relationship.Element("CascadeDelete")).Should().Be("RemoveLink", "a run row is an audit row");
-
         var script = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "dataverse", "Add-PlaybookRunColumns.ps1"));
         script.Should().Contain("Target = \"systemuser\"; Name = \"sprk_onbehalfofuser\"; Display = \"On Behalf Of User\"");
+
+        // uac-r2 review (2026-12-10): the solution XML describes exactly what the script created on DEV, so importing SpaarkeMaster adds no
+        // second relationship. The name is computed with the script's own formula (New-LookupRelationship), read from the script's $Lookups
+        // entry, so the two cannot drift. The script sets no navigation property names and no audit flag, so Dataverse's defaults apply:
+        // the referencing (single-valued) navigation property is the lookup's name, the referenced (collection) one is the relationship's
+        // name, and auditing is off.
+        script.Should().Contain("$short = $LookupName -replace '^sprk_', ''");
+        script.Should().Contain("$relationship = \"sprk_$($Referenced -replace '^sprk_', '')_$($Referencing -replace '^sprk_', '')_$short\"");
+        script.Should().NotContain("NavigationPropertyName", "no navigation property is named, so Dataverse's defaults are what DEV has");
+        script.Should().NotContain("IsAuditEnabled", "no audit flag is set, so the lookup is created with auditing off");
+        var entry = Regex.Match(script, @"@\{ Entity = ""(?<entity>\w+)""; Target = ""(?<target>\w+)""; Name = ""sprk_onbehalfofuser""; Display = ""[^""]*""; Description = ""(?<description>[^""]*)"" \}");
+        entry.Success.Should().BeTrue("the script's $Lookups entry for the column");
+        static string Short(string name) => Regex.Replace(name, "^sprk_", string.Empty);
+        var expectedName = $"sprk_{Short(entry.Groups["target"].Value)}_{Short(entry.Groups["entity"].Value)}_{Short("sprk_onbehalfofuser")}";
+        expectedName.Should().Be("sprk_systemuser_playbookrun_onbehalfofuser", "the name DEV has (Add-PlaybookRunColumns.ps1, run 2026-12-10)");
+
+        ((string?)column.Element("IsAuditEnabled")).Should().Be("0", "the script created the lookup with auditing off");
+        column.Descendants("Description").Single().Attribute("description")!.Value.Should().Be(entry.Groups["description"].Value);
+
+        var relationships = XDocument.Load(Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "Relationships", "SystemUser.xml"));
+        var onTheRun = relationships.Descendants("EntityRelationship")
+            .Where(r => (string?)r.Element("ReferencingAttributeName") == "sprk_onbehalfofuser").ToList();
+        var relationship = onTheRun.Should().ContainSingle("one relationship, so an import adds no second one").Which;
+        ((string?)relationship.Attribute("Name")).Should().Be(expectedName);
+        ((string?)relationship.Element("ReferencingEntityName")).Should().Be(entry.Groups["entity"].Value);
+        ((string?)relationship.Element("ReferencedEntityName")).Should().BeEquivalentTo(entry.Groups["target"].Value);
+        ((string?)relationship.Element("CascadeDelete")).Should().Be("RemoveLink", "a run row is an audit row");
+        var roles = relationship.Descendants("EntityRelationshipRole")
+            .ToDictionary(r => (string?)r.Element("RelationshipRoleType") ?? string.Empty, r => (string?)r.Element("NavigationPropertyName"));
+        roles["1"].Should().Be("sprk_onbehalfofuser", "the referencing navigation property defaults to the lookup's name");
+        roles["0"].Should().Be(expectedName, "the referenced navigation property defaults to the relationship's name");
+        File.ReadAllText(Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "Relationships.xml"))
+            .Should().Contain($"<EntityRelationship Name=\"{expectedName}\" />");
         // The idempotent create, the -WhatIf list and the verify list all walk $Lookups, where the column sits.
         script.Should().Contain("foreach ($lookup in $Lookups)");
         script.Should().Contain("would add $($lookup.Entity).$($lookup.Name) (Lookup -> $($lookup.Target))");

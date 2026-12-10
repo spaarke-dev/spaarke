@@ -401,6 +401,24 @@ internal static partial class RecordTableRules
             WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
             GenericCreateOnlyRefused = true,
         },
+        // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the run row's two person columns, the starter
+        // (sprk_triggeredby) and the person the run acts on behalf of (sprk_onbehalfofuser), each let that person read the run's full output
+        // (PlaybookRunRecordStore.DecideReadAsync, FR-15). Only PlaybookRunRecordStore writes them, from a verified source, and it reaches
+        // Dataverse through IGenericEntityService, which asks no refusal. So every generic writer that asks InheritedAccessPermission.RefuseAppOnlyWrite
+        // (the Update Record node, a playbook's output mapping, the field-mapping push) is refused a payload naming either, for every identity:
+        // an app-only node of a System run could otherwise hand a run's output to any user. Registered for those two columns only (the 165d /
+        // DEF-061 mechanism); every other column of the table is as it was. Run rows are created only by the store, so the generic create is
+        // refused (GenericCreateOnlyRefused: before the entry it was record_creation.table_unsupported, an unregistered table), and Repair and
+        // the repair pass do not touch it (RecordCreationService.NotCreatedHereTables).
+        new RecordTableRule
+        {
+            Table = "sprk_playbookrun",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.TriggeredByColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.OnBehalfOfColumn),
+            GenericCreateOnlyRefused = true,
+        },
 
         // ── The rest of the invoice family (task 017): InvoiceFamilyCoreRecordGuard.CoreRecordLookups keys ──────────
         // Registered so the invoice-family rule guards every family table a server create path can write (the chat create
