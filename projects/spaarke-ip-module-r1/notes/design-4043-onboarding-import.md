@@ -1,0 +1,64 @@
+# Design note: IP import from the onboarding job (DEF-24, #4043)
+
+> Status: DRAFT for uac-r2 and spaarke-data-onboarding-r1. Author: ip-module-r1 main session, 2026-12-10.
+> This replaces the DEF-18 agreement, which assumed the load runs in the BFF.
+
+## 1. The facts
+
+- **Where the load runs:** in the onboarding Container Apps job (`Sprk.Onboarding.Job`), not the BFF.
+- **How it writes:** in bulk, in plan order and resumably, through `IBulkRecordWriter` in `Spaarke.Dataverse` (ExecuteMultiple / ExecuteTransaction).
+- **Under which identity:** app-only, the migration identity, gated by `MigrationGuard`, with no calling user. These types are on the onboarding branch, not here; that branch's description is the source.
+- **Where every IP invariant lives today:** in the BFF create pipeline (`RecordCreationService` + `RecordTableRules.Ip`), as `internal` types:
+  - classification and filing type;
+  - one family per right;
+  - the identity key;
+  - links;
+  - status derivation;
+  - reference numbering (`IpReferenceNumberAllocator`, 444 lines, which depends on `IpRuleRow`, `RecordCreationRefusal` and `IpNumberReads`).
+
+  Only `IpNumberNormalizer` is public.
+- **Owner decisions:**
+  - 2026-12-10: there are no historical Decision Records. A right imported already closed carries none, rules raise no signals on inactive records, and only the import path may create a right already closed.
+  - 2026-12-09: only the ontology writer creates Decision Records.
+
+So the import doesn't touch Decision Records at all. The open questions are numbering, the other IP invariants, and the identity.
+
+## 2. The ADR-002 problem is wider than numbering
+
+A bulk load that writes `sprk_ipright` / `sprk_ipfamily` / `sprk_iprightlink` directly must still hold every IP invariant. ADR-002 says one owner per invariant, server-side, failing closed. If the job wrote IP rows with its own checks, every invariant would have two owners.
+
+## 3. Options
+
+| | Shape | Owner per invariant | Scale and resumability | Cost |
+|---|---|---|---|---|
+| **A** | Move the IP pre-write rule set (pure checks, derivation, numbering plan) from the BFF into `Spaarke.Dataverse`, the way onboarding's T1 extraction moved checks out of `RecordCreationService`. The BFF pipeline and the job's typed IP writer both call it. Reads go through an interface each host implements. | One (shared library) | The job's own bulk writer | Medium: a refactor of `Services/Ip/*` rule cores into the shared library. The BFF keeps its routes and per-request identity handling. |
+| **B** | A BFF batch-import endpoint for IP (app-only, migration identity, one batch per call) that runs the existing pipeline per row. The job calls it instead of writing IP tables itself. | One (BFF) | Limited by the BFF's request size and duration. Resumability needs per-row idempotency keys (the landing source key exists). | Low to medium, but it puts bulk load on the BFF hot path (§10 hygiene, ADR-052 placement). |
+| **C** | The job writes IP tables with its own checks. | Two (rejected) | Good | Breaks ADR-002. Rejected. |
+
+**Recommendation: A**, scoped tightly:
+- **Moves:** the pure rule cores, plus numbering `PlanAsync` / `HoldsAsync`. `IpNumberNormalizer` is already public.
+- **Stays in the BFF:** the BFF-only parts, which are routes, caller-identity probes, ownership resolution and container storage.
+- **The job's IP writer** calls the shared cores and writes through `IBulkRecordWriter`. Numbers it keeps are checked with `HoldsAsync` and the alternate key. A collision is a row refusal, never a renumber (DEF-18 contract kept).
+
+## 4. What the import path may do that a user may not
+
+- **Create a right already closed**, routine or non-routine, with no Decision Record (owner, 2026-12-10). It's allowed only when the row carries the import landing columns (`sprk_importbatch`, source system and source id) and is written by the migration identity.
+  - The BFF user create path keeps refusing a non-routine close (`ip_nonroutine_close_needs_stage_change`).
+  - A guard pins that the user path never reads the landing columns as permission.
+- **Keep a legacy reference number** (DEF-18).
+
+## 5. Identity: needs uac-r2's ruling
+
+- Today system principals are refused on IP tables, and the IP family is a secure root (`NonGrantRoots`).
+- Onboarding proposes a migration-identity exception for rows of a Released `sprk_importbatch`, scoped by `MigrationGuard`.
+- **Questions for uac-r2:**
+  1. May the migration identity create IP families, rights and links at all, and on what role grant (create only? at which depth)?
+  2. Ownership: the family is a core record, so who owns imported families and rights? The batch's target business unit team, resolved with the same `IRecordOwnershipResolver` rule the BFF uses (moved to or called from the shared library)?
+  3. Secure families: refuse on import in R1, as storage does (`container_ip_secure_family_not_supported`)?
+  4. Storage: imported files under IP records follow the core-record rule (decided 2026-12-09/10) through the onboarding file path. Is anything IP-specific needed?
+
+## 6. Next steps
+
+1. uac-r2 rules on §5.
+2. Onboarding confirms §3 A fits task 037/070 (typed IP writer, plan order: families, then rights, then links).
+3. This project adds a task (R1, before onboarding 070) for the §3 A extraction. It's tracked on #4043.
