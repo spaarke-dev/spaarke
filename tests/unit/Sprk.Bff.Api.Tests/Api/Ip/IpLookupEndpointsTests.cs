@@ -270,7 +270,7 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     {
         var user = FakeUser.WithSeed().WithInventors();
 
-        var items = Items<IpLookupEndpoints.IpLookupInventorMatchesResponse>(await IpLookupEndpoints.InventorMatchesAsync(
+        var items = Items<IpLookupEndpoints.IpLookupInventorMatchesResponse>(await IpLookupEndpoints.MatchInventorsAsync(
             "  jane    DOE ", EmployerOne.ToString(), user, Context(), NullLogger<Program>.Instance, default)).Items;
 
         items.Select(i => (i.Id, i.MatchKind)).Should().Equal(
@@ -283,7 +283,7 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     {
         var user = FakeUser.WithSeed().WithInventors();
 
-        var items = Items<IpLookupEndpoints.IpLookupInventorMatchesResponse>(await IpLookupEndpoints.InventorMatchesAsync(
+        var items = Items<IpLookupEndpoints.IpLookupInventorMatchesResponse>(await IpLookupEndpoints.MatchInventorsAsync(
             "Jane Doe", null, user, Context(), NullLogger<Program>.Instance, default)).Items;
 
         items.Select(i => i.Id).Should().Equal(Inventors.NoEmployerJaneDoe);
@@ -296,7 +296,7 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
         var logger = new CapturingLogger();
         var context = Context();
 
-        var result = await IpLookupEndpoints.InventorMatchesAsync(
+        var result = await IpLookupEndpoints.MatchInventorsAsync(
             "Jane Doe", EmployerOne.ToString(), user, context, logger, default);
 
         Items<IpLookupEndpoints.IpLookupInventorMatchesResponse>(result).Items.Should().NotBeEmpty();
@@ -315,7 +315,7 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     {
         var user = FakeUser.WithSeed().WithInventors();
 
-        ProblemOf(await IpLookupEndpoints.InventorMatchesAsync(
+        ProblemOf(await IpLookupEndpoints.MatchInventorsAsync(
             name, employerId, user, Context(), NullLogger<Program>.Instance, default), 400);
         user.Requests.Should().BeEmpty();
     }
@@ -325,12 +325,12 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     {
         var denied = FakeUser.WithSeed().WithInventors();
         denied.FailWith = DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "no prvReadsprk_ipinventor");
-        ProblemOf(await IpLookupEndpoints.InventorMatchesAsync(
+        ProblemOf(await IpLookupEndpoints.MatchInventorsAsync(
             "Jane Doe", EmployerOne.ToString(), denied, Context(), NullLogger<Program>.Instance, default), 403);
 
         var paged = FakeUser.WithSeed().WithInventors();
         paged.NextLink = true;
-        ProblemOf(await IpLookupEndpoints.InventorMatchesAsync(
+        ProblemOf(await IpLookupEndpoints.MatchInventorsAsync(
             "Jane Doe", EmployerOne.ToString(), paged, Context(), NullLogger<Program>.Instance, default), 500)["errorCode"]
             .Should().Be(IpErrorCodes.CheckFailed);
     }
@@ -391,7 +391,6 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     [InlineData("/api/ip/lookups/offices?ipType=patent")]
     [InlineData("/api/ip/lookups/filing-types?ipType=patent&office=US")]
     [InlineData("/api/ip/lookups/allowed-parents?filingType=US-PAT-CON&familyId=a0280000-0000-4000-8000-000000000001")]
-    [InlineData("/api/ip/lookups/inventor-matches?name=Jane%20Doe")]
     public async Task EveryLookupRoute_WithoutAuthentication_Returns401(string url)
     {
         var response = await _factory.CreateClient().GetAsync(url);
@@ -400,14 +399,25 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     }
 
     [Fact]
-    public void TheFourLookupRoutes_AreGetRoutes_InTheAuthorizedRateLimitedGroup()
+    public async Task InventorMatches_WithoutAuthentication_Returns401()
+    {
+        var response = await _factory.CreateClient().PostAsJsonAsync("/api/ip/lookups/inventor-matches",
+            new IpLookupEndpoints.IpLookupInventorMatchesRequest("Jane Doe", null));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public void TheFourLookupRoutes_AreReadRoutes_InTheAuthorizedRateLimitedGroup_WithTheInventorNameNeverInTheUrl()
     {
         var endpoints = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Where(e => e.RoutePattern.RawText!.StartsWith("/api/ip/lookups/", StringComparison.Ordinal)).ToList();
 
         endpoints.Select(e => e.RoutePattern.RawText).Should().BeEquivalentTo(
             "/api/ip/lookups/offices", "/api/ip/lookups/filing-types", "/api/ip/lookups/allowed-parents", "/api/ip/lookups/inventor-matches");
-        endpoints.Should().OnlyContain(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.SequenceEqual(new[] { "GET" }));
+        // inventor-matches is POST so the inventor's name never appears in a URL (NFR-04, ADR-015); the other three are GET.
+        endpoints.Should().OnlyContain(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.SequenceEqual(
+            e.RoutePattern.RawText == "/api/ip/lookups/inventor-matches" ? new[] { "POST" } : new[] { "GET" }));
         endpoints.Should().OnlyContain(e => e.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
     }
 

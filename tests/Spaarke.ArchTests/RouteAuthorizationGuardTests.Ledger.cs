@@ -635,7 +635,7 @@ public partial class RouteAuthorizationGuardTests
 
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (FR-13, FR-25) ----
         new GovernedFile("Api/Ip/IpLookupEndpoints.cs", Scope.RouteLevelGate,
-            "GET /api/ip/lookups/{offices,filing-types,inventor-matches,allowed-parents} -- the pickers' read routes, in their own authorized, "
+            "GET /api/ip/lookups/{offices,filing-types,allowed-parents} and POST /api/ip/lookups/inventor-matches (POST so the inventor name is never in a URL) -- the pickers' read routes, in their own authorized, "
             + "rate-limited /api/ip/lookups group (the internal scheme only: the external collaboration scheme is not accepted). offices, filing-types and "
             + "inventor-matches decide in the handler, AS THE CALLER (IDataverseUserClient): every list is the caller's own read, so Dataverse applies "
             + "their table privileges and row access (HandlerDecisions). allowed-parents carries the credited AddRecordRouteAccessAuthorizationFilter "
@@ -2845,9 +2845,9 @@ public partial class RouteAuthorizationGuardTests
             "spaarke-ip-module-r1 task 028 (FR-25): ipType and office are required before any I/O (IpLookupEndpoints.cs:229-232); the live filing types and the office are "
             + "read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:234 ReadLiveFilingTypesAsync, :238 ReadOfficeByCodeAsync -> ReadAsync -> user.GetAsync), "
             + "so Dataverse decides Read; the firm's hidden and inactive filing types are left out and the firm's names applied. An unknown office code is an empty list."),
-        new HandlerDecision("GET /api/ip/lookups/inventor-matches", "InventorMatchesAsync", "IDataverseUserClient", Array.Empty<string>(),
-            "spaarke-ip-module-r1 task 028 (FR-13): name is required and employerId must be an id before any I/O (IpLookupEndpoints.cs:356); the inventors of the "
-            + "employer are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:371 ReadAsync -> user.GetAsync), so Dataverse decides the table "
+        new HandlerDecision("POST /api/ip/lookups/inventor-matches", "InventorMatchesAsync", "IDataverseUserClient", Array.Empty<string>(),
+            "spaarke-ip-module-r1 task 028 (FR-13): name is required and employerId must be an id before any I/O (IpLookupEndpoints.cs:369, body bound by InventorMatchesAsync); the inventors of the "
+            + "employer are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:386 ReadAsync -> user.GetAsync), so Dataverse decides the table "
             + "privilege (a caller with no IP role gets its 403) and which rows are readable; only id, name, employer and status are selected (the four "
             + "column-secured personal columns never are), nothing is logged but counts, and the answer is Cache-Control: no-store."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),

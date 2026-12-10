@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// (<c>&amp;filingType=CODE</c> narrows to the offices where that one filing type is). <c>filing-types?ipType=&amp;office=</c>: the filing
 /// types valid for the type at the office, with the firm's names applied and the firm's hidden ones left out. <c>allowed-parents?filingType=&amp;familyId=</c>
 /// (<c>&amp;office=</c> when the filing type's parent must sit at the same office and the filing type is valid at more than one): the rights of the family the caller can read that the
-/// filing type allows as a parent. <c>inventor-matches?name=</c> (<c>&amp;employerId=</c>): the existing inventors of that employer whose
+/// filing type allows as a parent. <c>POST inventor-matches</c> with a body of <c>name</c> (and <c>employerId</c>): the existing inventors of that employer whose
 /// name matches.</para>
 /// <para><b>One definition of "valid".</b> The office, IP type, generic-shadow and parent rules are the classification rules the write
 /// path runs (<see cref="IpClassificationRules.OfficeAndType"/>, <see cref="IpClassificationRules.GenericShadowed"/>,
@@ -130,10 +130,11 @@ public static class IpLookupEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
-        group.MapGet("/inventor-matches", InventorMatchesAsync)
-            .WithName("GetIpLookupInventorMatches")
+        group.MapPost("/inventor-matches", InventorMatchesAsync)
+            .WithName("PostIpLookupInventorMatches")
             .WithSummary("Existing inventors matching an employer and a name")
-            .WithDescription("Query: name, optional employerId (none = inventors with no employer recorded). Returns the inventors the caller can " +
+            .WithDescription("Body: name, optional employerId (none = inventors with no employer recorded). POST, not GET, so the inventor's name never " +
+                "appears in a URL and so never in request telemetry or server logs (NFR-04, ADR-015). Returns the inventors the caller can " +
                 "read at that employer whose name is the same apart from case and spacing (kind exact) or the same person under name " +
                 "normalisation (kind normalized), strongest first. Only id, name, employer and status are returned; the column-secured personal " +
                 "columns are never read.")
@@ -344,10 +345,21 @@ public static class IpLookupEndpoints
         return Results.Ok(new IpLookupAllowedParentsResponse(items));
     }
 
-    internal static async Task<IResult> InventorMatchesAsync(
-        [FromQuery] string? name,
-        [FromQuery] string? employerId,
+    /// <summary>The inventor-matches route's body. The name travels in the body, never the URL, so it reaches no request log (NFR-04, ADR-015).</summary>
+    public sealed record IpLookupInventorMatchesRequest(string? Name, string? EmployerId);
+
+    internal static Task<IResult> InventorMatchesAsync(
+        [FromBody] IpLookupInventorMatchesRequest? request,
         [FromServices] IDataverseUserClient user,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        MatchInventorsAsync(request?.Name, request?.EmployerId, user, httpContext, logger, ct);
+
+    internal static async Task<IResult> MatchInventorsAsync(
+        string? name,
+        string? employerId,
+        IDataverseUserClient user,
         HttpContext httpContext,
         ILogger<Program> logger,
         CancellationToken ct)
