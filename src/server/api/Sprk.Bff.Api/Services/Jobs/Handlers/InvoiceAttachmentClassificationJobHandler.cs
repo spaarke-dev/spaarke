@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Intake;
 using Sprk.Bff.Api.Telemetry;
@@ -293,6 +294,15 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
             }
 
             var fields = BuildFields(verdict, state, _clock.GetUtcNow().UtcDateTime, baseCurrencyId);
+
+            // Task 188 r4e: an app-only document write asks the refusal itself, so a document's access and D7 link columns are never
+            // written here. The payload is the fixed classification columns, so a refusal means BuildFields changed: a fault, never success.
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(Document, fields.Keys) is { } refusal)
+            {
+                throw new InvalidOperationException(
+                    $"The classification write was refused ({refusal.RefusalCode}); nothing was written.");
+            }
+
             try
             {
                 await _records.UpdateRecordFieldsIfUnchangedAsync(Document, documentId, fields, state.Version, ct).ConfigureAwait(false);
@@ -417,11 +427,13 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
         }
 
         var result = await _invoiceAi.ClassifyAsync(new InvoiceClassifyRequest { DocumentText = text }, ct).ConfigureAwait(false);
-        var confidence = Math.Round(Math.Clamp(result.Confidence, 0m, 1m), 4, MidpointRounding.AwayFromZero);
+        // The threshold applies to the confidence BEFORE it is rounded for storage: 0.49999 rounds to 0.5000, which would let a NotInvoice
+        // answer below a 0.5 threshold skip review.
+        var rawConfidence = Math.Clamp(result.Confidence, 0m, 1m);
         return new Verdict(
-            ApplyConfidenceThreshold(result.Classification, confidence, _finance.CurrentValue.ClassificationConfidenceThreshold),
+            ApplyConfidenceThreshold(result.Classification, rawConfidence, _finance.CurrentValue.ClassificationConfidenceThreshold),
             result.Classification,
-            confidence,
+            Math.Round(rawConfidence, 4, MidpointRounding.AwayFromZero),
             result.Hints);
     }
 

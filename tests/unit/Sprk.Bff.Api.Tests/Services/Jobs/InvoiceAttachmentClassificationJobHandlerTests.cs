@@ -264,6 +264,18 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
         h.AiCalls.Should().Be(1);
     }
 
+    [Fact(DisplayName = "208 (task 188 r4e): the fullest payload the job writes, with the base-currency bind, is not refused by RefuseAppOnlyWrite")]
+    public async Task FullestPayload_PassesTheAppOnlyRefusal()
+    {
+        var h = new Harness { Row = NewRow(currency: false), Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m, FullHints()) };
+
+        await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        var keys = h.Writes.Should().ContainSingle().Subject.Fields.Keys;
+        keys.Should().Contain(k => k.StartsWith("transactioncurrencyid", StringComparison.OrdinalIgnoreCase));
+        Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RefuseAppOnlyWrite("sprk_document", keys).Should().BeNull();
+    }
+
     [Fact(DisplayName = "208: a row with no currency is bound to the organization base currency in the same write, and the total hint is written")]
     public async Task RowWithoutCurrency_IsBoundToTheBaseCurrency()
     {
@@ -392,6 +404,19 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
         var atThreshold = new Harness { Threshold = 0.7m, Ai = Result(InvoiceClassification.NotInvoice, 0.7m) };
         await atThreshold.Build().ProcessAsync(Job(), CancellationToken.None);
         atThreshold.Writes.Single().Fields.Should().Contain("sprk_classification", 100000001, "a confidence equal to the threshold is not below it");
+    }
+
+    [Fact(DisplayName = "208: the threshold applies before rounding: NotInvoice at 0.49999 (stored as 0.5) is still below a 0.5 threshold and goes to review")]
+    public async Task Threshold_AppliesBeforeRounding()
+    {
+        var h = new Harness { Threshold = 0.5m, Ai = Result(InvoiceClassification.NotInvoice, 0.49999m) };
+
+        await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        h.Writes.Single().Fields.Should()
+            .Contain("sprk_classification", 100000002)
+            .And.Contain("sprk_classificationconfidence", 0.5m)
+            .And.Contain("sprk_invoicereviewstatus", 100000000);
     }
 
     [Theory(DisplayName = "208: no readable text (null, blank) is Unknown with confidence 0 and ToReview, and the model is not called")]
