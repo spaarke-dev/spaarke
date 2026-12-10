@@ -1,54 +1,99 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives + gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log + `notes/handoff-history/` (do not load on recovery).
+> **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives and gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log and `notes/handoff-history/` (do not load on recovery).
 
-> **ACTIVE: TASK 155 (FULL, opus @ high, directional) — started 2026-12-08 on owner's "Yes, start #3879".** POML `tasks/155-email-documents-copy-filing-at-create.poml`. Worktree `C:\wt155`, branch `task/wai-155-email-docs-filing-at-create` from origin/master d2b48b089e. Step 0.5 done: conflict-check silent pass (no open PR touches the Office-save/linker files); fm task 080 (email-document lookups refused as mapping targets) merged #3685 + live → escalation trigger 2 clear. Step 8 step 0 (inventory): 158 already routes inbound (`IncomingCommunicationProcessor` ~1611) and send-time attachments + outbound/on-demand archive (`CommunicationService.CreateEmailDocumentAsync` ~4157) through `EmailDocumentFilingMirror.CreateFiling` → remaining scope = Office save (#3879: OfficeService / OfficeDocumentPersistence / UploadFinalizationWorker fallback + children / ReconciledEmailFiling), CrossPathLink, EmailArchiveCommunicationLinkSweepJob. Mapping done; `notes/155-notes.md` (in C:\wt155) holds the re-scope, design, NotPermitted definition and test scope. **Owner D3 (2026-12-08): "Keep the user's pick"** — unconfirmed C → documents stay on the pick; recorded in the project CLAUDE.md Decisions. D4 (response names X when Filed elsewhere and readable, S16) proceeds under Q3.
->
-> **CHECKPOINT 2026-12-09 (PR open).** Task 155 is complete in code. **PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987)**, branch `task/wai-155-email-docs-filing-at-create`, head `b20ecc5dcf` (155f pushed 2026-12-09), bound to this session. It merges cleanly with master 905dd6309f. Worktree `C:\wt155` (keep it until the merge).
-> - **Parts, all committed:**
->   - 155a: create contract.
->   - 155b-1: test host.
->   - 155b-2 + F1: the `.eml` save + M5.
->   - 155c: the worker carries the decision.
->   - 155d: linkers hand over to 158's retry, plus a second hand-over after step 4.5.
->   - 155e: review fixes F1–F4, F6, F7, plus F3 "an add copies the .eml's filing" and the F2 retry class.
-> - **Reviews and gates:**
->   - One adversarial review (opus), code-review and adr-check were done; the re-check of the fix diff found no F-class finding.
->   - Gates: Office 1513/0/7; six other filters 4663/0/2; ArchTests 3130; build clean.
->   - Publish size +0.03 MB (42.24 MB).
->   - Known limits and the ADR-008 reading are in `155-notes.md` §7.
-> - **WAITING:**
->   - **uac-r2:** APPROVED 2249ffa0fd with two conditions, both done in 155f (C1: an access value without its record never creates a wider document; C2: option (b), the Filed path refuses a secure owner with a non-secure container). **uac-r2 APPROVED head b20ecc5dcf (2026-12-09)**, accepting the C1 opt-in deviation and C2 option (b). Merge needs: CI green (check the Tier 2 job annotations, not only `gh pr checks`) once the owner clears the GitHub Actions billing block, plus the owner's go. No dev deploy is implied; it goes through uac-r2's gate. Pre-existing pick-path gap filed as ISS-048 (#3988). Earlier request text: It asks them to rule on F5 (the Office setter drops a decided Access Permission without its inheritance record, because their task 189 stager refuses it), the census waiver, the `SubmissionMarkerWriterGuardTests` change, the linker reach, and the known limits.
->   - **field-mapping-r1 review: DONE, no F-class finding** (2026-12-09). The 030b guards G1–G6 hold and the related-filing staging fits; they ran 182 guard ArchTests on the head, 0 failed. Nits for the next fix round: (1) the worker refuses when a carried Filed decision has no team (unreachable today); (3) update the comment on G1's `ExpectedAssociationApplySites` to name the filed path through `EmailDocumentFilingMap.TryApply` (pinned by F7). Nit 2 (one extra owner resolve on the Filed path) is left as is.
->   - **CI did not run on #3987.** GitHub Actions refused every job: account payments failed or the spending limit needs raising. That is the owner's to fix; then re-run CI.
->   - **155g PUSHED to #3987 (head 8eaeff585f; range b20ecc5dcf..8eaeff585f).** Owner 2026-12-09 "Yes, follow email": the standalone Outlook attachment takes the .eml's 155 decision; `CreateDocumentRequest` gains internal `[JsonIgnore]` `SourceType` + `IsEmailArchive`, written IN the create (uac-r2 ruling (b); one writer of `IsEmailArchive`). Gates: build 0 err; Office 1544/0/7; six filters 4666/0/2; ArchTests 3133/0/0; guards 27/0; merge-tree clean. Scoped re-checks requested from uac-r2 (who re-checks before the owner's merge go) and field-mapping-r1. **uac-r2 re-approved at head 8eaeff585f (2026-12-09)**, incl. the six OfficeEmailDocumentCommunicationLinkTests asserts and the create-time reader list; before the owner's merge go read Tier 1 ArchTests + Tier 2 shard annotations. **field-mapping-r1 OK at 8eaeff585f** (no F-class; their guard run 185/0; nit accepted as is: the two new members have public setters + [JsonIgnore], like OwningTeamId, since an internal setter would need InternalsVisibleTo). Waiting only on CI (Actions billing) + the owner's merge go.
-> - **Then:** CI (Router) green, the owner's go to merge (`gh pr merge 3987 --merge`, no `--delete-branch`), and TASK-INDEX / POML marked done. The dev deploy goes via uac-r2 on the owner's go. Remove `C:\wt155` with `Remove-WorktreeSafe.ps1` after the merge.
->> **Last Updated**: 2026-12-09. **TASK 158 ✅ MERGED** — PR [#3907](https://github.com/spaarke-dev/spaarke/pull/3907) merged 2026-12-08 15:54Z as merge commit `77481bba14` (head 2d8648f0f0; uac-r2 APPROVED that head; Router + Client lint pass, 52/0/0; owner go "Merge when approved" 2026-12-07). TASK-INDEX + POML marked done. Plan and owner action list: `notes/status-report-2026-12-06.md`.
+> **ACTIVE: TASK 155 (FULL, opus @ high, directional), started 2026-12-08 on the owner's "Yes, start #3879".**
+> - POML: `tasks/155-email-documents-copy-filing-at-create.poml`.
+> - PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987); task worktree `C:\wt155`, branch `task/wai-155-email-docs-filing-at-create`.
+> - Notes: `notes/155-notes.md` in C:\wt155 (sections 155a–155h). Briefs: `notes/155-briefs/` (brief155h-resave-follows-filing.md is the latest).
+> - Owner decisions recorded in the project CLAUDE.md Decisions: D3 2026-12-08 (keep the pick); 155g 2026-12-09 ("Yes, follow email").
 
-## Task 158: after the merge
-- **Told (merge SHA):** uac-r2 (folds it into candidate 67, building once #3942 lands: live 5e9f2c610c + master, Release; BEFORE / LIVE / GATE notices to come); provisioning-r1 (add `EmailDocumentFilingAlignment__WritesEnabled` to the H4b catalog, default off); field-mapping-r1 (acknowledged; project complete, nothing to rebase; will review #3879's field-mapping side — send the PR link); ontology-r1 (FYI).
-- **NOT delivered:** messaging-communication-app-r4 ("Message attachments": final `CreateFiling.CreateAsync(Entity document, Guid communicationId, Entity? current, RecordRequester? requestedBy, CancellationToken ct)` signature, pass `current: null`, outcomes, #3880 note). The message expired because the two sessions run in different permission modes. Resend only when the owner asks.
-- **Open on the PR:** the Codex review thread is unresolved (the bug is fixed in da000669d4; no public reply posted). The PR body deploy checklist says "candidate 66 shipped without this PR" → fine as written (67 named).
-- **Worktree `C:\wt158`:** removal via `Remove-WorktreeSafe.ps1` started 2026-12-08 (background, slow); confirm `Test-Path C:\wt158` is False and `git worktree list` no longer shows it. Branch `task/wai-158-email-filing-safety-net` stays (never delete).
+## Task 155: state at checkpoint (2026-12-10 ~16:00Z)
+
+### Pushed vs local
+- **Pushed:** PR head `8eaeff585f` (155a–155g).
+  - CI ran there: Router, Tier 1 and every Tier 2 shard green (annotations read).
+  - The only failure was the Dependencies audit (Identity.Web 4.14.2, from master; fixed on master by #4028).
+- **LOCAL in C:\wt155, NOT pushed, tree clean:**
+  - `5a528e27bb` merge of origin/master.
+  - `479a42fcbd` 155h fix.
+  - `99586ebbdc` 155h notes.
+  - `4572045888` notes (field-mapping-r1 known limit).
+  - `d420384f01` K2 fix + K3 tests.
+  - `af712f596f` K1–K3 notes.
+
+### 155h: what it fixes
+- **Source:** Codex P2 review thread on #3987 (opened 2026-12-09 09:47Z, still unresolved), confirmed as a real defect.
+- **The defect:** a key-matched re-save (task 138 path) of an email whose .eml was filed like its Resolved C (record X), while the pick was Y, silently skipped the new attachments.
+- **The fix:**
+  - The re-save runs the same `DecideEmailSaveFilingAsync` over the .eml row's own C.
+  - Placement uses the new `EmailAttachmentAddPlanner.IsFiledExactlyAs`.
+  - The container comes from the extracted `ResolveFiledContainerAsync` (F2/C2).
+  - The response carries `EmailFiledTo`.
+  - K2: the children link to `resaveCommunicationId`.
+- **Gates at d420384f01:**
+  - Build 0/0.
+  - Five-name filter 121/0.
+  - Office 1556/0/7.
+  - Re-save test file 12/12; K2 fail-before 1/11 → 12/12; 155h fail-before 4/9 → 9/9.
+
+### 155h: reviews
+- **uac-r2:** ACCEPTED 479a42fcbd, no F findings. Their K2 and K3 are now done, K1 recorded as a known limit.
+  - They asked for a scoped self-check of the K2/K3 diff, and want it sent only if any filing logic changed beyond K2/K3 (it did not).
+  - Courtesy: send them `git show d420384f01`.
+- **field-mapping-r1:** OK, no F finding. Their notes are in 155-notes.
+
+### ArchTests blocker (owner decision 2026-12-10: "Convert tests here")
+- **The failure:** master's `WithWebHostBuilderRatchetTests` (bff-test-host-sharing-r1 FR-12) flags `EmailFilingSaveHost.Build` (`tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSaveFilingAtCreateTests.cs` ~line 415). It is used about 200 times across 11 files (10 in that folder + `tests/unit/Sprk.Bff.Api.Tests/Api/Office/OfficeEmailResaveFollowsCommunicationFilingTests.cs`).
+- **Depends on PR #4041** (host-sharing pilot, session "BFF test suite: share test hosts", local_67fbda45…).
+  - The owner approved the pilot in that session.
+  - Their CaptureHost moved to `OfficeVersionSaveCaptureHost.cs`; it lands in #4041 on the owner's go there.
+  - They will tell us when #4041 merges.
+  - #4041 also converts `OfficeEmailDocumentCommunicationLinkTests(.ParentFromRequest).cs`, which #3987 edits (155g: six null → Standard asserts). #3987 lands second and resolves.
+- **Conversion mapping (from the host-sharing session):**
+  - Fixture: derived from `OfficeVersionSaveTestWebAppFactory` (protected shared constructor; one public parameterless constructor; smallest example `OfficeVersionSaveNarrowingHost.cs`).
+  - Ownership: `Fixture.UseOwnership(double)`.
+  - EmailUploadCaptureService: derive from `OfficeVersionSaveCaptureHost`.
+  - ReconciledEmailFiling, CoreAncestorResolver, ISecurableEntityRegistry: one `SharedHost.CreateSlot<T>()` each, registered with `RemoveAll<T>` + `AddSingleton(slot.Proxy)` AFTER base `ConfigureWebHost`.
+  - World: `UseNewWorld()` / `UseWorld(world)`.
+  - Never call `WithWebHostBuilder` on a shared host.
+  - Procedure: `projects/bff-test-host-sharing-r1/notes/conversion-procedure.md`. The leak check `pwsh scripts/quality/Invoke-TestLeakCheck.ps1 -Class <FQN>` must give identical results before and after.
+  - Also move the re-save test file into `tests/integration/data-mutation/OfficeVersionSave/`.
 
 ## NEXT ACTIONS
-0b. **Candidate 69 LIVE on dev (2026-12-09, gate PASS):** 87838be08e = live 4db44d0870 + master e5c2fe84e9; range d2b48b089e..e5c2fe84e9 has no Office/communication/finance/Dataverse-model server change; rollback 4db44d0870. Our signed-in probe 01:46Z: /healthz 200, /api/office/search/matter-types 200.
-0a. **Candidate 68 LIVE on dev (2026-12-08 ~22:02Z, gate PASS):** 4db44d0870 = live 875882bc14 + master d2b48b089e; range 20dc923205..d2b48b089e has no Office/communication/Dataverse-model server change; rollback 875882bc14. Our signed-in probe 22:15Z: /healthz 200, /api/office/search/matter-types 200. Task 155 is not in it.
-0a. **#3987 CI ran (2026-12-09 21:00Z, head 8eaeff585f): Router, Tier 1 (ArchTests incl.) and all Tier 2 shards green (annotations read: all passed on first run). One fail: Dependencies audit, Identity.Web 4.14.2 moderate advisory from master, fixed on master by #4028. Open Codex P2 review comment (2026-12-09 09:47Z) CONFIRMED as a real defect: a key-matched re-save (task 138 path) of an email whose .eml 155 filed like C (X) while the pick is Y silently skips new attachments (placement + container use the pick). Fix DONE locally in C:\wt155 (479a42fcbd fix + 99586ebbdc notes; brief155h): fail-before 4/9 -> 9/9; build 0/0; Office 1553/0/7; six filters 4713/0/2; ArchTests 3268/1 — the 1 is master's new WithWebHostBuilderRatchetTests (bff-test-host-sharing-r1 FR-12) flagging EmailFilingSaveHost.Build (OfficeEmailSaveFilingAtCreateTests.cs:415; ~200 uses in 11 task-155 test files). Ratchet allows a baseline entry ONLY by owner decision. OWNER DECIDED (2026-12-10): "Convert tests here". Dependency found: the OfficeVersionSave factory's shared-host mode (OfficeVersionSaveSharedHost, Slots) is host-sharing pilot PR #4041 (OWNER REVIEW GATE, open; also converts OfficeEmailDocumentCommunicationLinkTests(.ParentFromRequest) which #3987 edits -> #3987 lands second and resolves). Plan: after #4041 merges, merge master into C:\wt155 and convert the 11 task-155 test files onto OfficeVersionSaveSharedHost per projects/bff-test-host-sharing-r1/notes/conversion-procedure.md (no factory edits). Host-sharing session told; its mapping (2026-12-10): fixture derived from OfficeVersionSaveTestWebAppFactory (protected shared ctor; one public parameterless ctor; smallest example OfficeVersionSaveNarrowingHost.cs); IRecordOwnershipResolver -> Fixture.UseOwnership(double); EmailUploadCaptureService -> derive from CaptureHost (they move it to its own file in #4041; Slot<CaptureArrangement>, scoped); ReconciledEmailFiling / CoreAncestorResolver / ISecurableEntityRegistry -> SharedHost.CreateSlot<T>() each, RemoveAll<T>+AddSingleton(slot.Proxy) AFTER base ConfigureWebHost; UseNewWorld()/UseWorld(world); never WithWebHostBuilder on a shared host (throws); no keeps-own-host needed; Invoke-TestLeakCheck.ps1 -Class <FQN> before/after must be IDENTICAL. Owner approved pilot #4041 in the host-sharing session (gate settled); CaptureHost moved to OfficeVersionSaveCaptureHost.cs, lands in #4041 on the owner's go there. uac-r2 ACCEPTED 155h (no F); owner said finish K2 (children link to resaveCommunicationId) + K3 (tests) + K1 (record) -> implementer agent running in C:\wt155. field-mapping-r1 OK. Scoped re-checks of 479a42fcbd requested from uac-r2 + field-mapping-r1 via git show (not pushed). Also move the new test file to tests/integration/data-mutation/OfficeVersionSave/. uac-r2 told a re-check is coming. Master merged into the task branch first (5a528e27bb, local, not pushed). After the fix: gates on the committed tree, push, scoped re-checks from uac-r2 and field-mapping-r1 (their approvals were at 8eaeff585f), reply to and resolve the Codex thread, then owner merge go.**
-0. **Candidate 76 LIVE on dev (2026-12-10 15:23Z, uac-r2 gate PASS):** e9d1161deb = a1af4ab364 + master b8038a79ca; no Office/Communication/Spaarke.Dataverse server changes in the range. Our signed-in probe: /healthz 200, /api/office/search/matter-types 200. #3987 not merged, so not on dev. WritesEnabled still OFF.
-   - **Before merging #3987:** master now changes `EmailDocumentFilingMirror.CreateFiling.cs` (bff-performance-r1 task 010, d68b6cd449: optional `OwnerLookups` cache; `SecureChildShareSynchronizer.SyncChildAsync` gains an optional 4th parameter). merge-tree of 8eaeff585f with 7fc6201c40 is clean, but build + run the Office and six related filters on the #3987-merged-with-master tree (test doubles of SyncChildAsync) before the merge.
-1. **Deploys (owner go each):**
-   - BFF candidate 67 via uac-r2. The owner gives the go per exact SHA in uac-r2's session. After the LIVE notice: run our own signed-in probe (`/healthz`, `/api/office/search/matter-types`) and record it.
-   - `EmailDocumentFilingAlignment__WritesEnabled=true` on dev: a SEPARATE owner go, after 67's gate passes.
-   - PCFs from master with `build:prod`: CommunicationConnections 1.8.0 (dev 1.7.9) and RegardingResolver 1.6.12 (dev 1.6.9). Read the version back.
-   - Code pages: EmailPage, CommunicationReconciliation, SpaarkeAi (LegalWorkspace inside).
-   - Dev backfill of ~66 docs: the owner runs the dry run, then `-Apply`.
-2. **#3879 (DI-062, OURS, agreed with field-mapping-r1):** the Office-save `Services/Office/ReconciledEmailFiling.cs` files the email's documents through `EmailDocumentFilingMirror.CreateFiling`, not only to the pane's record. Run it as a new task through task-execute. Send field-mapping-r1 the PR link.
-3. **#3880:** a new "Message Attachment" source type, so message attachments follow their message. It needs the owner's go on dev (schema/option value) before the classifier treats it as a follower. **Owner 2026-12-09 (relayed by messaging-r4):** messaging-r4's 002-005 PR merges FIRST (branch work/messaging-communication-app-r4, #3924 compensation at 6f115e2d96); #3880 rebases onto it. On rebase: route the document create through `CreateFiling.CreateAsync` INSIDE their try block (compensation row-then-bytes), and keep their staged own-narrowing pair (`StageEmbeddedAttachmentNarrowing`: value + `sprk_accessinheritance` record) on the entity before the call so the max() keeps it; pinned by `tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs` (rule c). Attach button hidden until #3880 is live.
+1. **Now:** send uac-r2 the K2/K3 diff as an FYI (`git show d420384f01`).
+2. **When #4041 merges:**
+   - Merge origin/master into C:\wt155 and resolve the OfficeEmailDocumentCommunicationLinkTests conflict (keep their shared-host shape plus our 155g asserts).
+   - Convert the 11 files per the mapping above; brief an implementer (opus) with the evidence the procedure requires.
+   - Run the gates on the committed tree: build, Office filter, the six 155 filters, ArchTests (must reach 0 failures).
+   - Push.
+   - Reply to the Codex thread on #3987 (155h fixed it, with the commit) and resolve it.
+   - Ask uac-r2 and field-mapping-r1 for a scoped re-check (test-only conversion plus the merge).
+   - Wait for CI green: read the Tier 1 ArchTests and Tier 2 annotations, and confirm the Dependencies audit passes after #4028.
+   - Owner's explicit merge go → `gh pr merge 3987 --merge` (never `--delete-branch`; `git merge-tree` first).
+3. **After the merge:**
+   - TASK-INDEX + POML 155 done (task-execute Steps 10–11).
+   - Remove C:\wt155 with `scripts/worktree/Remove-WorktreeSafe.ps1`.
+   - Dev deploy through uac-r2's gate with the owner's go, then our signed-in probe.
+   - `EmailDocumentFilingAlignment__WritesEnabled=true` on dev only with a SEPARATE owner go.
+4. **ISS-048 (#3988):** the pick-path container is not checked against a secure owner. Fix it after #3987 merges.
+5. **#3880 (Message Attachment source type):** needs the owner's go first.
+   - It rebases onto messaging-r4's 002–005 PR (which merges first): route the document create through `CreateFiling.CreateAsync` inside their try block, and keep the `StageEmbeddedAttachmentNarrowing` pair on the entity.
+   - Pinned by `tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs` (rule c).
+6. **#3879 follow-up (DI-062):** `Services/Office/ReconciledEmailFiling.cs` filing through `CreateFiling`, as a new task via task-execute.
 
-## Other open items
-- **#3136:** live on dev; waits for owner's live check of Generate Profile in Word (action list item 14).
-- **#3872:** flaky BudgetInquiry cancelled-request test, filed. Also seen once: `CallerChecksConcurrencyTests.TheWholeCheck_TakesItsLongestChain_NotTheSumOfItsReads` (wall-clock; passes alone).
-- **Not started:** #3135, #1505, #2356, #2306, #2307, #2355, #3123, #1504, Submit Invoice supporting-files wiring; tasks 155, 156, 157, 144. (154 shows 🔄 in TASK-INDEX though #3777 merged — check whether anything is left on it before marking it done.)
-- **ACME import decision:** the owner's (expect 1.3.8.0).
-- **Researcher memory:** leave the uncommitted `.claude/agent-memory/researcher/*` files in the main worktree alone.
+## Dev BFF
+- **Live:** candidate 76 (`e9d1161deb`, 2026-12-10 15:23Z, uac-r2 gate PASS). Our signed-in probe gave /healthz 200 and /api/office/search/matter-types 200.
+- #3987 is not on dev. WritesEnabled is OFF.
+- **Procedure for each uac-r2 notice:**
+  - On BEFORE: check the range for Office/Communication/Spaarke.Dataverse changes and reply.
+  - On LIVE + GATE: run the signed-in probe (token `az account get-access-token --resource api://1e40baad-e065-4aea-a8d4-4b7ab273458c`), then record it here and reply.
+
+## Other open items (owner's)
+- **Deploys:** PCFs CommunicationConnections 1.8.0 and RegardingResolver 1.6.12; code pages EmailPage, CommunicationReconciliation, SpaarkeAi; dev backfill (owner dry run, then `-Apply`); ACME import of 1.3.8.0.
+- **#3136:** live on dev; waits for the owner's live check of Generate Profile in Word.
+- **#3907:** its Codex thread is unresolved (bug fixed in da000669d4).
+- **Flaky tests:** #3872 (BudgetInquiry) and `CallerChecksConcurrencyTests` (wall-clock).
+- **Not started:** #3135, #1505, #2356, #2306, #2307, #2355, #3123, #1504, Submit Invoice supporting files; tasks 156, 157, 144. 154 shows 🔄 in TASK-INDEX though #3777 merged; check before marking it done.
+- **messaging-r4 hand-off message** (CreateFiling signature): not delivered; resend only on the owner's ask.
+- **Leave alone:** the uncommitted `.claude/agent-memory/researcher/*` files in the main worktree.
