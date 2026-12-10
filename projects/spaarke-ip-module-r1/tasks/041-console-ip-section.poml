@@ -4,7 +4,7 @@
     <title>Console IP section with a grid filterable by type (FR-25)</title>
     <phase>1 Patents end to end (UI)</phase>
     <gate>021 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds a .ts section registration in the Console; frontend tags.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -114,6 +114,11 @@
     <criterion testable="true">Negative: no hard-coded colour; no Xrm.WebApi write; the Console build and tests pass.</criterion>
     <criterion testable="true">Absent everywhere (uac-r2 §3c in code, notes/engine-identity-uac-r2-conditions-2026-12.md): no total, page count, "N more" or summary counts a record the reader cannot access; test that an outsider's result equals an insider's minus the walled items, with nothing counting them. Applies to the Console IP lists and counts.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-10 on branch ip-r1/task-041. Built the ip section, registry and catalog entries, the seeded IP grid configuration row (fixed id 00000000-0000-4000-8000-000000005020) and tests. The dev grid row and the UI tests are recorded for task 048 (no live write in this wave). See notes/task-041-notes.md.
+    rework: none task 041
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

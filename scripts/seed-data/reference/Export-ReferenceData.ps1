@@ -79,15 +79,15 @@ $tables = @(
     @{ LogicalName = 'sprk_eventtype_ref'; Exclude = @() },
     @{ LogicalName = 'sprk_agreementtype'; Exclude = @() },
     @{ LogicalName = 'sprk_triagecategory'; Exclude = @('sprk_labelledsetsize', 'sprk_measuredrecall', 'sprk_recallmeasuredon') },
-    # ISS-045: ONLY the 17 grid configurations that product code hard-codes by dev row id (external-SPA widgets and the BFF
+    # ISS-045: ONLY the 18 grid configurations that product code hard-codes by dev row id (external-SPA widgets and the BFF
     # external-grant allow-list, the workspace/assistant widgets, the Events/Calendar/KPI/Invoices/Communications pages, the
-    # Analysis Hub). Not the whole table: the 4 Communication Reconciliation rows have their own seeder (DataGrid scope), and a
+    # Analysis Hub, the IP Rights section of the Console). Not the whole table: the 4 Communication Reconciliation rows have their own seeder (DataGrid scope), and a
     # customer's own grid configurations are not product configuration. When product code starts hard-coding another grid
     # configuration id, add it here and re-export; the ReferenceRowIdLiteral guard fails until you do.
     @{
         LogicalName = 'sprk_gridconfiguration'; Exclude = @()
         Ids = @(
-            '113ad380-9e63-f111-ab0c-70a8a53ec687', '1cdd19d2-3964-f111-ab0c-7ced8ddc4cc6', '3019a06e-9b5e-f111-ab0c-7c1e521545d7',
+            '00000000-0000-4000-8000-000000005020', '113ad380-9e63-f111-ab0c-70a8a53ec687', '1cdd19d2-3964-f111-ab0c-7ced8ddc4cc6', '3019a06e-9b5e-f111-ab0c-7c1e521545d7',
             '3af4102c-1092-f111-b8dc-7ced8ddc4a05', '3ff4102c-1092-f111-b8dc-7ced8ddc4a05', '403e5d37-cb94-f111-b8db-00224835447a',
             '42f4102c-1092-f111-b8dc-7ced8ddc4a05', '5294c28a-f078-f111-ab0e-7ced8ddc4a05', '583a2a33-1092-f111-b8dc-7ced8ddc4a05',
             '61711823-1092-f111-b8dc-7ced8ddc4a05', '97ee98e7-7a63-f111-ab0c-70a8a53ec687', '9c5b0ee7-7a63-f111-ab0c-000d3a4d8152',
