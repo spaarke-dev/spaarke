@@ -33,6 +33,11 @@
       "reason": "baseline 2026-12-09, converted in task 036"
     },
     {
+      "class": "Sprk.Bff.Api.Tests.Api.Communication.CommunicationSetThreadPinnedContractTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09 (constructor-built hosts, attributed from task 008 fix round 1), converted in task 036"
+    },
+    {
       "class": "Sprk.Bff.Api.Tests.Api.ContentUnderstandingHostContractTests",
       "maxHosts": 2,
       "reason": "baseline 2026-12-09, converted in task 036"

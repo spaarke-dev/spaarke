@@ -23,7 +23,7 @@ Run only the task's classes. Build once: `dotnet build tests/unit/Sprk.Bff.Api.T
 |---|---|
 | Test count and names per class | `dotnet test tests/unit/Sprk.Bff.Api.Tests/ --no-build --filter "FullyQualifiedName~<Ns>.<ClassA>\|FullyQualifiedName~<Ns>.<ClassB>" --logger "trx;LogFileName=before.trx"`; extract `UnitTestResult/@testName` per class |
 | Test-seconds and wall | Same TRX: sum of `duration`; wall from `Times/@start`–`@finish` |
-| Host count per class | Same run with `SPRK_TEST_HOST_LEDGER=<scratch file>`; count `start` lines with kind `bff` (column 4) by test class (column 6); hosts started by a fixture show `-` as the test |
+| Host count per class | Same run with `SPRK_TEST_HOST_LEDGER=<scratch file>`; count with `pwsh scripts/quality/Compare-TestHostBudget.ps1 -LedgerPath <scratch file>` (it charges a host a test-class constructor or `InitializeAsync` built, whose `start` line shows `-`, to the class its `stop` line names); hosts a class or collection fixture started show `-` on both lines |
 | Must-fire seeds (before) | See §4 |
 
 Keep raw files in the scratchpad, not in the repo. Put the numbers in the PR body.
@@ -50,6 +50,8 @@ task, keep its per-test constructor working for them.
 3. Leak check: `pwsh scripts/quality/Invoke-TestLeakCheck.ps1 -Class <FQN list>` — normal, reversed, each test alone;
    all three outcomes identical (the script prints the diff). Excluded: tests that fail identically in all three runs
    because of the local Git LFS `.docx` corpus — list them.
+   Background work a test starts on the shared host (e.g. Office background jobs) can outlive the test's `Dispose`: the
+   fixture's reset must drain it (wait for it to finish) before the next test, or the leak check must cover it.
 4. Must-fire seeds (after): §4.
 5. Full local run of the namespace folder(s) the task touched; the CI shard containing it green on the PR (read the
    shard verdict/annotations — `gh pr checks` alone can show PASS for failed shards).

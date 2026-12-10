@@ -38,8 +38,11 @@ internal static class SharedHostGuardScope
     /// Every in-scope <c>.cs</c> file (repo-relative path) with its syntax tree, ordered by path. Parsed as it is enumerated and not
     /// kept: about 60 MB of source parses into far more than that in trees, and this test process already holds the text snapshot.
     /// </summary>
-    internal static IEnumerable<(string Path, SyntaxTree Tree)> Files =>
-        ScopeFiles.Value.Select(f => (f.Key, Parse(SourceScan.ReadText(f.File))));
+    internal static IEnumerable<(string Path, SyntaxTree Tree)> Files => FilesWhere(_ => true);
+
+    /// <summary>The in-scope files whose repo-relative path passes <paramref name="include"/>, parsed only after the filter.</summary>
+    internal static IEnumerable<(string Path, SyntaxTree Tree)> FilesWhere(Func<string, bool> include) =>
+        ScopeFiles.Value.Where(f => include(f.Key)).Select(f => (f.Key, Parse(SourceScan.ReadText(f.File))));
 
     /// <summary>Syntax only (no semantic model); comments and string literals are never mistaken for code.</summary>
     internal static SyntaxTree Parse(string source) =>
@@ -265,8 +268,9 @@ public sealed class SharedHostProcessLocalGuardTests
     [Fact]
     public void NoAllowlistEntryIsStale()
     {
-        var live = SharedHostGuardScope.Files
-            .Where(f => Allowlist.ContainsKey(f.Path) && Scan(f.Tree).Count > 0)
+        // Only the allowlisted files are parsed (none while the allowlist is empty), not the whole tree.
+        var live = SharedHostGuardScope.FilesWhere(Allowlist.ContainsKey)
+            .Where(f => Scan(f.Tree).Count > 0)
             .Select(f => f.Path)
             .ToHashSet(StringComparer.Ordinal);
         var stale = Allowlist.Keys.Where(path => !live.Contains(path)).ToList();

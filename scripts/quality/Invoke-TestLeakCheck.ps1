@@ -26,13 +26,16 @@
       IDENTICAL  - every test has the same outcome in all three runs. Exit code 0.
       DIFFERENT  - at least one test differs. Exit code 1. The conversion is wrong or incomplete: find what the
                    first test leaves behind, and reset it in the fixture's BeginTest().
-    Exit code 2 means the check itself could not run (no tests matched, a run produced no TRX, bad argument).
+    Exit code 2 means the check itself could not run (no tests matched, a run produced no TRX, bad argument), or
+    proves nothing: no test passed in all three runs (every test failed, or was skipped, identically).
+    The verdict line also gives the number of tests that failed in all three runs.
 
     LFS CORPUS FAILURES. About a thousand tests need the Git LFS .docx corpus and fail locally when it is not
     pulled. A test that FAILS IN ALL THREE RUNS is not a leak: it is listed in its own section ("failed
     identically in all three runs") and is not counted as a difference, so it never turns the verdict to
     DIFFERENT. Look at that list when you read the output: a class whose tests all fail identically proves nothing
-    about leaks until it can pass. Tests skipped (NotExecuted) in all three runs are counted, not listed.
+    about leaks until it can pass. Tests skipped (NotExecuted) in all three runs are counted, not listed. When no test
+    passed in all three runs and none differs, the verdict is PROVES NOTHING and the exit code is 2, never 0.
 
     LIMITS. Only the order of the test cases inside each class is reversed; classes still run in parallel as
     usual, and collections shared by several classes are exercised only when all their classes are given.
@@ -131,7 +134,8 @@ if (-not $Project) {
     $Project = Join-Path $repoRoot 'tests/unit/Sprk.Bff.Api.Tests/Sprk.Bff.Api.Tests.csproj'
 }
 if (-not (Test-Path -LiteralPath $Project -PathType Leaf)) {
-    Write-Error "Test project not found: $Project"
+    # Write-Host, not Write-Error: with ErrorActionPreference=Stop, Write-Error throws and the script exits 1 (= DIFFERENT).
+    Write-Host "LEAK CHECK COULD NOT RUN: test project not found: $Project" -ForegroundColor Red
     exit 2
 }
 $Project = (Resolve-Path -LiteralPath $Project).ProviderPath
@@ -303,12 +307,18 @@ try {
     Write-Host "  other, same in all three:     $($sameOther.Count)"
     Write-Host "  DIFFERENT:                    $($different.Count)"
 
+    $failedNote = "$($sameFailed.Count) failed in all three runs"
     if ($different.Count -gt 0) {
-        Write-Host 'VERDICT: DIFFERENT - state leaks between tests, or a test depends on another.' -ForegroundColor Red
+        Write-Host "VERDICT: DIFFERENT - state leaks between tests, or a test depends on another ($failedNote)." -ForegroundColor Red
         $script:exitCode = 1
     }
+    elseif ($samePassed.Count -eq 0) {
+        # Every test failed (or was skipped) the same way in all three runs: nothing shows whether state leaks.
+        Write-Host "VERDICT: PROVES NOTHING - no test passed in all three runs ($failedNote, $($sameOther.Count) other); make the tests pass, then run the check again." -ForegroundColor Red
+        $script:exitCode = 2
+    }
     else {
-        Write-Host 'VERDICT: IDENTICAL - normal, reversed and each test alone give the same outcome for every test.' -ForegroundColor Green
+        Write-Host "VERDICT: IDENTICAL - normal, reversed and each test alone give the same outcome for every test ($failedNote)." -ForegroundColor Green
     }
 }
 finally {
