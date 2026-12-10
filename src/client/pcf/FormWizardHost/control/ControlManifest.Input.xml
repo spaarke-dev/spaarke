@@ -3,9 +3,9 @@
   <!-- spaarke-mda-darkmode-theme-r3 task 060 (FR-20; ADR-006 revision 2.4, task 062). One per main form.
        Mounts the shared InAppWizardHost and publishes the in-app opener on the top window for ribbon scripts and
        VisualHost; renders nothing until a launch. Skeleton from the spike A host (notes/spikes/spike-a/host). -->
-  <control namespace="Spaarke.Wizards" constructor="FormWizardHost" version="1.0.0"
+  <control namespace="Spaarke.Wizards" constructor="FormWizardHost" version="1.0.1"
            display-name-key="Form Wizard Host"
-           description-key="Opens Spaarke create wizards launched from this form in-app (themed, one header) instead of the platform dialog. Renders nothing until a launch. v1.0.0"
+           description-key="Opens Spaarke create wizards launched from this form in-app (themed, one header) instead of the platform dialog. Renders nothing until a launch. v1.0.1"
            control-type="virtual">
 
     <!-- Bound to any SingleLine.Text column so the control can be placed on a form. The value is never read. -->

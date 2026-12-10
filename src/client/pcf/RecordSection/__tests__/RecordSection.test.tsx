@@ -292,7 +292,7 @@ describe('cells', () => {
   it('shows the version footer', async () => {
     renderHost(undefined);
     expect(await screen.findByTestId('record-section-version')).toHaveTextContent(`v${CONTROL_VERSION}`);
-    expect(CONTROL_VERSION).toBe('1.0.0');
+    expect(CONTROL_VERSION).toBe('1.0.1');
   });
 
   it('a failed values read shows one plain line, not rows of dashes', async () => {

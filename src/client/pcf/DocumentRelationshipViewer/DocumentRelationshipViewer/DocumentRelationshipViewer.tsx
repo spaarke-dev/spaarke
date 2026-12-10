@@ -38,7 +38,7 @@ import {
 import { initializeAuth } from './authInit';
 
 // Control version - must match ControlManifest.Input.xml
-const CONTROL_VERSION = '1.0.42';
+const CONTROL_VERSION = '1.0.43';
 
 /**
  * Props for the DocumentRelationshipViewer component
