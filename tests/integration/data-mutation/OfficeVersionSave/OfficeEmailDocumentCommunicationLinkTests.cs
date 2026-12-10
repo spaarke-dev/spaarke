@@ -54,9 +54,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-130-word-add-in-r1")]
 public partial class OfficeEmailDocumentCommunicationLinkTests
-    : SharedHostTest<OfficeEmailDocumentCommunicationLinkTests.CaptureHost>, IClassFixture<OfficeEmailDocumentCommunicationLinkTests.CaptureHost>
+    : SharedHostTest<OfficeVersionSaveCaptureHost>, IClassFixture<OfficeVersionSaveCaptureHost>
 {
-    public OfficeEmailDocumentCommunicationLinkTests(CaptureHost fixture)
+    public OfficeEmailDocumentCommunicationLinkTests(OfficeVersionSaveCaptureHost fixture)
         : base(fixture)
     {
     }
@@ -746,7 +746,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     /// <c>OfficeEmailSaveMessageKeyTests</c> uses), the store as the persistence's communication seam, and — when given —
     /// the parent email Graph returns for an attachment save.
     /// </summary>
-    /// <remarks>bff-test-host-sharing-r1 task 010: the class's one host (<see cref="CaptureHost"/>), with everything this test
+    /// <remarks>bff-test-host-sharing-r1 task 010: the class's one host (<see cref="OfficeVersionSaveCaptureHost"/>), with everything this test
     /// varies set on it for this test: the world, the capture and filing built here exactly as before, the enricher's Graph,
     /// the log recorder and the document owner question. The returned factory is the class fixture: do not dispose it.</remarks>
     private WebApplicationFactory<Program> Host(
@@ -764,7 +764,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
 
         Fixture.UseWorld(world);
         Fixture.Communications.Set(dataverse.Object);
-        Fixture.Capture.Set(new CaptureHost.CaptureArrangement(
+        Fixture.Capture.Set(new OfficeVersionSaveCaptureHost.CaptureArrangement(
             new EmailUploadCaptureService(
                 dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
                 NullLogger<EmailUploadCaptureService>.Instance),
@@ -777,88 +777,6 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
             Fixture.UseOwnership(documentOwnership);
 
         return Fixture;
-    }
-
-    /// <summary>
-    /// bff-test-host-sharing-r1 task 010: ONE host for this class. It registers, once, what the per-test host registered with
-    /// <c>WithWebHostBuilder</c>, each forwarding to the current test's <see cref="Capture"/> (set by <c>Host(..)</c>).
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Capture"/> is unset before every test, so a request made before <c>Host(..)</c> fails loudly instead of
-    /// reaching the previous test's store. The world, the caches and the ownership double are reset by the base shared mode.
-    /// The capture service is registered scoped (it was a singleton) so each request takes the current test's; its only
-    /// consumer, <c>OfficeService</c>, is scoped.
-    /// </remarks>
-    public sealed class CaptureHost : OfficeVersionSaveTestWebAppFactory
-    {
-        public CaptureHost()
-        {
-            Capture = SharedHost.CreateSlot<CaptureArrangement>();
-            Communications = SharedHost.CreateSlot<ICommunicationDataverseService>();
-        }
-
-        /// <summary>The current test's capture, filing collaborators, enricher Graph and log recorder.</summary>
-        public Slot<CaptureArrangement> Capture { get; }
-
-        /// <summary>The current test's communication store: the host's <see cref="ICommunicationDataverseService"/>.</summary>
-        public Slot<ICommunicationDataverseService> Communications { get; }
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            base.ConfigureWebHost(builder);
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<EmailUploadCaptureService>();
-                services.AddScoped(_ => Capture.Current.CaptureService);
-                services.RemoveAll<ICommunicationDataverseService>();
-                services.AddSingleton(Communications.Proxy);
-                services.RemoveAll<ReconciledEmailFiling>();
-                services.AddScoped(sp => new ReconciledEmailFiling(
-                    Capture.Current.Resolver, Capture.Current.Communications, Capture.Current.Probe,
-                    sp.GetRequiredService<SecureChildReconciler>(), sp.GetRequiredService<CoreAncestorRestamper>(),
-                    NullLogger<ReconciledEmailFiling>.Instance));
-
-                // The per-test host replaced the enricher only when the test gave a Graph; otherwise it kept the registered one.
-                services.RemoveAll<OfficeEmailEnricher>();
-                services.AddScoped(sp => Capture.Current.EnricherGraph is { } enricherGraph
-                    ? new OfficeEmailEnricher(enricherGraph, NullLogger<OfficeEmailEnricher>.Instance)
-                    : ActivatorUtilities.CreateInstance<OfficeEmailEnricher>(sp));
-
-                // Loggers are created once per host, so the recorder is reached per log call: none while the test gave none.
-                services.AddSingleton<ILoggerProvider>(new ForwardingLoggerProvider(
-                    () => Capture.IsSet ? Capture.Current.Logs : null));
-            });
-        }
-
-        /// <summary>What one test's <c>Host(..)</c> built.</summary>
-        public sealed record CaptureArrangement(
-            EmailUploadCaptureService CaptureService,
-            IDataverseService Communications,
-            IncomingAssociationResolver Resolver,
-            CallerRecordAccessProbe Probe,
-            IGraphClientFactory? EnricherGraph,
-            RecordingLoggerProvider? Logs);
-
-        /// <summary>A logger provider registered once whose loggers write to the current test's recorder, if it gave one.</summary>
-        private sealed class ForwardingLoggerProvider(Func<RecordingLoggerProvider?> current) : ILoggerProvider
-        {
-            public ILogger CreateLogger(string categoryName) => new ForwardingLogger(categoryName, current);
-
-            public void Dispose()
-            {
-            }
-
-            private sealed class ForwardingLogger(string category, Func<RecordingLoggerProvider?> current) : ILogger
-            {
-                public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-                public bool IsEnabled(LogLevel logLevel) => current()?.CreateLogger(category).IsEnabled(logLevel) ?? false;
-
-                public void Log<TState>(
-                    LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-                    current()?.CreateLogger(category).Log(logLevel, eventId, state, exception, formatter);
-            }
-        }
     }
 
     /// <summary>
