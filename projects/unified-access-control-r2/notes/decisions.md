@@ -1571,3 +1571,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Ks: K1 timing oracle (needs the GUID); K2 an outer 5 s bound can turn not-found into 500 under a degraded Dataverse; K3 the first-document subject leaks status only; admin reads aren't tenant-partitioned (one environment per customer). Minor: no test for a throwing access check; stale line citations already on master.
   - Pass 2 running.
 - **2026-12-10: rules 45fbd26f28 (engine Task assignee, task 404) ACCEPTED.** IsTask only; one app-only read of the source Action via AssignedToDefaults; bound in the server create; always filed; outcomes can't name sprk_assignedto (must-fire); no notifier. The census waiver for the in-memory probe is accepted (InvoiceSubmissionService precedent). #4079 is on master 5c8b8e2c13, for 77.
+- **2026-12-10: #4086 pass 2.**
+  - F4: the CallerScopedOnly basis no longer fits; ruling: a HandlerDecision credit citing DecideReadAsync, update the pin, and widen the MCP text.
+  - F1 (existing): the DEV-only role "Spaarke Internal Contact User (Workforce)" still holds Read on the 4 app-only AI tables (no holders); extend the #4013 removal script and -Verify.
+  - Clean: one reader (the store); writers are server-only; the A1 check runs as the caller and fails closed; external plane refused.
