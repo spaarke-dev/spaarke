@@ -825,19 +825,6 @@ public static class ChildRecordEndpoints
     }
 
     /// <summary>
-    /// The ONE browser re-file, shared by <c>PATCH /api/v1/child-records/{table}/{id}</c>,
-    /// <c>PATCH /api/v1/events/{id}/filing</c> and <c>PATCH /api/communications/{id}/filing</c>.
-    /// </summary>
-    /// <param name="filingOnly">The event and communication filing routes (owner round 36): the payload may name only filing
-    /// columns (<see cref="FilingShapeProblem"/>) — the routes' shape filter asks first; the handler asks again, so the
-    /// contract holds for any caller of this method. A navigation property is the schema name of its lookup column
-    /// (<c>sprk_RegardingMatter</c> → <c>sprk_regardingmatter</c>, live metadata, task 159 note §0.2(b)), so naming only
-    /// <c>sprk_regarding…</c> properties writes only <c>sprk_regarding…</c> columns; an unknown navigation property is the
-    /// mapper's 400.</param>
-    /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when an update
-    /// moves the invoice to another core record. Null on the event and communication filing routes, which write no invoice;
-    /// an invoice core-lookup change without it fails closed.</param>
-    /// <summary>
     /// Task 035 (FR-13, FR-20): adds to a right's, inventor link's or ownership row's update the columns that say the row is local now
     /// (<see cref="IpFieldOwnership.LocalMarksFor"/>: on a right the list of edited fields, read here AS THE CALLER; on a party row the
     /// inherited flag cleared). A read that fails is the caller's own failure and nothing is written; a list that would not fit its
@@ -874,6 +861,19 @@ public static class ChildRecordEndpoints
         return (marks.Count == 0 ? item : OwnedChildWrite.WithColumnsSet(entity, item, marks), null);
     }
 
+    /// <summary>
+    /// The ONE browser re-file, shared by <c>PATCH /api/v1/child-records/{table}/{id}</c>,
+    /// <c>PATCH /api/v1/events/{id}/filing</c> and <c>PATCH /api/communications/{id}/filing</c>.
+    /// </summary>
+    /// <param name="filingOnly">The event and communication filing routes (owner round 36): the payload may name only filing
+    /// columns (<see cref="FilingShapeProblem"/>) — the routes' shape filter asks first; the handler asks again, so the
+    /// contract holds for any caller of this method. A navigation property is the schema name of its lookup column
+    /// (<c>sprk_RegardingMatter</c> → <c>sprk_regardingmatter</c>, live metadata, task 159 note §0.2(b)), so naming only
+    /// <c>sprk_regarding…</c> properties writes only <c>sprk_regarding…</c> columns; an unknown navigation property is the
+    /// mapper's 400.</param>
+    /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when an update
+    /// moves the invoice to another core record. Null on the event and communication filing routes, which write no invoice;
+    /// an invoice core-lookup change without it fails closed.</param>
     internal static async Task<IResult> UpdateAsync(
         string entity,
         Guid id,

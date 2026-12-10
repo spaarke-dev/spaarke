@@ -4,7 +4,7 @@
     <title>Inherited vs local fields and family propagation with Confirm (FR-13, FR-20)</title>
     <phase>1 Patents end to end (wizard)</phase>
     <gate>034 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies Field Mapping push code (.cs) with tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
