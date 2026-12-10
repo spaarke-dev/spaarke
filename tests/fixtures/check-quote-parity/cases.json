@@ -34,10 +34,16 @@
     },
     { "id": "backtick-fold", "quote": "the Customer`s data", "text": "the Customer's data", "expected": "verified" },
     {
-      "id": "acute-accent-not-folded-nfkc-decomposes-it-first",
+      "id": "acute-accent-folds-to-apostrophe",
       "quote": "the Supplier´s data",
       "text": "the Supplier's data",
-      "expected": "NOT FOUND"
+      "expected": "verified"
+    },
+    {
+      "id": "acute-accent-in-text-folds-too",
+      "quote": "the Supplier's data",
+      "text": "the Supplier´s data",
+      "expected": "verified"
     },
     {
       "id": "en-and-em-dash-fold",

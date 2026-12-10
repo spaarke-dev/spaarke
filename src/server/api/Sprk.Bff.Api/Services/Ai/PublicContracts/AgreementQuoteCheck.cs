@@ -10,13 +10,13 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// <c>tests/fixtures/check-quote-parity/cases.json</c> (AgreementQuoteCheckParityTests here, acclerator-r1's unittest there).
 /// </summary>
 /// <remarks>
-/// <para>The rule. <see cref="Normalize"/> applies NFKC, lowercases, folds the single quotes ‘ ’ ‚ ‛ ` ´ to ', the double quotes “ ” „ ‟ to ",
+/// <para>The rule. <see cref="Normalize"/> turns ´ into ' (before NFKC, which would decompose it), applies NFKC, lowercases, folds the single
+/// quotes ‘ ’ ‚ ‛ ` to ', the double quotes “ ” „ ‟ to ",
 /// U+2010–U+2015 and U+2212 to -, collapses each whitespace run to one space and trims. The caller normalises the TEXT once; <see cref="Check"/>
 /// normalises only the quote. The quote is split on <c>...</c>, <c>…</c> and <c>[...]</c>; each part is normalised, and stripped of
 /// <c> .,;:"'</c> at both ends; empty parts are dropped. Every remaining part must occur in the text, exactly, in any order. No fuzzy, nearest
 /// or partial match.</para>
-/// <para>Known limits, both the engine's own behaviour kept for parity: NFKC decomposes ´ (U+00B4) into a space and a combining accent before the
-/// fold runs, so ´ never folds (a pinned case). Lowercasing is .NET's invariant simple mapping and Python's full mapping, which differ for a few
+/// <para>Known limit, kept for parity: lowercasing is .NET's invariant simple mapping and Python's full mapping, which differ for a few
 /// characters such as İ (U+0130) and a final Σ; agreement text in those scripts can verify on one side and not the other, so no case pins them.</para>
 /// </remarks>
 internal static partial class AgreementQuoteCheck
@@ -35,7 +35,9 @@ internal static partial class AgreementQuoteCheck
     /// <summary><c>library_grid.norm</c>: the form both the text and each quote part are compared in.</summary>
     public static string Normalize(string? value)
     {
-        var s = (value ?? string.Empty).Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        // ´ (U+00B4) becomes ' BEFORE NFKC, which would otherwise decompose it into a space and a combining accent (agreed with acclerator-r1, their
+        // owner's OK 2026-12-10; library_grid.norm makes the same change).
+        var s = (value ?? string.Empty).Replace('´', '\'').Normalize(NormalizationForm.FormKC).ToLowerInvariant();
         var sb = new StringBuilder(s.Length);
         var inSpace = false;
         foreach (var c in s)
@@ -92,7 +94,7 @@ internal static partial class AgreementQuoteCheck
 
     private static char Fold(char c) => c switch
     {
-        '‘' or '’' or '‚' or '‛' or '`' or '´' => '\'',
+        '‘' or '’' or '‚' or '‛' or '`' => '\'',
         '“' or '”' or '„' or '‟' => '"',
         >= '‐' and <= '―' or '−' => '-',
         _ => c,
