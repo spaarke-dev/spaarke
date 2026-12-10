@@ -133,3 +133,26 @@ These come from onboarding's invariant registry contract (`projects/spaarke-data
 - **Required links:** the rule stays one pure core with no bypass. Its "existing links" fact comes from Dataverse in the BFF; in the job it comes from Dataverse plus the staged links of the same Released batch.
   - `ip_link_target_incomplete` and status derivation don't depend on the order links are loaded.
 - **Waiting on uac-r2:** rulings on ownership through the BFF admin route (§8 condition 3) and on this Write narrowing. Then this project creates the extraction task.
+
+## 10. uac-r2 ruling on ownership, lineage and Write (2026-12-10)
+
+**A. Ownership through onboarding's BFF admin route satisfies ruling 2**, on these conditions:
+- the route calls `ResolveOwnerAsync` unchanged, with no IP branch outside the resolver;
+- the job writes `ownerid` exactly as returned. A refusal, an unknown answer, or a failed or timed-out call is a row refusal, never a fallback to a default team, the migration identity or the job;
+- the route never answers the migration identity, or any system or application user, as owner. This is asserted in the route, with a must-fire test;
+- any per-batch cache is keyed by the full ownership question and lives only for that batch.
+
+**B. The route's lineage gains `sprk_ipfamily`, `sprk_ipright` and `sprk_iprightlink`**, on these conditions:
+- a secure-family answer (or any secure lineage) is refused, and so is a right or link whose family is secure;
+- must-fire tests cover a secure-family right, a secure-family link, and an IP table outside the three. This is part of the extraction task.
+
+**C. Write at Global on `sprk_ipfamily` and `sprk_ipright` is accepted** for the second pass. Never on `sprk_iprightlink`.
+1. There is one typed second-pass updater, pinned by an IL guard keyed by full signature (declaring type including nested types, name, parameter types). It sets only `sprk_firstfilingrightid` (family) and `sprk_parentrightid` (right).
+2. It refuses `RelatedEntities`, any `KeyAttributes` other than the landing key, and any `Parameters` beyond `Target` and `ConcurrencyBehavior`. A must-fire test covers each.
+3. It updates only rows of the current Released batch, checked on the stored row server-side. Each lookup target is a row of the same batch, or an existing row the shared core accepts, and never a secure family.
+4. The etag skip is fine.
+5. The role script pins the exact set (ruling 1 plus Write at Global on the two tables), with dry run, `-Apply`, `-Verify`, and a `-Rollback` that removes only what `-Apply` added.
+
+**K (recorded):** Global Write held by the migration identity is a standing capability outside the BFF. The credential stays in the job alone. The runbook notes that the owner may choose `-Rollback` between import windows.
+
+**Gates:** the extraction PR and the role script each go to uac-r2 before any apply. The next step is the extraction task.
