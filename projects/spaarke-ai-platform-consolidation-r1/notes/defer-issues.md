@@ -94,6 +94,8 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 **Description**: `IRecordMatchService` / `RecordMatchService` and the `RecordMatchingEnabled` admin endpoints now have no caller (ADR-010 dead registration, in `AnalysisServicesModule.cs` ~:1895, which open PR #1507 also edits). `EmailAnalysisPlaybookName` and its routing branch remain. Five architecture docs, the INVOICE-CLASSIFY@v1 seed descriptions and eval case GU-142 still describe the deleted handler as live (list in `notes/task-032-notes.md` §Follow-ups).
 **Blocker**: PR #1507 merging (for the module part). **Effort**: 2–4 h. **Related**: FR-16, #3653, task 032.
 
+**Hold (2026-12-10):** do NOT delete `IRecordMatchService` / `RecordMatchService` yet. intake-r1 task 042 (#1920, Phase 2) needs a producer for invoice-candidate classification at intake mailboxes. The proposed shape is one ordinary finance job (ebilling-r1's `Services/Finance`, after its UAT): `IDocumentTextSource`, then `IInvoiceAi.ClassifyAsync`, then the same `sprk_document` classification columns, with `RecordMatchService` giving the matter suggestion. The registration cleanup waits until 042's design is agreed with ebilling-r1. The doc and seed-description cleanup can proceed, but describe the handler as removed pending 042, not as gone for good.
+
 ---
 
 ## In Progress
