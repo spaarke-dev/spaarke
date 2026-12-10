@@ -139,6 +139,15 @@ public static class IpRefusalCodes
     /// refused, never accepted (contract §2.2).</summary>
     public const string NumberUndecided = "ip_number_undecided";
 
+    /// <summary>Task 029b (registry path): a right's identity could not be derived because a fact it reads was not loaded.</summary>
+    public const string IdentityUndecided = "ip_identity_undecided";
+
+    /// <summary>Task 029b (registry path): a row supplies an identity column that differs from the one its numbers and office derive.</summary>
+    public const string IdentityInvalid = "ip_identity_invalid";
+
+    /// <summary>Task 029b (registry path): a right's classification could not be decided because a fact it reads was not loaded.</summary>
+    public const string ClassificationUndecided = "ip_classification_undecided";
+
     // ── Renewals (FR-21) ──────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A renewal column that only the rules engine's schedule writes.</summary>

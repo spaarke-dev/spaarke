@@ -10,6 +10,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <remarks>
 /// <para>Order: the family first (a refusal names the most basic fault), then one parent (task 025, no read), then the identity derive, then the seams tasks 022 and 023
 /// fill. Each pair names one check twice (its rule wraps its core through <see cref="IpRuleRow.Rule"/>), on one line.</para>
+/// <para>Task 029b: the family, identity and classification cores here decide through the shared cores in <c>Spaarke.Dataverse.Ip</c>
+/// (<c>IpFamilyRules</c>, <c>IpIdentityRules</c>, <c>IpClassification</c>), which onboarding's import runs too; their facts are read as
+/// the caller by <see cref="IpRuleFactLoaders"/>, in the order and with the codes the rules had before the move.</para>
 /// <para>A separate class, not a field of <see cref="IpRuleRow"/>: each rule's initialiser calls <see cref="IpRuleRow.Rule"/>, so a
 /// list held there would read the rules while they are still being initialised.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the right's entry in <c>RecordTableRules.Ip.cs</c>. Extension:

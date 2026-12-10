@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -28,54 +29,34 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// </remarks>
 internal static class IpIdentity
 {
-    internal const string OfficeColumn = "sprk_officeid";
-    internal const string IpTypeColumn = "sprk_iptype";
-    internal const string FilingTypeColumn = "sprk_filingtypeid";
-    internal const string ApplicationNumberColumn = "sprk_applicationnumber";
-    internal const string ApplicationNumberNormColumn = "sprk_applicationnumbernorm";
-    internal const string InternationalNumberColumn = "sprk_internationalnumber";
-    internal const string InternationalNumberNormColumn = "sprk_internationalnumbernorm";
-    internal const string IdentityNumberColumn = "sprk_identitynumbernorm";
-    internal const string DiscriminatorColumn = "sprk_identitydiscriminator";
+    internal const string OfficeColumn = IpNumbering.OfficeColumn;
+    internal const string IpTypeColumn = IpNumbering.IpTypeColumn;
+    internal const string FilingTypeColumn = IpNumbering.FilingTypeColumn;
+    internal const string ApplicationNumberColumn = IpIdentityRules.ApplicationNumberColumn;
+    internal const string ApplicationNumberNormColumn = IpIdentityRules.ApplicationNumberNormColumn;
+    internal const string InternationalNumberColumn = IpIdentityRules.InternationalNumberColumn;
+    internal const string InternationalNumberNormColumn = IpIdentityRules.InternationalNumberNormColumn;
+    internal const string IdentityNumberColumn = IpIdentityRules.IdentityNumberColumn;
+    internal const string DiscriminatorColumn = IpIdentityRules.DiscriminatorColumn;
 
     /// <summary>The filing-type reference table and its discriminator-part column.</summary>
-    internal const string FilingTypeTable = "sprk_ipfilingtype_ref";
-    internal const string FilingTypeDiscriminatorColumn = "sprk_identitydiscriminator";
+    internal const string FilingTypeTable = IpNumbering.FilingTypeTable;
+    internal const string FilingTypeDiscriminatorColumn = IpIdentityRules.FilingTypeDiscriminatorColumn;
 
     /// <summary>The discriminator of a right whose filing type adds no part.</summary>
-    internal const string BaseDiscriminator = "BASE";
+    internal const string BaseDiscriminator = IpIdentityRules.BaseDiscriminator;
 
     /// <summary>The columns the BFF derives on every right save (never a caller's).</summary>
     internal static readonly IReadOnlyList<string> DerivedColumns =
         [ApplicationNumberNormColumn, InternationalNumberNormColumn, IdentityNumberColumn, DiscriminatorColumn];
 
-    /// <summary>A right's derived identity columns.</summary>
-    internal sealed record Values(string? ApplicationNumberNorm, string? InternationalNumberNorm, string? IdentityNumber, string Discriminator)
-    {
-        /// <summary>The columns as the create path sets them (text, or null for a clear).</summary>
-        internal IReadOnlyDictionary<string, object?> ToColumns() => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            [ApplicationNumberNormColumn] = ApplicationNumberNorm,
-            [InternationalNumberNormColumn] = InternationalNumberNorm,
-            [IdentityNumberColumn] = IdentityNumber,
-            [DiscriminatorColumn] = Discriminator,
-        };
-    }
-
     /// <summary>
     /// The identity of a right with <paramref name="applicationNumber"/> and <paramref name="internationalNumber"/> as printed
-    /// and its filing type's <paramref name="discriminatorPart"/>. Pure.
+    /// and its filing type's <paramref name="discriminatorPart"/>. Pure; task 029b: the shared core's (<see cref="IpIdentityRules.Derive"/>).
     /// </summary>
-    internal static Values Derive(
-        string? officeSt3Code, string? applicationNumber, string? internationalNumber, string? discriminatorPart)
-    {
-        var application = IpNumberNormalizer.Normalise(applicationNumber);
-        var international = IpNumberNormalizer.Normalise(internationalNumber);
-        var identity = IpNumberNormalizer.IdentityNumber(officeSt3Code, applicationNumber)
-                       ?? IpNumberNormalizer.IdentityNumber(officeSt3Code, internationalNumber);
-        var part = string.IsNullOrWhiteSpace(discriminatorPart) ? null : discriminatorPart.Trim().ToUpperInvariant();
-        return new Values(application, international, identity, part ?? BaseDiscriminator);
-    }
+    internal static IpIdentityValues Derive(
+        string? officeSt3Code, string? applicationNumber, string? internationalNumber, string? discriminatorPart) =>
+        IpIdentityRules.Derive(officeSt3Code, applicationNumber, internationalNumber, discriminatorPart);
 
     /// <summary>The create path's pre-write rule over <see cref="DeriveAsync"/>.</summary>
     internal static readonly PreWriteRule Rule = IpRuleRow.Rule(
@@ -96,45 +77,15 @@ internal static class IpIdentity
         if (!string.Equals(row.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
             return PreWriteResult.Admit;
 
-        string? part = null;
-        if (row.Lookup(FilingTypeColumn) is { } filingType)
-        {
-            var (state, filingTypeRow) = await IpRuleRow.ReadAsync(read, FilingTypeTable, filingType, [FilingTypeDiscriminatorColumn], ct)
-                .ConfigureAwait(false);
-            switch (state)
-            {
-                case IpRuleRow.ReadState.Missing:
-                    return PreWriteResult.Refuse(PreWriteRefusal.NotFound());
-                case IpRuleRow.ReadState.Unreadable:
-                    return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed,
-                        "the right's filing type could not be read, so its identity could not be decided"));
-                default:
-                    part = filingTypeRow!.GetAttributeValue<string>(FilingTypeDiscriminatorColumn);
-                    break;
-            }
-        }
-
-        // DEF-27: the identity number is office-canonical, so the office's ST.3 code is read (a right with no office keys the plain
-        // form). An office that does not exist is the uniform not-found; one that cannot be read is undecided (fail closed).
-        string? officeCode = null;
-        if (row.Lookup(OfficeColumn) is { } officeId)
-        {
-            var office = await IpFilingTypeReader.ReadOfficeAsync(read, officeId, ct).ConfigureAwait(false);
-            switch (office.State)
-            {
-                case IpRuleRow.ReadState.Missing:
-                    return PreWriteResult.Refuse(PreWriteRefusal.NotFound());
-                case IpRuleRow.ReadState.Unreadable:
-                    return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed,
-                        "the right's office could not be read, so its identity could not be decided"));
-                default:
-                    officeCode = office.Value!.Code;
-                    break;
-            }
-        }
-
-        var values = Derive(officeCode, row.Text(ApplicationNumberColumn), row.Text(InternationalNumberColumn), part);
-        return PreWriteResult.Add(values.ToColumns());
+        // Task 029b: the shared core (IpIdentityRules.Plan) decides; its facts are read as before the move, in the same order: the
+        // filing type's discriminator part, then the office's ST.3 code (DEF-27: the identity number is office-canonical). A record
+        // that does not exist is the uniform not-found; one that cannot be read is undecided (fail closed).
+        var input = new IpIdentityRow(row.Lookup(FilingTypeColumn), row.Lookup(OfficeColumn), row.Text(ApplicationNumberColumn),
+            row.Text(InternationalNumberColumn));
+        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpIdentityRules.Plan(input, refs), ct).ConfigureAwait(false);
+        return step is IpRuleStep.Derived derived
+            ? PreWriteResult.Add(derived.Values.ToColumns())
+            : IpRuleFactLoaders.ToResult(step);
     }
 
     /// <summary>

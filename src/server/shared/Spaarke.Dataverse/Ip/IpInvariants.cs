@@ -17,7 +17,10 @@ public static class IpInvariants
         new(IpNumbering.FamilyTable, 100, IpReferenceNumberDerivation.Instance),
         new(IpNumbering.FamilyTable, 100, IpNumberCollisionCheck.Instance),
         new(IpNumbering.RightTable, 100, IpReferenceNumberDerivation.Instance),
+        new(IpNumbering.RightTable, 200, IpIdentityDerivation.Instance),
         new(IpNumbering.RightTable, 100, IpNumberCollisionCheck.Instance),
+        new(IpNumbering.RightTable, 200, IpFamilyRequiredCheck.Instance),
+        new(IpNumbering.RightTable, 300, IpClassificationCheck.Instance),
     ];
 }
 

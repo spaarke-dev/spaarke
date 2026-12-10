@@ -171,7 +171,7 @@ public static class IpNumberingRowValues
             Id(row.GetMergedValue(IpNumbering.FilingTypeColumn)));
     }
 
-    private static long? WholeNumber(object? value) => value switch
+    internal static long? WholeNumber(object? value) => value switch
     {
         OptionSetValue option => option.Value,
         int i => i,
@@ -179,7 +179,7 @@ public static class IpNumberingRowValues
         _ => null,
     };
 
-    private static Guid? Id(object? value) => value switch
+    internal static Guid? Id(object? value) => value switch
     {
         EntityReference { Id: var id } when id != Guid.Empty => id,
         Guid id when id != Guid.Empty => id,

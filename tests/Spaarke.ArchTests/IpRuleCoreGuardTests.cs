@@ -4,7 +4,9 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
 using Xunit;
+using BffIpClassificationRules = Sprk.Bff.Api.Services.Ip.IpClassificationRules;
 using BffIpErrorCodes = Sprk.Bff.Api.Services.Ip.IpErrorCodes;
+using BffIpIdentity = Sprk.Bff.Api.Services.Ip.IpIdentity;
 using BffIpNumberNormalizer = Sprk.Bff.Api.Services.Ip.IpNumberNormalizer;
 
 namespace Spaarke.ArchTests;
@@ -12,8 +14,8 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 task 029 (DEF-24, #4043; design-4043 §8, §12; ADR-002 one owner per invariant): the IP rule cores moved to
 /// <c>Spaarke.Dataverse.Ip</c> stay pure, each IP refusal code is written once, a BFF name of a moved member only forwards, and a
-/// check never keys a fact on a value a derivation fills. Slice 029a starts these guards with the numbering cores; slices 029b to
-/// 029d bring their cores under the same scans.
+/// check never keys a fact on a value a derivation fills. Slice 029a starts these guards with the numbering cores; 029b adds the
+/// family, identity and classification cores (purity and order by namespace and entries, forwarding below); 029c and 029d bring theirs.
 /// </summary>
 /// <remarks>
 /// <para><b>Enforced by this test</b> (root CLAUDE.md §16 ladder: an ArchTest, because purity and "one implementation" are facts of the
@@ -190,16 +192,22 @@ public sealed class IpRuleCoreGuardTests
 
     /// <summary>
     /// The methods of <paramref name="facade"/> that do more than forward to <paramref name="shared"/>: a method that calls nothing
-    /// declared on the shared type (or a type nested in it), or that calls anything other than the shared type, a type nested in
-    /// the facade or <see cref="Nullable{T}"/>.
+    /// declared on a shared type (or a type nested in one), or that calls anything other than a shared type, a type nested in the
+    /// facade, a forwarded method of the facade itself or <see cref="Nullable{T}"/>. With <paramref name="methods"/>, only the methods of
+    /// those names are scanned (029b: a facade whose other members are the BFF's write-path wiring); <paramref name="alsoShared"/> names
+    /// further shared types a forwarder may use (the shared input and finding records it converts).
     /// </summary>
-    private static IEnumerable<string> ForwardingViolations(Type facade, Type shared)
+    private static IEnumerable<string> ForwardingViolations(
+        Type facade, Type shared, IReadOnlyCollection<string>? methods = null, params Type[] alsoShared)
     {
-        bool IsShared(Type? t) => t is not null && (t == shared || IlCallScan.Outermost(t) == shared);
+        var sharedTypes = new HashSet<Type>(alsoShared) { shared };
+        bool IsShared(Type? t) => t is not null && (sharedTypes.Contains(t) || sharedTypes.Contains(IlCallScan.Outermost(t)));
         bool IsFacadeNested(Type? t) => t is not null && t != facade && IlCallScan.Outermost(t) == facade;
         bool IsNullable(Type? t) => t is { IsGenericType: true } && t.GetGenericTypeDefinition() == typeof(Nullable<>);
+        bool InScope(MethodBase m) => methods is null || methods.Contains(m.Name);
+        bool IsForwardedSelf(MethodBase m) => m.DeclaringType == facade && methods is not null && methods.Contains(m.Name);
 
-        foreach (var method in IlCallScan.DeclaredBodies(facade))
+        foreach (var method in IlCallScan.DeclaredBodies(facade).Where(InScope))
         {
             var targets = IlCallScan.ReferencedMethods(method).ToList();
             if (!targets.Any(t => IsShared(t.DeclaringType)))
@@ -207,11 +215,36 @@ public sealed class IpRuleCoreGuardTests
                 yield return $"{facade.Name}::{method.Name} does not call {shared.FullName}";
             }
 
-            foreach (var target in targets.Where(t => !IsShared(t.DeclaringType) && !IsFacadeNested(t.DeclaringType) && !IsNullable(t.DeclaringType)))
+            foreach (var target in targets.Where(t => !IsShared(t.DeclaringType) && !IsFacadeNested(t.DeclaringType)
+                                                      && !IsNullable(t.DeclaringType) && !IsForwardedSelf(t)))
             {
                 yield return $"{facade.Name}::{method.Name} calls {target.DeclaringType?.FullName}::{target.Name}";
             }
         }
+    }
+
+    /// <summary>Task 029b: the BFF classification members that forward to <see cref="IpClassification"/> (the rest is write-path wiring).</summary>
+    private static readonly string[] ClassificationForwarders =
+        ["Evaluate", "OfficeAndType", "GenericShadowed", "ParentRule", "RequiredLinks", "RequiredFacts", "ToShared", "ToFinding"];
+
+    [Fact(DisplayName = "Task 029b: the BFF's classification rules and identity derivation only forward to the shared cores")]
+    public void TheBffClassificationAndIdentityOnlyForward()
+    {
+        Assert.Empty(ForwardingViolations(typeof(BffIpClassificationRules), typeof(IpClassification), ClassificationForwarders,
+            typeof(IpFinding), typeof(IpClassificationInput), typeof(IpParentInput)));
+        Assert.Empty(ForwardingViolations(typeof(BffIpIdentity), typeof(IpIdentityRules), ["Derive"]));
+
+        var declared = IlCallScan.DeclaredBodies(typeof(BffIpClassificationRules)).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        Assert.Superset(new HashSet<string>(ClassificationForwarders, StringComparer.Ordinal), declared);
+    }
+
+    [Fact(DisplayName = "Task 029b: the scoped forwarding guard fires on a scoped method with its own logic (must-fire) and not on a forwarder (must-not-fire)")]
+    public void TheScopedForwardingGuardFires_AndAllowsPureForwarding()
+    {
+        var fires = ForwardingViolations(typeof(IpForwardingControls.Scoped), typeof(IpNumberNormalizer), ["Owned"]).ToList();
+        Assert.Contains(fires, v => v.Contains("System.String::ToUpperInvariant", StringComparison.Ordinal));
+
+        Assert.Empty(ForwardingViolations(typeof(IpForwardingControls.Scoped), typeof(IpNumberNormalizer), ["Forwarded"]));
     }
 
     [Fact(DisplayName = "Task 029: the BFF's IpNumberNormalizer and IpErrorCodes only forward to the shared implementation")]
@@ -475,6 +508,14 @@ internal static class IpForwardingControls
     internal static class Reimplements
     {
         internal static string? Normalise(string? printed) => printed?.Trim().ToUpperInvariant();
+    }
+
+    /// <summary>Task 029b: a facade with one forwarder (must-not-fire when scoped to it) and one owned method (must-fire).</summary>
+    internal static class Scoped
+    {
+        internal static string? Forwarded(string? printed) => IpNumberNormalizer.Normalise(printed);
+
+        internal static string? Owned(string? printed) => IpNumberNormalizer.Normalise(printed)?.ToUpperInvariant();
     }
 
     /// <summary>Must-not-fire: a pure forwarder.</summary>
