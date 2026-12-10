@@ -249,9 +249,8 @@ public class CreateTaskNodeExecutorTests
             ""regardingObjectType"":""sprk_matter""
         }}";
         // 194b V-fix: a document regarding is now refused (no sprk_event column; see the test above), so a supported type.
-        // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user is refused, so this mapping
-        // test is a system run (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
-        var context = CreateValidContext(config) with { StartedBy = PlaybookRunStartedBy.System };
+        var context = CreateValidContext(config);
+
 
         SetupMockPassThrough();
 
@@ -333,10 +332,13 @@ public class CreateTaskNodeExecutorTests
         var nodeId = Guid.NewGuid();
         var actionId = Guid.NewGuid();
 
+        // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user writes nothing, so these
+        // mapping tests are system runs (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
         return new NodeExecutionContext
         {
             RunId = Guid.NewGuid(),
             PlaybookId = Guid.NewGuid(),
+            StartedBy = PlaybookRunStartedBy.System,
             Node = new PlaybookNodeDto
             {
                 Id = nodeId,

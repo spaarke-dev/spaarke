@@ -60,7 +60,12 @@ public class CreateTaskNodeExecutorRegardingAccessTests
         new ServiceCollection().AddSingleton(_probe.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>());
 
     private static NodeExecutionContext Context(
-        string regardingType, Guid regarding, Guid? actingUser, PlaybookRunStartedBy startedBy = PlaybookRunStartedBy.Person)
+        string regardingType, Guid regarding, Guid? actingUser, PlaybookRunStartedBy startedBy = PlaybookRunStartedBy.Person) =>
+        ContextFor(
+            $$"""{"subject":"Docket the response","regardingObjectId":"{{regarding}}","regardingObjectType":"{{regardingType}}"}""",
+            actingUser, startedBy);
+
+    private static NodeExecutionContext ContextFor(string configJson, Guid? actingUser, PlaybookRunStartedBy startedBy)
     {
         var actionId = Guid.NewGuid();
         return new NodeExecutionContext
@@ -77,7 +82,7 @@ public class CreateTaskNodeExecutorRegardingAccessTests
                 Name = "Create Task",
                 ExecutionOrder = 1,
                 OutputVariable = "task",
-                ConfigJson = $$"""{"subject":"Docket the response","regardingObjectId":"{{regarding}}","regardingObjectType":"{{regardingType}}"}""",
+                ConfigJson = configJson,
                 IsActive = true,
             },
             Action = new AnalysisAction { Id = actionId, Name = "Create Task" },
@@ -169,23 +174,43 @@ public class CreateTaskNodeExecutorRegardingAccessTests
     }
 
     // uac-r2 review F1: an HTTP run is a person's run, and its UserId stays null when the caller's systemuserid cannot be
-    // resolved (PlaybookOrchestrationService). That run is not a background run: it is refused as unverified, nothing is
-    // written and no rights are asked app-only — the gate UpdateRecordNodeExecutor uses (PlaybookRunWriteIdentity.TryResolve).
-    [Theory]
-    [InlineData("sprk_matter")]
-    [InlineData("sprk_ipright")]
-    public async Task APersonsRunWhoseUserIsUnresolved_IsRefusedUnverified_AndNothingIsWritten(string table)
+    // resolved (PlaybookOrchestrationService). That run is not a background run. Every create is app-only, so it writes
+    // nothing at all — filed (a matter, a right) or unfiled (no regarding, or a non-parent type the task is not filed under, here the catalog row, with an
+    // owner named in config) — and no rights are asked: the gate and the code are UpdateRecordNodeExecutor's
+    // (PlaybookRunWriteIdentity.TryResolve, playbook.run_user_unresolved).
+    public static TheoryData<string> EveryKindOfCreate => new()
     {
-        var regarding = table == "sprk_matter" ? Matter : Right;
-        var ancestors = table == "sprk_matter" ? CoreAncestorResolverFixtures.Inert() : RightsOfTheFamily();
+        $$"""{"subject":"Docket the response","regardingObjectId":"{{Matter}}","regardingObjectType":"sprk_matter"}""",
+        $$"""{"subject":"Docket the response","regardingObjectId":"{{Right}}","regardingObjectType":"sprk_ipright"}""",
+        $$"""{"subject":"Docket the response","ownerId":"{{ActingUser}}"}""",
+        $$"""{"subject":"Docket the response","regardingObjectId":"{{Matter}}","regardingObjectType":"sprk_recordtype_ref","ownerId":"{{ActingUser}}"}""",
+    };
 
-        var result = await Executor(ancestors).ExecuteAsync(
-            Context(table, regarding, actingUser: null, PlaybookRunStartedBy.Person), CancellationToken.None);
+    [Theory]
+    [MemberData(nameof(EveryKindOfCreate))]
+    public async Task APersonsRunWhoseUserIsUnresolved_WritesNothing_FiledOrUnfiled(string configJson)
+    {
+        var result = await Executor(CoreAncestorResolverFixtures.Inert()).ExecuteAsync(
+            ContextFor(configJson, actingUser: null, PlaybookRunStartedBy.Person), CancellationToken.None);
 
         result.Success.Should().BeFalse();
-        result.ErrorCode.Should().Be(NodeErrorCodes.ValidationFailed);
-        result.ErrorMessage.Should().Contain(CreateTaskNodeExecutor.RegardingAccessUnverifiedCode);
+        result.ErrorCode.Should().Be(PlaybookRunWriteIdentity.RunUserUnresolvedCode, "the node said: {0}", result.ErrorMessage);
+        result.ErrorMessage.Should().Contain(PlaybookRunWriteIdentity.RunUserUnresolvedCode);
         _created.Should().BeEmpty();
+        _probe.VerifyNoOtherCalls();
+    }
+
+    // Must not fire: a system run with no acting person still creates an unfiled task, as before.
+    [Theory]
+    [InlineData("""{"subject":"Docket the response"}""")]
+    [InlineData("""{"subject":"Docket the response","regardingObjectId":"a0320000-0000-4000-8000-0000000000d4","regardingObjectType":"sprk_recordtype_ref"}""")]
+    public async Task ASystemRunWithNoActingPerson_AnUnfiledTask_IsCreatedAsBefore(string configJson)
+    {
+        var result = await Executor(CoreAncestorResolverFixtures.Inert()).ExecuteAsync(
+            ContextFor(configJson, actingUser: null, PlaybookRunStartedBy.System), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        _created.Should().ContainSingle();
         _probe.VerifyNoOtherCalls();
     }
 }
