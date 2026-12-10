@@ -252,7 +252,7 @@ describe('placeholder values (K1)', () => {
   }
   it('accepts a bare host and an id, and rejects a short or odd id', () => {
     assert.equal(placeholderValueProblem('SPAARKE_BFF_HOST', 'bff-dev.example.test'), null);
-    assert.equal(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'YTIyMWE5NWUtNmFiYy00NDM0LQ=='), null);
+    assert.equal(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'ZmFrZS1yZWZlcmVuY2UtaWQtZm9yLXRlc3Rz'), null);
     assert.ok(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'short'));
     assert.ok(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'has space in it 123'));
   });
@@ -266,7 +266,7 @@ describe('placeholder values (K1)', () => {
 
 describe('build-plugin.mjs as a child process (K7)', () => {
   const build = path.join(realRoot, 'scripts', 'build-plugin.mjs');
-  const VALID = { SPAARKE_BFF_HOST: 'bff.example.test', SPAARKE_COPILOT_AUTH_CONFIG_ID: 'YTIyMWE5NWUtNmFiYy00NDM0LQ==' };
+  const VALID = { SPAARKE_BFF_HOST: 'bff.example.test', SPAARKE_COPILOT_AUTH_CONFIG_ID: 'ZmFrZS1yZWZlcmVuY2UtaWQtZm9yLXRlc3Rz' };
   const UNSET = { SPAARKE_BFF_HOST: '', SPAARKE_COPILOT_AUTH_CONFIG_ID: '' };
   const zipOf = (root) => path.join(root, 'dist', 'spaarke-plugin.zip');
   const runBuild = (root, env, extra = []) =>

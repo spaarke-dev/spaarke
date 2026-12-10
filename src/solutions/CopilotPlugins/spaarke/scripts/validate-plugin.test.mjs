@@ -177,7 +177,7 @@ describe('Spaarke Contracts agent gate', () => {
   it('holds exactly the two placeholders in source: a literal id, a <...> placeholder or a hard-coded host fails', () => {
     assert.equal(realPlugin.runtimes[0].auth.reference_id, SOURCE_REFERENCE_ID);
     assert.equal(realPlugin.runtimes[0].spec.url, SOURCE_URL);
-    const literal = agentOf(undefined, (p) => (p.runtimes[0].auth.reference_id = 'YTIyMWE5NWUtNmFiYy00NDM0LQ=='));
+    const literal = agentOf(undefined, (p) => (p.runtimes[0].auth.reference_id = 'ZmFrZS1yZWZlcmVuY2UtaWQtZm9yLXRlc3Rz'));
     assert.ok(has(literal, 'auth.reference_id must be exactly'), literal.join('\n'));
     assert.ok(has(literal, "'runtimes[0].auth.reference_id' holds a value"), 'the secret-key check fires on a literal id: ' + literal.join('\n'));
     const angle = agentOf(undefined, (p) => (p.runtimes[0].auth.reference_id = '<auth-config-id>'));
