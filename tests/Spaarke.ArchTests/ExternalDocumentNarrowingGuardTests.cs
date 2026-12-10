@@ -915,9 +915,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService::AnalyzeDocumentAsync"] =
             "Unattended document profile (the AppOnlyDocumentAnalysis and ProfileSummary jobs, the Office profile worker; no " +
             "caller): the profile fields go to Dataverse, which every read path narrows, never to a caller in this call.",
-        ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService::ExtractDocumentTextAsync"] =
-            "Unattended document profile / analysis pipeline (no caller): the text goes to Dataverse and the index, which every " +
-            "read path narrows (slice A trim, the dataverse.* tools), never to a caller in this call.",
         ["Sprk.Bff.Api.Services.Ai.FileIndexingService::IndexFileAsync"] =
             "Indexing: the bytes become index chunks, never a response; every retrieval of them is trimmed (slice A).",
         ["Sprk.Bff.Api.Services.Ai.FileIndexingService::IndexFileAppOnlyAsync"] =
@@ -1544,9 +1541,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.AnalysisResultPersistence::StoreDocumentProfileOutputsAsync"] =
             "Writes DocumentProfileFieldMapper.CreateFieldMapping: only the fixed GetFieldName targets (sprk_filetldr, " +
             "sprk_filesummary, sprk_filekeywords, sprk_documenttype, sprk_entities, sprk_searchprofile); unknown outputs map to none.",
-        ["Sprk.Bff.Api.Services.Jobs.Handlers.AttachmentClassificationJobHandler::WriteClassificationToDataverseAsync"] =
-            "Writes literal keys only: sprk_classification, sprk_classificationconfidence, sprk_invoicehintsjson, " +
-            "sprk_mattersuggestionjson, sprk_mattersuggestedref, sprk_invoicereviewstatus.",
     };
 
     /// <summary>

@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// <c>CallerRecordAccessProbe</c> precedent (task 130: the recalculate routes' post-check 404 and
 /// SignalReevaluationJob's logged roll-up fault are tested through it).
 /// <para>Task 165b-4: counted and pending spend come from the shared readers in <see cref="FinanceBaseValues"/>
-/// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, <see cref="FinanceBaseValues.ReadPendingSpendAsync"/>), the same ones the
+/// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, <see cref="FinanceBaseValues.ReadPendingAsync"/>, which also gives the pending invoice count), the same ones the
 /// Signal evaluator and the finance tool use, so they decide only from server-written sources and cannot disagree. Every read goes through
 /// the application identity's <see cref="IGenericEntityService"/> (the same connection the earlier <c>ServiceClient</c> unwrap reached).</para>
 /// </remarks>
@@ -62,6 +62,7 @@ public class FinanceRollupService
     // Target field names on sprk_matter / sprk_project (from Dataverse schema)
     private const string Field_TotalSpendToDate = "sprk_totalspendtodate";
     private const string Field_PendingSpend = FinanceBaseValues.PendingSpendColumn;
+    private const string Field_PendingInvoiceCount = FinanceBaseValues.PendingInvoiceCountColumn;
     private const string Field_InvoiceCount = "sprk_invoicecount";
     private const string Field_MonthlySpendCurrent = "sprk_monthlyspendcurrent";
     private const string Field_TotalBudget = "sprk_totalbudget";
@@ -121,11 +122,12 @@ public class FinanceRollupService
             [Field_MonthlySpendTimeline] = timelineJson
         };
 
-    /// <summary>The Pending Spend payload (D-104), written in its own PATCH after <see cref="BuildRollupFields"/>'s: see
-    /// <see cref="WriteRollupAsync"/>.</summary>
-    internal static Dictionary<string, object?> BuildPendingSpendFields(decimal pendingSpend) => new()
+    /// <summary>The Pending Spend payload (D-104) and the number of invoices counted in it (task 205, EB-D-280), written in their own
+    /// one PATCH after <see cref="BuildRollupFields"/>'s: see <see cref="WriteRollupAsync"/>. One PATCH, so the two cannot disagree.</summary>
+    internal static Dictionary<string, object?> BuildPendingSpendFields(decimal pendingSpend, int pendingInvoiceCount) => new()
     {
-        [Field_PendingSpend] = pendingSpend
+        [Field_PendingSpend] = pendingSpend,
+        [Field_PendingInvoiceCount] = pendingInvoiceCount
     };
 
     /// <summary>
@@ -148,7 +150,7 @@ public class FinanceRollupService
         string parentEntityName,
         Guid parentId,
         Dictionary<string, object?> countedFields,
-        Func<CancellationToken, Task<decimal>> readPendingSpend,
+        Func<CancellationToken, Task<FinanceBaseValues.PendingSpendReading>> readPendingSpend,
         CancellationToken ct,
         Func<IReadOnlyCollection<string>, CancellationToken, Task<StoredRollup?>>? readStored = null)
     {
@@ -167,8 +169,8 @@ public class FinanceRollupService
 
         try
         {
-            var pendingSpend = await readPendingSpend(ct);
-            var pendingFields = BuildPendingSpendFields(pendingSpend);
+            var pending = await readPendingSpend(ct);
+            var pendingFields = BuildPendingSpendFields(pending.Amount, pending.InvoiceCount);
             if (readStored is not null && IsUnchanged(pendingFields, await readStored(pendingFields.Keys, ct)))
             {
                 return true;
@@ -377,7 +379,7 @@ public class FinanceRollupService
         // pending reader (InvoiceBlockedHold's hold, read in a batch), which logs the In Review invoices it leaves out as unlinked.
         var pendingSpendUpdated = await WriteRollupAsync(
             _fieldMappingService, _logger, parentEntityName, parentId, fields,
-            async token => (await FinanceBaseValues.ReadPendingSpendAsync(_dataverseService, parentEntityName, [parentId], token, _logger))
+            async token => (await FinanceBaseValues.ReadPendingAsync(_dataverseService, parentEntityName, [parentId], token, _logger))
                 .GetValueOrDefault(parentId),
             ct,
             (columns, token) => ReadStoredAsync(parentEntityName, parentId, columns, token));

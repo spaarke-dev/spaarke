@@ -77,7 +77,13 @@ public class RecordSyncOptions
 // Entity configuration — mirrors Sync-RecordsToIndex.ps1
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// <summary>Describes how to query and map a single Dataverse entity type.</summary>
+/// <summary>
+/// Describes how to query and map a single Dataverse entity type. <paramref name="PersonLookups"/> and
+/// <paramref name="OrganizationLookups"/> are the lookup columns (in their Web API <c>_&lt;name&gt;_value</c> select form, which
+/// <paramref name="SelectFields"/> must also carry) whose target rows' names fill the index's <c>people</c> and <c>organizations</c>
+/// (task 042): people are <c>contact</c> rows only, organizations are <c>sprk_organization</c> rows only. The name is the lookup's
+/// formatted-value annotation, so no expand and no per-record request is needed.
+/// </summary>
 public sealed record EntityConfig(
     string EntityLogicalName,
     string EntitySetName,
@@ -85,7 +91,9 @@ public sealed record EntityConfig(
     string NameField,
     string? DescriptionField,
     string? ReferenceField,
-    string SelectFields);
+    string SelectFields,
+    IReadOnlyList<string>? PersonLookups = null,
+    IReadOnlyList<string>? OrganizationLookups = null);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AI Search document model — must match spaarke-records-index schema
@@ -211,6 +219,32 @@ public class RecordSyncJob : IScheduledJob
 
     // ── Entity catalogue (mirrors Sync-RecordsToIndex.ps1) ──────────────────
 
+    // Party lookups of matter and project (task 042, owner decision 2026-12-09; targets checked in the SpaarkeMaster relationship XML).
+    // People are contact lookups, organizations are sprk_organization lookups. sprk_billingresponsible targets sprk_organization, so it
+    // is an organization; there is no billing-contact column on matter or project; sprk_assignedoutsidecounsel is not in the solution
+    // files, and selecting a column that does not exist would fail the whole page, so it is left out.
+    private static readonly string[] CoreRecordPersonLookups =
+    {
+        "_sprk_assignedattorney1_value", "_sprk_assignedattorney2_value",
+        "_sprk_assignedparalegal1_value", "_sprk_assignedparalegal2_value",
+        "_sprk_assignedtointernal_value", "_sprk_assignedtoexternal_value",
+    };
+
+    private static readonly string[] CoreRecordOrganizationLookups =
+    {
+        "_sprk_assignedlawfirm1_value", "_sprk_assignedlawfirm2_value",
+        "_sprk_billingfirm_value", "_sprk_billingresponsible_value",
+    };
+
+    /// <summary>
+    /// The <c>Prefer</c> preference that makes Dataverse return each lookup's display name next to its id
+    /// (<c>_x_value@OData.Community.Display.V1.FormattedValue</c>). Every reader of records-index source rows sends it (the scheduled
+    /// job and the admin re-sync), so a MergeOrUpload from either path carries the same names.
+    /// </summary>
+    internal const string FormattedValuePreference = "odata.include-annotations=OData.Community.Display.V1.FormattedValue";
+
+    private const string FormattedValueSuffix = "@OData.Community.Display.V1.FormattedValue";
+
     private static readonly IReadOnlyList<EntityConfig> EntityConfigs = new[]
     {
         new EntityConfig(
@@ -220,7 +254,10 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_mattername",
             DescriptionField:  "sprk_matterdescription",
             ReferenceField:    "sprk_matternumber",
-            SelectFields:      "sprk_matterid,sprk_mattername,sprk_matterdescription,sprk_matternumber,modifiedon,_sprk_mattertype_value"),
+            SelectFields:      "sprk_matterid,sprk_mattername,sprk_matterdescription,sprk_matternumber,modifiedon,_sprk_mattertype_value," +
+                               string.Join(",", CoreRecordPersonLookups.Concat(CoreRecordOrganizationLookups)),
+            PersonLookups:       CoreRecordPersonLookups,
+            OrganizationLookups: CoreRecordOrganizationLookups),
 
         new EntityConfig(
             EntityLogicalName: "sprk_project",
@@ -229,7 +266,10 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_projectname",
             DescriptionField:  "sprk_projectdescription",
             ReferenceField:    "sprk_projectnumber",
-            SelectFields:      "sprk_projectid,sprk_projectname,sprk_projectdescription,sprk_projectnumber,modifiedon,_sprk_mattertype_value"),
+            SelectFields:      "sprk_projectid,sprk_projectname,sprk_projectdescription,sprk_projectnumber,modifiedon,_sprk_mattertype_value," +
+                               string.Join(",", CoreRecordPersonLookups.Concat(CoreRecordOrganizationLookups)),
+            PersonLookups:       CoreRecordPersonLookups,
+            OrganizationLookups: CoreRecordOrganizationLookups),
 
         // Invoice (email-r4 Phase 2, 2026-07-18): indexing invoices makes them matchable by the Association
         // Engine's record-name/number + semantic rungs (previously matter/project only). Name field is
@@ -241,7 +281,9 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_name",
             DescriptionField:  "sprk_description",
             ReferenceField:    "sprk_invoicenumber",
-            SelectFields:      "sprk_invoiceid,sprk_name,sprk_description,sprk_invoicenumber,modifiedon"),
+            // Parties (task 042): the vendor organization only. sprk_createdbyperson is a systemuser, not a person here.
+            SelectFields:      "sprk_invoiceid,sprk_name,sprk_description,sprk_invoicenumber,modifiedon,_sprk_vendororg_value",
+            OrganizationLookups: new[] { "_sprk_vendororg_value" }),
 
         new EntityConfig(
             EntityLogicalName: "contact",
@@ -254,7 +296,9 @@ public class RecordSyncJob : IScheduledJob
             // `parentcustomerid` 400s with 0x80060888 ("Could not find a property named
             // 'parentcustomerid'"), which failed the contacts sync every run (every ~15 min).
             // Confirmed via App Insights 2026-08-31. Pre-existing on master.
-            SelectFields:      "contactid,fullname,description,jobtitle,_parentcustomerid_value,modifiedon"),
+            // Parties (task 042): the contact's own organization (sprk_organization); parentcustomerid is not used for names.
+            SelectFields:      "contactid,fullname,description,jobtitle,_parentcustomerid_value,modifiedon,_sprk_organization_value",
+            OrganizationLookups: new[] { "_sprk_organization_value" }),
 
         new EntityConfig(
             EntityLogicalName: "account",
@@ -263,6 +307,7 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "name",
             DescriptionField:  "description",
             ReferenceField:    "accountnumber",
+            // Account has no party lookups (task 042 owner decision): organizations and people stay empty.
             SelectFields:      "accountid,name,description,accountnumber,modifiedon"),
     };
 
@@ -814,9 +859,7 @@ public class RecordSyncJob : IScheduledJob
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", dataverseToken);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            request.Headers.Add("Prefer",
-                "odata.include-annotations=OData.Community.Display.V1.FormattedValue," +
-                $"odata.maxpagesize={DataversePageSize}");
+            request.Headers.Add("Prefer", $"{FormattedValuePreference},odata.maxpagesize={DataversePageSize}");
             request.Headers.Add("OData-MaxVersion", "4.0");
             request.Headers.Add("OData-Version", "4.0");
 
@@ -888,8 +931,8 @@ public class RecordSyncJob : IScheduledJob
             RecordType = entity.EntityLogicalName,
             RecordName = recordName,
             RecordDescription = desc,
-            Organizations = new List<string>(),  // TODO: expand lookup joins
-            People = new List<string>(),
+            Organizations = ReadLookupNames(record, entity.OrganizationLookups),
+            People = ReadLookupNames(record, entity.PersonLookups),
             ReferenceNumbers = refNumbers,
             Keywords = keywords,
             LastModified = lastModified,
@@ -1115,6 +1158,32 @@ public class RecordSyncJob : IScheduledJob
     private static string Serialize(RecordSyncCounts counts) => JsonSerializer.Serialize(counts, ResultJsonOptions);
 
     private static string EscapeODataLiteral(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The display names of the records the given lookup columns point at, from each column's formatted-value annotation, in column
+    /// order. An empty or missing lookup adds nothing; a name already present (ignoring case, first spelling wins) is kept once, the
+    /// same rule as <c>ProfilePartyNames</c>. Never null. ADR-015: names are index content only and are never logged.
+    /// </summary>
+    private static List<string> ReadLookupNames(JsonElement record, IReadOnlyList<string>? lookupColumns)
+    {
+        var names = new List<string>();
+        if (lookupColumns is null || lookupColumns.Count == 0)
+        {
+            return names;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in lookupColumns)
+        {
+            var name = GetString(record, column + FormattedValueSuffix).Trim();
+            if (name.Length > 0 && seen.Add(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
 
     private static string GetString(JsonElement record, string field)
     {
