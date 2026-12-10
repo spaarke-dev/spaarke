@@ -100,6 +100,34 @@ Register the meter (make the name constant accessible, as the other telemetry cl
 
 ---
 
+### ISS-004 — Communication send responses still carry exception text outside the post-send pinned path
+
+| Field | Value |
+|---|---|
+| **Status** | Open (owned by #3903) |
+| **Urgency** | soon |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 022 (see #4044), found while removing exception text from the post-send job's pinned path |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3903 (comment 7577113430 lists the sites) |
+
+**Description**
+
+Pre-existing and outside this project's scope. Several details and warnings in `CommunicationService.cs` put the exception message into the response or send result: `ArchiveExistingAsync`'s not-configured detail, the send's "Unexpected error" details, the interactive attachment download detail, and the attachment-record and archival warnings. This is the same class as #3903 (messaging-communication-app-r4), so the sites were added there rather than filed as a new issue.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` (lines as of 6edc0baee4: 461, 1189, 3061, 3469, 5582, 2842, 2950, 3247, 3357)
+
+**Suggested fix** (if known)
+
+Use a fixed text plus the correlation id and keep the exception in the log, as task 022 did for the pinned path.
+
+**Estimated effort**: 1–2 hours
+**Blockers**: none
+**Related**: #3903, #4044, task 022 (`notes/task-022-notes.md`)
+
+---
+
 ## In Progress
 
 *None.*
