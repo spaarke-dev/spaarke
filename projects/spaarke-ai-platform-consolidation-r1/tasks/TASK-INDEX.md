@@ -20,7 +20,7 @@
 | 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | ✅ [done] | none | Group B |
 | 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
-| 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
+| 030 | Every run kind writes a run row with its trigger source | 3 Run record | ✅ [done] | 013, 032; mcp-r2 agrees schema | — |
 | 031 | Run-row read rule: admins, starter, document access | 3 Run record | 🔲 [open] | 030 | — |
 | 032 | No empty analysis row; delete dead AI code | 3 Run record | ✅ [done] | none | Group B |
 | 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | ✅ [done] | none (stamp check first) | Group B |
