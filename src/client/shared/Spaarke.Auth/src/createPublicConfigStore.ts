@@ -9,7 +9,9 @@
  *
  * Scope:
  *   - `fetchPublicConfig(bffBaseUrl)` fetches `/api/config` once at bootstrap, after `setRuntimeConfig(config)` so the BFF URL is known
- *     (to hit `/api/config` the page needs the BFF origin first), and before MSAL init. A success is cached for the life of the page
+ *     (to hit `/api/config` the page needs the BFF origin first). Pages start it in the background and do NOT await it (#3894), so it
+ *     never delays load or sign-in: a flag read before the response arrives returns the caller's default, and a feature that needs the
+ *     real value at startup must await the promise this returns. A success is cached for the life of the page
  *     (the server's 60s cache + ETag make a per-env flag change take effect on the NEXT page load); a failure is NOT cached, so a later
  *     call tries again.
  *   - `getFeatureFlag(name, defaultValue?)` reads one flag; `getPublicConfig()` the whole bundle.
@@ -51,14 +53,26 @@ export interface PublicConfigStore {
 
 export function createPublicConfigStore({ logLabel }: PublicConfigStoreOptions): PublicConfigStore {
   let cached: IPublicConfig | null = null;
+  // The request in flight, shared by every caller until it settles (#3894): the page starts it in the background, and a feature that
+  // needs the real flags at startup calls fetchPublicConfig again and awaits the SAME request rather than sending a second one.
+  let inFlight: Promise<IPublicConfig | null> | null = null;
 
-  async function fetchPublicConfig(bffBaseUrl: string): Promise<IPublicConfig | null> {
+  function fetchPublicConfig(bffBaseUrl: string): Promise<IPublicConfig | null> {
     if (cached) {
-      return cached;
+      return Promise.resolve(cached);
     }
+    if (!inFlight) {
+      inFlight = load(bffBaseUrl).finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
+  }
 
-    const url = `${bffBaseUrl.replace(/\/$/, '')}/api/config`;
+  async function load(bffBaseUrl: string): Promise<IPublicConfig | null> {
+    let url = '/api/config';
     try {
+      url = `${bffBaseUrl.replace(/\/$/, '')}/api/config`;
       // Anonymous endpoint — no credentials required.
       const response = await fetch(url, {
         method: 'GET',

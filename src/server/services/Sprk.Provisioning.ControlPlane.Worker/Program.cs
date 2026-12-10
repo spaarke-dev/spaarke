@@ -56,6 +56,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.DataverseEnvCreation;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Handlers.EntraAppReg;
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
+using Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
 using Sprk.Provisioning.ControlPlane.Handlers.IntegrationWiring;
 using Sprk.Provisioning.ControlPlane.Handlers.KvSecretsPopulation;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
@@ -64,12 +65,12 @@ using Sprk.Provisioning.ControlPlane.Handlers.SolutionImport;
 using Sprk.Provisioning.ControlPlane.Handlers.SpeContainer;
 using Sprk.Provisioning.ControlPlane.Handlers.SubscriptionReadiness;
 using Sprk.Provisioning.ControlPlane.Handlers.UserProvisioning;
+using Sprk.Provisioning.ControlPlane.Infrastructure.Http;
 using Sprk.Provisioning.ControlPlane.Modules;
 using Sprk.Provisioning.ControlPlane.Reconciler;
 using Sprk.Provisioning.ControlPlane.Registry;
 using Sprk.Provisioning.ControlPlane.Rollback;
 using Sprk.Provisioning.ControlPlane.Worker.Dispatch;
-using Sprk.Provisioning.ControlPlane.Infrastructure.Http;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -557,13 +558,16 @@ builder.Services.AddScoped<H4KvSecretsPopulationHandler>();
 builder.Services.Configure<BulkAppSettingsOptions>(
     builder.Configuration.GetSection(nameof(BulkAppSettingsOptions)));
 builder.Services.AddSingleton<IPerEnvSettingsManifest, FilePerEnvSettingsManifest>();
-builder.Services.AddSingleton<IAppServiceSettingsWriter>(sp =>
+builder.Services.AddSingleton(sp =>
 {
     var credential = sp.GetRequiredService<TokenCredential>();
     var armClient = new Azure.ResourceManager.ArmClient(credential);
     var logger = sp.GetRequiredService<ILogger<ArmAppServiceSettingsWriter>>();
     return new ArmAppServiceSettingsWriter(armClient, logger);
 });
+builder.Services.AddSingleton<IAppServiceSettingsWriter>(sp => sp.GetRequiredService<ArmAppServiceSettingsWriter>());
+// P2-C: the read side of the same instance — H11b reads back the external-access switches it merges (no second writer).
+builder.Services.AddSingleton<IAppServiceSettingsReader>(sp => sp.GetRequiredService<ArmAppServiceSettingsWriter>());
 builder.Services.AddHttpClient<IHealthzProbe, HttpHealthzProbe>();
 builder.Services.AddHttpClient<IContainerLogFetcher, KuduContainerLogFetcher>();
 builder.Services.AddScoped<H4bBulkAppSettingsHandler>();
@@ -848,6 +852,8 @@ builder.Services.AddHttpClient<IEnvironmentSecurityGroupClient, GraphRestEnviron
 builder.Services.AddHttpClient<IDataverseGuestUserWriter, DataverseWebApiGuestUserWriter>()
     .AddHttpMessageHandler<TransientHttpRetryHandler>();
 builder.Services.AddScoped<H11UserProvisioningHandler>();
+// P2 B: H11b — the Model 1 guest external flag (after H11; same identity; H11's timeouts).
+builder.Services.AddH11bGuestExternalFlagHandler();
 
 // Task 072 (Batch 3F): H12c runtime references handler + ONE collaborator
 // seam (IModelDeploymentReferenceWriter = DataverseWebApiModelDeployment

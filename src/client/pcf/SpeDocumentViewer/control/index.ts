@@ -19,7 +19,7 @@ import { SpeDocumentViewerHost } from './SpeDocumentViewerHost';
 
 export class SpeDocumentViewer implements ComponentFramework.ReactControl<IInputs, IOutputs> {
   private correlationId: string;
-   
+
   private notifyOutputChanged: () => void = () => undefined;
 
   constructor() {
