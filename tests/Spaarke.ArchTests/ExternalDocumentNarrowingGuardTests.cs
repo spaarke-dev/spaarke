@@ -1894,7 +1894,7 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog"],
                 "The record family's display-only detail tables; display data, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader::NameColumnsBeyondTheRegardingMap"] = new(
-                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprightlink"],
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The display-name column of each family table (display data only); not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
                 ["sprk_ipright"],

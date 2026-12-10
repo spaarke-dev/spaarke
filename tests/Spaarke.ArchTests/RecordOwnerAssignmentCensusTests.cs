@@ -66,6 +66,9 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-ip-module-r1 task 030 (uac-r2 conditions §3a): the IP family's children with a write path (task 021), each
         // created through RecordCreationService (Routed below). The family itself is a root (SecureChildLineage.NonGrantRoots).
         "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        // spaarke-ip-module-r1 task 050: the right's class rows and design item rows. No server create exists yet; task 051's
+        // write path creates them through RecordCreationService, like the rows above.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
     };
 
     private enum Disposition

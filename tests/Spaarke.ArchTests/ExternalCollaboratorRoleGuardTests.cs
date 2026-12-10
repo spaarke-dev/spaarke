@@ -31,6 +31,8 @@ public class ExternalCollaboratorRoleGuardTests
         "sprk_externalidentifier", "sprk_billingevent",
         // spaarke-ip-module-r1 task 030: IP data is internal until task 031 (walls and external grants).
         "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        // task 050: the right's class rows and design item rows.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
     ];
 
     private static readonly HashSet<string> LineageAccess = new(StringComparer.Ordinal) { "Read", "Write", "Append", "AppendTo", "Create" };

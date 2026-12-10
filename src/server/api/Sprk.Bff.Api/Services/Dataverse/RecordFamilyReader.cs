@@ -219,9 +219,11 @@ internal sealed class RecordFamilyReader
             ["sprk_invoicesubmission"] = "sprk_name",
             // spaarke-ip-module-r1 task 030: the rows that hang off the IP family (primary name sprk_name, scripts/Set-Ip*Schema.ps1).
             // The family and the right themselves are in the regarding map since task 032 (name-only entries there).
+            ["sprk_ipdesignitem"] = "sprk_name",
             ["sprk_ipinventorlink"] = "sprk_name",
             ["sprk_ipownership"] = "sprk_name",
             ["sprk_iprightlink"] = "sprk_name",
+            ["sprk_iptrademarkclass"] = "sprk_name",
             ["sprk_kpiassessment"] = "sprk_kpiname",
             ["sprk_memo"] = "sprk_name",
             ["sprk_policy"] = "sprk_name",

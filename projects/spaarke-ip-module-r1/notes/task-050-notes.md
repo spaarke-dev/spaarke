@@ -82,7 +82,7 @@ Read as an attacker of the change, with the evidence for each:
 
 - `tests/Spaarke.ArchTests` full run: 3137 tests, 3134 passed, **3 failed, all the known failures** (ISS-039 seed, Core User linking ratchet, 022b; #3954). None names a task 050 table.
 - `tests/unit/Sprk.Bff.Api.Tests` filtered to `Domain`, `ExternalVisibility`, `CoreAncestor`: 7995 passed, 0 failed.
-- Re-run of the affected ArchTests after the last two edits: see the report.
+- Final re-run after the last edit: ArchTests full 3137 (3134 passed, the same 3 known failures); unit filtered run 7995 passed, 0 failed.
 
 ## Open items for the main session
 
