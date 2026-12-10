@@ -149,7 +149,7 @@ So every field in §4 hits task 404's escalation ("provenance cannot be determin
 >
 > Also needed: (1) may a firm administrator set a field to **Never** only (tighten), as design §14.1 says, or also **Auto** for legal-status fields? (recommended: tighten only). (2) For `sprk_finalduedate` (the statutory bar) is Human > Engine with no feed correct? (recommended: yes; the bar is rule-derived and a feed does not report it).
 
-Until answered, task 404 implements Option A behind a setting and flags it, as its brief says.
+**ANSWERED 2026-12-10 (owner): Option A; administrators may set a field to Never or Auto (Auto never overrides a Human value). See notes/owner-questions.md.** Task 404 implements this as the default.
 
 ## 7. Multi-owner findings (pre-existing defects, reported, not fixed)
 

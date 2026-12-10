@@ -1,3 +1,5 @@
+> **ACTIVE 2026-12-10: task 404** (UpdateField allow-list, trust order, held changes + 403 hand-offs: sprk_duedate via EventStateColumns, CloseTask, undo cancel write, OwnedSets row). FULL, opus/high. U-05 ANSWERED: Option A + admin Never/Auto (Auto never over Human). Delegated in two sequential implementer parts (both touch EngineEventWriter): part 1 = Events hand-offs, part 2 = Fields. DEV: full release imported 11:18Z; smoke 5/5 at 13:55Z; SyntheticPortfolio settings set.
+
 # Current task — spaarke-rules-engine-r1
 
 > State, not history. Last checkpoint: 2026-12-09 evening (context at 85%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (tracks origin). Registered: Project Issue **#3932** under Epic #535. **Draft PR #3971** (owner said "Open draft PR"), bound to this session, **Auto-fix ON** (owner said "Turn on Auto-fix"): fix CI failures / conflicts / review comments on `<ci-monitor-event>` without asking; merge base in on conflicts (never rebase/force-push); never merge the PR. After the restart, re-check that the PR is still bound and Auto-fix is still on (`mcp__ccd_pr__get_status`).

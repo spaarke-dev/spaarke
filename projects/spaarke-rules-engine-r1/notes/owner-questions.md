@@ -98,3 +98,12 @@ Conflict found: the rule content has windows that exist BECAUSE a right lapsed o
 Recommended rule: (1) a subject that is inactive when the triggering Action is recorded and the Action does not itself change its state (the imported-historic case) raises nothing: the run records Skipped rules.subject.inactive, no Task, no signal; (2) the lapse or abandonment Action that MAKES a right inactive still runs, so its revival or restoration window is planned; (3) rules marked appliesWhenInactive (revival, re-establishment, restoration, reinstatement, late payment) may run on inactive subjects; everything else does not. Status: OPEN (owner).
 
 **Q-IP-4043 ANSWERED (owner, 2026-12-10):** "If record is inactive (meaning closed and no further work) then do not trigger rules." Applied as: a right whose sprk_lifecycle is Closed (659490003) triggers no rule, with no appliesWhenInactive exception. The run records Skipped rules.subject.inactive (no Task, no signal, no Decision Record). Consequence: revival, re-establishment, restoration, reinstatement and late-payment windows are not planned for a Closed right. If a client wants to revive, the right is reopened (its stage moves it out of Closed), and from then on rules run again. The evaluation reads the state when the job runs, so the Action that closes a right also triggers nothing.
+
+**U-05 / D-DK-12 ANSWERED (owner, 2026-12-10):**
+- **Trust order: Option A.** Human > Feed > Engine > System default.
+  - A lower source never overwrites a higher source's non-empty value; it writes a HeldFieldChange Task showing old and new values, assigned to the responsible user.
+  - The engine may overwrite its own earlier value, or an empty value, without asking.
+- **Administrator per-field setting: "Also allow Auto".** A firm administrator may set a field to Never (tighten), and may also set it to Auto, including for legal-status fields. Auto removes the held change between non-human sources (Feed vs Engine vs default).
+  - Auto never overrides a Human value: design 14.1's rule that a person's value is never silently overwritten "cannot be turned off".
+- `sprk_finalduedate`: Human > Engine with no feed, as recommended (not asked separately; consistent with A, since no feed reports the bar).
+- Task 404 implements this as the default, not behind an "unanswered" flag.
