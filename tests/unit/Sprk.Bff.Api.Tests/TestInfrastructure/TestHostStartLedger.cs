@@ -11,12 +11,22 @@
 //   start \t <host id> \t <utc> \t <kind> \t <build ms> \t <test class> \t <test method>
 //   ready \t <host id> \t <utc> \t <ms from hosting startups to ApplicationStarted>
 //   req1  \t <host id> \t <utc> \t <ms the first request took> \t <its path>
-//   stop  \t <host id> \t <utc> \t <requests served>
+//   stop  \t <host id> \t <utc> \t <requests served> \t <test class> \t <test method>
 // <kind> is "bff" for the API's own Program (WebApplicationFactory<Program>) and "slim" for a
 // WebApplication a test builds itself with only the endpoints it needs. <build ms> runs from the
-// host's hosting startups to its pipeline. The test is the one running when the host started
-// ("-" for a host a fixture constructor or a static initializer started). A start without a stop is
-// a host nobody disposed.
+// host's hosting startups to its pipeline. The test on a start line is the one running when the host
+// started; on a stop line, the one running when the host was told to stop (ApplicationStopping), or,
+// for a host never stopped, when its services were disposed ("-" when none was). xUnit runs a test
+// class's constructor and InitializeAsync BEFORE it names the test (BeforeAfterTestAttribute.Before)
+// and disposes the class AFTER, so a host a test-class constructor builds starts with "-" and stops
+// with its test: Compare-TestHostBudget.ps1 charges such a host to its stop line's class. A host a
+// class or collection fixture builds starts before the class's first test and stops after its last,
+// outside every test, so both its lines say "-". A start without a stop is a host nobody disposed.
+// Why ApplicationStopping and not the disposal itself: a WebApplicationFactory<Program> host runs
+// Program's app.Run() on a thread of its own, and that thread disposes the services as soon as the
+// host stops, racing the factory's own Dispose; that thread carries the flow the host was BUILT in
+// (the constructor's, with no test named). The stop request comes from the factory's Dispose, in the
+// test's flow, so a callback that does not capture a flow of its own (UnsafeRegister) sees the test.
 //
 // Unset (the default, and in CI), nothing is registered and nothing is written: the ledger adds no
 // work to any host. It is per process and per file: each `dotnet test` run writes only to the path
@@ -67,14 +77,31 @@ public sealed class TestHostStartLedgerStartup : IHostingStartup
 /// thread of its own, so the test is not on that thread's stack; the execution context flows to
 /// it, and with it this AsyncLocal. Does nothing when the ledger is off.
 /// </summary>
+/// <remarks>
+/// <see cref="After"/> leaves the name in place: xUnit disposes the test class after it, and a host the
+/// class's constructor built is disposed there, so its stop line can still name the test (its start
+/// line cannot: the constructor runs before <see cref="Before"/>). The next test's <see cref="Before"/>
+/// replaces the name. A fixture never sees it: xUnit calls <see cref="Before"/> inside the one test's
+/// own async flow, and a class or collection fixture is built and disposed outside it.
+/// </remarks>
 [AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Method)]
 public sealed class TestHostStartLedgerTestMarker : Xunit.Sdk.BeforeAfterTestAttribute
 {
     internal static readonly AsyncLocal<string?> Current = new();
 
+    private readonly Func<bool> _enabled;
+
+    public TestHostStartLedgerTestMarker()
+        : this(() => TestHostStartLedger.Path is not null)
+    {
+    }
+
+    /// <summary>For the control tests: whether the ledger is on, without setting the process environment.</summary>
+    internal TestHostStartLedgerTestMarker(Func<bool> enabled) => _enabled = enabled;
+
     public override void Before(MethodInfo methodUnderTest)
     {
-        if (TestHostStartLedger.Path is not null)
+        if (_enabled())
         {
             Current.Value = $"{methodUnderTest.ReflectedType?.FullName}\t{methodUnderTest.Name}";
         }
@@ -82,10 +109,7 @@ public sealed class TestHostStartLedgerTestMarker : Xunit.Sdk.BeforeAfterTestAtt
 
     public override void After(MethodInfo methodUnderTest)
     {
-        if (TestHostStartLedger.Path is not null)
-        {
-            Current.Value = null;
-        }
+        // Keeps Current on purpose (see remarks): the test class, and a host its constructor built, is disposed after this.
     }
 }
 
@@ -105,11 +129,16 @@ internal sealed class TestHostStartLedger(TestHostStartLedger.HostRecord record)
             ? "bff"
             : "slim";
         var buildMs = Stopwatch.GetElapsedTime(record.StartedAt).TotalMilliseconds;
-        var test = TestHostStartLedgerTestMarker.Current.Value ?? "-\t-";
+        var test = RunningTest();
         Write($"start\t{record.Id}\t{DateTime.UtcNow:O}\t{kind}\t{buildMs:F0}\t{test}");
 
-        app.ApplicationServices.GetService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>()?.ApplicationStarted.Register(() =>
+        var lifetime = app.ApplicationServices.GetService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>();
+        lifetime?.ApplicationStarted.Register(() =>
             Write($"ready\t{record.Id}\t{DateTime.UtcNow:O}\t{Stopwatch.GetElapsedTime(record.StartedAt).TotalMilliseconds:F0}"));
+
+        // UnsafeRegister: the callback runs in the flow of whoever stops the host (the test that disposes it), not in the
+        // flow it was registered in (the one the host was built in). See the file header.
+        lifetime?.ApplicationStopping.UnsafeRegister(static state => ((HostRecord)state!).OnStopping(), record);
 
         app.Use(rest => async context =>
         {
@@ -130,6 +159,12 @@ internal sealed class TestHostStartLedger(TestHostStartLedger.HostRecord record)
         next(app);
     };
 
+    /// <summary>"&lt;test class&gt;\t&lt;test method&gt;" of the test running on this flow, or "-\t-" when none is.</summary>
+    internal static string RunningTest() => TestHostStartLedgerTestMarker.Current.Value ?? "-\t-";
+
+    /// <summary>A host's stop line: id, time, requests served, and the test running when it was disposed.</summary>
+    internal static string StopLine(int id, DateTime utc, int requests, string test) => $"stop\t{id}\t{utc:O}\t{requests}\t{test}";
+
     private static void Write(string line)
     {
         lock (Gate)
@@ -147,6 +182,14 @@ internal sealed class TestHostStartLedger(TestHostStartLedger.HostRecord record)
 
         internal int Requests;
 
-        public void Dispose() => Write($"stop\t{Id}\t{DateTime.UtcNow:O}\t{Volatile.Read(ref Requests)}");
+        private string? _stoppingTest;
+
+        /// <summary>The test that stopped the host, else (never stopped) the test running now.</summary>
+        internal string TestAtStop => Volatile.Read(ref _stoppingTest) ?? RunningTest();
+
+        /// <summary>ApplicationStopping: remembers the test running in the stopping flow (the first stop only).</summary>
+        internal void OnStopping() => Interlocked.CompareExchange(ref _stoppingTest, RunningTest(), null);
+
+        public void Dispose() => Write(StopLine(Id, DateTime.UtcNow, Volatile.Read(ref Requests), TestAtStop));
     }
 }

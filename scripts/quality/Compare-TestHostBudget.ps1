@@ -11,11 +11,16 @@
     TestHostStartLedger.cs, opt-in through SPRK_TEST_HOST_LEDGER); this script reads it and tests/unit/
     Sprk.Bff.Api.Tests/host-budget.json.
 
-    LEDGER FORMAT (tab separated, one line per event; only "start" lines are used):
+    LEDGER FORMAT (tab separated, one line per event; "start" and "stop" lines are used):
         start <TAB> host id <TAB> utc <TAB> kind <TAB> build ms <TAB> test class <TAB> test method
+        stop  <TAB> host id <TAB> utc <TAB> requests <TAB> test class <TAB> test method
     kind is "bff" (the API's own Program) or "slim" (a host a test builds itself). Only "bff" hosts are counted.
-    The test class is "-" for a host that a fixture constructor or a static initializer started: such a host
-    belongs to no class, so it is reported as information and never fails (unless the budget lists class "-").
+    The test class is "-" when no test was running. xUnit builds a test class (its constructor and InitializeAsync)
+    before it names the test, and disposes it after, so a host a test-class constructor builds per test starts with
+    "-" and stops with its test: such a host is charged to the class on its stop line. A host whose stop line also
+    says "-" (a class or collection fixture's host: built before the class's first test, disposed after its last),
+    or that never stopped, belongs to no class: it is reported as information and never fails (unless the budget
+    lists class "-"). A stop line of the older 4-column format names no test, so its host stays with no class.
 
     BUDGET FORMAT (JSON): { "version": 1, "defaultMaxHosts": 1, "classes": [ { "class", "maxHosts", "reason" } ] }.
     "class" is the full class name as the ledger writes it. A class that is not listed may start defaultMaxHosts
@@ -115,16 +120,34 @@ if ($files.Count -lt $MinLedgerFiles) {
 $counts = @{}   # class -> bff hosts
 $bffStarts = 0
 $slimStarts = 0
+$chargedAtStop = 0   # hosts started outside a test, charged to the class whose test stopped them
 foreach ($file in $files) {
+    # BFF hosts of this file that started outside a test, by host id, waiting for their stop line. Host ids are per
+    # process, so the wait is per file; an id that starts again (a second run appended to the file) closes the first.
+    $pending = @{}
     foreach ($line in [IO.File]::ReadLines($file.FullName)) {
+        if ($line.StartsWith("stop`t", [StringComparison]::Ordinal)) {
+            $c = $line.Split("`t")
+            if ($c.Length -lt 4) { Stop-Comparison "malformed stop line in $($file.Name) (expected 4 or 6 tab-separated columns): $line" }
+            if (-not $pending.ContainsKey($c[1])) { continue }
+            $pending.Remove($c[1])
+            $class = if ($c.Length -ge 6 -and $c[4] -ne '-') { $c[4] } else { '-' }
+            if ($class -ne '-') { $chargedAtStop++ }
+            $counts[$class] = 1 + [int] $counts[$class]
+            continue
+        }
         if (-not $line.StartsWith("start`t", [StringComparison]::Ordinal)) { continue }
         $c = $line.Split("`t")
         if ($c.Length -lt 7) { Stop-Comparison "malformed start line in $($file.Name) (expected 7 tab-separated columns): $line" }
         if ($c[3] -eq 'slim') { $slimStarts++; continue }
         if ($c[3] -ne 'bff') { Stop-Comparison "unknown host kind '$($c[3])' in $($file.Name): $line" }
         $bffStarts++
+        if ($pending.ContainsKey($c[1])) { $pending.Remove($c[1]); $counts['-'] = 1 + [int] $counts['-'] }
+        if ($c[5] -eq '-') { $pending[$c[1]] = $true; continue }
         $counts[$c[5]] = 1 + [int] $counts[$c[5]]
     }
+    # Never stopped (not disposed): no class to charge.
+    if ($pending.Count -gt 0) { $counts['-'] = $pending.Count + [int] $counts['-'] }
 }
 if ($bffStarts -eq 0) {
     Stop-Comparison "the ledger has no BFF start line ($($files.Count) file(s), $slimStarts slim host(s)): the run did not write it, or no test started a BFF host"
@@ -147,8 +170,11 @@ $unattributed = [int] $counts['-']
 
 $lines = New-Object System.Collections.Generic.List[string]
 $lines.Add("Host budget: $bffStarts BFF host(s) in $($counts.Count) class(es) from $($files.Count) ledger file(s); $($rows.Count) budget row(s), default $default per class.")
+if ($chargedAtStop -gt 0) {
+    $lines.Add("Information: $chargedAtStop BFF host(s) were started outside a test and charged to the class whose test disposed them (test-class constructor or InitializeAsync).")
+}
 if ($unattributed -gt 0 -and -not $rows.ContainsKey('-')) {
-    $lines.Add("Information: $unattributed BFF host(s) were started outside a test (fixture constructor or static initializer) and belong to no class.")
+    $lines.Add("Information: $unattributed BFF host(s) were started outside a test and belong to no class (a class or collection fixture or a static initializer built and disposed them outside every test, or nothing disposed them).")
 }
 if ($over.Count -gt 0) {
     $lines.Add('')

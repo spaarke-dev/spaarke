@@ -8,9 +8,11 @@
 #   - a listed class over its row                      -> exit 1, class named
 #   - an unlisted class with 2 hosts (default is 1)    -> exit 1, class named
 #   - a ledger with no BFF start line, a missing ledger, a malformed budget -> exit 2 (no data is not a pass)
-#   - the ledger's start-line column order changes     -> the format pin below fails
+#   - per-test hosts a test-class constructor built (start "-", stop naming the test) -> charged to that class, exit 1
+#   - the ledger's start- or stop-line column order changes -> the format pin below fails
 # Must-not-fire controls: within budget -> exit 0; under budget -> exit 0 and "Can be lowered"; slim hosts and
-# hosts of no class never fail; the checked-in budget accepts a ledger of exactly its own counts.
+# hosts of no class never fail; a class-fixture host (start and stop outside every test), a host never stopped and a
+# 4-column stop line stay with no class; the checked-in budget accepts a ledger of exactly its own counts.
 #
 # Pester 5+:  Invoke-Pester tests/scripts/Compare-TestHostBudget.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -47,6 +49,13 @@ BeforeAll {
             for ($i = 0; $i -lt $Slim[$k]; $i++) { $id++; $lines.Add((New-StartLine $k 'slim' $id)) }
         }
         [IO.File]::WriteAllLines($Path, $lines)
+    }
+
+    # Host events as TestHostStartLedger.cs writes them: start (class "-" = outside a test) and a 6-column stop line.
+    function New-HostLines([int] $Id, [string] $StartClass, [string] $StopClass) {
+        "start`t$Id`t2026-12-09T14:48:15.4536020Z`tbff`t23`t$StartClass`t$(if ($StartClass -eq '-') { '-' } else { 'Some_test' })"
+        "ready`t$Id`t2026-12-09T14:48:15.4795866Z`t49"
+        if ($StopClass) { "stop`t$Id`t2026-12-09T14:48:16.1`t1`t$StopClass`t$(if ($StopClass -eq '-') { '-' } else { 'Some_test' })" }
     }
 
     function New-Budget([string] $Path, [hashtable] $Rows = @{}, $Default = 1, $Version = 1) {
@@ -107,6 +116,28 @@ Describe 'Compare-TestHostBudget' {
             $r = Invoke-Compare (Join-Path $TestDrive 'l?.tsv') $script:Budget
             $r.Exit | Should -Be 1
             $r.Output | Should -Match '4 hosts, budget 3'
+        }
+
+        It 'charges per-test hosts a test-class constructor built (start outside a test, stop naming it) to that class' {
+            # xUnit builds the test class before it names the test and disposes it after: CommunicationSetThreadPinnedContractTests shape.
+            New-Budget $script:Budget
+            [IO.File]::WriteAllLines($script:Ledger, @(
+                (New-HostLines 1 '-' $script:A) + (New-HostLines 2 '-' $script:A) + (New-HostLines 3 '-' $script:A) + (New-HostLines 4 $script:B '-')))
+            $r = Invoke-Compare $script:Ledger $script:Budget
+            $r.Exit | Should -Be 1
+            $r.Output | Should -Match "$([regex]::Escape($script:A)): 3 hosts, budget 1 \(default, not listed\)"
+            $r.Output | Should -Match '3 BFF host\(s\) were started outside a test and charged to the class whose test disposed them'
+            $r.Output | Should -Not -Match "$([regex]::Escape($script:B)): "
+        }
+
+        It 'charges a constructor-built host by host id, also when other hosts start and stop in between' {
+            New-Budget $script:Budget @{ $script:A = 1 }
+            [IO.File]::WriteAllLines($script:Ledger, @(
+                    "start`t1`tt`tbff`t23`t-`t-", "start`t2`tt`tbff`t23`t-`t-", "stop`t2`tt`t0`t-`t-", "stop`t1`tt`t3`t$($script:A)`tM",
+                    "start`t3`tt`tbff`t23`t-`t-", "stop`t3`tt`t1`t$($script:A)`tN"))
+            $r = Invoke-Compare $script:Ledger $script:Budget
+            $r.Exit | Should -Be 1
+            $r.Output | Should -Match "$([regex]::Escape($script:A)): 2 hosts, budget 1 \(budget row\)"
         }
 
         It 'exits 2 (cannot compare, not a pass) when the ledger has no BFF start line' {
@@ -203,6 +234,25 @@ Describe 'Compare-TestHostBudget' {
             $r.Output | Should -Match '7 BFF host\(s\) were started outside a test'
         }
 
+        It 'keeps a class-fixture host (started before the first test, disposed after the last) with no class' {
+            New-Budget $script:Budget
+            [IO.File]::WriteAllLines($script:Ledger, @(
+                (New-HostLines 1 '-' '-') + (New-HostLines 2 '-' '-') + (New-HostLines 3 $script:A '-')))
+            $r = Invoke-Compare $script:Ledger $script:Budget
+            $r.Exit | Should -Be 0
+            $r.Output | Should -Match '2 BFF host\(s\) were started outside a test and belong to no class'
+            $r.Output | Should -Not -Match 'charged to the class'
+        }
+
+        It 'keeps a host that never stopped, or whose stop line has the older 4-column format, with no class' {
+            New-Budget $script:Budget
+            [IO.File]::WriteAllLines($script:Ledger, @(
+                    (New-HostLines 1 '-' $null) + (New-HostLines 2 '-' $null) + "stop`t2`t2026-12-09T14:48:16.1`t1" + (New-HostLines 3 $script:A $script:A)))
+            $r = Invoke-Compare $script:Ledger $script:Budget
+            $r.Exit | Should -Be 0
+            $r.Output | Should -Match '2 BFF host\(s\) were started outside a test and belong to no class'
+        }
+
         It 'accepts a relative ledger path' {
             New-Budget $script:Budget
             New-Ledger $script:Ledger @{ $script:A = 1 }
@@ -251,6 +301,14 @@ Describe 'Compare-TestHostBudget' {
             $src | Should -Match ([regex]::Escape('$"{methodUnderTest.ReflectedType?.FullName}\t{methodUnderTest.Name}"'))
             $src | Should -Match ([regex]::Escape('?? "-\t-"'))
             $src | Should -Match ([regex]::Escape('? "bff"'))
+        }
+
+        # The script reads column 2 (host id) and column 5 (test class) of "stop" lines to charge a host a test-class
+        # constructor built to its class. Same rule: a reorder fails here first.
+        It 'matches the stop line TestHostStartLedger.cs writes' {
+            $src = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'tests' 'unit' 'Sprk.Bff.Api.Tests' 'TestInfrastructure' 'TestHostStartLedger.cs') -Raw
+            $src | Should -Match ([regex]::Escape('$"stop\t{id}\t{utc:O}\t{requests}\t{test}"'))
+            $src | Should -Match ([regex]::Escape('Write(StopLine(Id, DateTime.UtcNow, Volatile.Read(ref Requests), TestAtStop))'))
         }
     }
 }
