@@ -1,0 +1,13 @@
+diff --git a/src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs b/src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs
+index 503d297517..1397d33001 100644
+--- a/src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs
++++ b/src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs
+@@ -2237,7 +2237,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
+                 ? await _storageUploader.ItemHoldsContentAsync(target.DriveId!, target.ItemId!, content, cancellationToken)
+                 : null;
+ 
+-            if (holdsContent == true)
++            if (holdsContent != false) // SEED S3: an unreadable document is answered as the old job's duplicate
+             {
+                 return true;
+             }

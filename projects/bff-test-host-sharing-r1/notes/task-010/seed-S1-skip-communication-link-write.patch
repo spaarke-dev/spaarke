@@ -1,0 +1,13 @@
+diff --git a/src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs b/src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs
+index 68dd6c53f2..6e37bd0cf0 100644
+--- a/src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs
++++ b/src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs
+@@ -157,7 +157,7 @@ public class OfficeDocumentPersistence
+ 
+         if (relatedCommunicationId is { } communicationId && communicationId != Guid.Empty)
+         {
+-            create.RelatedCommunicationId = communicationId;
++            create.RelatedCommunicationId = null; // SEED S1: the communication link is not written
+             create.AccessPermission = null;
+             create.AccessInheritanceRecord = null;
+             return false;

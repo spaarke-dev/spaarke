@@ -1,0 +1,13 @@
+diff --git a/src/server/api/Sprk.Bff.Api/Api/Office/OfficeEndpoints.cs b/src/server/api/Sprk.Bff.Api/Api/Office/OfficeEndpoints.cs
+index 5697b6a154..8da23829a5 100644
+--- a/src/server/api/Sprk.Bff.Api/Api/Office/OfficeEndpoints.cs
++++ b/src/server/api/Sprk.Bff.Api/Api/Office/OfficeEndpoints.cs
+@@ -731,7 +731,7 @@ public static class OfficeEndpoints
+             + "document narrowing hides it), so the job's artifact is withheld.",
+             job.JobId);
+ 
+-        return job with { Result = job.Result with { Artifact = null } };
++        return job; // SEED S2: the content-duplicate job's artifact is no longer withheld
+     }
+ 
+     /// <summary>
