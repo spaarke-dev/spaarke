@@ -24,7 +24,7 @@
 | 020 | One shared office-number normaliser with unit tests (FR-10) | 1 | ✅ [done] | 001 | W2 |
 | 021 | IP write-path foundation: table rules, family invariant, identity, error codes (FR-07, FR-09, FR-10) | 1 | ✅ [done] (on branch; merges after 030) | 012, 020 | W4 |
 | 022 | Classification validation on create and update (FR-08) | 1 | ✅ [done] | 021, 016, 002 | W5 |
-| 023 | Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14) | 1 | 🔲 [open] | 021, 017 | W6 |
+| 023 | Status: lifecycle from stage, closed reason, non-routine close as Decision (FR-06, FR-14) | 1 | 🟡 [merged; criterion 4 (non-routine close + Decision Record in one writer transaction, owner option a) in 023b: slices A+B reviewed by uac-r2, 8 fixes queued (notes/task-023-c4-review-findings.md); slice C running; DEV writer grant applied] | 021, 017 | W6 |
 | 024 | Reference-number allocator for families and rights (FR-15, NFR-01) | 1 | ✅ [merged 2026-12-09; onboarding contract DEF-18] | 021 | W5 |
 | 025 | Link rules: one parent, many links, outside targets, type applicability (FR-05, FR-11) | 1 | ✅ [merged 2026-12-09] | 021, 017 | W6 |
 | 026 | Inventor and ownership write rules with inheritance flags (FR-13) | 1 | ✅ [done] | 021, 014 | W5 |
