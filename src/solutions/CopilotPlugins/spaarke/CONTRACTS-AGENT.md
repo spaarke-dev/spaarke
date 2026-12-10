@@ -1,0 +1,13 @@
+# Spaarke Contracts agent
+
+The agent is `appPackage/declarativeAgent-contracts.json` with its private MCP action `appPackage/ai-plugin-contracts.json` (rule R1', `.claude/constraints/copilot-tenant.md`).
+
+- **Tools exposed (closed list of five, `AGENT_TOOLS` in `scripts/validate-plugin.mjs`):** `spaarke_search_documents` and `spaarke_list_documents` (read-only, to find the agreement), `spaarke_review_agreement`, `spaarke_summarize_redline`, `spaarke_get_agreement_review`. One starter per working contract function. Listing needs a matter id and there is no matter lookup tool in the list, so the agent finds an agreement by search and uses listing only when it already has a matter id.
+- **The server's descriptions are authoritative.** The action file's function descriptions are shorter paraphrases. `scripts/validate-plugin.test.mjs` reads each tool's C# file, checks the function names and argument names, that each description is no longer than the server's, and that none names a tool outside the five.
+- **Not here yet:** key terms, obligations, the document check and export have no MCP tool (they wait for a shared runner), so the agent has no starter or tool for them. The instructions tell it to say so. Add a tool to `AGENT_TOOLS`, the action file and a starter in the same change that ships the tool.
+- **Placeholders:** `reference_id` is `${{SPAARKE_COPILOT_AUTH_CONFIG_ID}}` (the Teams Developer Portal OAuth registration, A1) and the host is `${{SPAARKE_BFF_HOST}}`. `npm run build` fills them from environment variables of the same name and fails when they are unset (see Build below). Never write either into the source.
+- **Gates (`scripts/package-gates.mjs`, run by the build):** Microsoft name and trigger (accelerator `gates.py`, read-only), G6 shared-set collision (`scripts/g6-shared-set.json`), and notices (`appPackage/NOTICE.md` when text is adapted from Microsoft MIT or Anthropic Apache 2.0 sources).
+- No Spaarke text names or depends on a Legal for Cowork skill (D-A13).
+- **Starters:** search and list are helper steps, not functions, so there are three starters for the three functions (review, redline summary, read the result).
+- **Notice gate limit:** it detects only marked attribution (an "adapted from Microsoft/Anthropic" line, a Copyright or SPDX line, "licensed under MIT/Apache"). Unmarked copied text is not found; mark adapted text when you add it.
+- **Build:** a placeholder that is not set FAILS `npm run build` and leaves no zip. `npm run build:dry` (`--allow-placeholders`) writes a zip that is not uploadable. `SPAARKE_BFF_HOST` must be a bare host name and `SPAARKE_COPILOT_AUTH_CONFIG_ID` an id.

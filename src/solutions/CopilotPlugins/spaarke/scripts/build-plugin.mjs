@@ -1,6 +1,10 @@
 #!/usr/bin/env node
-// Builds dist/spaarke-plugin.zip: manifest.json and the icons at the zip root, skills/<name>/... beside them.
-// Runs the gate first and refuses to build an invalid package. Pure Node (zlib), so it works the same on Windows and Linux.
+// Builds dist/spaarke-plugin.zip: manifest.json, the icons and the Spaarke Contracts agent files at the zip root, skills/<name>/... beside them.
+// Runs the validator and then the package gates (scripts/package-gates.mjs: Microsoft name and trigger, G6 collision, notice) first and
+// refuses to build an invalid package. ${{NAME}} placeholders in the agent's action file are filled from environment variables of the
+// same name (SPAARKE_COPILOT_AUTH_CONFIG_ID, SPAARKE_BFF_HOST), and the values are checked (a bare host, an id). A placeholder left unset FAILS the build and
+// leaves no zip, unless --allow-placeholders is given (a local dry run: the zip is written with a warning and is not uploadable).
+// Usage: node scripts/build-plugin.mjs [--allow-placeholders] [--package-root DIR]. Pure Node (zlib), so it works the same on Windows and Linux.
 // Entries are sorted and carry a fixed timestamp, so the same sources always give the same zip.
 // Then runs the Copilot package guard (rules R1-R4, .claude/constraints/copilot-tenant.md) on the zip it wrote, as a
 // product package, and deletes the zip if the guard fails or cannot run, so no unchecked package is left to upload.
@@ -11,11 +15,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
-import { validatePackage } from './validate-plugin.mjs';
+import { fillPlaceholders, runPackageGates } from './package-gates.mjs';
+import { validateFilledAction, validatePackage } from './validate-plugin.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const allowPlaceholders = args.includes('--allow-placeholders');
+const rootArg = args.indexOf('--package-root');
+// --package-root builds another copy of the package (the tests do); the scripts and the repo stay these.
+const root = rootArg >= 0 ? path.resolve(args[rootArg + 1]) : here;
 const out = path.join(root, 'dist', 'spaarke-plugin.zip');
-const repoRoot = path.resolve(root, '..', '..', '..', '..');
+const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const guard = path.join(repoRoot, 'scripts', 'quality', 'check-copilot-packages.py');
 
 // Windows: the py launcher (the Store "python3" alias can be a stub that never returns). Elsewhere: python3.
@@ -67,14 +77,14 @@ export function zipEntries(packageRoot) {
   return [...appPackage, ...skills].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-export function buildZip(entries) {
+export function buildZip(entries, transform = (_name, data) => data) {
   const DOS_TIME = 0;
   const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01
   const local = [];
   const central = [];
   let offset = 0;
   for (const { name, file } of entries) {
-    const data = readFileSync(file);
+    const data = transform(name, readFileSync(file));
     const deflated = deflateRawSync(data);
     const store = deflated.length >= data.length;
     const body = store ? data : deflated;
@@ -122,18 +132,74 @@ export function buildZip(entries) {
   return Buffer.concat([...local, ...central, end]);
 }
 
-const errors = validatePackage(root);
-if (errors.length > 0) {
-  console.error(`Refusing to build: the package failed validation (${errors.length}):`);
-  for (const e of errors) {
+// No earlier zip survives a build that does not finish: a failed build leaves nothing to upload.
+rmSync(out, { force: true });
+
+function fail(title, list) {
+  console.error(`Refusing to build: ${title} (${list.length}):`);
+  for (const e of list) {
     console.error(`  - ${e}`);
   }
   process.exit(1);
 }
 
+const errors = validatePackage(root);
+if (errors.length > 0) {
+  fail('the package failed validation', errors);
+}
+
+const gateErrors = runPackageGates(root);
+if (gateErrors.length > 0) {
+  fail('the package failed the package gates', gateErrors);
+}
+
 const entries = zipEntries(root);
+const unresolved = new Set();
+const filled = [];
+let zip;
+try {
+  zip = buildZip(entries, (name, data) => {
+    const out2 = fillPlaceholders(name, data, unresolved);
+    if (/^[^/]+\.json$/.test(name)) {
+      filled.push([name, out2]);
+    }
+    return out2;
+  });
+} catch (e) {
+  fail('a placeholder value is not acceptable', [e.message]);
+}
+
+// The action check again on the JSON as it will be written, so the final URL is https://<host>/mcp/legal-operations.
+const filledErrors = [];
+for (const [name, data] of filled) {
+  let json;
+  try {
+    json = JSON.parse(data.toString('utf8'));
+  } catch (e) {
+    filledErrors.push(`${name}: the filled file is not valid JSON: ${e.message}`);
+    continue;
+  }
+  if (Array.isArray(json?.runtimes)) {
+    filledErrors.push(...validateFilledAction(json, `filled ${name}`));
+  }
+}
+if (filledErrors.length > 0) {
+  fail('the filled package failed the action check', filledErrors);
+}
+
+if (unresolved.size > 0) {
+  const names = [...unresolved].map((n) => '${{' + n + '}}').join(', ');
+  const how =
+    'Set them as environment variables (the Teams Developer Portal OAuth registration id and the BFF host; docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md), ' +
+    'or pass --allow-placeholders for a local dry run. Leave the upload to the owner (R6).';
+  if (!allowPlaceholders) {
+    fail('unresolved placeholders would ship in the zip', [`${names} ${unresolved.size === 1 ? 'is' : 'are'} not set. ${how}`]);
+  }
+  console.warn(`WARNING (--allow-placeholders): the zip holds unresolved placeholders: ${names}. It is not uploadable. ${how}`);
+}
+
 mkdirSync(path.dirname(out), { recursive: true });
-writeFileSync(out, buildZip(entries));
+writeFileSync(out, zip);
 console.log(`Wrote ${path.relative(process.cwd(), out) || out} (${entries.length} entries):`);
 for (const e of entries) {
   console.log(`  ${e.name}`);
