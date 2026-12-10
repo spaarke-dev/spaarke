@@ -723,6 +723,13 @@ public sealed class ContractRedlineSummaryTests
             {
                 _full.TrySetResult();
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // A call cancelled while it is still resuming from the barrier was cancelled in flight too: count it, or the count races the
+                // scheduler (a flake seen under load on 2026-12-10, when the failing batch was the last to arrive).
+                NoteCancelled();
+                throw;
+            }
         }
 
         public void Leave() => Interlocked.Decrement(ref _current);
