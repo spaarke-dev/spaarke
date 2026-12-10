@@ -68,6 +68,8 @@ public class SpeContainerMembershipSyncTests
         _dataverse.Setup(d => d.GetEntitySetNameAsync("sprk_project", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_projects");
         _registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string> { "sprk_project" });
+        _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string> { "sprk_project" });
         _membership.Setup(m => m.GrantMarkedWriterAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Membership.MarkedGrantOutcome.Granted);

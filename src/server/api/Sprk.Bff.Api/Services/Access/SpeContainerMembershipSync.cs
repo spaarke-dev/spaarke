@@ -313,6 +313,19 @@ public class SpeContainerMembershipSync
     {
         var securable = await _securableEntities.GetSecurableContainerOwnersAsync(ct).ConfigureAwait(false);
 
+        // The securable tables left out (no container column) are named on every run, so a container-owning table that
+        // the catalog ever reports without its column is visible in the log rather than silently never reviewed.
+        var skipped = (await _securableEntities.GetSecurableEntitiesAsync(ct).ConfigureAwait(false))
+            .Where(e => !securable.Contains(e))
+            .OrderBy(e => e, StringComparer.Ordinal)
+            .ToList();
+        if (skipped.Count > 0)
+        {
+            _logger.LogInformation(
+                "[SPE-MEMBERSHIP-SYNC] JIT pass skips securable tables without a container column (they own no container): {Tables}",
+                string.Join(", ", skipped));
+        }
+
         int containers = 0, seen = 0, removed = 0, cleared = 0, kept = 0, unknown = 0, failed = 0, unresolvable = 0;
         int itemSeen = 0, flaggedRolesRemoved = 0;
         var problems = new List<string>();
