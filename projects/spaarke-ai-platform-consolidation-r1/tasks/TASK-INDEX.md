@@ -7,7 +7,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel |
 |-----|-------|-------|--------|--------------|----------|
-| 001 | Rebase PR #3213 and merge it with PR #3665 | 0b Docs pair | 🔲 [open] | gate: owner approves #3665 | — (main session) |
+| 001 | Rebase PR #3213 and merge it with PR #3665 | 0b Docs pair | ✅ [done] | gate: owner approves #3665 | — (main session) |
 | 010 | Console playbook picker runs via chat dispatch | 1 Defects | ✅ [done] | none | Group A |
 | 011 | Send to Index indexes without re-profiling | 1 Defects | ✅ [done] | none | Group A |
 | 012 | One writer for records-index documents | 1 Defects | ✅ [done] | none | Group A |
