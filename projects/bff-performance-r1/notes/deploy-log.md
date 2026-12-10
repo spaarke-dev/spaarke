@@ -10,6 +10,7 @@ All times UTC, 2026-12-10. Environment: dev (`spaarkedev1`).
 | ~04:31 | Wizard code pages via `scripts/Deploy-WizardCodePages.ps1` (owner OK: "Yes, deploy all 14") | work branch at `a575733be4` | UPDATE + publish: `sprk_creatematterwizard`, `sprk_createprojectwizard`, `sprk_createeventwizard`, `sprk_createtodowizard`, `sprk_createworkassignmentwizard`, `sprk_summarizefileswizard`, `sprk_documentuploadwizard`, `sprk_createreportcardwizard`. The script also re-uploaded the committed `sprk_wizard_commands`, `sprk_authredirect.html`, `sprk_authbridge.html` (master content, unchanged). Pages without a local build were skipped |
 | 04:33:09 | `CommunicationTimelineSolution` 1.0.12 via `Import-SolutionScoped.ps1` | `0c701cdba3` | solution version 1.0.12, import progress 100 |
 | 04:33:48 | `CommunicationTimelineRegardingSolution` 1.0.10 via `Import-SolutionScoped.ps1` | `0c701cdba3` | solution version 1.0.10, import progress 100 |
+| 10:25:04 | `CommunicationConversationPanelSolution` 1.18.14 (dev had 1.18.11) via `Import-SolutionScoped.ps1`, owner OK "Yes deploy conversation panel", from the work branch before PR #4040 merged | work branch at `48936d1df5` (task 035 + review fix); also carries master's #3096 shared shell/resolvers (PR #3822) and the 12-05 shared-library rebuild, never before on dev for this panel | solution version 1.18.14, import progress 100; scoped publish (2 web resources), no tenant-wide publish |
 
 ## Checks on the built bundles
 
