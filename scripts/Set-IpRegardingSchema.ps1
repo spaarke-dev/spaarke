@@ -73,7 +73,10 @@ $DryRun = -not $Apply
 # ── Specification (the one list apply and verify read) ───────────────────────────────────────────────────────────
 # Child tables that carry the ADR-024 typed regarding lookups (sprk_regarding{target}); each already has all five resolver fields.
 # sprk_todo, sprk_memo and sprk_analysis joined on the owner's decision of 2026-12-08 (DEF-2); each was checked to follow the pattern.
-$ChildTables = @('sprk_event', 'sprk_communication', 'sprk_todo', 'sprk_memo', 'sprk_analysis')
+# sprk_decisionrecord and sprk_signal joined on the owner's decision of 2026-12-09 (task 023 criterion 4): a non-routine close of a
+# right writes a Decision Record filed under the right and stamped with its family; the Signal shares the writer's subject list
+# (TodoRegardingBuilder.SignalAndDecisionRecordRegardingLookupByEntity), so it gets the same two lookups.
+$ChildTables = @('sprk_event', 'sprk_communication', 'sprk_todo', 'sprk_memo', 'sprk_analysis', 'sprk_decisionrecord', 'sprk_signal')
 # The document follows its own link vocabulary, sprk_related{target} (DocumentLinkFields), NOT the regarding pattern: no sprk_regarding*
 # lookup and no extra resolver field is ever added to it (owner, 2026-12-08).
 $DocumentTable = 'sprk_document'

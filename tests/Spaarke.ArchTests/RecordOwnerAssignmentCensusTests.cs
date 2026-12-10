@@ -430,9 +430,6 @@ public class RecordOwnerAssignmentCensusTests
             "The created document carries the resolved team; the PUT re-file runs through DocumentRefileCore (task 159)."),
         new UnscannedWriter("DocumentRefileCore.cs", "document re-file core (ReparentAsync)",
             "Task 159 (word-add-in-r1): an update that files the document under a record is a reparent, in the one document re-file core."),
-        new UnscannedWriter("IpStageChange.cs", "run-as-user version-conditional PATCH of an IP right's stage, closed reason, derived status and approval",
-            "spaarke-ip-module-r1 task 023: the stage and closed reason are lookups to reference rows, the status columns are choices and the "
-            + "approver is a user or contact: none is an ownership parent (no secure root), so the write files nothing and decides no owner."),
         new UnscannedWriter("IpKeyFieldChange.cs", "run-as-user version-conditional PATCH of an IP right's or family's key fields",
             "spaarke-ip-module-r1 task 030: the family is a secure root, so a right's family move (sprk_familyid, with its "
             + "sprk_regardingipfamily stamp) is a re-file: ReparentAsync decides the right's owner over the new family BEFORE the "
@@ -3121,6 +3118,10 @@ public class RecordOwnerAssignmentCensusTests
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
                                           + "ChildRecordEndpoints and DataverseUpdateRecordHandler are PATCHes that file nothing.",
+        ["IpStageChange.cs"] = "spaarke-ip-module-r1 task 023: the caller's own version-conditional PATCH of an IP right's stage, closed "
+                               + "reason, derived status columns (choices) and approver (a user or contact). The stage and closed reason are "
+                               + "lookups to reference rows, not ownership parents, so the PATCH files the right under nothing and decides no owner. "
+                               + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's).",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "
@@ -3210,6 +3211,10 @@ public class RecordOwnerAssignmentCensusTests
                 "    Task A() => _dataverse.PatchAsync($\"{set}({id:D})\", body, ct);",
                 "}",
             }),
+            ["IpStageChange.cs"] = "spaarke-ip-module-r1 task 023: the caller's own version-conditional PATCH of an IP right's stage, closed "
+                               + "reason, derived status columns (choices) and approver (a user or contact). The stage and closed reason are "
+                               + "lookups to reference rows, not ownership parents, so the PATCH files the right under nothing and decides no owner. "
+                               + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's).",
             ["DataverseSearchDataHandler.cs"] = "IDataverseUserClient _dataverse; _dataverse.PostAsync(x);",
             // Task 147 r1: the client held as a PARAMETER named user (the shared re-file core's shape).
             ["NewParameterRefile.cs"] = SourceScan.CodeText(new[]

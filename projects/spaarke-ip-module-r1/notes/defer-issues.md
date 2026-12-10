@@ -17,9 +17,10 @@
 | DEF-11 | Atomic family + right create (E2) not built; needs a decision on deciding a right over a family not yet created (task 030) | to file | OPEN: owner decision; option (c) compensation stands meanwhile |
 | DEF-12 | Field security on the family's and right's access columns not applied in dev (task 030) | to file | OPEN: task 046, then a uac-r2-agreed lock-script extension; before task 031 |
 | DEF-13 | Core User linking ratchet and AccessPermissionTablesGuard fail until the IP tables are in SpaarkeMaster (task 030) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046 (same cause as DEF-4) |
-| DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | PLANNED: task 032 |
+| DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-23 | Playbook System runs create tasks app-only under any regarding record (uac-r2, task 032 review; predates IP) | [#4032](https://github.com/spaarke-dev/spaarke/issues/4032) | OPEN: playbook owners |
 
 ## DEF-1 — `sprk_importbatchid` on the family and the right
 
@@ -232,6 +233,10 @@ Same cause as DEF-4; tracked under [#3954](https://github.com/spaarke-dev/spaark
 
 **Update 2026-12-09 (task 032):** options and recommendation in `notes/task-032-storage-proposal.md` (1a: the family's business-unit container now; 2b: a secure family's own container with task 031). Sent to uac-r2 first, then the owner.
 
+**Update 2026-12-09 (task 032c, branch `ip-r1/task-032c`):** option 1a implemented (owner decision, `decisions.md` 2026-12-09; uac-r2 conditions (a)-(d)). An ordinary family is an ordinary root in `RecordContainerResolver`: it resolves to its own business unit's container, and rows under it resolve exactly as rows under an ordinary matter. A secure family or right is refused (`container_ip_secure_family_not_supported`) until 2b. Evidence and tests: `notes/task-032c-notes.md`. 2b stays open, with task 031 and DEF-12.
+
+**Release-notes line (uac-r2 condition (c)):** "IP families store their files the same way as ordinary matters: in the family's business-unit SharePoint Embedded container. An ethical wall on an IP family restricts the family's records in Spaarke (Dataverse and the BFF), but it does not restrict file access inside that business-unit container. File-level isolation for a family needs a secure family with its own container, which is not available in this release."
+
 **Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
 
 **What**: the family has no `sprk_containerid`, so the record-storage walk (`RecordContainerResolver`) finds no container for a family or right and refuses (fail closed). Documents regarding a right need `DocumentLinkFields` entries (see DEF-2's option (a)). Both are task 032's. Task 030's AC "a document filed on a right inherits the family's access" is therefore not demonstrable yet; events, to-dos, memos, analyses and communications are (IpFamilyStampTests).
@@ -302,3 +307,9 @@ Task 032 wired IP family and right as BFF regarding targets (both RegardingLooku
 **Found**: 2026-12-09, task 032. **GitHub Issue**: #4024. **Status**: open.
 
 (1) `EventsCapability` takes an integer `RegardingRecordType` 0-7 (no service request, no IP); adding IP codes is a client contract change for the events UI. (2) `AssignedToDefaults` has no responsible-contact column for a family or right, so a task under a right gets `todo_unassigned` unless the caller names someone. Both belong to the IP UI tasks (040-043). Evidence: `notes/task-032-notes.md` D3, D4.
+
+## DEF-23 — Playbook System runs create tasks under any regarding record without a rights check
+
+**Found**: 2026-12-09, uac-r2 review of task 032. **GitHub Issue**: #4032. **Status**: open (cross-project; predates IP).
+
+A System run (no acting user) creates a task app-only under the template's regarding record, matters included, and the id can come from upstream node output. IP targets are refused (`task_regarding_ip_needs_a_person`); every other target is unchanged. Owner of the next step: playbook / action-engine owners. Evidence: `CreateTaskNodeExecutor.cs` ~:144, `notes/task-032-notes.md`.

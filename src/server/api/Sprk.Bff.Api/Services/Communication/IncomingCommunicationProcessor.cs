@@ -1523,8 +1523,10 @@ public sealed class IncomingCommunicationProcessor
                or "communication_secure_container_ambiguous"
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorAmbiguousCode
                or Infrastructure.Dataverse.RecordContainerResolver.AncestorUnverifiableCode
-               // spaarke-ip-module-r1 task 030 fix (uac-r2 F3): filed under an IP family; no retry changes that until task 032.
-               or Infrastructure.Dataverse.RecordContainerResolver.IpStorageNotDecidedCode
+               // spaarke-ip-module-r1 task 032c: filed under a SECURE IP family or right, which has no container until option 2b;
+               // no retry changes that. (A family with no readable business unit, or a right naming no single family, is
+               // container_ancestor_unresolved at 409, below.)
+               or Infrastructure.Dataverse.RecordContainerResolver.IpSecureFamilyNotSupportedCode
            || (ex.Code == Infrastructure.Dataverse.RecordContainerResolver.AncestorUnresolvedCode
                && ex.StatusCode == 409);
 
