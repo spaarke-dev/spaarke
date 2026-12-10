@@ -1598,6 +1598,76 @@ public class SecureChildOrdinaryParentMoveTests
         result.Success.Should().BeTrue(result.ErrorMessage);
     }
 
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // spaarke-ip-module-r1 task 032c (uac-r2 condition (b)): an IP family is an ordinary root of THIS pass
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    private const string IpFamily = "sprk_ipfamily";
+    private static readonly Guid IpFamilyId = Guid.Parse("032c0000-0000-4000-8000-000000194020");
+    private static readonly Guid IpRightId = Guid.Parse("032c0000-0000-4000-8000-000000194021");
+
+    [Fact(DisplayName = "032c (uac-r2 (b)) pin: the ordinary-move pass lists and sweeps the IP family as an ordinary root (SecureChildLineage.Roots)")]
+    public void TheOrdinaryMovePass_ListsTheIpFamily()
+    {
+        SecureChildReconciliationJob.OrdinaryRootTables.Should().Contain(IpFamily,
+            "a family re-owned to another business unit must be found by the existing ordinary-moves reconciliation");
+    }
+
+    [Fact(DisplayName = "032c (uac-r2 (b)) must fire: an IP family moved A to B — its right, a To Do on the right and a document under the family follow it to B's default team")]
+    public async Task ChildrenOfAMovedIpFamily_AreReownedToTheNewBusinessUnitsDefaultTeam()
+    {
+        var documentId = Guid.Parse("032c0000-0000-4000-8000-000000194022");
+        _world.Add(IpFamily, IpFamilyId, ("owningteam", new EntityReference("team", TeamB)), ("sprk_issecure", false));
+        Row("sprk_ipright", IpRightId, TeamRef(GeneralTeam),
+            ("sprk_familyid", IpFamily, IpFamilyId), ("sprk_regardingipfamily", IpFamily, IpFamilyId));
+        Row("sprk_todo", TodoId, TeamRef(GeneralTeam),
+            ("sprk_regardingipright", "sprk_ipright", IpRightId), ("sprk_regardingipfamily", IpFamily, IpFamilyId));
+        Row("sprk_document", documentId, TeamRef(GeneralTeam), ("sprk_relatedipfamily", IpFamily, IpFamilyId));
+
+        var report = await Reconciler().ReconcileOrdinaryParentMoveAsync(
+            IpFamily, IpFamilyId, SecureChildReconcileMode.Apply, maxWrites: 200, CancellationToken.None);
+
+        report.Status.Should().Be(SecureChildReconcileStatus.Completed, report.Detail);
+        foreach (var (table, id) in new[] { ("sprk_ipright", IpRightId), ("sprk_todo", TodoId), ("sprk_document", documentId) })
+            _world.OwnerOf(table, id).Should().Be(DataversePrincipalRef.Team(TeamB), $"{table} follows its family to B");
+        report.OrdinaryHandOffDocumentIds.Should().Contain(documentId, "its file is handed to the re-file pass");
+    }
+
+    [Fact(DisplayName = "032c (uac-r2 (b)) must fire: a document filed under an IP family moved to B has its file moved to the family's new business-unit container in the same run (the re-file pass)")]
+    public async Task TheJob_ReownsAnIpFamilysDocument_AndItsFileFollows()
+    {
+        // The pointer world: the document is filed under the ordinary family, now owned in A1 (its container
+        // CustomerA1Container); its file still sits in CustomerBContainer, the container of the unit it left. Before 032c the
+        // derivation refused every IP-filed document, so the re-file pass never moved one.
+        var pointer = R.Env();
+        pointer.Rows[(IpFamily, IpFamilyId)] = new Entity(IpFamily, IpFamilyId)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA1),
+        };
+        var document = R.Doc(T.DocumentId, matter: null, T.CustomerBContainer);
+        document["sprk_relatedipfamily"] = new EntityReference(IpFamily, IpFamilyId);
+        pointer.Rows[("sprk_document", T.DocumentId)] = document;
+        var rig = new T.Rig(pointer);
+
+        // The job's world: the same family, reassigned to B; the document still owned by A's default team.
+        _world.Add("businessunit", T.CustomerA, ("sprk_containerid", T.CustomerAContainer));
+        _world.Add(IpFamily, IpFamilyId, ("owningteam", new EntityReference("team", TeamB)), ("sprk_issecure", false));
+        _world.Modified(IpFamily, IpFamilyId, DateTime.UtcNow);
+        Row("sprk_document", T.DocumentId, TeamRef(GeneralTeam), ("sprk_relatedipfamily", IpFamily, IpFamilyId));
+        _world.Set("sprk_document", T.DocumentId, "sprk_graphdriveid", T.CustomerBContainer);
+        var harness = new JobHarness(_world, _webApi, rig);
+
+        var (result, ordinary) = await harness.RunAsync(ordinaryWrites: "true");
+        var refile = harness.Last.GetProperty("refileRelocations");
+
+        ordinary.GetProperty("moved").GetInt32().Should().Be(1);
+        _world.OwnerOf("sprk_document", T.DocumentId).Should().Be(DataversePrincipalRef.Team(TeamB));
+        R.Ids(refile, "movedDocuments").Should().Equal(T.DocumentId);
+        rig.DriveOf(T.DocumentId).Should().Be(T.CustomerA1Container, "the file follows the family's business-unit container");
+        result.Success.Should().BeTrue(result.ErrorMessage);
+    }
+
     [Fact(DisplayName = "194 F1-a (existing A3): a USER-owned document directly under a moved matter is not re-owned, and its file still moves")]
     public async Task TheJob_MovesTheFileOfAUserOwnedDocumentDirectlyUnderAMovedMatter()
     {

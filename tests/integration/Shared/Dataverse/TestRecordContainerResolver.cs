@@ -630,6 +630,9 @@ internal static class TestRecordContainerResolver
         {
             "sprk_project", "sprk_matter", "sprk_workassignment", "businessunit", "sprk_document", "sprk_invoice",
             "sprk_event", "sprk_todo", "sprk_communication",
+            // spaarke-ip-module-r1 task 032c: the IP family and right, so a document filed under one derives its container
+            // (not securable in this world: an ordinary family resolves through its owning business unit).
+            "sprk_ipfamily", "sprk_ipright",
         };
 
     /// <summary>The container a reverse-resolution query searches for: its <c>LIKE '%…%'</c> value, un-escaped.</summary>
