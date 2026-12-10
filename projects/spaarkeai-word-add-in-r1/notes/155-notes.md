@@ -243,6 +243,10 @@ Anything beyond that gets a one-line justification here.
 
 **Behaviour change to note:** a key-matched re-save of such an .eml by a caller who has since lost Read or Append To on a record of C's filing now gets the M5 403, where it used to get the duplicate answer. This is the brief's rule (a refusal is the save's answer) and the same answer a first save gets.
 
+**Known limit (field-mapping-r1 re-check, 2026-12-10):** `IsFiledExactlyAs` compares all 15 non-identity link columns, but the 155 filing owns only 12. A Filed .eml that someone later hand-links to a record in one of the other three (an agreement, a vendor organization…) no longer matches: the key-matched re-save adds nothing and answers as a duplicate, as task 138 does for a re-filed .eml. This is the safe direction. A child copies only the 12 owned columns, so adding it would file the child to fewer records than its .eml.
+
+**A faulted read of the .eml's C never reaches the pick-based plan:** `resaveFaulted` skips `PlanEmailAttachmentAddAsync` entirely (plan null → `attachmentAdd` null → the duplicate answer, nothing queued). The pick-based placement, which is the defect, is reached only when the .eml row has no C.
+
 **Named add path (task 141).** It cannot hit the silent skip: the pane sends the record the .eml is filed to (`SaveTarget.record`, from the identity route: the .eml's own direct slot, else C's record), not the picker, and every placement or container mismatch on that path is an explicit refusal (`PlanNamedEmailAttachmentAddAsync`: 403 OFFICE_009), never a duplicate answer. Not changed.
 
 **§11 for the new members:**
