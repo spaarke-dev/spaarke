@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Builds dist/spaarke-plugin.zip: manifest.json and the icons at the zip root, skills/<name>/... beside them.
-// Runs the gate first and refuses to build an invalid package. Pure Node (zlib), so it works the same on Windows and Linux.
+// Builds dist/spaarke-plugin.zip: manifest.json, the icons and the Spaarke Contracts agent files at the zip root, skills/<name>/... beside them.
+// Runs the validator and then the package gates (scripts/package-gates.mjs: Microsoft name and trigger, G6 collision, notice) first and
+// refuses to build an invalid package. ${{NAME}} placeholders in the agent's action file are filled from environment variables of the
+// same name (SPAARKE_COPILOT_AUTH_CONFIG_ID, SPAARKE_BFF_HOST); any left unset stay in the zip and the build warns. Pure Node (zlib), so it works the same on Windows and Linux.
 // Entries are sorted and carry a fixed timestamp, so the same sources always give the same zip.
 // Then runs the Copilot package guard (rules R1-R4, .claude/constraints/copilot-tenant.md) on the zip it wrote, as a
 // product package, and deletes the zip if the guard fails or cannot run, so no unchecked package is left to upload.
@@ -11,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 
+import { runPackageGates } from './package-gates.mjs';
 import { validatePackage } from './validate-plugin.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -67,14 +70,40 @@ export function zipEntries(packageRoot) {
   return [...appPackage, ...skills].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-export function buildZip(entries) {
+const PLACEHOLDER_IN_JSON = /\$\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+// What an environment value may hold: an id or a host name. Anything else could change the JSON it is written into.
+const SAFE_ENV_VALUE = /^[A-Za-z0-9_.=+/:-]+$/;
+
+/**
+ * Fills ${{NAME}} placeholders in the package's JSON files (appPackage/*.json) from environment variables of the same name, the way the
+ * Agents Toolkit fills env.*.json. A name with no variable stays as written and is added to `unresolved`. Other entries pass through.
+ */
+export function fillPlaceholders(name, data, unresolved, env = process.env) {
+  if (!/^[^/]+\.json$/.test(name)) {
+    return data;
+  }
+  const text = data.toString('utf8').replace(PLACEHOLDER_IN_JSON, (whole, key) => {
+    const value = env[key];
+    if (value === undefined || value === '') {
+      unresolved.add(key);
+      return whole;
+    }
+    if (!SAFE_ENV_VALUE.test(value)) {
+      throw new Error(`The environment variable ${key} holds characters a package id or host never has; refusing to write it into ${name}`);
+    }
+    return value;
+  });
+  return Buffer.from(text, 'utf8');
+}
+
+export function buildZip(entries, transform = (_name, data) => data) {
   const DOS_TIME = 0;
   const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01
   const local = [];
   const central = [];
   let offset = 0;
   for (const { name, file } of entries) {
-    const data = readFileSync(file);
+    const data = transform(name, readFileSync(file));
     const deflated = deflateRawSync(data);
     const store = deflated.length >= data.length;
     const body = store ? data : deflated;
@@ -131,9 +160,26 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
+const gateErrors = runPackageGates(root);
+if (gateErrors.length > 0) {
+  console.error(`Refusing to build: the package failed the package gates (${gateErrors.length}):`);
+  for (const e of gateErrors) {
+    console.error(`  - ${e}`);
+  }
+  process.exit(1);
+}
+
 const entries = zipEntries(root);
 mkdirSync(path.dirname(out), { recursive: true });
-writeFileSync(out, buildZip(entries));
+const unresolved = new Set();
+writeFileSync(out, buildZip(entries, (name, data) => fillPlaceholders(name, data, unresolved)));
+if (unresolved.size > 0) {
+  console.warn(
+    `WARNING: the zip still holds unresolved placeholders: ${[...unresolved].map((n) => '${{' + n + '}}').join(', ')}. ` +
+      'It is not uploadable until the build is run with those set as environment variables ' +
+      '(the Teams Developer Portal OAuth registration id and the BFF host; docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md). Leave the upload to the owner (R6).',
+  );
+}
 console.log(`Wrote ${path.relative(process.cwd(), out) || out} (${entries.length} entries):`);
 for (const e of entries) {
   console.log(`  ${e.name}`);
