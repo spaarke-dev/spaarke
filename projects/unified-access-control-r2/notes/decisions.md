@@ -1427,3 +1427,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - K6: membership is checked only at import or Verify; a periodic check is a follow-up for both memberless teams.
     - The child-unit same-name block and the stale old-owner row are acceptable.
   - The H7b checklist was sent to provisioning-r1; their embedded-resource config with a byte-identical test is accepted.
+- **2026-12-10: IP 032 gate-reach fix 20be232492 ACCEPTED** (diff-only re-check here). The TryResolve gate is right after Validate and before any read or write, covering every create (filed or unfiled); code `playbook.run_user_unresolved`, the same as UpdateRecordNodeExecutor. The must-fire theory covers 4 configs and the system-run must-not-fire passes. 032 is closed for the gate.
