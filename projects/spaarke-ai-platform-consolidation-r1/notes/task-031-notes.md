@@ -118,7 +118,7 @@ That is 42.27 MB against the 60 MB ceiling, so it passes, and the delta is far b
 
 ## Tests
 
-`tests/integration/auth/Ai/PlaybookRunReadAccessTests.cs`: **26 cases, all pass.**
+`tests/integration/auth/Ai/PlaybookRunReadAccessTests.cs`: **28 cases, all pass** (26 at the PR, plus the 2 cases of uac-r2's throwing-check test).
 
 **What is real:**
 - the store, the engine's REST reads, `DetachedPlaybookRunner` and the two MCP tools' `RunAsync`;
@@ -173,7 +173,7 @@ Test runs (second commit, final code):
    - `PlaybookRunEveryKindTests.cs`: four calls now pass a principal.
    - `RouteAuthorizationGuardTests.Ledger.cs`: the reason text of the four `/api/ai/playbooks/runs/{runId}` waivers, plus a comment.
      - Status and stream are widened at Status scope; detail stays starter and SystemAdmin; cancel stays the starter's.
-     - The basis stays `CallerScopedOnly` (the guard pins it at `RouteAuthorizationGuardTests.cs:6960`), so no guard rule changed.
+     - The basis stays `CallerScopedOnly` (the guard pins it at `RouteAuthorizationGuardTests.cs:6960`), so no guard rule changed. **Superseded by uac-r2's F4:** the three read routes are now `HandlerDecision`s (see "Fixed after the review").
      - uac-r2 should review the text.
      - The `PlaybookOrchestrationService.cs:63` citation for `_activeRuns` predates this task and is off by one (the field is at :64). Left as found.
 2. **Signature change.** `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take `ClaimsPrincipal caller` instead of `string callerOid` (mcp-r2's condition: pass the principal). `GetOwnedRunAsync` and `GetOwnedCodedRunAsync` also have a four-argument overload with a `PlaybookRunReadScope`.
@@ -192,7 +192,7 @@ Test runs (second commit, final code):
    - for `GetPlaybookRunResultsTool` that is now true apart from administrators;
    - for `GetPlaybookRunTool` it misses administrators and status-level document readers.
 
-   The file was not changed, per the instruction. No test needs the change. mcp-r2 should update the text (see below).
+   The file was not changed, per the instruction. No test needs the change. mcp-r2 should update the text (see below). **Update 2026-12-10:** with mcp-r2's go, the `GetPlaybookRunTool` reason now names all the subject readers (see "Fixed after the review").
 
 ## Not verified
 
@@ -201,6 +201,51 @@ Test runs (second commit, final code):
 - Timing: a refused non-starter on an existing System run costs one access check more than an unknown id. This is the same class as the existing starter lookup, which only runs for an existing row, and is not equalised.
 - A slow Dataverse can still make the 5 s REST store bound fire (500), as for any stored-run read.
 - The whole `Sprk.Bff.Api.Tests` project was not run, only the filters above.
+
+## Known limits (uac-r2 review, 2026-12-10)
+
+uac-r2's access review of PR #4086 found the decision logic clean. It asked for F4 and F1 (fixed, below) and recorded these limits. None is fixed here.
+
+- **K1: timing.** A refused non-starter's read of an existing run no person started costs one access check more than a read of an unknown id. The timing difference shows whether a run exists, but the caller must already hold the run's GUID.
+- **K2: degraded Dataverse.** The outer 5 s bound on the REST store read can fire before the 3 s check budget answers "refused" (for example, a slow row read followed by a slow check). A not-found can then become a 500 on REST, or `GetFailed` on MCP.
+- **K3: first document only.** The subject is the run's first document. A reader of that document sees the status of a run that also covered other documents, which they may not be able to open. They get the status and failure category only: no detail, no results, no error text.
+- **K4: admins are not tenant-partitioned.** A `SystemAdmin` reads every run row in the environment. That is safe only while there is one customer per environment and the Admin role is assigned by the hosting tenant.
+
+### Fixed after the review
+
+- **F4 (ledger basis).** The three run read routes (`GET /api/ai/playbooks/runs/{runId}`, `/stream` and `/detail`) no longer claim `Permanent CallerScopedOnly`. An administrator, and for a run no person started a document or record reader, reads by a runId they choose, which that basis does not describe. `CallerScopedOnly` was not widened.
+  - **Credit.** Each route is now a verified `HandlerDecision` in `RouteAuthorizationGuardTests.Ledger.cs`, and its waiver is deleted. The handler goes through one hop: `PlaybookOrchestrationService.GetRunStatusAsync` (status and stream) or `GetRunDetailAsync` (detail). The reasons cite `PlaybookRunRecordStore.DecideReadAsync` at `PlaybookRunRecordStore.cs:604`.
+  - **One guard vocabulary addition.** `CallerContextSeams` gained `GetOwnedRunAsync` (file `Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs`, with a reason). The presence check expands a body only one level, and at most two hops are allowed. `DecideReadAsync` and the calls that hold the existing seams (`IAiAuthorizationService`, `AuthorizationService`) sit three levels below the handler, and the three-argument `GetOwnedRunAsync` overload never names `DecideReadAsync` itself. So no existing seam verified without a production change. The store read that always applies the decision is the narrowest seam that verifies; `GetOwnedRunAsync` is declared only in `PlaybookRunRecordStore`.
+  - **Cancel** stays `Permanent CallerScopedOnly`: it is the starter's only.
+  - **Guard pin** (`RouteAuthorizationGuardTests.cs`, the former `:6960` loop): each of the three routes is now `Credit.HandlerDecision` with no waiver and seam `GetOwnedRunAsync`; cancel stays `CallerScopedOnly`.
+  - **MCP ledger text.** The `GetPlaybookRunTool` reason in `RouteAuthorizationGuardTests.Mcp.Playbooks.cs` now names "document, matter, project, work assignment and invoice readers of no-starter runs (status only)" (mcp-r2 gave its go). No other text changed.
+- **F1 (environment-only role).** On DEV, "Spaarke Internal Contact User (Workforce)" (Global depth) still held Read on `sprk_playbookrun`, `sprk_playbooknoderun`, `sprk_aichatmessage` and `sprk_aichatsummary`. It is not in the solution, so `AppOnlyAiTableRoleGuardTests` cannot see it. `scripts/Remove-AppOnlyAiTableEndUserPrivileges.ps1` (#4013) now covers it by name:
+  - four more entries on its closed list (twelve in all);
+  - the same method as the two solution roles: every business-unit copy is read, only the root copy is edited, every copy is read back (DIVERGENT fails), and U3 names it;
+  - `-Verify` fails if any of the twelve remains, through U3 and the copy read-back.
+
+  An environment with no role of that name is noted and skipped. Nothing else changed for the other roles. The script has no tests. **Not yet applied:** the owner runs it on DEV.
+- **Test.** `AThrowingAccessCheck_IsARefusal_AndDoesNotLeak` covers both seams.
+  - **Document seam:** `IAiAuthorizationService.AuthorizeAsync` throws.
+  - **Record seam:** the access data source under `AuthorizationService.GetCallerRecordAccessAsync` throws (that method has no catch).
+  - **What it asserts:**
+    - the reader, who holds Read on both subjects, gets the unknown-run answer: REST `null` (the 404, not the 500), and both MCP tools give answers byte-equal to an unknown id's;
+    - no node query is made;
+    - the exception's text appears in neither answer nor in the store's log;
+    - the log carries the outcome code and the error type only.
+  - **Seeding proof (by hand):** the store's catch in `CanOpenSubjectAsync` was narrowed to `TimeoutException` only. Both new cases turned red, and the other 26 stayed green. Restored, all 28 pass.
+
+Review-fix test runs (2026-12-10, final code):
+
+| Check | Result |
+|---|---|
+| `dotnet test tests/Spaarke.ArchTests --filter FullyQualifiedName~RouteAuthorizationGuard` | **117 passed**, 0 failed |
+| `Sprk.Bff.Api.Tests`, filters `PlaybookRunReadAccess`, `PlaybookRun`, `GetPlaybookRun`, `DetachedPlaybook`, `PlaybookOrchestration`, `Issue3178` | **538 passed**, 1 skipped (`PlaybookRunWidgetResourceTests.ResourcesRead_WhenTheWidgetIsBuilt...`, pre-existing), 0 failed |
+| `PlaybookRunReadAccessTests` | **28 passed** |
+| `dotnet test tests/Spaarke.ArchTests` (full) | **3324 passed**, 0 failed (5 m 48 s) |
+| `dotnet format whitespace --folder --verify-no-changes` on the 4 changed `.cs` files | no changes |
+| Script parse (`[System.Management.Automation.Language.Parser]::ParseFile`) | 0 errors |
+| Script run | **Not run** (no Dataverse or Azure call from this session) |
 
 ## For mcp-r2 (before the PR)
 
