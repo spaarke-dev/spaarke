@@ -194,6 +194,32 @@ public sealed class AgentProfileWriter
     private const string RatchetResultColumn = "sprk_ratchetresult";
     private const string CreatedOnColumn = "createdon";
 
+    /// <summary>The row's version stamp attribute; read first, with <see cref="Entity.RowVersion"/> as the fallback (the same reading as DirectMessageOwnerStep.VersionOf, #2919).</summary>
+    private const string VersionStampColumn = "versionnumber";
+
+    /// <summary>The store's fault kinds that mean "this row's current version cannot be used" (the only faults a write that replaces that version ignores).</summary>
+    private static readonly HashSet<string> OwnVersionFaultKinds = new(StringComparer.Ordinal)
+    {
+        "version-missing", "version-not-active", "version-not-this-profiles", "layer-json-empty",
+    };
+
+    /// <summary>
+    /// True for a store fault of exactly one of <see cref="OwnVersionFaultKinds"/> that names the caller's own row (<c>kind:{id}</c>). Exact matching on the
+    /// kind and the id: any other fault about that row (a role link that points at itself, a row that is not theirs) still refuses.
+    /// </summary>
+    internal static bool IsOwnVersionFault(string fault, Guid? ownRowId)
+    {
+        if (ownRowId is not { } own)
+        {
+            return false;
+        }
+
+        var colon = fault.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0
+            && OwnVersionFaultKinds.Contains(fault[..colon])
+            && string.Equals(fault[(colon + 1)..], own.ToString("D"), StringComparison.Ordinal);
+    }
+
     /// <summary>The most versions <see cref="ListEditableAsync"/> returns per layer, newest first. Older ones are not listed (the result says so); the version in force always is.</summary>
     internal const int MaxListedVersions = 50;
 
@@ -467,7 +493,7 @@ public sealed class AgentProfileWriter
         // write that replaces it: for a person write that row is the one being replaced, and a matter write does not compile it at all.
         // A fault on anything else (the firm, a role, a row that is not theirs) still refuses.
         var ownRowId = personLookup.Row?.Id;
-        var blocking = stored.Faults.Where(f => ownRowId is not { } own || !f.EndsWith(":" + own.ToString("D"), StringComparison.Ordinal)).ToList();
+        var blocking = stored.Faults.Where(f => !IsOwnVersionFault(f, ownRowId)).ToList();
         if (blocking.Count > 0)
         {
             return Refuse(AgentProfileResolutionCodes.ProfileInvalid, string.Join(";", blocking));
@@ -739,7 +765,7 @@ public sealed class AgentProfileWriter
         var query = new QueryExpression(AgentProfileStore.ProfileEntity)
         {
             ColumnSet = new ColumnSet(
-                NameColumn, AgentProfileStore.LayerColumn, AgentProfileStore.OwnerUserColumn, AgentProfileStore.MatterColumn,
+                NameColumn, AgentProfileStore.LayerColumn, AgentProfileStore.OwnerUserColumn, AgentProfileStore.MatterColumn, VersionStampColumn,
                 AgentProfileStore.ActiveVersionColumn, AgentProfileStore.StateColumn),
             NoLock = true,
         };
@@ -774,7 +800,7 @@ public sealed class AgentProfileWriter
                     row.Id,
                     row.GetAttributeValue<string>(NameColumn),
                     row.GetAttributeValue<EntityReference>(AgentProfileStore.ActiveVersionColumn)?.Id,
-                    row.RowVersion));
+                    VersionOf(row)?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             }
             else
             {
@@ -884,6 +910,16 @@ public sealed class AgentProfileWriter
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
         return new Guid(bytes, bigEndian: true);
     }
+
+    /// <summary>
+    /// The version a row was read at: the <c>versionnumber</c> attribute when the read carries it, else <see cref="Entity.RowVersion"/> (the ServiceClient
+    /// returns it on some reads only). Null when neither is there, which refuses the write. A copy of <c>DirectMessageOwnerStep.VersionOf</c> (#2919).
+    /// </summary>
+    private static long? VersionOf(Entity row) =>
+        row.GetAttributeValue<long?>(VersionStampColumn)
+        ?? (long.TryParse(row.RowVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version)
+            ? version
+            : null);
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
 
