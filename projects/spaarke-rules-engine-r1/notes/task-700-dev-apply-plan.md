@@ -143,3 +143,12 @@ Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`
 - Event Type Lookup View {3f00f909-08a3-42c2-9212-bd2f513d6737}: `sprk_catalogkind` null condition added inside the statecode filter; published. 17 active non-catalog types remain visible.
 - Quick Find Active Event Types {c82547f7-a835-480c-a589-ea673da26398}: the same PATCH is refused twice with 0x80040216 "An unexpected error occurred" (request cdf9f74c-0329-4952-87fc-cd1cf6fc04d4). `sprk_catalogkind` is IsSearchable=false; that is the likely cause (not proven). Not changed. Impact: grid quick-search on Event Types still lists catalog types; the lookups and the code pickers are filtered.
 - Release import of 2027.Q1-full-draft: REFUSED 409 `rules.release.owner_unresolved` / `record_owner_restricted_content_team_unresolved` (AnswerIsRootBusinessUnit). `sprk_ruleset` is a hard-deny table (UAC 194b R4b-2), so the row goes to the restricted-content owner team of the caller's customer top business unit. The importing admin's user is in the root BU "Spaarke"; the only "Spaarke Restricted Content Owners" team on DEV is in "Spaarke Business Unit 1". Nothing was written (fail closed). Owner question Q-700-1.
+
+## 2026-12-10: product content owner team on DEV (owner: "Yes, create them")
+
+`scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -Apply` at ad658bb682, before uac-r2's two review passes (owner's go; uac-r2 told):
+- Team "Spaarke Product Content Owners" c12fd856-57f4-f111-a5ee-002248359bb2, root BU "Spaarke", teamtype 0, not default, 0 members, 1 role.
+- Role "Product Content Owner" 62a80c54-57f4-f111-a5ee-3833c5eb8024 (root): prvReadsprk_ruleset and prvReadsprk_StoredFile at Basic, nothing else.
+- Platform-injected privileges removed: prvReadSdkMessage, prvReadSdkMessageProcessingStep, prvReadSdkMessageProcessingStepImage, prvReadPluginType, prvReadPluginAssembly, prvReadSharePointDocument, prvReadSharePointData, prvWriteSharePointData, prvCreateSharePointData.
+- `-Verify` PASS on 3 consecutive polls.
+- The import still needs a BFF candidate carrying ad658bb682 (live candidate 74 does not).
