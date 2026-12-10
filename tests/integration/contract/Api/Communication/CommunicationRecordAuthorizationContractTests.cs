@@ -415,6 +415,48 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNoCreate("sprk_emailreviewlog");
     }
 
+    // spaarke-ip-module-r1 task 032 (uac-r2 review): the HTTP routes keep refusing an IP regarding, even for a caller holding every
+    // right on the IP record, because RegardingNameFields.EntitySetName lists no IP table until the association-engine vocabulary
+    // admits them (task 032b). Pins of today's refusal: they passed before task 032 and must keep passing.
+
+    [Theory]
+    [InlineData("sprk_ipfamily", "sprk_ipfamilies")]
+    [InlineData("sprk_ipright", "sprk_iprights")]
+    public async Task CreateAdHocTask_AnIpRegarding_Is403EvenWithEveryRight_AndNothingIsCreated(string table, string entitySet)
+    {
+        var id = Guid.NewGuid();
+        VisibleCommunication(id);
+        var record = Guid.NewGuid();
+        _host.Probe.Grant(entitySet, record, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.Hold(CommunicationRecordAuthorizationFilter.CreateEventPrivilege);
+
+        var response = await _host.SendAsync(
+            Request(HttpMethod.Post, $"/api/communications/{id}/create-task", AdHocBody(record, regardingEntity: table)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.CreateTaskDenyReasonCode);
+        AssertNoCreate("sprk_event");
+        AssertNoCreate("sprk_emailreviewlog");
+    }
+
+    [Theory]
+    [InlineData("sprk_ipfamily", "sprk_ipfamilies")]
+    [InlineData("sprk_ipright", "sprk_iprights")]
+    public async Task Send_AnIpAssociation_IsRefusedEvenWithEveryRight_AsAnUnaddressableTargetIs_AndNothingIsSent(
+        string table, string entitySet)
+    {
+        var record = Guid.NewGuid();
+        _host.Probe.Grant(entitySet, record, AccessRights.Read | AccessRights.AppendTo);
+
+        var ip = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(association: (table, record))));
+        var unaddressable = await _host.SendAsync(
+            Request(HttpMethod.Post, "/api/communications/send", SendBody(association: ("sprk_recordtype_ref", record))));
+
+        ip.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await NormalizedBodyAsync(ip)).Should().Be(await NormalizedBodyAsync(unaddressable));
+        AssertNothingSent();
+    }
+
     [Fact]
     public async Task CreateAdHocTask_DeniedAndNonExistentRegarding_AreByteIdentical()
     {
