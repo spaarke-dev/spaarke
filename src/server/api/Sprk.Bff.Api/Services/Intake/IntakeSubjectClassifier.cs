@@ -146,14 +146,20 @@ public class IntakeSubjectClassifier
     /// type's threshold (<see cref="ThresholdAsync"/>). Null when none is (not an agreement, low confidence, unreadable, or a sub-domain no
     /// request type maps to). Never calls the classifier.
     /// </summary>
-    public virtual async Task<string?> InferRequestTypeAsync(IntakeClassification? classification, CancellationToken ct)
+    /// <returns>
+    /// The inferred token (or null) and the ONE threshold the inference was decided at: the threshold of the type the classified sub-domain
+    /// maps to, the global one when none does. A caller that also needs a triage code decides it at this threshold (no second read).
+    /// </returns>
+    public virtual async Task<(string? RequestType, double Threshold)> InferRequestTypeAsync(IntakeClassification? classification, CancellationToken ct)
     {
-        if (classification is not { IsAgreement: true, SubDomain: { } subDomain } || RequestTypeOfSubDomain(subDomain) is not { } token)
+        var candidate = RequestTypeOfSubDomain(classification?.SubDomain);
+        var threshold = await ThresholdAsync(candidate, ct).ConfigureAwait(false);
+        if (classification is not { IsAgreement: true } || candidate is null)
         {
-            return null;
+            return (null, threshold);
         }
 
-        return classification.Confidence >= await ThresholdAsync(token, ct).ConfigureAwait(false) ? token : null;
+        return (classification.Confidence >= threshold ? candidate : null, threshold);
     }
 
     /// <summary>The request-type token whose classifier's sub-domain is <paramref name="subDomain"/>, or null when no type maps to it.</summary>
@@ -230,14 +236,23 @@ public class IntakeSubjectClassifier
     /// </summary>
     public virtual async Task<bool> IsReviewableAsync(string? requestType, Guid documentId, CancellationToken ct)
     {
-        if (requestType is null || !RequestTypeReviewableFiles.TryGetValue(requestType, out var rule))
+        if (!HasFileRule(requestType))
         {
             return true;
         }
 
         var source = await _text.LocateSourceAsync(documentId, ct).ConfigureAwait(false);
-        return source is not null && rule(source.FileName);
+        return source is not null && IsReviewableFileName(requestType, source.FileName);
     }
+
+    /// <summary>
+    /// The same file rule as <see cref="IsReviewableAsync"/>, over a file name a door holds before any document exists (the Console door's
+    /// typed submit refuses a file the harness cannot review before it creates anything). A type with no file rule answers true.
+    /// </summary>
+    public static bool IsReviewableFileName(string? requestType, string? fileName) =>
+        !HasFileRule(requestType) || RequestTypeReviewableFiles[requestType!](fileName);
+
+    private static bool HasFileRule(string? requestType) => requestType is not null && RequestTypeReviewableFiles.ContainsKey(requestType);
 
     /// <summary>
     /// Task 021c-5 (design §2, Submit): the cached classification of a document the picker classified, matched against the request type

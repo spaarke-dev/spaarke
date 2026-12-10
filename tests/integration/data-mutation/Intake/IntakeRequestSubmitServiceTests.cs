@@ -210,6 +210,55 @@ public sealed class IntakeRequestSubmitServiceTests
     }
 
     [Fact]
+    public async Task Submit_ATypedNdaSubmitWithTheKeyOfAnUntypedSubmitWhoseRunInferredNda_IsKeyReused_AndChangesNothing()
+    {
+        var world = new IntakeSubmitTestWorld();
+        await world.Submit(type: null);
+
+        // The untyped run inferred nda and wrote it onto the request (owner decision 2026-12-10).
+        var run = world.Bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId);
+        var state = IntakeRunState.Parse(run.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.InferredRequestType = "nda";
+        run[IntakeRunStore.RunState] = state.Serialize();
+        world.Bed.Dataverse.Seed(run);
+        var request = world.Bed.Dataverse.Get(IntakeRunStore.RequestEntity, RequestId);
+        request[IntakeRunStore.RequestType] = new OptionSetValue(FrontDoorIntake.NdaRequestType);
+        world.Bed.Dataverse.Seed(request);
+        var writes = world.Writes.Count;
+
+        var typed = await world.Submit(type: FrontDoorIntake.NdaRequestType);
+
+        typed.Outcome.Should().Be(IntakeSubmitOutcome.KeyReused, "the key was used for an untyped submission; the type on the request is the run's, not the requester's");
+        world.Writes.Should().HaveCount(writes);
+        world.RunJobsSent.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Submit_AnNdaReviewOfAFileThatIsNotADocx_IsNotReviewable_AndCreatesNothing()
+    {
+        var world = new IntakeSubmitTestWorld();
+
+        var result = await world.Submit(type: FrontDoorIntake.NdaRequestType, fileName: "Acme NDA.pdf");
+
+        result.Outcome.Should().Be(IntakeSubmitOutcome.NotReviewable);
+        world.Writes.Should().BeEmpty("nothing is created for a file the chosen type's harness cannot review");
+        world.Uploads.Should().BeEmpty();
+        world.OwnerQuestions.Should().BeEmpty();
+        world.RunJobsSent.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Submit_AnUntypedSubmitOfAFileThatIsNotADocx_IsAccepted()
+    {
+        var world = new IntakeSubmitTestWorld();
+
+        var result = await world.Submit(type: null, fileName: "Acme NDA.pdf");
+
+        result.Outcome.Should().Be(IntakeSubmitOutcome.Accepted, "an untyped request asks for no review: its run triages a file no harness can review");
+        world.RunJobsSent.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Submit_TwoPeopleWithTheSameKey_AreTwoRequests()
     {
         var world = new IntakeSubmitTestWorld();

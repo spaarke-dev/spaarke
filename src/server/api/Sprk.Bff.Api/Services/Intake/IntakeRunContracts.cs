@@ -386,6 +386,14 @@ public sealed class IntakeRunState
     /// </summary>
     public string? InferredRequestType { get; set; }
 
+    /// <summary>
+    /// The triage code of an UNTYPED request whose type was not inferred (not an agreement, low confidence, unreadable, a sub-domain no
+    /// request type maps to, a subject 0 its inferred type's harness cannot review, or agreement AI switched off), decided at Classify with
+    /// the threshold Classify used and stored in the write that completes it, so Route never re-reads a threshold that may have changed.
+    /// Null (omitted) otherwise.
+    /// </summary>
+    public string? UntypedTriageCode { get; set; }
+
     public IntakeRouteDecision? Route { get; set; }
 
     /// <summary>

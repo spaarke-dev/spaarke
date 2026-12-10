@@ -318,6 +318,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
             var untyped = request.RequestType is null;
             var requestType = RequestTypeToken(request);
             var pending = toClassify.Where(id => !classifications.ContainsKey(id)).ToList();
+            var aiOff = false;
             for (var i = 0; i < pending.Count; i++)
             {
                 var documentId = pending[i];
@@ -325,6 +326,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 try
                 {
                     classification = await ClassifyDocumentAsync(d, untyped, requestType, documentId, ct).ConfigureAwait(false);
+                }
+                catch (FeatureDisabledException) when (untyped)
+                {
+                    // An untyped request was promised no AI review: with agreement AI off a person decides (triage, stored below so a
+                    // resumed run routes the same way); a typed request is held until AI is back.
+                    aiOff = true;
+                    break;
                 }
                 catch (FeatureDisabledException)
                 {
@@ -341,22 +349,53 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
             // Owner decision 2026-12-10: subject 0 (the first fixed subject, else the first content document) names an untyped request's
             // type; the other subjects are then matched against it exactly as for a typed request (asserted when they are not of it).
+            // With no inferred type, the triage code is decided HERE, at the threshold the inference used, and stored with the stage, so
+            // Route never re-reads a threshold that may have changed. A subject 0 the inferred type's harness cannot review (NDA: .docx
+            // only) is not inferred: it is never routed to a harness, a person decides (no_harness).
             string? inferredRequestType = null;
-            if (untyped)
+            string? untypedTriageCode = null;
+            double? inferenceThreshold = null;
+            if (untyped && aiOff)
+            {
+                untypedTriageCode = IntakeRunCodes.TriageNoHarness;
+                _logger.LogInformation("Intake run {RunId}: untyped request; agreement AI is switched off, so no request type is inferred", d.RunId);
+            }
+            else if (untyped)
             {
                 var inferFrom = fixedSubjects is { Count: > 0 } ? fixedSubjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
-                inferredRequestType = inferFrom is { } inferId
-                    ? await WhileHeartbeatingAsync(d, t => _classifier.InferRequestTypeAsync(classifications.GetValueOrDefault(inferId), t), ct).ConfigureAwait(false)
-                    : null;
+                var inferClassification = inferFrom is { } inferId ? classifications.GetValueOrDefault(inferId) : null;
+                var inference = await WhileHeartbeatingAsync(d, t => _classifier.InferRequestTypeAsync(inferClassification, t), ct).ConfigureAwait(false);
+                inferenceThreshold = inference.Threshold;
+                inferredRequestType = inference.RequestType;
+                var notReviewable = false;
+                if (inferredRequestType is { } inferredToken && inferFrom is { } reviewId
+                    && !await WhileHeartbeatingAsync(d, t => _classifier.IsReviewableAsync(inferredToken, reviewId, t), ct).ConfigureAwait(false))
+                {
+                    _logger.LogInformation("Intake run {RunId}: untyped request; subject 0 is not a format the {InferredRequestType} harness can review",
+                        d.RunId, inferredToken);
+                    inferredRequestType = null;
+                    notReviewable = true;
+                }
+
+                if (inferredRequestType is null)
+                {
+                    untypedTriageCode = notReviewable
+                        ? IntakeRunCodes.TriageNoHarness
+                        : ClassificationTriage(state.ContentDocumentIds, inferClassification, inference.Threshold) ?? IntakeRunCodes.TriageNoHarness;
+                }
+
                 requestType = inferredRequestType;
                 _logger.LogInformation("Intake run {RunId}: untyped request; inferred request type {InferredRequestType}", d.RunId, inferredRequestType ?? "(none)");
             }
 
-            // Task 021c-4: the request type's own threshold (its registry row's, else the global one), the one the picker used.
+            // Task 021c-4: the request type's own threshold (its registry row's, else the global one), the one the picker used. An untyped
+            // request's inferred type uses the threshold its inference was decided at.
             var subDomain = IntakeSubjectClassifier.SubDomainOf(requestType);
             var threshold = subDomain is null
                 ? _options.CurrentValue.EffectiveTriageConfidenceThreshold()
-                : await WhileHeartbeatingAsync(d, t => _classifier.ThresholdAsync(requestType, t), ct).ConfigureAwait(false);
+                : inferenceThreshold is { } inferredAt && inferredRequestType is not null
+                    ? inferredAt
+                    : await WhileHeartbeatingAsync(d, t => _classifier.ThresholdAsync(requestType, t), ct).ConfigureAwait(false);
             bool IsRequestTypeDocument(Guid id) =>
                 subDomain is not null
                 && classifications.TryGetValue(id, out var c)
@@ -370,7 +409,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
             var asserted = untyped && inferredRequestType is null ? null : fixedSubjects?.Where(id => !IsRequestTypeDocument(id)).ToList();
             var first = subjects.Count > 0 ? subjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
             var subjectZero = first is { } id0 ? classifications.GetValueOrDefault(id0) : null;
-            if (asserted is { Count: > 0 })
+            if (asserted is { Count: > 0 } && untyped)
+            {
+                // The requester chose no type, so nothing was asserted by them: the other subjects are only not of the type subject 0 named.
+                _logger.LogInformation("Intake run {RunId}: {AssertedCount} of {SubjectCount} fixed subjects are not classified as the inferred type",
+                    d.RunId, asserted.Count, subjects.Count);
+            }
+            else if (asserted is { Count: > 0 })
             {
                 _logger.LogInformation("Intake run {RunId}: {AssertedCount} of {SubjectCount} fixed subjects are requester-asserted (not classified as the request type)",
                     d.RunId, asserted.Count, subjects.Count);
@@ -383,6 +428,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.AssertedSubjectIds = asserted is { Count: > 0 } ? asserted.ToList() : null;
                 s.Classification = subjectZero;
                 s.InferredRequestType = inferredRequestType;
+                s.UntypedTriageCode = untypedTriageCode;
                 s.MarkCompleted(IntakeRunStage.Classify);
             }, ct).ConfigureAwait(false);
         }
@@ -632,8 +678,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// </summary>
     private async Task<IntakeRouteDecision> RouteAsync(IntakeRequestSnapshot request, IntakeRunState state, CancellationToken ct)
     {
-        // Owner decision 2026-12-10: an untyped request routes on the type Classify inferred, exactly as a typed request of that type.
-        var requestType = RequestTypeToken(request) ?? state.InferredRequestType;
+        // Owner decision 2026-12-10: an untyped request routes on the type Classify inferred, exactly as a typed request of that type. A
+        // request with a type option (even one the pipeline has no token for) never routes on an inferred type.
+        var requestType = request.RequestType is null ? state.InferredRequestType : RequestTypeToken(request);
         if (state.SubjectDocumentIds is not { } subjects)
         {
             return await RouteOnClassificationAsync(request, requestType, state, ct).ConfigureAwait(false);
@@ -641,11 +688,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
         if (request.RequestType is null && requestType is null)
         {
-            // Untyped, and no type was inferred: the classification's own code at the threshold of the type its sub-domain maps to (the
-            // global one when none does). A confident agreement no request type maps to has no harness to review it: no_harness.
-            var classifiedType = IntakeSubjectClassifier.RequestTypeOfSubDomain(state.Classification?.SubDomain);
-            var untypedCode = ClassificationTriage(state, await _classifier.ThresholdAsync(classifiedType, ct).ConfigureAwait(false))
-                ?? IntakeRunCodes.TriageNoHarness;
+            // Untyped, and no type was inferred: the code Classify decided at the threshold it used (stored with the stage; a confident
+            // agreement no request type maps to, a file the inferred type cannot review, or AI off: no_harness). No threshold is re-read.
+            var untypedCode = state.UntypedTriageCode ?? IntakeRunCodes.TriageNoHarness;
             _logger.LogInformation("Intake request {RequestId}: untyped, no request type inferred ({ReasonCode})", request.RequestId, untypedCode);
             return new IntakeRouteDecision(RequestType: null, state.Classification?.SubDomain, HarnessKey: null, untypedCode);
         }
@@ -676,10 +721,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
     }
 
     /// <summary>Today's triage codes from the stored classification (FR-10), or null when it is a confident agreement.</summary>
-    private static string? ClassificationTriage(IntakeRunState state, double threshold)
+    private static string? ClassificationTriage(IntakeRunState state, double threshold) =>
+        ClassificationTriage(state.ContentDocumentIds, state.Classification, threshold);
+
+    /// <summary>The same codes for a classification not yet stored (Classify decides an untyped request's code before its completing write).</summary>
+    private static string? ClassificationTriage(IReadOnlyCollection<Guid> contentDocumentIds, IntakeClassification? classification, double threshold)
     {
-        var classification = state.Classification;
-        if (state.ContentDocumentIds.Count == 0)
+        if (contentDocumentIds.Count == 0)
         {
             return IntakeRunCodes.TriageNoContent;
         }

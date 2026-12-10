@@ -48,6 +48,12 @@ public enum IntakeSubmitOutcome
 
     /// <summary>A transient fault; the same submission (same key) can be retried and resumes from the first missing step.</summary>
     Unavailable,
+
+    /// <summary>
+    /// The chosen request type's harness cannot review the file's format (NDA review: .docx only; the harness would hold the run with
+    /// <c>intake.nda.source_not_docx</c>). Decided from the file name before anything is created.
+    /// </summary>
+    NotReviewable,
 }
 
 /// <summary>The outcome and the ids the repeat of the same key returns.</summary>
@@ -153,6 +159,14 @@ public class IntakeRequestSubmitService
         RecordOwnerResolution? acting = null;
         async Task<RecordOwnerResolution> ActingAsync() =>
             acting ??= await _ownership.ResolveOwnerAsync(ActingUserQuestion(submission.Caller), ct).ConfigureAwait(false);
+
+        // The chosen type's harness must be able to review the file (the Front Door's submit rule, IntakeSubjectClassifier's file rule);
+        // refused before anything is created. An untyped submission is not refused here: its run triages a file it cannot review.
+        if (!IntakeSubjectClassifier.IsReviewableFileName(IntakeSubjectClassifier.RequestTypeToken(submission.RequestType), submission.File.FileName))
+        {
+            _logger.LogInformation("Submit: request {RequestId}: the file is not a format its request type can review; nothing created", requestId);
+            return Result(IntakeSubmitOutcome.NotReviewable);
+        }
 
         try
         {
@@ -267,13 +281,14 @@ public class IntakeRequestSubmitService
 
     /// <summary>
     /// The request has the submission's type. Owner decision 2026-12-10: the run of an untyped submission writes the type it inferred onto
-    /// the request, so a repeat of that submission (no type) finds the type its own run inferred, and is still the same request.
+    /// the request, so a repeat of that submission (no type) finds the type its own run inferred, and is still the same request. A TYPED
+    /// submission whose key's run inferred its type is another request type (the key was used untyped): never the same request.
     /// </summary>
     private async Task<bool> IsSameRequestTypeAsync(IntakeRequestSnapshot request, int? submitted, Guid runId, CancellationToken ct)
     {
         if (request.RequestType == submitted)
         {
-            return true;
+            return submitted is null || (await _store.ReadRunAsync(runId, ct).ConfigureAwait(false))?.State.InferredRequestType is null;
         }
 
         if (submitted is not null || IntakeSubjectClassifier.RequestTypeToken(request.RequestType) is not { } token)
