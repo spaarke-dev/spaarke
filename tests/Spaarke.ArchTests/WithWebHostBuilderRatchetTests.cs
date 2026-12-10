@@ -236,21 +236,9 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: the test swaps CallerRecordAccessProbe for a read-only caller with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailReSaveAddsAttachmentsTests.cs"] = (1, "012"),
 
-        // Reason: the test swaps IAuthorizationService for a faulting one with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailReSaveFailClosedTests.cs"] = (1, "012"),
 
-        // Reason: the test builds a per-test factory with a real EmailUploadCaptureService (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSaveMessageKeyTests.cs"] = (1, "012"),
 
-        // Reason: Host(world, graph) builds a per-test factory with a Graph-backed OfficeEmailEnricher (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSentDateTests.cs"] = (1, "012"),
 
         // Reason: Host(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
