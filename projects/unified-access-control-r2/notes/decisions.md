@@ -1266,3 +1266,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **PR #4025** (processing-job role privileges): the first Opus pass found F2. The removals weren't in `config/feature-role-privileges.json` or the pending release gaps, and the same was true of #4013's AI-table removals. Fix in progress.
   - K: the new script has no restore, and its union check uses -AllowMissing.
 - **rules-engine F1 fix a89ec50c9a** received; the re-check (one Opus pass) is running. Candidate 73 waits for it and the owner's build go.
+- **2026-12-10: data-onboarding reports that `sprk_importbatch.sprk_triggerpolicyrequestedby` is live on DEV** (owner OK in their session). Field-secured, audited, `-VerifyOnly` passed; source d2a91514b6.
+  - So the DEV edge for the 048 BFF is met.
+  - Other environments still need the SpaarkeMaster import plus `-VerifyOnly`; the ACME hold is unchanged. No deploy requested.
