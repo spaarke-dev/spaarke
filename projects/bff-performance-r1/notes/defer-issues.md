@@ -128,6 +128,48 @@ Use a fixed text plus the correlation id and keep the exception in the log, as t
 
 ---
 
+### ISS-005 — Nightly p95 latency check for the budgeted BFF routes
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | soon |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 090 (spec follow-up; owner moved it out of scope 2026-12-08) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4064 |
+
+Needs a read-only CI identity for Application Insights; full text in `notes/followups-draft.md` §1.
+
+---
+
+### ISS-006 — Trace the three measured-but-untraced slow routes
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 090 (spec Out of Scope: untraced routes) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4065 |
+
+`external/notifications`, `records/{table}/{id}/family`, the Office suggestion route; full text in `notes/followups-draft.md` §2.
+
+---
+
+### ISS-007 — Email send with attached files still ~8 s server time (NFR-02 Run B dropped)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 041 result, dropped under the stop rules |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4066 |
+
+Full text in `notes/followups-draft.md` §3; numbers in `notes/results-2026-12.md`.
+
+---
+
 ## In Progress
 
 *None.*

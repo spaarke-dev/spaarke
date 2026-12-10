@@ -2,7 +2,7 @@
 
 **Run date:** 2026-12-10. **Branch:** `work/bff-performance-r1`. **Method:** `/test-diet` (ADR-038 §7, bans B1 to B17, touch-radius
 expansion, A1 fitness-function rule, 2026-10-12 grandfathering). The skill's own file name is `test-diet-report.md`; this project
-keeps the report as `test-diet.md` at the coordinator's request.
+keeps the report as `test-diet-report.md` at the coordinator's request.
 
 **Scope:** every test file added or changed by the project: PR #3999 (`git diff a575733be4^1 a575733be4`) plus the unmerged commits
 (`git log --no-merges origin/master..HEAD`). 35 `.cs` files under `tests/` (7 are helpers, the baseline JSON is not a test) and 24

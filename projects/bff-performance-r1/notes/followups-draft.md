@@ -1,6 +1,6 @@
 # Follow-up issue drafts — bff-performance-r1 (task 090 step 3)
 
-> Drafts only; the coordinator files them (label `bff-performance-r1`). Texts describe behaviour and measurements, never a security
+> FILED 2026-12-10: §1 → #4064, §2 → #4065, §3 → #4066. Drafts only; the coordinator files them (label `bff-performance-r1`). Texts describe behaviour and measurements, never a security
 > weakness (NFR-08). Numbers are from `docs/assessments/bff-performance-2026-12.md` and `notes/results-2026-12.md`.
 
 ---
