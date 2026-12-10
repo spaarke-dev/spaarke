@@ -1,7 +1,7 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
 > **Last Updated**: 2026-12-10 (task 041 closed after run H; owner accepted the routing known limits)
-> **Phase**: Build phases 0–3 are merged and live on dev; 33 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 090 (wrap-up).
+> **Phase**: Build phases 0–3 are merged and live on dev; 34 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
 ## State: nothing in flight
