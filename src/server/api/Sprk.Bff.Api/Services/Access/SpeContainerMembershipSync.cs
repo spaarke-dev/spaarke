@@ -300,11 +300,18 @@ public class SpeContainerMembershipSync
 
     /// <summary>
     /// Removes every just-in-time writer grant whose holder no longer has Write on the secure record that owns the
-    /// container. Throws only when the securable-entity catalog cannot be read (no progress possible).
+    /// container. Throws only when the securable-entity catalog cannot be read, or names no table that can own a
+    /// container (no progress possible; every grant is kept).
     /// </summary>
+    /// <remarks>
+    /// Only the securable tables that carry <c>sprk_containerid</c> are listed
+    /// (<see cref="ISecurableEntityRegistry.GetSecurableContainerOwnersAsync"/>, #3980). A securable table without the
+    /// column (<c>sprk_ipfamily</c>, <c>sprk_ipright</c>) owns no container, so it holds no JIT grant to remove; a query
+    /// naming the column on it faults, which counted as a failure on every run.
+    /// </remarks>
     public virtual async Task<JitResult> RemoveRevokedJitGrantsAsync(CancellationToken ct)
     {
-        var securable = await _securableEntities.GetSecurableEntitiesAsync(ct).ConfigureAwait(false);
+        var securable = await _securableEntities.GetSecurableContainerOwnersAsync(ct).ConfigureAwait(false);
 
         int containers = 0, seen = 0, removed = 0, cleared = 0, kept = 0, unknown = 0, failed = 0, unresolvable = 0;
         int itemSeen = 0, flaggedRolesRemoved = 0;
