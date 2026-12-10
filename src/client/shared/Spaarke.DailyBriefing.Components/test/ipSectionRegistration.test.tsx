@@ -5,7 +5,8 @@
  * configuration row it points at:
  *   1. The registration is `ip`, a grid-backed `data` section whose factory yields a content section rendering the shared
  *      `DataverseEntityViewWidget` with the IP grid configuration id (and honours per-instance overrides, as matters).
- *   2. "New" calls `navigateToWebResourceSurfaceAsync` for the `sprk_createiprightwizard` code page, with the BFF base URL.
+ *   2. "New" calls `navigateToWebResourceSurfaceAsync` for the `sprk_createiprightwizard` code page, with the BFF base URL,
+ *      and the grid is refreshed (`refreshSignal` bumps) once the wizard closes (task 042; the task 041 hand-over).
  *   3. Negative: the shim never writes (no Xrm / WebApi, static and at runtime) and carries no hard-coded colour (ADR-021).
  *   4. The seed row `scripts/seed-data/reference/sprk_gridconfiguration.json` carries the id the shim names, reads
  *      `sprk_ipright` read-only (no aggregate, no count) with a type filter chip, and `Export-ReferenceData.ps1` exports it.
@@ -21,7 +22,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 
 const widgetMock = jest.fn((_props: unknown) => null);
 jest.mock(
@@ -70,6 +71,7 @@ interface WidgetProps {
     pageSize?: number;
     availableViews?: string[];
     onCreateNew?: () => void;
+    refreshSignal?: number;
   };
   widgetType: string;
 }
@@ -132,6 +134,30 @@ describe('IP section registration (task 041)', () => {
       title: 'Create New IP Right',
     });
     expect(IP_CREATE_WIZARD_NAME).toBe('sprk_createiprightwizard');
+  });
+
+  test('the grid is refreshed when the wizard closes: refreshSignal starts at 0 and bumps once per closed wizard', async () => {
+    let closeWizard: () => void = () => undefined;
+    navigateMock.mockImplementationOnce(() => new Promise<{ launched: boolean }>(resolve => {
+      closeWizard = () => resolve({ launched: true });
+    }));
+    const { props } = mountSection();
+    expect(props.data.refreshSignal).toBe(0);
+    const handler = props.data.onCreateNew;
+
+    act(() => {
+      handler?.();
+    });
+    // The wizard is still open: nothing refreshed yet.
+    expect((widgetMock.mock.calls.at(-1)?.[0] as WidgetProps).data.refreshSignal).toBe(0);
+    await act(async () => {
+      closeWizard();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect((widgetMock.mock.calls.at(-1)?.[0] as WidgetProps).data.refreshSignal).toBe(1);
+    // The handler keeps its identity across the refresh (the grid rebuilds its command list when it changes).
+    expect((widgetMock.mock.calls.at(-1)?.[0] as WidgetProps).data.onCreateNew).toBe(handler);
   });
 
   test('New opens nothing, and does not throw, before the runtime config is initialised', async () => {

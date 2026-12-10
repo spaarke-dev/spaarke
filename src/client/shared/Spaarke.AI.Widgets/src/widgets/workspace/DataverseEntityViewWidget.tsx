@@ -114,6 +114,11 @@ export interface DataverseEntityViewWidgetData {
    * form (unchanged for every other `DataverseEntityViewWidget` consumer).
    */
   onCreateNew?: () => void;
+  /**
+   * spaarke-ip-module-r1 task 042: OPTIONAL counter forwarded to `<DataGrid refreshSignal={...} />`. The host bumps it when
+   * a wizard opened through `onCreateNew` closes, so the grid shows the record it created. Absent = unchanged.
+   */
+  refreshSignal?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -262,6 +267,7 @@ export const DataverseEntityViewWidget: React.FC<WorkspaceWidgetProps<DataverseE
           availableViewsAllowlist={data.availableViews}
           onRecordOpen={data.onRecordOpen}
           onCreateNew={data.onCreateNew}
+          refreshSignal={data.refreshSignal}
         />
       </div>
     </div>

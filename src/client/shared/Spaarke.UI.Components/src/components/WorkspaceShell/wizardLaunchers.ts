@@ -116,6 +116,9 @@ const IN_APP_WIZARD_NAMES = [
   // spaarke-mda-darkmode-theme-r3 task 060 (FR-20): the Create Report Card wizard (lives in this library),
   // launched from a record form through the form-level host.
   'sprk_createreportcardwizard',
+  // spaarke-ip-module-r1 task 042: the Create IP Right wizard (lives in this library), launched from the IP lists, the family
+  // and right forms and the Console IP section.
+  'sprk_createiprightwizard',
   // Task 113: Summarize Files lives in this library too ...
   'sprk_summarizefileswizard',
   // ... but these three are code-page solutions (`DocumentUploadWizard`, `FindSimilarCodePage`,
@@ -156,6 +159,7 @@ export const DEFAULT_IN_APP_WIZARD_NAMES: readonly InAppWizardName[] = [
   'sprk_createworkassignmentwizard',
   'sprk_createinvoicewizard',
   'sprk_createreportcardwizard',
+  'sprk_createiprightwizard',
   'sprk_summarizefileswizard',
 ];
 

@@ -4,7 +4,7 @@
     <title>IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28)</title>
     <phase>1 Patents end to end (UI)</phase>
     <gate>041 and 028 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds React/TypeScript wizard code and a code page; frontend tags.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -144,6 +144,11 @@
     <criterion testable="true">Negative: a BFF refusal is shown with its message and the wizard stays open; no Xrm.WebApi write exists in the code.</criterion>
     <criterion testable="true">Shared library and code page build with npm run build; unit tests pass; ui-tests pass after deployment.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Completed 2026-12-10 on branch ip-r1/task-042. Built the Create IP Right wizard (one info step; type, office, filing type, family, parent, optional matter; one BFF create), the code page, the in-app host registration, the grid refresh seam, the launchers and the ribbon list with a dry-run-default merge script. Criteria 1-6 met in code and tests; the ui-tests are deferred to task 048 and the ribbon import, web resource deploys are live steps for the main session (notes/task-042-notes.md).
+    rework: none task 042
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

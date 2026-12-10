@@ -247,7 +247,8 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
         sprk_createinvoicewizard: true,
         sprk_createworkassignmentwizard: true,
         sprk_documentuploadwizard: true,
-        sprk_summarizefileswizard: true
+        sprk_summarizefileswizard: true,
+        sprk_createiprightwizard: true
     };
 
     var IN_APP_OPENER_GLOBAL = "__sprkInAppWizardOpener";

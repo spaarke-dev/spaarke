@@ -107,6 +107,19 @@ jest.mock('../../CreateReportCardWizard/CreateReportCardWizard', () => {
   };
 });
 
+// Create IP Right (spaarke-ip-module-r1 task 042) is a stub that records the props the host gives it.
+const mockIpRightProps: { current: any } = { current: null };
+jest.mock('../../CreateIpRightWizard/CreateIpRightWizard', () => ({
+  CreateIpRightWizard: (p: any) => {
+    mockIpRightProps.current = p;
+    return (
+      <SprkModal open title="Create IP Right" dismiss="explicit" uiScale={p.uiScale} onClose={p.onClose}>
+        <button onClick={p.onClose}>ip-stub-close</button>
+      </SprkModal>
+    );
+  },
+}));
+
 let navigateTo: jest.Mock;
 let unpublish: (() => void) | null = null;
 
@@ -116,6 +129,7 @@ beforeEach(() => {
   onLookupRecipients.mockReset();
   mockEventProps.current = null;
   mockReportCardProps.current = null;
+  mockIpRightProps.current = null;
   eventShouldThrow = false;
   (isFramedWindow as jest.Mock).mockImplementation(jest.requireActual('../../../utils/focusReturn').isFramedWindow);
   navigateTo = jest.fn().mockResolvedValue(undefined);
@@ -405,6 +419,53 @@ describe('Report Card record pre-link (finding 3)', () => {
     await screen.findByRole('dialog');
     expect(mockReportCardProps.current.initialAssociation).toBeUndefined();
     expect(mockReportCardProps.current.lockAssociation).toBe(false);
+  });
+});
+
+describe('Create IP Right launch (spaarke-ip-module-r1 task 042)', () => {
+  const FAMILY_ID = 'bbbbbbbb-2222-4222-8222-222222222222';
+
+  it('opens the IP wizard in the host modal and hands it the BFF, the fetch and the launch seed', async () => {
+    renderWithProviders(host);
+    let status: string | undefined;
+    act(() => {
+      void opener()
+        .open(
+          'sprk_createiprightwizard',
+          `ipType=patent&familyId=%7B${FAMILY_ID.toUpperCase()}%7D&familyName=Family%20F&bffBaseUrl=https%3A%2F%2Fbff.example`
+        )
+        .then(s => {
+          status = s;
+        });
+    });
+    await screen.findByRole('dialog');
+    expect(mockIpRightProps.current.bffBaseUrl).toBeDefined();
+    expect(typeof mockIpRightProps.current.authenticatedFetch).toBe('function');
+    expect(mockIpRightProps.current.embedded).toBe(false);
+    expect(mockIpRightProps.current.seed).toEqual({
+      ipType: 659490000,
+      family: { id: FAMILY_ID, name: 'Family F' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ip-stub-close' }));
+    await waitFor(() => expect(status).toBe('closed'));
+  });
+
+  it('must not fire: a launch with no seed passes an empty seed (the user starts from a blank form)', async () => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createiprightwizard', 'bffBaseUrl=x');
+    });
+    await screen.findByRole('dialog');
+    expect(mockIpRightProps.current.seed).toEqual({});
+  });
+
+  it('must not fire: an id that is not a GUID is dropped, never passed on', async () => {
+    renderWithProviders(host);
+    act(() => {
+      void opener().open('sprk_createiprightwizard', 'familyId=not-a-guid&matterId=%27%3Bdrop&bffBaseUrl=x');
+    });
+    await screen.findByRole('dialog');
+    expect(mockIpRightProps.current.seed).toEqual({});
   });
 });
 

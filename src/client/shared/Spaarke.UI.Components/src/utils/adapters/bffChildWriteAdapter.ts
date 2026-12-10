@@ -38,7 +38,7 @@ import { isApiError, problemOf } from '../thrownFetchError';
  * same route: the server decides the owner, applies field mapping (fill-only) and, for a project filed under a secure
  * record, creates it secure. The Matter and Project wizards move onto it in tasks 021 and 022.
  * Pinned to the server's `ChildRecordEndpoints.CreateTables` by `ChildRecordCreateTablesAgreementTests` (the server also
- * creates two ribbon-only tables this client set does not hold).
+ * creates ribbon-only tables this client set does not hold).
  * ebilling-r1 task 096b (EB-D-201): `sprk_invoice` is not a create table; invoices are created only by submission (the Create
  * Invoice wizard and the Outlook Submit Invoice). Re-filing an invoice is unchanged (`REFILE_ROUTES`).
  */
@@ -52,6 +52,9 @@ export const BFF_CHILD_CREATE_TABLES: ReadonlySet<string> = new Set([
   'sprk_workassignment',
   'sprk_matter',
   'sprk_project',
+  // spaarke-ip-module-r1 task 042: the IP create wizard posts the right through the same route (FR-07: the BFF writes, the
+  // wizard previews). Only `sprk_ipright`: the other IP data tables stay server-only until a wizard of theirs needs them.
+  'sprk_ipright',
 ]);
 
 /**

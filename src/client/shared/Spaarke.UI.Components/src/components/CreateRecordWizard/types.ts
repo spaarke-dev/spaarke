@@ -277,6 +277,16 @@ export interface ICreateRecordWizardConfig {
    */
   hideFilesStep?: boolean;
   /**
+   * When `true`, the "Next Steps" follow-on step is omitted entirely, so the entity's info step is the last one and carries
+   * Finish. For a wizard that offers no follow-on actions.
+   *
+   * Added by spaarke-ip-module-r1 task 042 for `CreateIpRightWizard` (an IP right has no follow-on card set; FR-25 names none).
+   * Opt-in, like `hideFilesStep`: every other consumer omits it and keeps its `Next Steps` step exactly as before.
+   *
+   * Defaults to `false`/undefined (Next Steps step present, as before).
+   */
+  hideNextSteps?: boolean;
+  /**
    * When `true`, the "Add file(s)" step is REQUIRED: the Skip button is hidden and
    * Next stays disabled until the user uploads at least one file OR picks an existing
    * record (via `existingRecordPicker`). Use for wizards whose `onFinish` cannot

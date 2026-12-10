@@ -1,0 +1,18 @@
+{
+  "$comment": "spaarke-ip-module-r1 task 042 (FR-25, DEF-19 #4021). The ONE list of what the native UI does for the IP tables. Read by Merge-IpCreateRibbon.ps1, which authors one table's RibbonDiff.xml. A hide is a UX steer, not enforcement: the BFF write path owns every invariant (ADR-002, FR-07). This list is separate from NativeCreateRibbons/native-create-surfaces.json on purpose: that file is pinned to the sprk_ tables of RecordTableRules.cs by a guard, and the IP tables are not part of that field-mapping pin.",
+  "$fields": {
+    "wizardNew": "true = the platform New is hidden on the home grid, the form (New and Save & New) and the subgrid (Add New Standard, New), and a Spaarke 'New <label>' opens the Create IP Right wizard (sprk_createiprightwizard). On the form and the subgrid the launcher seeds the wizard from the record it sits on (a family: that family; a right: its family and itself as the parent; a matter: that matter).",
+    "gridButton": "true = also add the home-grid 'New <label>' button (MainTab.Management, Sequence 5).",
+    "subgridButton": "true = add the subgrid 'New <label>' button (the SubGrid MainTab.Management group).",
+    "hideWrites": "true = no replacement: the platform subgrid Add New / Add Existing / New and every Delete (form, grid, subgrid) are hidden. The row is created and removed only through its BFF route (task 043 adds the wizard that creates links, inventors and owners).",
+    "launcher": "JavaScriptFunction FunctionName @ Library of the 'New' command."
+  },
+  "tables": [
+    { "table": "sprk_ipright", "label": "IP Right", "wizardNew": true, "gridButton": true, "subgridButton": true, "launcher": { "function": "Spaarke.Commands.Wizards.openCreateIpRightFromForm", "library": "sprk_wizard_commands" }, "gridLauncher": { "function": "Spaarke.Commands.Wizards.openCreateIpRightStandalone", "library": "sprk_wizard_commands" } },
+    { "table": "sprk_ipfamily", "label": "IP Right", "wizardNew": true, "gridButton": true, "subgridButton": false, "launcher": { "function": "Spaarke.Commands.Wizards.openCreateIpRightStandalone", "library": "sprk_wizard_commands" }, "gridLauncher": { "function": "Spaarke.Commands.Wizards.openCreateIpRightStandalone", "library": "sprk_wizard_commands" }, "reason": "A family is created only with its first right (FR-09): New opens the wizard, whose 'new family' choice makes the family in the same call." },
+    { "table": "sprk_iprightlink", "hideWrites": true },
+    { "table": "sprk_ipinventorlink", "hideWrites": true },
+    { "table": "sprk_ipinventor", "hideWrites": true },
+    { "table": "sprk_ipownership", "hideWrites": true }
+  ]
+}
