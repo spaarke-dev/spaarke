@@ -67,49 +67,107 @@ public class IpCloseWriterRoleGuardTests
         Assert.Equal(IpCloseGrant.OrderBy(n => n, StringComparer.Ordinal), named.OrderBy(n => n, StringComparer.Ordinal));
     }
 
-    [Fact(DisplayName = "IP close role guard: the operator script's -Rollback removes only the six, dry run first, and reads back (uac-r2 review item 4)")]
+    [Fact(DisplayName = "IP close role guard: the operator script's -Rollback removes only what -Apply recorded, refuses with no record, and reads back (uac-r2 review item 4, round 3 K2)")]
     public void TheOperatorScriptRollsBackOnlyTheGrant()
     {
-        var script = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-OntologyWriterIpCloseGrant.ps1"));
+        var script = ScriptText();
 
         var problems = RollbackProblems(script);
         Assert.True(problems.Count == 0, "scripts/Set-OntologyWriterIpCloseGrant.ps1 -Rollback:\n  " + string.Join("\n  ", problems));
     }
 
-    [Fact(DisplayName = "IP close role guard control (must fire): a rollback with no dry run, a second removal, a removal outside the six, or no read-back")]
-    public void RollbackCheckFiresOnEachUnsafeShape()
+    private static string ScriptText() =>
+        File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-OntologyWriterIpCloseGrant.ps1")).Replace("\r\n", "\n");
+
+    [Theory(DisplayName = "IP close role guard control (must fire): a rollback that ignores the record, has no refusal or no dry run, removes twice, has no read-back, or an apply that records nothing or the wrong set")]
+    [InlineData("[switch]$Rollback", "[switch]$Undo")]
+    [InlineData("[switch]$IncludePreExisting", "[switch]$Everything")]
+    [InlineData("if ($IncludePreExisting -and -not $Rollback) { throw", "if ($false) { throw")]
+    // the dry run is skipped
+    [InlineData("    if ($IsDryRun) {\n        Write-Host \"`nROLLBACK DRY RUN", "    if ($false) {\n        Write-Host \"`nROLLBACK DRY RUN")]
+    // the removal loop walks something other than the recorded-and-held set
+    [InlineData("foreach ($p in $toRemove)", "foreach ($p in $held)")]
+    [InlineData("foreach ($p in $toRemove)", "foreach ($p in $present)")]
+    // every held privilege is removed, whatever the record says (the pre-round-3 behaviour)
+    [InlineData("$toRemove = @(if ($IncludePreExisting) { $present } else { $recorded })", "$toRemove = @($present)")]
+    [InlineData("$toRemove = @(if ($IncludePreExisting) { $present } else { $recorded })", "$toRemove = @(if ($IncludePreExisting) { $present } else { $present })")]
+    // the recorded set is read from nowhere
+    [InlineData("$recorded = @($present | Where-Object { $recordedIds -contains $_.Id })", "$recorded = @($present)")]
+    // the no-record refusal is gone, never fires, or exits 0
+    [InlineData("if ($null -eq $record -and -not $IncludePreExisting) {", "if ($false) {")]
+    [InlineData("if ($null -eq $record -and -not $IncludePreExisting) {", "if ($null -eq $record) {")]
+    [InlineData("re-run with -Rollback -IncludePreExisting once uac-r2 and the owner agree.\" -ForegroundColor Red\n        exit 1", "re-run with -Rollback -IncludePreExisting once uac-r2 and the owner agree.\" -ForegroundColor Red\n        exit 0")]
+    [InlineData("$stillHeld = @($toRemove | Where-Object { $afterIds -contains $_.Id })", "$stillHeld = @()")]
+    // the apply does not record, records the wanted set instead of what it added, or reads the record only after writing
+    [InlineData("Write-GrantRecord -Added @($addedBefore + $addedNow)", "")]
+    [InlineData("$addedNow = @($missing | ForEach-Object {", "$addedNow = @($wanted | ForEach-Object {")]
+    [InlineData("$priorRecord = Read-GrantRecord   # a record", "$priorRecord = $null   # a record")]
+    public void RollbackCheckFiresOnEachUnsafeShape(string original, string mutated)
     {
-        var script = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-OntologyWriterIpCloseGrant.ps1"));
+        var script = ScriptText();
         Assert.Empty(RollbackProblems(script));
 
-        Assert.NotEmpty(RollbackProblems(script.Replace("[switch]$Rollback", "[switch]$Undo")));
-        Assert.NotEmpty(RollbackProblems(script.Replace("    if ($IsDryRun) {\n        Write-Host \"`nROLLBACK DRY RUN", "    if ($false) {\n        Write-Host \"`nROLLBACK DRY RUN")
-            .Replace("    if ($IsDryRun) {\r\n        Write-Host \"`nROLLBACK DRY RUN", "    if ($false) {\r\n        Write-Host \"`nROLLBACK DRY RUN")));
-        Assert.NotEmpty(RollbackProblems(script.Replace("foreach ($p in $present)", "foreach ($p in $held)")));
-        Assert.NotEmpty(RollbackProblems(script + "\nInvoke-RestMethod -Method Post -Uri \"$Api/roles($roleId)/Microsoft.Dynamics.CRM.RemovePrivilegeRole\"\n"));
-        Assert.NotEmpty(RollbackProblems(script.Replace("$stillHeld = @($present | Where-Object { $afterIds -contains $_.Id })", "$stillHeld = @()")));
+        Assert.True(script.Split(original).Length == 2, $"The control's anchor text is not in the script exactly once: {original}");
+        Assert.NotEmpty(RollbackProblems(script.Replace(original, mutated)));
     }
 
-    /// <summary>The rollback's shape: a <c>-Rollback</c> switch; exactly one <c>RemovePrivilegeRole</c>, inside <c>if ($Rollback)</c>, after the
-    /// rollback's dry-run exit, looping over <c>$present</c> (the six held at Global); a read-back that fails when any is still held.</summary>
+    [Fact(DisplayName = "IP close role guard control (must fire): a second removal call is refused")]
+    public void RollbackCheckFiresOnASecondRemoval()
+    {
+        var script = ScriptText();
+        Assert.NotEmpty(RollbackProblems(script + "\nInvoke-RestMethod -Method Post -Uri \"$Api/roles($roleId)/Microsoft.Dynamics.CRM.RemovePrivilegeRole\"\n"));
+    }
+
+    /// <summary>The rollback's shape. Parameters <c>-Rollback</c>, <c>-IncludePreExisting</c> (refused without <c>-Rollback</c>) and
+    /// <c>-RecordPath</c>; exactly one <c>RemovePrivilegeRole</c>, inside <c>if ($Rollback)</c>, in this order: the no-record refusal (exit 1) unless
+    /// <c>-IncludePreExisting</c>, the removal set (<c>$toRemove</c>: only the recorded-and-held, or every held one under the switch), the dry-run
+    /// exit, a loop over <c>$toRemove</c>, then a read-back that fails when any is still held. The apply reads the record before its one add, and
+    /// writes what it added (<c>$missing</c>, never the wanted set) after the read-back.</summary>
     private static List<string> RollbackProblems(string script)
     {
         var problems = new List<string>();
-        if (!script.Contains("[switch]$Rollback", StringComparison.Ordinal))
-            problems.Add("no [switch]$Rollback parameter");
+        foreach (var parameter in new[] { "[switch]$Rollback", "[switch]$IncludePreExisting", "[string]$RecordPath" })
+        {
+            if (!script.Contains(parameter, StringComparison.Ordinal))
+                problems.Add($"no {parameter} parameter");
+        }
+
+        if (!script.Contains("if ($IncludePreExisting -and -not $Rollback) { throw", StringComparison.Ordinal))
+            problems.Add("-IncludePreExisting is not refused without -Rollback");
 
         var removals = Regex.Matches(script, "RemovePrivilegeRole\"").Count;
         if (removals != 1)
             problems.Add($"{removals} RemovePrivilegeRole calls (expected exactly 1, in the rollback)");
 
         var block = script.IndexOf("\nif ($Rollback) {", StringComparison.Ordinal); // the top-level block, not the mode line's elseif
-        var dryRun = script.IndexOf("    if ($IsDryRun) {", block < 0 ? 0 : block, StringComparison.Ordinal);
-        var loop = script.IndexOf("foreach ($p in $present)", block < 0 ? 0 : block, StringComparison.Ordinal);
-        var remove = script.IndexOf("RemovePrivilegeRole\"", block < 0 ? 0 : block, StringComparison.Ordinal);
-        if (block < 0 || dryRun < 0 || loop < 0 || remove < 0 || !(block < dryRun && dryRun < loop && loop < remove))
-            problems.Add("the removal is not inside if ($Rollback), after its dry-run exit, looping over $present (the six held)");
-        if (!script.Contains("$stillHeld = @($present | Where-Object { $afterIds -contains $_.Id })", StringComparison.Ordinal))
-            problems.Add("no read-back that fails when one of the six is still held");
+        var from = block < 0 ? 0 : block;
+        var refusal = script.IndexOf("if ($null -eq $record -and -not $IncludePreExisting) {", from, StringComparison.Ordinal);
+        var removalSet = script.IndexOf("$toRemove = @(if ($IncludePreExisting) { $present } else { $recorded })", from, StringComparison.Ordinal);
+        var dryRun = script.IndexOf("    if ($IsDryRun) {", removalSet < 0 ? from : removalSet, StringComparison.Ordinal);
+        var loop = script.IndexOf("foreach ($p in $toRemove)", from, StringComparison.Ordinal);
+        var remove = script.IndexOf("RemovePrivilegeRole\"", from, StringComparison.Ordinal);
+        if (block < 0 || refusal < 0 || removalSet < 0 || dryRun < 0 || loop < 0 || remove < 0 || !(block < refusal && refusal < removalSet && removalSet < dryRun && dryRun < loop && loop < remove))
+            problems.Add("the removal is not inside if ($Rollback), after the no-record refusal, the $toRemove set and the dry-run exit, looping over $toRemove");
+        else
+        {
+            var refusalBody = script[refusal..removalSet];
+            if (!refusalBody.Contains("exit 1", StringComparison.Ordinal) || refusalBody.Contains("exit 0", StringComparison.Ordinal))
+                problems.Add("the no-record refusal does not exit 1");
+        }
+
+        if (!script.Contains("$recorded = @($present | Where-Object { $recordedIds -contains $_.Id })", StringComparison.Ordinal)
+            || !script.Contains("$recordedIds = @(@($record.added)", StringComparison.Ordinal))
+            problems.Add("the recorded set is not the held privileges whose ids the record lists as added");
+        if (!script.Contains("$stillHeld = @($toRemove | Where-Object { $afterIds -contains $_.Id })", StringComparison.Ordinal))
+            problems.Add("no read-back that fails when one of the removed privileges is still held");
+
+        var priorRead = script.IndexOf("$priorRecord = Read-GrantRecord", StringComparison.Ordinal);
+        var add = script.IndexOf("AddPrivilegesRole\"", StringComparison.Ordinal);
+        var readBack = script.IndexOf("if ($failed.Count -gt 0) { throw", StringComparison.Ordinal);
+        var added = script.IndexOf("$addedNow = @($missing | ForEach-Object {", StringComparison.Ordinal);
+        var write = script.IndexOf("Write-GrantRecord -Added @($addedBefore + $addedNow)", StringComparison.Ordinal);
+        if (priorRead < 0 || add < 0 || readBack < 0 || added < 0 || write < 0 || !(priorRead < add && add < readBack && readBack < added && added < write))
+            problems.Add("the apply does not read the record before its add, then write what it added ($missing) after the read-back");
 
         return problems;
     }
