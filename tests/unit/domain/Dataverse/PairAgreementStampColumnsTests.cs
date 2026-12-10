@@ -49,10 +49,15 @@ public sealed class PairAgreementStampColumnsTests
                 .Where(c => !string.Equals(c, IpFamilyStamp, StringComparison.OrdinalIgnoreCase)));
     }
 
+    // uac-r2 pin change (task 023 criterion 4, 2026-12-09). OLD rule: a Decision Record omits the IP family stamp (it had no column).
+    // NEW rule: a Decision Record carries it (sprk_regardingipfamily, live 2026-12-09; filed under an IP right for a non-routine close),
+    // so a re-file's pair-agreement check covers it; the Signal still does not (no R1 producer files a Signal under a right).
     [Fact]
-    public void PairAgreementColumns_ForADecisionRecord_OmitsTheIpFamilyStamp()
+    public void PairAgreementColumns_ForADecisionRecord_HasTheIpFamilyStamp_AndForASignal_DoesNot()
     {
         OwnedChildWrite.PairAgreementColumns("sprk_decisionrecord").Keys
+            .Should().Contain(k => string.Equals(k, IpFamilyStamp, StringComparison.OrdinalIgnoreCase));
+        OwnedChildWrite.PairAgreementColumns("sprk_signal").Keys
             .Should().NotContain(k => string.Equals(k, IpFamilyStamp, StringComparison.OrdinalIgnoreCase));
     }
 }

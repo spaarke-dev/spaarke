@@ -1914,6 +1914,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder::RegardingLookupByEntity"] = new(
                 ["sprk_ipright"],
                 "Task 032: the To Do's regarding lookups name the IP right; a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder::DecisionRecordRegardingLookupByEntity"] = new(
+                ["sprk_ipright"],
+                "Task 023 c4: the Decision Record's subject lookups name the IP right (server-written only); a regarding write map, not an external-visibility map."),
         };
 
     /// <summary>One exempt member: the exact Never tables it may name, and why it is not an external-visibility map.</summary>

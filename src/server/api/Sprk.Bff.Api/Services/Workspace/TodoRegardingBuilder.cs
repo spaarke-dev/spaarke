@@ -124,6 +124,27 @@ internal sealed class TodoRegardingBuilder
         };
 
     /// <summary>
+    /// The specific regarding lookups of <c>sprk_decisionrecord</c>: the ten it shares with <c>sprk_signal</c>
+    /// (<see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>) plus the IP right and the IP family.
+    /// </summary>
+    /// <remarks>
+    /// spaarke-ip-module-r1 task 023 criterion 4 (owner option a, 2026-12-09): a non-routine close of an IP right is recorded as a
+    /// Decision Record FILED under the right (<c>sprk_regardingipright</c>) and stamped with its family (<c>sprk_regardingipfamily</c>,
+    /// <see cref="Dataverse.CoreAncestorResolver.CoreAncestorLookups"/>), so the record follows the family's access. Both lookups are
+    /// live on spaarkedev1 since 2026-12-09 (<c>Set-IpRegardingSchema.ps1 -Apply</c>, RemoveLink, SpaarkeMaster); the unpacked solution
+    /// source sync is task 046 (DEF-13). Server-written only: the writer files through this builder and the stamp through the resolver.
+    /// <para><b>Not on <c>sprk_signal</c> (uac-r2, 2026-12-09).</b> The same two columns exist on the Signal table in DEV, but no R1
+    /// producer files a Signal under an IP right, so the Signal's map stays <see cref="SignalAndDecisionRecordRegardingLookupByEntity"/>
+    /// and those columns go unused until one does.</para>
+    /// </remarks>
+    internal static readonly IReadOnlyDictionary<string, string> DecisionRecordRegardingLookupByEntity =
+        new Dictionary<string, string>(SignalAndDecisionRecordRegardingLookupByEntity, StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_ipright"] = "sprk_regardingipright",
+            ["sprk_ipfamily"] = "sprk_regardingipfamily",
+        };
+
+    /// <summary>
     /// The host tables this builder writes the regarding association on, each with its own parent → specific lookup
     /// map (task 141, D-133). The ADR-024 mutual-exclusion guard on a host checks that host's own lookups.
     /// </summary>
@@ -132,7 +153,7 @@ internal sealed class TodoRegardingBuilder
         {
             ["sprk_todo"] = RegardingLookupByEntity,
             ["sprk_signal"] = SignalAndDecisionRecordRegardingLookupByEntity,
-            ["sprk_decisionrecord"] = SignalAndDecisionRecordRegardingLookupByEntity,
+            ["sprk_decisionrecord"] = DecisionRecordRegardingLookupByEntity,
         };
 
     /// <summary>

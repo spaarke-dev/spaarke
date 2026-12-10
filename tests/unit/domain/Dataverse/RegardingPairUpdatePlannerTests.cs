@@ -228,14 +228,18 @@ public sealed class RegardingPairUpdatePlannerTests
     // spaarke-ip-module-r1 task 030 fix (uac-r2 review F2): the app-only reader SELECTS the agreement columns, so they hold only
     // the stamp columns a table carries. A Decision Record and a Signal carry no IP family stamp (their app-only pair update
     // faulted with 500); the five activity tables carry all five stamps (must-not-fire).
+    // uac-r2 pin change (task 023 criterion 4, 2026-12-09). OLD rule: neither a Decision Record nor a Signal holds the IP family stamp.
+    // NEW rule: the Decision Record holds it (the column is live 2026-12-09 and a non-routine IP close's record is filed under the right);
+    // the Signal still holds none. Both keep their four core stamps.
     [Theory]
-    [InlineData("sprk_decisionrecord")]
-    [InlineData("sprk_signal")]
-    public void TheAgreementColumns_OfADecisionRecordOrSignal_HoldNoIpFamilyStamp_ButTheirFourCoreStamps(string table)
+    [InlineData("sprk_decisionrecord", true)]
+    [InlineData("sprk_signal", false)]
+    public void TheAgreementColumns_OfADecisionRecord_HoldTheIpFamilyStamp_OfASignal_DoNot_AndBothHoldTheirFourCoreStamps(
+        string table, bool holdsIpFamilyStamp)
     {
         var agreement = PairAgreementColumns(table);
 
-        agreement.Should().NotContainKey("sprk_regardingipfamily");
+        agreement.ContainsKey("sprk_regardingipfamily").Should().Be(holdsIpFamilyStamp);
         agreement.Should().ContainKeys("sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment",
             "sprk_regardingservicerequest");
     }
@@ -249,10 +253,12 @@ public sealed class RegardingPairUpdatePlannerTests
     public void TheAgreementColumns_OfAnActivityTable_HoldEveryStamp(string table) =>
         PairAgreementColumns(table).Should().ContainKeys(CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute));
 
+    // uac-r2 pin change (task 023 criterion 4): OLD rule: neither read names the IP family column. NEW rule: the Decision Record's read
+    // names it (the column exists), the Signal's still does not (selecting a column a table lacks faults).
     [Theory]
-    [InlineData("sprk_decisionrecord")]
-    [InlineData("sprk_signal")]
-    public async Task TheAppOnlyRowRead_OfADecisionRecordOrSignal_NamesNoIpFamilyColumn(string table)
+    [InlineData("sprk_decisionrecord", true)]
+    [InlineData("sprk_signal", false)]
+    public async Task TheAppOnlyRowRead_NamesTheIpFamilyColumn_OnlyForADecisionRecord(string table, bool namesIpFamilyColumn)
     {
         string[]? asked = null;
         var entities = new Mock<IGenericEntityService>();
@@ -262,7 +268,8 @@ public sealed class RegardingPairUpdatePlannerTests
 
         await AppOnlyReaders(entities.Object, table, Guid.NewGuid()).Row(default);
 
-        asked.Should().NotBeNull().And.NotContain("sprk_regardingipfamily").And.Contain("sprk_regardingmatter");
+        asked.Should().NotBeNull().And.Contain("sprk_regardingmatter");
+        asked!.Contains("sprk_regardingipfamily").Should().Be(namesIpFamilyColumn);
     }
 
     [Fact]

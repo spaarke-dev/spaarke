@@ -31,6 +31,9 @@ public class AccessTableReaderScanTests
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["sprk_matter"] = "A secure root: its access columns are refused per column (SecureRootColumns), the rest is ordinary data.",
+            // spaarke-ip-module-r1 task 023 c4: named by DecisionRecordWriter (Services/Signals) as the IP close record's subject and core.
+            ["sprk_ipright"] = "The IP close Decision Record's subject; the writer reads its family stamp and updates its stage, never an access column.",
+            ["sprk_ipfamily"] = "The IP close Decision Record's core (the right's family); the writer only names it as the lookup target.",
             ["sprk_project"] = "A secure root: its access columns are refused per column (SecureRootColumns).",
             ["sprk_workassignment"] = "A secure root: its access columns are refused per column (SecureRootColumns).",
             ["contact"] = "A person: its identity-binding and standing-grant columns are refused per column (AccessColumns).",

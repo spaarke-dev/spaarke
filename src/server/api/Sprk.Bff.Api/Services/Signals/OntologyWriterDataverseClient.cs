@@ -314,6 +314,28 @@ public sealed class OntologyWriterDataverseClient : IDisposable
             new UpdateRequest { Target = entity, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches }, ct);
     }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 023 criterion 4: <paramref name="requests"/> in ONE <c>ExecuteTransactionRequest</c> on this connection: every
+    /// request lands or none does (a fault in any rolls back the rest). <c>ReturnResponses</c> is off: the callers need only the outcome.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md section 11). Existing: <c>IGenericEntityService.ExecuteTransactionAsync</c> runs a transaction
+    /// on the BFF's sysadmin identity, and <see cref="CreateAsync"/> / <see cref="UpdateIfRowVersionMatchesAsync"/> write one row each here.
+    /// Extension: this is the multi-request form of the writes this connection already makes, so a Decision Record is still created by the writer
+    /// identity (its "already recorded" lookups trust only rows this identity created). Cost of doing nothing: a non-routine IP close and its record
+    /// cannot land together (owner option a), so one could exist without the other.</remarks>
+    public Task ExecuteTransactionAsync(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        if (requests.Count == 0)
+        {
+            throw new ArgumentException("A transaction needs at least one request.", nameof(requests));
+        }
+
+        var transaction = new ExecuteTransactionRequest { Requests = new OrganizationRequestCollection(), ReturnResponses = false };
+        transaction.Requests.AddRange(requests);
+        return GetOrganizationService().ExecuteAsync(transaction, ct);
+    }
+
     /// <summary>R3: disposes the underlying connection (if one was ever built). Safe to call more than once.
     /// Registered as a DI singleton, so the host disposes this automatically at shutdown.</summary>
     public void Dispose()

@@ -218,6 +218,9 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             // Raised on this path. The request or its subject is wrong in a way a retry does not change.
             [DecisionRecordRefusalReason.ReviewInvalid] = RecordProcedureRefusalClass.Permanent,               // invalid, or the key holds other content
             [DecisionRecordRefusalReason.FactSnapshotMissing] = RecordProcedureRefusalClass.Permanent,
+            // spaarke-ip-module-r1 task 023 c4: IP close entry refusals; this job never takes an IP close code (a Procedure code only).
+            [DecisionRecordRefusalReason.IpCloseAlreadyRecorded] = RecordProcedureRefusalClass.Permanent,
+            [DecisionRecordRefusalReason.IpCloseRightChanged] = RecordProcedureRefusalClass.Permanent,
             [DecisionRecordRefusalReason.RecordClassUnderivable] = RecordProcedureRefusalClass.Permanent,      // not a Procedure code
             [DecisionRecordRefusalReason.SubjectUnsupported] = RecordProcedureRefusalClass.Permanent,          // not a filing core table
             [DecisionRecordRefusalReason.SubjectUnfileable] = RecordProcedureRefusalClass.Permanent,

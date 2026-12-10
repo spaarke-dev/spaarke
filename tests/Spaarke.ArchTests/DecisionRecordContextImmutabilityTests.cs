@@ -74,7 +74,10 @@ public class DecisionRecordContextImmutabilityTests
 
     /// <remarks>Task 153 (adversarial pass 2 F1): <c>GetWriterUserIdAsync</c> is WhoAmI on the writer's own connection (a read of its
     /// identity, so the "already recorded" lookups match only rows the writer created); it writes nothing.</remarks>
-    private static readonly HashSet<string> AllowedWriterClientCalls = new(StringComparer.Ordinal) { "CreateAsync", "RetrieveAsync", "GetWriterUserIdAsync" };
+    // spaarke-ip-module-r1 task 023 criterion 4 (owner option a, 2026-12-09): + ExecuteTransactionAsync, the IP close's one transaction. It
+    // CREATES the Decision Record (a CreateRequest) beside the right's version-conditional update; it never updates a Decision Record
+    // (CommitIpCloseAsync refuses a target that is not sprk_ipright), so the record stays create-only.
+    private static readonly HashSet<string> AllowedWriterClientCalls = new(StringComparer.Ordinal) { "CreateAsync", "RetrieveAsync", "GetWriterUserIdAsync", "ExecuteTransactionAsync" };
 
     /// <summary>A Decision Record row addressed for an update through a string literal: a Web API path to one row
     /// (<c>"sprk_decisionrecords(…"</c>), an update/upsert/patch call naming the table or its entity set as its first argument,

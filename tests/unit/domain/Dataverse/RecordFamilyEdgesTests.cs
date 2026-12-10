@@ -214,6 +214,85 @@ public class RecordFamilyEdgesTests
         problems.Should().BeEmpty("every family table with a record-number column returns it, and no table maps a missing column");
     }
 
+    // ── spaarke-ip-module-r1 task 023 criterion 4: the ledger tables' stamp edges against their Entity.xml, with a pending-source ratchet ──
+
+    /// <summary>
+    /// Stamp edges on a ledger table that are live but not yet in the unpacked solution source, each with its reason. A ratchet: once the
+    /// table's <c>Entity.xml</c> has the column, the entry is STALE and fails (so task 046 cannot forget to remove it).
+    /// </summary>
+    internal static readonly System.Collections.Generic.IReadOnlyDictionary<string, string> PendingSourceSync =
+        new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_decisionrecord.sprk_regardingipfamily"] =
+                "column live in DEV 2026-12-09 via Set-IpRegardingSchema.ps1; unpacked source sync is task 046 (DEF-13); remove this entry there",
+        };
+
+    private static readonly string[] LedgerTables = ["sprk_decisionrecord", "sprk_signal"];
+
+    [Fact]
+    public void LedgerStampEdges_AreInTheirEntityXml_OrPendingSourceSync_AndNoPendingEntryIsStale()
+    {
+        var entities = Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities");
+        var declared = LedgerTables.ToDictionary(
+            t => t,
+            t => (System.Collections.Generic.IReadOnlySet<string>)XDocument
+                .Load(Path.Combine(Directory.EnumerateDirectories(entities)
+                    .First(d => string.Equals(Path.GetFileName(d), t, StringComparison.OrdinalIgnoreCase)), "Entity.xml"))
+                .Descendants("attribute").Select(a => ((string?)a.Element("LogicalName") ?? "").Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
+
+        SourceSyncProblems(RecordFamilyEdges.All, declared, PendingSourceSync)
+            .Should().BeEmpty("every stamp edge on a ledger table is a column its Entity.xml has, or is listed (with its reason) as pending");
+    }
+
+    [Fact]
+    public void SourceSyncProblems_MustFire_OnAnUndeclaredStamp_AndOnAStalePendingEntry_AndNotOnADeclaredOrPendingOne()
+    {
+        var edges = RecordFamilyEdges.All.Where(e => e.ChildTable == "sprk_decisionrecord" && e.EdgeKind == EdgeKind.Stamp).ToList();
+        edges.Should().Contain(e => e.LookupColumn == "sprk_regardingipfamily");
+        var withoutIp = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlySet<string>>
+        {
+            ["sprk_decisionrecord"] = edges.Select(e => e.LookupColumn).Where(c => c != "sprk_regardingipfamily").ToHashSet(),
+        };
+        var withIp = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.IReadOnlySet<string>>
+        {
+            ["sprk_decisionrecord"] = edges.Select(e => e.LookupColumn).ToHashSet(),
+        };
+        var none = new System.Collections.Generic.Dictionary<string, string>();
+
+        // Must fire: undeclared and not pending; pending but now declared (stale).
+        SourceSyncProblems(edges, withoutIp, none).Should().ContainSingle(p => p.Contains("sprk_regardingipfamily") && p.Contains("not in"));
+        SourceSyncProblems(edges, withIp, PendingSourceSync).Should().ContainSingle(p => p.StartsWith("STALE"));
+        // Must not fire: pending and undeclared; declared and not pending.
+        SourceSyncProblems(edges, withoutIp, PendingSourceSync).Should().BeEmpty();
+        SourceSyncProblems(edges, withIp, none).Should().BeEmpty();
+    }
+
+    internal static System.Collections.Generic.IReadOnlyList<string> SourceSyncProblems(
+        System.Collections.Generic.IEnumerable<RecordFamilyEdges.Edge> edges,
+        System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlySet<string>> declaredByTable,
+        System.Collections.Generic.IReadOnlyDictionary<string, string> pending)
+    {
+        var problems = new System.Collections.Generic.List<string>();
+        foreach (var edge in edges.Where(e => e.EdgeKind == EdgeKind.Stamp && declaredByTable.ContainsKey(e.ChildTable)))
+        {
+            var key = $"{edge.ChildTable}.{edge.LookupColumn}";
+            var isDeclared = declaredByTable[edge.ChildTable].Contains(edge.LookupColumn);
+            if (pending.ContainsKey(key))
+            {
+                if (isDeclared)
+                    problems.Add($"STALE: {key} is now in Entity.xml; remove its PendingSourceSync entry ({pending[key]})");
+            }
+            else if (!isDeclared)
+            {
+                problems.Add($"{key}: a stamp edge whose column is not in Entity.xml");
+            }
+        }
+
+        return problems;
+    }
+
     private static string RepoRoot()
     {
         var dir = AppContext.BaseDirectory;

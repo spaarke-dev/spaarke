@@ -90,16 +90,23 @@ public class SecureChildLineageTests
         // Nine since ebilling-r1 task 026 (FR-15, D-94): + sprk_regardinginvoiceline -> sprk_billingevent.
         signalSubjects.Should().HaveCount(9);
         signalSubjects.Should().Contain("sprk_regardinginvoiceline", "sprk_billingevent");
+        // Task 023 criterion 4 (2026-12-09): + the IP right subject and the IP family stamp, on the Decision Record only (uac-r2: no R1
+        // producer files a Signal under an IP right).
         decisionRecord.Where(l => l.Key.StartsWith("sprk_regarding", StringComparison.Ordinal))
             .ToDictionary(l => l.Key, l => l.Value)
-            .Should().BeEquivalentTo(signalSubjects);
+            .Should().BeEquivalentTo(new Dictionary<string, string>(signalSubjects)
+            {
+                ["sprk_regardingipright"] = "sprk_ipright",
+                ["sprk_regardingipfamily"] = "sprk_ipfamily",
+            });
+        signalSubjects.Keys.Should().NotContain(["sprk_regardingipright", "sprk_regardingipfamily"]);
         decisionRecord.Should().Contain(new Dictionary<string, string>
         {
             ["sprk_matter"] = "sprk_matter",
             ["sprk_project"] = "sprk_project",
             ["sprk_workassignment"] = "sprk_workassignment",
         });
-        decisionRecord.Should().HaveCount(12);
+        decisionRecord.Should().HaveCount(14);
         decisionRecord.Keys.Should().NotContain("sprk_regardingservicerequest");
     }
 

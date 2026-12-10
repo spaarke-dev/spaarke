@@ -1,0 +1,234 @@
+using System.ServiceModel;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
+using Moq;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
+using Sprk.Bff.Api.Tests.Services.Signals;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 023 criterion 4, slice A (owner option a, 2026-12-09): the Decision Record side of a non-routine IP close.
+/// <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/> builds the record WITHOUT creating it (filed under the right, stamped with
+/// the family, the family as core, owned by the resolver's answer, the acting person attributed, a derived id from the right and the version
+/// read); <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> creates it in ONE transaction with the right's version-conditional update.
+/// The writer's Dataverse doubles are <see cref="DecisionRecordWriterTests.Harness"/>'s. KEEP path: tests/integration/data-mutation (ADR-038).
+/// </summary>
+public sealed class DecisionRecordWriterIpCloseTests
+{
+    private static readonly Guid RightId = Guid.Parse("023c4000-0000-4000-8000-0000000000a1");
+    private static readonly Guid FamilyId = Guid.Parse("023c4000-0000-4000-8000-0000000000f1");
+    private static readonly Guid ReasonId = Guid.Parse("023c4000-0000-4000-8000-0000000000c1");
+    private static readonly Guid StageId = Guid.Parse("023c4000-0000-4000-8000-0000000000d1");
+    private static readonly Guid Caller = Guid.Parse("023c4000-0000-4000-8000-0000000000e1");
+    private static readonly Guid FamilyType = Guid.Parse("023c4000-0000-4000-8000-0000000000b1");
+    private static readonly Guid RightType = Guid.Parse("023c4000-0000-4000-8000-0000000000b2");
+    private const string Version = "1234567";
+
+    private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
+    {
+        var h = new DecisionRecordWriterTests.Harness();
+        h.Rows[("sprk_ipright", RightId)] = new Entity("sprk_ipright", RightId)
+        {
+            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", FamilyId),
+            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", FamilyId),
+        };
+        var catalog = new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1, StringComparer.Ordinal)
+        {
+            ["sprk_ipfamily"] = FamilyType,
+            ["sprk_ipright"] = RightType,
+        };
+        var coreAncestors = new CoreAncestorResolver(
+            h.Entities.Object,
+            (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
+                CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)
+                    .Concat(CoreAncestorResolver.IntermediateRootColumns.Values.SelectMany(c => c.Select(x => x.Column))),
+                StringComparer.OrdinalIgnoreCase)),
+            NullLogger<CoreAncestorResolver>.Instance);
+        var writer = new DecisionRecordWriter(
+            new OntologyWriterDataverseClient(() => h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
+            h.Ownership.Object, coreAncestors, h.Entities.Object, new RecordTypeCatalogStub(catalog),
+            new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero)), h.Log, new GateSharingWorld().Sharing);
+        return (h, writer);
+    }
+
+    private static IpCloseDecisionRecordRequest Close(string reason = "ABANDONED", string version = Version, Guid? caller = null) =>
+        new(RightId, version, ReasonId, reason, StageId, "CLOSED", caller ?? Caller);
+
+    private static UpdateRequest RightUpdate(string? version = Version) => new()
+    {
+        Target = new Entity("sprk_ipright", RightId) { RowVersion = version, ["sprk_lifecycle"] = new OptionSetValue(659490003) },
+        ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+    };
+
+    // ── Build: filed, stamped, attributed, keyed; nothing created ───────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("ABANDONED", "ip-close-abandoned")]
+    [InlineData("WITHDRAWN", "ip-close-withdrawn")]
+    [InlineData("SURRENDERED", "ip-close-surrendered")]
+    [InlineData("STOP_PROSECUTION", "ip-close-stop-prosecution")]
+    public async Task ANonRoutineClose_IsBuiltFiledUnderTheRight_StampedWithItsFamily_AttributedToTheCaller_AndNotCreated(string reason, string code)
+    {
+        var (h, writer) = World();
+
+        var record = await writer.BuildIpCloseDecisionAsync(Close(reason), default);
+
+        var row = record.Create;
+        row.LogicalName.Should().Be("sprk_decisionrecord");
+        row.GetAttributeValue<EntityReference>("sprk_regardingipright").Should().Be(new EntityReference("sprk_ipright", RightId));
+        row.GetAttributeValue<EntityReference>("sprk_regardingipfamily").Should().Be(new EntityReference("sprk_ipfamily", FamilyId),
+            "the family stamp (CoreAncestorLookups) makes the record follow the family's access");
+        row.GetAttributeValue<string>("sprk_corerecordid").Should().Be(FamilyId.ToString("D"));
+        row.GetAttributeValue<EntityReference>("sprk_corerecordtype").Id.Should().Be(FamilyType);
+        row.GetAttributeValue<string>("sprk_actioncode").Should().Be(code);
+        row.GetAttributeValue<OptionSetValue>("sprk_recordclass").Value.Should().Be((int)RecordedDecisionClass.Judgement);
+        // Attribution (uac-r2 condition 6): the acting person resolved server-side, outside the key.
+        row.GetAttributeValue<EntityReference>("sprk_confirmedby").Should().Be(new EntityReference("systemuser", Caller));
+        row.GetAttributeValue<EntityReference>("sprk_createdbyperson")?.Id.Should().Be(Caller);
+        record.RecordId.Should().Be(DecisionRecordWriter.DecisionRecordIdOf(IpCloseDecisionKey.IdOf(RightId, Version)));
+        row.Id.Should().Be(record.RecordId);
+        h.Created.Should().BeEmpty("the record is built for the caller's transaction, never created here");
+        h.OwnerAsks.Should().ContainSingle("the owner comes from uac-r2's resolver, asked once");
+    }
+
+    [Fact]
+    public async Task TheKey_IsTheRightAndTheVersionRead_NotTheCaller_SoARetryOfOneChangeDerivesOneId_AndAnotherChangeAnother()
+    {
+        var (_, writer) = World();
+
+        var first = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        var retryByAnother = await writer.BuildIpCloseDecisionAsync(Close(caller: Guid.NewGuid()), default);
+        var laterChange = await writer.BuildIpCloseDecisionAsync(Close(version: "1234999"), default);
+
+        retryByAnother.RecordId.Should().Be(first.RecordId);
+        laterChange.RecordId.Should().NotBe(first.RecordId);
+    }
+
+    [Theory]
+    [InlineData("EXPIRED")]           // routine: no Decision Record
+    [InlineData("NOT_FILED")]         // routine
+    [InlineData("FIRM_ADDED_REASON")] // a reason the catalog does not map (fail closed, never a guessed code)
+    [InlineData("abandoned")]         // codes are case-sensitive
+    public async Task AReasonWithNoIpCloseCode_IsRefused_BeforeAnyRead(string reason)
+    {
+        var (h, writer) = World();
+
+        var ex = (await writer.Invoking(w => w.BuildIpCloseDecisionAsync(Close(reason), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(DecisionRecordRefusalReason.RecordClassUnderivable);
+        h.OwnerAsks.Should().BeEmpty();
+        h.Entities.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARightWithNoFamily_IsRefusedAsUnfileable()
+    {
+        var (h, writer) = World();
+        h.Rows[("sprk_ipright", RightId)] = new Entity("sprk_ipright", RightId);
+
+        var ex = (await writer.Invoking(w => w.BuildIpCloseDecisionAsync(Close(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().BeOneOf(DecisionRecordRefusalReason.SubjectUnfileable, DecisionRecordRefusalReason.FilingFailed);
+        h.Created.Should().BeEmpty();
+    }
+
+    // ── Commit: one transaction, both or neither ─────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Commit_SendsTheRightsUpdateAndTheRecordsCreate_InOneTransaction_OnTheWritersConnection()
+    {
+        var (h, writer) = World();
+        ExecuteTransactionRequest? sent = null;
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) => sent = (ExecuteTransactionRequest)r)
+            .ReturnsAsync(new ExecuteTransactionResponse());
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+
+        await writer.CommitIpCloseAsync(record, RightUpdate(), default);
+
+        sent.Should().NotBeNull();
+        sent!.Requests.Should().HaveCount(2);
+        sent.Requests[0].Should().BeOfType<UpdateRequest>().Which.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+        sent.Requests[1].Should().BeOfType<CreateRequest>().Which.Target.Id.Should().Be(record.RecordId);
+        h.Created.Should().BeEmpty("the record is created only inside the transaction");
+    }
+
+    public static TheoryData<int, string> TransactionFaults() => new()
+    {
+        { unchecked((int)0x80040237), DecisionRecordRefusalReason.IpCloseAlreadyRecorded }, // retry: the derived id is taken
+        { unchecked((int)0x80060882), DecisionRecordRefusalReason.IpCloseRightChanged },    // the right's version moved
+        { unchecked((int)0x80040220), DecisionRecordRefusalReason.DataverseAccessDenied },
+        { unchecked((int)0x80040265), DecisionRecordRefusalReason.CreateFailed },
+    };
+
+    [Theory]
+    [MemberData(nameof(TransactionFaults))]
+    public async Task Commit_AFaultInEitherRequest_RollsBackBoth_AndIsRefusedWithItsTypedReason(int faultCode, string reason)
+    {
+        var (h, writer) = World();
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = faultCode }, "Test fault"));
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+
+        var ex = (await writer.Invoking(w => w.CommitIpCloseAsync(record, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(reason);
+        h.Created.Should().BeEmpty("a transaction that faults writes neither the right's close nor the record");
+    }
+
+    [Theory]
+    [InlineData(false, Version)]
+    [InlineData(true, null)]
+    public async Task Commit_RefusesAnUpdateThatIsNotVersionConditional_BeforeAnyWrite(bool conditional, string? version)
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate(version);
+        if (!conditional)
+            update.ConcurrencyBehavior = ConcurrencyBehavior.Default;
+
+        (await writer.Invoking(w => w.CommitIpCloseAsync(record, update, default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        h.Org.Verify(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── The catalog ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void EveryNonRoutineSeedReason_HasAnIpCloseCode_AndTheCodesAreAcceptedByNoOtherEntry()
+    {
+        var seed = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "seed-data", "reference",
+            "sprk_ipclosedreason_ref.json")));
+        var rows = seed.RootElement.GetProperty("rows").EnumerateArray();
+        var nonRoutine = rows.Where(r => r.GetProperty("sprk_nonroutine").GetBoolean()).Select(r => r.GetProperty("sprk_code").GetString()!).ToList();
+
+        nonRoutine.Should().BeEquivalentTo(["ABANDONED", "WITHDRAWN", "SURRENDERED", "STOP_PROSECUTION"]);
+        DecisionActionCatalog.IpCloseActionCodeByClosedReason.Keys.Should().BeEquivalentTo(nonRoutine);
+        foreach (var code in DecisionActionCatalog.IpCloseActionCodeByClosedReason.Values)
+        {
+            DecisionActionCatalog.TryGetIpClose(code, out _).Should().BeTrue(code);
+            DecisionActionCatalog.TryGet(code, out _).Should().BeFalse(code);
+            DecisionActionCatalog.TryGetBilling(code, out _).Should().BeFalse(code);
+            DecisionActionCatalog.TryGetRecordProcedure(code, out _).Should().BeFalse(code);
+        }
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (dir is not null && !Directory.Exists(Path.Combine(dir, ".git")) && !File.Exists(Path.Combine(dir, ".git")))
+            dir = Directory.GetParent(dir)?.FullName;
+        return dir ?? throw new InvalidOperationException("Repository root not found.");
+    }
+}

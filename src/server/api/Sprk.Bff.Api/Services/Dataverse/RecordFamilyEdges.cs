@@ -397,6 +397,9 @@ internal static class RecordFamilyEdges
             ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
         foreach (var activity in new[] { Analysis, Communication, Event, "sprk_memo", ToDo })
             rows.AddRange(Secure(activity, ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
+        // Task 023 criterion 4: a Decision Record about a right (a non-routine close) is filed under the right and carries the family
+        // stamp (live spaarkedev1 2026-12-09, Set-IpRegardingSchema.ps1; source sync task 046). Never the Signal (uac-r2, 2026-12-09).
+        rows.AddRange(Secure("sprk_decisionrecord", ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
 
         // --- a service request's own family: ExternalDataService.ServiceRequestRelations at de38296499 (the document's
         // link is above, from DocumentLinkFields) ---

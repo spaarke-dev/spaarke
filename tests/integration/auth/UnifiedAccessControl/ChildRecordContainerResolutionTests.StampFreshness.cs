@@ -71,7 +71,9 @@ public partial class ChildRecordContainerResolutionTests
     public static TheoryData<string, string> EveryIpFamilyRootedSource()
     {
         var data = new TheoryData<string, string>();
-        foreach (var (table, sources) in CoreAncestorResolver.StampSourceColumns)
+        // Task 023 criterion 4: a Decision Record filed under a right is stamped outside the access taxonomy, so the storage resolver
+        // never reads one (CoreAncestorResolver.StampedOutsideAccessTaxonomy): it has no container to refuse.
+        foreach (var (table, sources) in CoreAncestorResolver.StampSourceColumns.Where(t => !CoreAncestorResolver.IsStampedOutsideAccessTaxonomy(t.Key)))
             foreach (var source in sources.Where(s => IsIpFamilyRooted(table, s.Intermediate)))
                 data.Add(table, source.Intermediate);
         return data;
