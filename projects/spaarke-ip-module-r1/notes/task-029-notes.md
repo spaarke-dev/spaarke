@@ -22,6 +22,12 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
 - `Spaarke.Dataverse.Ip.IpRefusalCodes` holds every IP code value; the BFF's `IpErrorCodes` keeps its names and forwards. A source scan fails on an IP code literal in `Sprk.Bff.Api`.
 - `IpNumberPattern` and `IpNumberScope` moved (now public); BFF callers and four test files gained `using Spaarke.Dataverse.Ip;` (namespace-only change).
 
+### Verification (029a)
+
+- BFF hygiene §10: `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, framework-dependent linux-x64, Release, `Compress-Archive -CompressionLevel Optimal`, PDBs included, each from a fresh worktree. origin/master 44,376,200 B (42.32 MiB); base 9091ccf095 44,564,466 B; 029a (2d25340887) 44,587,652 B (42.52 MiB). Slice delta +23 KB; delta against master +0.20 MB (mostly the unmerged IP work branch). No package changes, so no new CVE exposure.
+- Tests: Sprk.Bff.Api.Tests 63,021 passed, 0 failed, 47 skipped; ArchTests 3,411 passed, 3 failed (the known three: ISS-039 seed, Core User linking ratchet, Task 022b). Existing IP tests unchanged apart from `using Spaarke.Dataverse.Ip;`.
+- Guards: no access, secure-list or existing ArchTest entry changed; one new guard file (`IpRuleCoreGuardTests`).
+
 ### Known limits (K)
 
 - K: a computed number cannot be derived from a fixed batch snapshot (its sequence scope depends on facts loaded first), so the registry refuses it `ip_number_undecided`. Imports name their numbers (FR-15), so this is the expected answer, not a gap.
