@@ -173,6 +173,50 @@ eBilling stamps (the owner answered "Yes follow recommendation" to the every-sta
 three", this approves automatic guest flagging and switches on for proven-fresh stamps. P2 and P3 are cleared to build;
 the Worker's `CrossTenantInformation.ReadBasic.All` grant and every live run are still separate owner OKs.
 
+## P3 build decisions (2026-12-10)
+
+P2 merged as `0d7242556a`; the owner said "Yes, start P3". P3 is built from master on branch
+`feat/l2-p3-billing-admin-role` (worktree `C:\tmp\wt-p3`). Master mapping, 2026-12-10:
+- The manifest already carries the build commit (`manifest.json` `sha`), but H9 stores only `BffBuildId`.
+- No C# reads the grants file yet; it is meant to be embedded like `config/secure-record-owner-role.json`.
+- No L2 query reads group teams (`teamtype` 2/3) or filters flagged users.
+
+1. **A new dispatchable handler, H11c** (folder `Handlers/BillingAdminRole`), wired like H11b.
+   - DAG edge: H11c depends on H9, H7b and H11b.
+   - H13 waits on H11c directly.
+2. **It runs only when `InterStepState.EbillingDeployed` is true** (set by H2a). Otherwise it succeeds with a logged
+   skip. A Model 2 run is skipped, as in H11b.
+3. **The grants file is the single source.** `config/billing-admin-role-grants.json` is embedded as an
+   EmbeddedResource, linked, not copied. A test checks the embedded bytes equal the repo file.
+4. **Required ancestors (uac-r2 ruling 5).**
+   - A new `config/bff-required-ancestors.json` lists named required commits; first entry: the placement job #3786,
+     `e92d589816`, as the full SHA.
+   - `publish-bff-artifact.yml` checks out full history and writes a `requiredAncestors` map into `manifest.json`:
+     name → `{ sha, isAncestor }`, computed with `git merge-base --is-ancestor`.
+   - H9 saves the manifest `sha` and `requiredAncestors` in InterStepState.
+   - H11c refuses at a named gate when the map is missing, the entry is missing, or `isAncestor` is false. Remedy:
+     republish the BFF from a master SHA containing #3786 and move the stamp to it.
+   - Builds published before P3 (ACME's 2026.12.09-256 included) have no map, so they fail closed until republished.
+5. **The role itself is never created by L2.** On a stamp it arrives with the managed SpaarkeMaster import (H6). A
+   missing role, or a name/id mismatch, refuses with the remedy "import a SpaarkeMaster carrying the role".
+   - The script's AddSolutionComponent step is not ported.
+6. **`-FlaggedUserPlacementConfirmed` has no L2 equivalent;** checks 1–4 replace it.
+   - A group team holding a granted role or a covered privilege refuses (check 2).
+   - Zero flagged users is fine once check 4 passes.
+7. **Ported in the script's order,** with read-compare-write idempotency, so a second run writes nothing:
+   - step 0 (privilege metadata and depth);
+   - step P (placement pre-check, plus checks 1–2);
+   - check 4;
+   - the Core User pre-check;
+   - step 3 (role privileges, including the Global→Deep Read lowering);
+   - step 4 (D-185 `sprk_ruleset` strip);
+   - step 4b (O-6);
+   - step 6 (verify).
+   Every write is read back.
+8. **Failure handling:** a failed read or a wrong shape is a Resumable failure with a named remedy, or a manual gate,
+   following the H11b pattern. Nothing is repaired in place except the script's own planned changes.
+9. **Review:** two adversarial passes (access work), then uac-r2's gate, then the owner's merge go.
+
 ## P2 build decisions (2026-12-08)
 
 uac-r2's added rules: L2 writes only the three switches; `ExternalAccess__FlaggedOfficeEdit__Enabled` is never written
