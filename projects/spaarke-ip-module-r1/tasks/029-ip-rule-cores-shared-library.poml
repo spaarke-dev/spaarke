@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="029" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>Move the IP rule cores and numbering plan into Spaarke.Dataverse as pure Check/Derive cores for onboarding import (DEF-24, #4043)</title>
+    <phase>1 Patents end to end (write path)</phase>
+    <gate>023 (criterion 4 merged), 024, 025, 026, 035 complete; onboarding's Spaarke.Dataverse/Invariants registry types (RowValues, WriteContext, IReferenceSnapshot, CheckResult, DerivationResult, IRecordInvariantRegistry) present on master and merged into work/spaarke-ip-module-r1</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Moves invariant owners for a write path (ADR-002 one-owner rule) out of the BFF into a shared library, with ArchTest guards; security- and integrity-relevant.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>A cross-library refactor of several invariant owners with a binding external contract (onboarding registry contract §2) and BFF parity; needs judgment about where each core's reads end and its decision begins.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W8</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>023, 024, 025, 026, 035</deps>
+    <tags>bff-api, dataverse, write-path, refactor, shared-library, unit-test, integration-test</tags>
+    <estimated-effort>1-2 days</estimated-effort>
+  </metadata>
+
+  <prompt>Move the IP write-path rule cores out of Sprk.Bff.Api into Spaarke.Dataverse as pure Check/Derive functions in the shapes of onboarding's invariant registry contract, so the BFF create pipeline and onboarding's job import (task 070) both run ONE implementation of each IP invariant. The BFF keeps its routes, caller-identity probes, ownership resolution and storage; it fills a one-row snapshot from its own reads and calls the moved cores.</prompt>
+  <role>SPAARKE platform developer. Expert in the BFF write path (RecordCreationService, RecordTableRules, PreWriteRule) and in ADR-002's one-owner-per-invariant rule.</role>
+  <goal>Every IP invariant (classification and filing type, one family per right, identity key, links incl. required links, status derivation, numbering plan and held-number collision) has exactly one implementation, in Spaarke.Dataverse, called by the BFF pipeline and registrable in IRecordInvariantRegistry; the BFF's behaviour, refusal codes and test results are unchanged.</goal>
+
+  <context>
+    <background>
+Binding design: projects/spaarke-ip-module-r1/notes/design-4043-onboarding-import.md §3 (option A), §7 (uac-r2 ruling), §8 (onboarding's four conditions), §9 (Write and required links), §10 (uac-r2 ruling on ownership, lineage, Write). Binding contract: onboarding's notes/invariant-registry-contract.md §1-§2 (on work/spaarke-data-onboarding-r1).
+
+What moves (pure, no I/O, no clock, no randomness; every read is a fact in IReferenceSnapshot; a core that cannot decide from the snapshot rejects with an `...undecided` reason and never accepts):
+- classification + filing-type validity (task 022: office, IP type, parent rule, required facts);
+- one family per right (task 021);
+- identity key computation (IpIdentity, task 020/021) using the public IpNumberNormalizer;
+- link rules (task 025) incl. ip_link_target_incomplete;
+- REQUIRED-LINK rule: one core whose fact is "links that exist for this right"; the BFF fills it from Dataverse, the job from Dataverse plus the same Released batch's staged link rows. No Migration-only bypass;
+- status derivation (task 023 IpStatusRules: lifecycle and ST.27 from the stage and closed-reason rows). The user-path non-routine-close refusal stays; a closed status on create is allowed only when WriteContext.Principal is Migration AND all landing columns are present AND the batch is Released (uac-r2 §7 (a)-(e));
+- numbering: the plan (IpReferenceNumberAllocator.PlanAsync logic) as a Derive core, and the held-number collision (`ip_number_collision`) as a Check core over a snapshot fact "normalised numbers already held, scoped to the batch's families and offices". Provide the snapshot-FILLING read as a separate, non-core function both hosts call. The alternate key stays the write-time backstop;
+- the second-pass column allowlist for onboarding's updater: sprk_ipfamily.sprk_firstfilingrightid and sprk_ipright.sprk_parentrightid only (uac-r2 §10 C1). Expose it as a constant set from the shared library; the updater itself is onboarding's (task 070).
+
+What stays in the BFF: routes, CallerRecordAccessProbe and other caller probes, RecordOwnershipResolver (onboarding task 035 owns the owner-resolution route and its IP lineage), container storage, Decision Record writing, IpStageChange.
+
+Contract stability (onboarding): IpNumberNormalizer stays public, same namespace or a type-forward, same behaviour. Refusal codes keep their names (ip_number_collision, ip_nonroutine_close_needs_stage_change, ip_required_link_missing, ip_link_target_incomplete, …). Derivations run before checks in RecordCreationService pipeline order, pinned by a guard test.
+    </background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/*.cs (IpRightChecks, IpStatusRules, IpReferenceNumberAllocator, IpIdentity, IpLinkRules, IpRuleRow, classification/filing-type rules)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (IP rows call the moved cores)</file>
+      <file role="new">src/server/shared/Spaarke.Dataverse/Ip/ (the moved cores, the snapshot-filling reads, the second-pass column allowlist)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ip/IpNumberNormalizer.cs (move or type-forward; stays public)</file>
+      <file role="new">tests/Spaarke.ArchTests/IpRuleCoreGuardTests.cs (cores pure: no I/O, clock or random; one implementation per IP invariant; BFF calls the shared core)</file>
+      <file role="new">tests/unit/domain/Ip/ (pure core tests, incl. the Migration closed-on-import cases and staged-links required-link cases)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Dataverse/Invariants/IRecordInvariantRegistry.cs (onboarding T1 shapes)</file>
+      <file role="canonical-reference">onboarding's T1 extraction of RecordCreationService checks (see its invariant-registry-contract.md §1)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="023" status="pending">Criterion 4 (023b) must be merged: status derivation and the non-routine refusal move as they finally stand.</dependency>
+      <dependency task="024" status="done">Allocator.</dependency>
+      <dependency task="025" status="done">Link rules.</dependency>
+      <dependency task="026" status="done">Inventor/ownership rules.</dependency>
+      <dependency task="035" status="pending">Any new inherited-field rule moves with the rest.</dependency>
+      <dependency task="onboarding T1" status="external">Spaarke.Dataverse/Invariants registry types on master.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-002">Scope: every IP invariant. Exactly one implementation, server-side, failing closed; no duplicate check in the job or the BFF after the move.</constraint>
+    <constraint source="design-4043 §8 (onboarding contract §2)">Scope: every moved core. Pure Check/Derive over RowValues, WriteContext, IReferenceSnapshot; no I/O inside a decision; undecidable means reject.</constraint>
+    <constraint source="design-4043 §7, §10 (uac-r2)">Scope: closed-on-import and second-pass columns. Closed status on create only for Migration principal AND landing columns AND Released batch; the user path never reads landing columns as permission (must-fire guard); no BFF route accepts landing columns from a request body (must-fire guard); the second-pass allowlist holds exactly the two columns.</constraint>
+    <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/ and src/server/shared/Spaarke.Dataverse/. Placement Justification in the PR; publish-size delta against a fresh master build recorded (≥ +5 MB needs justification; total ≤ 60 MB).</constraint>
+    <constraint source="ADR-015">Scope: moved cores. No logging of titles, numbers or claims; reasons name codes only.</constraint>
+    <constraint source="ADR-038">Scope: tests. Pure cores under tests/unit/domain/**; BFF behaviour stays covered by the existing integration tests, which must pass unchanged.</constraint>
+    <constraint source="project CLAUDE.md §4">Scope: IpReferenceNumberAllocator and IpNumberNormalizer. Tell the onboarding session before changing a signature or the ip_number_collision refusal.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/spaarke-ip-module-r1/notes/design-4043-onboarding-import.md</file>
+      <file>projects/spaarke-ip-module-r1/notes/task-024-notes.md</file>
+      <file>projects/spaarke-ip-module-r1/notes/task-023-notes.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the gate: onboarding's Invariants types are on master and merged here. If not, STOP and report.</step>
+    <step order="2">Inventory every IP PreWriteRule and split each into its read (snapshot fill, stays host-side) and its decision (pure core, moves).</step>
+    <step order="3">Move the decisions into Spaarke.Dataverse/Ip; make the BFF rules fill a one-row snapshot and call them; keep codes and order.</step>
+    <step order="4">Add the held-numbers snapshot read, the staged-links fact, the Migration closed-on-import condition and the second-pass column allowlist.</step>
+    <step order="5">ArchTest guards with must-fire and must-not-fire controls; domain tests; full IP integration suite unchanged and green; build; publish size.</step>
+    <step order="6">Notes: notes/task-029-notes.md, including a table of moved cores with their registry registration names for onboarding task 070. Send onboarding the table.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a rule cannot be split into a host read and a pure decision without changing a refusal code, response shape or rule order, STOP and report the rule and the reason.</trigger>
+    <trigger>If moving a core requires touching an access-control type owned by unified-access-control-r2 (RecordOwnershipResolver, SecureChild*/SecureRoot*, CallerWriteAuthorization), STOP: that needs uac-r2's agreement.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>design-4043 §3: the IP invariants exist only as internal BFF types (Services/Ip/*); onboarding's T1 registry (Spaarke.Dataverse/Invariants) is the sanctioned shared home; IpNumberNormalizer is already public.</existing>
+    <extension>The existing BFF cores are moved, not duplicated: the BFF stays the first caller (contract §1). No new service, endpoint or DI registration beyond the registry registration onboarding's contract defines.</extension>
+    <cost-of-doing-nothing>Onboarding's job cannot import IP families, rights or links without either a second copy of every IP invariant (breaks ADR-002) or bulk load on the BFF hot path; customer IP data cannot be migrated (DEF-24, #4043).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Dataverse/Ip/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ip/ (callers of the moved cores)</output>
+    <output type="test">tests/Spaarke.ArchTests/IpRuleCoreGuardTests.cs</output>
+    <output type="test">tests/unit/domain/Ip/</output>
+    <output type="docs">projects/spaarke-ip-module-r1/notes/task-029-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each IP invariant listed in the background has exactly one implementation, in Spaarke.Dataverse; an ArchTest fails if a second implementation of an IP refusal code appears in Sprk.Bff.Api (must-fire and must-not-fire controls).</criterion>
+    <criterion testable="true">Moved cores are pure: an ArchTest fails on any I/O, Dataverse client, TimeProvider/DateTime.Now, Random or Guid.NewGuid use inside them (controls included).</criterion>
+    <criterion testable="true">An undecidable snapshot (a missing fact) gives a reject with an `...undecided` reason, never an accept (domain test per core).</criterion>
+    <criterion testable="true">Every existing IP integration and data-mutation test passes unchanged: same status codes, refusal codes and bodies, same rule order (derivations before checks, pinned by a guard test).</criterion>
+    <criterion testable="true">Numbering: the plan is a Derive core and the collision a Check core over the held-numbers fact; the snapshot-filling read exists and is called by the BFF; ip_number_collision is unchanged.</criterion>
+    <criterion testable="true">Required links: a right whose required link exists only among the same Released batch's staged links passes; one whose link is staged in a DIFFERENT batch or nowhere is refused ip_required_link_missing; the BFF path (no staged links) behaves as before.</criterion>
+    <criterion testable="true">Closed on create: allowed only with WriteContext.Principal = Migration AND all landing columns AND a Released batch; refused for a Person principal with landing columns present (must-fire), for Migration without landing columns, and for an unreleased batch. The BFF create path still refuses a non-routine close with ip_nonroutine_close_needs_stage_change.</criterion>
+    <criterion testable="true">Negative: no BFF route accepts the landing columns from a request body (guard with must-fire control).</criterion>
+    <criterion testable="true">The second-pass column allowlist exposes exactly sprk_ipfamily.sprk_firstfilingrightid and sprk_ipright.sprk_parentrightid (test pins the set).</criterion>
+    <criterion testable="true">IpNumberNormalizer stays public with unchanged behaviour (existing normaliser tests pass; any move uses a type-forward or the old namespace).</criterion>
+    <criterion testable="true">BFF builds; ArchTests show only the known #3954 failures; publish-size delta recorded.</criterion>
+    <criterion testable="true">notes/task-029-notes.md lists every moved core with its registration name and snapshot facts, and it has been sent to the onboarding session.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. The extraction PR goes to uac-r2 for review before merge (design-4043 §7).</protocol>
+  </execution>
+</task>

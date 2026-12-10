@@ -30,6 +30,7 @@
 | 026 | Inventor and ownership write rules with inheritance flags (FR-13) | 1 | ✅ [done] | 021, 014 | W5 |
 | 027 | IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27) | 1 | 🔲 [open] | 024, 016 | W6 |
 | 028 | IP lookup endpoints: valid offices, filing types, allowed parents, inventor matches (FR-13, FR-25) | 1 | 🔲 [open] | 022, 026 | W7 |
+| 029 | Move IP rule cores and numbering plan into Spaarke.Dataverse for onboarding import (DEF-24, #4043) | 1 | 🔲 [open] | 023, 024, 025, 026, 035, onboarding T1 types on master | W8 |
 | 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | ✅ [accepted by uac-r2 2026-12-09; access-column FLS on 046 (DEF-12); release gate C3 until 046] | 021, 015 | W5 |
 | 031 | Ethical walls on the family, external grants, per-child revocation (FR-16) | 1 | 🔲 [open] | 030 | W7 |
 | 032 | Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17) | 1 | ✅ [merged + uac-r2 accepted 2026-12-10 incl. 032c storage like matters (owner); communication association vocabulary deferred as 032b, DEF-21 #4023] | 015, 030 | W7 |
