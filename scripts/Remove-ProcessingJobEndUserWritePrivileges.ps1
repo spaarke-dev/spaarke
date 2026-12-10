@@ -493,11 +493,11 @@ try {
             $humans = @{}; $disabled = @{}; $apps = @{}; $teams = @{}
             # The root's own members are read by roleid as well, however its parentrootroleid is set.
             foreach ($c in @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RootId or roleid eq $RootId").value)) {
-                $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,applicationid,isdisabled),teamroles_association(`$select=teamid,teamtype)"
+                $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,applicationid,isdisabled,accessmode),teamroles_association(`$select=teamid,teamtype)"
                 Assert-ExpandComplete $rr @('systemuserroles_association', 'teamroles_association') "role $($c.roleid)"
                 foreach ($u in $rr.systemuserroles_association) {
                     $uid = "$($u.systemuserid)".ToLowerInvariant()
-                    if ($u.applicationid) { $apps[$uid] = $true }
+                    if ($u.applicationid -or $u.accessmode -eq 3) { $apps[$uid] = $true }   # accessmode 3 = the platform support account, not a person
                     elseif ($u.isdisabled) { $disabled[$uid] = $true }
                     else { $humans[$uid] = $true }
                 }
@@ -511,10 +511,10 @@ try {
                 # the membership cannot be fully read. Such a team is never counted as zero humans; a non-admin holder fails U1 on it.
                 if ($teams[$tid] -in @(2, 3)) { $groupTeams.Add("group team $tid (teamtype $($teams[$tid])): members not fully listable") }
                 try {
-                    $tm = Invoke-DvGet "teams($tid)?`$expand=teammembership_association(`$select=systemuserid,applicationid,isdisabled)"
+                    $tm = Invoke-DvGet "teams($tid)?`$expand=teammembership_association(`$select=systemuserid,applicationid,isdisabled,accessmode)"
                     Assert-ExpandComplete $tm @('teammembership_association') "team $tid"
                     # Every non-application member counts, enabled or disabled: the rule is "members are only application users".
-                    $teamHumans += @($tm.teammembership_association | Where-Object { -not $_.applicationid }).Count
+                    $teamHumans += @($tm.teammembership_association | Where-Object { -not $_.applicationid -and $_.accessmode -ne 3 }).Count
                 }
                 catch {
                     # Fail closed: a membership that cannot be read is never counted as "no humans". U2 fails on it.
