@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -31,6 +32,7 @@ using Sprk.Bff.Api.Tests.Mocks;
 using Sprk.Bff.Api.Tests.Services.Compose;
 using Sprk.Bff.Api.Tests.Shared.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 // Services.Jobs also declares a JobStatus, which collides with Models.Office.JobStatus this file uses throughout.
 using JobSubmissionService = Sprk.Bff.Api.Services.Jobs.JobSubmissionService;
@@ -481,8 +483,64 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// Task 080: the owner-team resolver every Office create consults. Registered in place of the real one (which
     /// would read the doubled <see cref="IDataverseService"/>, get nothing back, and correctly refuse every create).
     /// Tests about ownership set <see cref="RecordOwnershipResolverDouble.TeamId"/> and read its requests.
+    /// In shared-host mode (<see cref="EnableSharedHost"/>) every test gets a fresh one; <see cref="UseOwnership"/> swaps in a test's own.
     /// </summary>
-    public RecordOwnershipResolverDouble Ownership { get; } = new();
+    public RecordOwnershipResolverDouble Ownership { get; private set; } = new();
+
+    // ── Shared-host mode (bff-test-host-sharing-r1 task 010) ──────────────────────────────────────────────────────────────
+    // Off unless a derived factory's shared-mode constructor calls EnableSharedHost; then the host is built once for a test
+    // class and the state below is reset before every test. Without it, nothing here changes what the host registers.
+
+    private SharedHostFixture? _sharedHost;
+    private ResettableDistributedCache? _distributedCache;
+    private IServiceProvider? _hostServices;
+
+    // The registered IRecordOwnershipResolver in shared mode: forwards to the current Ownership. Never unset (not created
+    // through SharedHostFixture.CreateSlot), because the owner-team question is asked by every create, in every test.
+    private readonly Slot<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver> _ownershipForwarder = new();
+
+    /// <summary>
+    /// Shared-host mode for a derived factory used as a class (or collection) fixture: registers with <paramref name="sharedHost"/>
+    /// the resets of the per-test state this base factory owns, so one host serves every test of the class.
+    /// </summary>
+    /// <remarks>
+    /// <para>Reset before every test (<see cref="SharedHostFixture.BeginTest"/>):</para>
+    /// <list type="bullet">
+    /// <item><see cref="Ownership"/> — a fresh double: tests set its answer and read the questions it was asked.</item>
+    /// <item><c>IDistributedCache</c> — emptied: it holds what one test writes and a later one must not read: the
+    /// <c>IdempotencyFilter</c>'s replayable responses (tests reuse header keys such as <c>same-key</c>) and, under
+    /// <c>ITenantCache</c>, the finalization worker's "processed" marks (<c>MarkFinalizationProcessedAsync</c>).</item>
+    /// <item><c>IMemoryCache</c> — cleared: in-process caches (endpoint responses, access snapshots) keyed by ids a test chose.</item>
+    /// </list>
+    /// <para>Per-test identity needs no reset: <see cref="TestAuthHandler"/> reads it from each request (<c>X-Test-Oid</c>,
+    /// <c>X-Test-Unauthenticated</c>), so a test sets it on its own client.</para>
+    /// <para>Call it from the derived constructor, before the host is built (the first <c>CreateClient()</c>).</para>
+    /// </remarks>
+    protected void EnableSharedHost(SharedHostFixture sharedHost)
+    {
+        _sharedHost = sharedHost;
+        _ownershipForwarder.Set(Ownership);
+        sharedHost.Register(() => UseOwnership(new RecordOwnershipResolverDouble()));
+        sharedHost.Register(() => _distributedCache?.Reset());
+        sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>()
+            as MemoryCache)?.Clear());
+    }
+
+    /// <summary>
+    /// Shared-host mode: makes <paramref name="ownership"/> the owner-team resolver for the rest of the current test (the next
+    /// test starts with a fresh one). The per-test host registers <see cref="Ownership"/> as built, so this is shared mode only.
+    /// </summary>
+    public void UseOwnership(RecordOwnershipResolverDouble ownership)
+    {
+        if (_sharedHost is null)
+        {
+            throw new InvalidOperationException(
+                "UseOwnership is for the shared-host mode; a per-test host is configured through its Ownership property.");
+        }
+
+        Ownership = ownership;
+        _ownershipForwarder.Set(ownership);
+    }
 
     /// <summary>
     /// Task 151: the registry double's answer to "is this a real entity?" — true for the LOGICAL name of an
@@ -580,7 +638,9 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(dict!);
         });
 
-        return base.CreateHost(builder);
+        var host = base.CreateHost(builder);
+        _hostServices = host.Services; // shared-host mode clears its IMemoryCache between tests
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -622,7 +682,8 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
             services.AddSingleton<IGraphClientFactory, FakeGraphClientFactory>();
 
             services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
-            services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(Ownership);
+            services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(
+                _sharedHost is null ? Ownership : _ownershipForwarder.Proxy);
 
             // Add test authentication
             services.AddAuthentication("Test")
@@ -630,6 +691,16 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
 
             // Use in-memory cache for testing
             services.AddDistributedMemoryCache();
+
+            // Shared-host mode: the same in-memory distributed cache (behind the same metrics decorator CacheModule adds), but
+            // one the fixture can empty between tests (EnableSharedHost).
+            if (_sharedHost is not null)
+            {
+                _distributedCache = new ResettableDistributedCache();
+                services.RemoveAll<IDistributedCache>();
+                services.AddSingleton<IDistributedCache>(
+                    new Sprk.Bff.Api.Infrastructure.Cache.MetricsDistributedCache(_distributedCache));
+            }
 
             // Configure rate limiting for tests
             services.Configure<OfficeRateLimitOptions>(options =>
@@ -820,6 +891,40 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
             });
         });
     }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 010: the in-memory <see cref="IDistributedCache"/> a shared Office host registers — the same
+/// <see cref="MemoryDistributedCache"/> the per-test host uses, behind a forwarder whose <see cref="Reset"/> replaces it with an
+/// empty one (<see cref="MemoryDistributedCache"/> has no clear). Process-local: one field of this object.
+/// </summary>
+internal sealed class ResettableDistributedCache : IDistributedCache
+{
+    private MemoryDistributedCache _current = New();
+
+    /// <summary>Empties the cache: every later call goes to a new, empty one.</summary>
+    public void Reset() => Volatile.Write(ref _current, New());
+
+    private static MemoryDistributedCache New() => new(Options.Create(new MemoryDistributedCacheOptions()));
+
+    private MemoryDistributedCache Current => Volatile.Read(ref _current);
+
+    public byte[]? Get(string key) => Current.Get(key);
+
+    public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Current.GetAsync(key, token);
+
+    public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => Current.Set(key, value, options);
+
+    public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+        Current.SetAsync(key, value, options, token);
+
+    public void Refresh(string key) => Current.Refresh(key);
+
+    public Task RefreshAsync(string key, CancellationToken token = default) => Current.RefreshAsync(key, token);
+
+    public void Remove(string key) => Current.Remove(key);
+
+    public Task RemoveAsync(string key, CancellationToken token = default) => Current.RemoveAsync(key, token);
 }
 
 /// <summary>
@@ -2274,13 +2379,72 @@ public sealed class OfficeVersionSaveWorld
 /// one <see cref="OfficeVersionSaveWorld"/>. Everything else (auth handler, config, the
 /// <see cref="CallerRecordAccessProbe"/> grant, the non-securable registry) is task 016's fixture, unchanged.
 /// </summary>
-public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
+/// <remarks>
+/// <para><b>Two modes.</b> <c>new OfficeVersionSaveTestWebAppFactory(world)</c> is one host bound to one world, built per test
+/// (unchanged). The protected parameterless constructor is the <b>shared-host mode</b> (bff-test-host-sharing-r1 task 010): one
+/// host per test class, as its <c>IClassFixture</c>, with every test on its own world — see <see cref="OfficeVersionSaveTestWebAppFactory()"/>.
+/// xUnit builds a class fixture through its only public constructor, so a class fixture is <see cref="OfficeVersionSaveSharedHost"/>
+/// or a class-specific fixture derived from this factory.
+/// The doubles are the same in both modes; they read <see cref="World"/> when they are called, not when the host is built.</para>
+/// </remarks>
+public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, ISharedHostFixture
 {
-    private readonly OfficeVersionSaveWorld _world;
+    private readonly OfficeVersionSaveWorld? _world;        // per-test mode: the one world the host serves
+    private readonly Slot<OfficeVersionSaveWorld>? _worlds; // shared-host mode: the current test's world
 
     public OfficeVersionSaveTestWebAppFactory(OfficeVersionSaveWorld world)
     {
         _world = world;
+        SharedHost = new SharedHostFixture(GetType());
+    }
+
+    /// <summary>
+    /// Shared-host mode: one host for every test of the class that takes the fixture (<see cref="OfficeVersionSaveSharedHost"/>, or
+    /// a class-specific fixture derived from this factory) as its <c>IClassFixture</c> and derives from
+    /// <c>SharedHostTest&lt;TFixture&gt;</c> (copy <c>OfficeVersionSaveRevertTests</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Per test.</b> The test calls <see cref="UseNewWorld"/> (or <see cref="UseWorld"/>) before its first request and
+    /// then works exactly as with a per-test host: seed the world, <c>CreateClient()</c>, assert on the world.</para>
+    /// <para><b>Reset before every test</b> (<see cref="SharedHostFixture.BeginTest"/>, called by <c>SharedHostTest</c>):</para>
+    /// <list type="bullet">
+    /// <item>The world is unset — a request made before the test sets its own fails with <see cref="SlotNotSetException"/>
+    /// instead of reading the previous test's rows, jobs and SPE items.</item>
+    /// <item>Through the base factory (<see cref="OfficeTestWebAppFactory.EnableSharedHost"/>): the ownership double, the
+    /// distributed cache (idempotency replays, finalization "processed" marks) and the memory cache.</item>
+    /// </list>
+    /// <para>The Dataverse, SPE, access and Service Bus doubles need no reset: they hold nothing, and forward every call to the
+    /// current <see cref="World"/>. A class that needs more services than this host registers derives a fixture of its own
+    /// from this one (an override of <c>ConfigureWebHost</c> that calls the base first) and registers its own resets with
+    /// <see cref="SharedHost"/> — for example <c>OfficeVersionSaveNarrowingHost</c>.</para>
+    /// <para>A test whose assertion is about the host's start-up keeps a host of its own (<c>// Keeps its own host: …</c>).</para>
+    /// </remarks>
+    protected OfficeVersionSaveTestWebAppFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        _worlds = SharedHost.CreateSlot<OfficeVersionSaveWorld>();
+        EnableSharedHost(SharedHost);
+    }
+
+    /// <summary>The reset registry and overlap guard; used only in the shared-host mode.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>The world the host's doubles read: the constructor's in per-test mode, the current test's in shared-host mode.</summary>
+    public OfficeVersionSaveWorld World => _world ?? _worlds!.Current;
+
+    /// <summary>Shared-host mode: gives the current test a fresh world and returns it.</summary>
+    public OfficeVersionSaveWorld UseNewWorld() => UseWorld(new OfficeVersionSaveWorld());
+
+    /// <summary>Shared-host mode: makes <paramref name="world"/> the current test's world and returns it.</summary>
+    public OfficeVersionSaveWorld UseWorld(OfficeVersionSaveWorld world)
+    {
+        if (_worlds is null)
+        {
+            throw new InvalidOperationException("This factory was built for one world; UseWorld is for the shared-host mode.");
+        }
+
+        _worlds.Set(world);
+        return world;
     }
 
     /// <summary>
@@ -2329,71 +2493,71 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
 
         builder.ConfigureTestServices(services =>
         {
-            var world = _world;
+            // Every double reads World when it is CALLED (the current test's world in shared-host mode).
 
             var dataverse = new Mock<IDataverseService>();
             dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
             dataverse
                 .Setup(d => d.CreateDocumentAsync(It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((CreateDocumentRequest r, CancellationToken _) => world.CreateDocument(r));
+                .ReturnsAsync((CreateDocumentRequest r, CancellationToken _) => World.CreateDocument(r));
             dataverse
                 .Setup(d => d.UpdateDocumentAsync(It.IsAny<string>(), It.IsAny<UpdateDocumentRequest>(), It.IsAny<CancellationToken>()))
-                .Callback((string id, UpdateDocumentRequest u, CancellationToken _) => world.ApplyUpdate(id, u))
+                .Callback((string id, UpdateDocumentRequest u, CancellationToken _) => World.ApplyUpdate(id, u))
                 .Returns(Task.CompletedTask);
             dataverse
                 .Setup(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string id, CancellationToken _) => world.ReadDocument(id));
+                .ReturnsAsync((string id, CancellationToken _) => World.ReadDocument(id));
             // Task 138: an email's attachment children (the loose mock answered an empty list before, so nothing else changes).
             dataverse
                 .Setup(d => d.GetDocumentsByParentAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Guid parentId, CancellationToken _) => world.ChildrenOf(parentId));
+                .ReturnsAsync((Guid parentId, CancellationToken _) => World.ChildrenOf(parentId));
             dataverse
                 .Setup(d => d.CreateProcessingJobAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((object job, CancellationToken _) => world.RecordJob(job));
+                .ReturnsAsync((object job, CancellationToken _) => World.RecordJob(job));
             dataverse
                 .Setup(d => d.GetProcessingJobByIdempotencyKeyAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string key, CancellationToken _) => world.FindJobByIdempotencyKey(key));
+                .ReturnsAsync((string key, CancellationToken _) => World.FindJobByIdempotencyKey(key));
             // Task 121: the save's duplicate lookup is the CALLER's newest job under the key.
             dataverse
                 .Setup(d => d.GetCallersProcessingJobByIdempotencyKeyAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string key, string oid, CancellationToken _) => world.FindCallersJobByIdempotencyKey(key, oid));
+                .ReturnsAsync((string key, string oid, CancellationToken _) => World.FindCallersJobByIdempotencyKey(key, oid));
             // Task 060: the job read the status endpoint makes when it has no copy of its own. Unset before, so the loose
             // mock answered null and the read was never exercised against a row the save had written.
             dataverse
                 .Setup(d => d.GetProcessingJobAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Guid id, CancellationToken _) => world.ReadJob(id));
+                .ReturnsAsync((Guid id, CancellationToken _) => World.ReadJob(id));
             // Task 039: the job's status is state the save path WRITES (Failed / Completed) and later READS back
             // through the idempotency lookup, so the world records it rather than letting the loose mock drop it.
             dataverse
                 .Setup(d => d.UpdateProcessingJobAsync(It.IsAny<Guid>(), It.IsAny<object>(), It.IsAny<CancellationToken>()))
-                .Callback((Guid id, object update, CancellationToken _) => world.UpdateJob(id, update))
+                .Callback((Guid id, object update, CancellationToken _) => World.UpdateJob(id, update))
                 .Returns(Task.CompletedTask);
             dataverse
                 .Setup(d => d.RetrieveByAlternateKeyAsync(
                     "sprk_document", It.IsAny<Microsoft.Xrm.Sdk.KeyAttributeCollection>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string _, Microsoft.Xrm.Sdk.KeyAttributeCollection keys, string[] _, CancellationToken _) =>
-                    world.RetrieveDocumentByItemId((string)keys["sprk_graphitemid"]));
+                    World.RetrieveDocumentByItemId((string)keys["sprk_graphitemid"]));
             // ebilling-r1 task 095: the communication found by Message-ID (none unless a test registers one, as before).
             dataverse
                 .Setup(d => d.GetCommunicationByInternetMessageIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string messageId, CancellationToken _) => world.CommunicationsByMessageId.TryGetValue(messageId, out var id)
+                .ReturnsAsync((string messageId, CancellationToken _) => World.CommunicationsByMessageId.TryGetValue(messageId, out var id)
                     ? new Microsoft.Xrm.Sdk.Entity("sprk_communication", id)
                     : null);
             dataverse
                 .Setup(d => d.UpdateAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-                .Callback((string _, Guid id, Dictionary<string, object> fields, CancellationToken _) => world.ApplyGenericUpdate(id, fields))
+                .Callback((string _, Guid id, Dictionary<string, object> fields, CancellationToken _) => World.ApplyGenericUpdate(id, fields))
                 .Returns(Task.CompletedTask);
             // Task 024: answers the content-dedup canonical lookup from the world (empty for every other query,
             // as before), so the editable LINK a byte-identical "Save as new document" writes is observable.
             dataverse
                 .Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => world.RetrieveMultiple(query));
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => World.RetrieveMultiple(query));
             // Task 080 review (F1): the secure-record read RecordContainerResolver makes. Null for anything the world
             // has not registered as secure — the loose mock's previous answer, so no other test changes.
             dataverse
                 .Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string entity, Guid id, string[] columns, CancellationToken _) =>
-                    world.RetrieveRecord(entity, id)
+                    World.RetrieveRecord(entity, id)
                     // Task 155: the resolver's owningbusinessunit read for a non-securable target. An empty row (no
                     // owning business unit) keeps the save on the configured default, as before.
                     ?? (columns.Contains("owningbusinessunit") && !columns.Contains("sprk_issecure")
@@ -2405,17 +2569,17 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
             var securable = new Mock<ISecurableEntityRegistry>();
             securable
                 .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => world.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
+                .ReturnsAsync(() => World.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
             securable
                 .Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
-                .ReturnsAsync(() => world.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
+                .ReturnsAsync(() => World.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
             // task 151: ONE question — securable if the world holds a secure record of that entity; otherwise a
             // real entity only by LOGICAL name, as the real registry answers.
             securable
                 .Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(
                     name,
-                    isSecurable: n => world.SecureRecords.Keys.Any(k => k.Entity == n),
+                    isSecurable: n => World.SecureRecords.Keys.Any(k => k.Entity == n),
                     isKnown: OfficeTestWebAppFactory.IsAssociationLogicalName));
             services.RemoveAll<ISecurableEntityRegistry>();
             services.AddSingleton(securable.Object);
@@ -2441,7 +2605,7 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
                 null!);
             spe.Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string driveId, string path, Stream content, CancellationToken _) =>
-                    (FileHandleDto?)world.PutByPath(driveId, path, OfficeVersionSaveWorld.ReadAll(content)));
+                    (FileHandleDto?)World.PutByPath(driveId, path, OfficeVersionSaveWorld.ReadAll(content)));
             // Task 025: OfficeStorageUploader now always calls THIS explicit-conflictBehavior overload (the
             // create path passes Fail by default, Rename for "Keep both") — the 4-arg mock above is kept for
             // any other caller, but is no longer reachable from the Office save path.
@@ -2449,35 +2613,35 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(),
                     It.IsAny<ConflictBehavior>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string driveId, string path, Stream content, ConflictBehavior conflictBehavior, CancellationToken _) =>
-                    (FileHandleDto?)world.PutByPathWithConflictBehavior(driveId, path, OfficeVersionSaveWorld.ReadAll(content), conflictBehavior));
+                    (FileHandleDto?)World.PutByPathWithConflictBehavior(driveId, path, OfficeVersionSaveWorld.ReadAll(content), conflictBehavior));
             // Task 171: the version is written APP-ONLY (the route's write gate decided; the pointer is verified first).
             spe.Setup(s => s.ReplaceFileContentAsync(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string driveId, string itemId, Stream content, string? _, CancellationToken _) =>
-                    world.PutByItemId(driveId, itemId, OfficeVersionSaveWorld.ReadAll(content)));
+                    World.PutByItemId(driveId, itemId, OfficeVersionSaveWorld.ReadAll(content)));
             spe.Setup(s => s.GetItemCreatorAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string driveId, string itemId, CancellationToken _) => world.ItemCreator(driveId, itemId));
+                .ReturnsAsync((string driveId, string itemId, CancellationToken _) => World.ItemCreator(driveId, itemId));
             spe.Setup(s => s.GetQuickXorHashAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, string itemId, CancellationToken _) => world.LiveHash(itemId));
+                .ReturnsAsync((string _, string itemId, CancellationToken _) => World.LiveHash(itemId));
             // Task 047: a version save's duplicate check reads the item's CURRENT content to confirm the document still
             // holds what the completed job wrote.
             spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, string itemId, CancellationToken _) => world.Download(itemId));
+                .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Download(itemId));
             spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, string itemId, CancellationToken _) => world.Delete(itemId));
+                .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Delete(itemId));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 
             var access = new Mock<IAccessDataSource>();
             access
                 .Setup(a => a.GetUserAccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string userId, string resourceId, string? _, CancellationToken _) => world.Access(userId, resourceId));
+                .ReturnsAsync((string userId, string resourceId, string? _, CancellationToken _) => World.Access(userId, resourceId));
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton(access.Object);
 
             services.RemoveAll<OfficeJobQueue>();
             services.AddScoped(sp => new OfficeJobQueue(
-                FinalizationBus(world, sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), sp.GetRequiredService<IConfiguration>()),
+                FinalizationBus(() => World, sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(), sp.GetRequiredService<IConfiguration>()),
                 Options.Create(new ServiceBusOptions()),
                 sp.GetRequiredService<ILogger<OfficeJobQueue>>()));
         });
@@ -2495,7 +2659,7 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
     /// disposed, so it and the derived host stayed in memory for the rest of the test run.
     /// </remarks>
     private static ServiceBusClient FinalizationBus(
-        OfficeVersionSaveWorld world, Sprk.Bff.Api.Infrastructure.Cache.ITenantCache cache, IConfiguration configuration)
+        Func<OfficeVersionSaveWorld> world, Sprk.Bff.Api.Infrastructure.Cache.ITenantCache cache, IConfiguration configuration)
     {
         var sender = new Mock<ServiceBusSender>();
         sender
@@ -2504,15 +2668,25 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
             // and added about 1.8 s to each test that queues a finalization.
             .Returns(async (ServiceBusMessage message, CancellationToken _) =>
             {
-                world.OnFinalizationSend?.Invoke(message.Body.ToString());
-                var messageKey = world.RecordFinalization(message.Body.ToString());
-                if (world.WorkersFinishInstantly && messageKey is not null)
+                var current = world();
+                current.OnFinalizationSend?.Invoke(message.Body.ToString());
+                var messageKey = current.RecordFinalization(message.Body.ToString());
+                if (current.WorkersFinishInstantly && messageKey is not null)
                     await MarkProcessedAsync(cache, configuration, messageKey);
             });
         var serviceBus = new Mock<ServiceBusClient>();
         serviceBus.Setup(c => c.CreateSender(It.IsAny<string>())).Returns(sender.Object);
         return serviceBus.Object;
     }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 010: <see cref="OfficeVersionSaveTestWebAppFactory"/> in its shared-host mode, as a class fixture
+/// (xUnit needs a fixture type with one public constructor). A test class that needs nothing beyond the version-save world takes
+/// this one; a class that registers more derives its own fixture from <see cref="OfficeVersionSaveTestWebAppFactory"/>.
+/// </summary>
+public sealed class OfficeVersionSaveSharedHost : OfficeVersionSaveTestWebAppFactory
+{
 }
 
 // =====================================================================================================
