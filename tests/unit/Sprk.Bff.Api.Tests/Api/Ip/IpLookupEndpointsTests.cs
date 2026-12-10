@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Ip;
@@ -34,7 +35,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ip;
 /// office), plus the firm's hide and rename (the contract names them), the single-office derivation and the same-office 400 (distinct branches of
 /// the parent rule), the inventor employer scoping and the unasked secured columns (NFR-04, a security property), and no name in a log (ADR-015).
 /// </remarks>
-public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
+public class IpLookupEndpointsTests : SharedHostTest<IpLookupEndpointsTests.IpLookupHostFixture>, IClassFixture<IpLookupEndpointsTests.IpLookupHostFixture>
 {
     private const long Patent = 659490000;
 
@@ -43,9 +44,42 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
     private static readonly Guid EmployerOne = Guid.Parse("e0280000-0000-4000-8000-000000000001");
     private static readonly Guid EmployerTwo = Guid.Parse("e0280000-0000-4000-8000-000000000002");
 
-    private readonly CustomWebAppFactory _factory;
+    private readonly IpLookupHostFixture _factory;
 
-    public IpLookupEndpointsTests(CustomWebAppFactory factory) => _factory = factory;
+    public IpLookupEndpointsTests(IpLookupHostFixture factory) : base(factory) => _factory = factory;
+
+    /// <summary>
+    /// One BFF host for the whole class (bff-test-host-sharing-r1 FR-12). The two doubles the hosted tests vary are registered ONCE, as
+    /// <see cref="Slot{T}"/>s the host forwards to; each test sets the one it needs and <see cref="SharedHostFixture.BeginTest"/> unsets both
+    /// before the next test. <see cref="IDataverseUserClient"/> is an interface, so the slot's proxy is registered. <see cref="CallerRecordAccessProbe"/>
+    /// is a class, so it is registered as a transient factory over <see cref="Slot{T}.Current"/>: the filter and the handlers resolve it from the
+    /// request's services, so every request gets the test's probe, and a request made with no probe set fails loudly (<see cref="SlotNotSetException"/>).
+    /// </summary>
+    public sealed class IpLookupHostFixture : CustomWebAppFactory, ISharedHostFixture
+    {
+        public IpLookupHostFixture()
+        {
+            SharedHost = new SharedHostFixture(GetType());
+            UserSlot = SharedHost.CreateSlot<IDataverseUserClient>();
+            ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+        }
+
+        public SharedHostFixture SharedHost { get; }
+
+        public Slot<IDataverseUserClient> UserSlot { get; }
+
+        public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IDataverseUserClient>(UserSlot.Proxy);
+                services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
+            });
+        }
+    }
 
     // =====================================================================================
     // Filing types (FR-25)
@@ -470,11 +504,9 @@ public class IpLookupEndpointsTests : IClassFixture<CustomWebAppFactory>
 
     private HttpClient HostedClient(FakeUser user, CallerRecordAccessProbe probe)
     {
-        var client = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.AddSingleton<IDataverseUserClient>(user);
-            services.AddSingleton(probe);
-        })).CreateClient();
+        _factory.UserSlot.Set(user);
+        _factory.ProbeSlot.Set(probe);
+        var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         return client;
     }
