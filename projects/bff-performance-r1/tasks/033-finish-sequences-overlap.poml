@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="033" project="bff-performance-r1">
+  <metadata>
+    <title>Overlap steps in every Create wizard Finish sequence</title>
+    <phase>3 Wizard Finish</phase>
+    <gate>after 032; uac-r2 review before merge</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx across 6 consumers of a shared helper</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change across six wizard sequences with ordering and dependency judgement; uac-r2 review</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>032</deps>
+    <tags>typescript, frontend, react, testing</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Update each Create wizard's Finish sequence to start every step as soon as its own inputs exist: the email send without wizard files right after the record, a send that attaches wizard files right after those documents, Create Matter's two sends together, and nav-prop discovery during uploads (spec FR-03, owner 2026-12-08).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Create wizards in @spaarke/ui-components and Spaarke.AI.Widgets.</role>
+  <goal>Create Matter, Project, Event, Work Assignment and To Do Finish sequences and the Analysis wizard widget overlap independent steps, keep result order and warnings, use the new onProgress contract, and pass their tests plus a 3-file test each; uac-r2 has reviewed concurrent document create/attach under one parent.</goal>
+
+  <context>
+    <background>Assessment §2.2: the email depends on documents only for the wizard files it attaches (`attachWizardFilesToEmail`, matterService.ts ~:388) and never on indexing; file chains are independent; `discoverNavProps('sprk_document')` can run during uploads. Create Matter runs `_distributeSummary` and `sendComposedEmail` in series (~:378-399); owner: overlap them. Same pattern in Project (`CreateProjectWizard.tsx` ~:792-853), Event (`CreateEventWizard.tsx` ~:439-497), Work Assignment (`workAssignmentService.ts` ~:490-677) and To Do. Check word-add-in-r1 task 158 (PR #3907) for create-time filing overlap first.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateProjectWizard/CreateProjectWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateEventWizard/CreateEventWizard.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateWorkAssignmentWizard/workAssignmentService.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CreateTodoWizard/ (Finish sequence)</file>
+      <file role="modify">src/client/shared/Spaarke.AI.Widgets (CreateAnalysisWizardWidget.tsx, SummarizeAnalysisStep.tsx — onProgress/order only)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/services/EntityCreationService.ts</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="032" status="pending">Order-preserving concurrent chains and the onProgress contract</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">Changes stay in the existing sequences; no new component, export or package.</constraint>
+    <constraint source="project">A send that attaches wizard files starts only after the documents it attaches exist; a send without wizard files never waits for documents; nothing waits for indexing.</constraint>
+    <constraint source="project">Result `status`, `warnings` text and order are unchanged for the same outcomes; the Analysis wizard's primary document is the first file chosen.</constraint>
+    <constraint source="project">Before merge, send the concurrent create/attach summary (cap 3, one new parent) to the uac-r2 session and record its review in task notes; run conflict-check against PR #3907.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>docs/assessments/bff-performance-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="Finish sequence" location="src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts">Reference sequence; apply the same dependency rule to the other wizards.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run conflict-check (PR #3907); map each sequence's steps and true dependencies.</step>
+    <step order="2">Restructure each sequence: record → (file chains ∥ nav props ∥ independent sends) → dependent sends after their documents; Matter's two sends together.</step>
+    <step order="3">Adopt the onProgress contract in every consumer, incl. the Analysis widget.</step>
+    <step order="4">Tests per wizard: a 3-file Finish keeps order and warnings; the no-attachment send starts before documents finish; the attaching send starts after its documents; Matter's two sends overlap.</step>
+    <step order="5">Request the uac-r2 review; record it.</step>
+    <step order="6">Build the shared libraries; run their tests.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If uac-r2 finds a race in concurrent document create/attach under one parent, STOP and bring the options to the owner (cap 1 for creates, or serialise attach) rather than merging.</trigger>
+    <trigger>If PR #3907 changes the same Finish code, STOP and coordinate order with the word-add-in-r1 session.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="matter-finish-two-sends">
+      <steps><step>In {org}, Create Matter with two files, choose "distribute summary" and "send email" (no attachments), Finish.</step></steps>
+      <expected>Both emails sent; matter, two documents created; result success; no console errors.</expected>
+    </test>
+    <test name="matter-finish-attached-files">
+      <steps><step>Repeat, keeping both wizard files attached to the email.</step></steps>
+      <expected>The email carries both documents; result success.</expected>
+    </test>
+    <test name="dark-mode-wizards">
+      <steps><step>Run one Finish per wizard in dark mode.</step></steps>
+      <expected>Theme tokens only (ADR-021); progress readable.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test @spaarke/ui-components and Spaarke.AI.Widgets</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/matterService.ts (and the other sequences)</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/__tests__/ (per-wizard 3-file Finish tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of the six sequences runs file chains concurrently and keeps result order and warnings.</criterion>
+    <criterion testable="true">Each file runs as one chain (upload, then create, then attach) under the cap from task 032: a file's document is created as soon as its own upload finishes, without waiting for other files' uploads (task 032 left two phases; decisions.md#chains-ok). Large-file isolation and same-name ordering from task 032 still hold.</criterion>
+    <criterion testable="true">An email without wizard files starts without waiting for documents.</criterion>
+    <criterion testable="true">An email that attaches wizard files starts only after those documents exist.</criterion>
+    <criterion testable="true">Create Matter's "distribute summary" and "send email" run concurrently when both are chosen.</criterion>
+    <criterion testable="true">The Analysis wizard's primary document is the first file chosen.</criterion>
+    <criterion testable="true">Negative: a failed document for an attached file leaves it out of the email with today's warning.</criterion>
+    <criterion testable="true">uac-r2 review recorded in task notes.</criterion>
+    <criterion testable="true">Shared libraries build; tests pass.</criterion>
+    <criterion testable="true">Test scope: the criteria above per wizard; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    Implementation, tests and the independent review (with its fix round) done 2026-12-09; status stays in-progress
+    only for the uac-r2 review, which the coordinating session requests with the concurrency summary in
+    notes/task-033-notes.md. New `EntityCreationService.uploadAndCreateDocuments` runs one chain per file (upload →
+    create → attach) under task 032's cap, large-file and same-name rules; every Finish starts its email and other
+    sends as soon as their inputs exist, keeps warning texts and order, and ends after the Document Profile requests.
+    TASK-INDEX.md and current-task.md are updated by the coordinating session (parallel run). Detail, before/after
+    sequences, tests, fail-before evidence and verification: notes/task-033-notes.md.
+    rework: none task 033
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

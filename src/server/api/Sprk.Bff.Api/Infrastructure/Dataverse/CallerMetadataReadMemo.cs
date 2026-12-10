@@ -114,8 +114,9 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// app-only path. So one request means one caller identity for everything the type sends, and a table's metadata read under
     /// it is the same answer every time. The share is therefore gated on the concrete type
     /// (<see cref="For"/>): any other <see cref="IDataverseUserClient"/> (a test double, a later token-based or impersonating
-    /// client, a chat or job client that happens to run inside a request) keeps its own per-create memo and never touches this
-    /// store, because nothing says it speaks as the request's caller. This store wraps only the caller's client, never an
+    /// client, a job client that happens to run inside a request) keeps a memo of its own and never touches this
+    /// store, because nothing says it speaks as the request's caller. The callers that open this store are listed under
+    /// "Who gets it" below; a <see cref="DataverseUserClient"/> held by any other caller does not open it. This store wraps only the caller's client, never an
     /// app-only one; a system-principal or no-user create has no caller client and gets no memo, as before.</para>
     /// <para><b>Contract change.</b> Before, every memo instance kept its own answers for one step of one create and forgot them
     /// on any write. A memo built over this scope shares its answers with every other memo of the same request, and a row write
@@ -126,11 +127,15 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// (ADR-009: this memo caches no authorization answer; inside a decision commit the client it wraps may be the <see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow"/>
     /// view, which may answer them within its own rules: one request, record access per step). The store lives and dies with the request: nothing is
     /// shared across requests, and there is no process-wide cache.</para>
-    /// <para><b>Who gets it.</b> Only a create whose request names it (<c>RecordCreationRequest.MetadataReads</c>), which
+    /// <para><b>Who gets it.</b> Exactly two callers open this store, both listed in <c>RequestMetadataScopeCallerGuardTests</c>.
+    /// (1) A create whose request names it (<c>RecordCreationRequest.MetadataReads</c>), which
     /// <c>ChildRecordEndpoints.CreateAsync</c> sets from its own request: the shared store applies to every create that goes
     /// through it, including the decision commit from the MCP complete-decision tool (via <c>DecisionRouteCores.CreateChildAsync</c>).
     /// Any create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) names none
-    /// and keeps the per-create memo.</para>
+    /// and keeps the per-create memo. (2) bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers'
+    /// table-metadata reads, through their one shared call (<c>ChatToolMetadataReads</c>, itself callable only from
+    /// <c>Services/Ai/Handlers/</c>); they run inside the chat request, and their <see cref="DataverseUserClient"/> takes its
+    /// bearer token from that same request. Every other chat or job client keeps a memo of its own.</para>
     /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: this memo (one step of one create) and
     /// <see cref="CallerWhoAmIMemo"/> (the caller's <c>WhoAmI</c> per request, static over <c>HttpContext.Items</c>). Extension:
     /// this IS the extension of the memo, scoped to a request instead of a step; the WhoAmI memo holds one keyed answer per
