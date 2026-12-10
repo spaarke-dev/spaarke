@@ -28,7 +28,7 @@
 | 024 | Reference-number allocator for families and rights (FR-15, NFR-01) | 1 | ✅ [merged 2026-12-09; onboarding contract DEF-18] | 021 | W5 |
 | 025 | Link rules: one parent, many links, outside targets, type applicability (FR-05, FR-11) | 1 | ✅ [merged 2026-12-09] | 021, 017 | W6 |
 | 026 | Inventor and ownership write rules with inheritance flags (FR-13) | 1 | ✅ [done] | 021, 014 | W5 |
-| 027 | IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27) | 1 | 🔲 [open] | 024, 016 | W6 |
+| 027 | IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27) | 1 | ✅ [done] | 024, 016 | W6 |
 | 028 | IP lookup endpoints: valid offices, filing types, allowed parents, inventor matches (FR-13, FR-25) | 1 | 🔲 [open] | 022, 026 | W7 |
 | 029 | Move IP rule cores and numbering plan into Spaarke.Dataverse for onboarding import (DEF-24, #4043) | 1 | 🔲 [open] | 023, 024, 025, 026, 035, onboarding types-only PR on master (its task 015) | W8 |
 | 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | ✅ [accepted by uac-r2 2026-12-09; access-column FLS on 046 (DEF-12); release gate C3 until 046] | 021, 015 | W5 |
