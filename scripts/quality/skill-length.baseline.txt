@@ -7,7 +7,7 @@ jps-playbook-design|608
 merge-to-master|626
 project-continue|542
 provision-environment|3057
-push-to-github|686
+push-to-github|685
 repo-cleanup|565
 ui-test|569
 worktree-setup|764

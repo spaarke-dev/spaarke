@@ -262,13 +262,13 @@ describe('createLegalWorkspaceSectionRegistry (R2 Option D)', () => {
     // module does not compile at all, the suite fails before this test runs —
     // the compile error then names the registration file.
     const registryImports = (registrySource: string): string[] =>
-      [...registrySource.matchAll(/^\s*import\s[^;]*?\bfrom\s*["']\.\/(sections\/[^"']+)["']/gm)]
-        .map(m => m[1])
-        .sort();
+      [...registrySource.matchAll(/^\s*import\s[^;]*?\bfrom\s*["']\.\/(sections\/[^"']+)["']/gm)].map(m => m[1]).sort();
     const unstubbed = (registrySource: string, testSource: string): string[] => {
       const mocked = new Set(
         [
-          ...testSource.matchAll(/jest\.mock\(\s*'\.\.\/\.\.\/\.\.\/\.\.\/solutions\/LegalWorkspace\/src\/(sections\/[^']+)'/g),
+          ...testSource.matchAll(
+            /jest\.mock\(\s*'\.\.\/\.\.\/\.\.\/\.\.\/solutions\/LegalWorkspace\/src\/(sections\/[^']+)'/g
+          ),
         ].map(m => m[1])
       );
       return registryImports(registrySource).filter(spec => !mocked.has(spec));
@@ -295,8 +295,7 @@ describe('createLegalWorkspaceSectionRegistry (R2 Option D)', () => {
         'import { bRegistration } from "./sections/b/b.registration";',
         'import type { SectionRegistration } from "@spaarke/ui-components";',
       ].join('\n');
-      const testSource =
-        "jest.mock('../../../../solutions/LegalWorkspace/src/sections/a.registration', () => ({}));";
+      const testSource = "jest.mock('../../../../solutions/LegalWorkspace/src/sections/a.registration', () => ({}));";
       expect(unstubbed(registrySource, testSource)).toEqual(['sections/b/b.registration']);
     });
   });
