@@ -67,6 +67,53 @@ public class IpCloseWriterRoleGuardTests
         Assert.Equal(IpCloseGrant.OrderBy(n => n, StringComparer.Ordinal), named.OrderBy(n => n, StringComparer.Ordinal));
     }
 
+    [Fact(DisplayName = "IP close role guard: the operator script's -Rollback removes only the six, dry run first, and reads back (uac-r2 review item 4)")]
+    public void TheOperatorScriptRollsBackOnlyTheGrant()
+    {
+        var script = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-OntologyWriterIpCloseGrant.ps1"));
+
+        var problems = RollbackProblems(script);
+        Assert.True(problems.Count == 0, "scripts/Set-OntologyWriterIpCloseGrant.ps1 -Rollback:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP close role guard control (must fire): a rollback with no dry run, a second removal, a removal outside the six, or no read-back")]
+    public void RollbackCheckFiresOnEachUnsafeShape()
+    {
+        var script = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", "Set-OntologyWriterIpCloseGrant.ps1"));
+        Assert.Empty(RollbackProblems(script));
+
+        Assert.NotEmpty(RollbackProblems(script.Replace("[switch]$Rollback", "[switch]$Undo")));
+        Assert.NotEmpty(RollbackProblems(script.Replace("    if ($IsDryRun) {\n        Write-Host \"`nROLLBACK DRY RUN", "    if ($false) {\n        Write-Host \"`nROLLBACK DRY RUN")
+            .Replace("    if ($IsDryRun) {\r\n        Write-Host \"`nROLLBACK DRY RUN", "    if ($false) {\r\n        Write-Host \"`nROLLBACK DRY RUN")));
+        Assert.NotEmpty(RollbackProblems(script.Replace("foreach ($p in $present)", "foreach ($p in $held)")));
+        Assert.NotEmpty(RollbackProblems(script + "\nInvoke-RestMethod -Method Post -Uri \"$Api/roles($roleId)/Microsoft.Dynamics.CRM.RemovePrivilegeRole\"\n"));
+        Assert.NotEmpty(RollbackProblems(script.Replace("$stillHeld = @($present | Where-Object { $afterIds -contains $_.Id })", "$stillHeld = @()")));
+    }
+
+    /// <summary>The rollback's shape: a <c>-Rollback</c> switch; exactly one <c>RemovePrivilegeRole</c>, inside <c>if ($Rollback)</c>, after the
+    /// rollback's dry-run exit, looping over <c>$present</c> (the six held at Global); a read-back that fails when any is still held.</summary>
+    private static List<string> RollbackProblems(string script)
+    {
+        var problems = new List<string>();
+        if (!script.Contains("[switch]$Rollback", StringComparison.Ordinal))
+            problems.Add("no [switch]$Rollback parameter");
+
+        var removals = Regex.Matches(script, "RemovePrivilegeRole\"").Count;
+        if (removals != 1)
+            problems.Add($"{removals} RemovePrivilegeRole calls (expected exactly 1, in the rollback)");
+
+        var block = script.IndexOf("\nif ($Rollback) {", StringComparison.Ordinal); // the top-level block, not the mode line's elseif
+        var dryRun = script.IndexOf("    if ($IsDryRun) {", block < 0 ? 0 : block, StringComparison.Ordinal);
+        var loop = script.IndexOf("foreach ($p in $present)", block < 0 ? 0 : block, StringComparison.Ordinal);
+        var remove = script.IndexOf("RemovePrivilegeRole\"", block < 0 ? 0 : block, StringComparison.Ordinal);
+        if (block < 0 || dryRun < 0 || loop < 0 || remove < 0 || !(block < dryRun && dryRun < loop && loop < remove))
+            problems.Add("the removal is not inside if ($Rollback), after its dry-run exit, looping over $present (the six held)");
+        if (!script.Contains("$stillHeld = @($present | Where-Object { $afterIds -contains $_.Id })", StringComparison.Ordinal))
+            problems.Add("no read-back that fails when one of the six is still held");
+
+        return problems;
+    }
+
     [Fact(DisplayName = "IP close role guard control (must fire): an extra IP privilege, a wrong depth and a missing grant are each reported")]
     public void GuardFiresOnExtraWrongDepthAndMissing()
     {

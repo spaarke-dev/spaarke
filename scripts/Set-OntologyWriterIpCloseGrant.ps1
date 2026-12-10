@@ -3,7 +3,7 @@
 .SYNOPSIS
     Gives the ontology writer role ('Spaarke Ontology Service') the IP close grant at Global depth, so a non-routine IP close can be
     written with its Decision Record in one transaction (spaarke-ip-module-r1 task 023 criterion 4, uac-r2 option 1, 2026-12-09).
-    Dry run by default. Adds only; never removes.
+    Dry run by default. Adds only; -Rollback takes exactly the same six off again (uac-r2 review item 4, 2026-12-10).
 
 .DESCRIPTION
     The BFF's PATCH /api/ip/rights/{id}/stage writes a non-routine close (abandoned, withdrawn, surrendered, stop prosecution) as the writer
@@ -27,6 +27,12 @@
       -Apply     Adds each missing privilege at Global (AddPrivilegesRole), then reads the role back and confirms each one.
                  Removes NOTHING and changes no existing depth. Run only through uac-r2's gate with the owner's OK.
       -Verify    Read-only. Exit 0 when the role holds all six at Global AND no other IP table privilege; exit 1 otherwise.
+      -Rollback  Dry run of the rollback: prints which of the six the role holds and would lose. Zero writes.
+      -Rollback -Apply
+                 Removes exactly the six (RemovePrivilegeRole, one call each, only those held at Global), then reads the role back
+                 and confirms each is gone and nothing else changed. Touches no other privilege. A grant privilege held at another
+                 depth stops the run before any write (it was not granted by this script). Run only through uac-r2's gate with the
+                 owner's OK.
 
     WHAT IT CHECKS BEFORE WRITING
       - The environment is the one named (the org name is printed first).
@@ -43,7 +49,10 @@
     Forces a dry run even when -Apply is passed.
 
 .PARAMETER Verify
-    Read-only check with a pass/fail exit code. Cannot be combined with -Apply.
+    Read-only check with a pass/fail exit code. Cannot be combined with -Apply or -Rollback.
+
+.PARAMETER Rollback
+    Removes the six grant privileges (dry run unless -Apply is also given). Same environment, role, metadata and depth checks as -Apply.
 
 .EXAMPLE
     .\Set-OntologyWriterIpCloseGrant.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com
@@ -63,12 +72,15 @@ param(
 
     [switch]$WhatIf,
 
-    [switch]$Verify
+    [switch]$Verify,
+
+    [switch]$Rollback
 )
 
 $ErrorActionPreference = 'Stop'
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes; run -Apply first, then -Verify.' }
+if ($Rollback -and $Verify) { throw '-Rollback and -Verify are separate modes; run -Rollback -Apply first, then -Verify (which then reports the six as missing).' }
 $IsDryRun = (-not $Apply.IsPresent) -or $WhatIf.IsPresent
 $Api = "$EnvironmentUrl/api/data/v9.2"
 $RoleName = 'Spaarke Ontology Service'
@@ -100,7 +112,7 @@ function Invoke-DvGet([string]$RelativePath) { Invoke-RestMethod -Uri "$Api/$Rel
 
 $orgName = (Invoke-DvGet 'organizations?$select=name').value[0].name
 Write-Host "Environment : $EnvironmentUrl (org '$orgName')"
-Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elseif ($IsDryRun) { 'DRY RUN (no writes)' } else { 'APPLY (adds only)' }))
+Write-Host ("Mode        : {0}" -f $(if ($Verify) { 'VERIFY (read-only)' } elseif ($Rollback -and $IsDryRun) { 'ROLLBACK DRY RUN (no writes)' } elseif ($Rollback) { 'ROLLBACK APPLY (removes the six only)' } elseif ($IsDryRun) { 'DRY RUN (no writes)' } else { 'APPLY (adds only)' }))
 
 # ── The root business unit and the role in it, each resolved to exactly one ──────────────────────────────────────
 $roots = @((Invoke-DvGet 'businessunits?$select=businessunitid,name&$filter=_parentbusinessunitid_value eq null').value)
@@ -162,6 +174,39 @@ if ($Verify) {
 }
 
 if ($wrongDepth.Count -gt 0) { throw 'A grant privilege is held at another depth. This script does not change existing grants; that is an owner and uac-r2 decision.' }
+
+# ── Rollback: remove exactly the six (those held at Global), then read back ──────────────────────────────────────
+if ($Rollback) {
+    if ($present.Count -eq 0) { Write-Host "`nNothing to remove: the role holds none of the six." -ForegroundColor Green; exit 0 }
+    if ($IsDryRun) {
+        Write-Host "`nROLLBACK DRY RUN: would remove $($present.Count) privilege(s): $(($present | ForEach-Object Name) -join ', '). Re-run with -Rollback -Apply (uac-r2 gate, owner OK)." -ForegroundColor Cyan
+        exit 0
+    }
+
+    foreach ($p in $present) {
+        Invoke-RestMethod -Method Post -Uri "$Api/roles($roleId)/Microsoft.Dynamics.CRM.RemovePrivilegeRole" -Headers $headers `
+            -Body ([Text.Encoding]::UTF8.GetBytes((@{ Privilege = @{ '@odata.type' = 'Microsoft.Dynamics.CRM.privilege'; privilegeid = $p.Id } } | ConvertTo-Json -Depth 5))) | Out-Null
+    }
+
+    $after = Get-RolePrivileges
+    $afterIds = @($after | ForEach-Object { $_.PrivilegeId.ToString().ToLowerInvariant() })
+    $stillHeld = @($present | Where-Object { $afterIds -contains $_.Id })
+    if ($stillHeld.Count -gt 0) { throw "Read-back still shows: $(($stillHeld | ForEach-Object Name) -join ', '). The rollback did not complete." }
+
+    # Nothing but the six may have changed: every other privilege held before is still held, and nothing new appeared.
+    $removedIds = @($present | ForEach-Object Id)
+    $beforeOther = @($held | Where-Object { $removedIds -notcontains $_.PrivilegeId.ToString().ToLowerInvariant() } | ForEach-Object { $_.PrivilegeId.ToString().ToLowerInvariant() })
+    $lost = @($held | Where-Object { ($beforeOther -contains $_.PrivilegeId.ToString().ToLowerInvariant()) -and ($afterIds -notcontains $_.PrivilegeId.ToString().ToLowerInvariant()) })
+    $appeared = @($after | Where-Object { @($held | ForEach-Object { $_.PrivilegeId.ToString().ToLowerInvariant() }) -notcontains $_.PrivilegeId.ToString().ToLowerInvariant() })
+    Write-Host "`nREMOVED and read back: $(($present | ForEach-Object Name) -join ', ')" -ForegroundColor Green
+    if ($lost.Count -gt 0 -or $appeared.Count -gt 0) {
+        Write-Host "WARNING: other privileges changed: lost $(($lost | ForEach-Object PrivilegeName) -join ', '); appeared $(($appeared | ForEach-Object PrivilegeName) -join ', '). Report to uac-r2." -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host 'Dataverse caches principal privileges. Re-run -Verify (it now reports the six as MISSING) until stable across 3 polls.'
+    exit 0
+}
+
 if ($missing.Count -eq 0) { Write-Host "`nNothing to add." -ForegroundColor Green; exit 0 }
 if ($IsDryRun) {
     Write-Host "`nDRY RUN: would add $($missing.Count) privilege(s) at ${Depth}: $(($missing | ForEach-Object Name) -join ', '). Re-run with -Apply (uac-r2 gate, owner OK)." -ForegroundColor Cyan
