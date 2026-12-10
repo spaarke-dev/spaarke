@@ -4,7 +4,7 @@
     <title>Contracts area agent in the plugin, plus package gates</title>
     <phase>4 Page and agent</phase>
     <gate>after the wave 3 tools exist</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies plugin code and build gates</rigor-reason>
     <model-tier>sonnet</model-tier>
