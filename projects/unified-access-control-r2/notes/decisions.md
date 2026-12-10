@@ -1314,3 +1314,13 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - SyntheticPortfolio settings NOT set (owner step).
   - Rollback: 0830dc898e (C:/wtdep72).
   - LIVE/GATE notices sent.
+- **2026-12-10: IP 023 criterion 4 (the non-routine close and its Decision Record in one transaction).** Check-then-write-as-writer ACCEPTED, with conditions:
+  1. Fail closed on probe checks.
+  2. Column-security check, or a guard proving no secured column.
+  3. Server-built fixed column set.
+  4. BFF gates (secure, walls, external, non-grant root) still run.
+  5. Version condition from the server's own read.
+  6. The acting person is on the Decision Record.
+  7. Must-fire, rollback and retry tests.
+  - Schema `sprk_decisionrecord` IP regarding/family columns accepted in principle (owner OK needed): reader paths narrow by family; pins changed to assert the new rule. Signal only if needed in R1.
+  - Two adversarial passes when built.
