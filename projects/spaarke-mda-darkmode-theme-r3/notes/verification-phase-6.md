@@ -18,7 +18,7 @@ Task 065. Environment: spaarkedev1. Owner go recorded per write in `task-065-not
 | VisualHost "+" (Matter Tasks & Events) → in-app Create New Event | PASS |
 | Matter pre-link (event via "+") | PASS: regarding matter, name and number set (event 178d7168-2097-45aa-abdc-9003040940ae) |
 | Close → subgrid refresh | PASS |
-| Secure parent child create (uac-r2 smoke) | Project secure, Secure Record Owners team, own container; BFF child-records filing 409 "cannot be filed under a secure matter here yet" (server rule, same as navigateTo path) — sent to uac-r2 |
+| Secure parent child create (uac-r2 smoke) | Project secure, Secure Record Owners team, own container; BFF child-records filing 409 "cannot be filed under a secure matter here yet" (server rule, same as navigateTo path). uac-r2 confirmed: intended until #1506 (ProjectMatterFiling, project_filing.secure_matter_unsupported); the stray secure unfiled project it leaves is filed as #4036 (wizard should refuse up front); not caused by the host |
 | Non-secure parent child create | PASS, normal record, linked |
 | List-view New | Unchanged (navigateTo), decision 063 (a) |
 | Document Upload | not-handled → navigateTo (known limit) |
@@ -27,5 +27,5 @@ Task 065. Environment: spaarkedev1. Owner go recorded per write in `task-065-not
 ## Not verified in this pass
 Summarize Files dialog stacking; launch from a form opened inside a platform dialog; lookup yield (side pane) inside the in-app wizard; auth error state; "busy" second launch (unit-tested in task 061).
 
-## Test records on dev (cleanup needs owner OK)
+## Test records on dev (cleanup needs owner OK; uac-r2 does not need them; the secure project has its own container)
 Projects 6321b0e9-cb5c-4075-b9a0-92002fe45c6f, b95739fb-65b4-4cbb-bde0-5783c9db4934; analysis 5f066340-51f4-f111-a5ee-000d3a9c9c16; event 178d7168-2097-45aa-abdc-9003040940ae.
