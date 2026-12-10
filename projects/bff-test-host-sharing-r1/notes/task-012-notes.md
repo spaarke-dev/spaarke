@@ -20,7 +20,8 @@ memory cache before every test. No class calls `WithWebHostBuilder`.
 | OfficeEmailSentDateTests | `OfficeVersionSaveOptionalSwapsHost` | `Fixture.EnricherGraph` through the class's `Host(world, graph)` helper |
 
 **`OfficeVersionSaveOptionalSwapsHost`** (new file, sealed, derives from `OfficeVersionSaveTestWebAppFactory`, calls base `ConfigureWebHost` first).
-Four `Slot<T>`s (probe, authorization service, enricher Graph, email capture). Unlike `OfficeVersionSaveCaptureHost`, an unset slot does NOT
+Five optional override slots (probe, authorization service, enricher Graph, email capture, communication store; the last two added in the
+consolidation with task 011, see section 2 item 7). Unlike `OfficeVersionSaveCaptureHost`, an unset slot does NOT
 throw: the registration falls back to what the per-test host had when the test did not swap the seam. That is needed because in these classes a
 single test (or two) swaps a seam and the rest use the default. The fallback is read from the registration in place when the fixture's
 `ConfigureTestServices` runs (`Registered<T>(services)`: factory, instance, or `ActivatorUtilities` over the implementation type), so the
@@ -45,6 +46,18 @@ fixture follows the base factory if it changes.
 4. **Unused usings** removed where the `WithWebHostBuilder` code left them (`Microsoft.AspNetCore.TestHost`, DI, DI.Extensions, Mvc.Testing, ExternalAccess).
 5. `TASK-INDEX.md`, POML status and `current-task.md` are not edited (coordinator instruction); POML step 8 is left to the main session.
 6. The shared note got a "starting" line; the PR and merge lines are left to the main session.
+7. **Optional override slots depart from FR-03 / CAPABILITY-INDEX row 68**: an unset override slot falls back to the registered default (the
+   pilot's strict `Slot<T>` throws when unset); this needs the owner's OK (asked in the PR). The fixture states the rule in its class remark:
+   optional slots are only for seams the old per-test host left at their default, and every test that sets one asserts the swap's effect. Its
+   members are documented "override (unset = the host's default registration)".
+8. **Consolidation with task 011** (decision: `OfficeVersionSaveOptionalSwapsHost` is the single optional-swap fixture; task 011's two fixtures
+   `OfficeVersionSaveEnricherHost` and `OfficeVersionSaveRealCaptureHost` are removed in 011): added the optional `Communications` slot
+   (`ICommunicationDataverseService`, a singleton forwarder, task 011's `FallbackForwarder` moved in as a private class; its unset default is
+   `Registered<ICommunicationDataverseService>(services)`, the registered descriptor, not a hard-coded `IDataverseService`), and made the filing
+   parts of `EmailCaptureArrangement` optional (`Resolver`, `Communications`, `Probe` default null; all three or none, else
+   `InvalidOperationException`). With all three the `ReconciledEmailFiling` is swapped as before (every existing `EmailCapture` setter keeps its
+   behaviour: capture AND filing); with the capture service alone the filing stays the production one, which is what the
+   `OfficeEmailAttachmentsAddReviewTests` per-test host did.
 
 ## 3. Evidence
 
@@ -120,6 +133,14 @@ Failing before = after (3 of 46), only in `OfficeEmailSaveNamingTests`:
 
 Failing before = after (1 of 46), only in `OfficeEmailSaveMessageKeyTests`:
 - `EmailSave_WithBothKeys_WritesTheMessageIdHeader_AndQueuesTheRfcId`
+
+### Review results
+
+- K4 (an unset override slot falls back instead of throwing): kept as a known limit. It is the only way these classes can run default tests and
+  swap tests on one host; the rule and the "every setter asserts its effect" requirement are in the class remark.
+- K4 (`ResetSharedHost()`, the mid-test `EndTest`/`BeginTest` pair in `OfficeEmailReSaveFailClosedTests`): kept private to that class; no shared
+  helper was added.
+- Both reviews found no defect.
 
 ## 4. Keeps its own host
 
