@@ -18,6 +18,14 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 
 public static class FinanceModule
 {
+    /// <summary>
+    /// True when the real <c>IInvoiceAi</c> is bound: the compound AI gate of <c>AnalysisServicesModule</c>
+    /// (<c>Analysis:Enabled</c>, default true, and <c>DocumentIntelligence:Enabled</c>). The invoice attachment classification job
+    /// (ebilling-r1 task 208) is registered only then. Not a new switch: the same two keys, read the same way.
+    /// </summary>
+    internal static bool RegistersInvoiceAttachmentClassification(IConfiguration configuration) =>
+        configuration.GetValue<bool>("DocumentIntelligence:Enabled") && configuration.GetValue<bool>("Analysis:Enabled", true);
+
     public static IServiceCollection AddFinanceModule(this IServiceCollection services, IConfiguration configuration)
     {
         // ============================================================================
@@ -443,6 +451,27 @@ public static class FinanceModule
         // UNCONDITIONAL (flag rule above): every invoice change queues this job, so a missing handler would dead-letter each message NoHandler.
         // Ebilling:Enabled off = completes with nothing done (ADR-018). Its dependencies (IGenericEntityService, FinanceRollupService) are always registered.
         services.AddScoped<IJobHandler, InvoiceParentRollupJobHandler>();
+
+        // ============================================================================
+        // Invoice Attachment Classification Job Handler (classifies one filed email attachment for the Invoice Review Queue)
+        // ============================================================================
+        // Scoped: reads the sprk_document, its text app-only (IntakeContentTextReader), classifies through IInvoiceAi.ClassifyAsync and
+        // writes the classification columns with one version-conditional PATCH (ebilling-r1 task 208, EB-D-281).
+        // Payload: { DocumentId } only. IdempotencyKey: InvoiceClassification:{documentId}. Producer: intake-pipeline-r1 task 042, which
+        // enqueues only when this job type is in the handler set ServiceBusJobProcessor dispatches from.
+        // CONDITIONAL, deliberately (an exception to the unconditional rule above): registered under exactly the condition under which
+        // AnalysisServicesModule binds the real InvoiceAi instead of NullInvoiceAi (Analysis:Enabled, default true, AND
+        // DocumentIntelligence:Enabled). With the AI off the handler is absent, so intake does not enqueue work that could only skip.
+        // No new config switch: both keys are the AI gate's own. Every dependency is registered under the same gate or unconditionally
+        // (IntakeContentTextReader in JobProcessingModule, IFieldMappingDataverseService, FinanceTelemetry, TimeProvider), so the
+        // IJobHandler enumeration never throws (GateCombinationConstructibilityTests).
+        // The organization base currency the job binds a currency-less document to for its Money total hint (K2): read once, cached per process.
+        services.AddSingleton<OrganizationBaseCurrency>();
+
+        if (RegistersInvoiceAttachmentClassification(configuration))
+        {
+            services.AddScoped<IJobHandler, InvoiceAttachmentClassificationJobHandler>();
+        }
 
         // ============================================================================
         // Finance Rollup Service (denormalized field write-back to Matter/Project)

@@ -52,6 +52,9 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes a row of the route's own constant entity set (the SPE admin environment table)."),
         (typeof(Sprk.Bff.Api.Services.Access.SecureRootInheritance), "CompleteIsolatedCreateAsync",
             "Removes the work assignment or project this call was just handed after creating it into isolation; its table comes from the create path, which refuses the three tables."),
+        (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "CompensateAsync",
+            "Rolls back the sprk_document row THIS MaterializeAsync call just created when its link-row create fails; the table is the "
+            + "literal \"sprk_document\" (messaging-communication-app-r4, #3924)."),
         (typeof(Sprk.Bff.Api.Services.Ai.Membership.MembershipJunctionUpdater), "HandleAsync",
             "Removes rows of its own junction table (JunctionEntityLogicalName)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), "DeleteRowAsync",

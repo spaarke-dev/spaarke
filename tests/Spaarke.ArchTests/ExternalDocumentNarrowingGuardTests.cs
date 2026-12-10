@@ -462,6 +462,21 @@ public class ExternalDocumentNarrowingGuardTests
             "#1548 (D-98): asks the visibility seam, for a notification recipient flagged external only, whether the ONE record " +
             "the notification names is Visible; anything else withholds the notification. No rows, nothing returned to any " +
             "caller but a yes/no on writing the notification.",
+        // K7 (uac-r2 2026-12-09): the FR-09 rule's own small top-level type, not all of CommunicationService (the key is the
+        // OUTERMOST type, so a nested type would not narrow the entry); CommunicationService only calls it.
+        ["Sprk.Bff.Api.Services.Communication.MessageAttachmentSourceRule"] =
+            "messaging-communication-app-r4 task 005 (FR-09 (b) layer 1, uac-r2 decisions 2026-12-08 and 2026-12-09): the Message " +
+            "pre-flight asks the internal-routes seam whether a named attachment is Restricted or under a Restricted parent (every " +
+            "hidden reason except CommunicationHidden, so CommunicationRestricted counts; a fault counts as Restricted) and " +
+            "REFUSES the send (one fixed 422 text); no rows, no reasons and nothing app-only returned to the caller.",
+        // Same shape as the entry above: a small top-level type (scoped, injected into CommunicationThreadReadService), so the
+        // read service itself is not a consumer.
+        ["Sprk.Bff.Api.Services.Communication.ThreadAttachmentReadNarrowing"] =
+            "messaging-communication-app-r4 (uac-r2 access gate F1, 2026-12-09): the impersonated thread reads " +
+            "(CommunicationThreadReadService) ask the internal-routes seam, for a caller who is not an internal systemuser, which " +
+            "attachment documents of the page are Visible (ONE call per read) and OMIT every other attachment ref (hidden, " +
+            "undecidable, no document, or a faulted narrowing), so a hidden document's file name is never listed; it returns the " +
+            "visible id set only: no rows, no reasons and nothing app-only reaches the caller.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility"] =
             "uac-r2 191b: THE external visibility predicate asks the seam for a document's hide decision only (its verdict, " +
             "never a row) and returns Visible / Hidden / Undecided; every reader it takes is app-only.",
@@ -1399,6 +1414,10 @@ public class ExternalDocumentNarrowingGuardTests
             "values built here), only while the request has no intake stage.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MakeCurrentRunAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): the sprk_currentrun lookup (to a run), built here.",
+        // Owner decision 2026-12-10: the request type an untyped request's run inferred, only while the request's type is empty.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteInferredRequestTypeAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the one sprk_requesttype option (a literal key, value from the run's token map), " +
+            "only while the request has no type, conditioned on the row version.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",

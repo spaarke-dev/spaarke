@@ -84,7 +84,10 @@ public class DocumentAccessPermissionWriterGuardTests
             "Ontology task 177 review F1b (uac-r2 binding addition): a sent .eml embeds its attachments' bytes, so it is created " +
             "with the most restrictive OWN value of their source documents (unreadable = Restricted), only Limited or " +
             "Restricted, always with the NON-provisional AccessInheritance.OwnNarrowing(level) record in the same create — an " +
-            "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens."),
+            "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens. " +
+            "messaging-communication-app-r4 task 005 FR-09 (c) (owner 2026-12-08): MessageAttachmentMaterializer.MaterializeAsync " +
+            "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
+            "(the same value + NON-provisional record pair, in the copy's one create)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
             "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
             "created filed like their Resolved email. The value comes only from CoreAncestorResolver." +
@@ -124,6 +127,9 @@ public class DocumentAccessPermissionWriterGuardTests
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareSynchronizer.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.cs", "AccessPermissionColumn"),
         ("src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs", "AccessPermissionColumn"), // task 130
+        // provisioning-r1 P2 (H11b freshness probe): read-only — a metadata discovery filter and messages; never a write key.
+        ("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/GuestExternalFlag/DataverseWebApiExternalAccessSwitchReader.cs",
+            "AccessPermissionColumn"),
     };
 
     [Fact(DisplayName = "Task 189: only the approved writers write a document's sprk_accesspermission (every writer is listed)")]

@@ -290,8 +290,10 @@ public sealed class SecureRecordSetupProcedureTests
         var dv = await ConfiguredEnvAsync();
         dv.ProfileTeams[dv.LinkReaderProfileId].Clear();
         dv.ProfileUsers[dv.LinkWriterProfileId].Clear();
-        // Every default team but the ontology writer unit's (task 267: it is in no profile).
-        var defaultTeams = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id).ToArray();
+        // Every default team but the ontology writer unit's (task 267) and the External Collaborators unit's (S30): those are
+        // in no profile.
+        var defaultTeams = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && !dv.IsExternalCollaboratorsTeam(t))
+            .Select(t => t.Id).ToArray();
 
         var outcome = await RunAsync(dv);
 
@@ -329,8 +331,8 @@ public sealed class SecureRecordSetupProcedureTests
         dv.Writes.Should().BeEmpty();
         plan.Should().OnlyContain(a => a.EndsWith($"'{SecureRecordSetupProcedure.IdentityLinkReaderProfileName}'", StringComparison.Ordinal)
                                        || a.EndsWith($"'{SecureRecordSetupProcedure.IdentityLinkWriterProfileName}'", StringComparison.Ordinal));
-        plan.Should().HaveCount(dv.Teams.Count(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId) + 2,
-            "every default team but the ontology writer unit's (task 267), and the BFF's two users");
+        plan.Should().HaveCount(dv.Teams.Count(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && !dv.IsExternalCollaboratorsTeam(t)) + 2,
+            "every default team but the ontology writer unit's (task 267) and the External Collaborators unit's (S30), and the BFF's two users");
     }
 
     [Fact]
@@ -1582,7 +1584,9 @@ public sealed class SecureRecordSetupProcedureTests
             applied.State.Notes.Should().ContainSingle(n => n.Contains(column, StringComparison.Ordinal)
                                                            && n.Contains(CodeHashAbsentNote, StringComparison.Ordinal));
         }
-        dv.Writes.Should().NotContain(w => w.Contains("external", StringComparison.OrdinalIgnoreCase), "S22 verifies, never writes");
+        // (S30's writes name the External Collaborators unit and role; none names a column.)
+        dv.Writes.Should().NotContain(w => SecureRecordSetupProcedure.BffOnlyColumns.Append(SecureRecordSetupProcedure.AccessRemovedOnColumn)
+            .Any(c => w.Contains(c, StringComparison.OrdinalIgnoreCase)), "S22 verifies, never writes");
     }
 
     [Fact]
@@ -2243,14 +2247,17 @@ public sealed class SecureRecordSetupProcedureTests
     // ------------------------------------------------------------ S24 / S11 / S16: the External Collaborators unit (#3780, OQ-1 a)
 
     [Fact]
-    public async Task ExternalCollaborators_NoSuchUnit_BehaviourUnchanged_EveryDefaultTeamButTheWritersReads()
+    public async Task ExternalCollaborators_NoSuchUnit_S30CreatesIt_AndItsTeamJoinsNoProfile()
     {
-        // Must-not-fire: most stamps (ACME today) have no External Collaborators unit; nothing changes there.
+        // S30: a stamp without the unit gains it; S11/S16 still leave its default team out of every profile.
         var dv = NewEnv();
 
         (await RunAsync(dv)).Should().BeOfType<SecureRecordSetupOutcome.Applied>();
 
-        var readers = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id).ToArray();
+        var externalTeam = dv.Teams.Should().ContainSingle(t => dv.IsExternalCollaboratorsTeam(t)).Subject;
+        dv.ProfileTeams.Values.Should().NotContain(teams => teams.Contains(externalTeam.Id));
+        var readers = dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && t.Id != externalTeam.Id)
+            .Select(t => t.Id).ToArray();
         readers.Should().HaveCount(3, "the root's, the customer unit's and the Secure Record unit's default teams");
         dv.ProfileTeams[dv.ReaderProfileId].Should().BeEquivalentTo(readers);
         dv.ProfileTeams[dv.LinkReaderProfileId].Should().BeEquivalentTo(readers);
@@ -2372,19 +2379,29 @@ public sealed class SecureRecordSetupProcedureTests
     [Fact]
     public async Task S24_ExternalCollaboratorsUnitCreatedDuringTheRun_ItsTeamAddedByS11_IsRefusedAtTheReRead()
     {
-        // Must-fire (review F1): an operator runs Set-ExternalCollaboratorRole.ps1 -Apply while H7b runs. The unit did not
-        // exist at the read, so S11/S16 take its team for an ordinary default team; the re-read finds it by name again.
+        // Must-fire (review F1): an operator replaces the unit while H7b runs (deletes it and re-runs
+        // Set-ExternalCollaboratorRole.ps1 -Apply). The new unit did not exist at the read, so S11/S16 take its team for an
+        // ordinary default team; the re-read finds it by name again.
         var dv = NewEnv();
+        var (readUnit, readTeam, _) = dv.AddExternalCollaboratorsSetup();
         Guid? externalTeam = null;
-        dv.OnWrite = _ => externalTeam ??= dv.AddExternalCollaboratorsUnit().DefaultTeamId;
+        dv.OnWrite = _ =>
+        {
+            if (externalTeam is null)
+            {
+                dv.Units.RemoveAll(u => u.Id == readUnit);
+                dv.Teams.RemoveAll(x => x.Id == readTeam);
+                externalTeam = dv.AddExternalCollaboratorsUnit().DefaultTeamId;
+            }
+        };
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
             FailureClass.QuarantineRequired);
 
-        externalTeam.Should().NotBeNull("the unit is created on the run's first write, after the read");
+        externalTeam.Should().NotBeNull("the unit is replaced on the run's first write, after the read");
         refused.Diagnostic.Should().Contain(externalTeam!.Value.ToString())
             .And.Contain($"'{SecureRecordSetupProcedure.ReaderProfileName}' {dv.ReaderProfileId}")
-            .And.Contain("did not exist when H7b read the environment");
+            .And.Contain("is not the one H7b read or created");
         dv.ProfileTeams[dv.ReaderProfileId].Should().Contain(externalTeam.Value, "nothing is removed here");
     }
 

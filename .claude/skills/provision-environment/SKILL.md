@@ -617,6 +617,7 @@ if ($BatchIntakeFile) {
   $openAiMonthlyLimitUsd = $intake.openAiMonthlyLimitUsd  # T254 — OPTIONAL: monthly OpenAI spend limit (USD); absent = no limit (Step 1b-quater)
   $solutionPackageType = $intake.solutionPackageType  # T218b — OPTIONAL: managed (default) | unmanaged on explicit instruction (Step 1b-quinquies)
   $referenceDataPack = $intake.referenceDataPack  # D4 — OPTIONAL: legal-standard (default) | none (customer brings its own taxonomy) (Step 1b-quinquies-bis)
+  $customerStaffSystemUserIds = if ($null -ne $intake.customerStaffSystemUserIds) { @($intake.customerStaffSystemUserIds) } else { @() }   # P2 — OPTIONAL: systemuser ids of B2B guests who are the customer's own staff (H11b never writes or gates them); sent as nonSecretParameters.customerStaffSystemUserIds (Step 4.0)
   $secureRecordSetupDryRun = $intake.secureRecordSetupDryRun  # T256 — OPTIONAL: true = H7b dry run (plan only; the run stops at H7b); absent/false = apply (Step 1b-sexies)
   $ebillingEnabled = $intake.ebillingEnabled    # #2232/#1915 — OPTIONAL bool: true = deploy the eBilling file store + Content Understanding and write the eBilling BFF settings (Model 1 only); absent/false = off
   $buildId        = $intake.buildId             # ISS-036 — OPTIONAL: pin the BFF CI build H9 deploys (e.g. 2026.10.16-2); absent = latest.json. H9 refuses the run when it is not latest.json's buildId — set it on an upgrade that must not change the BFF
@@ -1585,6 +1586,7 @@ RUN PLAN
     H8        SPE root container in the model's container type (create or reuse; bound + marked; T227e)
     H9        BFF deploy to customer stamp (blue-green via staging slot; runs AFTER H4 + H4b so BFF boots with config in place — HANDLER-01 DAG fix SESSION 15)
     H11       user provisioning — identityPreset + users from Step 1e-bis (every run, both models)
+    H11b      guest external flag — classifies each B2B guest by comparing the Entra tenant ids of BOTH its domains (internalemailaddress + UPN) with customerWorkforceTenantIds; flags non-customer guests sprk_isexternal=true; ids in customerStaffSystemUserIds are customer staff (never written or gated). Field security on sprk_accesspermission is checked on every path; on a stamp not proven fresh the external-access switches need owner-go (step 8 whenever any guest holds the external flag). Resumable refusals: external-flag-graph-transient, external-flag-freshness-read-failed; intake refusal: external-flag-customer-staff-ids-invalid
     H12a      AI seed chain (playbooks + embeddings)
     H12b      app-config seed (incl. docketing-settings: Deferred, not failed, without the rules-engine policy-store schema)
     H12c      agents seed
@@ -1598,6 +1600,11 @@ RUN PLAN
     - Model 2 admin consent URL (H0.5) — customer admin clicks
     - Azure quota bump (if H1 hits soft cap) — operator opens support ticket; advance via /gates/{gateId}/advance once the condition is met — it re-runs the gate's verifier now (SKILL-07 fix; T186 L18)
     - SPE container replication wait (H8) — empirically near-instant per operator memory feedback_spe_container_timing; 25h fallback ceiling in the SKILL, rarely fires
+    - H11b guest review — h11b-guest-home-directory-unresolved (a guest's domains resolve to no directory, or to different ones) / h11b-guest-systemuser-missing — fix the guest, then advance; L2 re-classifies
+    - H11b customer staffer flagged external — h11b-customer-guest-flagged-external — a user listed in customerStaffSystemUserIds already has sprk_isexternal=true; correct the user or the list (a new run), then advance
+    - H11b other-directory guests review — h11b-other-tenant-guests-review — stamp not proven fresh: guests of a non-customer directory would be flagged; evidence lists directory ids + counts; if one is a customer directory start a new run with it in customerWorkforceTenantIds, else re-read the listed directories immediately before advancing, then advance (the advance approves the list as it stands at that moment; ISS-082 #3978)
+    - H11b access-marker field security — h11b-access-marker-field-security-unverified — §7.7 step 5: secure sprk_accesspermission on every carrying table, then advance
+    - H11b external-access switches owner-go — h11b-external-access-switches-owner-go — existing stamp: turn the switches on per §7.7 steps 5–8 (step 8 on both slots whenever any guest holds sprk_isexternal=true; #3943), then advance
 
   DESTRUCTIVE OPERATIONS: none in fresh-provisioning mode. Upgrade mode may
   overwrite Bicep-managed resources with drift; if this is an upgrade run,
@@ -1722,6 +1729,11 @@ if ($script:IsUpgradeRun) {
 # else with 400 secure_setup.dry_run_invalid.
 if ($secureRecordSetupDryRun -eq $true) {
   $runRequest.nonSecretParameters.secureRecordSetupDryRun = 'true'
+}
+# P2 — OPTIONAL customer staff (H11b): systemuser ids of B2B guests who are the customer's own staff; sent only when set.
+# JSON array of 1–500 distinct non-zero GUIDs; L2 refuses a bad list with 400 customer-staff-ids-invalid.
+if (@($customerStaffSystemUserIds).Count -gt 0) {
+  $runRequest.nonSecretParameters.customerStaffSystemUserIds = (ConvertTo-Json -InputObject @($customerStaffSystemUserIds) -Compress)
 }
 # #2232 / #1915 — eBilling (intake `ebillingEnabled`): sent as 'true' or 'false' when the intake sets it; absent = not sent.
 # Model 1 only (L2 refuses it for Model 2 with intake-ebilling-model2-unsupported). 'true' makes H2a deploy the eBilling file

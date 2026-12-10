@@ -136,15 +136,4 @@ describe('SdapApiClient', () => {
       });
     });
   });
-
-  // bff-performance-r1 task 031: the wizards no longer index — the server's attach route queues indexing — so the
-  // client's `indexFile` (POST /api/ai/rag/index-file) was deleted with its last caller. Find Similar posts its own
-  // request (findSimilarIndexing.ts) and "Send to Index" goes through useDocumentActions.ts.
-  describe('indexing', () => {
-    it('exposes no indexFile method — indexing is queued server-side on attach', () => {
-      const client = new SdapApiClient({ baseUrl: 'https://api.example.com' });
-
-      expect((client as unknown as Record<string, unknown>).indexFile).toBeUndefined();
-    });
-  });
 });

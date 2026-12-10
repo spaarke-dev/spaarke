@@ -4,7 +4,7 @@
     <title>"On behalf of" column on the run row</title>
     <phase>6 Durable</phase>
     <gate>after 031 and 061; mcp-r2 agrees name</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; modifies .cs files and the sprk_playbookrun solution schema.</rigor-reason>
     <model-tier>sonnet</model-tier>

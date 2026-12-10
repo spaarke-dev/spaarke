@@ -9,6 +9,19 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 public static class StartupDiagnostics
 {
     /// <summary>
+    /// The running .NET runtime and ASP.NET Core shared framework, e.g. <c>.NET 10.0.16; Microsoft.AspNetCore.App 10.0.16</c>.
+    /// </summary>
+    public static string DescribeRuntime()
+    {
+        var aspNet = typeof(WebApplication).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? "unknown";
+        var plus = aspNet.IndexOf('+');
+        return $"{System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}; Microsoft.AspNetCore.App {(plus > 0 ? aspNet[..plus] : aspNet)}";
+    }
+
+    /// <summary>
     /// Logs registered job handlers and tests critical service dependencies for troubleshooting.
     /// </summary>
     public static void RunStartupDiagnostics(this WebApplication app)
@@ -47,6 +60,12 @@ public static class StartupDiagnostics
             {
                 try
                 {
+                    // The host's .NET runtime: a framework-dependent deploy runs on the platform's shared runtime, not one the
+                    // build chose, so a deploy check reads the patch level from App Insights instead of an SSH session.
+                    app.Services.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger(typeof(StartupDiagnostics))
+                        .LogInformation("Runtime: {Runtime}", DescribeRuntime());
+
                     var sampling = app.Services.GetRequiredService<IOptions<TraceSamplingOptions>>().Value;
                     app.Services.GetRequiredService<ILoggerFactory>()
                         .CreateLogger(typeof(Sprk.Bff.Api.Telemetry.RequestFirstSampler))

@@ -22,16 +22,17 @@ namespace Sprk.Bff.Api.Models.Ai.Chat;
 /// <param name="AnalysisContext">Contextual metadata about the analysis record (type, matter, practice area).</param>
 /// <param name="Commands">
 /// Dynamic command catalog resolved by <see cref="Services.Ai.Chat.DynamicCommandResolver"/> (R2-019/R2-020).
-/// Contains system, playbook, and scope-contributed slash commands. Null when command resolution is unavailable.
+/// Contains system and playbook slash commands. Null when command resolution is unavailable.
 /// </param>
 /// <param name="SearchGuidance">
-/// Scope-level search guidance from <c>sprk_searchGuidance</c> on the active scope(s).
-/// Consumed by <see cref="Services.Ai.Handlers.WebSearchHandler"/> for scope-guided web search (FR-10).
-/// Null when no scopes have search guidance configured.
+/// Reserved — always null. Scope search guidance was sourced from a <c>sprk_scope</c> table that
+/// does not exist in Dataverse, so the query was removed. The member is kept so the serialized
+/// response shape (<c>searchGuidance</c>) does not change.
 /// </param>
 /// <param name="ScopeMetadata">
-/// Lightweight metadata about the active scope(s): name, description, and focus area.
-/// Null when no scopes are active for this analysis context.
+/// Reserved — always null. Scope metadata was sourced from a <c>sprk_scope</c> table that does not
+/// exist in Dataverse, so the query was removed. The member is kept so the serialized response
+/// shape (<c>scopeMetadata</c>) does not change.
 /// </param>
 public record AnalysisChatContextResponse(
     string DefaultPlaybookId,
@@ -111,13 +112,11 @@ public record AnalysisContextInfo(
     string? SourceContainerId);
 
 /// <summary>
-/// Lightweight metadata about an active scope associated with the analysis context.
-///
-/// Provides human-readable scope information (name, description, focus area) for
-/// the client UI and AI grounding. Resolved from <c>sprk_scope</c> records in
-/// Dataverse by <see cref="Services.Ai.Chat.AnalysisChatContextResolver"/>.
+/// Type of <see cref="AnalysisChatContextResponse.ScopeMetadata"/>, which is always null: nothing
+/// populates it now that the nonexistent <c>sprk_scope</c> table query is gone. Retained only so the
+/// response contract keeps its shape.
 /// </summary>
-/// <param name="ScopeId">Dataverse GUID string of the <c>sprk_scope</c> record.</param>
+/// <param name="ScopeId">Scope identifier.</param>
 /// <param name="ScopeName">Display name of the scope (<c>sprk_name</c>).</param>
 /// <param name="Description">Optional scope description for context grounding.</param>
 /// <param name="FocusArea">Optional focus area tag for scope-specific behaviour.</param>

@@ -49,9 +49,14 @@ export const ATTACHMENT_WARN_TOTAL_BYTES = 25 * 1024 * 1024; // 25 MB soft warni
 export const ATTACHMENT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 /**
- * MIME allow-list for locally-picked attachments — the single-source-of-truth
- * set from `docs/standards/CHAT-ATTACHMENT-POLICY.md` (plain text, Markdown,
- * PDF, DOCX). Applies to `source === 'local'` picks only. A file whose `type`
+ * MIME allow-list for locally-picked attachments — the COMMUNICATION
+ * attachments list from `docs/standards/CHAT-ATTACHMENT-POLICY.md` (plain text,
+ * Markdown, PDF, DOCX, PNG, JPEG, GIF, XLSX, PPTX). This is NOT the SprkChat
+ * list: SprkChat keeps txt/md/pdf/docx in its own gates (`useChatFileAttachment.ts`,
+ * `ChatEndpoints.AllowedAttachmentContentTypes`) and does not read this constant.
+ * The server twin is `MessageAttachmentMaterializer.AllowedContentTypes`; an
+ * ArchTest (`CommunicationAttachmentAllowListParityGuardTests`) fails when the
+ * two drift. Applies to `source === 'local'` picks only. A file whose `type`
  * is not in this set is rejected client-side with a VISIBLE error, never
  * silently accepted or sent (FR-20 negative acceptance criterion).
  */
@@ -60,6 +65,11 @@ export const ALLOWED_ATTACHMENT_MIME_TYPES: ReadonlySet<string> = new Set([
   'text/markdown',
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
 
 /** A rejection surfaced by {@link validateLocalAttachmentFile} — the caller MUST show `message`. */
@@ -92,7 +102,7 @@ export function validateLocalAttachmentFile(file: {
   if (!ALLOWED_ATTACHMENT_MIME_TYPES.has(file.type)) {
     return {
       code: 'ATTACHMENT_BLOCKED_TYPE',
-      message: `${label} has an unsupported type${file.type ? ` (${file.type})` : ''}. Allowed types: TXT, Markdown, PDF, DOCX.`,
+      message: `${label} has an unsupported type${file.type ? ` (${file.type})` : ''}. Allowed types: TXT, Markdown, PDF, DOCX, PNG, JPEG, GIF, XLSX, PPTX.`,
     };
   }
   return null;

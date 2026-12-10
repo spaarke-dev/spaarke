@@ -310,6 +310,15 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.SecureRecordOwnerRole.json</LogicalName>
     </EmbeddedResource>
 
+    <!-- H7b: config/external-collaborator-role.json is THE definition of the External Collaborators unit and the
+         "Spaarke External Collaborator" role, the file scripts/Set-ExternalCollaboratorRole.ps1 reads. Linked from the
+         repository root (never copied), so H7b and the script grant exactly the same privileges
+         (ExternalCollaboratorRoleDefinitionTests.TheEmbeddedDefinition_IsTheRepositoryFile). -->
+    <EmbeddedResource Include="..\..\..\..\config\external-collaborator-role.json"
+                       Link="Handlers\SecureRecordSetup\external-collaborator-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.ExternalCollaboratorRole.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- #2429 (H7c): the declared customer owner roles, config/restricted-content-owner-role.json and
          config/customer-configuration-owner-role.json — the files scripts/Set-CustomerOwnerTeams.ps1 reads. Linked from the
          repository root (never copied), so H7c and the script grant exactly the same Read-at-Basic sets

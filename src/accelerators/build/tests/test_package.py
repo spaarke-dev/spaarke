@@ -110,6 +110,21 @@ class ReadMeTests(unittest.TestCase):
         for needle in ("legal advice", "attorney review", "attorney-approved", "test positions", "MVP", "POC"):
             self.assertNotIn(needle, text)
 
+    def test_steps_match_how_word_and_cowork_behave_in_the_tests(self):
+        """Word round 2 and Cowork D-1/L-1: a Word review starts with / and a saved playbook (typing a request gives a
+        general review); Cowork cards need Submit; extracting deletes no old playbook file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "1.0.0-rc.1")))
+        for needle in ("Review contract with a playbook", "Save playbook", "Word for Windows",
+                       "check that spaarke-nda-review", "Documents/Cowork/Skills", "then click Submit", "No email",
+                       "/spaarke-nda-library-review", "deletes nothing", "older than the one this zip installs",
+                       f"older than {pd.NDA_STANDARD}"):
+            self.assertIn(needle, text)
+        # must-not-fire: the old Word 1 led with attaching the playbook and typing a request
+        self.assertNotIn("Review this NDA against the attached playbook", text)
+        word1 = next(items for h, _, items in pd.WORD_STEPS if h == "Word 1: review a contract")
+        self.assertTrue(word1[0].startswith("Open the contract. Type / and choose Review contract with a playbook"))
+
     def test_update_step_names_every_renamed_old_skill_folder(self):
         """0.1 installed the skills under their old names; an updating user must move them out (R3 rename)."""
         with tempfile.TemporaryDirectory() as tmp:

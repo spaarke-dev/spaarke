@@ -14,6 +14,8 @@
 //   W8 a table's Read privileges: 404 = none; only PrivilegeType Read.
 //   W9 a transport fault or a timeout is the seam's exception; the caller's cancellation propagates.
 //   W10 a role read selects and carries its role template id (S8/S9 match System Administrator by it).
+//   W36/W37 (S30) a table's ownership and privileges (absent table = null; only JSON true is a grantable depth), and
+//   privileges by name through the In filter. Shaped after scripts/Set-ExternalCollaboratorRole.ps1, not verified live here.
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -646,6 +648,56 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         var orgBody = JsonDocument.Parse(http.Requests[2].Body!).RootElement;
         orgBody.EnumerateObject().Select(p => p.Name).Should().Equal("orgdborgsettings");
         JsonDocument.Parse(http.Requests[3].Body!).RootElement.GetProperty("Privileges")[0].GetProperty("Depth").GetString().Should().Be("Deep");
+    }
+
+    [Fact]
+    public async Task W36_TableMetadata_AbsentTableIsNull_ElseOwnershipAndEveryPrivilegeWithItsDepths()
+    {
+        var absent = new Recorder().Respond(_ => Json(new { value = Array.Empty<object>() }));
+        (await Api(absent).GetTableMetadataAsync("sprk_procedure", CancellationToken.None)).Should().BeNull();
+        absent.Requests.Should().ContainSingle("an absent table reads no privileges");
+        Uri.UnescapeDataString(absent.Requests[0].Uri).Should()
+            .Contain("EntityDefinitions?$select=LogicalName,OwnershipType&$filter=LogicalName eq 'sprk_procedure'");
+
+        var http = new Recorder().Respond(request => request.RequestUri!.AbsoluteUri.Contains("/Privileges", StringComparison.Ordinal)
+            ? Json(new
+            {
+                value = new object[]
+                {
+                    new { PrivilegeId = Privilege, Name = "prvReadsprk_Matter", PrivilegeType = "Read", CanBeBasic = true, CanBeLocal = true, CanBeDeep = true, CanBeGlobal = true },
+                    new { PrivilegeId = Role, Name = "prvSharesprk_Matter", PrivilegeType = "Share", CanBeBasic = "true", CanBeLocal = false },
+                },
+            })
+            : Json(new { value = new object[] { new { LogicalName = "sprk_matter", OwnershipType = "UserOwned" } } }));
+
+        var metadata = (await Api(http).GetTableMetadataAsync("sprk_matter", CancellationToken.None))!;
+
+        metadata.OwnershipType.Should().Be("UserOwned");
+        metadata.Privileges.Should().Equal(
+            new SecureSetupPrivilegeDefinition(Privilege, "prvReadsprk_Matter", "Read", true, true, true, true),
+            new SecureSetupPrivilegeDefinition(Role, "prvSharesprk_Matter", "Share", false, false, false, false));
+        http.Requests[1].Uri.Should().EndWith("/EntityDefinitions(LogicalName='sprk_matter')/Privileges");
+        http.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
+    }
+
+    [Fact]
+    public async Task W37_PrivilegesByName_UseTheInFilter_WithEscapedNames()
+    {
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[] { new { privilegeid = Privilege, name = "prvReadUser", canbebasic = false, canbelocal = true, canbedeep = true, canbeglobal = true } },
+        }));
+
+        var found = await Api(http).FindPrivilegesByNameAsync(["prvReadUser", "prvO'Brien"], CancellationToken.None);
+
+        found.Should().Equal(new SecureSetupPrivilegeDefinition(Privilege, "prvReadUser", string.Empty, false, true, true, true));
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain(
+            "privileges?$select=privilegeid,name,canbebasic,canbelocal,canbedeep,canbeglobal" +
+            "&$filter=Microsoft.Dynamics.CRM.In(PropertyName='name',PropertyValues=['prvReadUser','prvO''Brien'])");
+
+        var none = new Recorder();
+        (await Api(none).FindPrivilegesByNameAsync([], CancellationToken.None)).Should().BeEmpty();
+        none.Requests.Should().BeEmpty("no names, no request");
     }
 
     // ------------------------------------------------------------ helpers

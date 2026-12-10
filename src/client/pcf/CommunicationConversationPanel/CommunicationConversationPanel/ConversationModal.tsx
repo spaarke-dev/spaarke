@@ -53,7 +53,7 @@
  */
 
 import * as React from 'react';
-import { makeStyles } from '@fluentui/react-components';
+import { makeStyles, Button, MessageBar, MessageBarBody, MessageBarActions } from '@fluentui/react-components';
 import {
   ConversationWorkspace,
   ConversationView,
@@ -69,6 +69,20 @@ import {
 // pcf-safe.ts header's `src/pcf-safe` form is for source-consuming PCFs; this one
 // consumes the built dist per its tsconfig `@spaarke/ui-components/*` → `dist/*`.)
 import { SprkModal, type SprkModalProps } from '@spaarke/ui-components/dist/pcf-safe';
+// Message attachments (messaging-communication-app-r4 FR-10/FR-11, task 012). Deep dist paths, never the barrel and
+// never src/ (ADR-012 PCF import pattern) — the same imports CommunicationAttachmentsApp / SemanticSearchControl use.
+import { RichFilePreviewDialog } from '@spaarke/ui-components/dist/components/FilePreview/RichFilePreviewDialog';
+import { createXrmEmailComposeHandlers } from '@spaarke/ui-components/dist/components/EmailComposer';
+import {
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+} from '@spaarke/ui-components/dist/services/publicFeatureFlags';
+import { openInDesktopApp, OPEN_IN_DESKTOP_FAILED_MESSAGE } from '@spaarke/ui-components/dist/utils/openInDesktopApp';
+import { AttachmentApiService } from '@spaarke/communication-components/logic/attachments';
+import {
+  useConversationAttachmentOpen,
+  type IAttachmentPreviewDialogProps,
+} from '@spaarke/communication-components/components/AttachmentPreview';
 
 // React 16 type seam — cast the shared components at the boundary (the shared lib
 // carries @types/react 19; importing its emitted types into this React-16 PCF
@@ -76,6 +90,8 @@ import { SprkModal, type SprkModalProps } from '@spaarke/ui-components/dist/pcf-
 // CommunicationTimelineRegarding control. Runtime is unaffected.
 const ConversationWorkspaceR16 = ConversationWorkspace as unknown as React.ComponentType<ConversationWorkspaceProps>;
 const ConversationViewR16 = ConversationView as unknown as React.ComponentType<ConversationViewProps>;
+// The shared preview dialog, cast at the same boundary (its props come from `useConversationAttachmentOpen`).
+const RichFilePreviewDialogR16 = RichFilePreviewDialog as unknown as React.ComponentType<IAttachmentPreviewDialogProps>;
 // The canonical modal shell, re-cast at the same React-16 boundary. `children` is
 // retyped to this control's React-16 `ReactNode` so the workspace element assigns
 // cleanly (the shared lib's props carry @types/react 19 ReactNode — ADR-022 drift).
@@ -88,7 +104,8 @@ const useStyles = makeStyles({
   // owns its own internal scrolling. `height:100%` resolves against the shell's
   // definite `md` height; flex lays the two panes out horizontally. Layout only —
   // no color/spacing literals (ADR-021 / NFR-03).
-  workspaceHost: { display: 'flex', minHeight: 0, minWidth: 0, height: '100%', width: '100%' },
+  modalBody: { display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, height: '100%', width: '100%' },
+  workspaceHost: { display: 'flex', flexGrow: 1, minHeight: 0, minWidth: 0, width: '100%' },
 });
 
 export interface IConversationModalProps {
@@ -127,6 +144,44 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
   // create modal opens record-scoped (regarding = the host record, locked).
   const navigationService = React.useMemo(() => createXrmNavigationService(), []);
 
+  // ── Message attachments (messaging-communication-app-r4 FR-10/FR-11, task 012; pattern: the SpaarkeAi widget) ──
+  // BFF base URL (host only) the PCF's auth bootstrap already resolved; '' keeps the attach gate off.
+  const hostBffBaseUrl = bffBaseUrl ?? '';
+
+  // Open (FR-10): ALWAYS wired, never gated — a recipient can open a received attachment whatever the BFF flag says.
+  const attachmentApiService = React.useMemo(() => new AttachmentApiService(hostBffBaseUrl), [hostBffBaseUrl]);
+  const [openError, setOpenError] = React.useState<string | null>(null);
+  const { onOpenAttachment: openAttachment, dialogProps: attachmentDialogProps } = useConversationAttachmentOpen({
+    apiService: attachmentApiService,
+    apiBaseUrl: hostBffBaseUrl,
+    openInDesktopApp,
+    openInDesktopFailedMessage: OPEN_IN_DESKTOP_FAILED_MESSAGE,
+    logTag: 'CommunicationConversationPanel',
+    // The host closes this modal (and with it the preview dialog) before it opens the OOB record form.
+    onOpenRecord: documentId => onOpenRecord('sprk_document', documentId),
+    onOpenDesktopError: setOpenError,
+    onOpenError: setOpenError,
+    // The error bar renders in the modal body; close the preview so the message is not hidden behind it.
+    closeOnOpenDesktopError: true,
+  });
+  // A new open starts clean: the previous failure's bar is cleared before the next attempt.
+  const onOpenAttachment = React.useCallback(
+    (...args: Parameters<typeof openAttachment>): void => {
+      setOpenError(null);
+      openAttachment(...args);
+    },
+    [openAttachment]
+  );
+
+  // Attach (FR-11): the SAME upload and document-picker handlers the email composer gets in PCFs
+  // (`createXrmEmailComposeHandlers`), passed ONLY once the BFF reports `messageAttachments: true` on its anonymous
+  // `GET /api/config`. Absent / failed / not yet loaded = false = no attach control at all.
+  const composeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl: hostBffBaseUrl }),
+    [authenticatedFetch, hostBffBaseUrl]
+  );
+  const attachmentsEnabled = usePublicFeatureFlag(hostBffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
+
   const renderConversation = React.useCallback(
     (props: IConversationRendererProps) => (
       <ConversationViewR16
@@ -148,9 +203,23 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
         // sprk_communication GUID) — open it via the SAME record-modal path as
         // the regarding record (§B UAT 2026-07-27 item 3).
         onOpenEmail={msg => onOpenRecord('sprk_communication', msg.id)}
+        // Open a received attachment in RichFilePreviewDialog (FR-10) — never gated by the attach flag.
+        onOpenAttachment={onOpenAttachment}
+        // Attach menu (FR-11): both handlers only when the BFF flag is on; with neither, no attach control renders.
+        onUploadLocalAttachment={attachmentsEnabled ? composeHandlers.onUploadLocalAttachment : undefined}
+        onLookupRecord={attachmentsEnabled ? composeHandlers.onLookupRecord : undefined}
       />
     ),
-    [currentUserSystemUserId, threadNames, entityType, id, onOpenRecord]
+    [
+      currentUserSystemUserId,
+      threadNames,
+      entityType,
+      id,
+      onOpenRecord,
+      onOpenAttachment,
+      attachmentsEnabled,
+      composeHandlers,
+    ]
     // Cast bridges the React-16-vs-newer `ReactNode` seam between this control's
     // React 16 types and the shared lib's emitted .d.ts (same rationale as the
     // component casts above). Runtime is unaffected.
@@ -163,15 +232,29 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
   // body edge-to-edge and manages its own scrolling.
   return (
     <SprkModalR16 open={open} onClose={onClose} title="Messages" size="md" dismiss="light" padded={false}>
-      <div className={s.workspaceHost}>
-        <ConversationWorkspaceR16
-          authenticatedFetch={authenticatedFetch}
-          bffBaseUrl={bffBaseUrl}
-          regarding={{ entityType, id }}
-          renderConversation={renderConversation}
-          navigationService={navigationService}
-          initialThreadId={initialThreadId}
-        />
+      <div className={s.modalBody}>
+        {openError && (
+          <MessageBar intent="error" data-testid="attachment-open-error">
+            <MessageBarBody>{openError}</MessageBarBody>
+            <MessageBarActions>
+              <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={() => setOpenError(null)}>
+                Dismiss
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
+        )}
+        <div className={s.workspaceHost}>
+          <ConversationWorkspaceR16
+            authenticatedFetch={authenticatedFetch}
+            bffBaseUrl={bffBaseUrl}
+            regarding={{ entityType, id }}
+            renderConversation={renderConversation}
+            navigationService={navigationService}
+            initialThreadId={initialThreadId}
+          />
+        </div>
+        {/* A React child of the modal so Fluent stacks it as a nested dialog (focus trap + Esc order). */}
+        {attachmentDialogProps && <RichFilePreviewDialogR16 {...attachmentDialogProps} />}
       </div>
     </SprkModalR16>
   );

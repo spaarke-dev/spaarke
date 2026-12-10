@@ -4,7 +4,7 @@
     <title>Every run kind writes a run row with its trigger source</title>
     <phase>3 Run record</phase>
     <gate>after 013; mcp-r2 agrees schema</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; modifies .cs files and the sprk_playbookrun solution schema</rigor-reason>
     <model-tier>opus</model-tier>

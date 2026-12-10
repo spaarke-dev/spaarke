@@ -21,6 +21,11 @@
 //   whole (az CLI's `appsettings set` does the same internally).
 //
 // NAME COMPARISON: ordinal, as az CLI's merge (a Python dict) compared them.
+//
+// NEVER WRITTEN (fail closed, before any ARM call): a merge that names a setting a person sets with the owner's go per
+// environment (NeverWrittenSettings — case-insensitive, ':' read as '__', as the BFF binds it), or whose exclusive list
+// key would remove one, is a Failure and nothing is read or written. This file names those settings only to refuse them
+// (FlaggedOfficeEditNeverWrittenGuardTests allows it for that).
 // -----------------------------------------------------------------------------
 
 using Azure;
@@ -42,14 +47,30 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 /// itself (<see cref="MergeAppSettings"/>, which that writer now calls) and the same ArmClient registration.
 /// <i>Cost of doing nothing:</i> H4b ran <c>pwsh -File scripts/…/Configure-AppServiceSettings.generated.ps1</c> on a host
 /// with no pwsh and no <c>scripts/</c> folder, so every live run failed at H4b (G38).
+/// <para>
+/// <b>P2-C (H11b) read side.</b> <see cref="ReadAsync"/> reads named settings from the same two slots, so H11b can read
+/// back the external-access switches it merged through <see cref="MergeAsync"/>. <i>Existing:</i> this class already
+/// reads both slots before it merges; H13's T7 probe reads its own fixed settings. <i>Extension:</i> the read is this
+/// class's own first step exposed for named settings — no second ARM path and no second writer. <i>Cost of doing
+/// nothing:</i> a switch write that ARM accepted but that does not hold the value would be reported as done.
+/// </para>
 /// </remarks>
-public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter
+public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter, IAppServiceSettingsReader
 {
     /// <summary>The deployment slot H4b writes besides production — the slot customer.bicep creates and H9 deploys to.</summary>
     internal const string StagingSlotName = "staging";
 
     /// <summary>Name used for the production site in results and diagnostics.</summary>
     internal const string ProductionSlotName = "production";
+
+    /// <summary>
+    /// Settings a person sets with the owner's go per environment and L2 NEVER writes: H4b merges every catalog entry on
+    /// every run and H11b writes only its three switches, so a write here would reset that go on the next L2 run.
+    /// ExternalAccess__FlaggedOfficeEdit__Enabled is customer deployment guide §7.7 step 8 (held until #3861);
+    /// EmailDocumentFilingAlignment__WritesEnabled is off (report-only) until a person turns it on (#3876).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> NeverWrittenSettings =
+        ["ExternalAccess__FlaggedOfficeEdit__Enabled", "EmailDocumentFilingAlignment__WritesEnabled"];
 
     private readonly ArmClient _armClient;
     private readonly ILogger<ArmAppServiceSettingsWriter> _logger;
@@ -73,6 +94,18 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter
         ArgumentException.ThrowIfNullOrWhiteSpace(request.ResourceGroupName);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.AppServiceName);
         ArgumentNullException.ThrowIfNull(request.Settings);
+
+        var neverWritten = NeverWrittenNamedBy(request);
+        if (neverWritten.Count > 0)
+        {
+            _logger.LogError(
+                "App-settings merge refused: it names a setting L2 never writes: appService={AppService} names={Names}",
+                request.AppServiceName, string.Join(",", neverWritten));
+            return new AppServiceSettingsWriteResult.Failure(
+                $"Refused before any ARM call: the merge into App Service '{request.AppServiceName}' names " +
+                $"{string.Join(", ", neverWritten)}, which a person sets with the owner's go per environment and L2 never " +
+                "writes (or removes). Remove it from the request. Nothing was read or written.");
+        }
 
         var site = _armClient.GetWebSiteResource(WebSiteResource.CreateResourceIdentifier(
             request.SubscriptionId, request.ResourceGroupName, request.AppServiceName));
@@ -117,6 +150,76 @@ public sealed class ArmAppServiceSettingsWriter : IAppServiceSettingsWriter
         }
 
         return new AppServiceSettingsWriteResult.Success(written);
+    }
+
+    /// <summary>
+    /// The <see cref="NeverWrittenSettings"/> a request would write or remove: a requested name equal to one
+    /// (case-insensitive, ':' read as '__'), or an exclusive list key that one falls under (<see cref="IsUnderListKey"/>).
+    /// </summary>
+    internal static IReadOnlyList<string> NeverWrittenNamedBy(AppServiceSettingsWriteRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return NeverWrittenSettings.Where(never =>
+                request.Settings.Keys.Any(key => string.Equals(
+                    key.Replace(":", "__", StringComparison.Ordinal), never, StringComparison.OrdinalIgnoreCase))
+                || (request.ExclusiveListKeys ?? []).Any(listKey => IsUnderListKey(never, listKey)))
+            .ToList();
+    }
+
+    /// <inheritdoc/>
+    public async Task<AppServiceSettingsReadResult> ReadAsync(
+        AppServiceSettingsReadRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SubscriptionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ResourceGroupName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.AppServiceName);
+        ArgumentNullException.ThrowIfNull(request.Names);
+
+        var site = _armClient.GetWebSiteResource(WebSiteResource.CreateResourceIdentifier(
+            request.SubscriptionId, request.ResourceGroupName, request.AppServiceName));
+        var slot = ProductionSlotName;
+        try
+        {
+            var production = await site.GetApplicationSettingsAsync(cancellationToken).ConfigureAwait(false);
+            slot = StagingSlotName;
+            var stagingSlot = (await site.GetWebSiteSlotAsync(StagingSlotName, cancellationToken).ConfigureAwait(false)).Value;
+            var staging = await stagingSlot.GetApplicationSettingsSlotAsync(cancellationToken).ConfigureAwait(false);
+            return new AppServiceSettingsReadResult.Read(new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal)
+            {
+                [ProductionSlotName] = SelectNamed(production.Value.Properties, request.Names),
+                [StagingSlotName] = SelectNamed(staging.Value.Properties, request.Names),
+            });
+        }
+        catch (RequestFailedException ex)
+        {
+            _logger.LogWarning(ex,
+                "App-settings read failed: appService={AppService} slot={Slot} status={Status} errorCode={ErrorCode}",
+                request.AppServiceName, slot, ex.Status, ex.ErrorCode);
+            return new AppServiceSettingsReadResult.Failure(
+                $"ARM refused the app-settings read on the {slot} slot of App Service '{request.AppServiceName}' " +
+                $"(resource group '{request.ResourceGroupName}', HTTP {ex.Status}, {ex.ErrorCode ?? "no-error-code"}): " +
+                FirstLine(ex.Message));
+        }
+    }
+
+    /// <summary>The named settings present in <paramref name="settings"/> (ordinal names); every other setting is dropped.</summary>
+    internal static IReadOnlyDictionary<string, string> SelectNamed(
+        IEnumerable<KeyValuePair<string, string>>? settings,
+        IReadOnlyList<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        var wanted = new HashSet<string>(names, StringComparer.Ordinal);
+        var selected = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in settings ?? [])
+        {
+            if (wanted.Contains(key))
+            {
+                selected[key] = value;
+            }
+        }
+        return selected;
     }
 
     /// <summary>
