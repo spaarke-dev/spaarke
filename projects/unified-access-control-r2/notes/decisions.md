@@ -1302,3 +1302,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **App settings:** `Rules__Facts__SyntheticPortfolio__Enabled` and `Rules__Facts__SyntheticPortfolio__AllowedEnvironmentUrls__0` are set by the owner, not agents; without them the synthetic source refuses. `Rules__Facts__IpAdapterEnabled` stays unset.
   - **Tests and build:** Release build clean (0 warnings); ArchTests 3186/3186; BFF Rules/ProcessingJob/RecordTableRules tests 2131/2131.
   - #4028 (51703fa006) is NOT in 73; it goes in the next candidate.
+- **2026-12-10 01:59Z: #4013 applied on ACME by provisioning-r1** (owner go in their session); recorded in their run (a4da5ccdb6).
+  - 8 removals, root copies only; U2 and U3 PASS; U1 is the same platform support-role limit as dev, which #4025's classification fix closes.
+  - Evidence kept out of git (it contains member ids).
