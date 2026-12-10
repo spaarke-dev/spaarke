@@ -162,6 +162,9 @@ $PurposeValue = 100000004
 $PurposeLabel = 'Import report'
 # The four values ebilling-r1 created (verified, never changed).
 $KnownPurposes = @{ 100000000 = 'Procedure source'; 100000001 = 'Invoice PDF'; 100000002 = 'Invoice supporting file'; 100000003 = 'Export file' }
+# Other projects' values on the shared choice (task 048 schema run, 2026-12-09): tolerated when present, never required (another environment
+# may not have them yet) and never changed; a present one must keep its label. Any value in neither list still escalates.
+$OtherProjectPurposes = @{ 100000005 = 'Rules release bundle'; 100000006 = 'Rules simulation report' }   # spaarke-rules-engine-r1
 
 # Local choices: values are assigned 100000000.. in label order by Add-LocalChoice. The status labels are the ONE source of the choice:
 # the C# ImportBatchStatus enum is checked against this very line (ImportBatchStateMachineTests parses it), so keep it a single
@@ -551,7 +554,10 @@ try {
             $cur = @($purposeOptions | Where-Object { $_.Value -eq $k }) | Select-Object -First 1
             if (-not $cur -or $cur.Label -ne $KnownPurposes[$k]) { throw [EscalationException]::new("$PurposeChoiceName value $k is '$($cur.Label)', expected '$($KnownPurposes[$k])' (ebilling-r1's values are never changed). Nothing was changed.") }
         }
-        $extra = @($purposeOptions | Where-Object { $_.Value -notin $KnownPurposes.Keys -and $_.Value -ne $PurposeValue })
+        foreach ($o in @($purposeOptions | Where-Object { $_.Value -in $OtherProjectPurposes.Keys })) {
+            if ($o.Label -ne $OtherProjectPurposes[$o.Value]) { throw [EscalationException]::new("$PurposeChoiceName value $($o.Value) is '$($o.Label)', expected '$($OtherProjectPurposes[$o.Value])' (another project's value, never changed here). Nothing was changed.") }
+        }
+        $extra = @($purposeOptions | Where-Object { $_.Value -notin $KnownPurposes.Keys -and $_.Value -notin $OtherProjectPurposes.Keys -and $_.Value -ne $PurposeValue })
         if ($extra.Count -gt 0) { throw [EscalationException]::new("$PurposeChoiceName has values this task does not know: $(($extra | ForEach-Object { "$($_.Value)=$($_.Label)" }) -join ', '). Nothing was changed.") }
         $purposeDecision = Get-OptionDecision $purposeOptions $PurposeValue $PurposeLabel $PurposeChoiceName
         Write-Host "  option $PurposeValue '$PurposeLabel': $(if ($purposeDecision -eq 'Skip') { 'present' } else { 'free (will be inserted)' })"

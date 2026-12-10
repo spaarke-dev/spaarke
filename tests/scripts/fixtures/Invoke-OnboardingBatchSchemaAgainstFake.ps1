@@ -80,7 +80,7 @@ param(
     [Parameter(Mandatory)][string]$ScriptPath,
     [ValidateSet('Ok', 'BadCascade', 'WrongTypeAfterCreate', 'BadDecisionArchive', 'Legacy', 'BaseliningTaken', 'BaseliningElsewhere', 'ExistingTypeWrong',
         'PersonWrongTarget', 'JobPersonMissing', 'JobPersonWrongType', 'UnsecuredPerson', 'MissingPermission', 'WrongPermission',
-        'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet')][string]$Scenario = 'Ok',
+        'MigrationOnWriter', 'MigrationOnReader', 'MissingColumn', 'NoBaselining', 'DerivedEntitySet', 'RulesPurposes', 'RulesPurposeRelabelled', 'UnknownPurpose')][string]$Scenario = 'Ok',
     [switch]$IncludeDecisionRecordLookup,
     [switch]$IncludeStoredFile,
     [switch]$Audited,
@@ -304,6 +304,10 @@ function global:Invoke-RestMethod {
     # Section C: ebilling-r1's purpose choice with 100000004 already present (the insert is not what these tests are about).
     if ($global:FakeIncludeStoredFile -and $p -eq "GlobalOptionSetDefinitions(Name='sprk_storedfilepurpose')/Microsoft.Dynamics.CRM.OptionSetMetadata") {
         $purposes = @{ 100000000 = 'Procedure source'; 100000001 = 'Invoice PDF'; 100000002 = 'Invoice supporting file'; 100000003 = 'Export file'; 100000004 = 'Import report' }
+        # rules-engine-r1's values, as on DEV 2026-12-09; a relabelled one; a value nobody registered.
+        if ($Scenario -in 'RulesPurposes', 'RulesPurposeRelabelled') { $purposes[100000005] = 'Rules release bundle'; $purposes[100000006] = 'Rules simulation report' }
+        if ($Scenario -eq 'RulesPurposeRelabelled') { $purposes[100000006] = 'Something else' }
+        if ($Scenario -eq 'UnknownPurpose') { $purposes[100000007] = 'Mystery' }
         return [pscustomobject]@{ Options = @($purposes.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ Value = $_; Label = (New-FakeLabel $purposes[$_]) } }) }
     }
     # Field security: the profile pair, its members and the permission rows.

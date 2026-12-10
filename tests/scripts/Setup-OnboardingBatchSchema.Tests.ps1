@@ -574,3 +574,32 @@ Describe 'column auditing of the lookups (section E)' {
         }
     }
 }
+
+# Task 048 schema run (2026-12-09): DEV's shared purpose choice also holds rules-engine-r1's values 100000005 and 100000006.
+Describe 'other projects'' values on sprk_storedfilepurpose' {
+    It 'tolerates rules-engine-r1''s values when present, with their labels (must-not-fire)' {
+        $r = Invoke-AgainstFake 'RulesPurposes' -IncludeStoredFile -IncludeDecisionRecordLookup -DryRun
+        $r.Exit | Should Be '0'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Not Match 'values this task does not know'
+    }
+
+    It 'does not require them: the world without them still passes (must-not-fire)' {
+        $r = Invoke-AgainstFake 'Ok' -IncludeStoredFile -IncludeDecisionRecordLookup -DryRun
+        $r.Exit | Should Be '0'
+    }
+
+    It 'escalates when one of them carries another label, and writes nothing (must-fire)' {
+        $r = Invoke-AgainstFake 'RulesPurposeRelabelled' -IncludeStoredFile -IncludeDecisionRecordLookup
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match "sprk_storedfilepurpose value 100000006 is 'Something else', expected 'Rules simulation report'"
+    }
+
+    It 'still escalates on a value nobody registered, and writes nothing (must-fire)' {
+        $r = Invoke-AgainstFake 'UnknownPurpose' -IncludeStoredFile -IncludeDecisionRecordLookup
+        $r.Exit | Should Be '2'
+        $r.Writes | Should Be '0'
+        $r.Text | Should Match 'values this task does not know: 100000007=Mystery'
+    }
+}
