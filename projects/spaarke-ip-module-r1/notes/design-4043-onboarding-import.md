@@ -190,3 +190,23 @@ The types are in PR #4078 (branch `work/onboarding-invariant-types`, commits 7c7
 - `row.GetMergedValue(column)` reads the payload first, then the stored row on Update.
 
 **What 029 does not wait for:** onboarding moving its own BFF checks into the registry (its task 015 steps 2+), which waits on its owner's sign-off on the WP-7 amendment.
+
+## 12. Task 029 in slices (main session, 2026-12-10)
+
+The first run of task 029 estimated 250+ tool steps: every IP rule reads Dataverse itself, so each one must be split into a fact loader plus a pure decision. The task therefore runs in slices, one after another, each keeping the BFF's behaviour and the tests green:
+
+| Slice | What it moves |
+|---|---|
+| 029a | Shared refusal codes, IP fact kinds, the normaliser, the numbering Derive and Check cores, the second-pass allowlist, and the start of the rule-core guards |
+| 029b | The family, identity and classification cores |
+| 029c | The link rules, the required-link core over existing plus staged links, and the party rules (`IpPartyRules`) |
+| 029d | The status core, closed-on-import for Migration, and the landing-column guards |
+| 029e | The registry entries, the full test runs, the publish delta, the quality gates, the adversarial pass and the notes |
+
+**Decisions:**
+1. **Unreadable records:** a fact's value carries its read state (readable or unreadable), so every refusal code stays the same. Mapping unreadable to NotLoaded would change BFF refusals to `…undecided`, which is not allowed.
+2. **The normaliser:** it moves to `Spaarke.Dataverse`. A public BFF `IpNumberNormalizer` keeps the same `Normalise` and `IdentityNumber` signatures and only forwards to the shared one. The one-implementation guard treats pure forwarding as allowed.
+3. **The clock:** the numbering core reads "now" from a fact the host supplies. The retry on a duplicate key stays in the host, as a re-load and re-run.
+4. **Inventor and ownership rules:** `IpPartyRules` moves, in 029c, because onboarding imports inventor links and ownership rows.
+5. **Fact loaders:** they stay in the BFF; onboarding's task 070 writer runs inside the BFF (DEF-18). Onboarding's job supplies its own staged-links loader.
+6. **`InvoiceFamilyCoreRecordGuard`:** it belongs to ebilling-r1 and is not changed. Loaders wrap its `RecordLookup`. If a slice has to change the guard's types, it stops and reports.
