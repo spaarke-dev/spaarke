@@ -578,3 +578,14 @@ From work/spaarke-ip-module-r1; not on master yet.
   - A link's rule columns are fixed after create, and the outside number is normalised into `sprk_outsidenumbernorm`.
   - The only delete is `DELETE /api/ip/iprightlinks/{id}`, which keeps the links a filing type requires.
 - **Our provisional answer (final at task 070):** onboarding's own BFF writer calls the allocator with the legacy number named, so the allocator stays the single owner of the number invariant (ADR-002). We do not ask for a system-principal path. A legacy number that collides is a row-level refusal in the validation report, never a renumber. Links load after both ends exist and go through ip-module's link rules.
+
+## 2026-12-09: ip-module-r1 confirmed the DEF-18 contract (for task 070)
+
+ip-module-r1 agreed, with no conflict and no system-principal path. It records this as a contract against DEF-18 (#4020), on work/spaarke-ip-module-r1, `src/server/api/Sprk.Bff.Api/Services/Ip/IpReferenceNumberAllocator.cs`:
+
+- **Visibility.** `IpReferenceNumberAllocator` is `internal static` in the BFF assembly, so any BFF service can call it; it is not tied to their routes.
+- **Plan.** `PlanAsync(row, reads, now, ct)` returns `PlanResult(Plan, Refusal)`, writes nothing, and honours a named or legacy number.
+- **Write.** `WriteAsync(...)` returns `RecordCreationRefusal?`, separately from Plan.
+- **Checks and collisions.** `HoldsAsync(table, norm, reads, ct)` checks whether a number is held, without writing; task 070's validation run can use it. A named number already held is a typed refusal `ip_number_collision` (their routes answer 409), never an exception.
+- **The one exception.** A duplicate-key fault that the number does not explain (an identity duplicate) still propagates, and their task 021 turns it into its own refusal. Task 070 must catch it and report a row refusal, never a crash.
+- **Links.** Created after both ends exist; their refusal codes become our row refusals; we never delete links. Their only link delete is `DELETE /api/ip/iprightlinks/{id}`.
