@@ -20,6 +20,7 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-26 | Console IP section and its seeded grid row reach every stamp; where the IP tables are absent the layout wizard still offers IP and the grid shows a load failure (task 041) | Owner/release: gate on module presence before customer release (task 048/090) | #4056 |
 | DEF-25 | Dataverse auditing OFF on sprk_ipfilingtype_ref and environmentvariablevalue: firm filing-type and numbering-pattern changes are only in the [IP-ADMIN] log (task 027) | Owner: enable on sprk_ipfilingtype_ref in DEV + SpaarkeMaster (task 046); decide environmentvariablevalue | #4055 |
 | DEF-24 | IP import from the onboarding job: numbering, historic non-routine closes, migration identity (corrects DEF-18) | [#4043](https://github.com/spaarke-dev/spaarke/issues/4043) | OPEN: design note with uac-r2 + owner before onboarding 070 |
 | DEF-23 | Playbook System runs create tasks app-only under any regarding record (uac-r2, task 032 review; predates IP) | [#4032](https://github.com/spaarke-dev/spaarke/issues/4032) | OPEN: playbook owners |
