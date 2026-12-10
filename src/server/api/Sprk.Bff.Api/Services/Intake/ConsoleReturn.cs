@@ -17,8 +17,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// delivery's fenced run write BEFORE the notification, so a redelivered or re-driven Return sends no second bell (the pattern of
 /// <see cref="FrontDoorReturn.MessageMarker"/>).</para>
 /// <para><b>The bell is a courtesy, never a gate</b> (owner 2026-12-10). The submitter watches the request in the Console; the bell only
-/// tells them the review came back. So nothing about the bell holds the run: no submitter systemuser, an unreadable run or request row,
-/// or a notification write that fails each logs a code (<see cref="BellCodes"/>) and the return completes. Known limit: the marker stays
+/// tells them the review came back. So the bell's reads and the notification create never hold the run: no submitter systemuser, an unreadable run or
+/// request row, or a notification write that fails each logs a code (<see cref="BellCodes"/>) and the return completes. The marker
+/// write is a run write and fails like any run write: a retryable delivery failure (on the last delivery the run ends exhausted). Known limit: the marker stays
 /// down when the write fails (its outcome may be unknown), so a failed bell is not retried: at most one bell per run, possibly none.</para>
 /// <para><b>Recipient.</b> The run's <c>sprk_initiatedby</c> (<see cref="IntakeRunStore.RunInitiatedBy"/>), a <c>systemuser</c> lookup
 /// that <see cref="IntakeRequestSubmitService"/> sets from the acting person when the Console submits. The request row has no systemuser

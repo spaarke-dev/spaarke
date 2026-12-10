@@ -70,6 +70,9 @@ public class FrontDoorReturnTests
     /// <summary>Console bell: a fault the <c>appnotification</c> create throws.</summary>
     private Exception? _bellFault;
 
+    /// <summary>A fault the next run-marker write throws (once): the delivery's fenced run write failing.</summary>
+    private Exception? _markerWriteFault;
+
     // Task 021c-3: subject 1's outputs (a run with two subject documents).
     private static readonly Guid External1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.ExternalRole, 1);
     private static readonly Guid Clean1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.CleanRole, 1);
@@ -507,8 +510,34 @@ public class FrontDoorReturnTests
 
         again.Should().Be(IntakeDoorReturnOutcome.Returned);
         _bells.Should().ContainSingle("the marker is written before the bell, so a redelivery sends none");
-        _transactions.Should().BeEmpty("rows already released count as done");
+        _transactions.Should().BeEmpty("the bell marker is down, so the return short-circuits before it plans or writes any release");
         _events.Should().BeEmpty("no transaction, no marker write and no bell on a redelivery");
+    }
+
+    [Fact]
+    public async Task ConsoleReturnAsync_TheBellMarkerWriteFailsOnce_PropagatesWithNoBell_ThenTheRedeliveryCountsTheReleaseAsDone_AndSendsOneBell()
+    {
+        // The crash window: the release landed, then the fenced marker write failed (a retryable delivery failure).
+        _markerWriteFault = new TimeoutException("Test: the run write timed out.");
+        var door = ConsoleDoor();
+
+        var act = () => door.ReturnAsync(Context(), default);
+
+        await act.Should().ThrowAsync<TimeoutException>("a marker write is a run write: it fails like any run write");
+        StoredLevel(External).Should().Be(Standard, "the release landed before the marker write");
+        _transactions.Should().ContainSingle("the one release transaction");
+        _bells.Should().BeEmpty("the marker is written BEFORE the bell, so a failed marker write sends none");
+        _markers.Should().NotContainKey(ConsoleReturn.BellMarker);
+
+        _events.Clear();
+        _transactions.Clear();
+        var again = await door.ReturnAsync(Context(), default);
+
+        again.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _events.Should().NotContain("transaction", "the released outputs read as already released: nothing is written again");
+        _transactions.Should().BeEmpty();
+        _bells.Should().ContainSingle("exactly one bell across both deliveries");
+        _markers.Should().ContainKey(ConsoleReturn.BellMarker);
     }
 
     [Fact]
@@ -725,6 +754,12 @@ public class FrontDoorReturnTests
         Markers = new Dictionary<string, string>(_markers, StringComparer.Ordinal),
         WriteMarkerAsync = (name, key, _) =>
         {
+            if (_markerWriteFault is { } fault)
+            {
+                _markerWriteFault = null; // throws once
+                throw fault;
+            }
+
             _events.Add($"marker:{name}={key ?? "null"}");
             if (key is null)
                 _markers.Remove(name);
