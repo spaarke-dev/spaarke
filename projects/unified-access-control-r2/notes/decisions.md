@@ -1297,3 +1297,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Candidate 73 = 72 + 1cf9e2560e, pending the owner's build go.
   - Merge order with #4025: whoever lands second deletes the 4 "OPEN, NOT RULED" Office entries in FeatureRolePrivilegeGuardTests.
   - Onboarding told: its type-8 writer must stay typed, and join ProcessingJobWriters at merge.
+- **2026-12-10: candidate 73 BUILT (owner: "Yes, build 73")**: **98b63bd83c** = live 0830dc898e + rules-engine 1cf9e2560e, in C:/wtdep73. Not deployed.
+  - **Edge:** all 35 new sprk_ names exist on DEV, including `sprk_eventtype_ref.sprk_catalogkind` (the 0c8d1b8223 precondition) and sprk_processingjob jobtype 9.
+  - **App settings:** `Rules__Facts__SyntheticPortfolio__Enabled` and `Rules__Facts__SyntheticPortfolio__AllowedEnvironmentUrls__0` are set by the owner, not agents; without them the synthetic source refuses. `Rules__Facts__IpAdapterEnabled` stays unset.
+  - **Tests and build:** Release build clean (0 warnings); ArchTests 3186/3186; BFF Rules/ProcessingJob/RecordTableRules tests 2131/2131.
+  - #4028 (51703fa006) is NOT in 73; it goes in the next candidate.
