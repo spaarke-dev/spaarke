@@ -128,7 +128,9 @@ public class OfficeEmailSentDateTests
     {
         var prefix = expected.ToString("yyyy-MM-dd") + "_";
 
-        var emailUpdate = world.DocumentUpdates.Should().ContainSingle(u => u.Update.IsEmailArchive == true).Subject.Update;
+        // Task 155g: the archive flag moved into the create (one writer), so the email save's update is the one carrying its date.
+        world.CreatedDocumentRequests.Should().ContainSingle().Which.IsEmailArchive.Should().BeTrue();
+        var emailUpdate = world.DocumentUpdates.Should().ContainSingle(u => u.Update.EmailDate != null).Subject.Update;
         emailUpdate.EmailDate.Should().Be(expected.DateTime, "sprk_emaildate");
 
         world.CreatedDocumentNames.Should().ContainSingle().Which.Should().StartWith(prefix, "sprk_documentname");

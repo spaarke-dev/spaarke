@@ -334,6 +334,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // field-mapping-server-write-path-r1 task 030b (FR-18): the association, in this one write, never a follow-up update.
         StageDocumentAssociation(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155a: the rest of an email's filing (its sprk_related{type} records), in this same write.
+        StageDocumentRelatedFiling(document, request);
+
         // field-mapping-server-write-path-r1 task 034: an attachment's parent link, in this same write.
         StageDocumentParent(document, request);
 
@@ -342,6 +345,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
         // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
         StageDocumentIntakeFields(document, request);
+
+        // spaarkeai-word-add-in-r1 task 155g: an email document's classification (its archive flag or its source type), in this
+        // same write.
+        StageDocumentEmailClassification(document, request);
 
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
@@ -434,6 +441,49 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     }
 
     /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedFiling"/> onto the document <see cref="CreateDocumentAsync"/> creates, each as
+    /// <c>[column] = EntityReference(target table, id)</c>, so an email document takes its communication's whole filing in the ONE
+    /// create write (spaarkeai-word-add-in-r1 task 155a). No related filing writes nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentAssociation"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A bind with an empty record id, on a column that is not one of
+    /// <see cref="EmailDocumentFilingMap.RelatedFields"/> with its verified target, named twice, or already held by
+    /// <see cref="CreateDocumentRequest.Association"/> (refused before any write).</exception>
+    internal static void StageDocumentRelatedFiling(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedFiling is not { Count: > 0 } binds)
+            return;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (request.Association is { } association)
+            seen.Add(association.Field.LogicalName);
+
+        foreach (var bind in binds)
+        {
+            if (bind.RecordId == Guid.Empty)
+                throw new InvalidOperationException("A document's related filing is created with the id of each record it is filed to (task 155a).");
+
+            if (!EmailDocumentFilingMap.IsRelatedField(bind.Field))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' -> '{bind.Field.TargetEntityLogicalName}' is not a related filing column; "
+                    + "a create's related filing is set through EmailDocumentFilingMap.TryApply (task 155a).");
+            }
+
+            if (!seen.Add(bind.Field.LogicalName))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' is named twice in a document's create (its association or its related filing; task 155a).");
+            }
+
+            document[bind.Field.LogicalName] = new EntityReference(bind.Field.TargetEntityLogicalName, bind.RecordId);
+        }
+    }
+
+    /// <summary>
     /// Stages <see cref="CreateDocumentRequest.ParentDocumentLookup"/> onto the document <see cref="CreateDocumentAsync"/> creates,
     /// as <c>sprk_parentdocument = EntityReference(sprk_document, id)</c> (field-mapping-server-write-path-r1 task 034). No parent
     /// writes nothing. Pure (no I/O), as <see cref="StageDocumentAssociation"/> is.
@@ -503,6 +553,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (!string.IsNullOrWhiteSpace(request.SourceStandard))
             document[SourceStandardColumn] = request.SourceStandard;
     }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.IsEmailArchive"/> (<c>sprk_isemailarchive</c>) and
+    /// <see cref="CreateDocumentRequest.SourceType"/> (<c>sprk_sourcetype</c>, a choice) onto the document
+    /// <see cref="CreateDocumentAsync"/> creates, so an email document is classified in the ONE create write
+    /// (spaarkeai-word-add-in-r1 task 155g). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentIntakeFields"/> is.
+    /// </summary>
+    internal static void StageDocumentEmailClassification(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.IsEmailArchive is { } isEmailArchive)
+            document[DocumentIsEmailArchiveColumn] = isEmailArchive;
+
+        if (request.SourceType is { } sourceType)
+            document[DocumentSourceTypeColumn] = new OptionSetValue(sourceType);
+    }
+
+    // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
+    private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";
+    private const string DocumentSourceTypeColumn = "sprk_sourcetype";
 
     // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
     // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
