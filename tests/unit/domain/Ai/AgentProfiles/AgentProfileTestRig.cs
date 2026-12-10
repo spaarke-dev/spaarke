@@ -302,6 +302,9 @@ internal sealed class ProfileDataverse
     /// <summary>When true, rows are returned without a row version (a data layer that does not supply one).</summary>
     public bool OmitRowVersion { get; set; }
 
+    /// <summary>When true, rows come back without <see cref="Entity.RowVersion"/> but still carry the <c>versionnumber</c> attribute when it is in the column set (as a read that does not return RowVersion).</summary>
+    public bool OmitEntityRowVersion { get; set; }
+
     public void Add(Entity row)
     {
         row.RowVersion ??= "1";
@@ -331,7 +334,7 @@ internal sealed class ProfileDataverse
             .ToList();
         matches = Page(matches, query);
         var projected = matches
-            .Select(r => Project(r, query.ColumnSet, OmitRowVersion))
+            .Select(r => Project(r, query.ColumnSet, OmitRowVersion, OmitEntityRowVersion))
             .ToList();
         return new EntityCollection(projected) { EntityName = query.EntityName };
     }
@@ -356,9 +359,14 @@ internal sealed class ProfileDataverse
             : matches;
     }
 
-    private static Entity Project(Entity row, ColumnSet columns, bool omitRowVersion = false)
+    private static Entity Project(Entity row, ColumnSet columns, bool omitRowVersion = false, bool omitEntityRowVersion = false)
     {
-        var projected = new Entity(row.LogicalName, row.Id) { RowVersion = omitRowVersion ? null : row.RowVersion };
+        var projected = new Entity(row.LogicalName, row.Id) { RowVersion = omitRowVersion || omitEntityRowVersion ? null : row.RowVersion };
+        if (!omitRowVersion && long.TryParse(row.RowVersion, out var stamp) && (columns.AllColumns || columns.Columns.Contains("versionnumber")))
+        {
+            projected["versionnumber"] = stamp;
+        }
+
         IEnumerable<string> names = columns.AllColumns ? row.Attributes.Keys.ToList() : columns.Columns;
         foreach (var name in names)
         {

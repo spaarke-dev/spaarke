@@ -174,6 +174,80 @@ public class AgentProfileWriterReviewTests
         await act.Should().ThrowAsync<Spaarke.Dataverse.DataverseTransactionException>();
     }
 
+    [Fact]
+    public async Task ASecondWrite_Succeeds_WhenTheReadCarriesOnlyTheVersionNumberAttribute()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var writer = WriterFor(rig);
+        (await Put(writer, Person)).IsWritten.Should().BeTrue();
+        rig.Data.OmitEntityRowVersion = true; // Entity.RowVersion is absent; versionnumber is still returned
+
+        var second = await Put(writer, Tools("review_contract"), baseVersion: 1);
+
+        second.IsWritten.Should().BeTrue(second.Detail);
+        var update = rig.Data.Transactions.Last().OfType<UpdateRequest>().Single();
+        update.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches);
+        update.Target.RowVersion.Should().Be("2", "the first write left the row at version 2, read from versionnumber");
+    }
+
+    [Fact]
+    public async Task AStaleVersionNumber_StillConflicts()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        rig.AddPerson(CallerAUser, Person);
+        rig.Data.OmitEntityRowVersion = true;
+        var writer = WriterFor(rig);
+        rig.Data.BeforeTransaction = async () =>
+        {
+            rig.Data.OmitEntityRowVersion = false;
+            await Put(WriterFor(rig), Tools("review_contract"));
+            rig.Data.OmitEntityRowVersion = true;
+        };
+
+        var outer = await Put(writer, Tools("review_nda", "review_contract"));
+
+        outer.RefusalCode.Should().Be(AgentProfileWriteCodes.ProfileChanged);
+    }
+
+    // ---- K-a: only the four own-version faults are ignored, matched exactly --------------------------------------------------------------
+
+    [Theory]
+    [InlineData("version-missing", true)]
+    [InlineData("version-not-active", true)]
+    [InlineData("version-not-this-profiles", true)]
+    [InlineData("layer-json-empty", true)]
+    [InlineData("role-row-not-role-layer", false)]
+    [InlineData("role-missing", false)]
+    [InlineData("role-not-active", false)]
+    [InlineData("person-row-not-callers", false)]
+    [InlineData("profile-not-active", false)]
+    [InlineData("xversion-missing", false)]
+    public void OnlyTheFourVersionFaults_OfTheOwnRow_AreIgnored(string kind, bool ignored)
+    {
+        var own = Guid.NewGuid();
+
+        AgentProfileWriter.IsOwnVersionFault($"{kind}:{own}", own).Should().Be(ignored);
+        AgentProfileWriter.IsOwnVersionFault($"{kind}:{Guid.NewGuid()}", own).Should().BeFalse("another row's fault is never ignored");
+        AgentProfileWriter.IsOwnVersionFault($"{kind}:{own}", null).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task APersonRowWhoseRoleLinkPointsAtItself_StillRefuses()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var person = rig.AddPerson(CallerAUser, Person);
+        rig.Data.Replace(person.ProfileId, e => e["sprk_roleprofile"] = new EntityReference("sprk_agentprofile", person.ProfileId));
+
+        var result = await Put(WriterFor(rig), Tools("review_contract"));
+
+        result.RefusalCode.Should().Be(AgentProfileResolutionCodes.ProfileInvalid);
+        result.Detail.Should().Contain("role-row-not-role-layer");
+        rig.Data.Transactions.Should().BeEmpty();
+    }
+
     // ---- K2: cache ----------------------------------------------------------------------------------------------------------------
 
     [Fact]
