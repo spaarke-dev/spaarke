@@ -11,7 +11,7 @@
 | 001 | Characterize the Message send and the email attachment read (tests first) | 1 | ✅ [done] | none | Group A | STANDARD | sonnet / high |
 | 002 | Extract the shared attachment check-and-read from DownloadAndBuildAttachmentsAsync | 1 | ✅ [done] | 001 | — | FULL | opus / high |
 | 003 | Communication attachment allow-list: policy split, client + server lists, parity guard (FR-12) | 1 | ✅ [done] | none | Group A | FULL | sonnet / high |
-| 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — merges before #3880 (owner, 2026-12-09) | 1 | ✅ [done] | 001, 002, 003 | — | FULL | opus / xhigh |
+| 004 | Message send honours attachments: pre-flight, materialize, attachmentsNotAttached (#3881) — MERGED in PR #4010 (186b3207c3, 2026-12-10), before #3880 per the owner | 1 | ✅ [done] | 001, 002, 003 | — | FULL | opus / xhigh |
 | 005 | Secure-source copy rule (FR-09) and NFR-01 access tests | 1 | ✅ [done] | 004 | Group B | FULL | opus / xhigh |
 | 010 | ConversationComposeBar attach menu reusing the email composer's pieces | 2 | ✅ [done] | 003, 004 | Group B | FULL | sonnet / high |
 | 011 | CommunicationsWorkspaceWidget: upload, picker, open attachment | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |
@@ -38,14 +38,14 @@ Rigor distribution: FULL 12 · STANDARD 5 · MINIMAL 1 (18 POMLs; the wrap-up is
                                     ─► 012 ─┼───┴─► 030 ─┐
                                     ─► 013 ─┘            │
 020 ─(owner confirms)─► 021 ─┐                           │
-004 (merged, after #3880) ───┴─► 022 ─► 023 ─┐           ├─► 090
+004 (merged 2026-12-10) ─────┴─► 022 ─► 023 ─┐           ├─► 090
                                       ─► 024 ─┴─► 031 ───┤
                                       ─► 025 ────────────┘
 ```
 
 ## Critical path
 
-`001 → 002 → 004 (merge waits on word-add-in-r1's #3880) → 010 → 011/012/013 → 030`
+`001 → 002 → 004 (merged 2026-12-10, PR #4010) → 010 → 011/012/013 → 030`
 and
 `020 → owner confirmation → 021 → 022 (needs 004 merged) → 023/024 → 031 → 090`.
 
@@ -53,7 +53,7 @@ and
 
 | Gate | Blocks | Owner of the gate |
 |---|---|---|
-| word-add-in-r1's #3880 change on master | merge of 004 (and so 005, 030, 022) | spaarkeai-word-add-in-r1 |
+| word-add-in-r1's #3880 change on master | the Attach button going live in an environment (004 merged without it: owner, 2026-12-09) | spaarkeai-word-add-in-r1 |
 | Owner's written confirmation of `notes/acs-transport-assessment.md` | 021, 022, 023, 024 | owner |
 | Main-session confirmation of the hide-gate mechanism (`notes/task-010-notes.md`) | 011, 012, 013 | main session / owner |
 | word-add-in-r1 and SprkChat owners told before the policy change | 003's PR | this project (relay) |
