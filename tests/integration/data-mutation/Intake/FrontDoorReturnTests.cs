@@ -61,6 +61,15 @@ public class FrontDoorReturnTests
     /// <summary>Task 021c-3: an update Dataverse refuses inside the transaction (the ones before it are rolled back).</summary>
     private Guid? _failWriteOf;
 
+    /// <summary>Console bell: the Console submitter (the run's <c>sprk_initiatedby</c> systemuser).</summary>
+    private static readonly Guid Submitter = Guid.Parse("021b0000-0000-4000-8000-0000000000a5");
+
+    /// <summary>Console bell: every <c>appnotification</c> created, in order.</summary>
+    private readonly List<Entity> _bells = new();
+
+    /// <summary>Console bell: a fault the <c>appnotification</c> create throws.</summary>
+    private Exception? _bellFault;
+
     // Task 021c-3: subject 1's outputs (a run with two subject documents).
     private static readonly Guid External1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.ExternalRole, 1);
     private static readonly Guid Clean1 = NdaIntakeHarness.OutputDocumentIdFor(RunId, NdaIntakeHarness.CleanRole, 1);
@@ -69,6 +78,8 @@ public class FrontDoorReturnTests
     public FrontDoorReturnTests()
     {
         _world.Add(IntakeRunStore.RequestEntity, RequestId, ("sprk_servicerequestnumber", RequestNumber));
+        // The run, as IntakeRunStore creates it for a Console submit: initiated by the acting person's systemuser.
+        _world.Add(IntakeRunStore.RunEntity, RunId, (IntakeRunStore.RunInitiatedBy, new EntityReference("systemuser", Submitter)));
         // The requester's upload: filed on the request, never narrowed.
         _world.OrdinaryChild(Document, SourceDocument);
         _world.Set(Document, SourceDocument, IntakeRunStore.DocumentRequest, new EntityReference(IntakeRunStore.RequestEntity, RequestId));
@@ -436,10 +447,10 @@ public class FrontDoorReturnTests
             "neither subject's internal redline is ever visible to the requester");
     }
 
-    // ── The Console door's Return (task 022, FR-14): the same release, no message ───────────────────────────────
+    // ── The Console door's Return (task 022, FR-14): the same release, then one bell (owner 2026-12-10) ─────────────────
 
     [Fact]
-    public async Task ConsoleReturnAsync_ApprovedRun_ReleasesExternalAndClean_KeepsTheRedlineHeld_AndPostsNoMessage()
+    public async Task ConsoleReturnAsync_ApprovedRun_ReleasesExternalAndClean_KeepsTheRedlineHeld_ThenSendsTheSubmitterOneBell()
     {
         var door = ConsoleDoor();
 
@@ -451,22 +462,101 @@ public class FrontDoorReturnTests
         StoredLevel(Clean).Should().Be(Standard);
         StoredLevel(Redline).Should().Be(Restricted, "the Console shares the Front Door's rule: the internal redline is never released");
         RecordOf(Redline).OwnUntilReturn.Should().BeTrue();
-        _posts.Should().BeEmpty("the Console submitter watches the request in the Console; no message is posted");
-        _markers.Should().BeEmpty("with no message there is no message marker");
-        _events.Should().Equal("transaction");
+        _posts.Should().BeEmpty("a record-thread post reaches only the External SPA's feed, never an internal user's bell");
+
+        var bell = _bells.Should().ContainSingle("one bell per run").Subject;
+        bell.LogicalName.Should().Be("appnotification");
+        bell.GetAttributeValue<EntityReference>("ownerid").Should().BeEquivalentTo(new EntityReference("systemuser", Submitter),
+            "the bell goes to the run's initiator, the Console submitter");
+        bell.GetAttributeValue<string>("title").Should().Be("Your request has been reviewed");
+        bell.GetAttributeValue<string>("body").Should().Be($"The documents are on request {RequestNumber}.");
+        using var data = JsonDocument.Parse(bell.GetAttributeValue<string>("data"));
+        var link = data.RootElement.GetProperty("actions")[0].GetProperty("data").GetProperty("url").GetString();
+        link.Should().Be($"/main.aspx?etn={IntakeRunStore.RequestEntity}&id={RequestId:D}&pagetype=entityrecord",
+            "the bell links to the request record");
+        data.RootElement.GetProperty("regardingId").GetString().Should().Be(RequestId.ToString());
+        _events.Should().Equal("transaction", $"marker:{ConsoleReturn.BellMarker}={ConsoleReturn.BellKey(RunId)}", "bell");
+        _markers.Should().ContainKey(ConsoleReturn.BellMarker).And.NotContainKey(FrontDoorReturn.MessageMarker);
     }
 
     [Fact]
-    public async Task ConsoleReturnAsync_WhenTheRedeliveryComesAfterTheRelease_ReturnsAgain_WithoutAnotherTransaction()
+    public async Task ConsoleReturnAsync_TheBell_CarriesNoDocumentOrRequestText()
+    {
+        // ADR-015: a fixed title and sentence plus the request number; no document names, clause text or request title.
+        foreach (var id in new[] { External, Clean, Redline, SourceDocument })
+            _world.Set(Document, id, "sprk_documentname", "Planted confidential clause text");
+        _world.Set(IntakeRunStore.RequestEntity, RequestId, "sprk_name", "Planted request title");
+
+        (await ConsoleDoor().ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+
+        var bell = _bells.Should().ContainSingle().Subject;
+        foreach (var value in bell.Attributes.Values.OfType<string>())
+            value.Should().NotContain("Planted");
+        _logs.AllText().Should().NotContain("Planted");
+    }
+
+    [Fact]
+    public async Task ConsoleReturnAsync_RedeliveredAfterTheBellMarker_SendsNoSecondBell_AndWritesNothing()
     {
         var door = ConsoleDoor();
         await door.ReturnAsync(Context(), default);
         _transactions.Clear();
+        _events.Clear();
 
         var again = await door.ReturnAsync(Context(), default);
 
         again.Should().Be(IntakeDoorReturnOutcome.Returned);
+        _bells.Should().ContainSingle("the marker is written before the bell, so a redelivery sends none");
         _transactions.Should().BeEmpty("rows already released count as done");
+        _events.Should().BeEmpty("no transaction, no marker write and no bell on a redelivery");
+    }
+
+    [Fact]
+    public async Task ConsoleReturnAsync_NoSubmitterSystemUser_SendsNoBell_AndTheReturnCompletes()
+    {
+        // The run names no initiator: the bell is a courtesy, never a gate.
+        _world.Set(IntakeRunStore.RunEntity, RunId, IntakeRunStore.RunInitiatedBy, null);
+
+        var outcome = await ConsoleDoor().ReturnAsync(Context(), default);
+
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned, "the run is not held for want of a bell");
+        StoredLevel(External).Should().Be(Standard, "the release landed");
+        _bells.Should().BeEmpty();
+        _markers.Should().NotContainKey(ConsoleReturn.BellMarker, "the marker is written only when a bell is about to be sent");
+        _logs.AllText().Should().Contain(ConsoleReturn.BellCodes.SubmitterUnavailable);
+    }
+
+    [Fact]
+    public async Task ConsoleReturnAsync_TheBellWriteFails_TheReturnCompletes_AndTheMarkerStays_SoNoRetry()
+    {
+        // Known limit: the write may have landed, so the marker stays (at most one bell); the run is never held for the bell.
+        _bellFault = new TimeoutException("Test: the appnotification create timed out.");
+        var door = ConsoleDoor();
+
+        var outcome = await door.ReturnAsync(Context(), default);
+
+        outcome.Should().Be(IntakeDoorReturnOutcome.Returned, "the bell is a courtesy, not a gate");
+        StoredLevel(External).Should().Be(Standard);
+        _markers.Should().ContainKey(ConsoleReturn.BellMarker);
+        _logs.AllText().Should().Contain(ConsoleReturn.BellCodes.NotCreated);
+
+        _bellFault = null;
+        (await door.ReturnAsync(Context(), default)).Should().Be(IntakeDoorReturnOutcome.Returned);
+        _bells.Should().BeEmpty("never a second attempt: the first may have landed");
+    }
+
+    [Fact]
+    public async Task ConsoleReturnAsync_WhenTheReleaseWriteFails_HoldsWithNothingReleased_AndNoBell()
+    {
+        _transactionFault = new System.Data.DBConcurrencyException("Test: a row changed since the plan.");
+
+        var outcome = await ConsoleDoor().ReturnAsync(Context(), default);
+
+        outcome.HoldCode.Should().Be(IntakeRunCodes.ReturnReleaseFailed);
+        outcome.Detail.Should().Be("release_write_failed");
+        NothingReleasedAndNothingPosted();
+        _bells.Should().BeEmpty();
+        _markers.Should().NotContainKey(ConsoleReturn.BellMarker);
     }
 
     [Theory]
@@ -494,6 +584,8 @@ public class FrontDoorReturnTests
         outcome.Detail.Should().Be(detail);
         _transactions.Should().BeEmpty();
         NothingReleasedAndNothingPosted();
+        _bells.Should().BeEmpty("a held release sends no bell");
+        _markers.Should().NotContainKey(ConsoleReturn.BellMarker);
     }
 
     // ── The handler (criterion 5, the hold; criterion 6, the marker across deliveries) ───────────────────────────
@@ -570,9 +662,12 @@ public class FrontDoorReturnTests
         }
     }
 
-    /// <summary>Task 022: the Console door, with the same SPE-version and provenance seams answered by the test.</summary>
+    /// <summary>Task 022: the Console door, with the same SPE-version and provenance seams answered by the test; the submitter read and
+    /// the bell are the REAL ones over this world (the <c>appnotification</c> create is captured in <see cref="_bells"/>).</summary>
     private sealed class ConsoleTestDoor(FrontDoorReturnTests test, CoreAncestorResolver release, IGenericEntityService entities)
-        : ConsoleReturn(null!, null!, release, null!, entities, test._logs.CreateLogger<ConsoleReturn>())
+        : ConsoleReturn(null!, null!, release, null!, entities,
+            new Sprk.Bff.Api.Services.NotificationService(entities, test._logs.CreateLogger<Sprk.Bff.Api.Services.NotificationService>()),
+            test._logs.CreateLogger<ConsoleReturn>())
     {
         public Dictionary<Guid, string?> Versions { get; } = new() { [External] = ApprovedVersion, [Clean] = ApprovedVersion, [Redline] = ApprovedVersion };
 
@@ -729,6 +824,16 @@ public class FrontDoorReturnTests
                     throw fault; // the transaction failed: nothing landed
                 ApplyAllOrNothing(updates);
                 return Task.CompletedTask;
+            });
+        entities
+            .Setup(e => e.CreateAsync(It.Is<Entity>(n => n.LogicalName == "appnotification"), It.IsAny<CancellationToken>()))
+            .Returns((Entity notification, CancellationToken _) =>
+            {
+                if (_bellFault is { } fault)
+                    throw fault; // the create failed (its outcome unknown to the caller)
+                _events.Add("bell");
+                _bells.Add(notification);
+                return Task.FromResult(Guid.NewGuid());
             });
         return entities.Object;
     }
