@@ -37,6 +37,7 @@ using Sprk.Bff.Api.Tests.Infrastructure.Cache;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Workers.Office;
 using Sprk.Bff.Api.Workers.Office.Messages;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using SaveContentType = Sprk.Bff.Api.Models.Office.SaveContentType;
 
@@ -50,7 +51,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </summary>
 [Trait("status", "task-155c-word-add-in-r1")]
 public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailSaveFilingCarriedToWorkerTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string MirrorCategory = "Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror";
 
     // ── 1. C Resolved to X, pick Y, two attachments ──────────────────────────────────────────────────────────────
@@ -58,7 +65,7 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
     [Fact]
     public async Task ResolvedToX_PickY_EachAttachmentChildCarriesX_DirectAndRelated_XsOwner_ThePlansAccess_LinkedToC_UnderTheEml()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var response = await host.SaveAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         var eml = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;
@@ -100,7 +107,7 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
     [Fact]
     public async Task D3_AnExistingCSuggestedToZ_PickY_TheChildrenAreOnY_WithTheDecidedAccessValue()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", Guid.NewGuid()));
         var response = await host.SaveAsync();
@@ -131,7 +138,7 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
     [Fact]
     public async Task D3_AnUndecidedAccessPermission_TheChildrenAreRestricted_WithTheProvisionalMarker_AndLinkedToC_AsTheEml()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.FaultParentRead("sprk_matter", EmailFilingSaveHost.Y);
         var response = await host.SaveAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
@@ -207,7 +214,7 @@ public sealed class OfficeEmailSaveFilingCarriedToWorkerTests
     [Fact]
     public async Task TheFallbackCreate_WithACarriedFiledDecision_TheEmlCarriesX_DirectAndRelated_WithThePlansAccess()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var response = await host.SaveAsync();
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         var saved = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;

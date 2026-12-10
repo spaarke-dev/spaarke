@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -22,13 +23,19 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </summary>
 [Trait("status", "task-155f-word-add-in-r1")]
 public sealed class OfficeEmailSaveFilingGateTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailSaveFilingGateTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     // ── C1: a decided value without its record ───────────────────────────────────────────────────────────────────
 
     [Fact]
     public async Task C1_ResolvedToX_ADecidedRestrictedWithoutItsRecord_IsRefused_NotRetryableOffice014_NothingWritten()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         host.DocumentsLackAccessRecordColumn = true;
         host.World.EmailFiling.SeedParentAccess("sprk_project", EmailFilingSaveHost.X, EmailFilingSaveHost.Restricted);
 
@@ -44,7 +51,7 @@ public sealed class OfficeEmailSaveFilingGateTests
     [Fact]
     public async Task C1_D3_ADecidedRestrictedWithoutItsRecord_TheEmlIsProvisionalRestricted_NeverStandard()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.DocumentsLackAccessRecordColumn = true;
         host.World.EmailFiling.SeedParentAccess("sprk_matter", EmailFilingSaveHost.Y, EmailFilingSaveHost.Restricted);
 
@@ -66,7 +73,7 @@ public sealed class OfficeEmailSaveFilingGateTests
     [Fact]
     public async Task N1_ACarriedFiledDecisionWithNoTeam_NoAttachmentChildIsCreated()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         (await host.SaveAsync()).StatusCode.Should().Be(HttpStatusCode.Accepted);
         var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id));
 
@@ -81,7 +88,7 @@ public sealed class OfficeEmailSaveFilingGateTests
     [Fact]
     public async Task N1_TheFallbackCreate_WithACarriedFiledDecisionAndNoTeam_CreatesNothing_AndFailsTheMessage()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         (await host.SaveAsync()).StatusCode.Should().Be(HttpStatusCode.Accepted);
         var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id));
 

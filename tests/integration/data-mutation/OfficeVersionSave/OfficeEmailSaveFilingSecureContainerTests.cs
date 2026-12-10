@@ -11,6 +11,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -19,7 +20,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// helper, container resolver and persistence).</summary>
 [Trait("status", "task-155f-word-add-in-r1")]
 public sealed class OfficeEmailSaveFilingSecureContainerTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailSaveFilingSecureContainerTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid ServiceRequest = Guid.Parse("155f0000-0000-4000-8000-0000000000a3");
     private static readonly Guid Budget = Guid.Parse("155f0000-0000-4000-8000-0000000000a5");
     private static readonly Guid Organization = Guid.Parse("155f0000-0000-4000-8000-0000000000a4");
@@ -34,7 +41,7 @@ public sealed class OfficeEmailSaveFilingSecureContainerTests
     {
         // uac-r2's scenario: C is Resolved to a (non-secure) service request plus a budget under a secure matter. The owner is
         // secure through C; the first record of C's filing, the service request, whose container the .eml takes, is not.
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved,
             primary: new EntityReference("sprk_servicerequest", ServiceRequest),
@@ -56,7 +63,7 @@ public sealed class OfficeEmailSaveFilingSecureContainerTests
     [Fact]
     public async Task C2_ResolvedToAnOrganizationOnly_TheOwnerIsSecure_TheContainerIsNot_IsRefusedBeforeAnyWrite()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_organization", Organization));
         host.World.RecordNames[("sprk_organization", Organization)] = "Organization O (155f)";
@@ -76,7 +83,7 @@ public sealed class OfficeEmailSaveFilingSecureContainerTests
     public async Task C2_ResolvedToAGoverningRecordThatIsNotSecure_TheOwnerIsSecure_IsRefusedBeforeAnyWrite()
     {
         // The whole Filed path: C has a governing record (a matter that is not secure), and the .eml's owner is secure.
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_matter", Matter));
         host.World.RecordNames[("sprk_matter", Matter)] = "Matter M (155f)";
@@ -96,7 +103,7 @@ public sealed class OfficeEmailSaveFilingSecureContainerTests
     [Fact]
     public async Task C2_ResolvedToAServiceRequestThatIsNotSecure_TheOwnerIsNotSecure_IsSavedInThatContainer()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
         host.World.RecordNames[("sprk_servicerequest", ServiceRequest)] = "Request S (155f)";
@@ -113,7 +120,7 @@ public sealed class OfficeEmailSaveFilingSecureContainerTests
     [Fact]
     public async Task C2_ResolvedToAServiceRequestWithItsOwnSecureContainer_TheOwnerIsSecure_IsSavedInThatContainer()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
         host.World.SecureRecords[("sprk_servicerequest", ServiceRequest)] = ServiceRequestContainer;
@@ -131,7 +138,7 @@ public sealed class OfficeEmailSaveFilingSecureContainerTests
     [Fact]
     public async Task C2_ResolvedToASecureGoverningRecord_TheOwnerIsSecure_IsSavedInItsContainer()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX(); // X: a secure project with its own container
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture); // X: a secure project with its own container
         host.DocumentOwnership.AnswerFor = _ => SecureOwner();
 
         var response = await host.SaveAsync();

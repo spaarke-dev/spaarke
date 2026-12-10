@@ -15,6 +15,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -26,7 +27,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </summary>
 [Trait("status", "task-155e-word-add-in-r1")]
 public sealed class OfficeEmailSaveFilingReviewFixTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailSaveFilingReviewFixTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid Account = Guid.Parse("155e0000-0000-4000-8000-0000000000a2");
     private static readonly Guid ServiceRequest = Guid.Parse("155e0000-0000-4000-8000-0000000000a3");
     private static readonly Guid Organization = Guid.Parse("155e0000-0000-4000-8000-0000000000a4");
@@ -40,7 +47,7 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
     [Fact]
     public async Task F1_ResolvedToAnAccountOnly_PickARestrictedSecureMatter_TheEmlAndItsChild_StayOnThePick_WithThePicksOwner_AndRestricted()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("account", Account));
         host.World.SecureRecords[("sprk_matter", EmailFilingSaveHost.Y)] = PickContainer;
@@ -86,7 +93,7 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
         string table, string nameField, string name)
     {
         var record = table == "sprk_servicerequest" ? ServiceRequest : Organization;
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference(table, record));
         host.World.SecureRecords[(table, record)] = FiledContainer;
@@ -112,7 +119,7 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
     [Fact]
     public async Task F2_ResolvedOnlyToAServiceRequestWhoseContainerCannotBeDetermined_IsRefusedBeforeAnyWrite_NotRetryableOffice014_NamingNoRecord()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
         host.World.SecureRecords[("sprk_servicerequest", ServiceRequest)] = string.Empty; // secure, with no container of its own
@@ -131,7 +138,7 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
     {
         // The service request's table is securable, but its row reads back without its secure flag: the resolver's 503
         // (secure_flag_unreadable). A 5xx answer is a read fault, so the user may retry.
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
         host.World.SecureRecords[("sprk_servicerequest", Guid.NewGuid())] = FiledContainer; // the table is securable
@@ -151,7 +158,7 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
     {
         // The container resolver's read of the service request faults (Dataverse unreachable): a transient fault, so the user may
         // retry.
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_servicerequest", ServiceRequest));
         host.World.SecureRecords[("sprk_servicerequest", ServiceRequest)] = FiledContainer; // a known table, with a container
@@ -171,7 +178,7 @@ public sealed class OfficeEmailSaveFilingReviewFixTests
     [Fact]
     public async Task F4_TheRightsQuestionOnXIsNotAnswered_IsRefused_RetryableOffice014_NothingWritten_XNotNamed()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         host.World.EmailFiling.SetCallerRights(EmailFilingSaveHost.X, null); // a transient fault: no answer
 
         var refused = await host.SaveAsync();

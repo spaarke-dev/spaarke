@@ -15,20 +15,26 @@ using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Membership;
 using Sprk.Bff.Api.Tests.Api.ExternalAccess;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 
 [Trait("status", "task-155b2-word-add-in-r1")]
 [Trait("category", "external-access")]
-public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests : IClassFixture<ExternalMultiRootDocumentRouteTests.Fixture>
+public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>,
+        IClassFixture<OfficeVersionSaveEmailFilingHost>,
+        IClassFixture<ExternalMultiRootDocumentRouteTests.Fixture>
 {
     private const int Standard = EmailFilingSaveHost.Standard;
     private const int Restricted = EmailFilingSaveHost.Restricted;
 
     private readonly ExternalMultiRootDocumentRouteTests.Fixture _fixture;
 
-    public OfficeEmailSaveFilingAtCreateExternalPlaneTests(ExternalMultiRootDocumentRouteTests.Fixture fixture)
+    public OfficeEmailSaveFilingAtCreateExternalPlaneTests(
+        ExternalMultiRootDocumentRouteTests.Fixture fixture, OfficeVersionSaveEmailFilingHost saveHost)
+        : base(saveHost)
     {
         _fixture = fixture;
         _fixture.Reset();
@@ -37,7 +43,7 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests : IClassFixt
     [Fact]
     public async Task M6a_AnUnfiledHandRestrictedC_TheEmlIsCreatedRestricted_LinkedToC_TeamOwned_AndHiddenBeforeAnyReconcilerPass()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(host.CommunicationId, accessPermission: Restricted);
 
         var created = await SavedEmlAsync(host);
@@ -55,7 +61,7 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests : IClassFixt
     public async Task M6b_AStandardCWithAnInheritedRestrictedValue_TheEmlIsCreatedRestricted()
     {
         var z = Guid.NewGuid();
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", z), accessPermission: Standard);
         host.World.EmailFiling.SeedParentAccess("sprk_matter", z, Restricted);
@@ -74,7 +80,7 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests : IClassFixt
         // C is unfiled and reads Restricted, so C is the top of the new document's filing through the link the decision stages
         // (sprk_relatedcommunication = C). The .eml is exported WITHOUT that link: only the Access Permission written in its create
         // can hide it. Must fire: hidden. Must not fire: the record's own plain document stays visible.
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(host.CommunicationId, accessPermission: Restricted);
 
         var created = await SavedEmlAsync(host);
@@ -91,7 +97,7 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests : IClassFixt
     public async Task M6d_CFiledToAStandardMatter_AndSetRestrictedByHand_TheEmlTakesTheMattersValue_AndIsHidden_WhileCStillReadsRestricted()
     {
         var matter = Guid.NewGuid();
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_matter", matter),
             accessPermission: Restricted);

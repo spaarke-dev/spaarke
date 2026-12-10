@@ -13,6 +13,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -25,7 +26,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </summary>
 [Trait("status", "task-155b2-word-add-in-r1")]
 public sealed class OfficeEmailSaveFilingOrganizationTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailSaveFilingOrganizationTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid Matter = Guid.Parse("155b2f10-0000-4000-8000-0000000000a1");
     private static readonly Guid Organization = Guid.Parse("155b2f10-0000-4000-8000-0000000000a2");
 
@@ -96,9 +103,9 @@ public sealed class OfficeEmailSaveFilingOrganizationTests
         host.ShouldHaveWrittenNothing();
     }
 
-    private static EmailFilingSaveHost ResolvedToMatterAndOrganization()
+    private EmailFilingSaveHost ResolvedToMatterAndOrganization()
     {
-        var host = new EmailFilingSaveHost(existing: true);
+        var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId,
             AssociationStatusCodes.Resolved,

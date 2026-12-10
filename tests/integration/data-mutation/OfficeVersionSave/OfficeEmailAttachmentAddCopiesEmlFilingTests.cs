@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -29,7 +30,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </summary>
 [Trait("status", "task-155e-word-add-in-r1")]
 public sealed class OfficeEmailAttachmentAddCopiesEmlFilingTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailAttachmentAddCopiesEmlFilingTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
     private static readonly Guid YTeam = Guid.Parse("155e0300-0000-4000-8000-0000000000f1");
@@ -43,7 +50,7 @@ public sealed class OfficeEmailAttachmentAddCopiesEmlFilingTests
     [Fact]
     public async Task FiledFirstSave_ThenAnAddNamingTheEml_TheChildCarriesTheEmlsDirectAndRelatedLookups_Owner_AndAccess_UnderTheEml()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, eml) = await FirstSaveAsync(host, MatterY);
         eml.Association!.RecordId.Should().Be(EmailFilingSaveHost.X, "precondition: the .eml is filed like C");
         host.DocumentOwnership.AnswerFor = _ => RecordOwnerResolution.Owned(LaterTeam);
@@ -71,7 +78,7 @@ public sealed class OfficeEmailAttachmentAddCopiesEmlFilingTests
     [Fact]
     public async Task AnEmlWithAnAccessPermissionButNoRecord_TheAddCopiesItsLookupsAndOwner_ButNeitherAccessField()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, _) = await FirstSaveAsync(host, MatterY);
         host.World.Documents[emlId].AccessInheritanceRecord = null; // the value without its record (the stager rule)
         host.DocumentOwnership.AnswerFor = _ => RecordOwnerResolution.Owned(LaterTeam);
@@ -92,7 +99,7 @@ public sealed class OfficeEmailAttachmentAddCopiesEmlFilingTests
     [Fact]
     public async Task D3EmlOnY_ThenAnAdd_TheChildGetsYsFiling_AndTheEmlsAccess_AndOwner()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", Guid.NewGuid()));
         host.DocumentOwnership.AnswerFor = context =>
@@ -119,7 +126,7 @@ public sealed class OfficeEmailAttachmentAddCopiesEmlFilingTests
     [Fact]
     public async Task D3EmlOnY_ThenAKeyMatchedReSaveTickingOneMore_TheChildGetsYsFiling_AndTheEmlsAccess_AndOwner()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", Guid.NewGuid()));
         host.DocumentOwnership.AnswerFor = context =>
@@ -151,7 +158,7 @@ public sealed class OfficeEmailAttachmentAddCopiesEmlFilingTests
     [Fact]
     public async Task AnEmlWithNoFiling_ThenAnAdd_IsUnchanged_NoDecisionCarried_TheNewOwner_NoAccessWritten()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         var (emlId, eml) = await FirstSaveAsync(host, target: null);
         eml.Association.Should().BeNull("precondition: the .eml is filed to no record");
         eml.RelatedFiling.Should().BeNull();

@@ -22,6 +22,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -34,7 +35,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </summary>
 [Trait("status", "task-155g-word-add-in-r1")]
 public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeAttachmentSaveFollowsEmailFilingTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const int EmailAttachment = 659490004;
 
     // ── 1. Resolved C, the caller holds Read and Append To on every record ───────────────────────────────────────────
@@ -42,7 +49,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task ResolvedToX_PickY_TheAttachmentCarriesX_DirectAndRelated_XsOwner_ItsSourceTypeInTheCreate_AndEmailFiledToNamesX()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
 
         var response = await SaveAttachmentAsync(host);
 
@@ -75,7 +82,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task TheCallerLacksAppendToOnOneRecordOfX_IsRefused_WithTheFilters403_NothingWritten()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         host.World.EmailFiling.SetCallerRights(EmailFilingSaveHost.XEvent, DataverseAccessRightsMapper.FromAccessRightsString("ReadAccess"));
 
         var refused = await SaveAttachmentAsync(host);
@@ -94,7 +101,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     public async Task C2_ResolvedToAMatterThatIsNotSecure_TheOwnerIsSecure_IsRefusedOffice014NotRetryable_NothingWritten()
     {
         var matter = Guid.Parse("155a0000-0000-4000-8000-0000000000a6");
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_matter", matter));
         host.World.RecordNames[("sprk_matter", matter)] = "Matter M (155g)";
@@ -115,7 +122,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task D3_AnExistingCSuggestedToZ_TheAttachmentStaysOnThePick_WithItsSourceType()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", Guid.NewGuid()));
 
@@ -136,7 +143,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task ANewCapture_TheAttachmentStaysOnThePick_WithThePicksOwnerAndContainer_AndItsSourceType()
     {
-        using var host = new EmailFilingSaveHost();
+        using var host = new EmailFilingSaveHost(Fixture);
 
         var response = await SaveAttachmentAsync(host);
 
@@ -157,7 +164,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task NoCommunication_TheAttachmentIsCreatedRestricted_WithItsSourceType_AndNoFilingDecision()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         // The request carries an email that is NOT the attachment's parent: nothing is captured, and no communication is found.
         var request = AttachmentSave() with
         {
@@ -183,7 +190,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task AnUndecidedAccessPermissionForXsFiling_IsRefused_NotRetryableOffice014_NothingWritten()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         host.World.EmailFiling.FaultParentRead("sprk_project", EmailFilingSaveHost.X);
 
         var refused = await SaveAttachmentAsync(host);
@@ -200,7 +207,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     [Fact]
     public async Task TheWorkersFallbackCreate_ForAnAttachmentPayloadFiledLikeC_TakesXsFiling_SkipsThePick_AndWritesTheSourceTypeInTheCreate()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var response = await SaveAttachmentAsync(host);
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         var saved = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;
@@ -232,7 +239,7 @@ public sealed class OfficeAttachmentSaveFollowsEmailFilingTests
     {
         // The save's own create request, staged as CreateDocumentAsync stages its classification, is seeded into the mirror's
         // world as a document linked to that world's C on its prior record; C is then re-filed by a person.
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         (await SaveAttachmentAsync(host)).StatusCode.Should().Be(HttpStatusCode.Accepted);
         var created = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;
         var staged = new Entity("sprk_document");

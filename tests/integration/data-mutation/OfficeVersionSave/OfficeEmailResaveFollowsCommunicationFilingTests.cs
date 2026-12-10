@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -27,7 +28,13 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </summary>
 [Trait("status", "task-155h-word-add-in-r1")]
 public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
+    : SharedHostTest<OfficeVersionSaveEmailFilingHost>, IClassFixture<OfficeVersionSaveEmailFilingHost>
 {
+    public OfficeEmailResaveFollowsCommunicationFilingTests(OfficeVersionSaveEmailFilingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
     private static readonly SaveEntityReference MatterY = new() { EntityType = "matter", EntityId = EmailFilingSaveHost.Y };
@@ -37,7 +44,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task ResolvedToX_ReSaveWithPickY_AddsUnderTheEml_TheChildCarriesXsFiling_AndEmailFiledToNamesX()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, eml) = await FirstSaveAsync(host);
         eml.Association!.RecordId.Should().Be(EmailFilingSaveHost.X, "precondition: the .eml is filed like C, not to the pick");
 
@@ -71,7 +78,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task ResolvedToX_TheCallerLacksAppendToOnX_TheReSaveIsRefusedWithTheFilters403_NothingQueued()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         await FirstSaveAsync(host);
         host.World.EmailFiling.SetCallerRights(EmailFilingSaveHost.X, DataverseAccessRightsMapper.FromAccessRightsString("ReadAccess"));
 
@@ -93,7 +100,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task CReFiledSinceTheFirstSave_TheEmlIsNotFiledExactlyAsC_TheDuplicateAnswer_NothingQueued()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         await FirstSaveAsync(host);
         // C now holds X alone (the event was taken off it); the mirror has not caught up, so the .eml still holds X and the event.
         host.World.EmailFiling.SeedCommunication(
@@ -110,7 +117,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task TheEmlsEventColumnIsEmptyWhereCsDecisionNamesTheEvent_TheDuplicateAnswer_NothingQueued()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, _) = await FirstSaveAsync(host);
         var eventColumn = EmailDocumentFilingMap.RelatedFieldFor("sprk_event")!.LogicalName;
         host.World.Documents[emlId].OtherFilingLinks.Remove(eventColumn).Should().BeTrue("precondition: the .eml was filed to the event");
@@ -127,7 +134,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     public async Task TheEmlReFiledOnItsOwnToZ_CStillResolvedToX_TheDuplicateAnswer_NoJobNoChildNoWrite()
     {
         var z = Guid.Parse("155b8000-0000-4000-8000-0000000000a6");
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, _) = await FirstSaveAsync(host);
         var emlRow = host.World.Documents[emlId];
         emlRow.OtherFilingLinks.Clear();
@@ -150,7 +157,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task XsContainerMovedSinceTheFirstSave_TheDuplicateAnswer_NothingQueued()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         await FirstSaveAsync(host);
         host.World.SecureRecords[("sprk_project", EmailFilingSaveHost.X)] = "b!x-container-moved-155h";
 
@@ -166,7 +173,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     public async Task C2_ResolvedToAMatterThatIsNotSecure_TheOwnerIsNowSecure_TheReSaveIsRefusedOffice014NotRetryable_NothingQueued()
     {
         var matter = Guid.Parse("155b8000-0000-4000-8000-0000000000a5");
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Resolved, primary: new EntityReference("sprk_matter", matter));
         host.World.RecordNames[("sprk_matter", matter)] = "Matter M (155h)";
@@ -190,7 +197,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task D3_CSuggested_TheEmlOnThePickY_TheReSaveAddsAsToday_WithNoEmailFiledTo()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", Guid.NewGuid()));
         var (emlId, eml) = await FirstSaveAsync(host);
@@ -213,7 +220,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task TheEmlRowHasNoCommunication_TheReSaveAddsByThePick_EvenThoughTheRequestsMessageIdFindsAResolvedC()
     {
-        using var host = new EmailFilingSaveHost(existing: true);
+        using var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
             host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", Guid.NewGuid()));
         var (emlId, _) = await FirstSaveAsync(host);
@@ -239,7 +246,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     public async Task TheRequestsMessageIdReconcilesToC2_TheAddsChildLinksToTheEmlRowsOwnC_NotC2()
     {
         var ownC = Guid.Parse("155b8000-0000-4000-8000-0000000000c7");
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, _) = await FirstSaveAsync(host);
         // The .eml row's own C, Resolved to X as the .eml is filed. The re-save's capture still reconciles the request's Message-ID to
         // the host's C (C2), a different communication.
@@ -267,7 +274,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task TheReadOfTheEmlsCommunicationFaults_TheDuplicateAnswer_NothingQueued()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         var (emlId, _) = await FirstSaveAsync(host);
         host.World.FaultingRecordReads.Add(("sprk_document", emlId));
 
@@ -282,7 +289,7 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
     [Fact]
     public async Task XsFilingCannotBeDecided_TheReSaveIsRefusedOffice014NotRetryable_NothingQueued()
     {
-        using var host = EmailFilingSaveHost.ResolvedToX();
+        using var host = EmailFilingSaveHost.ResolvedToX(Fixture);
         await FirstSaveAsync(host);
         host.World.EmailFiling.FaultParentRead("sprk_project", EmailFilingSaveHost.X);
 
