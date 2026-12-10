@@ -376,6 +376,13 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 - Known: no screen cancels an Approved invoice today. The refresh on Approved → Cancelled is built and tested for when one exists.
 
 
+
+## AP. Pending Spend in the Financials section (task 204, PR #4029): LIVE on dev 2026-12-10 01:59Z. READY TO TEST
+
+- [ ] Open a matter with an In Review invoice (hard-refresh the browser first): the Financials section shows Pending Spend next to Total Spend to Date. If it still shows the old value, click Refresh once.
+- [ ] Approve that invoice; about a minute later Pending Spend goes down and Total Spend to Date goes up by the same amount.
+- [ ] Open a project: the same field shows there.
+
 ## AO. Financials figures follow invoice changes (task 203, PR #4004 merged 9ad51dddfe): LIVE on dev (uac-r2 candidate 71, 5665e73d58, 2026-12-09 22:37Z). READY TO TEST
 
 After the deploy, about one minute after each step, open the Matter (or Project) and look at the Financials section. No Refresh click.
