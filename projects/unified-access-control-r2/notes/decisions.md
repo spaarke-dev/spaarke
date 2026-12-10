@@ -1327,3 +1327,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: IP 032 fixes re-checked:** F4 and F3 ACCEPTED.
   - **F1 in the K fix:** a Person playbook run with an unresolved user skips the caller-rights check (CreateTaskNodeExecutor:144). Must gate on PlaybookRunWriteIdentity.TryResolve.
   - **K (pre-existing, cross-project, to file):** system playbook runs create tasks app-only on non-IP regardings with no check; ActionSeam.CreateTaskAsync has no check (its regarding is the record the communication is already filed under).
+- **2026-12-10: IP module.**
+  - 023 conditions sent to their builder as binding.
+  - The Decision Record IP columns were applied on DEV with the owner's OK in their session (f5f8d3ce29). The Signal columns also exist on DEV but are unused in R1; keep or remove is the owner's question.
+  - 032 F1 fix pending.
+  - The system-run task cross-project K was filed as #4032 (DEF-23).

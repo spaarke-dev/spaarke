@@ -20,7 +20,7 @@
 - **Rules-engine:** live in 73. The owner sets `Rules__Facts__SyntheticPortfolio__Enabled` and `..AllowedEnvironmentUrls__0` (not set yet). Smoke test runs on the owner's go in their session.
 - **Data-onboarding 048:** accepted; the DEV column is live. Their BFF goes into a candidate when they ask.
 - **Consolidation:** owns the RoutingConsumerTypeHealthCheck boot error (full text sent).
-- **To file (cross-project K):** system playbook runs create tasks app-only on non-IP regardings with no caller check; ActionSeam.CreateTaskAsync has no check.
+- **Filed:** system-run task creation with no caller check is #4032 (DEF-23).
 
 ## Owner questions open
 - #4025 merge: approved after CI (in progress).
