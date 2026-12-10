@@ -50,7 +50,7 @@ public class OfficeDocumentSaveGuardTests
     {
         var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(path), $"{file} not found; update this guard if the file moved.");
-        return File.ReadAllText(path);
+        return SourceScan.ReadText(path);
     }
 
     private static string Code(string source) => SourceScan.CodeText(source.Split('\n'));
@@ -577,7 +577,7 @@ public class OfficeDocumentSaveGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = Path.GetRelativePath(SourceScan.RepoRoot, file).Replace('\\', '/');
-            var source = File.ReadAllText(file);
+            var source = SourceScan.ReadText(file);
             if (!source.Contains("CreateDocumentRequest", StringComparison.Ordinal))
                 continue;
             setters.AddRange(CreateIdWrites(source).Select(line => $"{relative}:{line}"));

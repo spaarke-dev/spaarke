@@ -5,7 +5,7 @@ Practice accelerators for Microsoft 365 Copilot Cowork and the Word legal plugin
 
 ```
 core/
-  engines/            Python run in the Cowork sandbox (stdlib + lxml only)
+  engines/            Python run in the Cowork sandbox (stdlib + lxml only), except render_word_playbook.py
     probe.py            what the sandbox can run
     segment_clauses.py  section map + unique paragraph keys
     playbook_parse.py   Markdown playbook -> JSON; closed topic ids
@@ -17,6 +17,8 @@ core/
     review_visuals.py   review dashboard (static HTML + SVG) and audit pack (.xlsx) from review.json + plan
     library_grid.py     documents x topics grid (.xlsx) and heatmap (HTML); quotes checked against the text
     markup_reader.py    tracked changes + comments (.docx) or [-…-]/[+…+] text markup -> change list with anchors
+    render_word_playbook.py  four-column and readable (table-free) Word playbooks; needs python-docx, so the
+                        build imports it and other callers use its CLI (--help); not shipped in the skills
     tests/              unittest on generated fixtures (must-fire + must-not-fire)
   schemas/            edit-plan, review-result, legal-playbook, key-term-columns, markup-changes (JSON Schema)
   shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
@@ -45,7 +47,6 @@ build/
   Build-Package.ps1      entry point for the individual-base package (runs the nda build first)
   build_package.py       Documents/ tree + two zips; package_docs.py writes its Word documents
   gates.py               lint rules for skills, plugins and packages (tests in build/tests)
-  render_word_playbook.py  four-column and readable (table-free) playbooks
   out/                   generated (git-ignored)
 ```
 

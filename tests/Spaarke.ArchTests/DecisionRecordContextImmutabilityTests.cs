@@ -522,7 +522,7 @@ public class DecisionRecordContextImmutabilityTests
         foreach (var path in SourceScan.ServerSourceFiles())
         {
             var name = Path.GetFileName(path);
-            var code = SourceScan.CodeText(File.ReadAllLines(path));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
             files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;
         }
 

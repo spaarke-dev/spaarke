@@ -445,7 +445,7 @@ public class InboundIngestionCreatorsGuardTests
     }
 
     internal static string Read(string repoRelative) =>
-        File.ReadAllText(Path.Combine(SourceScan.RepoRoot, repoRelative.Replace('/', Path.DirectorySeparatorChar)))
+        SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, repoRelative.Replace('/', Path.DirectorySeparatorChar)))
             .Replace("\r\n", "\n", StringComparison.Ordinal);
 
     internal static string CodeOf(string source) => SourceScan.CodeText(source.Split('\n'));
@@ -454,7 +454,7 @@ public class InboundIngestionCreatorsGuardTests
 
     private static readonly Lazy<IReadOnlyList<(string Path, string Code)>> AllServerFiles = new(() =>
         SourceScan.ServerSourceFiles()
-            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Code: CodeOf(File.ReadAllText(f).Replace("\r\n", "\n", StringComparison.Ordinal))))
+            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Code: CodeOf(SourceScan.ReadText(f).Replace("\r\n", "\n", StringComparison.Ordinal))))
             .ToList());
 
     /// <summary>Every server source file with its repo-relative path and comment-stripped code (read once per test run).</summary>

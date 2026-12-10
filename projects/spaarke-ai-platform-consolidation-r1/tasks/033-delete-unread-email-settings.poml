@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="033" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Delete AutoEnqueueAi and AutoIndexToRag</title>
+    <phase>3 Run record</phase>
+    <gate>startable; stamp check first</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; modifies a .cs options class</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small deletion with exact targets; the one judgment (a stamp sets false) is an escalation trigger</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, config, settings</tags>
+  </metadata>
+
+  <prompt>Delete the two email settings nothing reads, EmailProcessingOptions.AutoEnqueueAi and AutoIndexToRag, with their template entries and the docs that name them (#3654) — unless a customer stamp sets either to false, which is checked first.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in BFF Options classes and deployment configuration.</role>
+  <goal>No code, template or doc names either setting; the stamp check is recorded in the PR.</goal>
+
+  <context>
+    <background>FR-17 (#3654); owner answer "delete, unless a customer stamp sets either to false" (spec Owner Clarifications). The properties are declared at EmailProcessingOptions.cs:177 and :184 and set in appsettings.template.json:379-380; no .cs file reads them. Repo deploy sources (scripts/canonical-secret-catalog/manifest.yaml, scripts/Configure-ProductionAppSettings.ps1, config/spaarke-resources.yaml, the provisioning PerEnvSourceCatalog.cs) do not set them; the live App Service settings of each customer stamp are the open question.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Configuration/EmailProcessingOptions.cs (:177, :184)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/appsettings.template.json (:379-380)</file>
+      <file role="modify">docs/guides/AI-DEPLOYMENT-GUIDE.md (:682, :686, :1014)</file>
+      <file role="modify">docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md (:269-270)</file>
+      <file role="modify">docs/guides/CONFIGURATION-MATRIX.md (:267-268)</file>
+      <file role="modify">docs/architecture/sdap-document-processing-architecture.md (:724-736)</file>
+      <file role="modify">docs/notes/rag-indexing-configuration.md (:19, :70)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">The stamp check runs first: the owner (or uac-r2 with the owner's go) lists, by name only, whether EmailProcessing__AutoEnqueueAi or EmailProcessing__AutoIndexToRag is set on each customer stamp's BFF App Service; this session does not sign in or read setting values (CLAUDE.md §5). Record the answer in the PR.</constraint>
+    <constraint source="ADR-010">Only the two properties go; EmailProcessingOptions keeps its section name, validation and other members.</constraint>
+    <constraint source="project">docs/guides/AI-DEPLOYMENT-GUIDE.md is also edited by task 015 (FR-06): if 015 is open, rebase on it and keep edits to the rows that name these settings.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/config.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-018-feature-flags.md</file>
+    </files>
+    <patterns>
+      <pattern name="Options pattern" location=".claude/patterns/api/service-registration.md">Options classes bound with ValidateOnStart</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Ask the owner for the stamp check (names only) and wait; if a stamp sets either to false, stop (escalation).</step>
+    <step order="2">Delete the two properties and the two template lines.</step>
+    <step order="3">Remove the rows and sentences naming them in the five docs; run scripts/validate-markdown-links.ps1 on the changed docs.</step>
+    <step order="4">Run tests: dotnet build and dotnet test the BFF test project (options binding and ValidateOnStart tests).</step>
+    <step order="5">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="6">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any customer stamp sets either setting to false, STOP and escalate to the owner (the setting may be relied on); do not delete.</trigger>
+    <trigger>If a reader of either property is found in code or a deployment script, STOP and escalate (the issue's premise is wrong).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+    <tool name="terminal">pwsh scripts/validate-markdown-links.ps1</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Configuration/EmailProcessingOptions.cs</output>
+    <output type="config">src/server/api/Sprk.Bff.Api/appsettings.template.json</output>
+    <output type="docs">docs/guides/AI-DEPLOYMENT-GUIDE.md</output>
+    <output type="docs">docs/guides/CONFIGURATION-MATRIX.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The stamp check result is recorded in the PR description.</criterion>
+    <criterion testable="true">A grep for AutoEnqueueAi and AutoIndexToRag over src, docs, scripts, config and infrastructure (excluding bin/obj) returns nothing.</criterion>
+    <criterion testable="true">The BFF starts with appsettings that still contain the old keys (unknown keys are ignored; ValidateOnStart passes).</criterion>
+    <criterion testable="true">Markdown link validation passes for the changed docs.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-17. No new test file is expected; the existing options tests cover binding.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -272,7 +272,7 @@ public class CredentialGuardTests
         var path = Path.Combine(SourceScan.RepoRoot, "src", "server", "shared", "Spaarke.Dataverse", "DataverseAccessDataSource.cs");
         Assert.True(File.Exists(path), $"DataverseAccessDataSource.cs not found at {path}");
 
-        var lines = File.ReadAllLines(path);
+        var lines = SourceScan.ReadLines(path);
 
         // (a) The predicate that decides whether delegated access is possible must not consult the flag.
         var oboPredicate = string.Join(
@@ -322,7 +322,7 @@ public class CredentialGuardTests
 
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 var code = SourceScan.StripLineComment(lines[i]);
@@ -363,7 +363,7 @@ public class CredentialGuardTests
 
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             var readonlyFields = ReadonlyFieldNames(lines);
 
             foreach (var (statement, line) in SourceScan.Statements(lines))
@@ -460,7 +460,7 @@ public class CredentialGuardTests
                 continue;
             }
 
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 var what = MatchSecretBinding(lines[i]);

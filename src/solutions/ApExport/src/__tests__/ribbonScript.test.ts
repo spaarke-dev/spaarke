@@ -457,9 +457,30 @@ describe('Billing Export: platform New and Delete are hidden (RibbonDiff)', () =
     'Mscrm.SubGrid.sprk_billingexport.NewRecord',
   ];
 
+  /**
+   * The command-bar standard (#3920) also hides the platform clutter (Charts, Send, Flows, queue, Access Checker) on every
+   * table, sprk_billingexport included. Those hides come from the standard, so they are read from it here: the RibbonDiff
+   * must hold exactly the batch-only hides above plus the standard's, and nothing else.
+   */
+  const STANDARD_HIDDEN: string[] = (
+    JSON.parse(
+      fs.readFileSync(
+        path.join(__dirname, '..', '..', '..', '..', '..', 'infrastructure', 'dataverse', 'ribbon', 'ThemeSwitch', 'command-bar-standard.json'),
+        'utf8'
+      )
+    ).tables.sprk_billingexport as Array<{ kind: string; location: string }>
+  )
+    .filter(entry => entry.kind === 'hide')
+    .map(entry => entry.location);
+
+  it('the batch-only hides are not already in the command-bar standard (each is listed once)', () => {
+    expect(STANDARD_HIDDEN.length).toBeGreaterThan(0);
+    expect(STANDARD_HIDDEN.filter(location => HIDDEN.includes(location))).toEqual([]);
+  });
+
   it('each platform command is hidden once, under the sprk.<Location>.Hide id', () => {
     const hides = Array.from(BATCH_RIBBON.matchAll(/<HideCustomAction HideActionId="([^"]+)" Location="([^"]+)" \/>/g), m => [m[1], m[2]]);
-    expect(hides.map(h => h[1]).sort()).toEqual([...HIDDEN].sort());
+    expect(hides.map(h => h[1]).sort()).toEqual([...HIDDEN, ...STANDARD_HIDDEN].sort());
     for (const [id, location] of hides) {
       expect(id).toBe(`sprk.${location}.Hide`);
     }

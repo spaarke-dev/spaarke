@@ -45,7 +45,7 @@ on:
         type: string
         default: 'true'
       run-adr-compliance:
-        description: 'Run full NetArchTest ADR suite'
+        description: 'Run full NetArchTest ADR suite (ci-router.yml passes false: Tier 1 arch-tests runs the same suite, blocking)'
         required: false
         type: string
         default: 'true'
@@ -269,9 +269,14 @@ jobs:
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
   # failure, never as green.
   # ============================================================================
+  # RUNNER: ubuntu-latest since 2026-12-09 (was windows-latest). Actions minutes are billed
+  # since the repo went private, and a Windows minute costs roughly twice a Linux one; these
+  # six shards were ~9,000 Windows minutes a day. The same filters already run on
+  # ubuntu-latest every night (nightly-health.yml flake-hunt-run / coverage-shard), and
+  # every step here is pwsh or dotnet, both cross-platform.
   full-unit-tests-shard:
     name: Full Unit Tests (Debug) / ${{ matrix.shard }}
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     if: ${{ inputs.run-unit-tests != 'false' }}
     continue-on-error: true
     # Runaway guard: expected ~18 min per shard (~13-14 min of tests + ~4.5 min setup).
@@ -917,7 +922,10 @@ jobs:
             comment += fmt('Format (dotnet format)',       process.env.FORMAT_RESULT,     process.env.FORMAT_OUTPUT)     + '\n';
             comment += fmt('Lint (ESLint + Prettier)',     process.env.LINT_RESULT,       process.env.LINT_OUTPUT)       + '\n';
             comment += fmt('Full Unit Tests (Debug)',      process.env.UNIT_RESULT,       process.env.UNIT_OUTPUT)       + '\n';
-            comment += fmt('ADR Compliance (NetArchTest)', process.env.ADR_RESULT,        process.env.ADR_OUTPUT)        + '\n';
+            // ci-router.yml no longer runs adr-compliance (R4, 2026-12-09): the same full suite runs blocking in Tier 1.
+            comment += (process.env.ADR_RESULT === 'skipped'
+              ? '- ⏭️ **ADR Compliance (NetArchTest)**: runs once, in Tier 1 `Arch Tests (full suite, blocking)`'
+              : fmt('ADR Compliance (NetArchTest)', process.env.ADR_RESULT, process.env.ADR_OUTPUT)) + '\n';
             comment += fmt('Markdown Link Validator',      process.env.MARKDOWN_RESULT,   process.env.MARKDOWN_OUTPUT)   + '\n';
             comment += fmt('Last Reviewed Stamp',          process.env.LASTREVIEW_RESULT, process.env.LASTREVIEW_OUTPUT) + '\n';
             comment += fmt('Plugin Size (ADR-002)',        process.env.PLUGIN_RESULT,     process.env.PLUGIN_OUTPUT)     + '\n';

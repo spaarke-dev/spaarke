@@ -124,6 +124,7 @@ public sealed class InvoiceCorrectionB2cTests
         job.JobType.Should().Be("InvoiceIndexing");
         job.SubjectId.Should().Be(W.InvoiceId.ToString());
         job.IdempotencyKey.Should().MatchRegex($"^invoice-index-{W.InvoiceId:N}-c[1-9][0-9]*$");
+        queue.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().MatchRegex($"^invoice-rollup-{W.InvoiceId:N}-c[1-9][0-9]*$");
 
         // A queue outage is logged, not raised: the correction is still applied.
         var (world2, queue2, lee2) = Arrange(new InvalidOperationException("service bus down"));

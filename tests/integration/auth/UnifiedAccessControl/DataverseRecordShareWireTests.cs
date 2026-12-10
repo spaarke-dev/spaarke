@@ -488,6 +488,8 @@ public class DataverseRecordShareWireTests
         var registry = new Moq.Mock<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(Moq.It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string> { "sprk_project" });
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(Moq.It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string> { "sprk_project" });
 
         var rights = new Sprk.Bff.Api.Services.Access.DataverseRecordShareService(
             new OfflineService(new ScriptedHandler(_ => Status(status, code))));

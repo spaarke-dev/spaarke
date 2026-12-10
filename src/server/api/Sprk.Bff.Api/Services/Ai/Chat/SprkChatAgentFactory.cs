@@ -1214,7 +1214,8 @@ public class SprkChatAgentFactory
     }
 
     // FR-P2-06 (task 035): the playbook-output-router factory method was DELETED — its sole caller was
-    // the dead /api/ai/playbook-dispatch/execute click endpoint removed in the same task.
+    // the playbook click endpoint (removed in the same task). A playbook picked in the Console now runs as a
+    // chat turn on POST /api/ai/chat/sessions/{sessionId}/messages.
 
     // === Private helpers ===
 

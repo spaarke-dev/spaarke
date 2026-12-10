@@ -440,6 +440,8 @@ public class RecordKeyedUploadAuthorizationTests
 
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string entity, CancellationToken _) => Task.FromResult(TestEntityCatalog.Classify(entity, securable, known)));
 
@@ -1008,6 +1010,8 @@ public sealed class RecordKeyedUploadRouteFixture : CustomWebAppFactory
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string entity, CancellationToken _) => Task.FromResult(TestEntityCatalog.Classify(entity, securable, known)));
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
         return registry.Object;
     }

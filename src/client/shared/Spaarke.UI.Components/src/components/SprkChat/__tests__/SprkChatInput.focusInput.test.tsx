@@ -8,8 +8,8 @@
 import * as React from 'react';
 import { render, screen, act } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { SprkChatInput } from './SprkChatInput';
-import type { ISprkChatInputHandle } from './types';
+import { SprkChatInput } from '../SprkChatInput';
+import type { ISprkChatInputHandle } from '../types';
 
 function renderInput() {
   const ref = React.createRef<ISprkChatInputHandle>();

@@ -1,7 +1,19 @@
 """render_word_playbook.py - render a parsed legal playbook (playbook_parse.py JSON) as a Word copy.
 
-Build-time (python-docx). The Word copy is what an attorney attaches to the Word legal plugin's
-"Review this contract using a playbook" (Attach from Cloud), or saves there as a playbook.
+Python 3 + python-docx (the only engine that needs it; not shipped in the skills). The Word copy is what an attorney
+attaches to the Word legal plugin's "Review this contract using a playbook" (Attach from Cloud), or saves there as a
+playbook. The accelerator build imports it; other callers use the command line.
+
+Usage:
+  python render_word_playbook.py PLAYBOOK.json CATALOGUE.json --out OUT.docx
+         [--topic-ids none|instructions|topic] [--preface PREFACE.json] [--check]
+  PLAYBOOK.json   playbook_parse.py output
+  CATALOGUE.json  the generated topics.json (the practice's topics.yaml as JSON)
+  --topic-ids     where topic ids appear in the table; default none (Cowork's shape)
+  --preface       JSON list of [kind, text] pairs placed before the table; kind is h, para, bullet or bullet2
+  --check         re-read the written OUT.docx with check_table(); on any problem OUT.docx is deleted
+  Prints {"out", "rows", "checked"} on success. Exit 0 ok, 2 bad input or unwritable output, 3 check failed
+  (problems as JSON on stderr).
 
 Two layouts:
   render_table()  PRIMARY (design v0.6 §5.3, OD-39). Microsoft's contract-review playbook shape, as
@@ -19,7 +31,11 @@ Two layouts:
 
 Practice-neutral: nothing here names a contract type.
 """
+import argparse
+import json
+import os
 import re
+import sys
 from datetime import datetime, timezone
 
 import docx
@@ -431,3 +447,54 @@ def check_table(path, playbook, catalogue, topic_ids="none", preface=None):
     if t.rows[0]._tr.trPr is None or t.rows[0]._tr.trPr.find(qn("w:tblHeader")) is None:
         problems.append("header row does not repeat across pages")
     return problems
+
+
+def read_preface(path):
+    """The --preface file as (kind, text) pairs; ValueError names the first bad entry."""
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+    if not isinstance(raw, list):
+        raise ValueError("preface must be a JSON list of [kind, text] pairs")
+    kinds = ("h", "para", *PREFACE_STYLES)
+    out = []
+    for i, item in enumerate(raw):
+        if not (isinstance(item, list) and len(item) == 2 and all(isinstance(x, str) for x in item)):
+            raise ValueError(f"preface entry {i} is not a [kind, text] pair of strings")
+        if item[0] not in kinds:
+            raise ValueError(f"preface entry {i}: kind {item[0]!r} is not one of {list(kinds)}")
+        out.append((item[0], item[1]))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Render a parsed playbook as the four-column Word copy.")
+    ap.add_argument("playbook", help="playbook_parse.py output (JSON)")
+    ap.add_argument("catalogue", help="the generated topics.json")
+    ap.add_argument("--out", required=True, help="the .docx to write")
+    ap.add_argument("--topic-ids", choices=TOPIC_ID_PLACEMENTS, default="none")
+    ap.add_argument("--preface", help="JSON list of [kind, text] pairs placed before the table")
+    ap.add_argument("--check", action="store_true", help="re-read the written file; delete it on any problem")
+    a = ap.parse_args(argv)  # a usage error exits 2, like bad input
+    try:
+        with open(a.playbook, encoding="utf-8") as f:
+            playbook = json.load(f)
+        with open(a.catalogue, encoding="utf-8") as f:
+            catalogue = json.load(f)
+        preface = read_preface(a.preface) if a.preface else None
+        rows = len(table_rows(playbook, catalogue, a.topic_ids))
+        render_table(playbook, catalogue, a.out, a.topic_ids, preface)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as ex:
+        print(json.dumps({"error": f"{type(ex).__name__}: {ex}"}), file=sys.stderr)
+        return 2
+    if a.check:
+        problems = check_table(a.out, playbook, catalogue, a.topic_ids, preface)
+        if problems:
+            os.remove(a.out)
+            print(json.dumps({"error": "check failed", "problems": problems}), file=sys.stderr)
+            return 3
+    print(json.dumps({"out": a.out, "rows": rows, "checked": a.check}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

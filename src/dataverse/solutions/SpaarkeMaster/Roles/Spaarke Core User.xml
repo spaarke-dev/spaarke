@@ -489,8 +489,6 @@
     <RolePrivilege name="prvReadsprk_AgreementType" level="Global" />
     <RolePrivilege name="prvReadsprk_aiactiontype" level="Global" />
     <RolePrivilege name="prvReadsprk_AIChatContextMap" level="Global" />
-    <RolePrivilege name="prvReadsprk_AIChatMessage" level="Deep" />
-    <RolePrivilege name="prvReadsprk_AIChatSummary" level="Deep" />
     <RolePrivilege name="prvReadsprk_AIKnowledgeDeployment" level="Deep" />
     <RolePrivilege name="prvReadsprk_AIKnowledgeSource" level="Deep" />
     <RolePrivilege name="prvReadsprk_AIKnowledgeType" level="Global" />
@@ -566,8 +564,6 @@
     <RolePrivilege name="prvReadsprk_OutputTypes" level="Deep" />
     <RolePrivilege name="prvReadsprk_PlaybookConsumer" level="Global" />
     <RolePrivilege name="prvReadsprk_playbooknode" level="Global" />
-    <RolePrivilege name="prvReadsprk_playbooknoderun" level="Global" />
-    <RolePrivilege name="prvReadsprk_playbookrun" level="Global" />
     <RolePrivilege name="prvReadsprk_practicearea_documenttype" level="Global" />
     <RolePrivilege name="prvReadsprk_PracticeArea_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_Precedent" level="Global" />

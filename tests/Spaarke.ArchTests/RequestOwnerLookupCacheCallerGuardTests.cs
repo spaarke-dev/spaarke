@@ -50,7 +50,7 @@ public class RequestOwnerLookupCacheCallerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var source = File.ReadAllText(file);
+            var source = SourceScan.ReadText(file);
             var b = BuildCalls(source);
             var h = HandOvers(source);
             if (b == 0 && h == 0)

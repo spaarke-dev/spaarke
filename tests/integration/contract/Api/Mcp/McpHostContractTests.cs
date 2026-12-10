@@ -326,4 +326,65 @@ public sealed class McpHostContractTests
                 "the governed tools are the contracts agent's, each a reviewed addition to this list");
         names.Should().NotContain(all.Where(catalog.IsProfileGoverned).Select(t => t.ProtocolTool.Name), "a caller with no profile is not offered a governed tool");
     }
+
+    /// <summary>
+    /// Routing eval run E (2026-12-08, finding F6): Microsoft 365 Copilot left out of its tool list the only two tools whose input
+    /// schema had an "enum" of numbers (the priority of spaarke_list_tasks and spaarke_create_task), so no prompt could reach them.
+    /// An enum here is a list of strings. A closed set of codes is a list of string labels the server maps to its codes: run F
+    /// (2026-12-09) showed that an integer minimum/maximum over the option values (100000000–100000003) still left both tools out.
+    /// </summary>
+    [Fact]
+    public void EveryToolSchema_HasOnlyStringEnums_BecauseCopilotDropsAToolWithANumericEnum()
+    {
+        using var factory = new McpProgramHostFactory();
+        using var client = factory.CreateClient();
+
+        var tools = factory.Services.GetRequiredService<McpToolCatalog>().ToolsFor(McpEndpoints.LegalOperationsArea);
+
+        tools.Should().NotBeEmpty();
+        var offenders = tools.SelectMany(t => NonStringEnums(t.ProtocolTool.InputSchema, t.ProtocolTool.Name)).ToList();
+        offenders.Should().BeEmpty("Copilot drops a tool whose input schema has an enum that is not all strings (routing eval run E, F6)");
+    }
+
+    [Fact]
+    public void NonStringEnums_FindsANumericEnumAtAnyDepth_AndPassesStringEnums()
+    {
+        using var numeric = JsonDocument.Parse("""{"type":"object","properties":{"a":{"type":"object","properties":{"p":{"type":"integer","enum":[1,2]}}}}}""");
+        using var strings = JsonDocument.Parse("""{"type":"object","properties":{"s":{"type":"string","enum":["open","done"]},"n":{"type":"integer","minimum":1,"maximum":4}}}""");
+
+        NonStringEnums(numeric.RootElement, "t").Should().ContainSingle().Which.Should().Be("t: properties.a.properties.p");
+        NonStringEnums(strings.RootElement, "t").Should().BeEmpty();
+    }
+
+    private static IEnumerable<string> NonStringEnums(JsonElement schema, string path)
+    {
+        if (schema.ValueKind == JsonValueKind.Object)
+        {
+            if (schema.TryGetProperty("enum", out var values)
+                && values.ValueKind == JsonValueKind.Array
+                && values.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.String))
+            {
+                yield return path;
+            }
+
+            foreach (var property in schema.EnumerateObject())
+            {
+                foreach (var found in NonStringEnums(property.Value, path.Contains(':') ? $"{path}.{property.Name}" : $"{path}: {property.Name}"))
+                {
+                    yield return found;
+                }
+            }
+        }
+        else if (schema.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in schema.EnumerateArray())
+            {
+                foreach (var found in NonStringEnums(item, $"{path}[{index++}]"))
+                {
+                    yield return found;
+                }
+            }
+        }
+    }
 }

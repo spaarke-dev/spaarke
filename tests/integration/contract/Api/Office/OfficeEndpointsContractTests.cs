@@ -692,6 +692,9 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
             securableEntitiesMock
                 .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal));
+            securableEntitiesMock
+                .Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal));
             // task 151: the resolver asks ONE question — "is this an entity, and can it be secure?" — and
             // REFUSES a name that is not an entity. Answered as the real registry would for the association
             // types: nothing is securable here, and their LOGICAL names exist (OfficeService maps the wire's
@@ -2402,6 +2405,9 @@ public sealed class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory
             var securable = new Mock<ISecurableEntityRegistry>();
             securable
                 .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => world.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            securable
+                .Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => world.SecureRecords.Keys.Select(k => k.Entity).ToHashSet(StringComparer.OrdinalIgnoreCase));
             // task 151: ONE question — securable if the world holds a secure record of that entity; otherwise a
             // real entity only by LOGICAL name, as the real registry answers.

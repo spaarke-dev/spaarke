@@ -16,12 +16,12 @@ public sealed record IntakeSubmitResponse(Guid RequestId, Guid DocumentId, Guid 
 
 /// <summary>
 /// The Console door of the intake pipeline (spaarke-intake-pipeline-r1 task 022, FR-14): <c>POST /api/intake/requests</c> turns one file the
-/// signed-in person uploaded into their chat session into one request and one run, once per <c>Idempotency-Key</c>.
+/// signed-in person uploaded into their chat session into one request and one run, once per <c>X-Idempotency-Key</c>.
 /// </summary>
 /// <remarks>
 /// <para><b>Authorization (ADR-008, ADR-034).</b> The group requires an authenticated caller (401 without a token). The route's
 /// <see cref="IntakeSubmitAuthorizationFilter"/> runs before the handler, in this order, and nothing is created before all of it passes:
-/// the door switch (<c>IntakePipeline:Doors:Console</c>, ships off, ADR-032: 503 <c>INTAKE_DISABLED</c>), the <c>Idempotency-Key</c> header
+/// the door switch (<c>IntakePipeline:Doors:Console</c>, ships off, ADR-032: 503 <c>INTAKE_DISABLED</c>), the <c>X-Idempotency-Key</c> header
 /// (400 <c>INTAKE_IDEMPOTENCY_KEY_REQUIRED</c>), the request type (400 <c>INTAKE_REQUEST_TYPE_UNSUPPORTED</c>: absent or NDA only), and the
 /// session: the caller must own it (the one lookup of <see cref="SessionOwnershipFilterExtensions"/>), else 404
 /// <c>INTAKE_DOCUMENT_NOT_FOUND</c>. The handler then reads the file from the session's own upload cache (404 when it is not in the session
@@ -48,7 +48,7 @@ public static class IntakeSubmitEndpoints
     public const string UnavailableCode = "INTAKE_UNAVAILABLE";
 
     /// <summary>The header that names one click.</summary>
-    public const string IdempotencyHeader = "Idempotency-Key";
+    public const string IdempotencyHeader = "X-Idempotency-Key";
 
     /// <summary>The longest key accepted (a GUID is 36).</summary>
     public const int MaxKeyLength = 128;
@@ -76,7 +76,7 @@ public static class IntakeSubmitEndpoints
             .WithName("SubmitIntakeRequest")
             .WithSummary("Submit a chat-session file as one intake request (the Console door)")
             .WithDescription(
-                "Body { sessionId, sessionFileId, requestType? }; header Idempotency-Key (one per click). Creates one request (channel Console, " +
+                "Body { sessionId, sessionFileId, requestType? }; header X-Idempotency-Key (one per click). Creates one request (channel Console, " +
                 "owned by the caller's team), files the session file on it and starts one run: 201 the first time, 200 with the same ids on a repeat. " +
                 "400 INTAKE_IDEMPOTENCY_KEY_REQUIRED / INTAKE_REQUEST_TYPE_UNSUPPORTED; 403 INTAKE_FORBIDDEN; 404 INTAKE_DOCUMENT_NOT_FOUND; " +
                 "409 INTAKE_IDEMPOTENCY_KEY_REUSED; 422 INTAKE_CONTAINER_REFUSED; 500 INTAKE_OWNER_UNRESOLVED; 503 INTAKE_DISABLED / INTAKE_UNAVAILABLE.")
