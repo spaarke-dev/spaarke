@@ -64,6 +64,12 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
         public Exception? TextFault { get; set; }
         public InvoiceClassifyResult? Ai { get; set; } = Result(InvoiceClassification.InvoiceCandidate, 0.9m);
         public Exception? AiFault { get; set; }
+
+        /// <summary>Runs when the model is called (before it answers or fails): a reviewer, or a duplicate delivery, writing meanwhile.</summary>
+        public Action<Dictionary<string, object?>>? OnAiCall { get; set; }
+
+        /// <summary>Every write throws this (a Dataverse fault).</summary>
+        public Exception? UpdateFault { get; set; }
         public bool EbillingEnabled { get; set; } = true;
         public decimal Threshold { get; set; } = 0.5m;
 
@@ -94,6 +100,11 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
                 .Returns((string _, Guid _, Dictionary<string, object?> fields, long version, CancellationToken _) =>
                 {
                     UpdateAttempts++;
+                    if (UpdateFault is { } updateFault)
+                    {
+                        throw updateFault;
+                    }
+
                     if (Row is null || DeleteBeforeWrite)
                     {
                         throw new KeyNotFoundException();
@@ -133,6 +144,11 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
                 .Returns(() =>
                 {
                     AiCalls++;
+                    if (Row is not null)
+                    {
+                        OnAiCall?.Invoke(Row);
+                    }
+
                     return AiFault is { } fault ? throw fault : Task.FromResult(Ai!);
                 });
 
@@ -170,6 +186,14 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
     };
 
     private static JobContract Job() => InvoiceAttachmentClassificationJobHandler.BuildJob(DocumentId, "comm-208");
+
+    /// <summary>The delivery ServiceBusJobProcessor dead-letters on (<see cref="JobContract.IsFinalDelivery"/>) if the job does not complete.</summary>
+    private static JobContract FinalDeliveryJob()
+    {
+        var job = Job();
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+        return job;
+    }
 
     private static JobContract JobWithPayload(string? json) => new()
     {
@@ -493,18 +517,159 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
         h.UpdateAttempts.Should().Be(0);
     }
 
-    [Theory(DisplayName = "208: a transient AI failure (binding_missing, completion_failed) is retryable; output_invalid is permanent; neither writes")]
-    [InlineData(InvoiceAiException.BindingMissing, JobStatus.Failed)]
-    [InlineData(InvoiceAiException.CompletionFailed, JobStatus.Failed)]
-    [InlineData(InvoiceAiException.OutputInvalid, JobStatus.Poisoned)]
-    public async Task AiFailure_IsRetryableOrPermanentByReason(string reason, JobStatus expected)
+    [Theory(DisplayName = "208: a retryable AI failure (binding_missing, completion_failed) on an earlier delivery is a retryable Failure and writes nothing")]
+    [InlineData(InvoiceAiException.BindingMissing)]
+    [InlineData(InvoiceAiException.CompletionFailed)]
+    public async Task AiFailure_OnAnEarlierDelivery_IsRetryableWithNoWrite(string reason)
     {
+        var job = Job();
+        job.DeliveryCount = JobContract.MaxDeliveryCount - 1;
         var h = new Harness { AiFault = new InvoiceAiException(reason, ConsumerTypes.InvoiceClassify, "failed") };
+
+        var outcome = await h.Build().ProcessAsync(job, CancellationToken.None);
+
+        job.IsFinalDelivery.Should().BeFalse();
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(reason);
+        h.Writes.Should().BeEmpty();
+        h.UpdateAttempts.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "208: output_invalid is not Poisoned: the document is written Unknown, confidence 0, ToReview, and the job completes")]
+    public async Task OutputInvalid_WritesUnknownForReview()
+    {
+        var h = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.InvoiceClassify, "bad output") };
 
         var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
 
-        outcome.Status.Should().Be(expected);
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var fields = h.Writes.Should().ContainSingle().Subject.Fields;
+        fields.Should().Contain("sprk_classification", 100000002)
+            .And.Contain("sprk_classificationconfidence", 0m)
+            .And.Contain("sprk_classificationsource", "invoice-classify")
+            .And.Contain("sprk_invoicereviewstatus", 100000000);
+        fields.Keys.Should().NotContain(["sprk_invoicevendornamehint", "sprk_invoicenumberhint", "sprk_invoicetotalhint"]);
+    }
+
+    [Fact(DisplayName = "208: output_invalid never lands over a review decision made while the model ran")]
+    public async Task OutputInvalid_DoesNotOverwriteAHumanDecision()
+    {
+        var h = new Harness
+        {
+            AiFault = new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.InvoiceClassify, "bad output"),
+            OnAiCall = row => { row["sprk_invoicereviewstatus"] = 100000001; row["versionnumber"] = 101L; },
+        };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
         h.Writes.Should().BeEmpty();
+        h.Row!["sprk_invoicereviewstatus"].Should().Be(100000001);
+    }
+
+    [Theory(DisplayName = "208: a retryable failure on the final delivery writes Unknown, confidence 0, ToReview and completes instead of dead-lettering")]
+    [InlineData("binding_missing")]
+    [InlineData("completion_failed")]
+    [InlineData("text_fault")]
+    public async Task RetryableFailure_OnTheFinalDelivery_WritesUnknownForReview(string failure)
+    {
+        var h = new Harness();
+        switch (failure)
+        {
+            case "text_fault":
+                h.TextFault = new HttpRequestException(SecretText);
+                break;
+            default:
+                h.AiFault = new InvoiceAiException(
+                    failure == "binding_missing" ? InvoiceAiException.BindingMissing : InvoiceAiException.CompletionFailed,
+                    ConsumerTypes.InvoiceClassify, "failed");
+                break;
+        }
+
+        var job = FinalDeliveryJob();
+        var outcome = await h.Build().ProcessAsync(job, CancellationToken.None);
+
+        job.IsFinalDelivery.Should().BeTrue();
+        outcome.Status.Should().Be(JobStatus.Completed);
+        h.Writes.Should().ContainSingle().Subject.Fields.Should()
+            .Contain("sprk_classification", 100000002)
+            .And.Contain("sprk_classificationconfidence", 0m)
+            .And.Contain("sprk_invoicereviewstatus", 100000000);
+    }
+
+    [Fact(DisplayName = "208: the last attempt (Attempt = MaxAttempts) is a final delivery too: the fallback writes")]
+    public async Task RetryableFailure_OnTheLastAttempt_WritesUnknownForReview()
+    {
+        var h = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.CompletionFailed, ConsumerTypes.InvoiceClassify, "failed") };
+        var job = Job();
+        job.Attempt = job.MaxAttempts;
+
+        var outcome = await h.Build().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        h.Writes.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "208: on the final delivery a human decision or an existing classification present at the fallback means no write")]
+    [InlineData(100000001, false)]
+    [InlineData(100000002, false)]
+    [InlineData(null, true)]
+    public async Task FinalDeliveryFallback_RespectsTheGuards(int? decision, bool classifiedMeanwhile)
+    {
+        var h = new Harness
+        {
+            AiFault = new InvoiceAiException(InvoiceAiException.CompletionFailed, ConsumerTypes.InvoiceClassify, "failed"),
+            OnAiCall = row =>
+            {
+                if (decision is { } status)
+                {
+                    row["sprk_invoicereviewstatus"] = status;
+                }
+
+                if (classifiedMeanwhile)
+                {
+                    row["sprk_classificationdate"] = Now;
+                }
+
+                row["versionnumber"] = 101L;
+            },
+        };
+
+        var outcome = await h.Build().ProcessAsync(FinalDeliveryJob(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed, "there is nothing left to review-route; the job must not dead-letter");
+        h.Writes.Should().BeEmpty();
+        h.UpdateAttempts.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "208: if the final-delivery fallback write itself fails, the original retryable failure is returned")]
+    public async Task FinalDeliveryFallback_WriteFails_ReturnsTheOriginalFailure()
+    {
+        var h = new Harness
+        {
+            AiFault = new InvoiceAiException(InvoiceAiException.CompletionFailed, ConsumerTypes.InvoiceClassify, "failed"),
+            UpdateFault = new HttpRequestException("dataverse down"),
+        };
+
+        var outcome = await h.Build().ProcessAsync(FinalDeliveryJob(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(InvoiceAiException.CompletionFailed);
+        h.UpdateAttempts.Should().Be(1);
+        h.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "208: a bad payload stays Poisoned even on the final delivery: there is no document to write")]
+    public async Task BadPayload_OnTheFinalDelivery_StaysPoisoned()
+    {
+        var h = new Harness();
+        var job = JobWithPayload("{}");
+        job.DeliveryCount = JobContract.MaxDeliveryCount;
+
+        var outcome = await h.Build().ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        h.UpdateAttempts.Should().Be(0);
     }
 
     [Fact(DisplayName = "208: a fault reading the text or the row is retryable and nothing is written")]
@@ -531,16 +696,22 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
         var failing = new Harness { TextFault = new HttpRequestException(SecretText + SecretVendor) };
         var failure = await failing.Build().ProcessAsync(Job(), CancellationToken.None);
 
-        var aiFailing = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.InvoiceClassify, SecretReasoning) };
+        var aiFailing = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.CompletionFailed, ConsumerTypes.InvoiceClassify, SecretReasoning) };
         var aiFailure = await aiFailing.Build().ProcessAsync(Job(), CancellationToken.None);
 
-        foreach (var line in ok.LogLines().Concat(failing.LogLines()).Concat(aiFailing.LogLines()))
+        var invalid = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.InvoiceClassify, SecretReasoning) };
+        await invalid.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        var finalFallback = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.CompletionFailed, ConsumerTypes.InvoiceClassify, SecretReasoning) };
+        await finalFallback.Build().ProcessAsync(FinalDeliveryJob(), CancellationToken.None);
+
+        foreach (var line in ok.LogLines().Concat(failing.LogLines()).Concat(aiFailing.LogLines()).Concat(invalid.LogLines()).Concat(finalFallback.LogLines()))
         {
             line.Should().NotContain(SecretText).And.NotContain(SecretVendor).And.NotContain(SecretReasoning).And.NotContain("INV-2026-0042");
         }
 
         failure.ErrorMessage.Should().Be(nameof(HttpRequestException));
-        aiFailure.ErrorMessage.Should().Be(InvoiceAiException.OutputInvalid);
+        aiFailure.ErrorMessage.Should().Be(InvoiceAiException.CompletionFailed);
     }
 
     // ── The producer contract ──

@@ -41,8 +41,12 @@ namespace Sprk.Bff.Api.Services.Jobs.Handlers;
 /// <c>AnalysisServicesModule</c> binds <c>InvoiceAi</c> rather than <c>NullInvoiceAi</c>): intake enqueues only when this job type is in the
 /// handler set <c>ServiceBusJobProcessor</c> dispatches from. A <see cref="FeatureDisabledException"/> from the facade (the Null peer) still
 /// completes as a logged skip with no write. <c>Ebilling:Enabled</c> off completes with nothing done (ADR-018).</para>
-/// <para><b>Failures.</b> Fault in a read, the text or the write, <c>binding_missing</c> and <c>completion_failed</c> from the AI: retryable
-/// (the processor dead-letters at the last attempt). <c>output_invalid</c> and a bad payload: permanent.
+/// <para><b>A document never vanishes from review because its job failed.</b> <c>output_invalid</c> from the AI writes Unknown, confidence 0,
+/// ToReview (the same write as no text) and completes. A retryable failure (<c>binding_missing</c>, <c>completion_failed</c>, a fault in a read,
+/// the text or the write) returns a retryable Failure on every delivery but the last; on the last one
+/// (<see cref="JobContract.IsFinalDelivery"/>, the rule <c>ServiceBusJobProcessor</c> dead-letters on) it writes the same Unknown under the same
+/// decided, classified and version guards and completes. If that fallback write itself fails, the original failure is returned. A bad or
+/// missing payload is Poisoned: there is no document to write.
 /// ADR-015: logs, failure messages and telemetry carry ids, reason codes and the classification name only; never a file name, text, hint or
 /// reasoning.</para>
 /// </remarks>
@@ -186,42 +190,34 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
 
             classificationClock = _telemetry.RecordClassificationStart(documentId.ToString());
 
-            var verdict = await ClassifyAsync(documentId, ct).ConfigureAwait(false);
-
-            for (var attempt = 1; ; attempt++)
+            var degraded = false;
+            Verdict verdict;
+            try
             {
-                var fields = BuildFields(verdict, state, _clock.GetUtcNow().UtcDateTime);
-                try
-                {
-                    await _records.UpdateRecordFieldsIfUnchangedAsync(Document, documentId, fields, state.Version, ct).ConfigureAwait(false);
-                    break;
-                }
-                catch (KeyNotFoundException)
-                {
-                    _logger.LogInformation("Invoice attachment classification job {JobId}: document {DocumentId} was deleted before the write; nothing written", job.JobId, documentId);
-                    return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
-                }
-                catch (DBConcurrencyException) when (attempt < InvoiceReviewService.MaxConditionalWriteAttempts)
-                {
-                    // The row changed while the model ran. Read it again: a human decision, or a classification a duplicate delivery
-                    // wrote, ends the job with no write; any other change is retried on the new version.
-                    state = await ReadStateAsync(documentId, ct).ConfigureAwait(false);
-                    if (state is null)
-                    {
-                        return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
-                    }
-
-                    if (SkipReason(state) is { } changed)
-                    {
-                        _logger.LogInformation(
-                            "Invoice attachment classification job {JobId}: document {DocumentId} changed during the classification ({Reason}); nothing written",
-                            job.JobId, documentId, changed);
-                        return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
-                    }
-                }
+                verdict = await ClassifyAsync(documentId, ct).ConfigureAwait(false);
+            }
+            catch (InvoiceAiException ex) when (!IsRetryable(ex))
+            {
+                // The model answered but not in the contract (output_invalid): a retry may not help, and the document must not vanish from
+                // review because of it. The same write as "no text": Unknown, confidence 0, ToReview, under the same guards.
+                _logger.LogWarning(
+                    "Invoice attachment classification job {JobId}: document {DocumentId} has no usable model output ({ReasonCode}); writing Unknown for review",
+                    job.JobId, documentId, ex.ReasonCode);
+                _telemetry.RecordClassificationFailure(classificationClock, documentId.ToString(), ex.ReasonCode);
+                verdict = UnclassifiedVerdict;
+                degraded = true;
             }
 
-            _telemetry.RecordClassificationSuccess(classificationClock, documentId.ToString(), verdict.Classification.ToString());
+            if (!await WriteAsync(job.JobId, documentId, state, verdict, ct).ConfigureAwait(false))
+            {
+                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+            }
+
+            if (!degraded)
+            {
+                _telemetry.RecordClassificationSuccess(classificationClock, documentId.ToString(), verdict.Classification.ToString());
+            }
+
             _logger.LogInformation(
                 "Invoice attachment classification job {JobId} classified document {DocumentId} as {Classification} (model said {ModelClassification}) in {Duration}ms",
                 job.JobId, documentId, verdict.Classification, verdict.ModelClassification, stopwatch.ElapsedMilliseconds);
@@ -237,20 +233,19 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
         }
         catch (InvoiceAiException ex)
         {
-            // The reason code classifies WHERE the failure happened, not whether a retry helps (IInvoiceAi notes): binding_missing (can be a
-            // transient routing-table read) and completion_failed (transport or model) are retried; output_invalid is permanent.
-            var retryable = ex.ReasonCode is InvoiceAiException.BindingMissing or InvoiceAiException.CompletionFailed;
+            // Only a retryable reason reaches here (the others are handled where the model is called): binding_missing (can be a transient
+            // routing-table read) and completion_failed (transport or model). Retried on an earlier delivery; on the last one the document gets
+            // the Unknown write instead, because the processor would dead-letter it and it would never reach review.
             _logger.LogError(
-                "Invoice attachment classification job {JobId} failed for document {DocumentId}: {ReasonCode} (attempt {Attempt}/{MaxAttempts}, retryable {Retryable})",
-                job.JobId, documentId, ex.ReasonCode, job.Attempt, job.MaxAttempts, retryable);
+                "Invoice attachment classification job {JobId} failed for document {DocumentId}: {ReasonCode} (attempt {Attempt}/{MaxAttempts}, delivery {DeliveryCount}, final {IsFinal})",
+                job.JobId, documentId, ex.ReasonCode, job.Attempt, job.MaxAttempts, job.DeliveryCount, job.IsFinalDelivery);
             if (classificationClock != null)
             {
                 _telemetry.RecordClassificationFailure(classificationClock, documentId.ToString(), ex.ReasonCode);
             }
 
-            return retryable
-                ? JobOutcome.Failure(job.JobId, JobType, ex.ReasonCode, job.Attempt, stopwatch.Elapsed)
-                : JobOutcome.Poisoned(job.JobId, JobType, ex.ReasonCode, job.Attempt, stopwatch.Elapsed);
+            return await FallbackOnFinalDeliveryAsync(job, documentId, ex.ReasonCode, stopwatch, ct).ConfigureAwait(false)
+                ?? JobOutcome.Failure(job.JobId, JobType, ex.ReasonCode, job.Attempt, stopwatch.Elapsed);
         }
         catch (Exception ex)
         {
@@ -262,7 +257,100 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
                 _telemetry.RecordClassificationFailure(classificationClock, documentId.ToString(), "transient_error");
             }
 
-            return JobOutcome.Failure(job.JobId, JobType, ex.GetType().Name, job.Attempt, stopwatch.Elapsed);
+            return await FallbackOnFinalDeliveryAsync(job, documentId, "transient_error", stopwatch, ct).ConfigureAwait(false)
+                ?? JobOutcome.Failure(job.JobId, JobType, ex.GetType().Name, job.Attempt, stopwatch.Elapsed);
+        }
+    }
+
+    private static bool IsRetryable(InvoiceAiException ex) =>
+        ex.ReasonCode is InvoiceAiException.BindingMissing or InvoiceAiException.CompletionFailed;
+
+    /// <summary>What a document with no usable verdict is written as: Unknown at confidence 0 (so ToReview), like one with no text.</summary>
+    private static readonly Verdict UnclassifiedVerdict = new(InvoiceClassification.Unknown, InvoiceClassification.Unknown, 0m, null);
+
+    /// <summary>
+    /// One write of <paramref name="verdict"/>, conditional on the version of <paramref name="state"/>. On a changed version the row is read
+    /// again: a human decision, or a classification a duplicate delivery wrote, ends it with no write; any other change is retried on the
+    /// new version. Returns true when the document was written, false when there was nothing to write (document gone, decided or classified).
+    /// A fault (including the attempts running out on a document that keeps changing) propagates.
+    /// </summary>
+    private async Task<bool> WriteAsync(Guid jobId, Guid documentId, DocumentState state, Verdict verdict, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var fields = BuildFields(verdict, state, _clock.GetUtcNow().UtcDateTime);
+            try
+            {
+                await _records.UpdateRecordFieldsIfUnchangedAsync(Document, documentId, fields, state.Version, ct).ConfigureAwait(false);
+                return true;
+            }
+            catch (KeyNotFoundException)
+            {
+                _logger.LogInformation("Invoice attachment classification job {JobId}: document {DocumentId} was deleted before the write; nothing written", jobId, documentId);
+                return false;
+            }
+            catch (DBConcurrencyException) when (attempt < InvoiceReviewService.MaxConditionalWriteAttempts)
+            {
+                var current = await ReadStateAsync(documentId, ct).ConfigureAwait(false);
+                if (current is null)
+                {
+                    return false;
+                }
+
+                if (SkipReason(current) is { } changed)
+                {
+                    _logger.LogInformation(
+                        "Invoice attachment classification job {JobId}: document {DocumentId} changed during the classification ({Reason}); nothing written",
+                        jobId, documentId, changed);
+                    return false;
+                }
+
+                state = current;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A retryable failure on the delivery <c>ServiceBusJobProcessor</c> dead-letters on (<see cref="JobContract.IsFinalDelivery"/>: the
+    /// processor's own rule) must not make the document vanish from review: it gets the same Unknown, confidence 0, ToReview write as one with
+    /// no text, under the same decided and classified guards, and the job completes. Returns null on an earlier delivery (the caller returns
+    /// the retryable failure), when there is no document to write, on a cancellation, or when the fallback write itself fails (the caller
+    /// returns the original failure, as before).
+    /// </summary>
+    private async Task<JobOutcome?> FallbackOnFinalDeliveryAsync(
+        JobContract job, Guid documentId, string reason, Stopwatch stopwatch, CancellationToken ct)
+    {
+        if (!job.IsFinalDelivery || documentId == Guid.Empty || ct.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        try
+        {
+            var state = await ReadStateAsync(documentId, ct).ConfigureAwait(false);
+            if (state is null)
+            {
+                _logger.LogInformation("Invoice attachment classification job {JobId}: document {DocumentId} no longer exists on the final delivery; nothing written", job.JobId, documentId);
+            }
+            else if (SkipReason(state) is { } skip)
+            {
+                _logger.LogInformation("Invoice attachment classification job {JobId}: document {DocumentId} skipped on the final delivery ({Reason})", job.JobId, documentId, skip);
+            }
+            else if (await WriteAsync(job.JobId, documentId, state, UnclassifiedVerdict, ct).ConfigureAwait(false))
+            {
+                _logger.LogWarning(
+                    "Invoice attachment classification job {JobId}: final delivery after {Reason}; document {DocumentId} written Unknown for review",
+                    job.JobId, reason, documentId);
+            }
+
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                "Invoice attachment classification job {JobId}: the final-delivery write for document {DocumentId} failed ({ExceptionType})",
+                job.JobId, documentId, ex.GetType().Name);
+            return null;
         }
     }
 
