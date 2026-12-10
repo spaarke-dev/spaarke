@@ -146,8 +146,8 @@ public class OfficeAttachmentSaveNamingTests
         }).ToList();
         standalone.Should().HaveCount(3);
 
-        // Keeps its own host: the identity route runs on DocumentIdentityTestWebAppFactory (its own fixture, with a strict
-        // IGenericEntityService and its own access source, not the save world), which has no shared mode and is not this task's.
+        // A host of its own until task 032 (ratchet entry owned by 032): the identity route runs on DocumentIdentityTestWebAppFactory
+        // (a strict IGenericEntityService and its own access source, not the save world), which has no shared mode yet.
         using var identity = IdentityHost(standalone);
         var names = await SavedAttachmentNames(identity);
 

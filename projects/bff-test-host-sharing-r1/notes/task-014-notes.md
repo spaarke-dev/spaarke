@@ -15,7 +15,7 @@ test name, `[Fact]` or `[Trait]` changed. None of these classes needed a seam be
 
 | Class | Fixture | Resets it relies on | Notes |
 |---|---|---|---|
-| `OfficeSaveSpineIdempotencyTests` | `OfficeVersionSaveSharedHost` | world, idempotency replays (distributed cache) | `Fixture.UseWorld(new OfficeVersionSaveWorld { FailNextDocumentCreate = true })` in one test; two tests reuse the header key `pane-create-key` |
+| `OfficeSaveSpineIdempotencyTests` | `OfficeVersionSaveSharedHost` | world, idempotency replays (distributed cache) | `Fixture.UseWorld(new OfficeVersionSaveWorld { FailNextDocumentCreate = true })` in one test; two tests reuse the header key `pane-create-key`, but each request body has its own target Guid, so their idempotency keys never collide; the reset is proven by `OfficeSavePointerCheckTests` (C1), not here (review K4) |
 | `OfficeAttachmentSaveNamingTests` | `OfficeVersionSaveSharedHost` | world | one test also builds the identity route's host, see §4 |
 | `OfficeSavePointerCheckTests` | `OfficeVersionSaveSharedHost` | world, idempotency replays | three tests use header key `first-save` through `FirstSave(..)`, so the leak check exercises the distributed-cache reset (see §3 control C1) |
 | `OfficeVersionSaveAiRefreshPayloadTests` | `OfficeVersionSaveSharedHost` | world | |
@@ -164,3 +164,11 @@ Proposal for the close-out: `notes/host-budget/014.md` (seven rows to delete, `O
 - `dotnet test tests/Spaarke.ArchTests/`: **3324 passed, 0 failed** (includes the `WithWebHostBuilder` ratchet, the SharedHost process-local guard and the SharedHostTest derivation guard).
 - `dotnet format whitespace . --folder --verify-no-changes --include <the 10 changed .cs files>`: exit 0.
 - Conflict check: no open PR edits any of these files; #3987 edits only `OfficeEndpointsContractTests.cs`, which this task does not touch.
+
+## Review (opus adversarial) and fixes
+- F2 fixed: the identity-route host in OfficeAttachmentSaveNamingTests was filed as a permanent FR-05 keep; it is a deferral. The ratchet
+  entry is now owned by task 032 (which converts the Api.Documents identity classes and can give DocumentIdentityTestWebAppFactory a
+  shared mode), its reason says 'deferred to task 032 (not FR-05)', the code comment no longer says 'Keeps its own host', and
+  host-budget/014.md marks the row as deferred.
+- K1 accepted: the OfficeVersionSaveFactoryTests keeps are legitimate FR-05 (tests of the derived/stopped host itself).
+- K4 fixed in these notes: the idempotency reset is proven by PointerCheck (C1), not by the Spine class.
