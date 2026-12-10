@@ -156,3 +156,37 @@ These come from onboarding's invariant registry contract (`projects/spaarke-data
 **K (recorded):** Global Write held by the migration identity is a standing capability outside the BFF. The credential stays in the job alone. The runbook notes that the owner may choose `-Rollback` between import windows.
 
 **Gates:** the extraction PR and the role script each go to uac-r2 before any apply. The next step is the extraction task.
+
+## 11. Types-only PR: the contract task 029 builds against (onboarding, 2026-12-10)
+
+The types are in PR #4078 (branch `work/onboarding-invariant-types`, commits 7c7e09d19d and dab9d383ea). It isn't merged yet; merging is the onboarding owner's call, and task 029 starts when it reaches master. All the types are in `src/server/shared/Spaarke.Dataverse/Invariants/`.
+
+**Checks and derivations**
+- `IRowCheck` / `IRowDerivation` have `Name`, `Check(row, context, refs)` / `Derive(...)`, and an optional `FactsNeeded(row, context)`.
+- The results are:
+  - `CheckResult.Accept` / `.Reject(code, column, reason)`;
+  - `DerivationResult.Propose(dict)` / `.None` / `.Reject(...)`.
+- Register each one with `new InvariantEntry(table, order, invariant)`.
+
+**`FactsNeeded` sees the row before derivations, and facts load once.**
+- Key the held-numbers fact on the normalised number computed from the supplied printed number, with the same normaliser the derivation uses.
+- Never key it on a derived column.
+
+**Facts**
+- Declare each fact kind as a static field, for example `new ReferenceFactKind<string, HeldNumber>("ip.held-number", StringComparer.Ordinal)`, and request it with `kind.For(key)`.
+- `refs.Lookup(kind, key)` returns NotLoaded, Absent or Present.
+  - `Value` throws unless the state is Present, so use `TryGetValue` or check `State`.
+  - Reject NotLoaded as `….undecided`.
+- Fact types are records, for value equality.
+
+**Loaders**
+- Each loader derives from `ReferenceFactLoader<TKey,TValue>` and implements `LoadAsync(keys, context, ct)`, returning only the keys it found.
+- Use one loader per kind per host.
+- The job's staged-links loader merges Dataverse and the staged rows itself.
+
+**Principal and row values**
+- `context.Principal is InvariantPrincipal.Migration m` gives `m.BatchId`, `m.BatchApproverSystemUserId` and `m.IdentityProfile`. The closed-on-import condition keys on it.
+- The principal union can't be sealed in C#, so every principal switch ends with a rejecting default.
+- `row.GetMergedValue(column)` reads the payload first, then the stored row on Update.
+
+**What 029 does not wait for:** onboarding moving its own BFF checks into the registry (its task 015 steps 2+), which waits on its owner's sign-off on the WP-7 amendment.
