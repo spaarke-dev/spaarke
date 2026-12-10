@@ -117,11 +117,14 @@ $RollupFunction = 'Spaarke.SubgridRollup.onLoad'
 $RollupLibrary = 'sprk_subgrid_parent_rollup.js'
 
 # The section layout (notes/200-record-section-pcf.md section 3.3). Labels come from the attribute display names.
+# Task 204 (owner 2026-12-10): Pending Spend (D-104, In Review and not held; written by FinanceRollupService) sits beside Total Spend to Date,
+# which counts approved invoices only (D-103). Display only: the column is not in $FinanceFields (no legacy field control of it to remove).
 $LayoutJson = '{"_version":"1.0","title":"Financials","columns":3,"fields":[' +
-    '{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_monthlyspendcurrent","renderer":"currency"},' +
-    '{"name":"sprk_invoicecount","renderer":"number"},{"name":"sprk_totalbudget","renderer":"currency"},' +
-    '{"name":"sprk_remainingbudget","renderer":"currency"},{"name":"sprk_budgetutilizationpercent","renderer":"percent"},' +
-    '{"name":"sprk_averageinvoiceamount","renderer":"currency"},{"name":"sprk_monthovermonthvelocity","renderer":"percent"},' +
+    '{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_pendingspend","renderer":"currency"},' +
+    '{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},' +
+    '{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},' +
+    '{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},' +
+    '{"name":"sprk_monthovermonthvelocity","renderer":"percent"},' +
     '{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3}]}'
 $RefreshApiPath = '/api/finance/{entityPath}/{entityId}/recalculate'
 $RefreshEntityPathMap = '{"sprk_matter":"matters","sprk_project":"projects"}'

@@ -4,7 +4,7 @@
     <title>Similar documents callable as the caller</title>
     <phase>4 D6</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api, api, auth; modifies an authorization filter</rigor-reason>
     <model-tier>opus</model-tier>

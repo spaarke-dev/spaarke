@@ -377,4 +377,375 @@ describe('useRegardingPoll', () => {
     });
     expect(authenticatedFetch).not.toHaveBeenCalled();
   });
+
+  // -------------------------------------------------------------------------
+  // bff-performance-r1 task 034 (FR-04, R3): backoff, resets, focus/paused pause
+  // -------------------------------------------------------------------------
+
+  describe('backoff and pause', () => {
+    /** A by-regarding snapshot with the given message ids in one thread. */
+    function snapshot(messageIds: string[]) {
+      return {
+        entityType: 'sprk_matter',
+        recordId: 'r1',
+        threadCount: 1,
+        messageCount: messageIds.length,
+        threads: [
+          {
+            threadId: 't1',
+            name: 'Thread',
+            count: messageIds.length,
+            messages: messageIds.map(messageId => ({
+              messageId,
+              body: 'b',
+              bodyFormat: 100000000,
+              communicationType: 100000000,
+              from: 'a@b.c',
+              subject: null,
+              to: [],
+              direction: null,
+              sentBy: null,
+              sentByName: null,
+              sentAt: '2026-12-01T10:00:00Z',
+              createdOn: '2026-12-01T10:00:00Z',
+              inReplyTo: null,
+              privilege: 100000000,
+              isInternalOnly: false,
+              isPrivate: false,
+              attachments: [],
+            })),
+          },
+        ],
+      };
+    }
+
+    function setupMutable(initialIds: string[], overrides: Partial<UseRegardingPollOptions> = {}) {
+      const state = { ids: initialIds };
+      const authenticatedFetch = jest.fn(async () => jsonResponse(snapshot(state.ids)));
+      const hook = renderHook(
+        (props: { paused?: boolean }) =>
+          useRegardingPoll({
+            entityType: 'sprk_matter',
+            id: 'r1',
+            authenticatedFetch: authenticatedFetch as unknown as UseRegardingPollOptions['authenticatedFetch'],
+            onLoading: jest.fn(),
+            onGroups: jest.fn(),
+            onError: jest.fn(),
+            ...overrides,
+            paused: props.paused,
+          }),
+        { initialProps: { paused: undefined as boolean | undefined } }
+      );
+      return { ...hook, authenticatedFetch, state };
+    }
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    /** Mount, then run the 3 unchanged polls that trigger the backoff. */
+    async function backOff(ids: string[] = ['m1']) {
+      const ctx = setupMutable(ids);
+      await advance(0); // baseline poll
+      await advance(15000); // polls at 5s, 10s, 15s: all unchanged
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(4);
+      ctx.authenticatedFetch.mockClear();
+      return ctx;
+    }
+
+    function fire(target: Window | Document, type: string) {
+      act(() => {
+        target.dispatchEvent(new Event(type));
+      });
+    }
+
+    const addedNodes: HTMLElement[] = [];
+
+    /** An iframe appended to the page, inside a `role="dialog"` container when `inDialog` (a navigateTo dialog). */
+    function addFrame({ inDialog }: { inDialog: boolean }) {
+      const container = document.createElement('div');
+      if (inDialog) container.setAttribute('role', 'dialog');
+      const frame = document.createElement('iframe');
+      container.appendChild(frame);
+      document.body.appendChild(container);
+      addedNodes.push(container);
+      return { container, frame };
+    }
+
+    /** Focus moves into `frame`: the window blurs, then the hook reads the focused element after a zero-delay timeout. */
+    async function moveFocusInto(frame: HTMLIFrameElement) {
+      frame.focus();
+      expect(document.activeElement).toBe(frame);
+      fire(window, 'blur');
+      await advance(0);
+    }
+
+    afterEach(() => {
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      addedNodes.splice(0).forEach(node => node.remove());
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+
+    it('polls at 5s while changing, then backs off to ~30s after 3 unchanged polls', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      await advance(29999);
+      expect(authenticatedFetch).not.toHaveBeenCalled(); // not 5s, 10s ... any earlier tick
+      await advance(1);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1); // the 30s poll
+    });
+
+    it('a changed list resets the interval to 5s', async () => {
+      const { authenticatedFetch, state } = await backOff();
+
+      state.ids = ['m1', 'm2'];
+      await advance(30000); // the backed-off poll sees the change
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2); // back on the 5s cadence
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('regaining window focus polls at once and resets to 5s', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      fire(window, 'focus');
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1); // immediate
+
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2); // 5s cadence again, not 30s
+    });
+
+    it('regaining visibility polls at once and resets to 5s', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      fire(document, 'visibilitychange');
+      await advance(60000);
+      expect(authenticatedFetch).not.toHaveBeenCalled(); // hidden: still no polls
+
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+      fire(document, 'visibilitychange');
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('a user action while backed off polls at once and resets to 5s; while not backed off it does nothing', async () => {
+      const ctx = setupMutable(['m1']);
+      await advance(0);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ctx.result.current.notifyUserAction(); // 5s cadence already: no extra poll
+      });
+      await advance(0);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(1);
+
+      await advance(15000); // 3 unchanged polls -> backed off
+      ctx.authenticatedFetch.mockClear();
+
+      act(() => {
+        ctx.result.current.notifyUserAction();
+      });
+      await advance(0);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(1); // immediate
+      await advance(5000);
+      expect(ctx.authenticatedFetch).toHaveBeenCalledTimes(2); // 5s cadence
+    });
+
+    it('makes no poll while focus is in a dialog frame, and polls at once when focus returns', async () => {
+      const { authenticatedFetch } = setupMutable(['m1']);
+      await advance(0);
+      authenticatedFetch.mockClear();
+
+      await moveFocusInto(addFrame({ inDialog: true }).frame);
+      await advance(90000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+
+      fire(window, 'focus');
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    // --- review fixes (task 034 review): scope the pause to a dialog, first load, missed focus ---
+
+    it('the first poll runs when the control mounts while a dialog frame holds focus; the dialog rule applies after it', async () => {
+      const { frame } = addFrame({ inDialog: true });
+      frame.focus();
+      expect(document.activeElement).toBe(frame);
+
+      const { authenticatedFetch } = setupMutable(['m1']);
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1); // first load is not skipped
+
+      await advance(60000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1); // still under the dialog: no further polls
+    });
+
+    it('polls normally when the control mounts while a non-dialog frame (the Navigator side pane) holds focus', async () => {
+      const { frame } = addFrame({ inDialog: false });
+      frame.focus();
+      expect(document.activeElement).toBe(frame);
+
+      const { authenticatedFetch } = setupMutable(['m1']);
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('focus moving into a non-dialog frame (Navigator, Copilot, a web resource) does not pause polling', async () => {
+      const { authenticatedFetch } = setupMutable(['m1']);
+      await advance(0);
+      authenticatedFetch.mockClear();
+
+      await moveFocusInto(addFrame({ inDialog: false }).frame);
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('focus leaving for another app (no frame focused) does not pause polling', async () => {
+      const { authenticatedFetch } = setupMutable(['m1']);
+      await advance(0);
+      authenticatedFetch.mockClear();
+
+      fire(window, 'blur');
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['is removed', (ctx: { container: HTMLElement }) => ctx.container.remove()],
+      ['leaves its dialog container', (ctx: { container: HTMLElement }) => ctx.container.removeAttribute('role')],
+    ])(
+      'resumes with a poll and the 5s cadence when the dialog frame %s without a window focus event',
+      async (_label, closeDialog) => {
+        const { authenticatedFetch } = await backOff();
+        const dialog = addFrame({ inDialog: true });
+        await moveFocusInto(dialog.frame);
+        await advance(60000);
+        expect(authenticatedFetch).not.toHaveBeenCalled();
+
+        closeDialog(dialog);
+        await advance(5000); // the next suspended re-check sees the dialog is gone
+        expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+        await advance(5000);
+        expect(authenticatedFetch).toHaveBeenCalledTimes(2); // 5s cadence, not the 30s backoff
+      }
+    );
+
+    it('re-checks a suspended poll no more often than every 1s, even with a tiny pollIntervalMs', async () => {
+      const { authenticatedFetch } = setupMutable(['m1'], { pollIntervalMs: 10 });
+      await advance(0);
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true }); // no event: the re-check sees it
+      await advance(10); // this tick is suspended
+      authenticatedFetch.mockClear();
+
+      Object.defineProperty(document, 'hidden', { value: false, configurable: true }); // no event again
+      await advance(500);
+      expect(authenticatedFetch).not.toHaveBeenCalled(); // not re-checked every 10ms
+      await advance(500);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops a late response for the old id after the id changes, and polls the new id', async () => {
+      const pending = new Map<string, (r: Response) => void>();
+      const authenticatedFetch = jest.fn(
+        (url: string) =>
+          new Promise<Response>(resolve => {
+            pending.set(url, resolve);
+          })
+      );
+      const onGroups = jest.fn();
+      const { rerender } = renderHook(
+        (props: { id: string }) =>
+          useRegardingPoll({
+            entityType: 'sprk_matter',
+            id: props.id,
+            authenticatedFetch: authenticatedFetch as unknown as UseRegardingPollOptions['authenticatedFetch'],
+            onLoading: jest.fn(),
+            onGroups,
+            onError: jest.fn(),
+          }),
+        { initialProps: { id: 'r1' } }
+      );
+      const oldUrl = '/api/communications/by-regarding/sprk_matter/r1';
+      const newUrl = '/api/communications/by-regarding/sprk_matter/r2';
+      expect(authenticatedFetch).toHaveBeenLastCalledWith(oldUrl, expect.anything());
+
+      rerender({ id: 'r2' });
+      expect(authenticatedFetch).toHaveBeenLastCalledWith(newUrl, expect.anything());
+
+      await act(async () => {
+        pending.get(oldUrl)!(jsonResponse({ ...snapshot(['old']), recordId: 'r1' }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(onGroups).not.toHaveBeenCalled(); // the old id's late answer is dropped
+
+      await act(async () => {
+        pending.get(newUrl)!(jsonResponse({ ...snapshot(['new']), recordId: 'r2' }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(onGroups).toHaveBeenCalledTimes(1);
+      const groups = onGroups.mock.calls[0][0] as Array<{ messages: Array<{ id: string }> }>;
+      expect(groups[0].messages.map(m => m.id)).toEqual(['new']);
+    });
+
+    it('makes no poll after unmount, even on focus or visibility events', async () => {
+      const { authenticatedFetch, unmount } = setupMutable(['m1']);
+      await advance(0);
+      unmount();
+      authenticatedFetch.mockClear();
+
+      fire(window, 'focus');
+      fire(document, 'visibilitychange');
+      await advance(120000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+    });
+
+    it('a burst of focus and visibility events makes one request', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('makes no poll while `paused` is true, and polls at once when it turns false', async () => {
+      const { authenticatedFetch, rerender } = setupMutable(['m1']);
+      await advance(0);
+      authenticatedFetch.mockClear();
+
+      rerender({ paused: true });
+      await advance(90000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+
+      rerender({ paused: false });
+      await advance(0);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+      await advance(5000);
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('makes no poll while hidden even when backed off (unchanged behaviour)', async () => {
+      const { authenticatedFetch } = await backOff();
+
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      await advance(120000);
+      expect(authenticatedFetch).not.toHaveBeenCalled();
+    });
+  });
 });
