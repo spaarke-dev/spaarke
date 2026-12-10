@@ -137,7 +137,7 @@ internal static class ReferenceDataSet
         "sprk_eventtype_ref",
         "sprk_agreementtype",
         "sprk_triagecategory",
-        // ISS-045: the 17 grid configurations product code hard-codes by dev row id (see Export-ReferenceData.ps1).
+        // ISS-045: the 18 grid configurations product code hard-codes by row id (see Export-ReferenceData.ps1).
         "sprk_gridconfiguration",
         // ISS-071: configuration rows product code reads (parity audit 2026-12-05, B-configuration-data.md rows 14-17).
         "sprk_communicationrule",

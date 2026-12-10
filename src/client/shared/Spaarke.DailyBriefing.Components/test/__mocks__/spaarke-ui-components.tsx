@@ -218,6 +218,12 @@ export const launchDecisionWizard: (...args: any[]) => Promise<any> = async () =
   opened: false,
   reason: 'no-host',
 });
+// `navigateToWebResourceSurfaceAsync` (ip-module task 041): `ip.registration.ts` opens the IP create wizard through it; inert here (no host).
+export const navigateToWebResourceSurfaceAsync: (params: {
+  webresourceName: string;
+  data: string;
+  title?: string;
+}) => Promise<{ launched: boolean }> = async () => ({ launched: false });
 // `openInvoiceReview` (ontology task 175): the Worklist's billing-item opener, passed through by `worklist.registration.ts`; inert here.
 export const openInvoiceReview: (...args: unknown[]) => Promise<void> = async () => undefined;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -477,6 +483,7 @@ export const SECTION_METADATA_CATALOG: ReadonlyArray<{ id: string; widthPreferen
   { id: 'decisionRecords' },
   { id: 'analysis' },
   { id: 'communications' },
+  { id: 'ip' },
 ];
 
 // Drift guard (task 092, 2026-10-04, added per reviewer request after this
@@ -503,6 +510,7 @@ const _driftGuard = {
   DecisionRecordsWidget,
   createWorklistService,
   launchDecisionWizard,
+  navigateToWebResourceSurfaceAsync,
   openInvoiceReview,
   EntityCreationService,
   cleanGuid,

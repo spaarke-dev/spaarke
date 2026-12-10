@@ -76,6 +76,9 @@ import { decisionRecordsRegistration } from "./sections/decisionRecords.registra
 // sprk_analysis). Pattern D dual-use with the `analysis-hub` direct widget in
 // @spaarke/ai-widgets/register-workspace-widgets.
 import { analysisHubRegistration } from "./sections/analysisHub.registration";
+// spaarke-ip-module-r1 task 041 (FR-25, 2026-12-10): IP section — one grid of sprk_ipright filterable by IP type,
+// the shared DataverseEntityViewWidget (Pattern D, as matters). New opens the IP create wizard code page.
+import { ipRegistration } from "./sections/ip.registration";
 
 /**
  * Per-widget customization options for the LegalWorkspace section registry.
@@ -145,6 +148,7 @@ export function createLegalWorkspaceSectionRegistry(
     worklistRegistration,
     decisionRecordsRegistration,
     analysisHubRegistration,
+    ipRegistration,
   ] as const;
 
   if (process.env.NODE_ENV !== "production") {
