@@ -41,7 +41,7 @@
 | 037 | Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02) | 1 | 🔲 [open] | 036 | W9 |
 | 040 | Matter Management: IP areas, patent and family forms, views (FR-24) | 1 | 🟡 [merged; owner: add 11 IP tables to the Matter Management app in the app designer, UI hand check; re-run Deploy-IpMatterManagementUi.ps1 -Apply after 050 for the two date fields] | 012, 013, 014, 016 | W7 |
 | 041 | Console IP section with a grid filterable by type (FR-25) | 1 | ✅ [done] | 021 | W7 |
-| 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🔲 [open] | 041, 028 | W8 |
+| 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🟡 [merged 2026-12-10, uac-r2 accepted; live: wizard code page, sprk_wizard_commands + Console build, IpRibbons import - owner OK; ui-tests in 048] | 041, 028 | W8 |
 | 043 | Family wizard code page on SprkModal (FR-19, FR-26, NFR-07) | 1 | 🔲 [open] | 037, 028 | W10 |
 | 044 | IP admin UI: filing types, numbering pattern, renumber (FR-27) | 1 | 🟡 [merged 2026-12-10; deploy to DEV needs owner OK (Deploy-IpAdministration.ps1); ui-tests in 048] | 027 | W8 |
 | 046 | Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import | 1 | 🔲 [open] | 010-017, 034, 035, 040, 044 | W10 |
