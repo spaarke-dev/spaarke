@@ -7,27 +7,42 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Intake.Engine;
 
 /// <summary>
-/// The contract agents' engine operations (specialist-legal-agents-contracts-r2 task 014 part A): <c>review-segment</c>, <c>markup</c> and
-/// <c>library-grid</c> are accepted by the envelope check on the BFF side (<see cref="IntakeEngineDispatchId.IsValid"/>,
+/// The contract agents' engine operations (specialist-legal-agents-contracts-r2 task 014 parts A and C): <c>review-segment</c>, <c>markup</c>,
+/// <c>library-grid</c> and <c>export-playbook</c> are accepted by the envelope check on the BFF side (<see cref="IntakeEngineDispatchId.IsValid"/>,
 /// <see cref="IntakeEngineCompletion.TryParse"/>) through the union helper, while <see cref="IntakeEngineOperations"/> keeps exactly intake's
 /// two operations, so no intake harness step can resolve to one of them. An unknown operation is still refused. The other side of the
 /// contract is <c>tests/test_new_operations.py</c> in the engine job.
 /// </summary>
 public sealed class IntakeEngineContractOperationsTests
 {
-    private static readonly string[] ContractOperations = ["review-segment", "markup", "library-grid"];
+    private static readonly string[] ContractOperations = ["review-segment", "markup", "library-grid", "export-playbook"];
 
     [Fact]
-    public void ContractEngineOperations_AreTheThreeAgreedNames_AndExportPlaybookIsNotOneYet()
+    public void ContractEngineOperations_AreTheFourAgreedNames()
     {
         ContractEngineOperations.ReviewSegment.Should().Be("review-segment");
         ContractEngineOperations.Markup.Should().Be("markup");
         ContractEngineOperations.LibraryGrid.Should().Be("library-grid");
+        ContractEngineOperations.ExportPlaybook.Should().Be("export-playbook");
         ContractOperations.Should().OnlyContain(o => ContractEngineOperations.IsKnown(o));
-        ContractEngineOperations.IsKnown("export-playbook").Should().BeFalse("it arrives with part C, in the same change as python-docx");
         ContractEngineOperations.IsKnown("segment").Should().BeFalse();
         ContractEngineOperations.IsKnown("redline").Should().BeFalse();
+        ContractEngineOperations.IsKnown("export_playbook").Should().BeFalse();
+        ContractEngineOperations.IsKnown("Export-Playbook").Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("library-grid", true)]
+    [InlineData("export-playbook", true)]
+    [InlineData("review-segment", false)]
+    [InlineData("markup", false)]
+    [InlineData("segment", false)]
+    [InlineData("redline", false)]
+    [InlineData("doc-checks", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void NeedsNoSource_IsTrueForExactlyLibraryGridAndExportPlaybook(string? operation, bool noSource) =>
+        ContractEngineOperations.NeedsNoSource(operation).Should().Be(noSource);
 
     [Fact]
     public void IntakeEngineOperations_IsUnchanged_NoContractOperationIsKnownToIntake()
@@ -50,10 +65,11 @@ public sealed class IntakeEngineContractOperationsTests
     [InlineData("review-segment", true)]
     [InlineData("markup", true)]
     [InlineData("library-grid", true)]
-    [InlineData("export-playbook", false)]
+    [InlineData("export-playbook", true)]
     [InlineData("doc-checks", false)]
     [InlineData("Markup", false)]
     [InlineData("library_grid", false)]
+    [InlineData("export_playbook", false)]
     [InlineData("summarise", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
@@ -66,6 +82,7 @@ public sealed class IntakeEngineContractOperationsTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public void DispatchId_AcceptsTheUnion_AndDerivesTheSameEnvelopeNames(string operation)
     {
         var runId = Guid.NewGuid();
@@ -79,7 +96,8 @@ public sealed class IntakeEngineContractOperationsTests
     }
 
     [Theory]
-    [InlineData("export-playbook")]
+    [InlineData("export_playbook")]
+    [InlineData("Export-Playbook")]
     [InlineData("summarise")]
     [InlineData("")]
     [InlineData("Segment")]
@@ -101,6 +119,7 @@ public sealed class IntakeEngineContractOperationsTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public void Completion_TryParse_AcceptsTheUnion_AndReadsIdsAndCodesOnly(string operation)
     {
         var runId = Guid.NewGuid();
@@ -118,9 +137,10 @@ public sealed class IntakeEngineContractOperationsTests
     }
 
     [Theory]
-    [InlineData("export-playbook")]
+    [InlineData("export_playbook")]
     [InlineData("summarise")]
     [InlineData("MARKUP")]
+    [InlineData("EXPORT-PLAYBOOK")]
     public void Completion_TryParse_StillRefusesAnUnknownOperation(string operation)
     {
         using var payload = JsonDocument.Parse(
@@ -153,6 +173,13 @@ public sealed class IntakeEngineContractOperationsTests
         ContractEngineLimits.MaxLibraryGridClausesFiles.Should().Be(25);
         ContractEngineLimits.MaxLibraryGridTotalInputBytes.Should().Be(10L * 1024 * 1024);
         ContractEngineLimits.MaxLibraryGridFileBytes.Should().Be(2L * 1024 * 1024);
+    }
+
+    [Fact]
+    public void ContractEngineLimits_AreTheAgreedExportPlaybookBounds_TheEngineJobMirrors()
+    {
+        ContractEngineLimits.MaxExportPlaybookFileBytes.Should().Be(2L * 1024 * 1024);
+        ContractEngineLimits.MaxExportPlaybookTotalInputBytes.Should().Be(4L * 1024 * 1024);
     }
 
     [Fact]
@@ -200,12 +227,13 @@ public sealed class IntakeEngineContractOperationsTests
     public void BuildMap_OneHandlerTypePerOperation_IsAccepted()
     {
         var map = EngineCompletionRouting.BuildMap(
-            [.. IntakeClaims(), .. Claims<StubEngineCompletionHandler>("review-segment", "markup", "library-grid")]);
+            [.. IntakeClaims(), .. Claims<StubEngineCompletionHandler>("review-segment", "markup", "library-grid", "export-playbook")]);
 
         map["segment"].Should().Be<IntakeEngineCompletionJobHandler>();
         map["redline"].Should().Be<IntakeEngineCompletionJobHandler>();
         map["markup"].Should().Be<StubEngineCompletionHandler>();
         map["library-grid"].Should().Be<StubEngineCompletionHandler>();
+        map["export-playbook"].Should().Be<StubEngineCompletionHandler>();
         map["review-segment"].Should().Be<StubEngineCompletionHandler>();
     }
 
@@ -226,7 +254,8 @@ public sealed class IntakeEngineContractOperationsTests
     }
 
     [Theory]
-    [InlineData("export-playbook")]
+    [InlineData("doc-checks")]
+    [InlineData("export_playbook")]
     [InlineData("summarise")]
     [InlineData("")]
     public void BuildMap_AClaimOutsideTheUnion_Throws(string operation)

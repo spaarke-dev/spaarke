@@ -31,7 +31,7 @@ public sealed record ContractEngineDispatchRequest
 
     public string? CorrelationId { get; init; }
 
-    /// <summary>Opens the submitted draft. Required for <c>review-segment</c> and <c>markup</c>; not allowed for <c>library-grid</c>, which has no source.</summary>
+    /// <summary>Opens the submitted draft. Required for <c>review-segment</c> and <c>markup</c>; not allowed for <c>library-grid</c> and <c>export-playbook</c>, which have no source.</summary>
     public Func<CancellationToken, Task<Stream>>? OpenSource { get; init; }
 
     /// <summary><c>markup</c> only, optional: the clause-topics map, staged at <c>in/markup/{attempt}/clause-topics.json</c>.</summary>
@@ -45,6 +45,15 @@ public sealed record ContractEngineDispatchRequest
 
     /// <summary><c>library-grid</c> only, optional: <c>clauses/NAME.clauses.json</c>, up to <see cref="ContractEngineLimits.MaxLibraryGridClausesFiles"/>.</summary>
     public IReadOnlyList<ContractEngineInputFile> Clauses { get; init; } = [];
+
+    /// <summary><c>export-playbook</c> only, required: <c>playbook.json</c> (<c>playbook_parse.py</c>'s output), 1 byte to <see cref="ContractEngineLimits.MaxExportPlaybookFileBytes"/>.</summary>
+    public byte[]? PlaybookJson { get; init; }
+
+    /// <summary><c>export-playbook</c> only, required: <c>catalogue.json</c> (the generated topics catalogue), 1 byte to <see cref="ContractEngineLimits.MaxExportPlaybookFileBytes"/>.</summary>
+    public byte[]? CatalogueJson { get; init; }
+
+    /// <summary><c>export-playbook</c> only, optional: <c>preface.json</c> (the <c>[kind, text]</c> pairs placed before the table), 1 byte to <see cref="ContractEngineLimits.MaxExportPlaybookFileBytes"/>.</summary>
+    public byte[]? PrefaceJson { get; init; }
 }
 
 /// <summary>The closed set of results of <see cref="ContractEngineDispatchService.DispatchAsync"/>.</summary>
@@ -104,6 +113,9 @@ public sealed class ContractEngineDispatchService
         "^[A-Za-z0-9][A-Za-z0-9._-]{0,149}$", RegexOptions.CultureInvariant | RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
     private const string TopicsFile = "topics.json";
+    private const string PlaybookFile = "playbook.json";
+    private const string CatalogueFile = "catalogue.json";
+    private const string PrefaceFile = "preface.json";
     private const string ReviewsFolder = "reviews/";
     private const string ClausesFolder = "clauses/";
     private const string ReviewSuffix = ".review.json";
@@ -293,8 +305,9 @@ public sealed class ContractEngineDispatchService
         return request.Operation switch
         {
             ContractEngineOperations.LibraryGrid => ValidateLibraryGrid(request),
+            ContractEngineOperations.ExportPlaybook => ValidateExportPlaybook(request),
             ContractEngineOperations.Markup => ValidateSourceOperation(request) ?? ValidateClauseTopics(request),
-            _ => ValidateSourceOperation(request) ?? (request.ClauseTopicsJson is not null || HasLibraryGridInputs(request) ? ContractEngineCodes.InputsNotAllowed : null),
+            _ => ValidateSourceOperation(request) ?? (request.ClauseTopicsJson is not null ? ContractEngineCodes.InputsNotAllowed : null),
         };
     }
 
@@ -305,7 +318,7 @@ public sealed class ContractEngineDispatchService
             return ContractEngineCodes.SourceRequired;
         }
 
-        return HasLibraryGridInputs(request) ? ContractEngineCodes.InputsNotAllowed : null;
+        return HasLibraryGridInputs(request) || HasExportPlaybookInputs(request) ? ContractEngineCodes.InputsNotAllowed : null;
     }
 
     // A null collection is an empty one: a caller that set Reviews or Clauses to null gets the rules for none, never a NullReferenceException.
@@ -316,6 +329,9 @@ public sealed class ContractEngineDispatchService
     private static bool HasLibraryGridInputs(ContractEngineDispatchRequest request) =>
         request.TopicsJson is not null || ReviewsOf(request).Count > 0 || ClausesOf(request).Count > 0;
 
+    private static bool HasExportPlaybookInputs(ContractEngineDispatchRequest request) =>
+        request.PlaybookJson is not null || request.CatalogueJson is not null || request.PrefaceJson is not null;
+
     private static string? ValidateClauseTopics(ContractEngineDispatchRequest request) =>
         request.ClauseTopicsJson is null || (request.ClauseTopicsJson.Length >= 1 && request.ClauseTopicsJson.Length <= ContractEngineLimits.MaxLibraryGridFileBytes)
             ? null
@@ -323,7 +339,7 @@ public sealed class ContractEngineDispatchService
 
     private static string? ValidateLibraryGrid(ContractEngineDispatchRequest request)
     {
-        if (request.OpenSource is not null || request.ClauseTopicsJson is not null)
+        if (request.OpenSource is not null || request.ClauseTopicsJson is not null || HasExportPlaybookInputs(request))
         {
             return ContractEngineCodes.InputsNotAllowed;
         }
@@ -358,6 +374,37 @@ public sealed class ContractEngineDispatchService
         }
 
         return total > ContractEngineLimits.MaxLibraryGridTotalInputBytes ? ContractEngineCodes.InputTotalSize : null;
+    }
+
+    private static string? ValidateExportPlaybook(ContractEngineDispatchRequest request)
+    {
+        if (request.OpenSource is not null || request.ClauseTopicsJson is not null || HasLibraryGridInputs(request))
+        {
+            return ContractEngineCodes.InputsNotAllowed;
+        }
+
+        if (request.PlaybookJson is null || request.CatalogueJson is null)
+        {
+            return ContractEngineCodes.InputsMissing;
+        }
+
+        long total = 0;
+        foreach (var file in new[] { request.PlaybookJson, request.CatalogueJson, request.PrefaceJson })
+        {
+            if (file is null)
+            {
+                continue; // the preface is optional
+            }
+
+            if (file.Length < 1 || file.Length > ContractEngineLimits.MaxExportPlaybookFileBytes)
+            {
+                return ContractEngineCodes.InputFileSize;
+            }
+
+            total += file.Length;
+        }
+
+        return total > ContractEngineLimits.MaxExportPlaybookTotalInputBytes ? ContractEngineCodes.InputTotalSize : null;
     }
 
     private static string? ValidateNames(IReadOnlyList<ContractEngineInputFile> files)
@@ -399,6 +446,16 @@ public sealed class ContractEngineDispatchService
                 foreach (var clauses in ClausesOf(request))
                 {
                     await StageAsync(prefix + ClausesFolder + clauses.Name + ClausesSuffix, clauses.Content, ct).ConfigureAwait(false);
+                }
+
+                break;
+
+            case ContractEngineOperations.ExportPlaybook:
+                await StageAsync(prefix + PlaybookFile, request.PlaybookJson!, ct).ConfigureAwait(false);
+                await StageAsync(prefix + CatalogueFile, request.CatalogueJson!, ct).ConfigureAwait(false);
+                if (request.PrefaceJson is { } preface)
+                {
+                    await StageAsync(prefix + PrefaceFile, preface, ct).ConfigureAwait(false);
                 }
 
                 break;

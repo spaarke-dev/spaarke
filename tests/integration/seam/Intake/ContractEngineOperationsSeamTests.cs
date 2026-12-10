@@ -16,10 +16,10 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Seam.Intake;
 
 /// <summary>
-/// The contract agents' engine operations on the intake engine plumbing (specialist-legal-agents-contracts-r2 task 014 part A), as the
+/// The contract agents' engine operations on the intake engine plumbing (specialist-legal-agents-contracts-r2 task 014 parts A and C), as the
 /// additive seams <see cref="IntakeEngineDispatchSeamTests"/> does not cover: the completion processor routes by OPERATION through
 /// <see cref="IEngineCompletionHandler"/>, the dispatcher takes a closed-set <c>TimeoutJobType</c> and an <c>OpenSource</c> that only
-/// <c>library-grid</c> may omit. Intake's own seam tests only call the shared registration helper
+/// <c>library-grid</c> and <c>export-playbook</c> may omit. Intake's own seam tests only call the shared registration helper
 /// (<see cref="EngineCompletionTestRegistration"/>) and stay green beside this file.
 /// </summary>
 public sealed class ContractEngineOperationsSeamTests
@@ -35,10 +35,11 @@ public sealed class ContractEngineOperationsSeamTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task Processor_ACompletionOfAContractOperationReachesTheHandlerThatClaimsItAndIsCompleted(string operation)
     {
         var bed = new EngineBed();
-        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid");
+        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid", "export-playbook");
         var provider = Provider(bed, contract);
         var runId = Guid.NewGuid();
 
@@ -56,7 +57,7 @@ public sealed class ContractEngineOperationsSeamTests
     {
         var bed = new EngineBed();
         var runId = await bed.StartAsync();
-        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid");
+        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid", "export-playbook");
         var provider = Provider(bed, contract);
 
         var (args, _) = await ProcessAsync(provider, bed.CompletionJob(runId, operation, 1, check: operation == Redline ? "passed" : null));
@@ -75,6 +76,7 @@ public sealed class ContractEngineOperationsSeamTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task Processor_AnOperationInTheUnionWithNoRegisteredHandler_IsDeadLetteredWithTheClosedReason_NeverRetried(string operation)
     {
         var bed = new EngineBed();
@@ -94,13 +96,13 @@ public sealed class ContractEngineOperationsSeamTests
     }
 
     [Theory]
-    [InlineData("export-playbook")]
+    [InlineData("export_playbook")]
     [InlineData("summarise")]
     public async Task Processor_AnOperationOutsideTheUnion_StaysPoisoned_AsToday(string operation)
     {
         var bed = new EngineBed();
         var runId = await bed.StartAsync();
-        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid");
+        var contract = new StubEngineCompletionHandler("review-segment", "markup", "library-grid", "export-playbook");
         var provider = Provider(bed, contract);
 
         var (args, _) = await ProcessAsync(provider, bed.CompletionJob(runId, operation, 1));
@@ -132,7 +134,7 @@ public sealed class ContractEngineOperationsSeamTests
     public void ValidateRouting_Passes_ForIntakesHandlerRegisteredAsTheInterfaceAndAsTheConcreteTypeAndForAContractHandler()
     {
         var bed = new EngineBed();
-        var provider = Provider(bed, new StubEngineCompletionHandler("review-segment", "markup", "library-grid"));
+        var provider = Provider(bed, new StubEngineCompletionHandler("review-segment", "markup", "library-grid", "export-playbook"));
 
         CreateProcessor(provider).ValidateRouting();
     }
@@ -257,7 +259,7 @@ public sealed class ContractEngineOperationsSeamTests
     public void ValidateRouting_FailsAtStartup_OnAClaimOutsideTheUnion()
     {
         var bed = new EngineBed();
-        var provider = Provider(bed, new StubEngineCompletionHandler("export-playbook"));
+        var provider = Provider(bed, new StubEngineCompletionHandler("export_playbook"));
 
         var act = () => CreateProcessor(provider).ValidateRouting();
 
@@ -324,7 +326,7 @@ public sealed class ContractEngineOperationsSeamTests
             return Task.CompletedTask;
         };
 
-        foreach (var operation in new[] { "review-segment", "markup", "library-grid" })
+        foreach (var operation in new[] { "review-segment", "markup", "library-grid", "export-playbook" })
         {
             var outcome = await bed.Completion.ProcessAsync(bed.CompletionJob(runId, operation, 1), CancellationToken.None);
 
@@ -342,6 +344,7 @@ public sealed class ContractEngineOperationsSeamTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task IntakesTimeoutHandler_GivenAContractOperation_RefusesItPoisoned_BeforeAnyRunRead_AndHoldsNoRun(string operation)
     {
         var bed = new EngineBed();
@@ -460,12 +463,14 @@ public sealed class ContractEngineOperationsSeamTests
         bed.Timeouts.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task Dispatch_LibraryGrid_MayOmitOpenSource_AndStagesNoSource()
+    [Theory]
+    [InlineData("library-grid")]
+    [InlineData("export-playbook")]
+    public async Task Dispatch_AnOperationWithNoSourceDocument_MayOmitOpenSource_AndStagesNoSource(string operation)
     {
         var bed = new EngineBed();
         var runId = Guid.NewGuid();
-        var request = bed.Request(runId, "library-grid", 1) with { OpenSource = null, TimeoutJobType = ContractEngineJobTypes.Timeout };
+        var request = bed.Request(runId, operation, 1) with { OpenSource = null, TimeoutJobType = ContractEngineJobTypes.Timeout };
 
         await bed.Dispatcher.DispatchAsync(request, CancellationToken.None);
 
@@ -473,9 +478,9 @@ public sealed class ContractEngineOperationsSeamTests
         bed.Blobs.Names.Select(n => n.Name).Should().NotContain(n => n.EndsWith(".docx"), "no source is staged");
         bed.Blobs.Names.Select(n => n.Name).Should().OnlyContain(n => n.StartsWith($"{runId:D}/in/dispatch/"), "only the dispatch marker is written");
         var (job, _) = bed.Requests.Should().ContainSingle().Which;
-        job.IdempotencyKey.Should().Be($"IntakeEngine:{runId:D}:library-grid:1");
+        job.IdempotencyKey.Should().Be($"IntakeEngine:{runId:D}:{operation}:1");
         using var body = JsonDocument.Parse(EngineBed.Wire(job));
-        body.RootElement.GetProperty("payload").GetProperty("operation").GetString().Should().Be("library-grid");
+        body.RootElement.GetProperty("payload").GetProperty("operation").GetString().Should().Be(operation);
         bed.Timeouts.Should().ContainSingle().Which.Job.JobType.Should().Be("ContractEngineTimeout");
     }
 
@@ -483,6 +488,7 @@ public sealed class ContractEngineOperationsSeamTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task Dispatch_AContractOperationWithTheDefaultIntakeTimeoutType_IsAnArgumentException_AndNothingIsStagedOrSent(string operation)
     {
         var bed = new EngineBed();
@@ -517,7 +523,7 @@ public sealed class ContractEngineOperationsSeamTests
     public async Task Dispatch_AnUnknownOperationIsStillAnArgumentException()
     {
         var bed = new EngineBed();
-        var request = bed.Request(Guid.NewGuid(), "export-playbook", 1);
+        var request = bed.Request(Guid.NewGuid(), "export_playbook", 1);
 
         var act = () => bed.Dispatcher.DispatchAsync(request, CancellationToken.None);
 

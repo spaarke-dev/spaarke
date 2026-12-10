@@ -102,21 +102,21 @@ internal sealed class ContractEngineRig
     /// <summary>A Running contract review run.</summary>
     public Guid NewRun(int state = 1) => Dataverse.SeedReviewRun(state: state);
 
-    /// <summary>A request for <paramref name="operation"/> with the inputs it needs (a source for the source operations; the grid inputs for library-grid).</summary>
+    /// <summary>A request for <paramref name="operation"/> with the inputs it needs (a source for the source operations; the grid inputs for library-grid; the playbook and catalogue for export-playbook).</summary>
     public ContractEngineDispatchRequest Request(Guid runId, string operation, int attempt = 1)
     {
         var request = new ContractEngineDispatchRequest { RunId = runId, Operation = operation, DispatchAttempt = attempt, CorrelationId = "corr-1" };
-        return operation == "library-grid"
-            ? request with
+        return operation switch
+        {
+            "library-grid" => request with
             {
                 TopicsJson = Json("topics"),
                 Reviews = [new ContractEngineInputFile("msa-a", Json("review a")), new ContractEngineInputFile("msa-b", Json("review b"))],
                 Clauses = [new ContractEngineInputFile("msa-a", Json("clauses a"))],
-            }
-            : request with
-            {
-                OpenSource = Bed.Request(runId, operation, attempt).OpenSource,
-            };
+            },
+            "export-playbook" => request with { PlaybookJson = Json("playbook"), CatalogueJson = Json("catalogue") },
+            _ => request with { OpenSource = Bed.Request(runId, operation, attempt).OpenSource },
+        };
     }
 
     public static byte[] Json(string text) => System.Text.Encoding.UTF8.GetBytes($"{{\"x\":\"{text}\"}}");

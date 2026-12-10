@@ -17,7 +17,7 @@ public sealed record IntakeEngineDispatchRequest
     /// <summary>
     /// One of intake's operations (<see cref="IntakeEngineOperations.Segment"/>, <see cref="IntakeEngineOperations.Redline"/>) or one of the
     /// contract agents' (<see cref="ContractEngineOperations.ReviewSegment"/>, <see cref="ContractEngineOperations.Markup"/>,
-    /// <see cref="ContractEngineOperations.LibraryGrid"/>); anything else is an <see cref="ArgumentException"/>.
+    /// <see cref="ContractEngineOperations.LibraryGrid"/>, <see cref="ContractEngineOperations.ExportPlaybook"/>); anything else is an <see cref="ArgumentException"/>.
     /// </summary>
     public required string Operation { get; init; }
 
@@ -40,7 +40,8 @@ public sealed record IntakeEngineDispatchRequest
     /// <summary>
     /// Opens the submitted draft of <see cref="Subject"/> (read from SharePoint Embedded by the harness). Called only when its staged source
     /// (<see cref="IntakeEngineDispatchId.Source"/>) is absent. Required (an <see cref="ArgumentException"/> when null) for every operation
-    /// but <see cref="ContractEngineOperations.LibraryGrid"/>, which has no source document: there the caller stages its inputs and the
+    /// but <see cref="ContractEngineOperations.LibraryGrid"/> and <see cref="ContractEngineOperations.ExportPlaybook"/>, which have no source document
+    /// (<see cref="ContractEngineOperations.NeedsNoSource"/>): there the caller stages its inputs and the
     /// dispatcher stages none.
     /// </summary>
     public Func<CancellationToken, Task<Stream>>? OpenSource { get; init; }
@@ -119,7 +120,7 @@ public sealed class IntakeEngineDispatcher
             throw new ArgumentException("A redline dispatch needs the edit plan.", nameof(request));
         }
 
-        // A source is required for every operation but the ones that have none (library-grid): fail before anything is staged or sent.
+        // A source is required for every operation but the ones that have none (library-grid, export-playbook): fail before anything is staged or sent.
         if (request.OpenSource is null && !ContractEngineOperations.NeedsNoSource(id.Operation))
         {
             throw new ArgumentException("This dispatch needs the source document (OpenSource).", nameof(request));

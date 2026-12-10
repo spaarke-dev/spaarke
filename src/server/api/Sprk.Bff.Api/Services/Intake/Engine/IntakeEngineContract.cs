@@ -79,13 +79,19 @@ public static class ContractEngineOperations
     /// <summary><c>library_grid.py</c> over the staged reviews under <c>in/library-grid/{attempt}/</c> (no source document); <c>grid.xlsx</c> and <c>grid.html</c> are the outputs.</summary>
     public const string LibraryGrid = "library-grid";
 
-    public static bool IsKnown(string? operation) => operation is ReviewSegment or Markup or LibraryGrid;
+    /// <summary>
+    /// <c>render_word_playbook.py</c> over the staged <c>playbook.json</c>, <c>catalogue.json</c> and optional <c>preface.json</c> under <c>in/export-playbook/{attempt}/</c>
+    /// (no source document), always with <c>--check</c>; <c>playbook.docx</c> is the output, written to <c>out/export-playbook/{attempt}/</c>.
+    /// </summary>
+    public const string ExportPlaybook = "export-playbook";
+
+    public static bool IsKnown(string? operation) => operation is ReviewSegment or Markup or LibraryGrid or ExportPlaybook;
 
     /// <summary>
-    /// True for an operation that has no source document: the dispatcher may be given no <c>OpenSource</c> and stages none. Every other
-    /// operation (intake's two and the other contract ones) needs one.
+    /// True for an operation that has no source document: the dispatcher may be given no <c>OpenSource</c> and stages none
+    /// (<see cref="LibraryGrid"/> and <see cref="ExportPlaybook"/>). Every other operation (intake's two and the other contract ones) needs one.
     /// </summary>
-    public static bool NeedsNoSource(string? operation) => operation == LibraryGrid;
+    public static bool NeedsNoSource(string? operation) => operation is LibraryGrid or ExportPlaybook;
 }
 
 /// <summary>
@@ -110,9 +116,9 @@ public static class ContractEngineJobTypes
 }
 
 /// <summary>
-/// The bounds of a <see cref="ContractEngineOperations.LibraryGrid"/> dispatch. The engine job's wrapper enforces them now, on the staged
-/// listing and again on what it downloads, before it runs the engine (engines.py / main.py mirror these values); the BFF enforces them
-/// before staging in part B of task 014 (not yet), so until then these constants are the single statement of the numbers.
+/// The bounds of a <see cref="ContractEngineOperations.LibraryGrid"/> and a <see cref="ContractEngineOperations.ExportPlaybook"/> dispatch.
+/// <see cref="ContractEngineDispatchService"/> enforces them before anything is staged; the engine job's wrapper enforces them again, on the
+/// staged listing and on what it downloads, before it runs the engine (engines.py / main.py mirror these values).
 /// </summary>
 public static class ContractEngineLimits
 {
@@ -127,6 +133,12 @@ public static class ContractEngineLimits
 
     /// <summary>The most bytes one input file may be: 2 MB.</summary>
     public const long MaxLibraryGridFileBytes = 2L * 1024 * 1024;
+
+    /// <summary>The most bytes one export-playbook input file (<c>playbook.json</c>, <c>catalogue.json</c>, <c>preface.json</c>) may be: 2 MB.</summary>
+    public const long MaxExportPlaybookFileBytes = 2L * 1024 * 1024;
+
+    /// <summary>The most bytes of input (the playbook, the catalogue and the preface together) one playbook export takes: 4 MB.</summary>
+    public const long MaxExportPlaybookTotalInputBytes = 4L * 1024 * 1024;
 }
 
 /// <summary>

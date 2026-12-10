@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 /// </summary>
 public sealed class ContractEngineRegistrationTests
 {
-    private static readonly string[] ContractOperations = ["review-segment", "markup", "library-grid"];
+    private static readonly string[] ContractOperations = ["review-segment", "markup", "library-grid", "export-playbook"];
 
     internal static ServiceCollection ProductionServices(Dictionary<string, string?>? extra = null)
     {
@@ -42,7 +42,7 @@ public sealed class ContractEngineRegistrationTests
     }
 
     [Fact]
-    public void OurHandler_ClaimsExactlyTheThreeContractOperations_AndIntakesClaimsAreUntouched()
+    public void OurHandler_ClaimsExactlyTheFourContractOperations_AndIntakesClaimsAreUntouched()
     {
         var services = ProductionServices();
 
@@ -55,6 +55,7 @@ public sealed class ContractEngineRegistrationTests
             new EngineCompletionClaim("review-segment", typeof(ContractEngineCompletionHandler)),
             new EngineCompletionClaim("markup", typeof(ContractEngineCompletionHandler)),
             new EngineCompletionClaim("library-grid", typeof(ContractEngineCompletionHandler)),
+            new EngineCompletionClaim("export-playbook", typeof(ContractEngineCompletionHandler)),
         });
         ContractEngineCompletionHandler.ClaimedOperations.Should().BeEquivalentTo(ContractOperations);
     }

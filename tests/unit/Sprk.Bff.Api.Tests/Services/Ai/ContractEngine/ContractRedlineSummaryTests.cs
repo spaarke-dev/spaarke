@@ -368,13 +368,15 @@ public sealed class ContractRedlineSummaryTests
         rig.MarkerRows.Should().Be(0);
     }
 
-    [Fact]
-    public async Task Completion_OfALibraryGridDispatch_StillOnlyRecordsItsEnd()
+    [Theory]
+    [InlineData(ContractEngineOperations.LibraryGrid)]
+    [InlineData(ContractEngineOperations.ExportPlaybook)]
+    public async Task Completion_OfALibraryGridOrExportPlaybookDispatch_StillOnlyRecordsItsEnd(string operation)
     {
         var (rig, runId) = await StartedAsync();
-        rig.Dataverse.SeedEngineRow(runId, EngineNodeRunName.Build(ContractEngineOperations.LibraryGrid, 1), status: 1, sequence: 2);
+        rig.Dataverse.SeedEngineRow(runId, EngineNodeRunName.Build(operation, 1), status: 1, sequence: 2);
 
-        await rig.CompleteAsync(runId, "completed", operation: ContractEngineOperations.LibraryGrid);
+        await rig.CompleteAsync(runId, "completed", operation: operation);
 
         rig.ReviewJobs.Should().BeEmpty();
         rig.MarkerRows.Should().Be(0);

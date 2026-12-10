@@ -31,7 +31,7 @@ public static class ContractEngineCodes
     /// <summary>Staged inputs were given to an operation that takes none (or the wrong ones).</summary>
     public const string InputsNotAllowed = "contract.engine_inputs_not_allowed";
 
-    /// <summary>library-grid needs its topics and at least one review file.</summary>
+    /// <summary>library-grid needs its topics and at least one review file; export-playbook needs its playbook and its catalogue.</summary>
     public const string InputsMissing = "contract.engine_inputs_missing";
 
     /// <summary>A file name is not a safe plain name (letters, digits, dot, dash, underscore; no path, no leading dot).</summary>
@@ -40,10 +40,10 @@ public static class ContractEngineCodes
     /// <summary>Two files of one folder have the same name (names are compared ignoring case).</summary>
     public const string InputNameDuplicate = "contract.engine_input_name_duplicate";
 
-    /// <summary>A file is empty or larger than the per-file limit.</summary>
+    /// <summary>A file is empty or larger than the per-file limit (library-grid and export-playbook inputs).</summary>
     public const string InputFileSize = "contract.engine_input_file_size";
 
-    /// <summary>The inputs together are larger than the total limit.</summary>
+    /// <summary>The inputs together are larger than the total limit (library-grid and export-playbook inputs).</summary>
     public const string InputTotalSize = "contract.engine_input_total_size";
 
     /// <summary>More review files, or more clauses files, than the limit.</summary>

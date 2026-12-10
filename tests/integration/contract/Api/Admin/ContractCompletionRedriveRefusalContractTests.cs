@@ -35,6 +35,7 @@ public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixtur
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task Redrive_OfADeadLetteredContractCompletion_IsRefusedAsNotRedrivable_AndSendsAndMarksNothing(string operation)
     {
         var bed = _fixture.Arrange();
@@ -63,7 +64,7 @@ public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixtur
         var segment = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(intakeRunId, IntakeEngineOperations.Segment), "MaxRetriesExceeded");
         var redline = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(intakeRunId, IntakeEngineOperations.Redline), "MaxRetriesExceeded");
         var contract = ContractEngineOperations.ReviewSegment;
-        var contractMessages = new[] { contract, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid }
+        var contractMessages = new[] { contract, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid, ContractEngineOperations.ExportPlaybook }
             .Select(o => _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.CompletionQueue, Completion(Guid.NewGuid(), o), "MaxRetriesExceeded"))
             .ToList();
         using var client = _fixture.CreateAdminClient();
@@ -90,7 +91,7 @@ public sealed class ContractCompletionRedriveRefusalContractTests : IClassFixtur
         var intakeRunId = Guid.NewGuid();
         var segment = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.RequestQueue, Request(intakeRunId, IntakeEngineOperations.Segment), "MaxDeliveryCountExceeded");
         var redline = _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.RequestQueue, Request(intakeRunId, IntakeEngineOperations.Redline), "MaxDeliveryCountExceeded");
-        var contractMessages = new[] { ContractEngineOperations.ReviewSegment, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid }
+        var contractMessages = new[] { ContractEngineOperations.ReviewSegment, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid, ContractEngineOperations.ExportPlaybook }
             .Select(o => _fixture.Bus.AddDeadLetter(IntakeAdminHostFixture.RequestQueue, Request(Guid.NewGuid(), o), "MaxDeliveryCountExceeded"))
             .ToList();
         using var client = _fixture.CreateAdminClient();

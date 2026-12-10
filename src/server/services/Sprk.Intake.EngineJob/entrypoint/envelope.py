@@ -7,7 +7,8 @@ caller dead-letters it `InvalidFormat` with no outputs.
 Request (BFF -> intake-engine-requests), job type `IntakeEngineRun`:
   {"jobId": GUID, "jobType": "IntakeEngineRun", "subjectId": <runId>, "correlationId": "...",
    "idempotencyKey": "IntakeEngine:<runId>:<operation>:<dispatchAttempt>", "attempt": int, "maxAttempts": int,
-   "payload": {"operation": "segment" | "redline" | "review-segment" | "markup" | "library-grid", "runId": GUID,
+   "payload": {"operation": "segment" | "redline" | "review-segment" | "markup" | "library-grid" | "export-playbook",
+               "runId": GUID,
                "dispatchAttempt": int [, "subject": int]},
    "createdAt": ISO-8601 [, "isAtMaxAttempts": bool]}
   `isAtMaxAttempts` is accepted because System.Text.Json serialises JobContract's computed property of that name.
@@ -34,6 +35,8 @@ same envelope and the same layout; their completions are routed by operation on 
   markup          {runId}/in/source.docx [+ in/markup/{attempt}/clause-topics.json]  ->  out/markup/{attempt}/markup.json
   library-grid    {runId}/in/library-grid/{attempt}/{topics.json, reviews/*.review.json, clauses/*.clauses.json}
                   ->  out/library-grid/{attempt}/{grid.xlsx, grid.html}   (no source document)
+  export-playbook {runId}/in/export-playbook/{attempt}/{playbook.json, catalogue.json [, preface.json]}
+                  ->  out/export-playbook/{attempt}/playbook.docx   (render_word_playbook.py; no source document)
 """
 import json
 import re
@@ -44,7 +47,7 @@ from datetime import datetime
 REQUEST_JOB_TYPE = "IntakeEngineRun"
 COMPLETION_JOB_TYPE = "IntakeEngineCompleted"
 INTAKE_OPERATIONS = ("segment", "redline")
-CONTRACT_OPERATIONS = ("review-segment", "markup", "library-grid")  # the BFF's ContractEngineOperations
+CONTRACT_OPERATIONS = ("review-segment", "markup", "library-grid", "export-playbook")  # the BFF's ContractEngineOperations
 OPERATIONS = INTAKE_OPERATIONS + CONTRACT_OPERATIONS
 MAX_BODY_BYTES = 64 * 1024
 MAX_DISPATCH_ATTEMPT = 1000
@@ -88,8 +91,8 @@ class StagingPaths:
 
     @property
     def input_prefix(self):
-        """The operation's own staged inputs: `{runId}/in/{operation}/{attempt}/` (library-grid, markup's optional file;
-        redline's `plan` is the one file under it that predates this)."""
+        """The operation's own staged inputs: `{runId}/in/{operation}/{attempt}/` (library-grid, export-playbook, markup's
+        optional file; redline's `plan` is the one file under it that predates this)."""
         return f"{self.run_id}/in/{self.operation}/{self.dispatch_attempt}/"
 
     @property

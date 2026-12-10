@@ -12,12 +12,13 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 
 /// <summary>
-/// <see cref="ContractEngineDispatchService"/> (specialist-legal-agents-contracts-r2 task 014 part B): the kill switch, the validation before
+/// <see cref="ContractEngineDispatchService"/> (specialist-legal-agents-contracts-r2 task 014 parts B and C): the kill switch, the validation before
 /// anything is written, the dispatch row written before the request, failure paths that end the run, and the staged layout the engine job reads.
 /// </summary>
 public sealed class ContractEngineDispatchServiceTests
 {
     private const string LibraryGrid = "library-grid";
+    private const string ExportPlaybook = "export-playbook";
 
     // ---------------------------------------------------------------------------------------------------------------------------
     // The kill switch (ADR-032)
@@ -27,6 +28,7 @@ public sealed class ContractEngineDispatchServiceTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task SwitchOff_IsDisabled_NothingWrittenStagedOrSent_AndNoRunIsRead(string operation)
     {
         var rig = new ContractEngineRig(enabled: false);
@@ -81,6 +83,7 @@ public sealed class ContractEngineDispatchServiceTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task Dispatch_WritesTheRunningRowBeforeStagingAndBeforeTheTimeoutAndTheRequest(string operation)
     {
         var rig = new ContractEngineRig();
@@ -156,6 +159,69 @@ public sealed class ContractEngineDispatchServiceTests
         Staged(rig, prefix + "clauses/msa-a.clauses.json").Should().Equal(request.Clauses[0].Content);
         rig.Bed.Blobs.Get(EngineBed.Container, prefix + "topics.json")!.ContentType.Should().Be("application/json");
         rig.Bed.SourceOpens.Should().Be(0, "library-grid has no source document");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportPlaybook_StagesTheClosedLayoutUnderTheAttemptsInputPrefix_AndNoSource(bool withPreface)
+    {
+        var rig = new ContractEngineRig();
+        var runId = rig.NewRun();
+        var request = rig.Request(runId, ExportPlaybook, attempt: 3) with { PrefaceJson = withPreface ? ContractEngineRig.Json("preface") : null };
+
+        (await rig.Dispatch.DispatchAsync(request, CancellationToken.None)).Status.Should().Be(ContractEngineDispatchStatus.Dispatched);
+
+        // The layout engines.py export_playbook_inputs accepts: playbook.json, catalogue.json and an optional preface.json, nothing else.
+        var prefix = $"{runId:D}/in/export-playbook/3/";
+        var expected = new List<string> { prefix + "playbook.json", prefix + "catalogue.json", $"{runId:D}/in/dispatch/export-playbook/3.json" };
+        if (withPreface)
+        {
+            expected.Add(prefix + "preface.json");
+        }
+
+        rig.Bed.Blobs.Names.Select(n => n.Name).Should().BeEquivalentTo(expected);
+        Staged(rig, prefix + "playbook.json").Should().Equal(request.PlaybookJson);
+        Staged(rig, prefix + "catalogue.json").Should().Equal(request.CatalogueJson);
+        if (withPreface)
+        {
+            Staged(rig, prefix + "preface.json").Should().Equal(request.PrefaceJson);
+        }
+
+        rig.Bed.Blobs.Get(EngineBed.Container, prefix + "playbook.json")!.ContentType.Should().Be("application/json");
+        rig.Bed.SourceOpens.Should().Be(0, "export-playbook has no source document");
+        var (sent, _) = rig.Bed.Requests.Should().ContainSingle().Which;
+        sent.IdempotencyKey.Should().Be($"IntakeEngine:{runId:D}:export-playbook:3");
+    }
+
+    [Fact]
+    public async Task ExportPlaybook_AtTheLimits_IsAccepted_TwoMegabytesAFileAndFourInTotal_AndOneByteOverTheTotalIsRefused()
+    {
+        var rig = new ContractEngineRig();
+        var two = (int)ContractEngineLimits.MaxExportPlaybookFileBytes;
+        byte[] Filled(int length) => Enumerable.Repeat((byte)'x', length).ToArray();
+        ContractEngineDispatchRequest Export(Guid run) => rig.Request(run, ExportPlaybook) with { PlaybookJson = Filled(two), CatalogueJson = Filled(two), PrefaceJson = null };
+
+        (await rig.Dispatch.DispatchAsync(Export(rig.NewRun()), CancellationToken.None)).Status.Should().Be(ContractEngineDispatchStatus.Dispatched);
+
+        var over = rig.NewRun();
+        var refused = await rig.Dispatch.DispatchAsync(Export(over) with { PrefaceJson = Filled(1) }, CancellationToken.None);
+        refused.Should().Be(new ContractEngineDispatchResult(ContractEngineDispatchStatus.InputInvalid, Code: ContractEngineCodes.InputTotalSize));
+        rig.Dataverse.NodeRows(over).Should().BeEmpty();
+        rig.Bed.Requests.Should().ContainSingle("only the first, accepted dispatch was sent");
+    }
+
+    [Fact]
+    public void ExportPlaybook_NeedsNoSource_AndALibraryGridOrExportPlaybookRequestWithOneIsRefused()
+    {
+        var rig = new ContractEngineRig();
+        var runId = rig.NewRun();
+
+        ContractEngineDispatchService.Validate(rig.Request(runId, ExportPlaybook)).Should().BeNull();
+        ContractEngineDispatchService.Validate(rig.Request(runId, ExportPlaybook) with { PrefaceJson = ContractEngineRig.Json("p") }).Should().BeNull();
+        ContractEngineDispatchService.Validate(rig.Request(runId, ExportPlaybook) with { OpenSource = _ => Task.FromResult<Stream>(new MemoryStream()) })
+            .Should().Be(ContractEngineCodes.InputsNotAllowed);
+        ContractEngineDispatchService.Validate(rig.Request(runId, "markup") with { OpenSource = null }).Should().Be(ContractEngineCodes.SourceRequired);
     }
 
     [Fact]
@@ -307,6 +373,26 @@ public sealed class ContractEngineDispatchServiceTests
         yield return Case("library-grid given a source", LibraryGrid, r => r with { OpenSource = _ => Task.FromResult<Stream>(new MemoryStream()) }, ContractEngineCodes.InputsNotAllowed);
         yield return Case("library-grid given clause topics", LibraryGrid, r => r with { ClauseTopicsJson = ContractEngineRig.Json("t") }, ContractEngineCodes.InputsNotAllowed);
 
+        yield return Case("export-playbook with no playbook", ExportPlaybook, r => r with { PlaybookJson = null }, ContractEngineCodes.InputsMissing);
+        yield return Case("export-playbook with no catalogue", ExportPlaybook, r => r with { CatalogueJson = null }, ContractEngineCodes.InputsMissing);
+        yield return Case("export-playbook with only a preface", ExportPlaybook, r => r with { PlaybookJson = null, CatalogueJson = null, PrefaceJson = ContractEngineRig.Json("p") }, ContractEngineCodes.InputsMissing);
+        yield return Case("export-playbook playbook over 2 MB", ExportPlaybook, r => r with { PlaybookJson = new byte[big] }, ContractEngineCodes.InputFileSize);
+        yield return Case("export-playbook catalogue over 2 MB", ExportPlaybook, r => r with { CatalogueJson = new byte[big] }, ContractEngineCodes.InputFileSize);
+        yield return Case("export-playbook preface over 2 MB", ExportPlaybook, r => r with { PrefaceJson = new byte[big] }, ContractEngineCodes.InputFileSize);
+        yield return Case("export-playbook empty playbook", ExportPlaybook, r => r with { PlaybookJson = [] }, ContractEngineCodes.InputFileSize);
+        yield return Case("export-playbook empty catalogue", ExportPlaybook, r => r with { CatalogueJson = [] }, ContractEngineCodes.InputFileSize);
+        yield return Case("export-playbook empty preface", ExportPlaybook, r => r with { PrefaceJson = [] }, ContractEngineCodes.InputFileSize);
+        yield return Case("export-playbook over 4 MB in total", ExportPlaybook, r => r with { PlaybookJson = new byte[big - 1], CatalogueJson = new byte[big - 1], PrefaceJson = new byte[1] }, ContractEngineCodes.InputTotalSize);
+        yield return Case("export-playbook given a source", ExportPlaybook, r => r with { OpenSource = _ => Task.FromResult<Stream>(new MemoryStream()) }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("export-playbook given clause topics", ExportPlaybook, r => r with { ClauseTopicsJson = ContractEngineRig.Json("t") }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("export-playbook given grid topics", ExportPlaybook, r => r with { TopicsJson = ContractEngineRig.Json("t") }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("export-playbook given reviews", ExportPlaybook, r => r with { Reviews = [new ContractEngineInputFile("a", ContractEngineRig.Json("r"))] }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("library-grid given a playbook", LibraryGrid, r => r with { PlaybookJson = ContractEngineRig.Json("p") }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("library-grid given a preface", LibraryGrid, r => r with { PrefaceJson = ContractEngineRig.Json("p") }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("markup given a playbook", "markup", r => r with { PlaybookJson = ContractEngineRig.Json("p") }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("markup given a catalogue", "markup", r => r with { CatalogueJson = ContractEngineRig.Json("c") }, ContractEngineCodes.InputsNotAllowed);
+        yield return Case("review-segment given a preface", "review-segment", r => r with { PrefaceJson = ContractEngineRig.Json("p") }, ContractEngineCodes.InputsNotAllowed);
+
         yield return Case("markup with no source", "markup", r => r with { OpenSource = null }, ContractEngineCodes.SourceRequired);
         yield return Case("review-segment with no source", "review-segment", r => r with { OpenSource = null }, ContractEngineCodes.SourceRequired);
         yield return Case("markup clause topics over 2 MB", "markup", r => r with { ClauseTopicsJson = new byte[big] }, ContractEngineCodes.InputFileSize);
@@ -316,7 +402,7 @@ public sealed class ContractEngineDispatchServiceTests
         yield return Case("review-segment given clause topics", "review-segment", r => r with { ClauseTopicsJson = ContractEngineRig.Json("t") }, ContractEngineCodes.InputsNotAllowed);
         yield return Case("review-segment given clauses", "review-segment", r => r with { Clauses = [new ContractEngineInputFile("a", ContractEngineRig.Json("c"))] }, ContractEngineCodes.InputsNotAllowed);
 
-        foreach (var operation in new[] { "segment", "redline", "export-playbook", "summarise", "", "Markup", "markup " })
+        foreach (var operation in new[] { "segment", "redline", "export_playbook", "Export-Playbook", "summarise", "", "Markup", "markup " })
         {
             yield return Case($"operation '{operation}'", operation, r => r, ContractEngineCodes.OperationUnknown);
         }

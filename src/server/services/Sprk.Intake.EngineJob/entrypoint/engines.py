@@ -1,8 +1,9 @@
 """Run the accelerator's engines UNCHANGED, through their documented CLIs, and map their exit codes to outcomes.
 
 The engines (src/accelerators/core/engines/, COPYed into the image at build time, never vendored here) are standard
-library + lxml only. They run as child processes of the same interpreter; nothing here imports them, so no engine
-module ever sees an Azure SDK.
+library + lxml only, except render_word_playbook.py, which also needs python-docx. They run as child processes of the
+same interpreter; nothing here imports them (and nothing in this package imports python-docx: tests/test_new_operations.py
+scans for it), so no engine module ever sees an Azure SDK.
 
 CLI contract used (accelerator engines on master after #3163 and #3237; projects/spaarke-intake-pipeline-r1/notes/
 009-engine-changes.md; sequence as practices/nda/evals/run_local_e2e.py):
@@ -36,8 +37,13 @@ The contract agents' operations (specialist-legal-agents-contracts-r2 task 014),
   markup_reader.py DOCX [--clause-topics F]                 0 ok (JSON on stdout, stored as markup.json) | 2 bad input
   library_grid.py REVIEWS --topics T [--clauses-dir C] --xlsx X --html H --title TEXT
                                                             0 ok (grid.xlsx, grid.html) | 2 bad input
-  For markup and library-grid any exit but 0 and 2 is `contract_error`. library-grid's staged inputs are bounded
-  (LIBRARY_GRID_* below, mirroring the BFF's ContractEngineLimits) BEFORE anything is downloaded or run.
+  render_word_playbook.py PLAYBOOK CATALOGUE --out OUT.docx --check [--preface P]        (export-playbook)
+                                                            0 ok (playbook.docx; stdout ONE JSON object
+                                                            {out, rows, checked: true}) | 2 bad input | 3 check failed
+  For markup and library-grid any exit but 0 and 2 is `contract_error`; for export-playbook so is exit 3 (the renderer's own
+  check of the file it wrote failed) and so is exit 0 with stdout that is not the one JSON object, or with no OUT.docx.
+  library-grid's and export-playbook's staged inputs are bounded (LIBRARY_GRID_*, EXPORT_PLAYBOOK_* below, mirroring the BFF's
+  ContractEngineLimits) BEFORE anything is downloaded or run.
   Their stdout (the change list, the grid's document names) goes to private staging blobs only, never to a log.
 
 Exit 3 writes ONE JSON line on stderr: {"error": <text>, "code": <closed code>, "edit": <index>} ("bookmark" instead
@@ -83,6 +89,7 @@ MARKUP = "markup.json"
 GRID_XLSX = "grid.xlsx"
 GRID_HTML = "grid.html"
 GRID_TITLE = "Contract library review"
+EXPORT_PLAYBOOK_DOCX = "playbook.docx"
 
 # library-grid input bounds: the BFF's ContractEngineLimits (IntakeEngineContract.cs). Checked here on the staged listing,
 # before any blob is downloaded, so a breach is `input_invalid` and costs nothing.
@@ -94,6 +101,15 @@ MARKUP_MAX_CLAUSE_TOPICS_BYTES = LIBRARY_GRID_MAX_FILE_BYTES
 LIBRARY_GRID_TOPICS = "topics.json"
 _REVIEWS_DIR, _CLAUSES_DIR = "reviews", "clauses"
 _REVIEW_SUFFIX, _CLAUSES_SUFFIX = ".review.json", ".clauses.json"
+# export-playbook input bounds: the BFF's ContractEngineLimits.MaxExportPlaybookFileBytes and MaxExportPlaybookTotalInputBytes
+# (IntakeEngineContract.cs). Checked on the staged listing before anything is downloaded, and again on the downloaded bytes.
+EXPORT_PLAYBOOK_MAX_FILE_BYTES = 2 * 1024 * 1024
+EXPORT_PLAYBOOK_MAX_TOTAL_BYTES = 4 * 1024 * 1024
+EXPORT_PLAYBOOK_PLAYBOOK = "playbook.json"
+EXPORT_PLAYBOOK_CATALOGUE = "catalogue.json"
+EXPORT_PLAYBOOK_PREFACE = "preface.json"  # optional
+_EXPORT_PLAYBOOK_REQUIRED = (EXPORT_PLAYBOOK_PLAYBOOK, EXPORT_PLAYBOOK_CATALOGUE)
+_EXPORT_PLAYBOOK_NAMES = frozenset((*_EXPORT_PLAYBOOK_REQUIRED, EXPORT_PLAYBOOK_PREFACE))
 # One file name, never a path: no separators, no control characters, no leading dot.
 _INPUT_NAME_RE = re.compile(r"^[^\x00-\x1f/\\:*?\"<>|.][^\x00-\x1f/\\:*?\"<>|]{0,199}$")
 
@@ -346,6 +362,60 @@ def run_library_grid(settings, inputs_dir, workdir, deadline):
     if rc != 0 or not all(os.path.isfile(path) for path in p.values()):
         return EngineResult(OUTCOME_CONTRACT_ERROR)
     return EngineResult(OUTCOME_COMPLETED, outputs=p)
+
+
+def export_playbook_inputs(prefix, listing):
+    """Plan an export-playbook run from the listing of its input prefix: `listing` is [(blob name, size in bytes)].
+
+    Returns a list of (blob name, relative path) to download, or None when the staged inputs break the layout or a bound
+    (an unexpected name, a missing playbook.json or catalogue.json, per-file size, total size). Nothing is downloaded or run
+    for a None. The layout is closed: playbook.json, catalogue.json and an optional preface.json directly under the prefix;
+    anything else is a breach. The sizes are the listing's, so the check precedes the download (the caller re-checks the real
+    byte length after each download). `listing` may be lazy: iteration stops at the first breach.
+    """
+    plan, seen, total = [], set(), 0
+    for name, size in listing:
+        rel = name[len(prefix):] if name.startswith(prefix) else None
+        if rel not in _EXPORT_PLAYBOOK_NAMES or rel in seen:
+            return None
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0 or size > EXPORT_PLAYBOOK_MAX_FILE_BYTES:
+            return None
+        total += size
+        if total > EXPORT_PLAYBOOK_MAX_TOTAL_BYTES:
+            return None
+        seen.add(rel)
+        plan.append((name, rel))
+    if not all(required in seen for required in _EXPORT_PLAYBOOK_REQUIRED):
+        return None
+    return plan
+
+
+def run_export_playbook(settings, inputs_dir, workdir, deadline):
+    """render_word_playbook.py PLAYBOOK CATALOGUE --out OUT.docx --check [--preface PREFACE] over the downloaded inputs
+    (`inputs_dir`: playbook.json, catalogue.json, optionally preface.json). --check is always passed, and --topic-ids never
+    (the default `none` is the Cowork shape). Exit 0 -> outputs {playbook.docx}, provided stdout is ONE JSON object
+    {out, rows, checked} with `checked` true and OUT.docx exists; exit 2 -> input_invalid (the engine writes nothing);
+    anything else (exit 3, the renderer's own check failed, included) -> contract_error. python-docx is imported by the
+    child process only. The engine's stdout is validated and dropped, never logged."""
+    out = os.path.join(workdir, EXPORT_PLAYBOOK_DOCX)
+    preface = os.path.join(inputs_dir, EXPORT_PLAYBOOK_PREFACE)
+    args = [os.path.join(inputs_dir, EXPORT_PLAYBOOK_PLAYBOOK), os.path.join(inputs_dir, EXPORT_PLAYBOOK_CATALOGUE),
+            "--out", out, "--check", *(["--preface", preface] if os.path.isfile(preface) else [])]
+    rc, stdout, _ = _run(settings, "render_word_playbook.py", args, deadline)
+    if rc == 2:
+        return EngineResult(OUTCOME_INPUT_INVALID)
+    if rc != 0:
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    try:
+        doc = json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    if (not isinstance(doc, dict) or set(doc) != {"out", "rows", "checked"} or doc["checked"] is not True
+            or not isinstance(doc["out"], str) or not _is_index(doc["rows"])):
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    if not os.path.isfile(out):
+        return EngineResult(OUTCOME_CONTRACT_ERROR)
+    return EngineResult(OUTCOME_COMPLETED, outputs={EXPORT_PLAYBOOK_DOCX: out})
 
 
 def run_redline(settings, plan, source, workdir, deadline):

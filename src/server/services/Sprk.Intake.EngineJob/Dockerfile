@@ -16,11 +16,13 @@
 #   - Python 3.11 (base pinned by digest below).
 #   - The accelerator's engines, COPYed UNCHANGED from src/accelerators/core/
 #     engines/ at build time (never vendored into this folder; FR-01). They are
-#     stdlib + lxml only and run as child processes.
+#     stdlib + lxml only (render_word_playbook.py also needs python-docx) and run
+#     as child processes.
 #   - The NDA practice's summary intro (summary_table.py --intro).
 #   - The entrypoint package (entrypoint/*.py) and its hash-pinned dependencies
 #     from requirements.txt, installed with --require-hashes, binary wheels only:
-#     lxml for the engines; azure-identity, azure-servicebus, azure-storage-blob
+#     lxml for the engines, python-docx for render_word_playbook.py only (the
+#     entrypoint never imports it); azure-identity, azure-servicebus, azure-storage-blob
 #     and the azure-monitor-opentelemetry distro for the entrypoint layer only.
 #
 # Attack surface = CPython + those wheels. The job parses UNTRUSTED .docx from
@@ -79,13 +81,15 @@ COPY src/server/services/Sprk.Intake.EngineJob/entrypoint/*.py /app/entrypoint/
 
 # -----------------------------------------------------------------------------
 # BUILD-TIME CONTRACT CHECK: a broken image fails the build, not a live run.
-#   - Python is 3.11; lxml and the entrypoint's SDKs import.
-#   - The six engines the job runs are present and start (--help exits 0).
-#   - No engine module imports an Azure SDK (they stay stdlib + lxml).
+#   - Python is 3.11; lxml, python-docx and the entrypoint's SDKs import.
+#   - The seven engines the job runs are present and start (--help exits 0).
+#   - No engine module imports an Azure SDK (they stay stdlib + lxml, plus python-docx
+#     for render_word_playbook.py).
 # -----------------------------------------------------------------------------
 RUN python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version" \
     && python -c "import lxml.etree, azure.identity, azure.servicebus, azure.storage.blob, azure.monitor.opentelemetry, entrypoint.main" \
-    && for e in segment_clauses ooxml_redline summary_table check_outputs markup_reader library_grid; do \
+    && python -c "import docx" \
+    && for e in segment_clauses ooxml_redline summary_table check_outputs markup_reader library_grid render_word_playbook; do \
          python -I /app/engines/$e.py --help > /dev/null || exit 1; \
        done \
     && ! grep -lE '^[[:space:]]*(import|from)[[:space:]]+azure' /app/engines/*.py

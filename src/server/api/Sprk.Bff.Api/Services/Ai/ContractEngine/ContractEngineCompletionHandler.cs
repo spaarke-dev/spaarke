@@ -10,7 +10,7 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 
 /// <summary>
 /// Handles the engine completions of the contract agents' operations (<see cref="ContractEngineOperations"/>:
-/// <c>review-segment</c>, <c>markup</c>, <c>library-grid</c>) for a contract review run (specialist-legal-agents-contracts-r2 task 014 part B;
+/// <c>review-segment</c>, <c>markup</c>, <c>library-grid</c>, <c>export-playbook</c>) for a contract review run (specialist-legal-agents-contracts-r2 task 014 part B;
 /// ADR-004 A2, ADR-052). Claimed through <see cref="EngineCompletionClaims.ClaimEngineCompletions{THandler}"/>; run by
 /// <see cref="IntakeEngineCompletionProcessor"/> only, never as an <see cref="IJobHandler"/>.
 /// </summary>
@@ -36,8 +36,8 @@ namespace Sprk.Bff.Api.Services.Ai.ContractEngine;
 /// again (the same key); one that finds the marker sends nothing; a run that is not Running (cancelled, ended, stale) gets no job. The kill
 /// switch off sends nothing: the dispatch row is closed Failed and the run ended failed before any of this (check (b)). A <c>markup</c> dispatch continues
 /// only a run that recorded the markup operation (a redline summary run), and a <c>review-segment</c> dispatch only a run that did not: the run's own record
-/// (<see cref="ReviewRunContext.ContinuesFrom"/>), never the message, says which function it is. The library-grid operation still only records its end; its
-/// function (a later task) adds what happens next. A failure to end the run after the row was
+/// (<see cref="ReviewRunContext.ContinuesFrom"/>), never the message, says which function it is. The library-grid and export-playbook operations still only record their end; their
+/// functions (later tasks) add what happens next. A failure to end the run after the row was
 /// closed is logged and retried, and if it never succeeds the run reads timed out by the read-time stale rule (#3178).</para>
 /// <para><b>Dependencies are unconditional and cheap</b> (the processor resolves a handler per completion of its operations; K8): options,
 /// the scope's provider and a clock. The run records are resolved lazily, because they are registered only where the AI services are.</para>
@@ -62,9 +62,9 @@ public sealed class ContractEngineCompletionHandler : IEngineCompletionHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>The operations this handler claims: exactly the contract agents' three.</summary>
+    /// <summary>The operations this handler claims: exactly the contract agents' four.</summary>
     public static readonly IReadOnlyList<string> ClaimedOperations =
-        [ContractEngineOperations.ReviewSegment, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid];
+        [ContractEngineOperations.ReviewSegment, ContractEngineOperations.Markup, ContractEngineOperations.LibraryGrid, ContractEngineOperations.ExportPlaybook];
 
     /// <inheritdoc />
     public async Task<JobOutcome> HandleAsync(JobContract job, IntakeEngineCompletion completion, CancellationToken ct)

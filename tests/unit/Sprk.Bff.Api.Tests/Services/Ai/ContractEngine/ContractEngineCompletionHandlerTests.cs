@@ -29,6 +29,7 @@ public sealed class ContractEngineCompletionHandlerTests
     [InlineData("review-segment")]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     public async Task Completed_ClosesTheDispatchRowCompleted_AndLeavesTheRunRunning(string operation)
     {
         var (rig, runId) = await Dispatched(operation);
@@ -96,6 +97,39 @@ public sealed class ContractEngineCompletionHandlerTests
         rig.Dataverse.StatusOf(Run, runId).Should().Be(1);
     }
 
+    [Theory]
+    [InlineData("input_invalid", ToolErrorCodes.InvalidContent)]
+    [InlineData("contract_error", NodeErrorCodes.InternalError)]
+    public async Task ExportPlaybook_ANonCompletedOutcome_ClosesTheRowFailed_EndsTheRunFailed_AndSendsNoFollowUp(string engineOutcome, string runCode)
+    {
+        var (rig, runId) = await Dispatched("export-playbook");
+
+        var outcome = await Handle(rig, runId, "export-playbook", engineOutcome);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var row = rig.Dataverse.NodeRows(runId).Single();
+        row.GetAttributeValue<string>("sprk_name").Should().Be("engine:export-playbook@1");
+        row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(3);
+        row.GetAttributeValue<string>("sprk_errormessage").Should().Be(engineOutcome);
+        var run = rig.Dataverse.Row(Run, runId)!;
+        run.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(3);
+        run.GetAttributeValue<string>("sprk_errorcode").Should().Be(runCode);
+    }
+
+    [Fact]
+    public async Task ExportPlaybook_ADuplicateOrLateCompletion_ChangesNothing()
+    {
+        var (rig, runId) = await Dispatched("export-playbook");
+        await Handle(rig, runId, "export-playbook", "completed");
+        var writes = rig.Dataverse.ConditionalUpdates.Count;
+
+        (await Handle(rig, runId, "export-playbook", "completed")).Status.Should().Be(JobStatus.Completed);
+        (await Handle(rig, runId, "export-playbook", "contract_error")).Status.Should().Be(JobStatus.Completed);
+
+        rig.Dataverse.ConditionalUpdates.Count.Should().Be(writes, "nothing is written again");
+        rig.Dataverse.StatusOf(Run, runId).Should().Be(1);
+    }
+
     [Fact]
     public async Task ACompletionOfAnotherAttempt_FindsNoDispatchRow_AndIsPoisoned()
     {
@@ -127,6 +161,7 @@ public sealed class ContractEngineCompletionHandlerTests
     [Theory]
     [InlineData("markup")]
     [InlineData("library-grid")]
+    [InlineData("export-playbook")]
     [InlineData("review-segment")]
     public async Task ACompletionNamingAnIntakeProcessingJobId_IsPoisoned_AndChangesNothing(string operation)
     {
@@ -176,7 +211,7 @@ public sealed class ContractEngineCompletionHandlerTests
     [Theory]
     [InlineData("segment")]
     [InlineData("redline")]
-    [InlineData("export-playbook")]
+    [InlineData("doc-checks")]
     public async Task ANonContractOperation_IsPoisoned_BeforeAnyRunIsRead(string operation)
     {
         var (rig, runId) = await Dispatched("markup");

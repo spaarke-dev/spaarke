@@ -32,7 +32,8 @@ Outcomes the completion carries (envelope.completion_body), all non-retryable:
                      In default mode (switch off) also the first edit that does not fit: refusedEdits = [{edit, code}].
                      Nothing written
   input_invalid      an engine exit 2 (unreadable .docx or plan); nothing written. library-grid: also an input that
-                     breaks its bounds (count, per-file or total size, layout), checked before anything is downloaded
+                     breaks its bounds (count, per-file or total size, layout), checked before anything is downloaded;
+                     export-playbook likewise (per-file or total size, a missing or unexpected file)
   contract_error     an engine broke its documented contract (report, exit-3 stderr, check_outputs exit 2): also
                      dead-lettered `Poisoned` so the DLQ alert fires
 """
@@ -286,6 +287,21 @@ def _retry_or_dead_letter(message, request, queue, cfg, delivery, code, reason, 
     return "retry_scheduled"
 
 
+def _download_bounded(staging, plan, inputs_dir, max_file_bytes, max_total_bytes):
+    """Download the planned (blob name, relative path) inputs under `inputs_dir`. False as soon as the bytes actually received
+    break the per-file or the total bound: the listing's sizes are advisory, so the real ones are held to the same bounds."""
+    downloaded = 0
+    for name, rel in plan:
+        local = os.path.join(inputs_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        staging.download_to(name, local)
+        size = os.path.getsize(local)
+        downloaded += size
+        if size > max_file_bytes or downloaded > max_total_bytes:
+            return False
+    return True
+
+
 def _run_library_grid(request, staging, cfg, workdir, out_dir, deadline):
     """library-grid has no source document: it downloads only its own input prefix, after the bounds (count, per-file and total
     size, layout) are checked on the listing, and the per-file and total bytes again on what is downloaded. A breach is
@@ -295,17 +311,23 @@ def _run_library_grid(request, staging, cfg, workdir, out_dir, deadline):
     if plan is None:
         return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
     inputs_dir = os.path.join(workdir, "in")
-    downloaded = 0
-    for name, rel in plan:
-        local = os.path.join(inputs_dir, *rel.split("/"))
-        os.makedirs(os.path.dirname(local), exist_ok=True)
-        staging.download_to(name, local)
-        # The listing's size is advisory: the bytes actually received are held to the same per-file and total bounds.
-        size = os.path.getsize(local)
-        downloaded += size
-        if size > engines.LIBRARY_GRID_MAX_FILE_BYTES or downloaded > engines.LIBRARY_GRID_MAX_TOTAL_BYTES:
-            return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
+    if not _download_bounded(staging, plan, inputs_dir, engines.LIBRARY_GRID_MAX_FILE_BYTES, engines.LIBRARY_GRID_MAX_TOTAL_BYTES):
+        return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
     return engines.run_library_grid(cfg.engine_settings, inputs_dir, out_dir, deadline)
+
+
+def _run_export_playbook(request, staging, cfg, workdir, out_dir, deadline):
+    """export-playbook has no source document either: it downloads only its own input prefix (playbook.json, catalogue.json,
+    optionally preface.json), after the layout and the per-file and total size bounds are checked on the listing, and the
+    per-file and total bytes again on what is downloaded. A breach is `input_invalid` and the engine is not run."""
+    prefix = request.paths.input_prefix
+    plan = engines.export_playbook_inputs(prefix, staging.list_blobs(prefix))
+    if plan is None:
+        return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
+    inputs_dir = os.path.join(workdir, "in")
+    if not _download_bounded(staging, plan, inputs_dir, engines.EXPORT_PLAYBOOK_MAX_FILE_BYTES, engines.EXPORT_PLAYBOOK_MAX_TOTAL_BYTES):
+        return engines.EngineResult(engines.OUTCOME_INPUT_INVALID)
+    return engines.run_export_playbook(cfg.engine_settings, inputs_dir, out_dir, deadline)
 
 
 def _run_engines(request, staging, cfg, workdir, deadline):
@@ -314,6 +336,9 @@ def _run_engines(request, staging, cfg, workdir, deadline):
     if request.operation == "library-grid":
         os.makedirs(out_dir)
         return _run_library_grid(request, staging, cfg, workdir, out_dir, deadline)
+    if request.operation == "export-playbook":
+        os.makedirs(out_dir)
+        return _run_export_playbook(request, staging, cfg, workdir, out_dir, deadline)
     source = os.path.join(workdir, "source.docx")
     staging.download_to(paths.source, source)
     os.makedirs(out_dir)
