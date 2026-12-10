@@ -80,26 +80,22 @@ public class FinanceTelemetry : IDisposable
     /// <summary>
     /// Record the start of a classification request.
     /// </summary>
-    public Stopwatch RecordClassificationStart(string documentId)
+    public Stopwatch RecordClassificationStart()
     {
-        var tags = new TagList
-        {
-            { "document.id", documentId }
-        };
-
-        _classificationRequests.Add(1, tags);
+        // No document id on a metric: one series per document is unbounded cardinality (ebilling-r1 task 208 review K5). The document id
+        // belongs on the activity (StartActivity) and in the logs.
+        _classificationRequests.Add(1);
         return Stopwatch.StartNew();
     }
 
     /// <summary>
     /// Record successful classification.
     /// </summary>
-    public void RecordClassificationSuccess(Stopwatch stopwatch, string documentId, string classification)
+    public void RecordClassificationSuccess(Stopwatch stopwatch, string classification)
     {
         stopwatch.Stop();
         var tags = new TagList
         {
-            { "document.id", documentId },
             { "finance.status", "success" },
             { "finance.classification", classification }
         };
@@ -111,12 +107,11 @@ public class FinanceTelemetry : IDisposable
     /// <summary>
     /// Record classification failure.
     /// </summary>
-    public void RecordClassificationFailure(Stopwatch stopwatch, string documentId, string errorCode)
+    public void RecordClassificationFailure(Stopwatch stopwatch, string errorCode)
     {
         stopwatch.Stop();
         var tags = new TagList
         {
-            { "document.id", documentId },
             { "finance.status", "failed" },
             { "finance.error_code", errorCode }
         };
