@@ -1566,3 +1566,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Ebilling adopted a rule: BFF background-job PRs come to uac-r2 before merge. Intake 042's enqueue diff comes to me.
 - **2026-12-10: #4086 (consolidation 031, playbook run reads) two Opus passes running.** #4074 (030 + 061, 6f20dc6d60, sprk_triggersource) merged without a look; asked consolidation for a summary before candidate 77. Master now also has #4010 186b3207c3, #4079 5c8b8e2c13, #4069, #4054, #4041, #4068.
 - **2026-12-10: #4074 (consolidation 030 + 061, 6f20dc6d60) scoped look ACCEPTED**, for candidate 77. triggersource is server-derived (TriggerSourceOf); non-person rows are written only with Analysis:SystemRunRecordsEnabled (off by default); an empty value reads as Person. The 061 argument check comes after playbook-use and before record reads, narrows only, and logs no values. DEV schema applied by the owner.
+- **2026-12-10: #4086 pass 1 (head a8dc369): no F.**
+  - Clean: the admin signal is the app-role SystemAdmin policy; the no-starter branch is server-written and fails closed; status-only has no free text; a denial looks the same as an unknown run.
+  - Ks: K1 timing oracle (needs the GUID); K2 an outer 5 s bound can turn not-found into 500 under a degraded Dataverse; K3 the first-document subject leaks status only; admin reads aren't tenant-partitioned (one environment per customer). Minor: no test for a throwing access check; stale line citations already on master.
+  - Pass 2 running.
