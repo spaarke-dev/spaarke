@@ -137,6 +137,7 @@ internal sealed class HeldFieldChange
         var create = new EngineEventCreate(request.SourceActionId, key, request.Stamp, EngineConfirmationState.Pending, EngineConfidenceBand.Yellow)
         {
             Columns = Columns(request),
+            IsTask = true, // task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)
         };
         var created = await _creator.CreateAsync(route, create, request.CorrelationId, ct).ConfigureAwait(false);
         var result = created.Outcome switch

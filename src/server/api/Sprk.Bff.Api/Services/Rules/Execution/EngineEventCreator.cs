@@ -46,7 +46,7 @@ internal sealed record EngineEventCreate(
 {
     /// <summary>
     /// The row's ordinary columns (Web API names and JSON values: a name, a type code, a date as <c>yyyy-MM-dd</c>, a choice as its number).
-    /// Never a stamp, the origin, a filing lookup or the owner: the creator writes those, once.
+    /// Never a stamp, the origin, a filing lookup, the owner or the assignee (task 404): the creator writes those, once.
     /// </summary>
     public IReadOnlyDictionary<string, object?> Columns { get; init; } = new Dictionary<string, object?>();
 
@@ -58,6 +58,14 @@ internal sealed record EngineEventCreate(
 
     /// <summary>The closure group, when the intent has one.</summary>
     public string? ClosureGroup { get; init; }
+
+    /// <summary>
+    /// Task 404 (owner decision 2026-12-10 covers TASKS): whether the row is a Task, so the creator decides its <c>sprk_assignedto</c>. Set
+    /// only by the creator's callers (a rule Task of kind <c>PlanEventKind.Task</c> the CreateTask handler applies; a HeldFieldChange Task),
+    /// never by an outcome's columns. Default <see langword="false"/>: an Action, a claim or a held item stays unassigned and nothing is read
+    /// for it (fail closed).
+    /// </summary>
+    public bool IsTask { get; init; }
 }
 
 /// <summary>
@@ -112,6 +120,18 @@ internal sealed record EngineEventCreateResult(EngineEventCreateOutcome Outcome,
 /// <para><b>The person behind a run (C4).</b> The evaluation run has no person (a background job, a <c>PersonLessWriters</c> census entry): it
 /// files the row under its own source Action and records that reason in the log. A run started by a person (task 417's bulk entry) must ask
 /// that person's right to create under the parent, as that person, before this create: not built here (hand-off to 417).</para>
+/// <para><b>Assigned To (task 404; owner decision 2026-12-10: "Tasks should follow the 'Assigned To' that we use for other Event
+/// tasks"; uac-r2 conditions in the task 404 notes).</b> Tasks only (<see cref="EngineEventCreate.IsTask"/>, set by the callers, default
+/// false): an Action, a claim or a held item stays unassigned and nothing is read for it. For a Task the creator decides
+/// <c>sprk_assignedto</c> once, by the one rule every server
+/// writer of a Task applies, <see cref="AssignedToDefaults.ApplyAsync"/> (as <c>TaskActionCore</c> calls it), with the row's parent being
+/// the source Action it is filed under: no triggering person (the run carries none: the <c>rules.evaluate</c> payload is ids only and its
+/// one producer is the engine), so the source Action's <c>sprk_assignedtointernal</c>, then <c>sprk_assignedattorney1</c>, else blank with
+/// the <c>todo_unassigned</c> warning (never a retry or a failure; a failed read is blank too). Internal columns only, never a team, an
+/// email or a name match. The only read is of the source Action, by its id; nothing an outcome names is read, and an outcome may not name
+/// the assignee (<see cref="OutcomeColumns"/>). The decision is made only after the body is built, so a row that could not be filed (no
+/// source Action) throws before anything is read, and a row the one server create refuses is not written at all: an engine row with an
+/// assignee is always filed. No notification is sent from this path.</para>
 /// <para><b>Read and release.</b> <see cref="FindClaimAsync"/> reads the row holding an intent key (resume); <see cref="ReleaseClaimAsync"/>
 /// deletes a claim THIS delivery created when its intent then failed, so the retry can claim it again (compensation, task 402). Both app-only.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventWriter"/> (the engine's UPDATE route),
@@ -133,6 +153,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// self-lookup to <c>sprk_event</c>). Writer-only: set here, once, to the run's source Action on every engine row.
     /// </summary>
     internal const string SourceActionBind = "sprk_SourceAction@odata.bind";
+
+    /// <summary>
+    /// Task 404: the navigation property of <c>sprk_event.sprk_assignedto</c> (a contact lookup). Set here only, to the contact
+    /// <see cref="DecideAssigneeAsync"/> names, never from an outcome's columns.
+    /// </summary>
+    internal const string AssignedToBind = "sprk_AssignedTo@odata.bind";
 
     /// <summary>The engine's confirmation state column (writer-only).</summary>
     internal const string ConfirmationStateColumn = EngineEventColumns.ConfirmationState;
@@ -206,13 +232,28 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>The engine create (see the class summary): the row and its claim, or why there is none.</summary>
     public async Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
     {
+        // The body first: it throws for a row that would be bare, unfiled or name what the creator owns, before anything is read.
         var body = BodyOf(route, create);
+        List<DataverseWriteItemMapper.MappedLookup> lookups =
+            [new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId)];
+
+        // Task 404 (owner 2026-12-10, uac-r2 conditions): a Task's assignee, decided once from the source Action the row is filed under.
+        // Any other engine row (an Action, a claim, a held item) stays unassigned, with no read.
+        var assignee = create.IsTask
+            ? await DecideAssigneeAsync(_dataverse, create.SourceActionId, _logger, ct).ConfigureAwait(false)
+            : null;
+        if (assignee is { } contact)
+        {
+            body[AssignedToBind] = $"/contacts({contact:D})";
+            lookups.Add(new DataverseWriteItemMapper.MappedLookup(AssignedToDefaults.AssignedToAttribute, "contact", "contacts", contact));
+        }
+
         var request = new RecordCreationRequest(
             EngineEventColumns.Table,
             new RecordCreationPayload.Mapped(new DataverseWriteItemMapper.MappedItem(
                 JsonSerializer.Serialize(body), [.. body.Keys.Select(k => SecureRootInheritance.NormalizeColumn(k).Trim())])
             {
-                Lookups = [new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId)],
+                Lookups = [.. lookups],
             }))
         {
             CorrelationId = correlationId,
@@ -222,8 +263,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         };
 
         _logger.LogInformation(
-            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person).",
-            route.RunId, route.Kind, create.SourceActionId);
+            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person); assigned: {Assigned}.",
+            route.RunId, route.Kind, create.SourceActionId, assignee is not null);
         var outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(), ct).ConfigureAwait(false);
         if (outcome.CreatedId is { } created)
             return new EngineEventCreateResult(EngineEventCreateOutcome.Created, created);
@@ -239,6 +280,27 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             or RecordCreationRefusalKind.Upstream;
         return new EngineEventCreateResult(
             transient ? EngineEventCreateOutcome.Unavailable : EngineEventCreateOutcome.Refused, null, outcome.Refusal?.Code);
+    }
+
+    /// <summary>
+    /// Task 404: who an engine row is assigned to, by <see cref="AssignedToDefaults.ApplyAsync"/> (the rule every server writer of a Task
+    /// applies) with the source Action as the parent and no triggering person (a rules run carries none). Its one read is of the source
+    /// Action (<c>sprk_event</c>, by <paramref name="sourceActionId"/>; columns <c>sprk_assignedtointernal</c> and <c>sprk_assignedattorney1</c>),
+    /// app-only. <see langword="null"/>: blank, which is valid (<c>todo_unassigned</c> logged, also when the read failed).
+    /// </summary>
+    internal static async Task<Guid?> DecideAssigneeAsync(IGenericEntityService dataverse, Guid sourceActionId, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        if (sourceActionId == Guid.Empty)
+            throw new ArgumentException("An engine row is filed under its run's source Action: the id is required.", nameof(sourceActionId));
+
+        var row = new Entity(EngineEventColumns.Table);
+        await AssignedToDefaults.ApplyAsync(dataverse, row, triggeringContactId: null, EngineEventColumns.Table, sourceActionId, logger, ct)
+            .ConfigureAwait(false);
+        return row.GetAttributeValue<EntityReference>(AssignedToDefaults.AssignedToAttribute) is { } assigned && assigned.Id != Guid.Empty
+            ? assigned.Id
+            : null;
     }
 
     /// <summary>The row holding <paramref name="intentKey"/>, with the run that claimed it, or <see langword="null"/>. App-only.</summary>
@@ -284,7 +346,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// stamp would each decide something the creator must decide once from the source Action (C4: the owner and the Access Permission come
     /// from that one parent; a named number is never retried). A new outcome column is added here, with its review. Task 404 (issue #3933
     /// fixed by PR #4009): a Task's working due date <c>sprk_duedate</c>, a new row's initial value (no reschedule stamps; the status triple
-    /// stays out: a close or cancel is an update through <c>EventStateColumns</c>).
+    /// stays out: a close or cancel is an update through <c>EventStateColumns</c>). Never <c>sprk_assignedto</c>: the creator decides it from
+    /// the source Action (<see cref="DecideAssigneeAsync"/>; uac-r2 condition 4).
     /// </summary>
     internal static readonly IReadOnlySet<string> OutcomeColumns = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -303,6 +366,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             return "the origin";
         if (string.Equals(column, "ownerid", StringComparison.OrdinalIgnoreCase))
             return "the owner, decided by the ownership resolver";
+        if (string.Equals(column, AssignedToDefaults.AssignedToAttribute, StringComparison.OrdinalIgnoreCase))
+            return "the assignee, decided from the source Action by AssignedToDefaults";
         return Sprk.Bff.Api.Services.Access.SecureChildLineage.Children.TryGetValue(EngineEventColumns.Table, out var lineage)
                && lineage.Lookups.ContainsKey(column)
             ? "a filing lookup: the row is filed under its source Action"

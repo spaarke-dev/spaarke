@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
 
@@ -76,6 +77,88 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "sprk_sourceaction is writer-only and the engine route lifts only that refusal (C2)");
         var (_, _, fields) = _creates.Should().ContainSingle().Subject;
         Bind(fields, EngineEventCreator.SourceActionBind).Should().Be($"/sprk_events({ParentEvent:D})");
+    }
+
+    // ── Task 404 (owner 2026-12-10; uac-r2 conditions): the engine row's Assigned To, decided from the source Action ──────
+
+    private static readonly Guid ActionInternalContact = Guid.Parse("a0130000-0000-4000-8000-0000000404c1");
+
+    private static Mock<Spaarke.Dataverse.IGenericEntityService> TheSourceActionNames(Guid? assignedToInternal)
+    {
+        var reads = new Mock<Spaarke.Dataverse.IGenericEntityService>();
+        var action = new Entity("sprk_event", ParentEvent);
+        if (assignedToInternal is { } contact)
+            action["sprk_assignedtointernal"] = new EntityReference("contact", contact);
+        reads.Setup(r => r.RetrieveAsync("sprk_event", ParentEvent, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(action);
+        return reads;
+    }
+
+    [Fact]
+    public async Task EngineCreate_AssignedTo_IsTheSourceActionsInternalContact_ThroughTheOneServerCreate()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+
+        var result = await Creator(TheSourceActionNames(ActionInternalContact)).CreateAsync(EngineRoute, TheTask() with { IsTask = true }, FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "the assignee is an ordinary contact lookup the one server create writes");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, EngineEventCreator.AssignedToBind).Should().Be($"/contacts({ActionInternalContact:D})");
+        Bind(fields, EngineEventCreator.RegardingEventBind).Should().Be($"/sprk_events({ParentEvent:D})", "an assigned engine row is always filed (uac-r2 condition 1)");
+    }
+
+    [Fact]
+    public async Task EngineCreate_AssignedTo_IsBlank_WhenTheSourceActionNamesNoOne_AndTheCreateSucceeds()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+
+        var result = await Creator(TheSourceActionNames(null)).CreateAsync(EngineRoute, TheTask() with { IsTask = true }, FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "blank is valid (uac-r2 condition 5)");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        fields.Keys.Should().NotContain(k => k.StartsWith("sprk_AssignedTo", StringComparison.OrdinalIgnoreCase) || k.Equals("sprk_assignedto", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task EngineCreate_AssignedTo_IsNeverWritten_WhenTheRowCannotBeFiled()
+    {
+        // uac-r2 condition 1: no source Action row to file under. The one server create refuses the whole create, assignee included.
+        var result = await Creator(TheSourceActionNames(ActionInternalContact)).CreateAsync(EngineRoute, TheTask() with { IsTask = true }, FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().NotBe(EngineEventCreateOutcome.Created);
+        _creates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EngineCreate_AssignedTo_IsNeverDecided_ForAnActionRow_AndNothingIsRead()
+    {
+        // Must fire (owner 2026-12-10 covers Tasks): an engine row that is not a Task (IsTask defaults to false: a SystemAction, a completion
+        // Action, a claim or a held item) stays unassigned, even when its source Action names someone, and no read is made for it.
+        TheSourceActionUnder(OrdinaryMatter);
+        var reads = TheSourceActionNames(ActionInternalContact);
+
+        var result = await Creator(reads).CreateAsync(EngineRoute, TheTask(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created);
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        fields.Keys.Should().NotContain(k => k.StartsWith("sprk_AssignedTo", StringComparison.OrdinalIgnoreCase) || k.Equals("sprk_assignedto", StringComparison.OrdinalIgnoreCase));
+        reads.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Fact]
+    public async Task EngineCreate_AssignedTo_OfAHeldFieldChangeTask_IsTheSourceActionsInternalContact()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+        var held = new HeldFieldChange(Creator(TheSourceActionNames(ActionInternalContact)), NullLogger<HeldFieldChange>.Instance);
+
+        var result = await held.RaiseAsync(EngineRoute, new HeldFieldChangeRequest(
+            ParentEvent, EngineStamp, ParentEvent, EngineEventColumns.FinalDueDate, "2027-05-01", "2027-06-30", "trust.manual")
+        {
+            CorrelationId = FixedCorrelation,
+        }, CancellationToken.None);
+
+        result.Outcome.Should().Be(HeldFieldChangeOutcome.Raised, result.Code);
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, EngineEventCreator.AssignedToBind).Should().Be($"/contacts({ActionInternalContact:D})");
     }
 
     // ── C5 (2): an engine create under a Restricted parent inherits Restricted ─────────────────────────────────────

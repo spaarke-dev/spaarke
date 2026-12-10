@@ -303,6 +303,11 @@ public class RecordOwnerAssignmentCensusTests
             "ebilling-r1 task 095 (review K2): ResolveCommunicationFilingAsync's in-memory probe of a document linked only to the "
             + "communication, handed to the filing walk, which reads its columns; it is never written, so there is no row to own.",
             WaiverKind.Permanent),
+        new CensusEntry("EngineEventCreator.cs", "sprk_event", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 404: DecideAssigneeAsync's in-memory row handed to AssignedToDefaults.ApplyAsync, which only "
+            + "sets sprk_assignedto on it; it is never written, so there is no row to own. The engine row itself is created through "
+            + "RecordCreationService (the ownership resolver over the source Action).",
+            WaiverKind.Permanent),
         // ebilling-r1 (waiver agreed with spaarke-ontology-platform-r1 2026-10-20; task 089a narrowed it to Procedure rule sets and made
         // it Permanent, model 5.2): the census keys on (file, table), so the one waiver is two entries with one text: sprk_policy (1
         // site: CreateDraftRuleAsync's policy) and sprk_policyversion (3 sites: CreateDraftRuleAsync's first version, EditAsync's edit-path

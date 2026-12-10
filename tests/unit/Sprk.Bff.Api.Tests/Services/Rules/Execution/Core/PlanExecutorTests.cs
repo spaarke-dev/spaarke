@@ -26,6 +26,25 @@ public sealed class PlanExecutorTests
 
     private readonly ClaimStore _store = new();
 
+    // ── Task 404 (owner 2026-12-10: Tasks follow Assigned To): only a rule Task the CreateTask handler applies is a Task ─────
+
+    [Fact]
+    public void AssignedTo_IsDecidedForARuleTask_AndNeverForAnActionAClaimOrAHeldItem()
+    {
+        var request = Request(Plan(Task("a")), RunA);
+        var columns = new Dictionary<string, object?>();
+
+        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns).IsTask
+            .Should().BeTrue("a PlanEventKind.Task the CreateTask handler applies is a Task");
+        PlanExecutor.ClaimOf(request, Task("a") with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns).IsTask
+            .Should().BeFalse("a SystemAction row is an Action: unassigned");
+        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Confirm), ContentGate.Confirm, mode: null, columns).IsTask
+            .Should().BeFalse("a held item is no Task until a person confirms it");
+        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Manual), ContentGate.Manual, mode: null, columns).IsTask.Should().BeFalse();
+        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns).IsTask
+            .Should().BeFalse("another kind's claim row is not a Task");
+    }
+
     // ── Atomic claims ─────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

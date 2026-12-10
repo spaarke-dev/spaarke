@@ -322,6 +322,9 @@ internal sealed class PlanExecutor : IPlanExecutor
             MemberKey = intent.MemberKey,
             BlockId = (intent as CreateTaskIntent)?.BlockId,
             ClosureGroup = (intent as CreateTaskIntent)?.ClosureGroup,
+            // Task 404 (owner 2026-12-10: Tasks follow Assigned To): only a rule Task the CreateTask handler applies is a Task. A SystemAction,
+            // another kind's claim row and a held item (no Task exists until it is confirmed) stay unassigned.
+            IsTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task },
         };
     }
 

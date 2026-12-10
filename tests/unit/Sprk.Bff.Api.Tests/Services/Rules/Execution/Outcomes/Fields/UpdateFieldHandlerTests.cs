@@ -103,6 +103,7 @@ public sealed class UpdateFieldHandlerTests
             .Should().Be(new HeldFieldChangeKey(TaskId, EngineEventColumns.FinalDueDate, "2027-05-01", "2027-06-30"));
         world.Creator.Creates.Single().Confirmation.Should().Be(EngineConfirmationState.Pending);
         world.Creator.Creates.Single().SourceActionId.Should().Be(Action);
+        world.Creator.Creates.Single().IsTask.Should().BeTrue("task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)");
     }
 
     [Fact]
