@@ -142,7 +142,7 @@ public sealed class PlaybookRunEveryKindTests
     {
         await using var world = new BindingRunWorld();
         var started = await world.Runs.StartBindingRunAsCallerAsync(
-            world.CallerContext(), "chat-summarize", "matter-summary", "sprk_matter", world.WritableMatter(), CancellationToken.None);
+            world.CallerContext(), "chat-summarize", "matter-summary", "sprk_matter", world.WritableMatter(), null, CancellationToken.None);
         world.Workflow.Gate.SetResult();
         await world.RunFinished();
 
@@ -265,7 +265,7 @@ public sealed class PlaybookRunEveryKindTests
             .ThrowsAsync(new InvalidOperationException("Dataverse unavailable (test)."));
         var http = world.CallerContext();
 
-        var started = await world.Runs.StartBindingRunAsCallerAsync(http, "chat-summarize", "matter-summary", "sprk_matter", world.WritableMatter(), CancellationToken.None);
+        var started = await world.Runs.StartBindingRunAsCallerAsync(http, "chat-summarize", "matter-summary", "sprk_matter", world.WritableMatter(), null, CancellationToken.None);
         world.Workflow.Gate.SetResult();
         await world.RunFinished();
 
