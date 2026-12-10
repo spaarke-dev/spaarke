@@ -13,7 +13,7 @@
 |-------|-------|
 | **Task** | None active. 030 ✅, 032 ✅; 031 built and reviewed (live checks wait for 041/042) |
 | **Step** | Branch `work/specialist-legal-agents-contracts-r2` at 9da9bade70: BFF build 0 warnings, format clean, 1456 targeted unit tests and ArchTests 3397/3397 green |
-| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 ⛔ (portable parts built); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 🔄 |
+| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 🔄 |
 | **Next Action** | Next: 033 (routing eval). 042 plugin checklist: build with `SPAARKE_BFF_HOST` and `SPAARKE_COPILOT_AUTH_CONFIG_ID` set (A1 id from the owner); validate with Agents Toolkit / Developer Portal; confirm named `run_for_functions` loads, the per-agent sign-in card, and `copilotAgents` + `agentSkills` in one package; the C3 register row (consolidation records it after the owner confirms their reviewer role directly). Task 042 must add the `sprk_agentprofile` row (`src\solutions\AgentProfile\dist\sprk_agentprofile.html`) to the deploy script. Open authority question: who may write Firm/Role layers and set the role link (ADR-028) |
 
 ### Task 030 state
