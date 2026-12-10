@@ -26,6 +26,9 @@ public static class IpEndpoints
 {
     public static void MapIpEndpoints(this WebApplication app)
     {
+        // Task 028: the read lookups the wizards fill their pickers from (their own group, /api/ip/lookups).
+        app.MapIpLookupEndpoints();
+
         var group = app.MapGroup("/api/ip")
             .WithTags("IP")
             .RequireRateLimiting("dataverse-query")
