@@ -42,6 +42,9 @@ export const AGENT_TOOLS = [
   'spaarke_get_agreement_review',
 ];
 export const AGENT_MCP_PATH = '/mcp/legal-operations';
+// In source the action holds these two placeholders and nothing else; the build fills them (scripts/package-gates.mjs).
+export const SOURCE_REFERENCE_ID = '${{SPAARKE_COPILOT_AUTH_CONFIG_ID}}';
+export const SOURCE_URL = 'https://${{SPAARKE_BFF_HOST}}' + AGENT_MCP_PATH;
 export const AGENT_SCHEMA_VERSION = 'v1.6';
 export const PLUGIN_SCHEMA_VERSION = 'v2.4';
 export const MAX_AGENT_INSTRUCTIONS = 8000; // declarative agent v1.6: instructions at most 8000 characters
@@ -77,7 +80,7 @@ const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const ZERO_GUID = /^0{8}-0{4}-0{4}-0{4}-0{12}$/;
 // An environment placeholder, resolved at build time as env.dev.json does for the April package: ${{NAME}} or <name>.
 const PLACEHOLDER = /^(\$\{\{\s*[A-Za-z0-9_]+\s*\}\}|<[^<>]+>)$/;
-const SECRET_KEY = /secret|password|passwd|api[_-]?key|token|credential|connection[_-]?string/i;
+const SECRET_KEY = /secret|password|passwd|api[_-]?key|token|credential|connection[_-]?string|reference[_-]?id/i;
 const IDENTITY_GUID = new RegExp(
   `\\b(?:tenant|tid|client|app(?:lication)?[_-]?id|directory|aad)[\\w-]*["']?\\s*[:=]\\s*["']?${GUID}`,
   'i',
@@ -240,8 +243,13 @@ function readAppJson(root, file, errors, label) {
 
 const isText = (v, max = Infinity) => typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 
-/** The action (plugin) file of the agent: one RemoteMCPServer runtime on the legal-operations URL, exposing only AGENT_TOOLS. */
-function checkAgentAction(plugin, label, errors, texts) {
+/**
+ * The action (plugin) file of the agent: one RemoteMCPServer runtime on the legal-operations URL, exposing only AGENT_TOOLS. The tools are
+ * named in functions (name and description), run_for_functions and the runtime's tool description (spec.x-mcp_tool_description.tools,
+ * the Microsoft sample's shape), where each tool carries its inputSchema. In SOURCE files (`source`) the OAuth reference id and the URL are
+ * exactly the two placeholders; the build fills them and checks the filled values.
+ */
+function checkAgentAction(plugin, label, errors, texts, { source = false } = {}) {
   if (plugin.schema_version !== PLUGIN_SCHEMA_VERSION) {
     errors.push(`${label}: schema_version is '${plugin.schema_version}', it must be '${PLUGIN_SCHEMA_VERSION}'`);
   }
@@ -269,10 +277,8 @@ function checkAgentAction(plugin, label, errors, texts) {
     } else {
       errors.push(`${label}: functions[${i}] has no description`);
     }
-    for (const [p, def] of Object.entries(f?.parameters?.properties ?? {})) {
-      if (typeof def?.description === 'string') {
-        texts.push([`${label} ${f?.name}.${p} description`, def.description]);
-      }
+    if (f && Object.prototype.hasOwnProperty.call(f, 'parameters')) {
+      errors.push(`${label}: functions[${i}] '${f.name}' carries OpenAPI-style 'parameters'; the input schema belongs in the runtime's tool description (inputSchema)`);
     }
   }
   if (new Set(names).size !== names.length) {
@@ -292,11 +298,15 @@ function checkAgentAction(plugin, label, errors, texts) {
     errors.push(`${label}: the runtime type is '${runtime.type}', it must be 'RemoteMCPServer'`);
   }
   if (runtime.auth?.type !== 'OAuthPluginVault' || !isText(runtime.auth?.reference_id)) {
-    errors.push(`${label}: the runtime auth must be OAuthPluginVault with a reference_id (the Teams Developer Portal OAuth registration, as a \${{...}} placeholder)`);
+    errors.push(`${label}: the runtime auth must be OAuthPluginVault with a reference_id (the Teams Developer Portal OAuth registration)`);
+  } else if (source && runtime.auth.reference_id !== SOURCE_REFERENCE_ID) {
+    errors.push(`${label}: auth.reference_id must be exactly ${SOURCE_REFERENCE_ID} in source (the build fills it); a literal or another placeholder is refused`);
   }
   const url = runtime.spec?.url;
   if (typeof url !== 'string' || !new RegExp(`^https://[^/?#]+${AGENT_MCP_PATH}$`).test(url)) {
     errors.push(`${label}: spec.url must be https://<host>${AGENT_MCP_PATH} with no query string, got ${JSON.stringify(url)}`);
+  } else if (source && url !== SOURCE_URL) {
+    errors.push(`${label}: spec.url must be exactly ${SOURCE_URL} in source (the build fills the host); a hard-coded host is refused`);
   }
   const run = Array.isArray(runtime.run_for_functions) ? runtime.run_for_functions : [];
   if (run.includes('*')) {
@@ -310,15 +320,59 @@ function checkAgentAction(plugin, label, errors, texts) {
   if (unlisted.length > 0 && !run.includes('*')) {
     errors.push(`${label}: run_for_functions does not list ${unlisted.map((n) => `'${n}'`).join(', ')}`);
   }
-  for (const tool of runtime.spec?.['x-mcp_tool_description']?.tools ?? []) {
-    if (!AGENT_TOOLS.includes(tool?.name)) {
-      errors.push(`${label}: x-mcp_tool_description lists '${tool?.name}', outside the agent's tools`);
+
+  // The runtime's tool description: both spellings (the Microsoft sample's x-mcp_tool_description and the pinned mcp_tool_description),
+  // on the spec and on the runtime. Each must hold inline tools: exactly AGENT_TOOLS, each with a description and an inputSchema.
+  const described = [];
+  for (const [where, holder] of [['spec', runtime.spec], ['runtime', runtime]]) {
+    for (const key of ['x-mcp_tool_description', 'mcp_tool_description']) {
+      if (holder && Object.prototype.hasOwnProperty.call(holder, key)) {
+        described.push([`${where}.${key}`, holder[key]]);
+      }
+    }
+  }
+  if (described.length === 0) {
+    errors.push(`${label}: the runtime has no tool description (spec.x-mcp_tool_description.tools with each tool's inputSchema)`);
+  }
+  for (const [where, desc] of described) {
+    if (desc?.file !== undefined || !Array.isArray(desc?.tools)) {
+      errors.push(`${label}: ${where} must hold an inline 'tools' list (no 'file')`);
+      continue;
+    }
+    const listed = desc.tools.map((t) => t?.name);
+    for (const t of desc.tools) {
+      if (!AGENT_TOOLS.includes(t?.name)) {
+        errors.push(`${label}: ${where} lists '${t?.name}', outside the agent's tools (${AGENT_TOOLS.join(', ')})`);
+        continue;
+      }
+      if (!isText(t.description)) {
+        errors.push(`${label}: ${where} tool '${t.name}' has no description`);
+      } else {
+        texts.push([`${label} ${where} ${t.name} description`, t.description]);
+      }
+      if (t.inputSchema?.type !== 'object' || typeof t.inputSchema?.properties !== 'object') {
+        errors.push(`${label}: ${where} tool '${t.name}' needs an inputSchema of type object with properties`);
+      } else {
+        for (const [p, def] of Object.entries(t.inputSchema.properties)) {
+          if (typeof def?.description === 'string') {
+            texts.push([`${label} ${where} ${t.name}.${p} description`, def.description]);
+          }
+        }
+      }
+    }
+    for (const tool of AGENT_TOOLS.filter((n) => !listed.includes(n))) {
+      errors.push(`${label}: ${where} does not describe the tool '${tool}'`);
+    }
+    if (new Set(listed).size !== listed.length) {
+      errors.push(`${label}: ${where} lists a tool more than once`);
     }
   }
 }
 
 /**
- * The action check on a FILLED action file (the build runs it after the placeholders are replaced, so the final URL is checked as written\n * into the zip). Returns the errors.\n */
+ * The action check on a FILLED action file (the build runs it after the placeholders are replaced, so the final URL is checked as
+ * written into the zip). Returns the errors.
+ */
 export function validateFilledAction(plugin, label = 'filled action') {
   const errors = [];
   checkAgentAction(plugin, label, errors, []);
@@ -399,7 +453,7 @@ function checkAgents(root, manifest, errors) {
             referenced.add(action.file);
           }
           if (plugin) {
-            checkAgentAction(plugin, `${label} action ${action.file}`, errors, texts);
+            checkAgentAction(plugin, `${label} action ${action.file}`, errors, texts, { source: true });
           }
         }
         for (const [where, text] of texts) {

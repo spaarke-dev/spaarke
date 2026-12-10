@@ -220,6 +220,23 @@ describe('a lint that crashes is a failure, never a pass (F1)', () => {
   });
 });
 
+describe('trademark rule (must fire)', () => {
+  it('fails a skill whose name carries a trademark', needsPython, () => {
+    const root = copyPackage((r) => {
+      const text = readFileSync(path.join(r, 'skills', 'spaarke-tasks', 'SKILL.md'), 'utf8').replace('name: spaarke-tasks', 'name: spaarke-copilot-notes');
+      mkdirSync(path.join(r, 'skills', 'spaarke-copilot-notes'));
+      writeFileSync(path.join(r, 'skills', 'spaarke-copilot-notes', 'SKILL.md'), text);
+    });
+    const errors = checkNameGate(root);
+    assert.ok(has(errors, "[trademark] name 'spaarke-copilot-notes' contains an upstream trademark"), errors.join('\n'));
+  });
+
+  it('fails an agent whose name carries a trademark', needsPython, () => {
+    const root = copyPackage((r) => editJson(r, 'appPackage/declarativeAgent-contracts.json', (a) => (a.name = 'Spaarke Claude Helper')));
+    assert.ok(has(checkNameGate(root), "agent 'Spaarke Claude Helper': [trademark]"), checkNameGate(root).join('\n'));
+  });
+});
+
 describe('placeholder values (K1)', () => {
   const bad = ['https://bff.example.test', 'bff.example.test/mcp', 'bff.example.test:8443', 'bff example', '-bff.test', 'bff..test', 'user@bff.test'];
   for (const host of bad) {
@@ -228,8 +245,13 @@ describe('placeholder values (K1)', () => {
       assert.throws(() => fillPlaceholders('a.json', Buffer.from('{"u":"${{SPAARKE_BFF_HOST}}"}'), new Set(), { SPAARKE_BFF_HOST: host }), /bare host name/);
     });
   }
+  for (const host of ['localhost', 'bff.localhost', '127.0.0.1', '10.0.0.4', 'bff', 'bff.1']) {
+    it(`refuses the host ${host} (localhost, an IP address or a single-label name)`, () => {
+      assert.match(placeholderValueProblem('SPAARKE_BFF_HOST', host), /public host name/);
+    });
+  }
   it('accepts a bare host and an id, and rejects a short or odd id', () => {
-    assert.equal(placeholderValueProblem('SPAARKE_BFF_HOST', 'spaarke-bff-dev.azurewebsites.net'), null);
+    assert.equal(placeholderValueProblem('SPAARKE_BFF_HOST', 'bff-dev.example.test'), null);
     assert.equal(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'YTIyMWE5NWUtNmFiYy00NDM0LQ=='), null);
     assert.ok(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'short'));
     assert.ok(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'has space in it 123'));
@@ -282,11 +304,13 @@ describe('build-plugin.mjs as a child process (K7)', () => {
     assert.ok(!existsSync(zipOf(root)), 'no zip is left');
   });
 
-  it('--allow-placeholders writes the zip with a warning', needsPython, () => {
+  it('--allow-placeholders writes spaarke-plugin.dry.zip with a warning, never spaarke-plugin.zip', needsPython, () => {
     const root = copyPackage();
     const run = runBuild(root, UNSET, ['--allow-placeholders']);
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
-    assert.ok(run.stderr.includes('--allow-placeholders') && existsSync(zipOf(root)));
+    assert.ok(run.stderr.includes('--allow-placeholders'));
+    assert.ok(existsSync(path.join(root, 'dist', 'spaarke-plugin.dry.zip')), 'the dry zip is written');
+    assert.ok(!existsSync(zipOf(root)), 'the real zip name is not written');
   });
 
   it('a bad host exits non-zero and leaves no zip', needsPython, () => {

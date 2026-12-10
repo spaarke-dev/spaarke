@@ -31,6 +31,7 @@ DEFAULT_GATES = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", ".."
 
 
 def load_gates(path):
+    sys.dont_write_bytecode = True  # importing gates.py must not leave a __pycache__ in src/accelerators/
     spec = importlib.util.spec_from_file_location("accelerator_gates", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

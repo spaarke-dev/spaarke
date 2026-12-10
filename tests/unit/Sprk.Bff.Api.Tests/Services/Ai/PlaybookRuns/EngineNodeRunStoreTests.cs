@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -670,7 +671,7 @@ public sealed class EngineNodeRunStoreTests
             ["sprk_sequence"] = 7,
         });
 
-        var run = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+        var run = await _store.GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
 
         run!.Nodes.Should().Contain(n => n.NodeId == nodeId, "a row of a real playbook node is never excluded, whatever it is called");
     }
@@ -691,7 +692,7 @@ public sealed class EngineNodeRunStoreTests
             ["sprk_sequence"] = 7,
         });
 
-        var run = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+        var run = await _store.GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
 
         run!.Nodes.Should().Contain(n => n.NodeId == nodeId, "a row of a real playbook node is never excluded, whatever it is called");
     }
@@ -707,8 +708,8 @@ public sealed class EngineNodeRunStoreTests
         var late = new DateTime(2026, 12, 8, 23, 0, 0, DateTimeKind.Utc);
         seedExtraRows(withEngineRows, runId, late);
 
-        var a = await new PlaybookRunRecordStore(plain).GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
-        var b = await new PlaybookRunRecordStore(withEngineRows).GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+        var a = await new PlaybookRunRecordStore(plain).GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
+        var b = await new PlaybookRunRecordStore(withEngineRows).GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
 
         a.Should().NotBeNull();
         b.Should().NotBeNull();
@@ -737,7 +738,7 @@ public sealed class EngineNodeRunStoreTests
         var oid = Guid.NewGuid();
         var runId = Guid.NewGuid();
         SeedPlaybookRun(_dataverse, runId, oid);
-        var before = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+        var before = await _store.GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
         // A row with status Running that is NOT an engine row (no engine: name): ignored exactly as before the enum had Running.
         _dataverse.Seed(new Entity(ContractRunDataverse.NodeRunTable, Guid.NewGuid())
         {
@@ -748,7 +749,7 @@ public sealed class EngineNodeRunStoreTests
             ["sprk_sequence"] = 50,
         });
 
-        var after = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+        var after = await _store.GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
 
         after!.Nodes.Should().BeEquivalentTo(before!.Nodes, o => o.WithStrictOrdering());
     }
@@ -769,7 +770,7 @@ public sealed class EngineNodeRunStoreTests
             ["sprk_sequence"] = 7,
         });
 
-        var run = await _store.GetOwnedRunAsync(runId, oid.ToString("D"), CancellationToken.None);
+        var run = await _store.GetOwnedRunAsync(runId, CallerOf(oid), CancellationToken.None);
 
         run!.Nodes.Should().Contain(n => n.NodeId == nodeId && n.Name == "engine:markup@1");
     }
@@ -866,4 +867,7 @@ public sealed class EngineNodeRunStoreTests
         public Task DeleteAsync(string entityLogicalName, Guid id, CancellationToken ct = default) => throw new NotImplementedException();
         public Task AssociateAsync(string entityLogicalName, Guid entityId, string relationshipName, IEnumerable<EntityReference> relatedEntities, CancellationToken ct = default) => throw new NotImplementedException();
     }
+
+    // The owner reads take the caller's principal (consolidation-r1 task 031, #4086); the store reads its `oid` claim.
+    private static ClaimsPrincipal CallerOf(Guid oid) => new(new ClaimsIdentity([new Claim("oid", oid.ToString("D"))], "Test"));
 }

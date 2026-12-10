@@ -3,7 +3,7 @@
 // Runs the validator and then the package gates (scripts/package-gates.mjs: Microsoft name and trigger, G6 collision, notice) first and
 // refuses to build an invalid package. ${{NAME}} placeholders in the agent's action file are filled from environment variables of the
 // same name (SPAARKE_COPILOT_AUTH_CONFIG_ID, SPAARKE_BFF_HOST), and the values are checked (a bare host, an id). A placeholder left unset FAILS the build and
-// leaves no zip, unless --allow-placeholders is given (a local dry run: the zip is written with a warning and is not uploadable).
+// leaves no zip, unless --allow-placeholders is given (a local dry run: dist/spaarke-plugin.dry.zip is written with a warning and is not uploadable).
 // Usage: node scripts/build-plugin.mjs [--allow-placeholders] [--package-root DIR]. Pure Node (zlib), so it works the same on Windows and Linux.
 // Entries are sorted and carry a fixed timestamp, so the same sources always give the same zip.
 // Then runs the Copilot package guard (rules R1-R4, .claude/constraints/copilot-tenant.md) on the zip it wrote, as a
@@ -24,7 +24,8 @@ const allowPlaceholders = args.includes('--allow-placeholders');
 const rootArg = args.indexOf('--package-root');
 // --package-root builds another copy of the package (the tests do); the scripts and the repo stay these.
 const root = rootArg >= 0 ? path.resolve(args[rootArg + 1]) : here;
-const out = path.join(root, 'dist', 'spaarke-plugin.zip');
+// A dry run never writes the real zip's name: nothing named spaarke-plugin.zip can hold a placeholder.
+const out = path.join(root, 'dist', allowPlaceholders ? 'spaarke-plugin.dry.zip' : 'spaarke-plugin.zip');
 const repoRoot = path.resolve(here, '..', '..', '..', '..');
 const guard = path.join(repoRoot, 'scripts', 'quality', 'check-copilot-packages.py');
 

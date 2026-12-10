@@ -213,7 +213,16 @@ const OTHER_VALUE = /^[A-Za-z0-9_.=+/:-]+$/;
 /** Why `value` is not acceptable for the placeholder `key`, or null. `*_HOST` is a bare host, `*_ID` an id, anything else a plain token. */
 export function placeholderValueProblem(key, value) {
   if (/_HOST$/.test(key)) {
-    return HOST_VALUE.test(value) ? null : `${key} must be a bare host name (no scheme, path or port), got ${JSON.stringify(value)}`;
+    if (!HOST_VALUE.test(value)) {
+      return `${key} must be a bare host name (no scheme, path or port), got ${JSON.stringify(value)}`;
+    }
+    // Syntax only beyond this: no name that cannot be the BFF's public host. localhost, an IP address (every label a number at the end) and a
+    // single-label name resolve inside one machine or one network, never from Copilot.
+    const labels = value.toLowerCase().split('.');
+    if (labels.length < 2 || labels.at(-1) === 'localhost' || /^\d+$/.test(labels.at(-1))) {
+      return `${key} must be a public host name (not localhost, an IP address or a single-label name), got ${JSON.stringify(value)}`;
+    }
+    return null;
   }
   if (/_ID$/.test(key)) {
     return ID_VALUE.test(value) ? null : `${key} must be an id (8 to 512 letters, digits, + / _ = -), got ${JSON.stringify(value)}`;
