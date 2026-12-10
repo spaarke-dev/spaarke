@@ -105,8 +105,8 @@ public sealed class IpIdentityDerivation : IRowDerivation
 }
 
 /// <summary>
-/// spaarke-ip-module-r1 task 029b: the registry form of FR-08 (<see cref="IpClassification"/>), every rule but required links
-/// (<see cref="IpClassificationScope.AllButLinks"/>: links are separate rows, and their core lands in task 029c).
+/// spaarke-ip-module-r1 task 029b: the registry form of FR-08 (<see cref="IpClassification"/>). Task 029c: required links too, over
+/// the right's existing links plus the links its batch stages (<see cref="IpClassificationScope.LinksFromFacts"/>).
 /// </summary>
 public sealed class IpClassificationCheck : IRowCheck
 {
@@ -155,5 +155,6 @@ public sealed class IpClassificationCheck : IRowCheck
         IpNumberingRowValues.Id(row.GetMergedValue(IpClassification.StageColumn)),
         [.. IpClassification.FactColumns.Where(f => RowSupply.IsSupplied(row.GetMergedValue(f.Value))).Select(f => f.Key)],
         LinkTypeCodes: null,
-        IpClassificationScope.AllButLinks);
+        IpClassificationScope.LinksFromFacts,
+        row.Row.Id == Guid.Empty ? row.Operation.StoredRow?.Id : row.Row.Id);
 }

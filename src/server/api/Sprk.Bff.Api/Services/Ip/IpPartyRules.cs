@@ -1,4 +1,4 @@
-using System.Globalization;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -34,37 +34,37 @@ internal static class IpPartyRules
     internal const string InventorTable = "sprk_ipinventor";
 
     /// <summary>The inventor link table.</summary>
-    internal const string InventorLinkTable = "sprk_ipinventorlink";
+    internal const string InventorLinkTable = IpParties.InventorLinkTable;
 
     /// <summary>The ownership table.</summary>
-    internal const string OwnershipTable = "sprk_ipownership";
+    internal const string OwnershipTable = IpParties.OwnershipTable;
 
     /// <summary>The family a party row sits on.</summary>
-    internal const string FamilyColumn = "sprk_familyid";
+    internal const string FamilyColumn = IpParties.FamilyColumn;
 
     /// <summary>The right a party row sits on.</summary>
-    internal const string RightColumn = "sprk_rightid";
+    internal const string RightColumn = IpParties.RightColumn;
 
     /// <summary>The organisation an ownership row names.</summary>
-    internal const string OrganizationColumn = "sprk_organizationid";
+    internal const string OrganizationColumn = IpParties.OrganizationColumn;
 
     /// <summary>The contact an ownership row names.</summary>
-    internal const string ContactColumn = "sprk_contactid";
+    internal const string ContactColumn = IpParties.ContactColumn;
 
     /// <summary>The share (percent) of an inventor link or an ownership row.</summary>
-    internal const string ShareColumn = "sprk_sharepercent";
+    internal const string ShareColumn = IpParties.ShareColumn;
 
     /// <summary>The ownership period's first day.</summary>
-    internal const string FromDateColumn = "sprk_fromdate";
+    internal const string FromDateColumn = IpParties.FromDateColumn;
 
     /// <summary>The ownership period's last day; empty while current.</summary>
-    internal const string ToDateColumn = "sprk_todate";
+    internal const string ToDateColumn = IpParties.ToDateColumn;
 
     /// <summary>The inventor's order on a link (<c>sprk_sortorder</c>).</summary>
-    internal const string OrderColumn = "sprk_sortorder";
+    internal const string OrderColumn = IpParties.OrderColumn;
 
     /// <summary>The inventor a link names.</summary>
-    internal const string InventorColumn = "sprk_inventorid";
+    internal const string InventorColumn = IpParties.InventorColumn;
 
     /// <summary>
     /// Task 035 (DEF-6): the columns of an inventor link the party rules decide on. Fixed after create on the generic update paths;
@@ -135,98 +135,17 @@ internal static class IpPartyRules
         return PreWriteResult.Admit;
     }
 
-    private static PreWriteRefusal? Refusal(IpRuleRow row)
-    {
-        var isLink = string.Equals(row.Table, InventorLinkTable, StringComparison.OrdinalIgnoreCase);
-        var isOwnership = string.Equals(row.Table, OwnershipTable, StringComparison.OrdinalIgnoreCase);
-        if (!isLink && !isOwnership)
-            return null;
-
-        var onFamily = row.Lookup(FamilyColumn) is not null;
-        var onRight = row.Lookup(RightColumn) is not null;
-        if (onFamily == onRight)
-        {
-            return PreWriteRefusal.Refused(IpErrorCodes.PartyRowTargetInvalid, onFamily
-                ? $"the row names both a right ({RightColumn}) and a family ({FamilyColumn}); it sits on exactly one"
-                : $"the row names neither a right ({RightColumn}) nor a family ({FamilyColumn}); it sits on exactly one");
-        }
-
-        if (isOwnership && (row.Lookup(OrganizationColumn) is not null) == (row.Lookup(ContactColumn) is not null))
-        {
-            return PreWriteRefusal.Refused(IpErrorCodes.PartyRowTargetInvalid,
-                $"an ownership row names exactly one owner: an organisation ({OrganizationColumn}) or a contact ({ContactColumn})");
-        }
-
-        if (ShareRefusal(row) is { } share)
-            return share;
-
-        return isOwnership ? DateRefusal(row) : null;
-    }
-
-    private static PreWriteRefusal? ShareRefusal(IpRuleRow row)
-    {
-        if (!row.Values.TryGetValue(ShareColumn, out var value) || value is null)
-            return null;
-
-        // A value that is not a finite number in 0 to 100 is refused: fail closed, never read as zero.
-        return TryDecimal(value, out var share) && share >= 0m && share <= 100m
-            ? null
-            : PreWriteRefusal.Refused(IpErrorCodes.ShareOutOfRange, $"{ShareColumn} must be a number from 0 to 100");
-    }
-
-    private static PreWriteRefusal? DateRefusal(IpRuleRow row)
-    {
-        var from = ReadDate(row, FromDateColumn, out var fromBad);
-        var to = ReadDate(row, ToDateColumn, out var toBad);
-        if (fromBad || toBad)
-        {
-            return PreWriteRefusal.Refused(IpErrorCodes.DateRangeInvalid,
-                $"{(fromBad ? FromDateColumn : ToDateColumn)} is not a date");
-        }
-
-        return from is { } start && to is { } end && end < start
-            ? PreWriteRefusal.Refused(IpErrorCodes.DateRangeInvalid, $"{ToDateColumn} is before {FromDateColumn}")
+    /// <summary>
+    /// The row rules (task 029c: the shared core's, <see cref="IpParties.Refusal"/>): one right or family, one owner on an ownership row, a
+    /// share from 0 to 100, an ownership to-date not before its from-date.
+    /// </summary>
+    private static PreWriteRefusal? Refusal(IpRuleRow row) =>
+        IpParties.Refusal(new IpPartyRow(row.Table, row.Lookup(FamilyColumn), row.Lookup(RightColumn), row.Lookup(OrganizationColumn),
+                row.Lookup(ContactColumn), ValueOf(row, ShareColumn), ValueOf(row, FromDateColumn), ValueOf(row, ToDateColumn))) is { } finding
+            ? PreWriteRefusal.Refused(finding.Code, finding.Detail)
             : null;
-    }
 
-    private static DateOnly? ReadDate(IpRuleRow row, string column, out bool unreadable)
-    {
-        unreadable = false;
-        if (!row.Values.TryGetValue(column, out var value) || value is null)
-            return null;
-
-        switch (value)
-        {
-            case DateOnly d:
-                return d;
-            case DateTime dt:
-                return DateOnly.FromDateTime(dt);
-            case DateTimeOffset dto:
-                return DateOnly.FromDateTime(dto.DateTime);
-            case string s when DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date):
-                return date;
-            case string s when DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var stamp):
-                // The date as written, not shifted to another zone.
-                return DateOnly.FromDateTime(stamp.DateTime);
-            default:
-                unreadable = true;
-                return null;
-        }
-    }
-
-    private static bool TryDecimal(object value, out decimal number)
-    {
-        number = 0m;
-        switch (value)
-        {
-            case long l: number = l; return true;
-            case int i: number = i; return true;
-            case decimal m: number = m; return true;
-            case double d when double.IsFinite(d) && Math.Abs(d) < 1e15: number = (decimal)d; return true;
-            case float f when float.IsFinite(f): number = (decimal)f; return true;
-            default: return false;
-        }
-    }
+    private static object? ValueOf(IpRuleRow row, string column) => row.Values.TryGetValue(column, out var value) ? value : null;
 
     // ── The set rule: inventor order ─────────────────────────────────────────────────────────────────────────────────
 
@@ -256,16 +175,8 @@ internal static class IpPartyRules
     internal static PreWriteResult CheckInventorOrders(IEnumerable<InventorLink> links)
     {
         ArgumentNullException.ThrowIfNull(links);
-
-        var duplicate = links
-            .Where(l => l.Order is not null)
-            .GroupBy(l => (l.FamilyId, l.RightId, l.Order))
-            .Any(g => g.Count() > 1);
-
-        return duplicate
-            ? PreWriteResult.Refuse(PreWriteRefusal.Refused(IpErrorCodes.InventorOrderDuplicate,
-                "two inventors of one right or family hold the same order (sprk_sortorder); each order is used once"))
-            : PreWriteResult.Admit;
+        // Task 029c: the shared core's set rule (IpParties.DuplicateOrder), which onboarding's import runs over staged links too.
+        return IpRuleFactLoaders.ToResult(IpParties.DuplicateOrder(links.Select(l => new IpInventorOrder(l.Id, l.FamilyId, l.RightId, l.Order))));
     }
 
     // ── Effective parties (inheritance) ──────────────────────────────────────────────────────────────────────────────

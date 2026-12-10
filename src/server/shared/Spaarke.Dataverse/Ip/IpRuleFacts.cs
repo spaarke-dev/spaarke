@@ -39,7 +39,45 @@ public static class IpRuleFacts
     /// type's id (its route and kind are read from it). Unreadable when the list could not be read or a row did not parse.
     /// </summary>
     public static readonly ReferenceFactKind<Guid, IpCallerRead<IReadOnlyList<IpFilingType>>> FilingTypeSiblings = new("ip.filing-type-siblings");
+
+    // ── Task 029c: links and parties ─────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A right's IP type, keyed by the right's id (a link's from-right). A host whose batch stages the right answers for it too.</summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpRightIpType>> RightIpType = new("ip.right-ip-type");
+
+    /// <summary>A link type (<c>sprk_iplinktype_ref</c>): its code and the right IP types it applies to, keyed by its id.</summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpLinkTypeFacts>> LinkType = new("ip.link-type");
+
+    /// <summary>The type codes of the links a right already has (stored rows), keyed by the right's id.</summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpLinkCodes>> ExistingLinkTypes = new("ip.existing-link-types");
+
+    /// <summary>
+    /// The type codes of the links a host's batch stages for a right (rows not yet written), keyed by the right's id. The host
+    /// supplies it (onboarding: the links of the same released batch); the core never reads staged rows itself. Absent = none staged.
+    /// </summary>
+    public static readonly ReferenceFactKind<Guid, IpLinkCodes> StagedLinkTypes = new("ip.staged-link-types");
+
+    /// <summary>The inventor links (id and order) a right or family already has (stored rows), keyed by the right or family.</summary>
+    public static readonly ReferenceFactKind<IpPartyTarget, IpCallerRead<IpInventorOrders>> InventorOrders = new("ip.inventor-orders");
+
+    /// <summary>The inventor links a host's batch stages for a right or family, keyed by the right or family. Absent = none staged.</summary>
+    public static readonly ReferenceFactKind<IpPartyTarget, IpInventorOrders> StagedInventorOrders = new("ip.staged-inventor-orders");
 }
+
+/// <summary>A right's IP type (<c>sprk_iptype</c>); <c>null</c> when the right was read but has none readable.</summary>
+public sealed record IpRightIpType(long? IpType);
+
+/// <summary>A link type as the link rule reads it: its code and its applicable right IP types (<c>null</c> when not readable).</summary>
+public sealed record IpLinkTypeFacts(string? Code, IReadOnlyList<long>? Applicable);
+
+/// <summary>Link type codes (one entry per link).</summary>
+public sealed record IpLinkCodes(IReadOnlyList<string> Codes);
+
+/// <summary>The right or family a party row sits on (exactly one is set on a valid row).</summary>
+public sealed record IpPartyTarget(Guid? FamilyId, Guid? RightId);
+
+/// <summary>Inventor links, as the order rule reads them.</summary>
+public sealed record IpInventorOrders(IReadOnlyList<IpInventorOrder> Links);
 
 /// <summary>What a read of one record came to (decision 1: the read state travels with the value).</summary>
 public enum IpReadState

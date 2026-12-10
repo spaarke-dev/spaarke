@@ -148,6 +148,15 @@ public static class IpRefusalCodes
     /// <summary>Task 029b (registry path): a right's classification could not be decided because a fact it reads was not loaded.</summary>
     public const string ClassificationUndecided = "ip_classification_undecided";
 
+    /// <summary>Task 029c (registry path): a link could not be decided because a fact it reads was not loaded.</summary>
+    public const string LinkUndecided = "ip_link_undecided";
+
+    /// <summary>Task 029c (registry path): a link row supplies an outside number key copy that differs from its outside number's.</summary>
+    public const string OutsideNumberInvalid = "ip_outside_number_invalid";
+
+    /// <summary>Task 029c (registry path): an inventor link's order could not be checked because a fact it reads was not loaded.</summary>
+    public const string PartyUndecided = "ip_party_undecided";
+
     // ── Renewals (FR-21) ──────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A renewal column that only the rules engine's schedule writes.</summary>

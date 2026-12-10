@@ -24,8 +24,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Caller-independent cores</b> (<see cref="IpRuleRow"/>; owner 2026-12-08). <see cref="CheckAsync"/> decides on the link row as it
 /// will be written and reads the from-right's IP type and the link type's applicable right types through the reader it is given; the
 /// create path runs it through <see cref="Rule"/> and a typed link change (a retype) runs the same code. The pure parts
-/// (<see cref="Shape"/>, <see cref="Applicable"/>, <see cref="LostRequiredLink"/>, <see cref="CheckParentChange"/>) read nothing, so the
-/// family wizard's preview (task 036) can call them on rows it holds.</para>
+/// (<see cref="IpLinks.Shape"/>, <see cref="IpLinks.Applicable"/>, <see cref="LostRequiredLink"/>, <see cref="CheckParentChange"/>) read
+/// nothing, so the family wizard's preview (task 036) can call them on rows it holds.</para>
+/// <para><b>Task 029c: one implementation.</b> The rules are the shared core's (<see cref="IpLinks"/> in <c>Spaarke.Dataverse.Ip</c>),
+/// which onboarding's import runs too; this class keeps the BFF's names, forwards, and reads the facts as the caller through
+/// <see cref="IpRuleFactLoaders"/> in the order they were read before the move.</para>
 /// <para><b>Fail closed (ADR-002).</b> A from-right or link type that cannot be read, or a link type with no readable applicable types, is
 /// <see cref="IpErrorCodes.CheckFailed"/> (undecided), never admitted; a record that does not exist is the uniform not-found. A link with
 /// no from-right or no link type cannot be judged and is refused (Dataverse requires both, so this only moves the refusal earlier).</para>
@@ -42,37 +45,37 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpLinkRules
 {
     /// <summary>The link table.</summary>
-    internal const string LinkTable = "sprk_iprightlink";
+    internal const string LinkTable = IpLinks.LinkTable;
 
     /// <summary>The link-type reference table.</summary>
-    internal const string LinkTypeTable = "sprk_iplinktype_ref";
+    internal const string LinkTypeTable = IpLinks.LinkTypeTable;
 
     /// <summary>The right the link starts at.</summary>
-    internal const string FromRightColumn = "sprk_fromrightid";
+    internal const string FromRightColumn = IpLinks.FromRightColumn;
 
     /// <summary>The right the link ends at, when it is in the portfolio.</summary>
-    internal const string ToRightColumn = "sprk_torightid";
+    internal const string ToRightColumn = IpLinks.ToRightColumn;
 
     /// <summary>The link's type.</summary>
-    internal const string LinkTypeColumn = "sprk_linktypeid";
+    internal const string LinkTypeColumn = IpLinks.LinkTypeColumn;
 
     /// <summary>The office of an outside filing.</summary>
-    internal const string OutsideOfficeColumn = "sprk_outsideofficeid";
+    internal const string OutsideOfficeColumn = IpLinks.OutsideOfficeColumn;
 
     /// <summary>The number of an outside filing, as printed.</summary>
-    internal const string OutsideNumberColumn = "sprk_outsidenumber";
+    internal const string OutsideNumberColumn = IpLinks.OutsideNumberColumn;
 
     /// <summary>The normalised outside number (BFF-written).</summary>
-    internal const string OutsideNumberNormColumn = "sprk_outsidenumbernorm";
+    internal const string OutsideNumberNormColumn = IpLinks.OutsideNumberNormColumn;
 
     /// <summary>The date of an outside filing.</summary>
-    internal const string OutsideDateColumn = "sprk_outsidedate";
+    internal const string OutsideDateColumn = IpLinks.OutsideDateColumn;
 
     /// <summary>The link type's applicable right types (a multi-select of the global <c>sprk_iptype</c>).</summary>
-    internal const string ApplicableTypesColumn = "sprk_applicablerighttypes";
+    internal const string ApplicableTypesColumn = IpLinks.ApplicableTypesColumn;
 
     /// <summary>The link-type code column.</summary>
-    internal const string LinkTypeCodeColumn = "sprk_code";
+    internal const string LinkTypeCodeColumn = IpLinks.LinkTypeCodeColumn;
 
     /// <summary>
     /// The columns that decide a link's rules and are therefore fixed after create (the registry, <c>RecordTableRules.Ip.cs</c>): every
@@ -97,54 +100,6 @@ internal static class IpLinkRules
     // =====================================================================================
     // The link row: the pure parts
     // =====================================================================================
-
-    /// <summary>
-    /// The shape of a link row, with no read: the from-right and link type are named, the link does not end at its own start, and the target
-    /// is a right or a complete outside filing. The first refusal, or <c>null</c>. Pure.
-    /// </summary>
-    internal static IpClassificationRules.Finding? Shape(IpRuleRow row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        if (row.Lookup(FromRightColumn) is not { } from)
-        {
-            return new IpClassificationRules.Finding(IpErrorCodes.LinkTargetIncomplete,
-                $"a link starts at a right ({FromRightColumn}), and this one names none");
-        }
-
-        if (row.Lookup(LinkTypeColumn) is null)
-        {
-            return new IpClassificationRules.Finding(IpErrorCodes.LinkTypeNotApplicable,
-                $"a link has a type ({LinkTypeColumn}), and this one names none, so none applies to the right");
-        }
-
-        if (row.Lookup(ToRightColumn) is { } to)
-        {
-            return to == from
-                ? new IpClassificationRules.Finding(IpErrorCodes.SelfLink, "a link cannot end at the right it starts at")
-                : null;
-        }
-
-        if (row.Lookup(OutsideOfficeColumn) is null)
-            return Incomplete($"an outside office ({OutsideOfficeColumn})");
-        if (IpNumberNormalizer.Normalise(row.Text(OutsideNumberColumn)) is null)
-            return Incomplete($"an outside number ({OutsideNumberColumn})");
-        if (!HasDate(row))
-            return Incomplete($"an outside date ({OutsideDateColumn}) that is a date");
-        return null;
-
-        static IpClassificationRules.Finding Incomplete(string missing) =>
-            new(IpErrorCodes.LinkTargetIncomplete, $"a link ends at a right or at an outside filing; this one names no right and no {missing}");
-    }
-
-    /// <summary>Whether <paramref name="rightIpType"/> is one of the link type's <paramref name="applicable"/> right types (FR-05). Pure.</summary>
-    internal static IpClassificationRules.Finding? Applicable(string linkTypeCode, long rightIpType, IReadOnlyCollection<long> applicable)
-    {
-        ArgumentNullException.ThrowIfNull(applicable);
-        return applicable.Contains(rightIpType)
-            ? null
-            : new IpClassificationRules.Finding(IpErrorCodes.LinkTypeNotApplicable,
-                $"link type {linkTypeCode} does not apply to this right's IP type");
-    }
 
     /// <summary>
     /// The link type's applicable right types, from the value a reader returns for the multi-select: the Web API's text
@@ -197,31 +152,12 @@ internal static class IpLinkRules
         if (!string.Equals(row.Table, LinkTable, StringComparison.OrdinalIgnoreCase))
             return PreWriteResult.Admit;
 
-        if (Shape(row) is { } shape)
-            return Refuse(shape);
-
-        var fromRight = await IpRuleRow.ReadAsync(read, IpFamilyInvariant.RightTable, row.Lookup(FromRightColumn)!.Value,
-            [IpIdentity.IpTypeColumn], ct).ConfigureAwait(false);
-        if (Unavailable(fromRight.State, "the link's from-right") is { } fromRefusal)
-            return fromRefusal;
-        if (IpFilingTypeReader.NumberOf(fromRight.Row!, IpIdentity.IpTypeColumn) is not { } rightIpType)
-            return Undecided("the link's from-right has no readable IP type");
-
-        var linkType = await IpRuleRow.ReadAsync(read, LinkTypeTable, row.Lookup(LinkTypeColumn)!.Value,
-            [LinkTypeCodeColumn, ApplicableTypesColumn], ct).ConfigureAwait(false);
-        if (Unavailable(linkType.State, "the link's type") is { } typeRefusal)
-            return typeRefusal;
-        if (ParseApplicable(linkType.Row!) is not { } applicable)
-            return Undecided("the link's type has no readable applicable right types");
-
-        var code = IpFilingTypeReader.TextOf(linkType.Row!, LinkTypeCodeColumn) is { Length: > 0 } text ? text.Trim() : "(unnamed)";
-        if (Applicable(code, rightIpType, applicable) is { } notApplicable)
-            return Refuse(notApplicable);
-
-        return PreWriteResult.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            [OutsideNumberNormColumn] = IpNumberNormalizer.Normalise(row.Text(OutsideNumberColumn)),
-        });
+        // Task 029c: the shared core (IpLinks.Plan) decides: the shape, then the from-right's IP type, then the link type, read as the
+        // caller in that order; an admitted link fills its outside number's key copy.
+        var input = new IpLinkRow(row.Lookup(FromRightColumn), row.Lookup(ToRightColumn), row.Lookup(LinkTypeColumn),
+            row.Lookup(OutsideOfficeColumn), row.Text(OutsideNumberColumn), row.Values.TryGetValue(OutsideDateColumn, out var date) ? date : null);
+        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpLinks.Plan(input, refs), ct).ConfigureAwait(false);
+        return step is IpRuleStep.Add add ? PreWriteResult.Add(add.Columns) : IpRuleFactLoaders.ToResult(step);
     }
 
     // =====================================================================================
@@ -252,16 +188,8 @@ internal static class IpLinkRules
     /// parent on a right that has none, is admitted. Pure; the typed parent change (task 023) calls it with <paramref name="explicitParentChange"/>
     /// true.
     /// </summary>
-    internal static IpClassificationRules.Finding? CheckParentChange(Guid? stored, IReadOnlyCollection<Guid> requested, bool explicitParentChange)
-    {
-        ArgumentNullException.ThrowIfNull(requested);
-        var distinct = requested.Where(p => p != Guid.Empty).Distinct().ToList();
-        if (distinct.Count > 1)
-            return SecondParent("the payload names more than one procedural parent");
-        if (stored is { } current && distinct.Count == 1 && distinct[0] != current && !explicitParentChange)
-            return SecondParent("this right already has a procedural parent; only an explicit parent change replaces it");
-        return null;
-    }
+    internal static IpClassificationRules.Finding? CheckParentChange(Guid? stored, IReadOnlyCollection<Guid> requested, bool explicitParentChange) =>
+        IpClassificationRules.ToFinding(IpLinks.CheckParentChange(stored, requested, explicitParentChange));
 
     // =====================================================================================
     // A required link is not deleted or retyped away (task 022, DEF-8)
@@ -272,18 +200,8 @@ internal static class IpLinkRules
     /// (<paramref name="replacementCode"/> <c>null</c>) or retyped (the replacement added). Only one link of the removed type goes: a right
     /// with two links of one type keeps the other. Pure.
     /// </summary>
-    internal static IReadOnlyList<string> LinkTypesAfter(IReadOnlyCollection<string> current, string removedCode, string? replacementCode)
-    {
-        ArgumentNullException.ThrowIfNull(current);
-        ArgumentException.ThrowIfNullOrWhiteSpace(removedCode);
-        var after = current.ToList();
-        var index = after.FindIndex(c => string.Equals(c, removedCode, StringComparison.OrdinalIgnoreCase));
-        if (index >= 0)
-            after.RemoveAt(index);
-        if (!string.IsNullOrWhiteSpace(replacementCode))
-            after.Add(replacementCode);
-        return after;
-    }
+    internal static IReadOnlyList<string> LinkTypesAfter(IReadOnlyCollection<string> current, string removedCode, string? replacementCode) =>
+        IpLinks.LinkTypesAfter(current, removedCode, replacementCode);
 
     /// <summary>
     /// <see cref="IpErrorCodes.RequiredLinkMissing"/> when the change takes away a link type the right's <paramref name="filingType"/> requires
@@ -292,21 +210,8 @@ internal static class IpLinkRules
     /// already lacked is not this change's fault, so a change that leaves it missing is not refused here. Pure.
     /// </summary>
     internal static IpClassificationRules.Finding? LostRequiredLink(
-        IpFilingType filingType, bool isPlanned, IReadOnlyCollection<string> current, IReadOnlyCollection<string> after)
-    {
-        ArgumentNullException.ThrowIfNull(filingType);
-        ArgumentNullException.ThrowIfNull(current);
-        ArgumentNullException.ThrowIfNull(after);
-        if (isPlanned)
-            return null;
-
-        var lost = filingType.RequiredLinkTypes.FirstOrDefault(required =>
-            current.Contains(required, StringComparer.OrdinalIgnoreCase) && !after.Contains(required, StringComparer.OrdinalIgnoreCase));
-        return lost is null
-            ? null
-            : new IpClassificationRules.Finding(IpErrorCodes.RequiredLinkMissing,
-                $"filing type {filingType.Code} needs a {lost} link, and this change would leave the right with none");
-    }
+        IpFilingType filingType, bool isPlanned, IReadOnlyCollection<string> current, IReadOnlyCollection<string> after) =>
+        IpClassificationRules.ToFinding(IpLinks.LostRequiredLink(filingType, isPlanned, current, after));
 
     /// <summary>
     /// The classification check of a link change: deleting (<paramref name="replacementCode"/> <c>null</c>) or retyping the right's link of type
@@ -322,32 +227,14 @@ internal static class IpLinkRules
     {
         ArgumentNullException.ThrowIfNull(right);
         ArgumentNullException.ThrowIfNull(currentLinkTypeCodes);
-        if (!string.Equals(right.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
-            || right.Lookup(IpIdentity.FilingTypeColumn) is not { } filingTypeId)
-        {
-            return PreWriteResult.Admit;
-        }
-
-        var filingTypeRead = await IpFilingTypeReader.ReadFilingTypeAsync(read, filingTypeId, ct).ConfigureAwait(false);
-        if (Unavailable(filingTypeRead.State, "the right's filing type") is { } filingTypeRefusal)
-            return filingTypeRefusal;
-        var filingType = filingTypeRead.Value!;
-
-        // Only a filing type with required links can be hurt; the stage is read for those alone.
-        if (filingType.RequiredLinkTypes.Count == 0)
+        if (!string.Equals(right.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
             return PreWriteResult.Admit;
 
-        var isPlanned = false;
-        if (right.Lookup(IpClassificationRules.StageColumn) is { } stageId)
-        {
-            var (stageState, planned) = await IpFilingTypeReader.ReadIsPlannedAsync(read, stageId, ct).ConfigureAwait(false);
-            if (Unavailable(stageState, "the right's stage") is { } stageRefusal)
-                return stageRefusal;
-            isPlanned = planned;
-        }
-
-        return Refuse(LostRequiredLink(filingType, isPlanned, currentLinkTypeCodes,
-            LinkTypesAfter(currentLinkTypeCodes, removedCode, replacementCode)));
+        // Task 029c: the shared core (IpLinks.PlanLinkChange) decides; the filing type, then (for one with required links) the stage.
+        var input = new IpLinkChangeRow(right.Lookup(IpIdentity.FilingTypeColumn), right.Lookup(IpClassificationRules.StageColumn),
+            currentLinkTypeCodes, removedCode, replacementCode);
+        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpLinks.PlanLinkChange(input, refs), ct).ConfigureAwait(false);
+        return IpRuleFactLoaders.ToResult(step);
     }
 
     // =====================================================================================
@@ -355,28 +242,6 @@ internal static class IpLinkRules
     // =====================================================================================
 
     private static IpClassificationRules.Finding SecondParent(string detail) => new(IpErrorCodes.SecondParent, detail);
-
-    /// <summary>Whether the row names an outside date that is a date (a text <c>yyyy-MM-dd</c> or a timestamp, or a typed date).</summary>
-    private static bool HasDate(IpRuleRow row) =>
-        row.Values.TryGetValue(OutsideDateColumn, out var value)
-        && value switch
-        {
-            DateOnly or DateTime or DateTimeOffset => true,
-            string s => DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
-                        || DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out _),
-            _ => false,
-        };
-
-    private static PreWriteResult Undecided(string detail) =>
-        PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, $"{detail}, so the link could not be decided"));
-
-    /// <summary>The refusal for a record that was not read: <c>null</c> when it was read.</summary>
-    private static PreWriteResult? Unavailable(IpRuleRow.ReadState state, string what) => state switch
-    {
-        IpRuleRow.ReadState.Read => null,
-        IpRuleRow.ReadState.Missing => PreWriteResult.Refuse(PreWriteRefusal.NotFound()),
-        _ => Undecided($"{what} could not be read"),
-    };
 
     private static PreWriteResult Refuse(IpClassificationRules.Finding? finding) => finding switch
     {

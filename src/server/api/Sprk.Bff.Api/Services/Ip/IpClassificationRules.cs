@@ -103,7 +103,8 @@ internal static class IpClassificationRules
     private static IpParentInput? ToShared(ParentInput? parent) =>
         parent is null ? null : new IpParentInput(parent.FilingTypeCode, parent.OfficeId);
 
-    private static Finding? ToFinding(IpFinding? finding) =>
+    /// <summary>A shared core's finding in the BFF's shape (task 029c: the link rules use it too).</summary>
+    internal static Finding? ToFinding(IpFinding? finding) =>
         finding is null ? null : new Finding(finding.Code, finding.Detail, finding.Kind == IpFindingKind.Undecided);
 
     // =====================================================================================
