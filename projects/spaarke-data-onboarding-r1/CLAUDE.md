@@ -94,6 +94,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 - 2026-12-07 — `Sprk.Intake.EngineJob` is **Python**. `Sprk.Onboarding.Job` is .NET, because it needs `Spaarke.Dataverse`. Copy only the intake job's hosting shape (Dockerfile pattern, identity, Bicep, CI image workflow), not its code.
 - 2026-12-07 — `sprk_storedfile` is written only by the BFF, so the job never writes it. `RecordOwnershipResolver` depends on the BFF's request context. `IdentityNormalizationService` normalises identifiers, not names. There is no CSV package in the repo.
 - 2026-12-07 — The `IIdempotencyService` as built is check-then-set (ADR-004). Use a conditional upsert on a natural key for batch signals.
+- 2026-12-09 — **Next master merge (uac-r2):** rules-engine commit 1cf9e2560e makes `sprk_processingjob` whole-table writer-only in `RecordTableRules.cs` (`CreatedOnlyByItsWriter = true`). Generic create, update and delete paths refuse it, and only typed writers listed in the IL guard `ProcessingJobWriters` may write it. When merging, add our writers to that list: `OnboardingStageRunCreator` (BFF, create via `IGenericEntityService`) and, if the guard scans `Spaarke.Dataverse` or the job, `ImportBatchStageRuns` (adopt and complete). Both already use typed paths; never route a run-row write through a generic record route. The Office add-in Write, Delete and Share removal on that table (our K3) is uac-r2's PR #4025.
 
 ## 7. Key documents
 
