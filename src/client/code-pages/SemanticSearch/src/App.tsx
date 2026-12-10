@@ -62,6 +62,7 @@ import { mapSearchResults } from './adapters/searchResultAdapter';
 import { openEntityRecord } from './components/EntityRecordDialog';
 import { DocumentPreviewDialog } from './components/DocumentPreviewDialog';
 import { SearchResultsGrid } from './components/SearchResultsGrid';
+import { AccessNoticeBar } from './components/AccessNoticeBar';
 import { listActiveSearchIndexes, type AiSearchIndexRow } from './services/aiSearchIndexService';
 import { buildSearchRequestFragment, type SearchRequestFragment } from './services/targetEntityNormalize';
 import { DEFAULT_FILTERS, buildInitialFilters } from './utils/initialFilters';
@@ -354,6 +355,7 @@ export const App: React.FC<AppProps> = ({
     searchState: docSearchState,
     hasMore: docHasMore,
     stoppedEarly: docStoppedEarly,
+    accessNotice: docAccessNotice,
     errorMessage: docErrorMessage,
     searchTime: docSearchTime,
     search: searchDocuments,
@@ -365,6 +367,7 @@ export const App: React.FC<AppProps> = ({
     totalCount: recordTotalCount,
     searchState: recordSearchState,
     hasMore: recordHasMore,
+    accessNotice: recordAccessNotice,
     errorMessage: recordErrorMessage,
     searchTime: recordSearchTime,
     search: searchRecords,
@@ -427,6 +430,9 @@ export const App: React.FC<AppProps> = ({
   const activeSearchState = isDocDomain ? docSearchState : recordSearchState;
   const activeHasMore = isDocDomain ? docHasMore : recordHasMore;
   const activeErrorMessage = isDocDomain ? docErrorMessage : recordErrorMessage;
+  // #3528: the server could not confirm which results the user may open. `unavailable` replaces the empty results
+  // (never "No results found"); `partial` is a banner above the results.
+  const activeAccessNotice = (isDocDomain ? docAccessNotice : recordAccessNotice) ?? null;
   const activeSearchTime = isDocDomain ? docSearchTime : recordSearchTime;
   const isSearching = activeSearchState === 'loading';
 
@@ -1014,6 +1020,15 @@ export const App: React.FC<AppProps> = ({
             </div>
           )}
 
+          {/* Access could not be confirmed (#3528): a retry when nothing is shown, a banner above partial results */}
+          {activeAccessNotice && !activeErrorMessage && activeSearchState !== 'idle' && !isSearching && (
+            <AccessNoticeBar
+              notice={activeAccessNotice}
+              noun={isDocDomain ? 'documents' : 'records'}
+              onRetry={handleRefresh}
+            />
+          )}
+
           {/* Idle state — no search executed yet */}
           {activeSearchState === 'idle' && !activeErrorMessage && (
             <div className={styles.idleState}>
@@ -1025,7 +1040,7 @@ export const App: React.FC<AppProps> = ({
           )}
 
           {/* Active results — 4-way view routing */}
-          {activeSearchState !== 'idle' && !activeErrorMessage && (
+          {activeSearchState !== 'idle' && !activeErrorMessage && activeAccessNotice !== 'unavailable' && (
             <>
               {viewMode === 'grid' && (
                 <SearchResultsGrid
@@ -1091,7 +1106,7 @@ export const App: React.FC<AppProps> = ({
       <StatusBar
         totalCount={activeTotalCount > 0 ? activeTotalCount : null}
         searchTime={activeSearchTime}
-        version="1.0.1"
+        version="1.0.2"
       />
 
       {/* Document preview dialog — opened when clicking a document data point */}

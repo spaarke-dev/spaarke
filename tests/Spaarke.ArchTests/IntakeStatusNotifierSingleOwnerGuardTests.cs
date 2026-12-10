@@ -36,7 +36,7 @@ public class IntakeStatusNotifierSingleOwnerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var count = Mentions(File.ReadAllText(file));
+            var count = Mentions(SourceScan.ReadText(file));
             if (count == 0)
                 continue;
 

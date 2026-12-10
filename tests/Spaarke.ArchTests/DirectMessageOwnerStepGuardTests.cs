@@ -121,7 +121,7 @@ public class DirectMessageOwnerStepGuardTests
     public void OnlyTheOwnerStepAssignsACommunicationToTheDirectTeam()
     {
         var files = SourceScan.ServerSourceFiles()
-            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: (IReadOnlyList<string>)File.ReadAllLines(f)))
+            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: (IReadOnlyList<string>)SourceScan.ReadLines(f)))
             .Where(f => f.File != Lookup)
             .ToList();
 

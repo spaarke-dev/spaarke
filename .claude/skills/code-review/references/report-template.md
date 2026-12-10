@@ -93,7 +93,7 @@ Read by `code-review` Step 8. Fill in every section; write "None" rather than de
 ### Auto-Fixable Issues
 
 Run these commands to fix some issues automatically:
-- `dotnet format` - Fix C# formatting
+- `dotnet format whitespace . --folder --include {files}` - Fix C# formatting
 - `npx eslint --fix {files}` - Fix TypeScript lint issues
 - ADR check: `/adr-check` for full compliance scan
 ````

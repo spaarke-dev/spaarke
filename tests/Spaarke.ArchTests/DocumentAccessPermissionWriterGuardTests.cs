@@ -85,6 +85,12 @@ public class DocumentAccessPermissionWriterGuardTests
             "with the most restrictive OWN value of their source documents (unreadable = Restricted), only Limited or " +
             "Restricted, always with the NON-provisional AccessInheritance.OwnNarrowing(level) record in the same create — an " +
             "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
+            "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
+            "created filed like their Resolved email. The value comes only from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
+            "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
+            "unfiled with none of it written (condition 5)."),
     };
 
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]
@@ -124,7 +130,7 @@ public class DocumentAccessPermissionWriterGuardTests
     public void OnlyTheApprovedWritersWriteADocumentsAccessPermission()
     {
         var sites = SourceScan.ServerSourceFiles()
-            .SelectMany(f => WritesIn(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f)))
+            .SelectMany(f => WritesIn(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f)))
             .ToList();
 
         // Non-vacuity: the approved writers are seen writing (every other listed member is held by the STALE check).
@@ -159,7 +165,7 @@ public class DocumentAccessPermissionWriterGuardTests
     public void EveryConstantHoldingTheColumnIsMatchedByTheScan()
     {
         var found = SourceScan.ServerSourceFiles()
-            .SelectMany(f => AliasesIn(File.ReadAllLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
+            .SelectMany(f => AliasesIn(SourceScan.ReadLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
             .ToList();
 
         Assert.NotEmpty(found);

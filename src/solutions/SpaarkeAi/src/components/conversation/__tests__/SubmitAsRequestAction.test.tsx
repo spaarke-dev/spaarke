@@ -80,7 +80,7 @@ const submitButton = () => screen.getByTestId('submit-as-request-submit');
 
 function keyOf(fetchMock: FetchMock, call: number): string {
   const init = fetchMock.mock.calls[call][1] as RequestInit;
-  return (init.headers as Record<string, string>)['Idempotency-Key'];
+  return (init.headers as Record<string, string>)['X-Idempotency-Key'];
 }
 
 beforeAll(() => {
@@ -142,7 +142,7 @@ describe('SubmitAsRequestAction', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('posts the session and file ids to /api/intake/requests with one Idempotency-Key, and never the file name', async () => {
+  it('posts the session and file ids to /api/intake/requests with one X-Idempotency-Key, and never the file name', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(accepted());
     const session = nextSession();

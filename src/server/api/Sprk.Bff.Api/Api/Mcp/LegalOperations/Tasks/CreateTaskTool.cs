@@ -111,13 +111,15 @@ internal sealed class CreateTaskTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: creating one Spaarke to-do or task (a Spaarke event) for the signed-in user, optionally filed under a matter or "
-        + "project (regardingRecordType 1 for a matter, 0 for a project, plus regardingRecordId). Needs a subject and an idempotencyKey "
-        + "you make up once per task and send again unchanged on a retry, so a retry never creates a second task. Optional: a "
-        + "description, a dueDate (yyyy-MM-dd) and a priority. It answers the task's id and a link that opens it in Spaarke. The user "
-        + "may only file a task under a record they can read and attach to. Use it whenever the user asks to create, add or "
-        + "be reminded of a Spaarke task or to-do: it applies Spaarke's filing and access rules, which writing records directly skips. Not for: calendar meetings or Outlook events; listing or "
-        + "opening tasks (use spaarke_list_tasks, spaarke_get_task); completing a task (use spaarke_complete_task).";
+        "Use for: creating a task, to-do or reminder in Spaarke for the signed-in user. Call it whenever the user asks to create, add "
+        + "or set up a task or to-do, or to be reminded to do something, above all on a matter or project (\"create a task on matter "
+        + "…\", \"add a to-do …\", \"remind me to … by Monday\"). This is Spaarke's task-creation tool: it files the task under the "
+        + "matter and applies Spaarke's access rules. For a matter named by number or name, get its id from spaarke_find_records "
+        + "first. Needs a subject and an idempotencyKey you make up once per task and send again unchanged on a retry, so a retry never "
+        + "creates a second task. Optional: a description, a dueDate (yyyy-MM-dd), a priority, and the record to file it under "
+        + "(regardingRecordType matter or project, plus regardingRecordId). It answers the task's id and a link. Not for: calendar meetings or "
+        + "Outlook events; listing or opening tasks (use spaarke_list_tasks, spaarke_get_task); completing a task (use "
+        + "spaarke_complete_task).";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
@@ -141,20 +143,10 @@ internal sealed class CreateTaskTool : McpToolDefinition
                 ["type"] = "string",
                 ["description"] = "Optional: the day the task is due, as yyyy-MM-dd.",
             },
-            [PriorityArgument] = new JsonObject
-            {
-                ["type"] = "integer",
-                ["enum"] = new JsonArray(EventPriority.All.Select(p => (JsonNode)JsonValue.Create(p.Value)!).ToArray()),
-                ["description"] = "Optional: the task's priority: "
-                    + string.Join(", ", EventPriority.All.Select(p => $"{p.Value} = {p.Label}")) + ".",
-            },
-            [RegardingRecordTypeArgument] = new JsonObject
-            {
-                ["type"] = "integer",
-                ["minimum"] = 0,
-                ["maximum"] = 7,
-                ["description"] = "Optional: the kind of record to file the task under: 0 project, 1 matter, 2 invoice, 3 analysis, 4 account, 5 contact, 6 work assignment, 7 budget. Send it with regardingRecordId.",
-            },
+            // Labels, not integer codes: Copilot Chat left this tool out of its callable tools while these two were integers (finding F6).
+            [PriorityArgument] = TaskToolSupport.LabelSchema(TaskToolSupport.PriorityLabels, "Optional: the task's priority."),
+            [RegardingRecordTypeArgument] = TaskToolSupport.LabelSchema(
+                TaskToolSupport.RegardingTypeLabels, "Optional: the kind of record to file the task under. Send it with regardingRecordId."),
             [RegardingRecordIdArgument] = new JsonObject
             {
                 ["type"] = "string",
@@ -179,7 +171,7 @@ internal sealed class CreateTaskTool : McpToolDefinition
             {
                 Services = services,
                 Name = ToolName,
-                Title = "Create a task",
+                Title = "Create a Spaarke task, to-do or reminder",
                 Description = Description,
                 ReadOnly = false,
                 Destructive = false,
@@ -364,7 +356,8 @@ internal sealed class CreateTaskTool : McpToolDefinition
 
     /// <summary>
     /// The closed argument set: <c>subject</c> and <c>idempotencyKey</c> required text; <c>description</c> optional text; <c>dueDate</c>
-    /// optional <c>yyyy-MM-dd</c>; <c>priority</c> and <c>regardingRecordType</c> optional integers; <c>regardingRecordId</c> optional GUID text.
+    /// optional <c>yyyy-MM-dd</c>; <c>priority</c> and <c>regardingRecordType</c> optional labels (<see cref="TaskToolSupport.TryReadLabel"/>; a
+    /// whole number is still read); <c>regardingRecordId</c> optional GUID text.
     /// Anything else is refused with the fix, never ignored. Values the capability judges (a priority's value, a regarding type's range, a
     /// type without an id) are passed on, so REST's rules and texts stay the only ones.
     /// </summary>
@@ -374,7 +367,8 @@ internal sealed class CreateTaskTool : McpToolDefinition
         input = null!;
         error = null;
         var fix = $"{ToolName} takes {SubjectArgument} (text) and {IdempotencyKeyArgument} (text), and optionally {DescriptionArgument} (text), "
-                  + $"{DueDateArgument} (yyyy-MM-dd), {PriorityArgument} (integer), {RegardingRecordTypeArgument} (integer) and "
+                  + $"{DueDateArgument} (yyyy-MM-dd), {PriorityArgument} ({LabelList(TaskToolSupport.PriorityLabels)}), "
+                  + $"{RegardingRecordTypeArgument} ({LabelList(TaskToolSupport.RegardingTypeLabels)}) and "
                   + $"{RegardingRecordIdArgument} (id). Send the call again with just those.";
         if (arguments is null || arguments.Keys.Any(k => !Arguments.Contains(k, StringComparer.Ordinal)))
         {
@@ -426,9 +420,10 @@ internal sealed class CreateTaskTool : McpToolDefinition
             dueDate = parsed;
         }
 
-        if (!TryInt(arguments, PriorityArgument, out var priority) || !TryInt(arguments, RegardingRecordTypeArgument, out var regardingType))
+        if (!TryLabel(arguments, PriorityArgument, TaskToolSupport.PriorityLabels, out var priority)
+            || !TryLabel(arguments, RegardingRecordTypeArgument, TaskToolSupport.RegardingTypeLabels, out var regardingType))
         {
-            error = TaskToolSupport.InvalidArgument($"'{PriorityArgument}' and '{RegardingRecordTypeArgument}' must be whole numbers. {fix}", http);
+            error = TaskToolSupport.InvalidArgument($"'{PriorityArgument}' and '{RegardingRecordTypeArgument}' must each be one of their labels. {fix}", http);
             return false;
         }
 
@@ -489,7 +484,11 @@ internal sealed class CreateTaskTool : McpToolDefinition
         return true;
     }
 
-    private static bool TryInt(IDictionary<string, JsonElement> arguments, string name, out int? value)
+    private static string LabelList(IReadOnlyList<(string Label, int Value)> labels) => string.Join(", ", labels.Select(l => l.Label));
+
+    /// <summary>An optional label argument (<see cref="TaskToolSupport.TryReadLabel"/>): absent is null; present must read.</summary>
+    private static bool TryLabel(
+        IDictionary<string, JsonElement> arguments, string name, IReadOnlyList<(string Label, int Value)> labels, out int? value)
     {
         value = null;
         if (!IsPresent(arguments, name, out var element))
@@ -497,7 +496,7 @@ internal sealed class CreateTaskTool : McpToolDefinition
             return true;
         }
 
-        if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out var number))
+        if (!TaskToolSupport.TryReadLabel(element, labels, out var number))
         {
             return false;
         }

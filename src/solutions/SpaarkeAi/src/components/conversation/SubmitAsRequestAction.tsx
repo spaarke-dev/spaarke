@@ -49,9 +49,10 @@ import {
   Option,
   Text,
   makeStyles,
+  shorthands,
   tokens,
 } from '@fluentui/react-components';
-import { SendRegular } from '@fluentui/react-icons';
+import { ArrowRightRegular } from '@fluentui/react-icons';
 import type { AuthenticatedFetchFn } from '@spaarke/auth';
 import { buildRecordUrl } from '@spaarke/ui-components';
 import {
@@ -119,6 +120,32 @@ const useStyles = makeStyles({
   row: {
     display: 'flex',
     justifyContent: 'flex-start',
+  },
+  // The same card as the suggested next-step actions under the conversation (ConsumerChips.tsx chip), so "Submit as a request" reads
+  // as one of them (owner, 2026-12-09 A1). Tokens only (ADR-021).
+  action: {
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorBrandForeground2,
+    border: `1px solid ${tokens.colorBrandStroke2}`,
+    padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalM}`,
+    fontWeight: tokens.fontWeightRegular,
+    boxShadow: tokens.shadow2,
+    ':hover': {
+      backgroundColor: tokens.colorBrandBackground2Hover,
+      color: tokens.colorBrandForeground2Hover,
+      boxShadow: tokens.shadow4,
+    },
+    ':hover:active': {
+      backgroundColor: tokens.colorBrandBackground2Pressed,
+      color: tokens.colorBrandForeground2Pressed,
+    },
+    ':disabled': {
+      backgroundColor: tokens.colorNeutralBackgroundDisabled,
+      color: tokens.colorNeutralForegroundDisabled,
+      boxShadow: 'none',
+      ...shorthands.borderColor(tokens.colorNeutralStrokeDisabled),
+    },
   },
   content: {
     display: 'flex',
@@ -253,9 +280,12 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
     <div className={styles.root} data-testid="submit-as-request-action">
       <div className={styles.row}>
         <Button
-          appearance="subtle"
-          icon={<SendRegular />}
-          iconPosition="before"
+          className={styles.action}
+          appearance="secondary"
+          size="small"
+          shape="rounded"
+          icon={<ArrowRightRegular />}
+          iconPosition="after"
           onClick={handleOpen}
           disabled={inFlight}
           data-testid="submit-as-request-button"

@@ -48,6 +48,11 @@ name: CI
 on:
   pull_request:
     branches: [master]
+    # ready_for_review: draft PRs skip Tier 1 and Tier 2 (cost, 2026-12-09; see `tier1`), so
+    # marking a PR ready must start the run that decides the required check. The other three
+    # are GitHub's default types. A draft cannot be merged, so its green Router (Tier 1
+    # skipped) never lets anything in; the ready_for_review run replaces it.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [master]
   merge_group:
@@ -116,10 +121,19 @@ jobs:
   # Runs unconditionally on every event. Emits boolean outputs consumed by
   # downstream tier jobs' `if:` conditions. Designed to complete in <10s.
   # ==========================================================================
+  #
+  # START DELAY (2026-12-09, Actions cost): on pull_request events classify first waits
+  # PR_START_DELAY_SECONDS. Sessions often push to a PR several times within minutes; each
+  # push used to start a full run (~220 runner-minutes) that the next push cancelled partway,
+  # and half of all billed minutes on 2026-12-08 were such cancelled runs. A push that lands
+  # during the wait cancels this run (concurrency group = PR number) while it is still only a
+  # cheap sleeping job. Push to master and merge_group start at once.
   classify:
     name: Classify Diff
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
+    env:
+      PR_START_DELAY_SECONDS: 300
     outputs:
       bff: ${{ steps.filter.outputs.bff }}
       dotnet_tests: ${{ steps.filter.outputs.dotnet_tests }}
@@ -129,6 +143,11 @@ jobs:
       provisioning_prereqs: ${{ steps.filter.outputs.provisioning_prereqs }}
       docs_only: ${{ steps.docs-only-flag.outputs.value }}
     steps:
+      - name: Start delay (pull requests only; a newer push cancels this run cheaply)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: sleep "$PR_START_DELAY_SECONDS"
+
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -302,11 +321,18 @@ jobs:
   # ==========================================================================
   # Reusable workflow call. Skipped only on docs_only diffs. Tier 1 IS the
   # blocking surface. Per spec NFR-01: p95 ≤ 3 min.
+  #
+  # DRAFT PRs SKIP IT (2026-12-09, owner decision on Actions cost after the repo went
+  # private). Sessions push to open PRs many times while work is in progress, and each push
+  # started a full run that the next push cancelled: half of all billed minutes on
+  # 2026-12-08 were cancelled runs. A draft cannot be merged, and marking it ready
+  # (`ready_for_review`, see `on:`) starts the run that decides the required check.
+  # `github.event.pull_request` is null on push / merge_group, so those always run.
   # ==========================================================================
   tier1:
     name: Tier 1 (Blocking)
     needs: classify
-    if: needs.classify.outputs.docs_only != 'true'
+    if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true
     uses: ./.github/workflows/ci-tier1-blocking.yml
     secrets: inherit
     with:
@@ -355,11 +381,23 @@ jobs:
   # (non-blocking) per spec FR-A03 — handled by `allowed-skips: tier2` in
   # the router-result gate below, so Tier 2 failures or skips DO NOT block.
   # Per spec NFR-02: p95 ≤ 8 min.
+  #
+  # COST TRIM (2026-12-09, owner decision after the repo went private and Actions minutes
+  # became billed — ~23,000 runner-minutes on 2026-12-08):
+  #   * Unit tests still run on every PR and every master push (the owner kept them: tests
+  #     are how sessions code accurately), but the shards now run on ubuntu-latest
+  #     (see `full-unit-tests-shard` in ci-tier2-advisory.yml), about half the cost.
+  #   * On push to master, ONLY the unit tests run (they feed master-ci-alert.yml's
+  #     `tier2-master/full-unit-tests` alert and catch two PRs that pass alone but break
+  #     together). Format, lint, ADR compliance, markdown, Last-Reviewed and plugin size
+  #     already ran on the PR, so re-running them after each merge was pure duplication.
+  #   * Not on draft PRs (see `tier1`).
+  #   * PR runs wait PR_START_DELAY_SECONDS first (see `classify`).
   # ==========================================================================
   tier2:
     name: Tier 2 (Advisory)
     needs: classify
-    if: needs.classify.outputs.docs_only != 'true'
+    if: needs.classify.outputs.docs_only != 'true' && github.event.pull_request.draft != true
     uses: ./.github/workflows/ci-tier2-advisory.yml
     secrets: inherit
     with:
@@ -376,14 +414,20 @@ jobs:
       # Pattern: conditional → `${{ (cond) && 'true' || 'false' }}` (ternary
       # returns string literal). Always-on → `${{ 'true' }}` (explicit string
       # expression).
-      run-lint: ${{ (needs.classify.outputs.spaarke_ai == 'true' || needs.classify.outputs.bff == 'true') && 'true' || 'false' }}
-      run-format: ${{ 'true' }}
+      # On push to master every toggle except run-unit-tests is 'false' (see the comment above `tier2`).
+      run-lint: ${{ github.event_name != 'push' && (needs.classify.outputs.spaarke_ai == 'true' || needs.classify.outputs.bff == 'true') && 'true' || 'false' }}
+      run-format: ${{ github.event_name != 'push' && 'true' || 'false' }}
       # dotnet_tests (a superset of bff), not bff: see the filter's comment in `classify`. bff still drives lint and plugin-size.
       run-unit-tests: ${{ needs.classify.outputs.dotnet_tests == 'true' && 'true' || 'false' }}
-      run-adr-compliance: ${{ 'true' }}
-      run-markdown: ${{ 'true' }}
-      run-last-reviewed: ${{ 'true' }}
-      run-plugin-size: ${{ needs.classify.outputs.bff == 'true' && 'true' || 'false' }}
+      # ONE full arch-test run per PR (2026-12-09, owner-approved; bff-test-host-sharing-r1 design §13, R4): Tier 1
+      # `arch-tests` runs the full Spaarke.ArchTests suite BLOCKING on every run where Tier 2 runs (same `if:`), so Tier 2's
+      # `adr-compliance` ran the same 3,126 tests a second time, advisory (continue-on-error), at ~6-13 runner-minutes a
+      # PR, and could never fail a build. Its row in the Tier 2 report now points at Tier 1. The job stays in
+      # ci-tier2-advisory.yml for a manual or other caller that sets this input to 'true'.
+      run-adr-compliance: ${{ 'false' }}
+      run-markdown: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      run-last-reviewed: ${{ github.event_name != 'push' && 'true' || 'false' }}
+      run-plugin-size: ${{ github.event_name != 'push' && needs.classify.outputs.bff == 'true' && 'true' || 'false' }}
 
   # ==========================================================================
   # JOB 4 — Router: THE single required status check (`CI / Router`)

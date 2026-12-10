@@ -104,12 +104,12 @@ public class AccessInheritanceUntilReturnMarkerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var forged = ForgedMarkerWrites(File.ReadAllText(file), relative == RecordFile);
+            var forged = ForgedMarkerWrites(SourceScan.ReadText(file), relative == RecordFile);
             if (forged != 0)
                 problems.Add($"{relative}: {forged} write(s) of OwnUntilReturn outside {Factory} (and Parse's read-back, {KeepMethod})");
         }
 
-        var recordSource = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, RecordFile.Replace('/', Path.DirectorySeparatorChar)));
+        var recordSource = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, RecordFile.Replace('/', Path.DirectorySeparatorChar)));
         Assert.True(
             DocumentCreateStagesCommunicationFieldsGuardTests.MethodBody(recordSource, Factory) is { } factory
             && SetTrue.Matches(factory).Count == 1,
@@ -126,14 +126,14 @@ public class AccessInheritanceUntilReturnMarkerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var outside = FactoryCallsOutsideTheApprovedCallers(File.ReadAllText(file), relative, FactoryCallers);
+            var outside = FactoryCallsOutsideTheApprovedCallers(SourceScan.ReadText(file), relative, FactoryCallers);
             if (outside != 0)
                 problems.Add($"{relative}: {outside} call(s) of {Factory} outside an approved caller");
         }
 
         foreach (var (file, method, _) in FactoryCallers)
         {
-            var source = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar)));
+            var source = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar)));
             Assert.True(
                 DocumentCreateStagesCommunicationFieldsGuardTests.MethodBody(source, method) is { } body && FactoryCall.Matches(body).Count == 1,
                 $"{file} {method} should call {Factory} once: the scan lost its signal, or the entry is stale.");

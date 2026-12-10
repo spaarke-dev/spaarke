@@ -82,13 +82,14 @@ internal sealed class ListTasksTool : McpToolDefinition
 
     /// <summary>The description the model reads (at most 1,024 characters, "use for / not for").</summary>
     internal const string Description =
-        "Use for: listing the signed-in user's Spaarke to-dos and tasks (Spaarke events: work items with a due date, such as filings, "
-        + "follow-ups and reviews that the user owns, is assigned or created): each task's subject, due date, status, priority and the "
-        + "matter or project it is regarding, and its id to open it with spaarke_get_task. Filter by status (open, completed or "
-        + "cancelled), priority, a due date range (yyyy-MM-dd), or the record it is regarding (regardingRecordType 1 for a matter, 0 for "
-        + "a project, plus regardingRecordId); up to 100 per page, pageNumber for more. Use it when the user asks which tasks or to-dos they have, "
-        + "which are due, overdue or open, or which are filed on a matter (its id from spaarke_find_records). Not for: calendar meetings or Outlook events; "
-        + "the Decide lane (use spaarke_show_decisions); creating or completing a task.";
+        "Use for: the signed-in user's tasks and to-dos in Spaarke. Call it when the user asks what tasks or to-dos they have, what is "
+        + "due today or this week, what is overdue, which filing deadlines or follow-ups are coming up, or which tasks are on a matter. "
+        + "For a matter named by number or name, get its id from spaarke_find_records first, then call this tool with it. It answers "
+        + "each task's subject, due date, status, priority, the matter or project it is regarding, and its id for spaarke_get_task. "
+        + "Filters: status (open, completed or cancelled), priority, a due date range (yyyy-MM-dd), and the record it is regarding "
+        + "(regardingRecordType matter or project, plus regardingRecordId); up to 100 per page, pageNumber for more. "
+        + "Not for: calendar meetings or Outlook events; portfolio totals (use spaarke_get_portfolio); the Decide lane (use "
+        + "spaarke_show_decisions); creating or completing a task (use spaarke_create_task, spaarke_complete_task).";
 
     private static readonly JsonElement InputSchema = JsonSerializer.SerializeToElement(new JsonObject
     {
@@ -101,13 +102,8 @@ internal sealed class ListTasksTool : McpToolDefinition
                 ["enum"] = new JsonArray(Statuses.Select(s => (JsonNode)JsonValue.Create(s)!).ToArray()),
                 ["description"] = "Only tasks in this state. Leave out for every state. Use 'open' for the user's outstanding to-dos.",
             },
-            [PriorityArgument] = new JsonObject
-            {
-                ["type"] = "integer",
-                ["enum"] = new JsonArray(EventPriority.All.Select(p => (JsonNode)JsonValue.Create(p.Value)!).ToArray()),
-                ["description"] = "Only tasks of this priority: "
-                    + string.Join(", ", EventPriority.All.Select(p => $"{p.Value} = {p.Label}")) + ".",
-            },
+            // Labels, not integer codes: Copilot Chat left this tool out of its callable tools while these two were integers (finding F6).
+            [PriorityArgument] = TaskToolSupport.LabelSchema(TaskToolSupport.PriorityLabels, "Only tasks of this priority."),
             [DueDateFromArgument] = new JsonObject
             {
                 ["type"] = "string",
@@ -118,13 +114,8 @@ internal sealed class ListTasksTool : McpToolDefinition
                 ["type"] = "string",
                 ["description"] = "Only tasks due on or before this date, as yyyy-MM-dd.",
             },
-            [RegardingRecordTypeArgument] = new JsonObject
-            {
-                ["type"] = "integer",
-                ["minimum"] = 0,
-                ["maximum"] = 7,
-                ["description"] = "The kind of record the tasks are filed under: 0 project, 1 matter, 2 invoice, 3 analysis, 4 account, 5 contact, 6 work assignment, 7 budget.",
-            },
+            [RegardingRecordTypeArgument] = TaskToolSupport.LabelSchema(
+                TaskToolSupport.RegardingTypeLabels, "The kind of record the tasks are filed under. Send it with regardingRecordId."),
             [RegardingRecordIdArgument] = new JsonObject
             {
                 ["type"] = "string",
@@ -155,7 +146,7 @@ internal sealed class ListTasksTool : McpToolDefinition
             {
                 Services = services,
                 Name = ToolName,
-                Title = "List my tasks",
+                Title = "List my Spaarke tasks and to-dos",
                 Description = Description,
                 ReadOnly = true,
                 Idempotent = true,
@@ -316,11 +307,11 @@ internal sealed class ListTasksTool : McpToolDefinition
                     to = ok ? t : null;
                     break;
                 case PriorityArgument:
-                    ok = TryInt(element, out var p);
+                    ok = TaskToolSupport.TryReadLabel(element, TaskToolSupport.PriorityLabels, out var p);
                     priority = ok ? p : null;
                     break;
                 case RegardingRecordTypeArgument:
-                    ok = TryInt(element, out var rt);
+                    ok = TaskToolSupport.TryReadLabel(element, TaskToolSupport.RegardingTypeLabels, out var rt);
                     regardingType = ok ? rt : null;
                     break;
                 case PageNumberArgument:

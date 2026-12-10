@@ -2501,7 +2501,9 @@ public sealed class ExternalRecordDocumentRoutesTests : IClassFixture<ExternalRe
                         entity is "sprk_servicerequest" or "sprk_invoice" or "sprk_document"
                             ? EntitySecurability.NotSecurable
                             : EntitySecurability.Securable);
+                registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
                 var records = new Mock<IGenericEntityService>();
+
                 records.Setup(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) => RecordRow(entity, id));
 

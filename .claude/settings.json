@@ -35,6 +35,11 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-gh-pr-files.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-dotnet-format-workspace.py\"",
+            "timeout": 5
           }
         ]
       },
@@ -55,7 +60,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"${CLAUDE_PROJECT_DIR}\" && bash scripts/quality/post-edit-lint.sh"
+            "command": "cd \"${CLAUDE_PROJECT_DIR}\" && bash scripts/quality/post-edit-lint.sh",
+            "async": true
           }
         ]
       },

@@ -56,7 +56,7 @@ public class EventsCapabilityCoreCallerGuardTests
         var allowedCalls = 0;
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var code = SourceScan.CodeText(File.ReadAllLines(file));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(file));
             var found = ViolationsIn(code);
             if (found.Count == 0)
             {

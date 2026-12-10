@@ -10,6 +10,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Tests.Integration.Contract.Signals;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizationHost;
@@ -39,8 +40,14 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
     // ── The frozen bodies (recorded 2026-12-02 on 82c75f0a70, before the extraction) ─────────────────────────
 
+    /// <summary>
+    /// The success body, re-recorded 2026-12-09 (bff-performance-r1 task 021, owner decision #d021): the ONE intended change is
+    /// <c>archivalWarning</c>, from a string (the inline .eml archive's failure text on this host) to null. The host's queue now
+    /// answers, as production's does, so the email's post-send work (the .eml archive among it) is queued: <c>archivedDocumentId</c>
+    /// and <c>archivalWarning</c> are both null, meaning "archive pending". Every other member, value and the order are unchanged.
+    /// </summary>
     private const string SentBody =
-        """{"communicationId":"<guid-1>","graphMessageId":"<volatile>","status":659490002,"sentAt":"<volatile>","from":"noreply@contoso.com","correlationId":"<volatile>","archivedDocumentId":null,"archivalWarning":"<volatile>","attachmentCount":0,"attachmentRecordWarning":null}""";
+        """{"communicationId":"<guid-1>","graphMessageId":"<volatile>","status":659490002,"sentAt":"<volatile>","from":"noreply@contoso.com","correlationId":"<volatile>","archivedDocumentId":null,"archivalWarning":null,"attachmentCount":0,"attachmentRecordWarning":null}""";
 
     private const string NoRecipientBody =
         """{"type":"https://spaarke.com/errors/VALIDATION_ERROR","title":"Validation Error","detail":"At least one recipient (To) is required.","status":400,"correlationId":"<volatile>","extensions":{"code":"VALIDATION_ERROR","correlationId":"<volatile>"}}""";
@@ -82,6 +89,8 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
         await AssertFrozenAsync(response, 200, "application/json; charset=utf-8", SentBody, generatedGuids: true);
         _host.EmailSender.Sent.Should().ContainSingle();
+        _host.SubmittedJobs.Should().ContainSingle(j => j.JobType == CommunicationPostSendJobHandler.JobTypeName,
+            "the body records the queued shape (task 021, #d021)");
     }
 
     // ── a 400 the service raises ─────────────────────────────────────────────────────────────────────────────
@@ -227,12 +236,12 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
 
     /// <summary>
     /// Success-body members whose VALUE changes per run, beyond <see cref="GoldenContract.VolatileFields"/>: <c>sentAt</c> (the clock),
-    /// <c>graphMessageId</c> (the per-request correlation id: Graph sendMail returns no message id) and <c>archivalWarning</c> (the
-    /// after-send .eml archive's failure text, which on this host comes from its <c>IDataverseService</c> double, not from the route).
-    /// The members themselves, their order and every other value stay pinned.
+    /// <c>graphMessageId</c> (the per-request correlation id: Graph sendMail returns no message id). Task 021 (#d021): <c>archivalWarning</c>
+    /// left this set; with the archive queued its value is a fixed null, so it is pinned like every other member. The members
+    /// themselves, their order and every other value stay pinned.
     /// </summary>
     private static readonly Regex VolatileSuccessMembers = new(
-        "(\"(?:sentAt|graphMessageId|archivalWarning)\"\\s*:\\s*)\"[^\"]*\"", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        "(\"(?:sentAt|graphMessageId)\"\\s*:\\s*)\"[^\"]*\"", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>Status, Content-Type and the normalised body, exactly.</summary>
     private static async Task AssertFrozenAsync(

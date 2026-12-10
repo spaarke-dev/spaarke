@@ -3,7 +3,7 @@
  *
  * spaarke-intake-pipeline-r1 task 022 (FR-14): the Console's call to `POST /api/intake/requests`, which turns
  * ONE file the user uploaded into their chat session into one `sprk_servicerequest` and one intake run, once
- * per `Idempotency-Key`.
+ * per `X-Idempotency-Key`.
  *
  * - One key per click. The caller (`SubmitAsRequestAction`) mints it with {@link newIdempotencyKey} when the user
  *   presses Submit and passes the SAME key again when it retries that click after a transient failure
@@ -24,7 +24,7 @@ import { buildBffApiUrl, isApiError, problemOf, type AuthenticatedFetchFn } from
 export const INTAKE_SUBMIT_PATH = '/api/intake/requests';
 
 /** The header that names one click. */
-export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+export const IDEMPOTENCY_HEADER = 'X-Idempotency-Key';
 
 /** `sprk_servicerequest.sprk_requesttype` value of NDA review — the only type the Console door accepts besides "none". */
 export const NDA_REQUEST_TYPE = 100000000;

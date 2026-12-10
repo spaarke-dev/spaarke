@@ -674,6 +674,25 @@ az webapp log tail \
 4. Wait 60 seconds
 5. Verify communication record is created but NO document archive is created (archival skipped)
 
+#### Test Outbound Send (post-send work is queued)
+
+Since bff-performance-r1 (FR-01), `POST /api/communications/send` returns as soon as an email is sent and recorded. Before the
+response, the request creates the `sprk_communication` row, stamps its Internet-Message-Id, sets its thread, and creates the
+`sprk_communicationattachment` rows. The rest runs a few seconds later in the `CommunicationPostSend` background job (app-only, on the
+main jobs queue): the `.eml` archive, the attachment documents (only when **Archive to SharePoint** was asked for), enrichment, the
+participant index and the communication-arrived notification. The archived `.eml` holds exactly the attachment versions that were sent.
+
+1. Send an email with an attachment, filed to a matter, from the Console or the matter form
+2. The response shows `archivedDocumentId: null` and `archivalWarning: null`: the archive has been queued, not skipped (when the
+   sending account's **Archive Outgoing Opt In** is No, `archivalWarning` still says archival was skipped, as before)
+3. The email appears on the matter's timeline at once (its thread is set before the response)
+4. Within a minute, **Documents** shows the `.eml` (and, with **Archive to SharePoint**, one document per attachment)
+5. If the archive cannot be made after the job's retries, the sender gets one bell: "An email you sent was not saved to SharePoint"
+
+If the job cannot be queued within 2 seconds, the request runs the same work inline and the response carries `archivedDocumentId`
+and `archivalWarning` as before. Message sends, the bulk send route, the MCP send tool, system mail and server sends with in-memory
+attachments keep their post-send work inline.
+
 ---
 
 ## Phase 6: Server-Side Sync Retirement

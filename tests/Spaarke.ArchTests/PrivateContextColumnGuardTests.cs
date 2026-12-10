@@ -365,7 +365,7 @@ public class PrivateContextColumnGuardTests
     private static List<(string File, IReadOnlyList<string> Lines)> ServerFiles() =>
         SourceScan.ServerSourceFiles()
             .Where(f => !f.Replace('\\', '/').Contains(".Tests/", StringComparison.Ordinal))
-            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: (IReadOnlyList<string>)File.ReadAllLines(f)))
+            .Select(f => (File: SourceScan.Relative(f).Replace('\\', '/'), Lines: (IReadOnlyList<string>)SourceScan.ReadLines(f)))
             .ToList();
 
     private static IReadOnlyList<string> Lines(string source) => source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();

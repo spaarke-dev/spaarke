@@ -1,0 +1,118 @@
+# Defer / Issue Tracking — bff-performance-r1
+
+> **Source of truth** for deferred work + newly-discovered issues in this project.
+> Each entry has a paired GitHub Issue. See `/project-defer-issue-tracking` skill for the protocol.
+>
+> **Rollup view**: `gh issue list --label bff-performance-r1`
+
+---
+
+## Open (in priority order)
+
+### ISS-001 — Grid overview chat tool skips the table-name check the other chat tool handlers apply
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 011 review (request-scoped chat metadata reads) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3977 |
+
+**Description**
+
+Pre-existing and outside this project's scope. In `GridOverviewHandler.cs` the root entity name is taken from a saved grid's FetchXML and used to build a Dataverse metadata read without the logical-name check and normalisation that the other chat tool handlers apply to table names before they read metadata. The behaviour gap: an unexpected name in a saved grid configuration does not produce the same clear "unknown table" outcome as it does in the other handlers. Severity: low; no user-visible fault known.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/GridOverviewHandler.cs:335` (target entity chosen from the FetchXML root)
+- `src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/GridOverviewHandler.cs:347` (metadata read built from that name)
+
+**Suggested fix** (if known)
+
+Route the name through the same validation the other handlers use, and add a test for the unexpected-name case.
+
+**Estimated effort**: 1-2 hours
+**Blockers**: none
+**Related**: task 011 (`notes/task-011-notes.md`)
+
+### ISS-002 — "Save to SharePoint" on a sent email archives an .eml without its attachments
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | soon |
+| **Filed** | 2026-12-09 |
+| **Source** | Task 021 independent review (finding 1) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3986 |
+
+**Description**
+
+Pre-existing (master has the same code) and outside task 021's touched path. The on-demand archive of a communication
+(`ArchiveExistingAsync` without sent attachments, used by "Save to SharePoint") builds the `.eml` attachments from the
+`sprk_communicationattachment` rows and skips any row without `sprk_graphitemid`. The rows an outgoing send creates carry only
+`sprk_document`, so for a sent email every attachment is skipped and the `.eml` is saved without them, with no message.
+Scenario: a queued archive of an interactive send with attachments fails at once (a recorded version cannot be read); the bell
+says "Open the email and choose Save to SharePoint"; the user does, and gets an `.eml` without the attachments that were sent.
+Since task 021 every interactive send with attachments can reach this bell, so the path is used more.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` `FetchEmlAttachmentsForEmbedAsync` (the `sprk_graphitemid` skip)
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` `CreateAttachmentRecordsAsync` (outgoing rows name the document only)
+
+**Suggested fix** (if known)
+
+For a row with `sprk_document` and no `sprk_graphitemid`, read the document's drive and item and embed it (the pointer check already
+takes the document id); add a test for an outgoing send's on-demand archive. Decide with the owner whether that archive should use the
+current file (the version sent may be gone; that is why the bell fired) and say so in the archived record.
+
+**Estimated effort**: 2-4 hours
+**Blockers**: none
+**Related**: task 020 (#archive-pin), task 021 (`notes/task-021-notes.md`)
+
+### ISS-003 — Document telemetry metrics are never exported to Application Insights
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-09 |
+| **Source** | Task 004 (found while registering the communication meter) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3994 |
+
+**Description**
+
+Pre-existing and outside this project's scope. The document telemetry class creates its own metrics meter, but the telemetry setup never registers that meter for export, so every metric recorded on it is created and dropped. The document metrics never appear in `customMetrics`, so nobody can chart or alert on them. Task 004 fixed the same gap for the communication meter (commit 21e43ea31a). Severity: low.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Infrastructure/DI/TelemetryModule.cs` (the list of registered meters)
+- `src/server/api/Sprk.Bff.Api/Telemetry/DocumentTelemetry.cs` (meter name "Sprk.Bff.Api.Document"; the name constant is private)
+
+**Suggested fix** (if known)
+
+Register the meter (make the name constant accessible, as the other telemetry classes do), after checking that its tags carry no user data and have bounded values; add a test that the meter is registered.
+
+**Estimated effort**: under 1 hour
+**Blockers**: none
+**Related**: task 004 (`notes/task-004-notes.md`)
+
+---
+
+## In Progress
+
+*None.*
+
+---
+
+## Closed (Done / Won't Fix / Superseded)
+
+*None.*
+
+---
+
+## Notes
+
+- IDs are sequential per kind: DEF-001, ... ISS-001, ...
+- ID never gets reused after closure.
