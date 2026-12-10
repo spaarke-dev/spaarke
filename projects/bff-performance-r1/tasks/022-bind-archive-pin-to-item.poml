@@ -4,7 +4,7 @@
     <title>Bind the post-send archive pin to the sent drive item (issue #4044)</title>
     <phase>2 Send tail</phase>
     <gate>after 020/021 (merged in #3999)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF .cs on the send/archive path (bff-api) and a queued job payload contract</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -98,4 +98,8 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-10. Each pinned attachment records the drive item the send read (CommunicationPostSendAttachment.DriveItemId, optional); the post-send job refuses (409 ATTACHMENT_VERSION_UNAVAILABLE, permanent, bell at once) when the row's item differs or the pin has none, after the container and row checks and before any byte is read. The row lookup, metadata read and pinned read the job runs no longer put exception text in their 502 details. 9 new tests (CommunicationPostSendTests.ArchivePin.cs, KEEP path data-mutation); 6 of them and the changed payload test failed before the change. Details, decisions, publish size and the out-of-scope ex.Message list: notes/task-022-notes.md.
+    rework: none task 022
+  </notes>
 </task>

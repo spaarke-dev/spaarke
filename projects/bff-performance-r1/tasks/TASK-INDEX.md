@@ -21,7 +21,7 @@
 | 033 | Overlap steps in every Create wizard Finish sequence | 3 | ✅ [done] | 032 | Group D | opus / high |
 | 034 | Back off the by-regarding poll and pause it under a modal | 3 | ✅ [done] | 021 | Group C | sonnet / high |
 | 040 | Deploy to dev through the uac-r2 gate | 4 | ✅ [done] | 003, 004, 010, 011, 012, 021, 030, 031, 033, 034 | serial | sonnet / high |
-| 022 | Bind the post-send archive pin to the sent drive item (see #4044) | 2 | 🔲 [open] | 020, 021 | serial | sonnet / xhigh |
+| 022 | Bind the post-send archive pin to the sent drive item (see #4044) | 2 | ✅ [done] | 020, 021 | serial | sonnet / xhigh |
 | 035 | Poll the Conversation Panel through the backed-off hook | 4 | ✅ [done] | 034 | serial | sonnet / high |
 | 041 | Re-measure on dev and apply the stop rules | 4 | ✅ [done] | 040 | serial | sonnet / high |
 | 090 | Project wrap-up | 5 | 🔲 [open] | 041 | serial | sonnet / high |
