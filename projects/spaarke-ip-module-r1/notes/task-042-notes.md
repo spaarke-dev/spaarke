@@ -75,5 +75,5 @@ Owner check: (a) Matter Management > IP Rights grid: "New IP Right" opens the Cr
 
 Rollback:
 - Code page: delete web resource `sprk_createiprightwizard` (it is new); no other page was touched.
-- Launchers: re-upload the previous copy (the live copy before the deploy equals master's `sprk_wizard_commands.js`; `git show master:src/client/webresources/js/sprk_wizard_commands.js` then `scripts/Deploy-WizardCommandsJs.ps1`).
+- Launchers: re-upload the copy saved before the deploy (`C:\tmp\ip-ribbons-backup-2026-12-10\sprk_wizard_commands.before.js`, the live content read just before the update) as the web resource content, then publish it.
 - Ribbon: the six tables had no customisation, so rollback is importing an `IpRibbons` ZIP with the empty `RibbonDiffXml` (the pre-merge export is saved at `C:\tmp\ip-ribbons-backup-2026-12-10\IpRibbons_backup_20261210_164236.zip`; the imported ZIP is `IpRibbons_modified_imported.zip` beside it), via `scripts/Import-SolutionScoped.ps1 -SolutionUniqueName IpRibbons`. Deleting the `IpRibbons` solution alone does not remove the ribbon layer.
