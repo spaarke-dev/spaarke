@@ -4,7 +4,8 @@
     <title>Matter Management: IP areas, patent and family forms with filing-type sections, views (FR-24)</title>
     <phase>1 Patents end to end (UI)</phase>
     <gate>012, 013, 014 and 016 complete</gate>
-    <status>not-started</status>
+    <status>completed-partial</status>
+    <notes>Partial 2026-12-10 on branch ip-r1/task-040. See notes/task-040-notes.md. Live in dev: 4 areas, 2 forms, 14 views, web resource, scoped publish. NOT met: criterion 5 (no signed-in browser, owner hand check listed) and criterion 7 date columns (columns arrive with task 050; re-run scripts/Deploy-IpMatterManagementUi.ps1 -Apply). Manual: add the IP tables to the app in the app designer (AddAppComponents is a no-op in dev). rework: none task 040</notes>
     <rigor>FULL</rigor>
     <rigor-reason>Adds a form script (.js web resource) and model-driven UI; frontend tag.</rigor-reason>
     <model-tier>sonnet</model-tier>
