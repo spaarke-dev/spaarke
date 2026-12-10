@@ -202,6 +202,10 @@ public partial class RouteAuthorizationGuardTests
             "/api/memory/pins/* — the caller's pins; create/update take a caller-chosen matter, checked AppendTo as the caller "
             + "before the write, and update/delete answer another user's pin exactly as an unknown one (task 166; sweep S-43, "
             + "S-68; owner round 12 item 4)."),
+        new GovernedFile("Api/AgentProfiles/AgentProfileEndpoints.cs", Scope.RouteLevelGate,
+            "/api/agent-profile/* — the profile page (specialist-legal-agents-contracts-r2 task 030). The /matter/{matterId} routes carry "
+            + "the credited AddRecordRouteAccessAuthorizationFilter on sprk_matters (Read to view, Write to change; no Read is the uniform "
+            + "404). The /person routes act on the token's own user only (no id names another user) and are waived below."),
         new GovernedFile("Api/Notifications/NotificationsEndpoints.cs", Scope.RouteLevelGate,
             "the caller's own notification negotiate, pending list and dismiss."),
 
@@ -1382,7 +1386,10 @@ public partial class RouteAuthorizationGuardTests
     // 161 -> 162 (2026-12-05, spaarke-intake-pipeline-r1 task 022, FR-14). Net +1: Api/Intake/IntakeSubmitEndpoints.cs ADDED --
     // POST /api/intake/requests (RouteLevelGate: the credited AddEndpointFilter<IntakeSubmitAuthorizationFilter>, the caller's own
     // chat session). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 162;
+    // 162 -> 163 (2026-12-10, specialist-legal-agents-contracts-r2 task 030). Net +1: Api/AgentProfiles/AgentProfileEndpoints.cs ADDED --
+    // /api/agent-profile/* (RouteLevelGate: the credited AddRecordRouteAccessAuthorizationFilter on the matter routes; the person routes
+    // are caller-scoped and waived). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 163;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -3771,6 +3778,19 @@ public partial class RouteAuthorizationGuardTests
             + "MemoryGovernanceEndpoints.cs:270, :279); an item of another subject is not addressable."),
         Permanent("DELETE /api/memory/user", PermanentBasis.CallerScopedOnly, "167",
             "Erases the caller's own memory subject (MemoryGovernanceEndpoints.cs:304, :316). Takes no id."),
+        Permanent("GET /api/agent-profile", PermanentBasis.CallerScopedOnly, "030",
+            "The caller's own profile: the layers are read for the systemuserid the token resolves to (AgentProfileEndpoints.cs:79 -> "
+            + "AgentProfileResolver/AgentProfileStore); the route takes no id."),
+        Permanent("PUT /api/agent-profile/person", PermanentBasis.CallerScopedOnly, "030",
+            "Writes only the person row of the token's own user (AgentProfileEndpoints.cs:127 -> AgentProfileWriter, which finds the row by "
+            + "sprk_owneruser = the resolved systemuserid and re-checks it); the route and body name no user."),
+        Permanent("POST /api/agent-profile/person/import", PermanentBasis.CallerScopedOnly, "030",
+            "Imports into the token's own person layer only (AgentProfileEndpoints.cs:177 -> AgentProfileWriter.ImportAsync); the route "
+            + "and body name no user."),
+        Permanent("POST /api/agent-profile/person/rollback", PermanentBasis.OwnerComparison, "030",
+            "Copies a version only when it belongs to the token's own person row (AgentProfileEndpoints.cs:157 -> "
+            + "AgentProfileWriter.RollbackAsync compares the version's profile to the caller's row); another user's version and an unknown "
+            + "one are the same VERSION_NOT_FOUND 404."),
         Permanent("GET /api/memory/pins", PermanentBasis.CallerScopedOnly, "167",
             "The caller's own pins: GetByUserAsync(tenantId, userId) from the token "
             + "(PinnedMemoryEndpoints.cs:210, :217)."),

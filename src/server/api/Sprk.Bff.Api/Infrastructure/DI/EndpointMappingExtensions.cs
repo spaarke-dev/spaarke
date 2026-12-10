@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.Admin;
+using Sprk.Bff.Api.Api.AgentProfiles;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Api.Events;
 using Sprk.Bff.Api.Api.Signals;
@@ -282,6 +283,8 @@ public static class EndpointMappingExtensions
             // §F.1 asymmetric-registration rule): AnalysisResultPersistence (this endpoint's
             // dependency) is registered only when this gate is ON (AnalysisServicesModule.cs).
             app.MapReviewMemoEndpoints();
+            // specialist-legal-agents-contracts-r2 task 030: the profile page. Inside the SAME compound gate: AgentProfileWriter is registered by AiModule.
+            app.MapAgentProfileEndpoints();
             app.MapPlaybookEndpoints();
             // MapAiPlaybookBuilderEndpoints removed 2026-07-07 (redesign-r1 task 050, FR-P4-04 server
             // leg): /api/ai/playbook-builder/* had zero client callers after task 053 deleted the

@@ -38,6 +38,7 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 ///  13. AddSingleton&lt;AgentProfileStore&gt;                — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — caller-scoped read of the profile layer rows (concrete; tests fake IDataverseService)
 ///  14. AddScoped&lt;AgentProfileResolver&gt;                 — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — the signed-in caller's compiled profile or a fail-closed refusal (Scoped: ICallerSystemUserResolver is)
 ///  15. AddScoped&lt;IAgentProfileToolAccess&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 011) — PublicContracts facade over line 14 for the MCP per-caller pre-filter (ADR-013)
+///  15a. AddScoped&lt;AgentProfileWriter&gt;                — ADR-010 (specialist-legal-agents-contracts-r2 task 030) — the profile page write path: person/matter put, rollback, import (ratchet-checked)
 ///  16. AddSingleton&lt;HeaderHasher&gt;                     — ADR-010 (specialist-legal-agents-contracts-r2 task 012) — hashes of the X-Microsoft-AI-* headers for run rows (NFR-02)
 ///  17. AddScoped&lt;ReviewIdentityService&gt;              — ADR-010 (specialist-legal-agents-contracts-r2 task 012) — review id + route code issue/check; gated side effect only after its run row (Scoped: PlaybookRunRecordStore is)
 ///  18. AddScoped&lt;IContractReviewAi, ContractReviewService&gt; — ADR-010 (specialist-legal-agents-contracts-r2 task 020) — PublicContracts seam: start + read a general contract review for the MCP tools (ADR-013)
@@ -307,6 +308,8 @@ public static class AiModule
         // tools are hidden), so the gate-off path fails closed with no Null-Object peer.
         services.AddSingleton<Services.Ai.AgentProfiles.AgentProfileStore>();
         services.AddScoped<Services.Ai.AgentProfiles.AgentProfileResolver>();
+        // AgentProfileWriter - task 030: the one write path of the profile page (scoped: ICallerSystemUserResolver is). Concrete (ADR-010).
+        services.AddScoped<Services.Ai.AgentProfiles.AgentProfileWriter>();
         services.AddScoped<Services.Ai.PublicContracts.IAgentProfileToolAccess>(
             sp => sp.GetRequiredService<Services.Ai.AgentProfiles.AgentProfileResolver>());
 
