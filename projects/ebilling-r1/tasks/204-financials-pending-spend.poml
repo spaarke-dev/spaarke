@@ -2,7 +2,7 @@
 <task id="204" project="ebilling-r1">
   <metadata>
     <title>Financials section shows Pending Spend beside Total Spend to Date</title>
-    <status>in-progress</status>
+    <status>completed</status>
     <phase>follow-up</phase>
     <tags>dataverse, testing</tags>
     <rigor>STANDARD</rigor>
