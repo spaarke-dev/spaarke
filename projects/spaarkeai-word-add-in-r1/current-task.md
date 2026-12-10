@@ -10,7 +10,7 @@
 
 ## Task 155: state at checkpoint (2026-12-10 ~16:00Z)
 
-### Pushed (2026-12-10 ~19:00Z): PR head 5e47aa15b1 (range 8eaeff585f..5e47aa15b1)
+### Pushed (2026-12-10): PR head e01a002fe3 (range 8eaeff585f..e01a002fe3)
 - Master merges 5a528e27bb and 76b8b41999 (#4041). The merge conflict in `OfficeEndpointsContractTests.cs` was resolved: `EmailFiling` is virtual on the base factory and the version-save factory answers `World.EmailFiling`.
 - 155h 479a42fcbd + K2/K3 d420384f01 + notes.
 - Test-host conversion d68d855d26 + evidence notes 5e47aa15b1:
@@ -19,8 +19,9 @@
   - Leak check identical; must-fire seeds matched.
 - Gates: Office 1556/0/7, six filters all 0 failed, ArchTests 3316/0.
 - The Codex thread is replied to and RESOLVED.
+- e01a002fe3: `host-budget.json` row for ChildAccessPermissionReconcileTests (maxHosts 2, measured), as host-sharing asked. The PR description now names the keeps-own-host exception (reason: ownership). Host-sharing: the factory change fits.
 - Master was 87 commits ahead at push; merge-tree clean.
-- **Waiting:** CI on 5e47aa15b1 (read Tier 1 ArchTests + Tier 2 annotations + the Dependencies audit). Test-only re-checks: uac-r2 (requested) and field-mapping-r1 (requested). Host-sharing session asked to check the factory merge change.
+- **Waiting:** CI on 5e47aa15b1 (read Tier 1 ArchTests + Tier 2 annotations + the Dependencies audit). Test-only re-checks: uac-r2 (requested) and field-mapping-r1 (requested).
 - **Then:** the owner's explicit merge go, `git merge-tree`, then `gh pr merge 3987 --merge`.
 ### 155h: what it fixes
 - **Source:** Codex P2 review thread on #3987 (opened 2026-12-09 09:47Z, still unresolved), confirmed as a real defect.
