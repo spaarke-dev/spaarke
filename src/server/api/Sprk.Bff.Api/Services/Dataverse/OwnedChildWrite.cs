@@ -1925,6 +1925,10 @@ internal static class OwnedChildWrite
                     // Task 023: a derived choice value (the IP lifecycle and ST.27 state and stage) as its option number.
                     body[column] = JsonSerializer.SerializeToElement(choice);
                     break;
+                case bool flag:
+                    // Task 035: a yes/no the server sets with the edit (a party row's inherited flag).
+                    body[column] = JsonSerializer.SerializeToElement(flag);
+                    break;
                 case null:
                     body[column] = JsonSerializer.SerializeToElement<string?>(null); // a clear (option (b): a blank name or number)
                     break;
@@ -1940,6 +1944,34 @@ internal static class OwnedChildWrite
             Lookups = lookups,
             ClearedColumns = kept.ClearedColumns,
         };
+    }
+
+    /// <summary>
+    /// Task 035, uac-r2 review F1: the ONE way the server adds its own marks to a caller's update — <paramref name="item"/> with
+    /// <paramref name="marks"/> set over it (<see cref="WithColumnsSet(string, DataverseWriteItemMapper.MappedItem, IReadOnlyDictionary{string, object?})"/>).
+    /// The marks are columns the caller may NOT set (a right's list of local fields is writer-only; a party row's inherited flag is
+    /// fixed after create), so every column and shape refusal a writer runs must run on the CALLER's item, and the marks are added
+    /// only afterwards: <see cref="RefileAsync"/> does so for its own write (its <c>serverMarks</c> parameter) and a route that writes
+    /// the caller's PATCH itself (<see cref="PlainUpdateAsync"/>) calls this for the item it writes. Nothing is exempt by name: each
+    /// mark must be one <see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/> lists (today the list of local fields
+    /// and the inherited flag cleared), so a caller's value for either is refused as before and a future path cannot use this to
+    /// write any other column. A new mark is added to that list, with its must-fire test.
+    /// </summary>
+    /// <exception cref="ArgumentException">A column or value that is not one of the server's marks for <paramref name="table"/>.</exception>
+    internal static DataverseWriteItemMapper.MappedItem WithServerMarks(
+        string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?>? marks)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (marks is null || marks.Count == 0)
+            return item;
+
+        foreach (var (column, value) in marks)
+        {
+            if (!Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark(table, column, value))
+                throw new ArgumentException($"'{column}' is not a mark the server adds to an update of '{table}'.", nameof(marks));
+        }
+
+        return WithColumnsSet(table, item, marks);
     }
 
     /// <summary>
@@ -1969,7 +2001,7 @@ internal static class OwnedChildWrite
                                                                 && string.Equals(type.LogicalName, RecordTypeTable, StringComparison.OrdinalIgnoreCase):
                     written[$"{RegardingRecordTypeNavigationPropertyOf(table)}@odata.bind"] = $"/{RecordTypeEntitySet}({type.Id:D})";
                     break;
-                case string or null or long:
+                case string or null or long or bool:
                     written[column] = value;
                     break;
                 default:
@@ -2360,6 +2392,13 @@ internal static class OwnedChildWrite
     /// ADR-024 pair, on ANY table, costs AppendTo on the record the pair will name (<see cref="CheckCallerMayRefileByPairAsync"/>)
     /// — the same uniform not-found as a lookup's — whether or not the update is otherwise a re-file.
     /// </summary>
+    /// <param name="item">The CALLER's update, as the caller sent it: the shape and column refusals below run on this alone.</param>
+    /// <param name="serverMarks">Task 035, uac-r2 review F1: the columns the SERVER adds to the caller's update
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.LocalMarksFor"/>), kept apart from <paramref name="item"/> so the column
+    /// refusals never see them: they are columns a caller may not set, and a caller who names one is still refused. They join the
+    /// write (<see cref="WithServerMarks"/>) after those refusals and are in the PATCH this core sends. When the update turns out
+    /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
+    /// way. Null or empty: nothing is added.</param>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
         IRecordOwnershipResolver ownership,
@@ -2374,7 +2413,8 @@ internal static class OwnedChildWrite
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         IFieldMappingDataverseService? appOnlyFields = null,
         ILogger? logger = null,
-        string? traceId = null)
+        string? traceId = null,
+        IReadOnlyDictionary<string, object?>? serverMarks = null)
     {
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
@@ -2392,6 +2432,11 @@ internal static class OwnedChildWrite
         // column check is asked here, never RefuseAppOnlyWrite. Nothing written.
         if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns(table, item.Columns) is { } writerOnlyColumn)
             return new RefileOutcome { Invalid = $"{writerOnlyColumn.Reason} ({writerOnlyColumn.RefusalCode})" };
+
+        // Task 035, uac-r2 review F1: the server's own marks join the write only now, after every refusal that reads the columns the
+        // CALLER named. Everything below reads lookups, the ownership parents, the regarding pair and a communication's columns; a
+        // mark is only ever a column of an IP table (IpFieldOwnership.IsServerMark), so none of those reads can meet one.
+        item = WithServerMarks(table, item, serverMarks);
 
         // ebilling-r1 FR-05 (ISS-010, #1973; unified-access-control-r2): BEFORE anything else — re-file or ordinary update —
         // an update that sets or clears an invoice-family row's guarded lookups is decided on the stored lookups overlaid

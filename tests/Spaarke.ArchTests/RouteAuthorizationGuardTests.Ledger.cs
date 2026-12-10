@@ -631,7 +631,8 @@ public partial class RouteAuthorizationGuardTests
             + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route. "
             + "Task 025: DELETE /api/ip/iprightlinks/{id:guid} -- the one BFF delete of an IP link (every generic delete refuses the table); "
             + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own. "
-            + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision)."),
+            + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision). "
+            + "Task 035 adds PATCH /api/ip/{table}/{id:guid}/party (the typed change of an inventor link's or ownership row's rule columns), decided the same way."),
 
         // ---- IP administration: added by spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27) ----
         new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
@@ -2882,6 +2883,15 @@ public partial class RouteAuthorizationGuardTests
             + "employer are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:386 ReadAsync -> user.GetAsync), so Dataverse decides the table "
             + "privilege (a caller with no IP role gets its 403) and which rows are readable; only id, name, employer and status are selected (the four "
             + "column-secured personal columns never are), nothing is logged but counts, and the answer is Cache-Control: no-store."),
+        new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/party", "ChangePartyAsync", "IDataverseUserClient",
+            new[] { "IpPartyChange.ApplyAsync" },
+            "spaarke-ip-module-r1 task 035 (DEF-6; owner E1 typed change): the shape is refused before any I/O (IpPartyChange.cs:95 ParseChange: the order, share, "
+            + "owner and period columns of an inventor link or ownership row only; the right and the family are refused by name); the stored row is read AS THE "
+            + "CALLER through IDataverseUserClient (IpPartyChange.cs:175; a 403 or 404 is the one 404); the party rules run on the row as it will be, reading the "
+            + "right's other inventor links as the caller (IpPartyChange.cs:202 IpPartyRules.CheckAsync, :268 CallerSiblings; an unreadable or paged list is a refusal, "
+            + "never an empty one; a link the caller cannot read is not in the order check, a known limit); the one write is the caller's own PATCH through "
+            + "IDataverseUserClient (IpPartyChange.cs:241), conditional on the version read, so Dataverse decides Write and Append on the row and AppendTo on the "
+            + "organisation or contact it binds (the owner is bound as the caller, so AppendTo is checked on it, not Read, as on create)."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "

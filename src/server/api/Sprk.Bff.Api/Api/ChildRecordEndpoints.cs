@@ -825,6 +825,49 @@ public static class ChildRecordEndpoints
     }
 
     /// <summary>
+    /// Task 035 (FR-13, FR-20): the columns that say a right, inventor link or ownership row is local after this edit
+    /// (<see cref="IpFieldOwnership.LocalMarksFor"/>: on a right the list of edited fields, read here AS THE CALLER; on a party row the
+    /// inherited flag cleared). A read that fails is the caller's own failure and nothing is written; a list that would not fit its
+    /// column refuses the edit rather than truncating the list (a name left off it would be overwritten silently).
+    /// </summary>
+    /// <remarks>
+    /// uac-r2 review F1: the marks are RETURNED, not added to <paramref name="item"/>. They are columns a caller may not set
+    /// (writer-only, fixed after create), so the re-file core, which refuses such columns on whatever item it is given, must be given
+    /// the caller's item alone and the marks apart (<see cref="OwnedChildWrite.RefileAsync"/> <c>serverMarks</c>,
+    /// <see cref="OwnedChildWrite.WithServerMarks"/>). <paramref name="item"/> is only read, for the names of what was edited.
+    /// </remarks>
+    internal static async Task<(IReadOnlyDictionary<string, object?>? Marks, IResult? Failure)> IpEditMarksAsync(
+        IDataverseUserClient user, string entity, string entitySet, Guid id, DataverseWriteItemMapper.MappedItem item, CancellationToken ct)
+    {
+        string? stored = null;
+        if (IpFieldOwnership.TracksLocalFields(entity))
+        {
+            var read = await user.GetAsync($"{entitySet}({id:D})?$select={IpFieldOwnership.LocalFieldsColumn}", ct).ConfigureAwait(false);
+            if (!read.IsSuccess)
+            {
+                return (null, read.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
+                    ? Problem(StatusCodes.Status404NotFound, NotFoundCode, $"The {Noun(entity)} was not found.")
+                    : CallerFailure(read, entity));
+            }
+
+            stored = read.Body is { ValueKind: JsonValueKind.Object } body
+                     && body.TryGetProperty(IpFieldOwnership.LocalFieldsColumn, out var list) && list.ValueKind == JsonValueKind.String
+                ? list.GetString()
+                : null;
+        }
+
+        var edited = item.Columns.Concat(item.Lookups.Select(l => l.Column));
+        var marks = IpFieldOwnership.LocalMarksFor(entity, stored, edited);
+        if (marks is null)
+        {
+            return (null, Problem(StatusCodes.Status400BadRequest, InvalidPayloadCode,
+                $"The {Noun(entity)} was not saved: too many fields have been edited on it to keep track of."));
+        }
+
+        return (marks, null);
+    }
+
+    /// <summary>
     /// The ONE browser re-file, shared by <c>PATCH /api/v1/child-records/{table}/{id}</c>,
     /// <c>PATCH /api/v1/events/{id}/filing</c> and <c>PATCH /api/communications/{id}/filing</c>.
     /// </summary>
@@ -965,6 +1008,19 @@ public static class ChildRecordEndpoints
 
         mapped = mapped with { Item = prepared.Item };
 
+        // Task 035 (FR-13, FR-20): an edit of a right, an inventor link or an ownership row marks what it edited as LOCAL, in the same
+        // write, so a later family push asks a Confirm instead of overwriting it. Other tables: nothing is added. uac-r2 review F1: the
+        // marks are the server's columns (a caller may not set them), so they stay APART from the caller's item: the re-file core
+        // refuses such columns on the item it is given, and adds the marks to its own write only after (OwnedChildWrite.WithServerMarks).
+        IReadOnlyDictionary<string, object?>? serverMarks = null;
+        if (IpFieldOwnership.TracksEdits(entity))
+        {
+            var marked = await IpEditMarksAsync(user, entity, entitySet, id, mapped.Item!, ct).ConfigureAwait(false);
+            if (marked.Failure is { } markFailure)
+                return markFailure;
+            serverMarks = marked.Marks;
+        }
+
         // #2799 (uac-r2): the application writer of a locked invoice-family column (checked as the caller first). Absent, a write
         // of one is unanswered and nothing is written (fail closed); a write without one never uses it.
         var lockedFields = httpContext.RequestServices?.GetService<IFieldMappingDataverseService>();
@@ -975,7 +1031,7 @@ public static class ChildRecordEndpoints
                 user, ownership, entity, id, entitySet, primaryId, mapped.Item!, CallerObjectId(httpContext), ct, appOnlyEntities,
                 // fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team.
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
-                lockedFields, logger, httpContext.TraceIdentifier)
+                lockedFields, logger, httpContext.TraceIdentifier, serverMarks)
                 .ConfigureAwait(false);
 
             // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
@@ -988,7 +1044,8 @@ public static class ChildRecordEndpoints
                 // spaarkeai-word-add-in-r1 task 158: a communication's regarding link that is no ownership parent, or its association
                 // status, runs the email-document mirror around the PATCH (OwnedChildWrite.PlainUpdateAsync); its refusal and its
                 // unfinished result are answered below exactly as a re-file's are.
-                var item = mapped.Item!;
+                // Task 035, uac-r2 review F1: this PATCH is the caller's item plus the server's marks, added here after the core's refusals.
+                var item = OwnedChildWrite.WithServerMarks(entity, mapped.Item!, serverMarks);
                 outcome = await OwnedChildWrite.PlainUpdateAsync(
                         user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
                         entity, id, item,

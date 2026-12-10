@@ -3133,6 +3133,10 @@ public class RecordOwnerAssignmentCensusTests
         ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
                                 + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
                                 + "written, so the PATCHes file the row under nothing and decide no owner.",
+        ["IpPartyChange.cs"] = "spaarke-ip-module-r1 task 035 (DEF-6): the caller's own version-conditional PATCH of an inventor link's or ownership "
+                               + "row's order, share, period and owner (an organisation or a contact, a party, not an ownership parent) and its "
+                               + "inherited flag. The row's right and family are fixed (ParseChange refuses both; FixedAfterCreateColumns), "
+                               + "so the PATCH files the row under nothing and decides no owner; the owner lookups name who holds the right.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "

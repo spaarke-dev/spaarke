@@ -89,8 +89,11 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns([familyStamp, .. rightAccessColumns]),
             // FR-14 (task 023): the lifecycle and the ST.27 state and stage are derived from the stage, never written directly.
-            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber]),
-            MappingProtectedColumns = Columns([.. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns]),
+            // Task 035 (FR-13, FR-20): the list of local fields is the server's alone (IpFieldOwnership): a caller's create or update
+            // never sets or clears it, and a mapping rule never targets it; a user's edit adds to it and a confirmed push removes from it.
+            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn]),
+            MappingProtectedColumns = Columns(
+                [.. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
             // change only through the typed key-field change. The create takes them all.
@@ -131,7 +134,11 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
             MappingProtectedColumns = Columns(familyStamp),
-            FixedAfterCreateColumns = Columns(familyStamp, IpFamilyInvariant.FamilyColumn),
+            // Task 035 (DEF-6, owner's E1 pattern): the columns the party rules decide on (the target, the order, the share) and the
+            // inherited flag are set at create and refused to every generic update; the typed party change (IpPartyChange) changes
+            // them and runs the rules on the row as it will be. A row is never moved to another right or family: it is deleted and
+            // created again, so the family stamp never has to follow it.
+            FixedAfterCreateColumns = Columns([familyStamp, .. IpPartyRules.InventorLinkRuleColumns, IpFieldOwnership.InheritedFromFamilyColumn]),
             PreWriteRules = [IpPartyRules.Rule],
         };
         yield return new RecordTableRule
@@ -140,7 +147,7 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
             MappingProtectedColumns = Columns(familyStamp),
-            FixedAfterCreateColumns = Columns(familyStamp, IpFamilyInvariant.FamilyColumn),
+            FixedAfterCreateColumns = Columns([familyStamp, .. IpPartyRules.OwnershipRuleColumns, IpFieldOwnership.InheritedFromFamilyColumn]),
             PreWriteRules = [IpPartyRules.Rule],
         };
 

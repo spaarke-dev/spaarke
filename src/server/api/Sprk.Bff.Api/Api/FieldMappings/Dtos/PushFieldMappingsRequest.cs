@@ -47,4 +47,25 @@ public record PushFieldMappingsRequest
     /// list; any other id is refused per id. When absent every child the caller can read is a candidate, as before.
     /// </summary>
     public Guid[]? ChildIds { get; init; }
+
+    /// <summary>
+    /// Task 035 (FR-13, FR-20): the local fields the person confirmed overwriting, each as the <see cref="PushFieldMappingsResponse.ConfirmItems"/>
+    /// entry they were shown (record, column and its <c>token</c>). A right's field that was edited on the right is never overwritten by a
+    /// push unless it is named here; the server accepts one only when the old and new values it was shown are still the ones, and it then
+    /// writes the family's value and the field follows the family again. Absent: nothing is confirmed.
+    /// </summary>
+    public PushConfirmedOverwrite[]? ConfirmedOverwrites { get; init; }
+}
+
+/// <summary>One confirmed overwrite of a local field (task 035): echoes a <see cref="PushConfirmItem"/> the person was shown.</summary>
+public record PushConfirmedOverwrite
+{
+    /// <summary>The child record.</summary>
+    public Guid RecordId { get; init; }
+
+    /// <summary>The column's logical name.</summary>
+    public string Column { get; init; } = string.Empty;
+
+    /// <summary>The item's <see cref="PushConfirmItem.Token"/>, unchanged: it binds the confirmation to the old and new values shown.</summary>
+    public string Token { get; init; } = string.Empty;
 }

@@ -1908,6 +1908,12 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::FieldsByTable"] = new(
                 ["sprk_ipright"],
                 "Task 030: the typed key-field change's tables (the right and the family); a write path, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpPartyChange::EntitySetByTable"] = new(
+                ["sprk_ipinventorlink", "sprk_ipownership"],
+                "Task 035: the typed party change's tables (an inventor link and an ownership row); a write path, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpPartyChange::Fields"] = new(
+                ["sprk_ipinventorlink", "sprk_ipownership"],
+                "Task 035: the typed party change's tables (an inventor link and an ownership row); a write path, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder::RegardingLookupByEntity"] = new(
                 ["sprk_ipright"],
                 "Task 032: the To Do's regarding lookups name the IP right; a regarding write map, not an external-visibility map."),

@@ -984,6 +984,9 @@ public partial class FieldMappingPushFamilyContractTests
 
         public Dictionary<Guid, string?> Current { get; } = [];
 
+        /// <summary>Task 035: each child's list of local fields (<c>sprk_localfields</c>), for a table that tracks them.</summary>
+        public Dictionary<Guid, string?> LocalFields { get; } = [];
+
         public HashSet<string> AttributeNames { get; } = [Column];
 
         /// <summary>Every query that reached the event table (the walk's, the ordinary discovery's, the preview's).</summary>
@@ -1018,6 +1021,8 @@ public partial class FieldMappingPushFamilyContractTests
                 };
                 if (nameColumn is not null)
                     row[nameColumn] = JsonSerializer.SerializeToElement($"Event {(char)('A' + i)}");
+                if (LocalFields.TryGetValue(id, out var local))
+                    row["sprk_localfields"] = JsonSerializer.SerializeToElement(local);
                 return row;
             }).ToList();
             return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(rows);

@@ -111,6 +111,39 @@ public record PushFieldMappingsResponse
     /// for the caller. They are not previewed, and an apply refuses them per id; the client says they will not be updated.
     /// </summary>
     public Guid[]? RefusedChildIds { get; init; }
+
+    /// <summary>
+    /// Task 035 (FR-13, FR-20): the local fields a push left alone — fields edited on the right itself — each with the value it holds
+    /// and the value the family would give it. Listed by a preview and by an apply; never written without a confirmation
+    /// (<see cref="PushFieldMappingsRequest.ConfirmedOverwrites"/>). Absent for every table that tracks no local fields.
+    /// </summary>
+    public PushConfirmItem[]? ConfirmItems { get; init; }
+}
+
+/// <summary>One local field a push kept (task 035): the record, the column, what it holds and what the family would write.</summary>
+public record PushConfirmItem
+{
+    /// <summary>The child record.</summary>
+    public Guid RecordId { get; init; }
+
+    /// <summary>The child's display name, or null when the caller cannot read it.</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The column's logical name.</summary>
+    public string Column { get; init; } = string.Empty;
+
+    /// <summary>What the field holds now, as text; null when empty.</summary>
+    public string? Old { get; init; }
+
+    /// <summary>What the family would write, as text; null when it would be cleared.</summary>
+    public string? New { get; init; }
+
+    /// <summary>
+    /// Opaque. Echo it back with the confirmation: it binds the confirmation to exactly these old and new values. A stale-confirm
+    /// guard only (an unkeyed hash of record, column, old and new value): it is not a credential and grants nothing, since the
+    /// overwrite is written as the caller and Dataverse checks their Write.
+    /// </summary>
+    public string Token { get; init; } = string.Empty;
 }
 
 /// <summary>

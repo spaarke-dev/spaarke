@@ -49,6 +49,24 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        // Task 035 (DEF-6): the typed party change; the columns the party rules decide on are fixed after create on the generic paths.
+        group.MapPatch("/{table}/{id:guid}/party", ChangePartyAsync)
+            .WithName("ChangeIpParty")
+            .WithSummary("Change an inventor link or ownership row")
+            .WithDescription("Changes an inventor link's order or share, or an ownership row's owner (organisation or contact), share, " +
+                "from-date or to-date: the columns the party rules decide on, which every generic update refuses. Body: a JSON object of " +
+                "logical names (a lookup as a bare GUID or null, a share as a number, a date as yyyy-MM-dd). The target (right or family) " +
+                "never changes: delete the row and create it again. Read and written as the caller; the party rules and the inventor-order " +
+                "rule run on the row as it will be, and the row stops following the family (sprk_inheritedfromfamily is cleared). " +
+                "A duplicate order is 400 ip_inventor_order_duplicate.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
+
         // Task 025: the one BFF delete of an IP link; every generic delete path refuses the table (GenericDeleteOnlyRefused).
         group.MapDelete("/iprightlinks/{id:guid}", DeleteLinkAsync)
             .WithName("DeleteIpRightLink")
@@ -87,6 +105,16 @@ public static class IpEndpoints
         // own group (Api/Ip/IpAdminEndpoints.cs), so the route guard reads them in that file and no group is passed across files.
         app.MapIpAdminEndpoints();
     }
+
+    internal static Task<IResult> ChangePartyAsync(
+        string table,
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IDataverseUserClient user,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpPartyChange.ApplyAsync(table, id, body, user, logger, httpContext.TraceIdentifier, ct);
 
     internal static Task<IResult> DeleteLinkAsync(
         Guid id,

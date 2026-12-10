@@ -78,6 +78,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | Reference Number | `sprk_referencenumber` | Text (100) | BFF; the firm's docket number (design 5.7): `{family number}-{office ST.3 code}{seq:2}{filing type suffix}`, the sequence per family and office; assigned in the create write; never changes automatically (a filing type or family change keeps it); an import keeps its legacy number |
 | Reference Number (Normalised) | `sprk_referencenumbernorm` | Text (100) | BFF; **alternate key** |
 | Reference Number Alias | `sprk_referencenumberalias` | Text (500) | BFF; earlier numbers after an audited renumber |
+| Local Fields | `sprk_localfields` | Text (4000) | BFF | **Not yet created** (`scripts/Set-IpFieldOwnershipSchema.ps1`, spaarke-ip-module-r1 task 035): the logical names of the fields edited on this right, comma-separated, lower case, sorted. Blank = every copied field is inherited from the family or parent. A family push never overwrites a listed field without a Confirm; a user's edit adds the field; a confirmed overwrite removes it. Writer-only and mapping-protected |
 
 ### Dates (all date only)
 

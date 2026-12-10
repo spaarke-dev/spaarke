@@ -96,6 +96,19 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     /// </summary>
     internal bool StatusIsStored { get; init; }
 
+    /// <summary>
+    /// Task 035 (DEF-6): a query for the inventor links already on the row's right or family (<see cref="IpPartyChange.CallerSiblings"/>),
+    /// for the one check that decides over a set (an inventor's order is unique per right or family). <c>null</c> = none: that check is
+    /// then left to the caller of the core. Like <see cref="FilingTypeSiblings"/> it is context the row's values cannot carry.
+    /// </summary>
+    internal IpPartyRules.PartySiblings? PartySiblings { get; init; }
+
+    /// <summary>
+    /// Task 035 (DEF-6): the id of the stored row this row is the changed form of; <c>null</c> for a create. The set rule counts a
+    /// changed row once, in place of its stored form.
+    /// </summary>
+    internal Guid? SelfId { get; init; }
+
     /// <summary>Whether the row writes <paramref name="column"/> (a value, a bind or a clear).</summary>
     internal bool Names(string column) => Values.ContainsKey(column);
 
@@ -128,6 +141,7 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
             check(FromMapped(row.Table, row.Item) with
             {
                 FilingTypeSiblings = row.Caller is null ? null : IpFilingTypeReader.CallerSiblings(row.Caller),
+                PartySiblings = row.Caller is null ? null : IpPartyChange.CallerSiblings(row.Caller),
             }, row.Records, ct));
     }
 

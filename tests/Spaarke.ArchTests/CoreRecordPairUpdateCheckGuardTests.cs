@@ -92,6 +92,11 @@ public class CoreRecordPairUpdateCheckGuardTests
             "spaarke-ip-module-r1 task 023: the ONE typed change of an IP right's stage, closed reason and approval columns (ParseChange refuses " +
             "any other column), which every generic update refuses; written as the caller after the classification and status checks, " +
             "version-conditional. Not a generic update."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpPartyChange), "ApplyAsync",
+            "spaarke-ip-module-r1 task 035 (DEF-6; owner E1): the ONE typed change of an inventor link's or ownership row's rule columns (order, " +
+            "share, owner, period), which every generic update refuses (RecordTableRule.FixedAfterCreateColumns); a closed column set " +
+            "(ParseChange refuses any other column and every target column), written as the caller after IpPartyRules.CheckAsync on the row as " +
+            "it will be, version-conditional. Not a generic update."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same typed change's family move, the caller's write run inside the ONE reparent; the body is the one " +
             "ApplyAsync built (its closed key-field set plus the family stamp). Not a generic update."),
@@ -192,6 +197,49 @@ public class CoreRecordPairUpdateCheckGuardTests
         // Not a writer at all: a nameof of the API and another type's PatchAsync.
         Assert.DoesNotContain(methods.Keys, k => k.Type == typeof(CoreRecordPairUpdateControlNameOnly));
         Assert.DoesNotContain(methods.Keys, k => k.Type == typeof(CoreRecordPairUpdateControlOtherPatchApi));
+    }
+
+    /// <summary>
+    /// uac-r2 review of task 035: <see cref="Sprk.Bff.Api.Services.Ip.IpPartyChange"/>.ApplyAsync is listed above as a writer that needs no
+    /// check because its columns are a closed set every generic update refuses. This proves that list on ACTUAL columns, not only the
+    /// detector: the registry refuses a real party rule column of each table (must fire), every column the typed change writes is one of
+    /// them (so the typed change is the only writer), and a column left editable is not refused (must not fire).
+    /// </summary>
+    [Fact(DisplayName = "Core record pair guard control (IP party rows): an actual party rule column of each table is refused to a generic update (must fire); an editable one is not (must not fire)")]
+    public void IpPartyLock_MustFireOnActualPartyColumns_AndMustNotFireOnAnEditableOne()
+    {
+        var mustFire = new[]
+        {
+            ("sprk_ipinventorlink", "sprk_sortorder"), ("sprk_ipinventorlink", "sprk_sharepercent"),
+            ("sprk_ipinventorlink", "sprk_inheritedfromfamily"),
+            ("sprk_ipownership", "sprk_fromdate"), ("sprk_ipownership", "sprk_todate"), ("sprk_ipownership", "sprk_sharepercent"),
+            ("sprk_ipownership", "sprk_organizationid"), ("sprk_ipownership", "sprk_inheritedfromfamily"),
+        };
+        foreach (var (table, column) in mustFire)
+        {
+            Assert.True(RecordTableRules.RefuseFixedAfterCreateColumns(table, [column]) is not null,
+                $"{table}.{column} must be refused to a generic update (RecordTableRule.FixedAfterCreateColumns); only IpPartyChange may write it.");
+        }
+
+        foreach (var table in Sprk.Bff.Api.Services.Ip.IpPartyChange.Tables)
+        {
+            foreach (var column in Sprk.Bff.Api.Services.Ip.IpPartyChange.ChangeableColumns(table))
+            {
+                Assert.True(RecordTableRules.RefuseFixedAfterCreateColumns(table, [column]) is not null,
+                    $"{table}.{column} is written by IpPartyChange but a generic update may write it too: the typed change is not the only writer.");
+            }
+        }
+
+        // Must not fire: the as-filed details and the remuneration facts stay editable through the generic update.
+        foreach (var (table, column) in new[]
+                 {
+                     ("sprk_ipinventorlink", "sprk_asfiledname"), ("sprk_ipinventorlink", "sprk_remunerationnotes"),
+                     ("sprk_ipownership", "sprk_recordedatofficedate"),
+                 })
+        {
+            Assert.True(RecordTableRules.RefuseFixedAfterCreateColumns(table, [column]) is null,
+                $"{table}.{column} stays editable through the generic update (the edit marks the row local); it must not be locked.");
+        }
     }
 
     /// <summary>The member a compiled body was written in: a lambda, local function or state machine maps to its <c>&lt;Member&gt;</c>.</summary>
