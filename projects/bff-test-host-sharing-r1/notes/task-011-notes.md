@@ -20,47 +20,48 @@ Seven classes take the pilot's `OfficeVersionSaveSharedHost` unchanged. Each cla
 | OfficeEmailAttachmentsAddQueueOrderTests | 4 | `OfficeVersionSaveSharedHost` | nothing (the queue double runs `World.OnFinalizationSend`, which is per world) |
 | OfficeEmailAttachmentsAddContainerRefusalTests | 2 | `OfficeVersionSaveSharedHost` | nothing |
 | OfficeEmailAttachmentsAddFilteredPickTests | 1 | `OfficeVersionSaveSharedHost` | nothing (already one host; converted for FR-11 and consistency) |
-| OfficeEmailAttachmentsAddSameNameTests | 7 | `OfficeVersionSaveEnricherHost` (new file) | one test reads the mailbox through its own Graph |
-| OfficeEmailAttachmentsAddReviewTests | 5 | `OfficeVersionSaveRealCaptureHost` (new file) | one test runs the real `EmailUploadCaptureService` over its own communication double |
+| OfficeEmailAttachmentsAddSameNameTests | 7 | `OfficeVersionSaveOptionalSwapsHost` (task 012's) | one test reads the mailbox through its own Graph (`Fixture.EnricherGraph`) |
+| OfficeEmailAttachmentsAddReviewTests | 5 | `OfficeVersionSaveOptionalSwapsHost` (task 012's) | one test runs the real `EmailUploadCaptureService` over its own communication double (`Fixture.EmailCapture` with the capture service alone, `Fixture.Communications`) |
 
-### `OfficeVersionSaveEnricherHost` (SameName)
+### `OfficeVersionSaveOptionalSwapsHost` (SameName and Review)
 
-Derives from `OfficeVersionSaveTestWebAppFactory`; base `ConfigureWebHost` first. Registers `OfficeEmailEnricher` once (scoped,
-as `OfficeModule` does) from a `Slot<IGraphClientFactory> EnricherGraph`. The slot is unset before each test (`BeginTest`). When a
-test sets it, the enricher is `new OfficeEmailEnricher(graph, NullLogger)` as the per-test host built it. When it is not set, the
-enricher is the host's default, built by `ActivatorUtilities.CreateInstance` (the pilot's `CaptureHost` does the same). So the six
-other SameName tests see the enricher they saw before, with no per-test line. The one test sets `Fixture.EnricherGraph.Set(graph.Factory)`
-in its own body, before its first request. `SavedWithChildHolding` became an instance method returning `(World, Client, EmlId)`; the
-old tuple's `Factory` member existed only so each test could dispose the per-test host (`using var _ = factory`), which must never
-happen to a shared fixture.
+Task 011 first added two fixtures of its own, `OfficeVersionSaveEnricherHost` (SameName) and `OfficeVersionSaveRealCaptureHost` (Review). Task 012
+added a third overlapping one, `OfficeVersionSaveOptionalSwapsHost`, and the decision was that it becomes the single optional-swap fixture. This
+branch merges `claude/ths-p1-012` and moves both classes onto it; the two 011 fixture files are deleted. The fixture is described in
+`task-012-notes.md` §1 and §2 items 7 and 8; what these two classes use:
+- SameName sets `Fixture.EnricherGraph` (a `Slot<IGraphClientFactory>`); unset, the enricher is the one the host registers (read from the
+  registered descriptor), so the six other SameName tests see the enricher they saw before. `SavedWithChildHolding` became an instance method
+  returning `(World, Client, EmlId)`; the old tuple's `Factory` member existed only so each test could dispose the per-test host
+  (`using var _ = factory`), which must never happen to a shared fixture.
+- Review sets `Fixture.EmailCapture` with an `EmailCaptureArrangement` holding the capture service ALONE (no resolver, communications or probe
+  for filing) and `Fixture.Communications` (`Slot<ICommunicationDataverseService>`, a singleton forwarder). The filing stays the production
+  `ReconciledEmailFiling`, because the old per-test host never replaced it. Unset, the capture service and the communication store are the
+  registered ones (the latter is the host's `IDataverseService` double, by `GraphModule`'s registration, read from the descriptor and not
+  hard-coded). The test that ran `WithRealCapture(world, ...)` (a derived host) now calls `WithRealCapture(captured, first, later)`, an instance
+  method that builds the same capture service and communication double and sets the two slots.
+- The capture service is scoped there (a stateless singleton in `CommunicationModule`); its only consumer, `OfficeService`, is scoped.
+- Unlike the pilot's strict `OfficeVersionSaveCaptureHost` (an unset slot throws), these slots are optional overrides: unset means the host's
+  default registration. That departure is recorded in `task-012-notes.md` §2 item 7 (needs the owner's OK, asked in the PR). Each setter in
+  these two classes asserts the swap took effect: SameName `graph.Reads.Should().BeGreaterThan(0, ...)`, Review `captured.Should().ContainSingle(...)`.
 
-### `OfficeVersionSaveRealCaptureHost` (Review)
-
-Derives from `OfficeVersionSaveTestWebAppFactory`; two slots, `Capture` (`EmailUploadCaptureService`) and `Communications`
-(`ICommunicationDataverseService`). Both are unset before each test and both fall back to the host's own defaults when unset, so the
-four other Review tests run on exactly the host they ran on:
-- `EmailUploadCaptureService`: scoped, `Capture.IsSet ? Capture.Current : ActivatorUtilities.CreateInstance<EmailUploadCaptureService>(sp)`.
-  It is a stateless singleton in `CommunicationModule`; its only consumer, `OfficeService`, is scoped (same change as the pilot's
-  `CaptureHost`).
-- `ICommunicationDataverseService`: a singleton `DispatchProxy` (`FallbackForwarder`) that forwards each call to
-  `Communications.Current` when set and otherwise to the host's `IDataverseService` double (which is what `GraphModule` registers it as).
-  `Slot<T>.Proxy` could not be used because it throws when unset, and "unset" must mean "the default store" here.
-The test that ran `WithRealCapture(world, ...)` (a derived host) now calls `WithRealCapture(captured, first, later)`, an instance
-method that builds the same capture service and communication double and sets the two slots.
-
-No existing shared fixture file was edited (`OfficeVersionSaveCaptureHost.cs`, `OfficeVersionSaveNarrowingHost.cs`,
-`OfficeEndpointsContractTests.cs`). Neither new fixture adds a fixed port, named mutex or semaphore, memory-mapped file, fixed temp
-path, `Stopwatch`, `DateTime.UtcNow` or `Task.Delay`.
+No existing shared fixture file was edited by this task (`OfficeVersionSaveCaptureHost.cs`, `OfficeVersionSaveNarrowingHost.cs`,
+`OfficeEndpointsContractTests.cs`); `OfficeVersionSaveOptionalSwapsHost.cs` arrives by the merge of task 012. This task adds no fixed port,
+named mutex or semaphore, memory-mapped file, fixed temp path, `Stopwatch`, `DateTime.UtcNow` or `Task.Delay`.
 
 ## 2. Deviations from the POML
 
-1. Two new fixture files (above); the POML lists none. They are needed for the two seams and could not be added to the shared files
-   (the brief and project `CLAUDE.md` §4).
+1. No new fixture file. The branch first added two (`OfficeVersionSaveEnricherHost`, `OfficeVersionSaveRealCaptureHost`; the POML lists none, and the
+   seams could not be added to the shared files), then consolidated: it merges task 012's `OfficeVersionSaveOptionalSwapsHost`, moves SameName and
+   Review onto it, and deletes the two files. The fixture's unset-slot rule (fall back to the registered default) departs from FR-03 /
+   CAPABILITY-INDEX row 68; see `task-012-notes.md` §2 item 7.
 2. `OfficeEmailAttachmentsAddFilteredPickTests` has one test and so already started one host; it is converted for FR-11 only.
    It has no `host-budget.json` row.
 3. Seed S1 was rewritten once (see §4).
 4. Attribution trailer is `Claude Opus 5.5`, as the brief gave it.
-5. The branch was behind `origin/master` by 26 commits when the brief was written; it was fast-forwarded (`git merge --ff-only`) before any
+5. Review results (both reviews found no defect): F2 x2, the two 011 fixtures overlapping task 012's and the pilot's with three different rules
+   for an unset slot, fixed by the consolidation above; K1 kept as a known limit (the optional-override fixture departs from the strict-slot
+   rule, owner's OK asked in the PR).
+6. The branch was behind `origin/master` by 26 commits when the brief was written; it was fast-forwarded (`git merge --ff-only`) before any
    change so that `git diff origin/master -- src` is empty.
 
 ## 3. Numbers (TRX + ledger, one run each of the nine classes together, same machine, shared desktop)
@@ -203,4 +204,5 @@ The other seven classes had no entry. No other entry changed and none was added.
 - `OfficeVersionSaveWorld` and the shared factories are used unchanged. The `WithWebHostBuilder` ratchet still lists every other
   per-test site in the Office folder for tasks 012–014.
 - A class that derives its own fixture from `OfficeVersionSaveTestWebAppFactory` must call the base `ConfigureWebHost` first and register
-  its slots with `SharedHost.CreateSlot<T>()` (the pilot rule). Both new fixtures do.
+  its slots with `SharedHost.CreateSlot<T>()` (the pilot rule). `OfficeVersionSaveOptionalSwapsHost` does. The pilot's
+  `OfficeVersionSaveCaptureHost` is strict (an unset slot throws); it does NOT fall back to a default, unlike the optional fixture used here.

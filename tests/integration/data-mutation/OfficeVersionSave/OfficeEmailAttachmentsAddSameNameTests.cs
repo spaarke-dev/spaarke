@@ -27,12 +27,12 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-145-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddSameNameTests
-    : SharedHostTest<OfficeVersionSaveEnricherHost>, IClassFixture<OfficeVersionSaveEnricherHost>
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
     // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
     // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached. The one
     // test that reads the mailbox through its own Graph sets Fixture.EnricherGraph.
-    public OfficeEmailAttachmentsAddSameNameTests(OfficeVersionSaveEnricherHost fixture)
+    public OfficeEmailAttachmentsAddSameNameTests(OfficeVersionSaveOptionalSwapsHost fixture)
         : base(fixture)
     {
     }

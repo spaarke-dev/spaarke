@@ -37,12 +37,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddReviewTests
-    : SharedHostTest<OfficeVersionSaveRealCaptureHost>, IClassFixture<OfficeVersionSaveRealCaptureHost>
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
     // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
     // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached. The one
-    // test that runs the real capture sets Fixture.Capture and Fixture.Communications (WithRealCapture).
-    public OfficeEmailAttachmentsAddReviewTests(OfficeVersionSaveRealCaptureHost fixture)
+    // test that runs the real capture sets Fixture.EmailCapture (the capture service alone: the filing stays the production one,
+    // as in the old per-test host) and Fixture.Communications (WithRealCapture), and asserts the capture ran.
+    public OfficeEmailAttachmentsAddReviewTests(OfficeVersionSaveOptionalSwapsHost fixture)
         : base(fixture)
     {
     }
@@ -253,9 +254,10 @@ public class OfficeEmailAttachmentsAddReviewTests
                 NullLogger<AssociationStatusMapper>.Instance),
             CoreAncestorResolverFixtures.Inert(), ownership, NullLogger<IncomingAssociationResolver>.Instance);
 
-        Fixture.Capture.Set(new EmailUploadCaptureService(
-            communications.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
-            NullLogger<EmailUploadCaptureService>.Instance));
+        Fixture.EmailCapture.Set(new OfficeVersionSaveOptionalSwapsHost.EmailCaptureArrangement(
+            new EmailUploadCaptureService(
+                communications.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
+                NullLogger<EmailUploadCaptureService>.Instance)));
         Fixture.Communications.Set(communications.Object);
     }
 
