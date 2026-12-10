@@ -479,6 +479,14 @@ public static class ConsumerTypes
     public const string AgreementRedlineSummary = "agreement-redline-summary";
 
     /// <summary>
+    /// App-only extraction of key terms from one agreement's text into a table of cells, one per requested column (Action <c>agreement-key-terms</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 022, FR-19). Reached only through
+    /// <see cref="IAgreementAi.ExtractKeyTermsAsync"/> (never chat/loop-projected: the Binding carries no tool description). The model tier is the caller's, passed on
+    /// every run (FR-03); the facade verifies every quote against the agreement text before a cell is returned.
+    /// </summary>
+    public const string AgreementKeyTerms = "agreement-key-terms";
+
+    /// <summary>
     /// Read-only list of all consumer-type constants. Intended for startup
     /// health-log diffing against Dataverse (chat-routing-redesign-r1 task
     /// 028e exit gate).
@@ -525,5 +533,6 @@ public static class ConsumerTypes
         AgreementEditReplan,
         AgreementPositionPlan,
         AgreementRedlineSummary,
+        AgreementKeyTerms,
     };
 }

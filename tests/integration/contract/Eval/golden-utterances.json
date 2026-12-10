@@ -2652,6 +2652,26 @@
         "dispatchAssertPhase": "P3",
         "activatedBy": "specialist-legal-agents-contracts-r2 task 021 (FR-18)"
       }
+    },
+    {
+      "caseId": "GU-155",
+      "family": "agreement-key-terms",
+      "ucId": "UC-D-3",
+      "channel": "event",
+      "utterance": "the contracts key-term extraction asks for one cell per requested column (state, value, quote, clause, rating for a topic column) from one agreement's text (specialist-legal-agents-contracts-r2 task 022, FR-19)",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementKeyTerms constant (added by specialist-legal-agents-contracts-r2 task 022). A Linear AI Consumer, same shape as GU-154 agreement-redline-summary: invoked server-side through IAgreementAi.ExtractKeyTermsAsync (the agreement-key-terms Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiKeyTermsSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementKeyTermsActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "mcp-contract-review" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "agreement-key-terms",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "specialist-legal-agents-contracts-r2 task 022 (FR-19)"
+      }
     }
   ]
 }

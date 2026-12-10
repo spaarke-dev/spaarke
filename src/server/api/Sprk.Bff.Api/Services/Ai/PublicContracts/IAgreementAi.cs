@@ -121,4 +121,22 @@ public interface IAgreementAi
     Task<AgreementRedlineSummary> SummarizeRedlineAsync(
         AgreementRedlineSummaryRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementKeyTerms"/> ONCE over one agreement's text and the caller's columns, and returns one cell per column in the request's order
+    /// (specialist-legal-agents-contracts-r2 task 022, FR-19, FR-03): a state (<see cref="AgreementKeyTermStates"/>), the normalised value, the quote and clause that support it, a
+    /// rating for a column that has a topic, and the result of the facade's own quote check. The model tier is the caller's, passed on the run. Before any Action is resolved the
+    /// request is refused when a column names a personal-data category (<see cref="AgreementKeyTermCategories"/>: the caller's statement, never inferred from the label) or when
+    /// anything is malformed or over a bound (<see cref="AgreementKeyTermsLimits"/>); nothing is cut to fit. The answer is checked strictly (every column once, closed states and
+    /// ratings, a rating on topic columns only, a value exactly when the state asks for one, every member bounded), then each quote is checked against the agreement text: a
+    /// <c>found</c> or <c>unclear</c> cell whose quote is not in the text becomes <c>needs-review</c> with its value cleared, never dropped. KNOWN LIMIT: the clause is written
+    /// by the model and kept only when its label occurs in the text, because there is no segmentation to give a closed clause list.
+    /// </summary>
+    /// <exception cref="ArgumentException">A column is in a personal-data category (the message names its id), a column or the request is malformed, a column id, label or topic is repeated, or the text, a column or the column count is over its bound (caller bugs and policy refusals; nothing ran).</exception>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, or the output does not meet its contract (<see cref="AgreementAiException.OutputInvalid"/>). No partial result is ever returned.
+    /// </exception>
+    Task<AgreementKeyTermsResult> ExtractKeyTermsAsync(
+        AgreementKeyTermsRequest request,
+        CancellationToken cancellationToken = default);
 }
