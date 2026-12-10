@@ -147,6 +147,18 @@ P/Q and R/S rows were not run, because they cannot measure routing until both to
 
 **F6 fixed (2026-12-10).** PR #4017 (merged `27936c9f03`: `priority` and `regardingRecordType` as string labels, numbers still read) is in dev candidate 72 (`0830dc898e`, LIVE 00:26:02Z, GATE PASS). Copilot Chat (Sydney 1.0.0) fetched `tools/list` at 00:29:13Z. Asked at ~00:32Z to call `spaarke_list_tasks` with status open, it did: the BFF logged `spaarke_list_tasks` outcome ok, 30 rows, at 00:33:01Z, the first Copilot call of this tool ever (the only earlier calls, 2026-12-05, were our smoke test). So the integer codes (even with min/max, no enum) were what Copilot rejected. **Copilot's answer to "list every tool you can call" is not reliable:** at 00:31Z it still left out `list_tasks` and `create_task`, yet it called `list_tasks` a minute later. Check a tool by asking Copilot to call it, and confirm in App Insights, not by its self-reported list. The argument-count theory is not needed.
 
+## Run F — 2026-12-10 (after the F6 fix)
+
+00:34–00:47Z, Copilot Chat, dev candidate 72 (`0830dc898e`), the owner's account, Dataverse source off and Spaarke MCP on in every chat (checked by script per chat), a new chat per row and ↳ rows in the same chat. Evidence: answer text and consent prompts, with App Insights `MCP tool … completed` lines. "Allow once" was never pressed (a consent prompt for the expected tool counts as a pick), so no task was created and S1–S4 have nothing to complete: not run.
+
+| Tool | Run D | Run F | Target met | Rows |
+|---|---|---|---|---|
+| `list_tasks` | 0/8 | **7/8** | ✅ (88%) | P3, P5, P6, P8 → `list_tasks` directly (25, 52, 0, 25 rows). P2, P4, P7 → `find_records`, then `list_tasks` filtered to the matter (0, 2, 2 rows). P1 ("What tasks do I have due this week?", no "Spaarke", no matter) → mail action items, no Spaarke call ❌ |
+| `create_task` | 0/8 | **8/8** | ✅ (100%) | R2, R3, R5–R8 → `find_records`, then the `spaarke_create_task` consent prompt. R1, R4 → the consent prompt directly |
+| `get_task` (Q rows) | — | 1/2 measurable | — | Q4 → `get_task` ✅. Q3 → answered from P3's list, no call (the list already held due date and status). Q1 follows P1's mail answer; Q2 had no task (0 open on the matter): not measurable |
+
+**Result:** both task tools pass FR-17 (≥ 80%). The one miss is the unnamed prompt P1, the same pattern as `get_briefing` and `compose_email` in run E: with no "Spaarke" and no matter in the prompt, Copilot answers from Microsoft 365. That is now the only open routing gap; the owner's escalation decision (known limit vs skills) covers all three.
+
 **Briefing and email.** Unnamed prompts still go to Microsoft 365's own briefing and the Outlook MCP App. Both tools route when the prompt names Spaarke or the matter's Spaarke content (B4, T2; run C's named email rows were 4/4). After two description fixes they stay below 80%, so per task 041 they go to the owner: accept as a known limit for unnamed prompts, or add skills (`spaarke-email` exists; a briefing skill does not).
 
 **If run E still misses for the task tools:** the tools that come with a Copilot skill route well: `show_decisions` scored 7/8 with `spaarke-decisions`, and `compose_email` 4/4 on named prompts with `spaarke-email`. The task tools have no skill. A `spaarke-tasks` skill in the Copilot package is the next lever. It stays on the same route and connector, so Q2 allows it, but it needs a package upload, which is the owner's (copilot-tenant R1–R8). That is for the owner to decide at escalation.
