@@ -2,7 +2,7 @@
 <task id="208" project="ebilling-r1">
   <metadata>
     <title>Finance job classifies email attachments filed from intake mailboxes</title>
-    <status>not-started</status>
+    <status>completed</status>
     <phase>follow-up</phase>
     <tags>bff-api, worker, job, ai, testing</tags>
     <rigor>FULL</rigor>
