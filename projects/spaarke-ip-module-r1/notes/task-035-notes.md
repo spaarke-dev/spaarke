@@ -136,3 +136,7 @@ Found and fixed: the new `MarkIpEditLocalAsync` had been inserted between `Updat
 | D3 | Purpose-aware push | Task 034's notes say "purpose-aware push is task 035"; the 035 POML has no such criterion, so a push still reads only the blank-purpose profile. | main session: decide the owner of purpose-aware push |
 | D4 | Apply for a column on Dataverse before the BFF | `sprk_localfields` must exist in an environment before this build (see Schema change). | task 046 / release (same class as DEF-9) |
 | D5 | Native form save and a Dataverse-side edit bypass the BFF | A party row's order or a right's field can be changed in the model-driven form without the rules or the local mark. | IP forms task + security roles (DEF-15 class) |
+
+## Live change (2026-12-10, owner OK in the main session)
+
+Applied in DEV (spaarkedev1): `sprk_ipright.sprk_localfields` (String 4000, optional) with `scripts/Set-IpFieldOwnershipSchema.ps1 -Apply`; `-Verify` PASS, including membership in SpaarkeMaster. Rollback: delete the column (no data yet). SpaarkeMaster source sync is task 046.
