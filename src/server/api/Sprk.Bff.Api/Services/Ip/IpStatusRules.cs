@@ -23,11 +23,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Fail closed (ADR-002).</b> A stage or closed reason that cannot be read, or whose row lacks what the derivation needs (a
 /// lifecycle, an ST.27 state on a closed reason), is <see cref="IpErrorCodes.CheckFailed"/> (undecided), never admitted; one that
 /// does not exist is the uniform not-found.</para>
-/// <para><b>Non-routine closes are refused on every path (escalation, <c>notes/task-023-notes.md</c>).</b> A close for a
-/// non-routine reason (<see cref="IpClosedReason.NonRoutine"/>) must be recorded as a Decision Record entry in the same operation,
-/// which the Decision Record writer cannot do yet; <see cref="NonRoutineCloseRefusal"/> refuses it, fail closed, on the create
-/// (<see cref="CheckAsync"/>) and on the stage change alike, so no route writes such a close without its decision. A historic
-/// import of an abandoned right needs the owner's decision on that path.</para>
+/// <para><b>Non-routine closes go through the stage change only (task 023 criterion 4, owner option a).</b> A close for a
+/// non-routine reason (<see cref="IpClosedReason.NonRoutine"/>) must be recorded as a Decision Record entry in the same operation:
+/// the typed stage change writes both in one writer transaction; the create refuses it (<see cref="NonRoutineCloseRefusal"/>, 400
+/// <see cref="IpErrorCodes.NonRoutineCloseNeedsStageChange"/>), so no route writes such a close without its decision. A historic
+/// import of an abandoned right creates the right open, then closes it through the stage route (the import contract,
+/// <c>notes/task-023-notes.md</c>).</para>
 /// <para>ADR-010: a static class; no DI registration. ADR-015: nothing here logs; a refusal names codes, never a title or a number.</para>
 /// </remarks>
 internal static class IpStatusRules
@@ -249,20 +250,25 @@ internal static class IpStatusRules
         var resolution = await ResolveAsync(row, read, ct).ConfigureAwait(false);
         if (resolution.Refusal is { } refusal)
             return PreWriteResult.Refuse(refusal);
-        if (NonRoutineCloseRefusal(resolution) is { } nonRoutine)
+        // Task 023 c4 slice C: the create writes the close, so a non-routine one is refused (it needs its Decision Record); the
+        // key-field change only READS the stored stage and closed reason (IpRuleRow.StatusIsStored) and writes neither, so a right
+        // the stage route already closed with its Decision Record keeps its key fields editable, like a routine close.
+        if (!row.StatusIsStored && NonRoutineCloseRefusal(resolution) is { } nonRoutine)
             return PreWriteResult.Refuse(nonRoutine);
         return resolution.Derived is { } derived ? PreWriteResult.Add(derived.AsColumns()) : PreWriteResult.Admit;
     }
 
     /// <summary>
-    /// The refusal for a close whose reason is non-routine (it needs a Decision Record entry this release cannot write): undecided
-    /// <see cref="IpErrorCodes.CheckFailed"/>, nothing written; <c>null</c> when the resolution is not such a close. Never names the
-    /// reason's number or a title (ADR-015).
+    /// The refusal for a close whose reason is non-routine, written where its Decision Record cannot be (the create): 400
+    /// <see cref="IpErrorCodes.NonRoutineCloseNeedsStageChange"/>, nothing written; <c>null</c> when the resolution is not such a
+    /// close. The typed stage change (<see cref="IpStageChange"/>) takes a non-NULL answer as "write this close with its Decision
+    /// Record" instead. Never names the reason's number or a title (ADR-015).
     /// </summary>
     internal static PreWriteRefusal? NonRoutineCloseRefusal(Resolution resolution) =>
         resolution.Derived is { IsClosed: true } && resolution.ClosedReason is { NonRoutine: true }
-            ? PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed,
-                "closing for this reason must be recorded as a Decision, which this release cannot do yet")
+            ? PreWriteRefusal.Refused(IpErrorCodes.NonRoutineCloseNeedsStageChange,
+                "a right cannot be created already closed for this reason, because the close must be recorded as a Decision: "
+                + "create the right open, then close it through PATCH /api/ip/rights/{id}/stage, which records the Decision")
             : null;
 
     // =====================================================================================

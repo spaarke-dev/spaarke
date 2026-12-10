@@ -147,7 +147,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         IpWorld();
         _scripted.RowValues[IpStageFiled] = new Dictionary<string, object?>
         {
-            ["sprk_code"] = "FILED", ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = 659490001, ["sprk_st27state"] = 659490000, ["sprk_st27stage"] = 659490000,
+            ["sprk_code"] = "FILED",
+            ["sprk_iptype"] = Patent,
+            ["sprk_lifecycle"] = 659490001,
+            ["sprk_st27state"] = 659490000,
+            ["sprk_st27stage"] = 659490000,
         };
 
         var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageFiled), AsCaller(), CancellationToken.None);
@@ -159,24 +163,65 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         Text(rightFields, "sprk_st27stage").Should().Be("659490000");
     }
 
-    [Fact]
-    public async Task CreateAsync_ARightClosedForANonRoutineReason_IsRefusedFailClosed_NothingCreated()
+    private static readonly Guid IpReasonExpired = Guid.Parse("a0230000-0000-4000-8000-0000000000a5");
+
+    private void ClosedStageAndReasons()
     {
-        IpWorld();
         _scripted.RowValues[IpStageClosed] = new Dictionary<string, object?>
         {
-            ["sprk_code"] = "CLOSED", ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = 659490003, ["sprk_st27state"] = 659490003, ["sprk_st27stage"] = 659490005,
+            ["sprk_code"] = "CLOSED",
+            ["sprk_iptype"] = Patent,
+            ["sprk_lifecycle"] = 659490003,
+            ["sprk_st27state"] = 659490003,
+            ["sprk_st27stage"] = 659490005,
         };
         _scripted.RowValues[IpReasonAbandoned] = new Dictionary<string, object?>
         {
-            ["sprk_code"] = "ABANDONED", ["sprk_nonroutine"] = true, ["sprk_st27state"] = 659490001, ["sprk_continuedinlaterfilings"] = false,
+            ["sprk_code"] = "ABANDONED",
+            ["sprk_nonroutine"] = true,
+            ["sprk_st27state"] = 659490001,
+            ["sprk_continuedinlaterfilings"] = false,
         };
+        _scripted.RowValues[IpReasonExpired] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "EXPIRED",
+            ["sprk_nonroutine"] = false,
+            ["sprk_st27state"] = 659490003,
+            ["sprk_continuedinlaterfilings"] = false,
+        };
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightClosedForANonRoutineReason_Is400NeedsStageChange_NothingCreated()
+    {
+        // Task 023 c4 slice C: the create cannot write the Decision Record, so it refuses with its own 400 code (not the 500
+        // ip_check_failed it was), naming the two-step route: create open, then close through the stage route.
+        IpWorld();
+        ClosedStageAndReasons();
 
         var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageClosed, IpReasonAbandoned), AsCaller(), CancellationToken.None);
 
         outcome.Succeeded.Should().BeFalse();
-        outcome.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.NonRoutineCloseNeedsStageChange);
+        outcome.Refusal.Kind.Should().Be(RecordCreationRefusalKind.Invalid, "a 400 the client can act on, not a 500");
+        outcome.Refusal.Detail.Should().Contain("/api/ip/rights/{id}/stage").And.Contain("create the right open");
         _creates.Should().NotContain(c => c.Table == IpFamilyInvariant.RightTable);
+        _creates.Where(c => c.Table == IpFamilyInvariant.FamilyTable).Select(c => c.Id)
+            .Should().BeSubsetOf(_deletedFamilies, "nothing is left written, not even a one-member family");
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightClosedForARoutineReason_IsCreatedClosed_Unchanged()
+    {
+        IpWorld();
+        ClosedStageAndReasons();
+
+        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageClosed, IpReasonExpired), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (_, _, rightFields) = _creates.Single(c => c.Table == IpFamilyInvariant.RightTable);
+        Text(rightFields, "sprk_lifecycle").Should().Be("659490003");
+        Text(rightFields, "sprk_st27state").Should().Be("659490003", "a Closed right's ST.27 state comes from the closed reason");
     }
 
     // =====================================================================================

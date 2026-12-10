@@ -206,6 +206,9 @@ internal static class IpKeyFieldChange
         {
             FilingTypeSiblings = IpFilingTypeReader.CallerSiblings(user),
             LinkTypeCodes = stored.LinkTypeCodes,
+            // Task 023 c4 slice C: the stage and closed reason are read as context (RuleContext) and never in a change, so the status
+            // on this row is the stored one; a right the stage route closed non-routinely keeps its key fields editable.
+            StatusIsStored = true,
         };
 
         // ── The IP checks on the row as it will be (the create's cores, in the create's order) ──────────────────────────

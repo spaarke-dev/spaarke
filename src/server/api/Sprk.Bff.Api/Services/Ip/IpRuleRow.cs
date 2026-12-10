@@ -88,6 +88,14 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     /// </summary>
     internal IpFilingTypeReader.FilingTypeSiblings? FilingTypeSiblings { get; init; }
 
+    /// <summary>
+    /// Task 023 c4 slice C: the row's stage and closed reason are the STORED ones, read as context and not written (the key-field
+    /// change, <see cref="IpKeyFieldChange.RuleContext"/>). The status check then still checks them but does not refuse a non-routine
+    /// close: that close was already written with its Decision Record by the stage change, and this write does not touch it.
+    /// <c>false</c> (the create) = the row writes its status.
+    /// </summary>
+    internal bool StatusIsStored { get; init; }
+
     /// <summary>Whether the row writes <paramref name="column"/> (a value, a bind or a clear).</summary>
     internal bool Names(string column) => Values.ContainsKey(column);
 

@@ -145,6 +145,11 @@ public static class IpErrorCodes
     /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
     public const string CloseAccessUnverified = "ip_close_access_unverified";
 
+    /// <summary>Task 023 criterion 4 (slice C): a right written ALREADY closed for a non-routine reason (abandoned, withdrawn,
+    /// surrendered, stop prosecution) on a path that cannot record the Decision (the create). Create the right open, then close it
+    /// through <c>PATCH /api/ip/rights/{id}/stage</c>, which writes the close and its Decision Record together. Nothing was written. 400.</summary>
+    public const string NonRoutineCloseNeedsStageChange = "ip_nonroutine_close_needs_stage_change";
+
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => code is not null && code.StartsWith(Prefix, StringComparison.Ordinal);
 }

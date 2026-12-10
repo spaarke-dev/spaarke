@@ -60,7 +60,11 @@ public class IpKeyFieldChangeTests
         // Task 023: the status rules read the stage row whole (code, IP type, lifecycle, ST.27): here the patent stage Filed (Pending).
         _caller.Rows[$"sprk_ipstage_refs({Stage:D})"] = new Dictionary<string, object?>
         {
-            ["sprk_code"] = "FILED", ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = 659490001, ["sprk_st27state"] = 659490000, ["sprk_st27stage"] = 659490000,
+            ["sprk_code"] = "FILED",
+            ["sprk_iptype"] = Patent,
+            ["sprk_lifecycle"] = 659490001,
+            ["sprk_st27state"] = 659490000,
+            ["sprk_st27stage"] = 659490000,
         };
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 023: a filing-type or office change reads the rights filed under this one (none here).
@@ -608,7 +612,8 @@ public class IpKeyFieldChangeTests
     {
         _caller.Rows[$"sprk_iprights({ParentRight:D})"] = new Dictionary<string, object?>
         {
-            ["_sprk_filingtypeid_value"] = FilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+            ["_sprk_filingtypeid_value"] = FilingType.ToString("D"),
+            ["_sprk_officeid_value"] = Office.ToString("D"),
         };
 
         Problem(await Change(new { sprk_parentrightid = ParentRight.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotAllowed);
@@ -624,7 +629,8 @@ public class IpKeyFieldChangeTests
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = own;
         _caller.Rows[$"sprk_iprights({ParentRight:D})"] = new Dictionary<string, object?>
         {
-            ["_sprk_filingtypeid_value"] = FilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+            ["_sprk_filingtypeid_value"] = FilingType.ToString("D"),
+            ["_sprk_officeid_value"] = Office.ToString("D"),
         };
 
         (await Change(new { sprk_parentrightid = ParentRight.ToString("D") })).Should().BeOfType<NoContent>();
@@ -644,7 +650,8 @@ public class IpKeyFieldChangeTests
         _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = FilingTypeRow("TEST-PAT-PROV", requiredFacts: null);
         _caller.Rows[$"sprk_iprights({ParentRight:D})"] = new Dictionary<string, object?>
         {
-            ["_sprk_filingtypeid_value"] = OtherFilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+            ["_sprk_filingtypeid_value"] = OtherFilingType.ToString("D"),
+            ["_sprk_officeid_value"] = Office.ToString("D"),
         };
 
         Problem(await Change(new { sprk_parentrightid = ParentRight.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotAllowed);
@@ -732,6 +739,58 @@ public class IpKeyFieldChangeTests
         using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
         written.RootElement.TryGetProperty("sprk_lifecycle", out _).Should().BeFalse();
         written.RootElement.TryGetProperty("sprk_st27state", out _).Should().BeFalse();
+    }
+
+    // ── Task 023 c4 slice C: the key-field change and a non-routine close ───────────────────────────────────────────────
+
+    private static readonly Guid ClosedStage = Guid.Parse("a0230000-0000-4000-8000-0000000000b1");
+    private static readonly Guid AbandonedReason = Guid.Parse("a0230000-0000-4000-8000-0000000000b2");
+
+    private void StoredNonRoutineClose()
+    {
+        _caller.Rows[$"sprk_ipstage_refs({ClosedStage:D})"] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "CLOSED",
+            ["sprk_iptype"] = Patent,
+            ["sprk_lifecycle"] = 659490003,
+            ["sprk_st27state"] = 659490003,
+            ["sprk_st27stage"] = 659490005,
+        };
+        _caller.Rows[$"sprk_ipclosedreason_refs({AbandonedReason:D})"] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "ABANDONED",
+            ["sprk_nonroutine"] = true,
+            ["sprk_st27state"] = 659490001,
+            ["sprk_continuedinlaterfilings"] = false,
+        };
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = ClosedStage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_closedreasonid_value"] = AbandonedReason.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = 659490003;
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AKeyField_OfARightTheStageRouteClosedNonRoutinely_IsAdmitted_AndWritesNoStatus()
+    {
+        // The close and its Decision Record were written by the stage route; this change neither sets nor clears them, so it is not
+        // refused (it was 500 ip_check_failed before slice C, and would have been the create's 400 with the wrong advice).
+        StoredNonRoutineClose();
+
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+
+        using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
+        written.RootElement.TryGetProperty("sprk_lifecycle", out _).Should().BeFalse();
+        written.RootElement.TryGetProperty("sprk_ClosedReasonId@odata.bind", out _).Should().BeFalse();
+        written.RootElement.TryGetProperty("sprk_StageId@odata.bind", out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_TheClosedReason_IsNotAKeyField_Refused400_NothingWritten()
+    {
+        // The key-field change cannot SET a (non-routine) closed reason: the column is context only, so a change naming it is refused.
+        StoredNonRoutineClose();
+
+        Problem(await Change(new { sprk_closedreasonid = AbandonedReason.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
+        _caller.Patches.Should().BeEmpty();
     }
 
     /// <summary>The caller's Dataverse: rows by path, entity sets for the IP tables, and every conditional write.</summary>
