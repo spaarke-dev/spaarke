@@ -17,7 +17,7 @@
         (MainTab.Management, Sequence 5) when gridButton, and on the subgrid (MainTab.Management, Sequence 5) when subgridButton.
         Every command carries sprk.CreatePrivilege.<t>.DisplayRule (Create at Basic depth), as every create button does (task 180).
     For -Entity with hideWrites: hides the subgrid Add New / Add Existing / New and every Delete (Mscrm.Form.<t>.Delete,
-    Mscrm.HomepageGrid.<t>.DeleteMenu, Mscrm.SubGrid.<t>.DeleteMenu), with no replacement.
+    Mscrm.HomepageGrid.<t>.DeleteMenu, Mscrm.SubGrid.<t>.Delete, Mscrm.SubGrid.<t>.BulkDelete), with no replacement.
 
     Idempotent: every earlier sprk.IpCreate.* node is removed first, and a hide whose Location is already hidden is not added twice.
     LIVE CHECK before an import: the Location ids above follow the platform's naming (the same family native-create-surfaces.json
@@ -152,7 +152,7 @@ if ($entry.wizardNew) {
 }
 elseif ($entry.hideWrites) {
     foreach ($location in "Mscrm.SubGrid.$t.AddNewStandard", "Mscrm.SubGrid.$t.AddExistingStandard", "Mscrm.SubGrid.$t.NewRecord",
-        "Mscrm.Form.$t.Delete", "Mscrm.HomepageGrid.$t.DeleteMenu", "Mscrm.SubGrid.$t.DeleteMenu") { Add-Hide $location }
+        "Mscrm.Form.$t.Delete", "Mscrm.HomepageGrid.$t.DeleteMenu", "Mscrm.SubGrid.$t.Delete", "Mscrm.SubGrid.$t.BulkDelete") { Add-Hide $location }
 }
 
 $settings = New-Object System.Xml.XmlWriterSettings

@@ -82,7 +82,7 @@ Describe 'Merge-IpCreateRibbon.ps1' {
         $p = New-Ribbon
         Merge $p $_ -apply
         $hides = Hides $p
-        foreach ($loc in "Mscrm.SubGrid.$_.AddNewStandard", "Mscrm.SubGrid.$_.AddExistingStandard", "Mscrm.Form.$_.Delete", "Mscrm.HomepageGrid.$_.DeleteMenu", "Mscrm.SubGrid.$_.DeleteMenu") { $hides | Should -Contain $loc }
+        foreach ($loc in "Mscrm.SubGrid.$_.AddNewStandard", "Mscrm.SubGrid.$_.AddExistingStandard", "Mscrm.Form.$_.Delete", "Mscrm.HomepageGrid.$_.DeleteMenu", "Mscrm.SubGrid.$_.Delete", "Mscrm.SubGrid.$_.BulkDelete") { $hides | Should -Contain $loc }
         ([xml](Get-Content -Raw -LiteralPath $p)).SelectNodes("//*[local-name()='Button' and starts-with(@Id,'sprk.IpCreate.')]").Count | Should -Be 0
         Remove-Item $p
     }

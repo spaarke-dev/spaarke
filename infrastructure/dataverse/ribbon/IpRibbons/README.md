@@ -25,7 +25,7 @@
 
 Follow the `ribbon-edit` skill: export a ribbon-only solution of the six tables, unpack, run the merge per table with `-Apply`, pack,
 import, publish. Before the import confirm each `Location` id against `RetrieveEntityRibbon` for the table (the subgrid Delete ids
-`Mscrm.SubGrid.<t>.DeleteMenu` and `Mscrm.HomepageGrid.<t>.DeleteMenu`, and the form `Mscrm.Form.<t>.Delete`, are the least certain). The
+`Mscrm.SubGrid.<t>.Delete`, `.BulkDelete`, `Mscrm.HomepageGrid.<t>.DeleteMenu` and the form `Mscrm.Form.<t>.Delete` were confirmed against RetrieveEntityRibbon on DEV 2026-12-10; the subgrid id is `.Delete`, not `.DeleteMenu`). The
 web resources `sprk_wizard_commands` (new launchers) and `sprk_createiprightwizard` (new code page) must be deployed first
 (`scripts/Deploy-WizardCodePages.ps1`, then `sprk_wizard_commands`). After a ribbon import the command bar can stay stale until the
 owner regenerates the ribbon metadata (reference: Dataverse ribbon command cache lag).
