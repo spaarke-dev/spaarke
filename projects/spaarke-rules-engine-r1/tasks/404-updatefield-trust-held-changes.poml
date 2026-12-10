@@ -4,7 +4,7 @@
     <title>UpdateField allow-list, trust order and held changes</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 010 and 402; owner trust order (U-05)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; a data-integrity-critical write handler with a seeding proof.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -127,4 +127,11 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <completion-notes>
+    Completed 2026-12-10. Commits: 80d53944a0 (part 1: sprk_duedate at create, NotFound on a deleted row), a7c9c71d51 (part 2: allow-list, trust order A with admin Never and Auto, provenance, HeldFieldChange, accept; review fixes), 45fbd26f28 (engine Tasks follow the standard Assigned To rule; Tasks only).
+    U-05 answered by the owner: Option A, administrators may set Never or Auto, and Auto never overrides a Human value. Details, Placement Justification, seeding proof, publish size (+0.72 MB compressed, branch vs fresh master) and CVE scan (clean) are in notes/task-404-field-writes.md.
+    Deferred with recorded decisions: CloseTask (Q-404-1) and the undo cancel write (Q-404-2). UpdateField intents stay HeldNoHandler until task 405 or 413 gives them a writable target. IP-field provenance is task 405's.
+    Out of scope, reported: default-settings.json otherFields "Auto" vs the owner's default (task 418); SA114 warning for SYS.HELD_FIELD_CHANGE; engine-column field security (K5, task 700 or owner); configurable role-based assignment (owner raised 2026-12-10; proposal pending).
+    rework: fix-round-1 task 404
+  </completion-notes>
 </task>
