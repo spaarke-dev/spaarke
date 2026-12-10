@@ -87,4 +87,4 @@ The IP right form cannot save a new right: `sprk_familyid` is a required lookup 
 
 - Jest: `ipRightForm.test.ts` 27 passed.
 - Deploy script: dry run, `-Apply`, then `-Verify` (views, forms, site map, publish state all pass; app components PENDING by design) and a second dry run that writes nothing except the app-component retry.
-- ArchTests: see the task report.
+- ArchTests (full run): 3135 tests, 4 failed on the first run. Three are the known failures (ISS-039 seed, Core User linking ratchet, 022b). The fourth, "Schema scripts: every verify-mode script ... shared helper", was caused by the deploy script reading `solutioncomponents` itself; fixed by using `scripts/common/DataverseSolutionMembership.ps1`, and that guard now passes (4/4). The script was re-verified and re-dry-run after the change (VERIFY PASS, nothing to write).

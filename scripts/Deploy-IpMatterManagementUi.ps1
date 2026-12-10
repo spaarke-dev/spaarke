@@ -79,6 +79,7 @@ if (([uri]$EnvironmentUrl).Host -ne 'spaarkedev1.crm.dynamics.com') {
     throw "Refusing $EnvironmentUrl : task 040 is authorised for DEV (spaarkedev1) only. Another environment needs the owner's OK."
 }
 . (Join-Path $PSScriptRoot 'lib/Publish-SolutionComponents.ps1')
+. (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 $ScriptFile = Join-Path $RepoRoot 'src/client/webresources/js/sprk_ipright_form.js'
 
@@ -391,6 +392,7 @@ $filingTypeRows = (Invoke-Dv -Path 'sprk_ipfilingtype_refs?$select=sprk_code&$to
 if (@($filingTypeRows).Count -eq 0) { Add-Problem 'sprk_ipfilingtype_ref has no rows: the form script has no sections to read (task 016 seed)' } else { Write-Ok 'filing types are seeded' }
 $solution = (Invoke-Dv -Path "solutions?`$select=solutionid,uniquename&`$filter=uniquename eq '$SolutionUniqueName'").value | Select-Object -First 1
 if (-not $solution) { throw "Solution $SolutionUniqueName not found." }
+$membership = Get-DvSolutionMembership -Api $Api -Headers $ctx.Headers -SolutionId ([guid]$solution.solutionid)
 $app = (Invoke-Dv -Path "appmodules?`$select=appmoduleid,name&`$filter=uniquename eq '$AppUniqueName'").value | Select-Object -First 1
 if (-not $app) { throw "App $AppUniqueName not found." }
 $siteMap = (Invoke-Dv -Path "sitemaps?`$select=sitemapid,sitemapxml&`$filter=sitemapnameunique eq '$AppUniqueName'").value | Select-Object -First 1
@@ -418,7 +420,7 @@ elseif ($Apply) {
 elseif ($Verify) { Add-Problem "web resource $WebResourceName $(if ($wr) { 'differs from the repository copy' } else { 'is missing' })" }
 else { Write-Would "web resource $WebResourceName $(if ($wr) { 'update' } else { 'create' })" }
 if ($wrId -and -not $Verify) {
-    $inSol = (Invoke-Dv -Path "solutioncomponents?`$select=solutioncomponentid&`$filter=objectid eq $wrId and componenttype eq 61 and _solutionid_value eq $($solution.solutionid)").value
+    $inSol = Test-DvInSolution -Membership $membership -ComponentId $wrId
     if (-not $inSol -and $Apply) { Invoke-Dv -Method POST -Path 'AddSolutionComponent' -Body @{ ComponentId = $wrId; ComponentType = 61; SolutionUniqueName = $SolutionUniqueName; AddRequiredComponents = $false } | Out-Null; Write-Did "web resource added to $SolutionUniqueName" }
 }
 
@@ -478,7 +480,8 @@ foreach ($f in $formSpecs) {
     if (-not (Test-Path $backup)) { [IO.File]::WriteAllText($backup, $form.formxml); Write-Host "  saved the previous form to $backup" }
     Invoke-Dv -Method PATCH -Path "systemforms($($form.formid))" -Body @{ name = $f.Name; description = $f.Desc; formxml = $built.Xml } | Out-Null
     Write-Did "$($f.Name) form rewritten ($($form.formid))"
-    $inSol = (Invoke-Dv -Path "solutioncomponents?`$select=solutioncomponentid&`$filter=objectid eq $($form.formid) and componenttype eq 60 and _solutionid_value eq $($solution.solutionid)").value
+    $tableId = (Invoke-Dv -Path "EntityDefinitions(LogicalName='$($f.Table)')?`$select=MetadataId").MetadataId
+    $inSol = Test-DvInSolution -Membership $membership -ComponentId $form.formid -TableMetadataId $tableId
     if (-not $inSol) { Invoke-Dv -Method POST -Path 'AddSolutionComponent' -Body @{ ComponentId = $form.formid; ComponentType = 60; SolutionUniqueName = $SolutionUniqueName; AddRequiredComponents = $false } | Out-Null; Write-Did "$($f.Name) form added to $SolutionUniqueName" }
 }
 
