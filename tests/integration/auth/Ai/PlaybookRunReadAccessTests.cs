@@ -49,7 +49,8 @@ namespace Sprk.Bff.Api.Tests.Integration.Auth.Ai;
 
 /// <summary>
 /// FR-15: run rows are readable by admins (all runs), by the person who started the run, and, for a run no person started, by anyone who can
-/// open the document or matter it worked on. Each reader kind and the denied caller, over REST (the engine's status and detail reads behind
+/// open the document or matter it worked on: that reader gets the STATUS and failure reason only (coordinator, 2026-12-10), never the detail
+/// or the results, and the status without the run's free-text <c>errorMessage</c>. Each reader kind and the denied caller, over REST (the engine's status and detail reads behind
 /// <c>GET /api/ai/playbooks/runs/{runId}</c> and <c>/detail</c>) and MCP (<c>spaarke_get_playbook_run</c>, whose result the playbook-run widget
 /// renders, and <c>spaarke_get_playbook_run_results</c>).
 /// </summary>
@@ -116,7 +117,7 @@ public sealed class PlaybookRunReadAccessTests
         foreach (var runId in new[] { personRun, systemRun })
         {
             (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None)).Should().NotBeNull();
-            (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().NotBeNull();
+            (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().NotBeNull("an administrator reads the detail too");
             ReasonOf(await world.GetToolAsync(http, runId)).Should().BeNull("an administrator reads every run over MCP too");
         }
 
@@ -133,7 +134,7 @@ public sealed class PlaybookRunReadAccessTests
         (await world.Engine().GetRunStatusAsync(personRun, CancellationToken.None)).Should().BeNull();
     }
 
-    [Theory(DisplayName = "031 document reader: a caller with Read on the document a System run worked on reads its status and failure category, REST and MCP (v0 and v1 input context)")]
+    [Theory(DisplayName = "031 document reader: a caller with Read on the document a System run worked on reads its status and failure category, REST and MCP (v0 and v1 input context); detail and results are the unknown-run answer")]
     [InlineData(PlaybookRunTriggerSource.Schedule, 1)]
     [InlineData(PlaybookRunTriggerSource.AppOnly, 1)]
     [InlineData(PlaybookRunTriggerSource.System, 0)]
@@ -150,13 +151,60 @@ public sealed class PlaybookRunReadAccessTests
         status.Should().NotBeNull();
         status!.State.Should().Be(PlaybookRunState.Failed);
         status.FailureCategory.Should().Be(PlaybookFailureCategories.FromCode("playbook_node_failed:MODEL_ERROR"));
-        (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().NotBeNull();
+        status.ErrorMessage.Should().BeNull("the run's free-text error is left out for a document reader");
+        (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().BeNull("the detail is the starter's and administrators' only");
 
         var tool = await world.GetToolAsync(http, runId);
         ReasonOf(tool).Should().BeNull();
         tool.StructuredContent!.Value.GetProperty("result").GetProperty("failureCategory").GetString().Should().Be(status.FailureCategory,
             "the widget renders this result: the same status and category as REST");
-        ReasonOf(await world.ResultsToolAsync(http, runId)).Should().BeNull("the reader gets the run's results view; its documents are read as the caller");
+        ReasonOf(await world.ResultsToolAsync(http, runId)).Should().Be(DocumentToolSupport.NotFound.ReasonCode, "results are the starter's and administrators' only");
+    }
+
+    [Fact(DisplayName = "031 status only: a document or matter reader's detail and results reads (engine and coded runs) are the unknown-run answer, identical to an unknown id, while the status reads answer")]
+    public async Task SubjectReader_DetailAndResults_AreTheUnknownRunAnswer()
+    {
+        await using var world = RunReadAccessWorld.Create();
+        world.Grant(RunReadAccessWorld.ReaderOid, RunReadAccessWorld.DocumentB);
+        world.GrantRecord(RunReadAccessWorld.ReaderOid, "sprk_matters", RunReadAccessWorld.MatterM);
+        var documentRun = world.SeedSystemRun(PlaybookRunState.Completed, documents: [RunReadAccessWorld.DocumentB]);
+        var matterRun = world.SeedSystemRun(PlaybookRunState.Failed, regarding: ("sprk_matter", RunReadAccessWorld.MatterM));
+        var codedRun = world.SeedCodedSystemRun(PlaybookRunState.Completed, ("sprk_matter", RunReadAccessWorld.MatterM));
+        var unknown = Guid.NewGuid();
+
+        var http = world.Request(RunReadAccessWorld.ReaderOid);
+        var unknownResults = Serialized(await world.ResultsToolAsync(http, unknown));
+        foreach (var runId in new[] { documentRun, matterRun, codedRun })
+        {
+            ReasonOf(await world.GetToolAsync(http, runId)).Should().BeNull("the status read answers the reader");
+            Serialized(await world.ResultsToolAsync(http, runId)).Replace(runId.ToString("D"), unknown.ToString("D"))
+                .Should().Be(unknownResults, "the results read is the unknown-run answer for a document or matter reader");
+        }
+
+        foreach (var runId in new[] { documentRun, matterRun })
+        {
+            (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None)).Should().NotBeNull();
+            (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().BeNull("REST detail: the same 404 as an unknown run");
+        }
+    }
+
+    [Fact(DisplayName = "031 status fields: a document reader's REST status is an administrator's with errorMessage null, and nothing else; the starter and an administrator keep it")]
+    public async Task SubjectReader_Status_LeavesOutTheErrorMessageOnly()
+    {
+        await using var world = RunReadAccessWorld.Create();
+        world.Grant(RunReadAccessWorld.ReaderOid, RunReadAccessWorld.DocumentB);
+        var runId = world.SeedSystemRun(PlaybookRunState.Failed, documents: [RunReadAccessWorld.DocumentB]);
+
+        world.Request(RunReadAccessWorld.AdminOid, "SystemAdmin");
+        var admin = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+        world.Request(RunReadAccessWorld.ReaderOid);
+        var reader = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+
+        admin!.ErrorMessage.Should().Be("The node failed.", "an administrator reads everything");
+        var expected = System.Text.Json.Nodes.JsonNode.Parse(Json(admin))!.AsObject();
+        expected["errorMessage"] = null; // the body keeps its shape: "errorMessage": null, as for any run with no error
+        System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(Json(reader!)), expected)
+            .Should().BeTrue("the reader's status is the administrator's with errorMessage null, and nothing else differs: {0}", Json(reader!));
     }
 
     [Fact(DisplayName = "031 matter reader: a caller with Read on the matter a System run is regarding reads it, REST and MCP; the record check asks as the caller")]

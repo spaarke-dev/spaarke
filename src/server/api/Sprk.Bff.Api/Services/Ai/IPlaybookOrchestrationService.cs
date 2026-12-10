@@ -777,13 +777,13 @@ public record PlaybookRunStatus
     public string? FailureCode { get; init; }
 
     /// <summary>
-    /// FR-15 (spaarke-ai-platform-consolidation-r1 task 031): the durable record was returned by the run-row read rule to THIS request's caller,
-    /// who is not the run's starter (an administrator, or a reader of the document or record of a run no person started). A reader that checks
-    /// the starter itself (the detached runner's read) accepts the status on this flag only, never on a status the engine did not decide.
-    /// Never part of a response body (<see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>).
+    /// FR-15 (spaarke-ai-platform-consolidation-r1 task 031): why the run-row read rule returned the durable record to THIS request's caller
+    /// (<see cref="PlaybookRuns.PlaybookRunReadGrant.None"/> for a run this request holds in memory). A reader that checks the starter itself
+    /// (the detached runner's read) accepts a non-starter on this value only, never on a status the engine did not decide that way. Internal,
+    /// so never part of a response body.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool ReadGrantedToNonStarter { get; init; }
+    internal PlaybookRuns.PlaybookRunReadGrant ReadGrant { get; init; }
 
     /// <summary>
     /// spaarkeai-mcp-bff-api-r2 #3615: why a failed run failed, as one word of <see cref="PublicContracts.PlaybookFailureCategories"/>

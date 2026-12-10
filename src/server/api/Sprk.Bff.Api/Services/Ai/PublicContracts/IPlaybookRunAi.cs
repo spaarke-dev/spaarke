@@ -361,8 +361,9 @@ public interface IPlaybookRunAi
     /// <summary>
     /// The run <paramref name="runId"/> as the caller may read it, or <c>null</c> when it is unknown or the caller may not read it. Task 032c: a
     /// coded Binding run no longer in this process's table is read from its durable run record. FR-15 (spaarke-ai-platform-consolidation-r1
-    /// task 031): the run-row read rule of <c>PlaybookRunRecordStore</c> — the starter (unchanged), an administrator, and, for a run no person
-    /// started, a caller who can open the document or record it worked on.
+    /// task 031): the run-row read rule of <c>PlaybookRunRecordStore</c> for a STATUS read — the starter (unchanged), an administrator, and,
+    /// for a run no person started, a caller who can open the document or record it worked on. The view is state, counts, timings, reason
+    /// code and failure category only. The results (<see cref="ReadResultsAsCallerAsync"/>) stay the starter's and administrators'.
     /// </summary>
     Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
@@ -387,7 +388,8 @@ public interface IPlaybookRunAi
 
     /// <summary>
     /// Task 037b (D-037-results): the results of the run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
-    /// not-found) when the run is unknown or the caller may not read it (<see cref="ReadAsCallerAsync"/>), when the run's analysis fails the
+    /// not-found) when the run is unknown or the caller is neither its starter nor an administrator (FR-15, task 031: a document or record
+    /// reader of a run no person started gets its status from <see cref="ReadAsCallerAsync"/>, never its results), when the run's analysis fails the
     /// analysis-read rule (its document or other anchor is unreadable, or the external narrowing hides it), when the caller's own read of
     /// the analysis row is refused, or, for a run with no analysis, when the caller cannot read the run's first document.
     /// </summary>

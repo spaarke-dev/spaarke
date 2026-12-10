@@ -2,18 +2,34 @@
 
 FR-15; owner decision 2026-12-06 (`notes/decisions.md#spec-interview`); ADR-008 tension Path C. Owner's go 2026-12-10 ("Yes start them"). Branch `task/consolidation-031`, cut from the project work branch at `70ca87fc77` (contains 030 and 061). No push, no PR in this session: mcp-r2 gets the PR number when it opens (POML constraint).
 
+**Two commits.**
+- `a1206853e6`: the rule.
+- The second commit: the coordinator's correction of 2026-12-10. It returns the old deviation 5 to the spec: a document or matter reader gets the **status and failure reason only**. The detail, the results, and anything that returns node outputs stay with the starter and administrators.
+
 ## Design
 
-**One decision, in the store.** `PlaybookRunRecordStore.DecideReadAsync(runId, row, caller, ct)` is the only place the rule lives. The three owner reads call it after reading the row and before anything else: `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync`. REST reaches it through `PlaybookOrchestrationService.ReadOwnedStoredRunAsync` (status, stream, detail). MCP reaches it through `DetachedPlaybookRunner`: the engine's status read, then the coded-run read and the results link. This meets mcp-r2's condition 1 (the decision sits in the store reads, not only in the REST path).
+**One decision, in the store.** `PlaybookRunRecordStore.DecideReadAsync(runId, row, caller, scope, ct)` is the only place the rule lives. The three owner reads call it after reading the row and before anything else: `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync`. REST reaches it through `PlaybookOrchestrationService.ReadOwnedStoredRunAsync`. MCP reaches it through `DetachedPlaybookRunner`: the engine's status read, then the coded-run read and the results link. This meets mcp-r2's condition 1 (the decision sits in the store reads, not only in the REST path).
 
-The reads now take the request's `ClaimsPrincipal`, never a token. REST gets it from `IHttpContextAccessor`; MCP passes `http.User`, which is the accessor's context in production. The Dataverse row reads stay app-only, as before (ADR-028).
+The reads take the request's `ClaimsPrincipal`, never a token. REST gets it from `IHttpContextAccessor`; MCP passes `http.User`, which is the accessor's context in production. The Dataverse row reads stay app-only, as before (ADR-028).
+
+**Read scope: Status or Full.** Every read now says what it answers, through the new public `enum PlaybookRunReadScope { Full = 0, Status = 1 }`.
+
+| Read | Scope | Who gets it |
+|---|---|---|
+| REST `GET runs/{runId}` and `/stream` (`GetRunStatusAsync`) | Status | starter, admin, document or record reader of a run no person started |
+| MCP `spaarke_get_playbook_run` (`ReadAsCallerAsync`), and the widget's progress, which is that tool's result | Status | the same |
+| REST `GET runs/{runId}/detail` (`GetRunDetailAsync`) | Full | starter, admin |
+| MCP `spaarke_get_playbook_run_results` (`ReadResultsAsCallerAsync`: the run read, the link `GetOwnedRunLinkAsync`, the coded fallback) | Full | starter, admin |
+| Cancel, REST and MCP (`CancelAsCallerAsync`) | starter only | starter |
+
+The three-argument overloads of `GetOwnedRunAsync` and `GetOwnedCodedRunAsync` read at **Full** (the safe default). A Status read has to ask for it.
 
 The decision runs in this order, cheapest first:
 
 1. **Starter.** The `sprk_triggeredby` oid equals the caller's oid. This is the same lookup and comparison as before, so the starter's queries and answers are unchanged and no further call is made.
 2. **"On behalf of" (seam for task 062).** `PersonReaderColumns` lists the `systemuser` lookups whose person reads as the starter does. Today it holds `sprk_triggeredby` only. Task 062 appends its column there; every read then selects it (`ReadColumns`) and the decision grants `OnBehalfOf`. Task 031 adds no column.
 3. **Admin.** The registered `"SystemAdmin"` policy (`AuthorizationModule`: the Admin or SystemAdmin app role), evaluated through ASP.NET `IAuthorizationService` on the principal's claims. No new algorithm, and no Dataverse call.
-4. **Runs no person started.** This branch applies only when `IsUnattended` holds: the trigger source is Schedule, Intake, AppOnly or System, and the row has no `sprk_triggeredby`. A row with no source reads as Person (030), so every older row stays starter-and-admins only.
+4. **Runs no person started, Status scope only.** This step applies only when the scope is `Status` and `IsUnattended` holds: the trigger source is Schedule, Intake, AppOnly or System, and the row has no `sprk_triggeredby`. A row with no source reads as Person (030), so every older row stays starter-and-admins only.
    - The caller must be able to open the run's subject (`SubjectOf`). That is the first document id from `sprk_inputcontextjson` (read with `RunInputContext.Read`, v0 and v1). With no document, it is the regarding record, when that record is a document or one of the entities the existing allow-list covers: matter, project, work assignment or invoice (`SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet`).
    - **Exactly one check per read**, as the caller:
      - a document goes through `IAiAuthorizationService.AuthorizeAsync` (Read plus the external document narrowing);
@@ -25,13 +41,46 @@ Anything else gets `PlaybookRunReadGrant.None`. The read then returns `null`, wh
 
 The admin and subject steps ask in the current request (`IHttpContextAccessor`). They only run when that request's principal has the caller's oid. The policy and the checks resolve from that request's services. With no request (a fixture or a background scope), only the starter reads, which is the pre-031 behaviour.
 
-**Cancel stays the starter's.** `DetachedPlaybookRunner.ReadAsync(http, runId, starterOnly, ct)` serves both read and cancel:
-- `ReadAsCallerAsync` uses `starterOnly: false`;
-- `CancelAsCallerAsync` (MCP, and the REST cancel route) uses `starterOnly: true`. It compares `status.StartedByOid`, or for a coded run the new `StoredCodedRun.StartedByOid`.
+### Fields a document or matter reader gets
 
-An administrator or document reader can read a running run but cannot stop it.
+**REST status body (`PlaybookRunStatus`).** Left out: **`errorMessage`**. Its value is `null`; the key stays, as for any run with no error. It is the only free-text field: the run's error text, which can quote the run's inputs. `StoredPlaybookRun.ToStatus` sets it to null when the grant is `SubjectReader`.
 
-**Defence in depth kept on the MCP read.** The runner used to re-check the starter after the engine answered. That check stays. A non-starter is accepted only when the store's decision granted the read for this caller, which the engine reports through `PlaybookRunStatus.ReadGrantedToNonStarter` (`[JsonIgnore]`, so it is never in a response body). A status the engine did not decide that way is still refused. mcp-r2's test `030 get auth: another user's durable run record and a random id are the same not-found` exercises exactly this, with a mocked engine.
+Kept:
+- `runId`, `playbookId`, `state`;
+- `startedAt`, `completedAt`;
+- `currentNodeId`: a node id, not content;
+- `metrics`: node counts, token counts, duration;
+- `outputs`: always `null` from the durable record, for every caller;
+- `failureCategory`: the failure reason as one closed word.
+
+`SubjectReader_Status_LeavesOutTheErrorMessageOnly` pins this: the reader's body equals an administrator's with `errorMessage` set to null, and nothing else differs. The `/stream` route serves the same status body for a finished run. For a running run it sends a snapshot event with metrics only.
+
+**MCP status (`PlaybookRunView`, `spaarke_get_playbook_run`).** Nothing is left out, because the view never had text. It carries:
+- phase, progress, node counts;
+- reason code (a stable code, e.g. `timed_out`);
+- timings, failure category.
+
+The tool's `summary` is a fixed sentence plus counts. A reader gets exactly the starter's view.
+
+**Not given to a document reader:**
+- the REST detail (node names, per-node timings and tokens, redacted node errors, output previews for in-memory runs);
+- the MCP results (analysis sections, record values).
+
+### The MCP surfaces
+
+- **Widget.** The widget page (`PlaybookRunWidgetResource`) holds no data. Its progress is the `spaarke_get_playbook_run` result, which is status-level. Its results panel calls `spaarke_get_playbook_run_results`, which is now starter-and-admins only. So a document reader sees progress and state in the widget and the same not-found as an unknown run for results.
+- **Replay reads.** The replay reads in `RunPlaybookTool` and `GetMatterSummaryTool` are starter-only by construction. `McpIdempotency` keys a replay by the caller's own oid (`{oid}:{hash}`), so a caller only ever replays a run they started. Runs started through those tools are Person runs, which the document branch never covers. Both replays also return the status view only, with no node outputs. Their code was not changed.
+- **Runner modes.** `DetachedPlaybookRunner.ReadAsync(http, runId, RunReadMode, ct)` has three modes:
+  - `Status` (`ReadAsCallerAsync`);
+  - `StarterOrAdmin` (`ReadResultsAsCallerAsync`);
+  - `StarterOnly` (`CancelAsCallerAsync`).
+
+  After the engine's status read, a non-starter is accepted only on the store's grant for this caller, carried on the internal `PlaybookRunStatus.ReadGrant`:
+  - `Status` accepts `OnBehalfOf`, `Admin` or `SubjectReader`;
+  - `StarterOrAdmin` accepts `OnBehalfOf` or `Admin`;
+  - `StarterOnly` accepts nobody else.
+
+  The coded fallback reads at the matching scope; in `StarterOnly` it also compares `StoredCodedRun.StartedByOid`. The runner's old starter re-check therefore stays as defence in depth. A status the engine did not decide is still refused; mcp-r2's `030 get auth: another user's durable run record and a random id are the same not-found` covers this with a mocked engine.
 
 **Review-run reads.** `GetOwnedReviewRunAsync`, `FindOwnedReviewRunsByRouteCodeAsync` and `FindOwnedReviewRunsInConversationAsync` are not on this branch or on master (checked `origin/master` 2026-12-10). They exist only on `work/specialist-legal-agents-contracts-r2`, where they filter by `callerOid` in their own queries. Nothing here touches them: `ReadTriggeredByOidAsync` and `IsSameOid` keep their signatures, and `DecideReadAsync` is private. contracts-r2 must not route them through it.
 
@@ -41,19 +90,19 @@ An administrator or document reader can read a running run but cannot stop it.
 
 - **Existing:** `PlaybookRunRecordStore` (the one reader and writer of the run row), `IAiAuthorizationService`, Spaarke.Core `AuthorizationService`, the `SystemAdmin` policy, `RunInputContext`.
 - **Extension:**
-  - the store's three reads gain the read decision and two optional constructor parameters (`IHttpContextAccessor`, `ILogger`);
-  - the runner splits its read into read and starter-only;
-  - one `[JsonIgnore]` flag is added to `PlaybookRunStatus` and one init property to `StoredCodedRun`.
+  - the store's three reads gain the read decision, a scope (`PlaybookRunReadScope`, plus Full-scope three-argument overloads) and two optional constructor parameters (`IHttpContextAccessor`, `ILogger`);
+  - the runner gains three read modes;
+  - one internal `ReadGrant` is added to `PlaybookRunStatus`, and one init property to `StoredCodedRun`.
 - **Not added:** no new endpoint, DI registration, interface, package, options class, Dataverse column or role grant.
 - **Cost of doing nothing:** System run rows (030) are readable by nobody, so a user cannot see why their document's profile failed.
 
 ### Publish size (`.claude/constraints/azure-deployment.md`, NFR-01)
 
-No new package, asset or reference; code only. Measured the same way as task 030.
+No new package, asset or reference; code only. Measured the same way as task 030, on the final code (both commits).
 
 | | |
 |---|---|
-| Command | `dotnet publish -c Release src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj -o pub -p:NuGetAudit=false`, from two fresh trees in the session scratchpad. **Before**: `git archive` of `HEAD` (`70ca87fc77`) `src/server` plus `Directory.Build.props`, `global.json`, `config/secure-record-owner-role.json`. **After**: the same tree with this task's 5 `src` files overlaid. |
+| Command | `dotnet publish -c Release src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj -o pub -p:NuGetAudit=false`, from two fresh trees in the session scratchpad. **Before**: `git archive` of `70ca87fc77` `src/server` plus `Directory.Build.props`, `global.json`, `config/secure-record-owner-role.json`. **After**: the same tree with this task's 5 `src` files overlaid. Both removed after measuring. |
 | RID and mode | Framework-dependent (no `runtimes/` folder). |
 | Configuration | Release. |
 | Compression | PowerShell `Compress-Archive -CompressionLevel Optimal` over `pub/*`, same tool both sides. |
@@ -61,15 +110,15 @@ No new package, asset or reference; code only. Measured the same way as task 030
 
 | Side | Files | Compressed | `Sprk.Bff.Api.dll` |
 |---|---|---|---|
-| Before (HEAD `70ca87fc77`) | 185 | 42.266 MB (44,318,148 bytes) | 31,951,872 bytes |
-| After | 185 | 42.270 MB (44,322,916 bytes) | 31,962,112 bytes |
-| Delta | 0 | **+0.005 MB (+4,768 bytes)** | +10,240 bytes |
+| Before (`70ca87fc77`) | 185 | 42.266 MB (44,318,152 bytes) | 31,951,872 bytes |
+| After | 185 | 42.271 MB (44,323,982 bytes) | 31,962,624 bytes |
+| Delta | 0 | **+0.006 MB (+5,830 bytes)** | +10,752 bytes |
 
-That is 42.27 MB against the 60 MB ceiling, so it passes, and the delta is far below the +5 MB escalation. The before figure is higher than 030's 42.234 MB because 030 and 061 are now in `HEAD`.
+That is 42.27 MB against the 60 MB ceiling, so it passes, and the delta is far below the +5 MB escalation. The before figure is higher than 030's 42.234 MB because 030 and 061 are now in the base. The first commit alone measured +4,768 bytes.
 
 ## Tests
 
-`tests/integration/auth/Ai/PlaybookRunReadAccessTests.cs`: **24 cases, all pass.**
+`tests/integration/auth/Ai/PlaybookRunReadAccessTests.cs`: **26 cases, all pass.**
 
 **What is real:**
 - the store, the engine's REST reads, `DetachedPlaybookRunner` and the two MCP tools' `RunAsync`;
@@ -82,14 +131,20 @@ That is 42.27 MB against the 60 MB ceiling, so it passes, and the delta is far b
 | Acceptance criterion | Test |
 |---|---|
 | Admin reads any run, including another user's Person run | `Admin_ReadsEveryRun` (SystemAdmin and Admin roles; REST status, detail and MCP); `AdminScope_IsNotAnAdministrator` (negative) |
-| Starter reads their run; answer unchanged | `Starter_RestAnswer_IsUnchanged` (status and detail JSON equal to a pre-031 store's; same Dataverse query sequence; no access call); `Starter_McpAnswers_AreUnchanged` (status tool, which is what the widget renders, and results tool: serialized results equal to the pre-031 world's) |
-| Document or matter reader reads a System run's status and failure category | `DocumentReader_ReadsASystemRun` (Schedule, AppOnly, System, Intake; v0 and v1 input context; REST status, detail, MCP status, `failureCategory`, results); `MatterReader_ReadsASystemRun` (asserts the check ran with the caller's own token); `CodedSystemRun_UsesTheSameDecision` |
+| Starter reads their run; answer unchanged | `Starter_RestAnswer_IsUnchanged` (status and detail JSON equal to a pre-031 store's; same Dataverse query sequence; no access call); `Starter_McpAnswers_AreUnchanged` (status tool, which is the widget's progress, and results tool: serialized answers equal to the pre-031 world's) |
+| Document or matter reader reads a System run's status and failure reason | `DocumentReader_ReadsASystemRun` (Schedule, AppOnly, System, Intake; v0 and v1 input context; REST status with `errorMessage` null, MCP status, `failureCategory`); `MatterReader_ReadsASystemRun` (asserts the check ran with the caller's own token); `CodedSystemRun_UsesTheSameDecision` |
+| **Document or matter reader: status only** (coordinator) | `DocumentReader_ReadsASystemRun` (REST detail null; MCP results not-found); `SubjectReader_DetailAndResults_AreTheUnknownRunAnswer` (document, matter and coded runs: the status tool answers; the results tool's serialized answer equals an unknown id's; REST status answers; REST detail null); `SubjectReader_Status_LeavesOutTheErrorMessageOnly` (the field list above) |
 | Negative: no access means the unknown-run answer for a System run | `Stranger_GetsTheUnknownRunAnswer_ForASystemRun` (REST null for status and detail; both MCP tools' serialized answers equal to an unknown id's; no node query) |
 | Negative: a non-admin non-starter is refused on a Person run even with document access | `DocumentReader_CannotReadAPersonRun` (REST and both tools; no access call made); `OnlyARunNoPersonStarted_GetsTheDocumentBranch` (System source but with a starter, and a legacy row with no source) |
-| Seeding proof | `SeedingProof_TheDenialDependsOnTheDocumentCheck` (in-test, with the document check forced to allow). Also done by hand on the production code: `CanOpenDocumentAsync` forced to `return true` turned 2 tests red (`Stranger_...` and the seeding proof's restored half); restored, all 24 pass. The Person-run denial held while forced. |
-| Each MCP surface: starter unchanged, denied gets unknown, document reader gets status | status tool and widget, plus results tool, in the starter, stranger and reader tests above |
-| REST and MCP give the same answer per caller | `RestAndMcp_AnswerTheSameCallerTheSameWay` (starter, admin, reader, stranger, across 3 runs) |
+| Seeding proof | See below |
+| Each MCP surface: starter unchanged, denied gets unknown, document reader gets status | status tool and widget progress, plus the results tool, in the starter, stranger and reader tests above |
+| REST and MCP give the same answer per caller | `RestAndMcp_AnswerTheSameCallerTheSameWay` (starter, admin, reader, stranger, across 3 runs, status reads) |
 | Review-run reads cannot be resolved by an admin or document reader | Not applicable: those reads are not on master (see Design) |
+
+Seeding proofs:
+- **In-test:** `SeedingProof_TheDenialDependsOnTheDocumentCheck` forces the document check to allow.
+- **By hand on the production code, first commit:** `CanOpenDocumentAsync` forced to `return true` turned 2 tests red (`Stranger_...` and the seeding proof's restored half). The Person-run denial held while forced. Restored, all tests pass.
+- **By hand on the production code, second commit:** the scope gate in `DecideReadAsync` (`scope != PlaybookRunReadScope.Status ||`) forced off, so the document branch also answered Full reads. That turned 5 tests red: the 4 cases of `DocumentReader_ReadsASystemRun` and `SubjectReader_DetailAndResults_AreTheUnknownRunAnswer`. Restored, all 26 pass.
 
 Beyond the stated contract (one-line justifications):
 - `Cancel_StaysStarterOnly`: the read is wider now, and cancel shares the runner's read path, so this pins that FR-15 is read-only.
@@ -98,34 +153,46 @@ Beyond the stated contract (one-line justifications):
 - `SubjectOf_PicksOneRecord`: pins the subject choice (v0 and v1, regarding fallback, analysis excluded).
 - `OnBehalfOfSeam_AddsNoColumn`: pins the 062 seam, so "no column" cannot drift silently.
 
+Test runs (second commit, final code):
+
 | Check | Result |
 |---|---|
 | `dotnet build src/server/api/Sprk.Bff.Api -p:NuGetAudit=false` | Build succeeded, 0 errors |
-| `PlaybookRunReadAccessTests` | **24 passed**, 0 failed |
-| Affected BFF tests (`Sprk.Bff.Api.Tests`, filter `PlaybookRun`, `RunPlaybookTool`, `GetPlaybookRunTool`, `Issue3178`, `Issue3615`, `RouteAuthorization`, `DetachedPlaybook`, `DetachedBinding`, `PlaybookOrchestration`, `MatterSummary`) | **836 passed**, 1 skipped (`PlaybookRunWidgetResourceTests.ResourcesRead_WhenTheWidgetIsBuilt...`: the widget is not built in this tree; pre-existing), 0 failed |
+| `PlaybookRunReadAccessTests` | **26 passed**, 0 failed |
+| Affected BFF tests (`Sprk.Bff.Api.Tests`, filter `PlaybookRun`, `RunPlaybookTool`, `GetPlaybookRunTool`, `Issue3178`, `Issue3615`, `RouteAuthorization`, `DetachedPlaybook`, `DetachedBinding`, `PlaybookOrchestration`, `MatterSummary`) | **838 passed**, 1 skipped (`PlaybookRunWidgetResourceTests.ResourcesRead_WhenTheWidgetIsBuilt...`: the widget is not built in this tree; pre-existing), 0 failed |
 | Wider sweep (`AppOnlyAnalysis`, `AnalysisServicesModule`, `DependencyInjection`, `ServiceRegistration`, `Startup`, `McpAuth`, `Mcp.Playbooks`, `InsightsOrchestrator`, `PlaybookScheduler`, `RunArgument`, `RunInputContext`) | **440 passed**, 1 skipped (same), 0 failed |
-| `dotnet test tests/Spaarke.ArchTests` (full) | **3319 passed**, 0 failed (6 m 29 s, on the final code, with the ledger citations at `PlaybookRunRecordStore.cs:582`, `DetachedPlaybookRunner.cs:839` and `:912`, and `PlaybookOrchestrationService.cs:688`) |
+| `dotnet test tests/Spaarke.ArchTests` (full) | **3319 passed**, 0 failed (6 m 32 s, on the final code, with the ledger citations at `PlaybookRunRecordStore.cs:604`, `DetachedPlaybookRunner.cs:851` and `:935`, and `PlaybookOrchestrationService.cs:694`) |
 | `RouteAuthorizationGuardTests.Mcp*.cs` | **Unchanged** (no diff) |
 
 ## Deviations
 
 1. **Files beyond the POML's two code outputs.**
-   - `DetachedPlaybookRunner.cs`: the MCP read path; cancel stays starter-only; the coded-run read passes the principal.
-   - `IPlaybookOrchestrationService.cs`: `PlaybookRunStatus.ReadGrantedToNonStarter`, `[JsonIgnore]`.
+   - `DetachedPlaybookRunner.cs`: the MCP read path, three read modes, cancel starter-only, results starter-and-admins.
+   - `IPlaybookOrchestrationService.cs`: an internal `PlaybookRunStatus.ReadGrant`, `[JsonIgnore]`.
    - `IPlaybookRunAi.cs`: doc comments only.
    - `PlaybookRunEveryKindTests.cs`: four calls now pass a principal.
-   - `RouteAuthorizationGuardTests.Ledger.cs`: the reason text of the four `/api/ai/playbooks/runs/{runId}` waivers, plus a comment. The basis stays `CallerScopedOnly` (the guard pins it at `RouteAuthorizationGuardTests.cs:6960`), so no guard rule changed. uac-r2 should review the text.
-2. **Signature change.** `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take `ClaimsPrincipal caller` instead of `string callerOid` (mcp-r2's condition: pass the principal).
+   - `RouteAuthorizationGuardTests.Ledger.cs`: the reason text of the four `/api/ai/playbooks/runs/{runId}` waivers, plus a comment.
+     - Status and stream are widened at Status scope; detail stays starter and SystemAdmin; cancel stays the starter's.
+     - The basis stays `CallerScopedOnly` (the guard pins it at `RouteAuthorizationGuardTests.cs:6960`), so no guard rule changed.
+     - uac-r2 should review the text.
+     - The `PlaybookOrchestrationService.cs:63` citation for `_activeRuns` predates this task and is off by one (the field is at :64). Left as found.
+2. **Signature change.** `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take `ClaimsPrincipal caller` instead of `string callerOid` (mcp-r2's condition: pass the principal). `GetOwnedRunAsync` and `GetOwnedCodedRunAsync` also have a four-argument overload with a `PlaybookRunReadScope`.
    - Merge note: contracts-r2's `EngineNodeRunStoreTests` (on its branch) calls `GetOwnedRunAsync(runId, oid.ToString("D"), ...)` in 7 places. Whichever merges second must pass a principal there, e.g. `new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", oid)], "Test"))`.
    - The store's own conflict with contracts-r2 grows beyond 061's one line: both edit the three read methods.
 3. **One subject per read.** A System run is decided on its first document, or, with no document, on its regarding record. A run with both a document and a matter is decided on the document only, so a reader of the matter alone is refused. No writer produces such a System row today:
    - app-only analysis writes the document as both its document and its regarding record;
    - Insights runs carry the matter parameter.
 4. **Scheduled per-user runs** (`PlaybookSchedulerJob`) carry no document and no matter (`DocumentIds` is empty and the parameters are the target user and windows). Only administrators read them, until task 062 records the target user as "on behalf of". This is a consequence of FR-15's wording, not a choice here.
-5. **The detail route returns the same thing as the status route** to a document reader: node names, timings, tokens and redacted node errors, never content (ADR-015). FR-15 says "status and failure reason". One decision for all three reads seemed better than a second, narrower one; the owner may want detail restricted to starter and admins.
+5. **Resolved (second commit).** The first commit gave document readers the detail and results too. The coordinator returned this to the spec: status only, with the fields above.
 6. **A live run in this process**, read by a non-starter, now falls through to the durable record instead of returning `null` at once, so an administrator reads it whichever instance holds it. A denied caller still gets `null`; the starter's path is unchanged.
-7. **The 3 s check budget** is a judgement call, inside the 5 s REST store bound and the 30 s MCP tool budget. A results-tool call makes at most 2 store reads, so at most 2 checks.
-8. **The two MCP ledger reasons are now stale.** In `RouteAuthorizationGuardTests.Mcp.Playbooks.cs`, the reasons for `GetPlaybookRunTool` and `GetPlaybookRunResultsTool` still say "returns a run only to the caller whose oid started it". The file was not changed, per the instruction. No test needs the change. mcp-r2 should update the text (see below).
+7. **The 3 s check budget** is a judgement call, inside the 5 s REST store bound and the 30 s MCP tool budget. Every read makes at most one access check.
+   - The runner's results read goes through the engine's status read, which is at Status scope. So a document reader's results call still runs its one access check before the runner refuses it.
+   - I did not add a Full-scope engine read to avoid that check: it would mean a second copy of the #3178 staleness rule.
+8. **The two MCP ledger reasons are out of date.** In `RouteAuthorizationGuardTests.Mcp.Playbooks.cs`, the reasons still say "returns a run only to the caller whose oid started it":
+   - for `GetPlaybookRunResultsTool` that is now true apart from administrators;
+   - for `GetPlaybookRunTool` it misses administrators and status-level document readers.
+
+   The file was not changed, per the instruction. No test needs the change. mcp-r2 should update the text (see below).
 
 ## Not verified
 
@@ -139,19 +206,21 @@ Beyond the stated contract (one-line justifications):
 
 Their read methods changed:
 - `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take `ClaimsPrincipal caller` in place of `string callerOid`.
-- Each now returns the row to the starter (unchanged), to a `SystemAdmin`, and, for a run no person started, to a caller with Read on its first document or its matter, project, work assignment or invoice. That is one access check per read, at most 3 s, and a fault refuses.
+- `GetOwnedRunAsync` and `GetOwnedCodedRunAsync` take an optional `PlaybookRunReadScope` (four-argument overload; the three-argument form is `Full`).
+- At `Full` they return the row to the starter (unchanged) and to a `SystemAdmin`. `GetOwnedRunLinkAsync` is always `Full`.
+- At `Status` they also return it, for a run no person started, to a caller with Read on its first document or its matter, project, work assignment or invoice. That is one access check per read, at most 3 s, and a fault refuses.
 - `StoredCodedRun` gains `StartedByOid`.
-- `PlaybookRunStatus` gains `[JsonIgnore] ReadGrantedToNonStarter`.
+- `PlaybookRunStatus` gains an internal `[JsonIgnore] ReadGrant`.
 
 What they will see on their side:
-- `DetachedPlaybookRunner.ReadAsCallerAsync` (`spaarke_get_playbook_run`, the widget, and the replay reads in `RunPlaybookTool` and `GetMatterSummaryTool`) and `ReadResultsAsCallerAsync` (`spaarke_get_playbook_run_results`) apply the rule.
-- The starter's answers are byte-identical (tested).
-- A denied caller gets the same #3178 not-found as an unknown id (tested).
+- `ReadAsCallerAsync` (`spaarke_get_playbook_run` and the widget's progress) applies the Status rule.
+- The replay reads in `RunPlaybookTool` and `GetMatterSummaryTool` use it too, but are starter-only by construction (keyed by the caller's oid; Person runs).
+- `ReadResultsAsCallerAsync` (`spaarke_get_playbook_run_results`) is starter and administrators only.
 - `CancelAsCallerAsync` stays starter-only.
+- The starter's answers are byte-identical (tested). A denied caller gets the same #3178 not-found as an unknown id (tested).
 - All their tests in the filters above pass unchanged, including `PlaybookRunToolsAuthTests`.
 
 Asks:
-1. Update the two stale reasons in `RouteAuthorizationGuardTests.Mcp.Playbooks.cs`, or say I may.
-2. Confirm the detail-route scope (deviation 5).
-3. Confirm they accept the signature change before the PR.
-4. Send them the PR number when it opens.
+1. Update the two out-of-date reasons in `RouteAuthorizationGuardTests.Mcp.Playbooks.cs`, or say I may.
+2. Confirm they accept the signature change before the PR.
+3. Send them the PR number when it opens.

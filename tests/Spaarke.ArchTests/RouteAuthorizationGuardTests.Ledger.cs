@@ -3703,34 +3703,35 @@ public partial class RouteAuthorizationGuardTests
             + "internal user (:220); no record id is taken."),
         // spaarkeai-mcp-bff-api-r2 task 005 (FR-13) re-based these four: a run not in the request's own in-memory map
         // is now read from its durable record, and only for the caller who started it (uac-r2 to review).
-        // spaarke-ai-platform-consolidation-r1 task 031 (FR-15) widened the three READS (not cancel) through one service-side
-        // decision under ADR-008 A1 (spec "ADR Tensions", Path C): the basis is unchanged, the answer still depends on the
-        // caller alone and a refused caller still gets the uniform 404 (uac-r2 to review the text).
+        // spaarke-ai-platform-consolidation-r1 task 031 (FR-15) widened the two STATUS reads (status, stream; not detail, not
+        // cancel) through one service-side decision under ADR-008 A1 (spec "ADR Tensions", Path C): the basis is unchanged, the
+        // answer still depends on the caller alone and a refused caller still gets the uniform 404 (uac-r2 to review the text).
         Permanent("GET /api/ai/playbooks/runs/{runId:guid}", PermanentBasis.CallerScopedOnly, "167",
             "The in-memory store is per REQUEST (PlaybookOrchestrationService is Scoped, AnalysisServicesModule.cs:1342; "
             + "_activeRuns is an instance field, PlaybookOrchestrationService.cs:63). A run not in it is read from "
-            + "sprk_playbookrun (app-only) by the run-row read decision (task 031, FR-15; PlaybookRunRecordStore.cs:582), "
+            + "sprk_playbookrun (app-only) by the run-row read decision at Status scope (task 031, FR-15; PlaybookRunRecordStore.cs:604), "
             + "given the request's principal: the caller whose token oid equals the run's sprk_triggeredby oid; a caller who "
             + "passes the SystemAdmin policy; or, for a run no person started (sprk_triggersource not Person and no "
             + "sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService) or its "
-            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync) passes, one check per read. "
-            + "Anyone else gets the uniform 404 (ReadOwnedStoredRunAsync, PlaybookOrchestrationService.cs:688). Proven by PlaybookRunPersistenceTests (task 005) and "
+            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync) passes, one check per read; "
+            + "that reader's status leaves out the run's free-text errorMessage. "
+            + "Anyone else gets the uniform 404 (ReadOwnedStoredRunAsync, PlaybookOrchestrationService.cs:694). Proven by PlaybookRunPersistenceTests (task 005) and "
             + "PlaybookRunReadAccessTests (task 031)."),
         Permanent("GET /api/ai/playbooks/runs/{runId:guid}/stream", PermanentBasis.CallerScopedOnly, "167",
             "Reads through GetRunStatusAsync, as GET .../runs/{runId}: the request's own in-memory run, else the "
-            + "durable record by the same run-row read decision (task 031; PlaybookRunRecordStore.cs:582). A caller "
+            + "durable record by the same run-row read decision at Status scope (task 031; PlaybookRunRecordStore.cs:604). A caller "
             + "it refuses gets a 404."),
         Permanent("POST /api/ai/playbooks/runs/{runId:guid}/cancel", PermanentBasis.CallerScopedOnly, "167",
             "Cancels through IPlaybookRunAi.CancelAsCallerAsync (task 013, FR-04), whose owner check is the STARTER's only "
-            + "(task 031: DetachedPlaybookRunner.cs:912 reads with starterOnly, DetachedPlaybookRunner.cs:839): the instance's run table by StartedByOid, else "
+            + "(task 031: DetachedPlaybookRunner.cs:935 reads in RunReadMode.StarterOnly, DetachedPlaybookRunner.cs:851): the instance's run table by StartedByOid, else "
             + "GetRunStatusAsync / the coded run record, whose StartedByOid must be the caller's even when the FR-15 read rule "
             + "would let an administrator or document reader read the run. Another caller's run is a 404 and nothing is "
             + "recorded; only then is the stop written to the caller's tenant cache key for that run id."),
         Permanent("GET /api/ai/playbooks/runs/{runId:guid}/detail", PermanentBasis.CallerScopedOnly, "167",
             "The request's own in-memory run (AnalysisServicesModule.cs:1342; PlaybookOrchestrationService.cs:63), "
-            + "else the durable record by the run-row read decision (PlaybookOrchestrationService.cs:688; "
-            + "PlaybookRunRecordStore.cs:582, task 031: starter, SystemAdmin, or a document/record reader of a run no "
-            + "person started). A caller it refuses gets a 404."),
+            + "else the durable record by the run-row read decision at Full scope (PlaybookOrchestrationService.cs:694; "
+            + "PlaybookRunRecordStore.cs:604, task 031: the starter or a SystemAdmin only; a document/record reader of a run no "
+            + "person started gets the status route, never the detail). A caller it refuses gets a 404."),
         Permanent("POST /api/communications/threads/direct", PermanentBasis.CallerScopedOnly, "167",
             "Finds the caller's own Direct thread with one colleague, or creates one OWNED by the caller and "
             + "shares Read to that colleague (DirectThreadAccessService.cs:62-100). The caller is always a party; "
