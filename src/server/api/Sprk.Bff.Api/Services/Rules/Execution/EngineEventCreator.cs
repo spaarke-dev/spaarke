@@ -277,11 +277,13 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// name, by their plain logical name. An allowlist, not a denylist: a filing (any <c>@odata.bind</c>, the regarding pair
     /// <c>sprk_regardingrecordid</c> / <c>sprk_RegardingRecordType</c>), <c>sprk_accesspermission</c>, the event number, the status triple or a
     /// stamp would each decide something the creator must decide once from the source Action (C4: the owner and the Access Permission come
-    /// from that one parent; a named number is never retried). A new outcome column is added here, with its review.
+    /// from that one parent; a named number is never retried). A new outcome column is added here, with its review. Task 404 (issue #3933
+    /// fixed by PR #4009): a Task's working due date <c>sprk_duedate</c>, a new row's initial value (no reschedule stamps; the status triple
+    /// stays out: a close or cancel is an update through <c>EventStateColumns</c>).
     /// </summary>
     internal static readonly IReadOnlySet<string> OutcomeColumns = new HashSet<string>(StringComparer.Ordinal)
     {
-        "sprk_eventname", "sprk_eventtypecode", "sprk_description", "sprk_basedate", EngineEventColumns.FinalDueDate,
+        "sprk_eventname", "sprk_eventtypecode", "sprk_description", "sprk_basedate", EngineEventColumns.FinalDueDate, EventStateColumns.DueDate,
     };
 
     private const int IntentKeyMaxLength = 200;

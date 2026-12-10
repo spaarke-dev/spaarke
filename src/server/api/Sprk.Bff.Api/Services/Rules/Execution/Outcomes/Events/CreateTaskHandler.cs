@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
@@ -17,9 +18,13 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// reaches it again, re-applies nothing, so a claimed intent is never re-applied with a different payload (wave 3b review K2). The first
 /// delivery's row stands.</para>
 /// <para><b>Columns written at create.</b> The name and type code (identity by code, design 6.7; rules never read the name), the base date of
-/// a system Action, and the statutory bar <c>sprk_finalduedate</c> of a Task (ontology D-27 / D-63 Path A: the engine may set it). The Task's
-/// working due date <c>sprk_duedate</c> and the status triple are NOT written here: both have more than one server-side owner today (issue
-/// #3933, D1 and D2; task 010 section 7), and the engine names them only once #3933 gives each one owner (hand-off to 404).</para>
+/// a system Action, and, for a Task, its working due date <c>sprk_duedate</c> (the intent's rolled <see cref="CreateTaskIntent.DueDate"/>) and
+/// the statutory bar <c>sprk_finalduedate</c> (ontology D-27 / D-63 Path A: the engine may set it). Task 404, after issue #3933 (PR #4009):
+/// the due date is named by its one owner's constant (<see cref="EventStateColumns.DueDate"/>) in the owner's Date Only shape
+/// (<see cref="DataverseDateOnly.Format"/>). It is a CREATE value, so it carries no reschedule stamps: <see cref="EventStateColumns.AddDueDate"/>
+/// is the UPDATE builder (a due-date change), and <see cref="EventStateColumns"/> leaves a new row's initial values to the create pipeline. The
+/// status triple is never named at create (<see cref="NeverWrittenAtCreate"/>): a new row takes the platform default, and a close or
+/// cancel is an update through the owner.</para>
 /// <para><b>No assignment email</b> (decision U-21): the create goes through the engine creator, never the Assign Task decision.</para>
 /// <para><b>Drafts.</b> A Task has no draft form: a Draft gate is held for confirmation by the executor (<see cref="CanDraft"/> false).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>IEventsCapability.CreateAsync</c> and
@@ -43,10 +48,12 @@ internal sealed class CreateTaskHandler : IOutcomeHandler
     internal const int NameMaxLength = 200;
 
     /// <summary>
-    /// Columns this handler never names (issue #3933: more than one server-side owner today). A guard on <see cref="ClaimColumns"/>'s
-    /// output, so a later edit that adds one fails the handler's tests, not a live write.
+    /// The status triple, which this handler never names at create (issue #3933: a status change is an update through its one owner,
+    /// <see cref="EventStateColumns.AddStatus"/>). A guard on <see cref="ClaimColumns"/>'s output, so a later edit that adds one fails the
+    /// handler's tests, not a live write.
     /// </summary>
-    internal static readonly IReadOnlyList<string> NotWrittenUntil3933 = ["sprk_duedate", "statecode", "statuscode", "sprk_completeddate"];
+    internal static readonly IReadOnlyList<string> NeverWrittenAtCreate =
+        [EventStateColumns.StateCode, EventStateColumns.StatusCode, EventStateColumns.CompletedDate];
 
     /// <inheritdoc />
     public IntentKind Kind => IntentKind.CreateTask;
@@ -73,8 +80,12 @@ internal sealed class CreateTaskHandler : IOutcomeHandler
             case PlanEventKind.SystemAction when intent.BaseDate is { } baseDate:
                 columns[BaseDateColumn] = DateText(baseDate);
                 break;
-            case PlanEventKind.Task when intent.FinalDueDate is { } bar:
-                columns[EngineEventColumns.FinalDueDate] = DateText(bar);
+            case PlanEventKind.Task:
+                // Task 404 (#3933 fixed): the working due date, at create only (no reschedule stamps: see the class remarks).
+                if (intent.DueDate is { } due)
+                    columns[EventStateColumns.DueDate] = DataverseDateOnly.Format(due.ToDateOnly());
+                if (intent.FinalDueDate is { } bar)
+                    columns[EngineEventColumns.FinalDueDate] = DateText(bar);
                 break;
         }
 

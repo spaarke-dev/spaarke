@@ -198,6 +198,41 @@ public sealed class EventStateWriteOwnerGuardTests
             HolderConstants(StatusSet).Keys.Order(StringComparer.Ordinal).ToArray());
     }
 
+    // ── Controls of the engine-stamps row (spaarke-rules-engine-r1 task 305 columns, row checked by task 404) ──
+
+    private static readonly OwnedColumnSet EngineSet = OwnedSets[1];
+
+    [Theory(DisplayName = "305/404 control: the detector fires on a hand-written write of an engine stamp outside its owner")]
+    [InlineData("var u = \"sprk_events\";\nbody[\"sprk_rulekey\"] = key;")]
+    [InlineData("var u = \"sprk_event\";\nfields[EngineEventColumns.ReleaseId] = release;")]
+    [InlineData("var u = \"sprk_events\";\nvar p = new Dictionary<string, object?> { [Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.CompletionOutcome] = 1 };")]
+    [InlineData("var u = \"sprk_event\";\nprivate const string Hash = EngineEventColumns.ContentHash;\nentity[Hash] = h;")]
+    [InlineData("var s = EventStatusCode.Completed;\nentity.SetAttributeValue(\"sprk_confirmationstate\", new OptionSetValue(1));")]
+    public void EngineSet_Detector_FiresOnAHandWrittenWrite(string source) =>
+        Assert.NotEmpty(WriteSites(source, EngineSet, requireEventMarker: true));
+
+    [Theory(DisplayName = "305/404 control: the engine-stamps detector does not fire on reads, the owner's builder call, other columns or other tables")]
+    [InlineData("var u = \"sprk_events\";\nforeach (var (c, v) in EngineEventWriter.CreateStampColumns(route, stamp)) body[c] = v;")]
+    [InlineData("var u = \"sprk_events\";\nvar k = row.GetAttributeValue<string>(EngineEventColumns.RuleKey);")]
+    [InlineData("var u = \"sprk_events\";\nquery.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Equal, key);")]
+    [InlineData("var u = \"sprk_events\";\nbody[EngineEventColumns.FinalDueDate] = due;")]
+    [InlineData("var u = \"sprk_ruleset\";\nbody[\"sprk_releaseid\"] = release;")]
+    public void EngineSet_Detector_DoesNotFireOnTheSanctionedShapes(string source) =>
+        Assert.Empty(WriteSites(source, EngineSet, requireEventMarker: true));
+
+    [Fact(DisplayName = "305/404 control: the engine-stamps row names the writer-only columns and EngineEventWriter as the one owner, whose writes the detector sees")]
+    public void EngineSet_IsTheWriterOnlyColumns_OwnedByTheEngineWriter()
+    {
+        Assert.Equal(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly.ToArray(), EngineSet.Columns.ToArray());
+        Assert.Equal(typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns), EngineSet.Holder);
+        Assert.Equal(new[] { "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs" }, EngineSet.OwnerFiles.ToArray());
+
+        // Must fire in the owner's own source (non-vacuity), and the owner is never a counted writer (it is excluded from the ratchet).
+        var owner = SourceScan.ServerSourceFiles().Single(f => Normalize(SourceScan.Relative(f)) == EngineSet.OwnerFiles[0]);
+        Assert.NotEmpty(WriteSites(File.ReadAllText(owner), EngineSet, requireEventMarker: false));
+        Assert.False(EngineSet.Baseline.ContainsKey(EngineSet.OwnerFiles[0]), "the owner is not a baseline entry");
+    }
+
     // ── The detector ──
 
     /// <summary>The write sites of <paramref name="set"/>'s columns in <paramref name="source"/>, as "line N: code".</summary>

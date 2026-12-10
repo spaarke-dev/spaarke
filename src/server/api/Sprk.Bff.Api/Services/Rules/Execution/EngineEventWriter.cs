@@ -126,7 +126,7 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (6) the
 /// manual-value guard decides each field (a hold is reported, never overwritten); (7) one conditional update of the stamps and the admitted
 /// fields, applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
-/// never overwritten.</para>
+/// never overwritten, and a row deleted in between (Dataverse <c>0x80040217</c>) is <see cref="EngineEventWriteOutcome.NotFound"/> (task 404).</para>
 /// <para><b>Creates.</b> The engine create (task 403) takes its stamp columns from <see cref="CreateStampColumns"/>, so the create and the
 /// update stamp one way. <b>DI.</b> Not registered by task 305 (it owns no <c>RulesModule</c> area); the executor area registers it with
 /// task 404's guard, or with <see cref="FailClosedManualValueGuard"/> until then.</para>
@@ -255,6 +255,14 @@ internal sealed class EngineEventWriter
             _logger.LogInformation("[RULES-WRITE] The event changed between the read and the engine write; nothing written: event {EventId}, run {RunId}.",
                 update.EventId, route.RunId);
             return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], held);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRecordNotFound(ex))
+        {
+            // Task 404 (task 305 review known limit): the row was deleted between the read and the write. Nothing was written; the
+            // event is gone, so the answer is NotFound, as for a row absent at the read, never a fault the job retries.
+            _logger.LogInformation("[RULES-WRITE] The event was deleted between the read and the engine write; nothing written: event {EventId}, run {RunId}.",
+                update.EventId, route.RunId);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], held);
         }
 
         _logger.LogInformation("[RULES-WRITE] Engine write applied: event {EventId}, run {RunId}, {Count} column(s), {Held} held.",

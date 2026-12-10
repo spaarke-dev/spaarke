@@ -107,3 +107,18 @@ Recommended rule: (1) a subject that is inactive when the triggering Action is r
   - Auto never overrides a Human value: design 14.1's rule that a person's value is never silently overwritten "cannot be turned off".
 - `sprk_finalduedate`: Human > Engine with no feed, as recommended (not asked separately; consistent with A, since no feed reports the bar).
 - Task 404 implements this as the default, not behind an "unanswered" flag.
+
+## Q-404-1 / Q-404-2: CloseTask and the undo cancel write (task 404 part 1, 2026-12-10; design, not yet owner-facing)
+
+- **Q-404-1 CloseTask handler.** `CloseTaskIntent` (Disposition, TaskTypes, Outcome) names no target rows. Undecided:
+  - which open engine Tasks it closes: there is no stored link from an engine row to its right (task 403 notes; `BlockKeys.ClosureGroup` carries no target);
+  - which statuscode each outcome maps to (Closed by block, Supersede) and the source of the completed date;
+  - what the claim row of a CloseTask is (the executor creates one sprk_event row per intent).
+
+  Until decided, CloseTask intents stay HeldNoHandler (nothing is closed silently). Proposed home: task 409 (closures), with the right link from 405.
+- **Q-404-2 Undo cancel write.**
+  - EngineEventWriter refuses a write with no run kind or run id, and an undo has no run (no EngineRunKind.Undo).
+  - A row-by-row cancel can leave a partial undo when one row conflicts; an all-or-nothing BulkUpdateIfRowVersionsMatchAsync avoids that.
+  - EventStateColumns builds Web API payloads, while the writer uses the SDK; no SDK conversion exists yet.
+
+  Proposed: add EngineRunKind.Undo, use the bulk conditional update, and add an SDK form of EventStateColumns.AddStatus in Spaarke.Dataverse. The Conflict and NotFound handling these need is done in 404 part 1.

@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodaTime;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
@@ -57,7 +58,7 @@ public sealed class CreateTaskHandlerTests
             body[EngineEventColumns.IntentKey].Should().Be(key);
             body[EngineEventCreator.SourceActionBind].Should().Be($"/sprk_events({Action:D})", "sprk_sourceaction names the Action whose evaluation made the row");
             body[EngineEventCreator.RegardingEventBind].Should().Be($"/sprk_events({Action:D})");
-            body.Keys.Should().NotContain(CreateTaskHandler.NotWrittenUntil3933, "the due date and the status triple wait for #3933's single owner");
+            body.Keys.Should().NotContain(CreateTaskHandler.NeverWrittenAtCreate, "the status triple is an update through its one owner (#3933), never a create value");
         }
 
         var tiers = _store.Bodies.Values.Where(b => Equals(b[EngineEventColumns.ClosureGroup], "response")).ToList();
@@ -66,6 +67,10 @@ public sealed class CreateTaskHandlerTests
         tiers.Should().OnlyContain(b => Equals(b[CreateTaskHandler.TypeCodeColumn], "PAT.RESP.OA"));
         tiers.Single(b => Equals(b[EngineEventColumns.MemberKey], "t6"))[EngineEventColumns.FinalDueDate].Should().Be("2027-06-01",
             "the statutory bar is the engine's to set at create (Path A)");
+        tiers.Select(b => b[EventStateColumns.DueDate]).Should().BeEquivalentTo(["2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01"],
+            "task 404: each tier's working due date is written at create (#3933 gave sprk_duedate one owner)");
+        _store.Bodies.Values.Single(b => Equals(b[EngineEventColumns.MemberKey], "report")).Should().NotContainKey(EventStateColumns.DueDate,
+            "a member whose intent has no due date names none");
         _store.Bodies.Values.Single(b => Equals(b[EngineEventColumns.MemberKey], "report"))[EngineEventColumns.ClosureGroup].Should().Be("report");
     }
 
@@ -81,6 +86,61 @@ public sealed class CreateTaskHandlerTests
         again.State.Should().Be(PlanExecutionState.Executed);
         _store.Creates.Should().Be(2, "the claim is the row: idempotent on the intent id (task 402 D4)");
         again.Intents!.Select(i => i.State).Should().OnlyContain(s => s == "Applied", "the resumed delivery calls the idempotent handler, which writes nothing");
+    }
+
+    [Fact]
+    public void ATaskWithADueDateAndABar_CarriesBoth_InTheOwnersDateOnlyShape()
+    {
+        // The DEV run's US TM office-action "response" member: working due date 2026-08-04 under the statutory bar 2026-11-04.
+        var columns = new CreateTaskHandler().ClaimColumns(Context(Member("response", "response", due: new LocalDate(2026, 8, 4), bar: new LocalDate(2026, 11, 4))));
+
+        columns[EventStateColumns.DueDate].Should().Be("2026-08-04", "sprk_duedate is the intent's working (rolled) due date, Date Only");
+        columns[EngineEventColumns.FinalDueDate].Should().Be("2026-11-04");
+        columns.Keys.Should().NotContain([EventStateColumns.RescheduledDate, EventStateColumns.RescheduledByBind],
+            "a create is not a reschedule: no reschedule stamps");
+    }
+
+    [Fact]
+    public void ATaskWithADueDateAndNoBar_CarriesOnlyTheDueDate()
+    {
+        var columns = new CreateTaskHandler().ClaimColumns(Context(Member("extended", "response", due: new LocalDate(2026, 11, 4))));
+
+        columns[EventStateColumns.DueDate].Should().Be("2026-11-04");
+        columns.Should().NotContainKey(EngineEventColumns.FinalDueDate);
+    }
+
+    [Fact]
+    public void ASystemAction_NeverCarriesADueDate()
+    {
+        var intent = Member("lapse", "response", due: new LocalDate(2027, 7, 1)) with { EventKind = PlanEventKind.SystemAction, TypeCode = "SYS.LAPSED", BaseDate = new LocalDate(2027, 7, 1) };
+
+        new CreateTaskHandler().ClaimColumns(Context(intent)).Should().NotContainKey(EventStateColumns.DueDate);
+    }
+
+    [Fact]
+    public async Task AResumedDelivery_WritesNoNewDueDate_EvenWhenThePlanNowSaysAnother()
+    {
+        var first = Plan(Member("t3", "response", due: new LocalDate(2027, 3, 1)));
+        var resumed = Plan(Member("t3", "response", due: new LocalDate(2027, 3, 15))); // same intent id: the claim key ignores the date
+
+        await Executor().ExecuteAsync(Request(first), CancellationToken.None);
+        var again = await Executor().ExecuteAsync(Request(resumed), CancellationToken.None);
+
+        again.State.Should().Be(PlanExecutionState.Executed);
+        _store.Creates.Should().Be(1);
+        _store.Bodies.Single().Value[EventStateColumns.DueDate].Should().Be("2027-03-01",
+            "a claimed intent is never re-applied with a different payload (task 402 D4, wave 3b K2): the first delivery's row stands");
+    }
+
+    [Fact]
+    public async Task AHeldGate_NamesNoDueDate()
+    {
+        var plan = Plan(Member("t3", "response", due: new LocalDate(2027, 3, 1)) with { Gate = ContentGate.Confirm });
+
+        var result = await Executor().ExecuteAsync(Request(plan), CancellationToken.None);
+
+        result.Intents!.Single().State.Should().Be("AwaitingConfirmation");
+        _store.Bodies.Single().Value.Should().NotContainKey(EventStateColumns.DueDate, "a confirmation item is never the handler's Task (ADR-041)");
     }
 
     [Fact]
@@ -105,7 +165,7 @@ public sealed class CreateTaskHandlerTests
                 EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
             { Columns = columns });
         body.Should().NotThrow("the creator refuses a handler that names a stamp, the origin, the owner or a filing lookup");
-        columns.Keys.Should().NotContain(CreateTaskHandler.NotWrittenUntil3933);
+        columns.Keys.Should().NotContain(CreateTaskHandler.NeverWrittenAtCreate);
     }
 
     [Fact]
