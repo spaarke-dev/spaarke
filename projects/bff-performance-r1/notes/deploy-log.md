@@ -47,3 +47,4 @@ Before a hard reload the page ran its cached 1.18.11 bundle (fixed 5 s reads). N
 | When | What | Source | Result |
 |---|---|---|---|
 | 15:07:17 | PR #4040 merged to master on the owner's go ("Yes, merge when green"); all checks green, every test shard first-run pass | merge commit `4ab0c73918` | BFF parts (task 022, 492e7aa2df) wait for a DEV candidate through uac-r2 with the owner's deploy go; client parts already on dev |
+| 2026-12-10 (after 15:23Z) | uac-r2 BEFORE: dev BFF candidate 77 `95f9c76302` (= live `e9d1161deb` + master `baff617c56`) deploying with the owner's go; restart in ~30 min; rollback `e9d1161deb`. Carries #4040 + task 022, plus #4069 #4010 #4054 #4074 #4079 #4085 #4087 #4086 | uac-r2 message | Pending LIVE. Expected one-time effect (task 022): a post-send attachment job queued by the old build has no recorded drive item id, so the new build refuses it once with one bell, no retries. No dev BFF tests until LIVE. |
