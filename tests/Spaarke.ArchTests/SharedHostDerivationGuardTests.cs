@@ -20,7 +20,10 @@ namespace Spaarke.ArchTests;
 /// <list type="bullet">
 /// <item>A <b>shared-host fixture type</b> is <c>SharedHostFixture</c>, <c>ISharedHostFixture</c>, or any class that lists one of them, or another
 /// shared-host fixture type, in its base list, to any depth (task 001: a factory is <c>XFactory : WebApplicationFactory&lt;Program&gt;,
-/// ISharedHostFixture</c>, and a class derived from a base factory that implements it is one too). Types are matched by simple name.</item>
+/// ISharedHostFixture</c>, and a class derived from a base factory that implements it is one too). A fixture type is identified by
+/// namespace and nested path: a reference is resolved against the referring class's nested types, each enclosing class and namespace,
+/// and the file's namespace <c>using</c>s, so two classes named <c>Fixture</c> stay apart; a reference that does not resolve to a scanned
+/// type falls back to its simple name.</item>
 /// <item>A <b>consumer</b> is a class that names a shared-host fixture type as the argument of <c>IClassFixture&lt;T&gt;</c> or
 /// <c>ICollectionFixture&lt;T&gt;</c> in its base list, or takes one as a constructor (or primary-constructor) parameter and is
 /// recognisably a test class (it has a <c>[Fact]</c>/<c>[Theory]</c>-style method, a <c>[Collection]</c> attribute, or a fixture interface).
@@ -31,8 +34,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>Scope.</b> <see cref="SharedHostGuardScope.Roots"/>: <c>tests/unit/Sprk.Bff.Api.Tests</c> and the KEEP folders compiled into it.</para>
 /// <para><b>Today's tree</b> has one consumer (<c>SharedHostTestLifetimeControlTests</c>, task 001) and no violation, so there is no
 /// allowlist. Conversion tasks (010-051) add consumers; each derives as it converts.</para>
-/// <para><b>Known limits (K-class).</b> Types are matched by simple name, not resolved: two classes with one name are treated as one for
-/// the "derives" test (lenient: it passes if any of them derives). A fixture reached only through a generic argument or an alias is not
+/// <para><b>Known limits (K-class).</b> No semantic model: a fixture reference that resolves to no scanned type by the lookup above
+/// (a <c>global using</c>, a nested type inherited from a base class) falls back to its simple name, and the "derives" test matches base
+/// classes by simple name (lenient: it passes if any class of that name derives). A fixture reached only through a generic argument or an alias is not
 /// seen. A test class whose fixture is injected some other way (a static, a service locator) is not a consumer. A class that cannot derive
 /// because it already has another base class makes that base derive from <c>SharedHostTest&lt;T&gt;</c> instead.</para>
 /// <para><b>Maintenance procedure.</b></para>
@@ -57,6 +61,12 @@ public sealed class SharedHostDerivationGuardTests
 
     internal sealed record Analysis(IReadOnlyList<string> Offenders, IReadOnlySet<string> FixtureTypes, IReadOnlySet<string> AllTypes, int Consumers);
 
+    /// <summary>A type as written in source: its last name segment and the segments before it (empty when unqualified).</summary>
+    private sealed record TypeRef(string Name, string[] Qualifier)
+    {
+        public string Written => Qualifier.Length == 0 ? Name : $"{string.Join('.', Qualifier)}.{Name}";
+    }
+
     private sealed class TypeFacts(string key, string name)
     {
         public string Key { get; } = key;
@@ -64,8 +74,10 @@ public sealed class SharedHostDerivationGuardTests
         public string Path { get; set; } = "";
         public int Line { get; set; }
         public HashSet<string> Bases { get; } = new(StringComparer.Ordinal);
-        public HashSet<string> FixtureArgs { get; } = new(StringComparer.Ordinal);
-        public HashSet<string> CtorParameterTypes { get; } = new(StringComparer.Ordinal);
+        public List<TypeRef> BaseRefs { get; } = [];
+        public List<TypeRef> FixtureArgs { get; } = [];
+        public List<TypeRef> CtorParameterTypes { get; } = [];
+        public HashSet<string> Usings { get; } = new(StringComparer.Ordinal);
         public bool HasTestMethod { get; set; }
         public bool HasCollectionAttribute { get; set; }
         public bool IsCollectionDefinition { get; set; }
@@ -109,7 +121,19 @@ public sealed class SharedHostDerivationGuardTests
         { "a different base class", Factories + "\nclass Helper { }\nclass T : Helper, IClassFixture<XFactory> { }" },
         { "a base class that does not derive", Factories + "\nclass Helper : IClassFixture<XFactory> { }\nclass T : Helper { }" },
         { "qualified IClassFixture", Factories + "\nclass T : Xunit.IClassFixture<XFactory> { }" },
+        { "two same-named fixtures: the consumer's own is the shared-host one", SameNamedFixtures(sharedInB: true) },
     };
+
+    /// <summary>
+    /// Two nested fixtures named <c>Fixture</c> in two namespaces (11 test classes have one today). Only one implements
+    /// <c>ISharedHostFixture</c>; <c>BTests</c> takes its own <c>Fixture</c> unqualified and does not derive from the base.
+    /// </summary>
+    private static string SameNamedFixtures(bool sharedInB) =>
+        "class PlantedFactoryBase { }\n"
+        + "namespace PlantedA { class ATests : SharedHostTest<ATests.Fixture>, IClassFixture<ATests.Fixture> { public ATests(Fixture f) : base(f) { } [Fact] public void X() { } "
+        + $"public sealed class Fixture{(sharedInB ? "" : " : ISharedHostFixture")} {{ }} }} }}\n"
+        + "namespace PlantedB { class BTests : IClassFixture<Fixture> { public BTests(Fixture f) { } [Fact] public void Y() { } "
+        + $"public sealed class Fixture{(sharedInB ? " : ISharedHostFixture" : "")} {{ }} }} }}";
 
     public static TheoryData<string, string> MustNotFire => new()
     {
@@ -123,6 +147,7 @@ public sealed class SharedHostDerivationGuardTests
         { "helper that takes the fixture and is no test class", Factories + "\nclass Driver { public Driver(XFactory f) { } public void Run() { } }" },
         { "class that only builds a SharedHostFixture", "class T { [Fact] public void A() { var s = new SharedHostFixture(typeof(T)); } }" },
         { "comment and string mentions", Factories + "\n// class T : IClassFixture<XFactory> { }\nclass T { const string S = \"class U : IClassFixture<XFactory> { }\"; }" },
+        { "two same-named fixtures: the consumer's own is not a shared-host one", SameNamedFixtures(sharedInB: false) },
     };
 
     [Theory]
@@ -164,6 +189,26 @@ public sealed class SharedHostDerivationGuardTests
     }
 
     [Fact]
+    public void PositiveControl_SameNamedFixturesInTwoFilesAreKeptApart()
+    {
+        // The real tree's shape: file-scoped namespaces, one file each, a shared-host Fixture in one and a plain Fixture in the
+        // other. Matched by simple name, BTests would be flagged for a fixture it does not use.
+        var analysis = Analyze(
+        [
+            ("a.cs", SharedHostGuardScope.Parse(
+                "namespace PlantedA;\nclass ATests : SharedHostTest<ATests.Fixture>, IClassFixture<ATests.Fixture> { public ATests(Fixture f) : base(f) { } [Fact] public void X() { } "
+                + "public sealed class Fixture : ISharedHostFixture { } }")),
+            ("b.cs", SharedHostGuardScope.Parse(
+                "namespace PlantedB;\nclass BTests : IClassFixture<Fixture> { public BTests(Fixture f) { } [Fact] public void Y() { } public sealed class Fixture { } }")),
+        ]);
+
+        Assert.True(analysis.Offenders.Count == 0, "BTests uses its own plain Fixture but was flagged: " + string.Join("; ", analysis.Offenders));
+        Assert.Contains("PlantedA.ATests.Fixture", analysis.FixtureTypes);
+        Assert.DoesNotContain("PlantedB.BTests.Fixture", analysis.FixtureTypes);
+        Assert.Equal(1, analysis.Consumers);
+    }
+
+    [Fact]
     public void NegativeControl_TheReportNamesTheClassTheFileAndTheFixture()
     {
         var analysis = Analyze([("planted.cs", SharedHostGuardScope.Parse(Factories + "\nnamespace Planted.Area { class T : IClassFixture<XFactory> { } }"))]);
@@ -195,10 +240,38 @@ public sealed class SharedHostDerivationGuardTests
     internal static Analysis Analyze(IEnumerable<(string Path, SyntaxTree Tree)> files)
     {
         var types = Collect(files);
+        var byName = types.Values.ToLookup(t => t.Name, StringComparer.Ordinal);
 
-        // Shared-host fixture types: the seeds and, to any depth, every class listing one of them as a base.
-        var fixtureTypes = new HashSet<string>(FixtureSeeds, StringComparer.Ordinal);
-        Close(types, fixtureTypes);
+        // Shared-host fixture types, by key (namespace + nested path): every class listing a seed, or another shared-host fixture
+        // type, as a base, to any depth. A reference is resolved to a key first, so two fixtures of one name in different
+        // namespaces or outer classes stay apart; an unresolved reference falls back to its simple name.
+        var fixtureKeys = new HashSet<string>(StringComparer.Ordinal);
+        bool IsFixture(TypeRef reference, TypeFacts from)
+        {
+            if (FixtureSeeds.Contains(reference.Name, StringComparer.Ordinal))
+            {
+                return true;
+            }
+
+            return ResolveKey(reference, from, types) is { } key
+                ? fixtureKeys.Contains(key)
+                : byName[reference.Name].Any(t => fixtureKeys.Contains(t.Key));
+        }
+
+        bool changed;
+        do
+        {
+            changed = false;
+            foreach (var type in types.Values)
+            {
+                if (!fixtureKeys.Contains(type.Key) && type.BaseRefs.Any(b => IsFixture(b, type)))
+                {
+                    fixtureKeys.Add(type.Key);
+                    changed = true;
+                }
+            }
+        }
+        while (changed);
 
         // Classes deriving from SharedHostTest<T>, to any depth.
         var derivers = new HashSet<string>(StringComparer.Ordinal) { BaseTestName };
@@ -209,15 +282,16 @@ public sealed class SharedHostDerivationGuardTests
 
         foreach (var type in types.Values.OrderBy(t => t.Path, StringComparer.Ordinal).ThenBy(t => t.Line))
         {
-            if (fixtureTypes.Contains(type.Name) || type.IsCollectionDefinition)
+            if (fixtureKeys.Contains(type.Key) || type.IsCollectionDefinition)
             {
                 continue;
             }
 
             var isTestClass = type.HasTestMethod || type.HasCollectionAttribute || type.FixtureArgs.Count > 0;
             var used = type.FixtureArgs
-                .Concat(isTestClass ? type.CtorParameterTypes : Enumerable.Empty<string>())
-                .Where(fixtureTypes.Contains)
+                .Concat(isTestClass ? type.CtorParameterTypes : Enumerable.Empty<TypeRef>())
+                .Where(r => IsFixture(r, type))
+                .Select(r => r.Written)
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(n => n, StringComparer.Ordinal)
                 .ToList();
@@ -233,7 +307,33 @@ public sealed class SharedHostDerivationGuardTests
             }
         }
 
+        var fixtureTypes = new HashSet<string>(FixtureSeeds.Concat(fixtureKeys), StringComparer.Ordinal);
         return new Analysis(offenders, fixtureTypes, types.Values.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), consumers);
+    }
+
+    /// <summary>
+    /// The key of the scanned type a reference names, looked up as the compiler would within what a syntax tree shows: the nested
+    /// types of the referring class and of each enclosing class, then each enclosing namespace (inner first), then the file's
+    /// namespace <c>using</c>s. Null when no scanned type matches (an external type, or a name only a semantic model could place).
+    /// </summary>
+    private static string? ResolveKey(TypeRef reference, TypeFacts from, IReadOnlyDictionary<string, TypeFacts> types)
+    {
+        var written = reference.Written;
+        for (var scope = from.Key; ; scope = scope.LastIndexOf('.') is var dot and >= 0 ? scope[..dot] : "")
+        {
+            var candidate = scope.Length == 0 ? written : $"{scope}.{written}";
+            if (types.ContainsKey(candidate))
+            {
+                return candidate;
+            }
+
+            if (scope.Length == 0)
+            {
+                break;
+            }
+        }
+
+        return from.Usings.Select(u => $"{u}.{written}").FirstOrDefault(types.ContainsKey);
     }
 
     /// <summary>Adds to <paramref name="names"/> every type whose base list names a member of it, until nothing changes.</summary>
@@ -281,6 +381,7 @@ public sealed class SharedHostDerivationGuardTests
 
                 AddBases(declaration, facts);
                 AddMembers(declaration, facts);
+                AddUsings(declaration, facts);
             }
         }
 
@@ -298,18 +399,55 @@ public sealed class SharedHostDerivationGuardTests
             }
 
             facts.Bases.Add(name);
+            if (Ref(baseType.Type) is { } baseRef)
+            {
+                facts.BaseRefs.Add(baseRef);
+            }
+
             if (name is "IClassFixture" or "ICollectionFixture")
             {
                 foreach (var argument in arguments)
                 {
-                    if (Simple(argument).Name is { } fixtureName)
+                    if (Ref(argument) is { } fixtureRef)
                     {
-                        facts.FixtureArgs.Add(fixtureName);
+                        facts.FixtureArgs.Add(fixtureRef);
                     }
                 }
             }
         }
     }
+
+    /// <summary>The namespace <c>using</c>s (not aliases, not <c>using static</c>) of the declaration's file and enclosing namespaces.</summary>
+    private static void AddUsings(TypeDeclarationSyntax declaration, TypeFacts facts)
+    {
+        var usings = declaration.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().SelectMany(n => n.Usings)
+            .Concat(declaration.SyntaxTree.GetCompilationUnitRoot().Usings);
+        foreach (var directive in usings)
+        {
+            if (directive.Alias is null && directive.StaticKeyword.IsKind(SyntaxKind.None) && directive.Name is { } name)
+            {
+                facts.Usings.Add(name.ToString());
+            }
+        }
+    }
+
+    /// <summary>A type as written: its last name segment and its qualifier segments (nullable unwrapped; null for other shapes).</summary>
+    private static TypeRef? Ref(TypeSyntax type) => type switch
+    {
+        NullableTypeSyntax nullable => Ref(nullable.ElementType),
+        SimpleNameSyntax simple => new TypeRef(simple.Identifier.ValueText, []),
+        QualifiedNameSyntax qualified => new TypeRef(qualified.Right.Identifier.ValueText, Segments(qualified.Left)),
+        AliasQualifiedNameSyntax alias => Ref(alias.Name),
+        _ => null,
+    };
+
+    private static string[] Segments(NameSyntax name) => name switch
+    {
+        QualifiedNameSyntax qualified => [.. Segments(qualified.Left), qualified.Right.Identifier.ValueText],
+        AliasQualifiedNameSyntax alias => [alias.Name.Identifier.ValueText],
+        SimpleNameSyntax simple => [simple.Identifier.ValueText],
+        _ => [],
+    };
 
     private static void AddMembers(TypeDeclarationSyntax declaration, TypeFacts facts)
     {
@@ -317,9 +455,9 @@ public sealed class SharedHostDerivationGuardTests
             .Concat(declaration.ParameterList is null ? Enumerable.Empty<ParameterListSyntax>() : new[] { declaration.ParameterList });
         foreach (var parameter in parameterLists.SelectMany(list => list.Parameters))
         {
-            if (parameter.Type is { } type && Simple(type is NullableTypeSyntax nullable ? nullable.ElementType : type).Name is { } name)
+            if (parameter.Type is { } type && Ref(type) is { } typeRef)
             {
-                facts.CtorParameterTypes.Add(name);
+                facts.CtorParameterTypes.Add(typeRef);
             }
         }
 
