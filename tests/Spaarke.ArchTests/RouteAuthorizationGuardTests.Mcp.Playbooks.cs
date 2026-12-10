@@ -25,16 +25,18 @@ public partial class RouteAuthorizationGuardTests
             + "starts the engine's person-run entry as a detached caller run (ADR-052 amendment 2026-11-26) with the authorized inputs and "
             + "007's RunUserId. The tool adds no check (input caps only); its idempotencyKey is per caller. Bare [Authorize]."),
         new McpTool("GetPlaybookRunTool", "", "IPlaybookRunAi",
-            "FR-05/FR-14, read-only: IPlaybookRunAi.ReadAsCallerAsync with exactly IHttpContextAccessor.HttpContext returns a run only to "
-            + "the caller whose oid started it (this process's run table, then GetRunStatusAsync: in memory, then task 005's durable "
-            + "record by StartedByOid); another caller's run and an unknown id are one not-found. Bare [Authorize]."),
+            "FR-05/FR-14/FR-15, read-only: IPlaybookRunAi.ReadAsCallerAsync with exactly IHttpContextAccessor.HttpContext returns a run's "
+            + "status to the starter, admins (SystemAdmin), and document, matter, project, work assignment and invoice readers of "
+            + "no-starter runs (status only; consolidation task 031: "
+            + "PlaybookRunRecordStore.DecideReadAsync, one access check as the caller). Any other caller's run and an unknown id are one "
+            + "not-found. Bare [Authorize]."),
         // --- end task 030 ---
 
         // --- task 037b (spaarke_get_playbook_run_results) ---
         new McpTool("GetPlaybookRunResultsTool", "", "IPlaybookRunAi",
             "037b, read-only and app-only (McpToolAuthorization.AppOnlyTools): IPlaybookRunAi.ReadResultsAsCallerAsync with exactly "
-            + "IHttpContextAccessor.HttpContext answers only the caller whose oid started the run (ReadAsCallerAsync, then the record's "
-            + "owner check), follows only the server-written regarding link to the run's analysis, applies the analysis-read rule and "
+            + "IHttpContextAccessor.HttpContext answers the starter and admins only (consolidation task 031: a full-scope read; a document "
+            + "reader of a no-starter run gets the unknown-id answer), follows only the server-written regarding link to the run's analysis, applies the analysis-read rule and "
             + "reads the working document and document names as the caller over IDataverseUserClient (OBO). Another caller's run, an "
             + "unknown id, an unreadable subject or analysis: one not-found. Bare [Authorize]."),
         // --- end task 037b ---
