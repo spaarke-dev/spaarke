@@ -11,7 +11,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. Don't merge other sessions' PRs. |
 | **Live** | Dev BFF **a1af4ab364 (candidate 75 = 74 + master b1d87f0342 + rules fdb17f31a3)**, started 2026-12-10 11:13:14Z, GATE PASS. Rollback 7fc6201c40 (C:/wtdep74). Live carries the specialist spike and rules-engine commits not on master: every candidate = live + master (+ accepted peer branches). |
 | **#4052** | MERGED dd59a17117 (test-only flake fix). |
-| **Next candidate (76)** | live a1af4ab364 + master. Master now has #4019 (consolidation, NOT yet access-looked: post-upload index retry and catch-up job, similar documents as caller, party names on the files and records index), #4050, #3665/#3213 docs. Plus #4040 (#4044 fix accepted) if merged. Needs the access look at #4019, then the owner's build and deploy gos. |
+| **Candidate 76** | BUILT C:/wtdep76 e9d1161deb (live a1af4ab364 + master b8038a79ca), ArchTests and units green; awaiting the owner deploy go for this exact SHA. Notify ebilling (SHA + number), consolidation (RoutingConsumerTypeHealthCheck state). |
 
 ## Gates in flight
 - **IP 035** (`ip-r1/task-035`, C:/wt/ip035, 49da173069..3dbad3fc57): both passes sent. F1 = the edit-marks-local hook refuses every right and party edit; F3 = tests through the real route; plus small Ks. Await one fix range, then re-check that diff. `sprk_localfields` not on DEV yet (owner go in their session).
