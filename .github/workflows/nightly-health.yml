@@ -814,8 +814,9 @@ jobs:
   # tests/unit/Sprk.Bff.Api.Tests/host-budget.json (default 1) fails this job and raises the
   # nightly-health/host-budget alert. NO test run and NO build here: it only reads the ledgers the
   # coverage-shard job already collected, so the nightly cost is a checkout and a few seconds of
-  # PowerShell. Not run per PR (PR CI cost is unchanged). The same job runs the comparison script's own
-  # Pester tests, because the PR-side Pester job (ci-standalone-checks.yml) does not list them.
+  # PowerShell. Not run per PR (PR CI cost is unchanged). The same job runs the Pester tests of the comparison
+  # script and of Invoke-TestLeakCheck.ps1 (fake dotnet, no build), because the PR-side Pester job
+  # (ci-standalone-checks.yml) does not list them.
   # -------------------------------------------------------------------------
   host-budget:
     name: Test host budget
@@ -831,6 +832,8 @@ jobs:
           sparse-checkout: |
             /scripts/quality/Compare-TestHostBudget.ps1
             /tests/scripts/Compare-TestHostBudget.Tests.ps1
+            /scripts/quality/Invoke-TestLeakCheck.ps1
+            /tests/scripts/Invoke-TestLeakCheck.Tests.ps1
             /tests/unit/Sprk.Bff.Api.Tests/host-budget.json
             /tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs
           sparse-checkout-cone-mode: false
@@ -854,13 +857,13 @@ jobs:
             -SummaryPath $env:GITHUB_STEP_SUMMARY
           exit $LASTEXITCODE
 
-      - name: Comparison script tests (Pester)
+      - name: Comparison and leak-check script tests (Pester)
         if: always()
         shell: pwsh
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
-          $r = Invoke-Pester -Path tests/scripts/Compare-TestHostBudget.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Compare-TestHostBudget.Tests.ps1, tests/scripts/Invoke-TestLeakCheck.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # -------------------------------------------------------------------------
