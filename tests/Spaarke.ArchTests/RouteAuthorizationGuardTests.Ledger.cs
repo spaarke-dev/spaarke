@@ -2854,6 +2854,35 @@ public partial class RouteAuthorizationGuardTests
             "Task 166 r1/r2 (sweep S-70): the row is read AS THE CALLER (ReadCatalogRowAsync, ReportingEndpoints.cs:720); an "
             + "unreadable row is the uniform 404 before Power BI is asked, and the export carries the server-computed "
             + "business-unit RLS identity (503 without it)."),
+
+        // spaarke-ai-platform-consolidation-r1 task 031 (FR-15), uac-r2 review F4 (2026-12-10): the three run READ routes were Permanent
+        // CallerScopedOnly. Since 031 an administrator, and for a run no person started a reader of its document or record, reads by a
+        // runId THEY choose, which CallerScopedOnly ("no caller-chosen id of another principal's record") does not describe. The decision
+        // is the store's (PlaybookRunRecordStore.DecideReadAsync), reached through the engine's read; the seam is its one entry point,
+        // GetOwnedRunAsync (CallerContextSeams). The in-memory branch is the request's own run only (PlaybookOrchestrationService is
+        // Scoped, AnalysisServicesModule.cs:1439; _activeRuns is an instance field, PlaybookOrchestrationService.cs:64). Cancel stays a
+        // Permanent CallerScopedOnly waiver: it is the starter's only. Behaviour: PlaybookRunReadAccessTests, PlaybookRunPersistenceTests.
+        new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}", "GetRunStatus", "GetOwnedRunAsync",
+            new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
+            "The request's own in-memory run, else the durable sprk_playbookrun row (app-only) at Status scope "
+            + "(PlaybookOrchestrationService.cs:485, ReadOwnedStoredRunAsync :694 with the request's principal), returned only when "
+            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:604) grants this caller: the starter (token oid equals "
+            + "sprk_triggeredby's), a caller passing the SystemAdmin policy, or, for a run no person started (sprk_triggersource not Person "
+            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :726) or its "
+            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :737) passes, one check per read, "
+            + "bounded, a fault refusing; that reader's status leaves out the free-text errorMessage. Anyone else, and an unknown id, get "
+            + "the same 404 (PlaybookRunEndpoints.cs:252)."),
+        new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/stream", "StreamRunStatus", "GetOwnedRunAsync",
+            new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
+            "Reads through GetRunStatusAsync (PlaybookRunEndpoints.cs:287), as GET .../runs/{runId}: the request's own in-memory run, "
+            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:604) at Status scope. A caller it "
+            + "refuses, and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:290); a running run streams metrics only."),
+        new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/detail", "GetRunDetail", "GetOwnedRunAsync",
+            new[] { "PlaybookOrchestrationService.GetRunDetailAsync" },
+            "The request's own in-memory run, else the durable row at Full scope (PlaybookOrchestrationService.cs:571), returned only "
+            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:604) grants the starter or a SystemAdmin; a "
+            + "document or record reader of a run no person started gets the status route, never the detail. A caller it refuses, "
+            + "and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:477)."),
     };
 
     /// <summary>
@@ -2892,6 +2921,14 @@ public partial class RouteAuthorizationGuardTests
                 "The OBO SPE download: SPE evaluates the caller's own permission on the (driveId, itemId) the caller named."),
             ["ForUserAsync"] = ("Infrastructure/Graph/IGraphClientFactory.cs",
                 "The OBO Graph client: every SPE call made with it is evaluated against the caller's own permissions."),
+            // spaarke-ai-platform-consolidation-r1 task 031, uac-r2 review F4: the playbook run row's one read entry. The decision itself,
+            // DecideReadAsync, sits three calls below the route handler, past the presence check's one-level helper expansion, so the
+            // seam is the store read that always applies it (both overloads; the three-argument one reads at Full scope).
+            ["GetOwnedRunAsync"] = ("Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs",
+                "The run row's one read decision (FR-15): PlaybookRunRecordStore.GetOwnedRunAsync returns the app-only row only when "
+                + "DecideReadAsync grants the request's principal: its starter, a SystemAdmin, or, at Status scope for a run no person "
+                + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService) "
+                + "passes; otherwise null, the unknown-run answer."),
         };
 
     // =============================================================================================
@@ -3701,37 +3738,17 @@ public partial class RouteAuthorizationGuardTests
             "Sends the caller's own briefing (server-derived systemuserid, DailyBriefingEndpoints.cs:191; rows "
             + "read as the caller, DailyBriefingCollector.cs:718). A colleague recipient must be an active "
             + "internal user (:220); no record id is taken."),
-        // spaarkeai-mcp-bff-api-r2 task 005 (FR-13) re-based these four: a run not in the request's own in-memory map
-        // is now read from its durable record, and only for the caller who started it (uac-r2 to review).
-        // spaarke-ai-platform-consolidation-r1 task 031 (FR-15) widened the two STATUS reads (status, stream; not detail, not
-        // cancel) through one service-side decision under ADR-008 A1 (spec "ADR Tensions", Path C): the basis is unchanged, the
-        // answer still depends on the caller alone and a refused caller still gets the uniform 404 (uac-r2 to review the text).
-        Permanent("GET /api/ai/playbooks/runs/{runId:guid}", PermanentBasis.CallerScopedOnly, "167",
-            "The in-memory store is per REQUEST (PlaybookOrchestrationService is Scoped, AnalysisServicesModule.cs:1342; "
-            + "_activeRuns is an instance field, PlaybookOrchestrationService.cs:63). A run not in it is read from "
-            + "sprk_playbookrun (app-only) by the run-row read decision at Status scope (task 031, FR-15; PlaybookRunRecordStore.cs:604), "
-            + "given the request's principal: the caller whose token oid equals the run's sprk_triggeredby oid; a caller who "
-            + "passes the SystemAdmin policy; or, for a run no person started (sprk_triggersource not Person and no "
-            + "sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService) or its "
-            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync) passes, one check per read; "
-            + "that reader's status leaves out the run's free-text errorMessage. "
-            + "Anyone else gets the uniform 404 (ReadOwnedStoredRunAsync, PlaybookOrchestrationService.cs:694). Proven by PlaybookRunPersistenceTests (task 005) and "
-            + "PlaybookRunReadAccessTests (task 031)."),
-        Permanent("GET /api/ai/playbooks/runs/{runId:guid}/stream", PermanentBasis.CallerScopedOnly, "167",
-            "Reads through GetRunStatusAsync, as GET .../runs/{runId}: the request's own in-memory run, else the "
-            + "durable record by the same run-row read decision at Status scope (task 031; PlaybookRunRecordStore.cs:604). A caller "
-            + "it refuses gets a 404."),
+        // spaarkeai-mcp-bff-api-r2 task 005 (FR-13) re-based the run routes: a run not in the request's own in-memory map is read from
+        // its durable record. spaarke-ai-platform-consolidation-r1 task 031 (FR-15) let an administrator and, for a run no person
+        // started, a document or record reader read by a runId they choose, so the three READ routes are no longer CallerScopedOnly:
+        // uac-r2 review F4 (2026-12-10) moved them to HandlerDecisions (PlaybookRunRecordStore.DecideReadAsync). Cancel stays here: it
+        // is the starter's only.
         Permanent("POST /api/ai/playbooks/runs/{runId:guid}/cancel", PermanentBasis.CallerScopedOnly, "167",
             "Cancels through IPlaybookRunAi.CancelAsCallerAsync (task 013, FR-04), whose owner check is the STARTER's only "
             + "(task 031: DetachedPlaybookRunner.cs:935 reads in RunReadMode.StarterOnly, DetachedPlaybookRunner.cs:851): the instance's run table by StartedByOid, else "
             + "GetRunStatusAsync / the coded run record, whose StartedByOid must be the caller's even when the FR-15 read rule "
             + "would let an administrator or document reader read the run. Another caller's run is a 404 and nothing is "
             + "recorded; only then is the stop written to the caller's tenant cache key for that run id."),
-        Permanent("GET /api/ai/playbooks/runs/{runId:guid}/detail", PermanentBasis.CallerScopedOnly, "167",
-            "The request's own in-memory run (AnalysisServicesModule.cs:1342; PlaybookOrchestrationService.cs:63), "
-            + "else the durable record by the run-row read decision at Full scope (PlaybookOrchestrationService.cs:694; "
-            + "PlaybookRunRecordStore.cs:604, task 031: the starter or a SystemAdmin only; a document/record reader of a run no "
-            + "person started gets the status route, never the detail). A caller it refuses gets a 404."),
         Permanent("POST /api/communications/threads/direct", PermanentBasis.CallerScopedOnly, "167",
             "Finds the caller's own Direct thread with one colleague, or creates one OWNED by the caller and "
             + "shares Read to that colleague (DirectThreadAccessService.cs:62-100). The caller is always a party; "

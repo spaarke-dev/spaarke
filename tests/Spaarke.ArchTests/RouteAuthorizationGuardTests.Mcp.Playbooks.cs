@@ -26,7 +26,8 @@ public partial class RouteAuthorizationGuardTests
             + "007's RunUserId. The tool adds no check (input caps only); its idempotencyKey is per caller. Bare [Authorize]."),
         new McpTool("GetPlaybookRunTool", "", "IPlaybookRunAi",
             "FR-05/FR-14/FR-15, read-only: IPlaybookRunAi.ReadAsCallerAsync with exactly IHttpContextAccessor.HttpContext returns a run's "
-            + "status to the starter, admins (SystemAdmin), and document readers of no-starter runs (status only; consolidation task 031: "
+            + "status to the starter, admins (SystemAdmin), and document, matter, project, work assignment and invoice readers of "
+            + "no-starter runs (status only; consolidation task 031: "
             + "PlaybookRunRecordStore.DecideReadAsync, one access check as the caller). Any other caller's run and an unknown id are one "
             + "not-found. Bare [Authorize]."),
         // --- end task 030 ---

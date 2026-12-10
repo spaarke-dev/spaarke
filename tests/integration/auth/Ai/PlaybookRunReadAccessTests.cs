@@ -330,6 +330,50 @@ public sealed class PlaybookRunReadAccessTests
         (DateTimeOffset.UtcNow - started).Should().BeLessThan(TimeSpan.FromSeconds(5), "the 5 s store bound must not fire first");
     }
 
+    [Theory(DisplayName = "031 fault (uac-r2 review): an access check that THROWS, the document check (IAiAuthorizationService) or the record check (AuthorizationService), is a refusal: the unknown-run answer on REST and MCP, and the error's text reaches neither the answer nor the store's log")]
+    [InlineData("document")]
+    [InlineData("record")]
+    public async Task AThrowingAccessCheck_IsARefusal_AndDoesNotLeak(string check)
+    {
+        // The document seam is the store's own call, IAiAuthorizationService.AuthorizeAsync, throwing. The record seam is Spaarke.Core
+        // AuthorizationService.GetCallerRecordAccessAsync, which passes its access data source's fault straight through (no catch of its own).
+        await using var world = RunReadAccessWorld.Create(throwingDocumentCheck: check == "document");
+        world.ThrowAccess = check == "record";
+
+        // The reader holds Read on both subjects, so only the fault can refuse it.
+        world.Grant(RunReadAccessWorld.ReaderOid, RunReadAccessWorld.DocumentB);
+        world.GrantRecord(RunReadAccessWorld.ReaderOid, "sprk_matters", RunReadAccessWorld.MatterM);
+        var runId = check == "document"
+            ? world.SeedSystemRun(PlaybookRunState.Failed, documents: [RunReadAccessWorld.DocumentB])
+            : world.SeedSystemRun(PlaybookRunState.Failed, regarding: ("sprk_matter", RunReadAccessWorld.MatterM));
+        var unknown = Guid.NewGuid();
+
+        var http = world.Request(RunReadAccessWorld.ReaderOid);
+        var unknownStatus = Serialized(await world.GetToolAsync(http, unknown));
+        var unknownResults = Serialized(await world.ResultsToolAsync(http, unknown));
+
+        // REST: null is the route's 404. A throw here would be the route's 500, which an unknown id never gets (an existence oracle).
+        (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None)).Should().BeNull("a faulted check refuses; it does not fault the read");
+
+        var status = Serialized(await world.GetToolAsync(http, runId));
+        var results = Serialized(await world.ResultsToolAsync(http, runId));
+        status.Replace(runId.ToString("D"), unknown.ToString("D")).Should().Be(unknownStatus, "a fault answers exactly as an unknown id");
+        results.Replace(runId.ToString("D"), unknown.ToString("D")).Should().Be(unknownResults);
+        status.Should().NotContain(RunReadAccessWorld.FaultText);
+        results.Should().NotContain(RunReadAccessWorld.FaultText);
+
+        world.AccessFaults.Should().BeGreaterThan(0, "the check really threw (seeding proof for this test)");
+        world.Rows.QueriedEntities.Should().NotContain(PlaybookRunRecordStore.NodeRunEntity, "a refused read costs no node query");
+
+        var storeLog = world.Logs.Entries.Where(e => e.Contains(typeof(PlaybookRunRecordStore).FullName!, StringComparison.Ordinal)).ToList();
+        storeLog.Should().NotBeEmpty().And.AllSatisfy(entry =>
+        {
+            entry.Should().Contain(PlaybookRunRecordStore.ReadAccessCheckFailedOutcome);
+            entry.Should().Contain(nameof(InvalidOperationException), "the error TYPE is logged");
+            entry.Should().NotContain(RunReadAccessWorld.FaultText, "the error text is not (ADR-015)");
+        });
+    }
+
     [Theory(DisplayName = "031 parity: for the same caller, a run is readable or unknown identically over REST and MCP")]
     [InlineData(RunReadAccessWorld.StarterOid, null)]
     [InlineData(RunReadAccessWorld.AdminOid, "SystemAdmin")]
@@ -442,7 +486,7 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
     private readonly ConcurrentDictionary<(string Oid, string Resource), bool> _grants = new();
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 10, 9, 0, 0, TimeSpan.Zero));
 
-    private RunReadAccessWorld(bool legacyStore, bool forceDocumentAllow)
+    private RunReadAccessWorld(bool legacyStore, bool forceDocumentAllow, bool throwingDocumentCheck)
     {
         Rows.Seed(new Entity(PlaybookRunRecordStore.SystemUserEntity, StarterSystemUserId)
         {
@@ -467,7 +511,7 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
             })));
 
         var services = new ServiceCollection();
-        services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
+        services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning).AddProvider(Logs));
         services.AddSingleton<IGenericEntityService>(Rows);
         services.AddHttpContextAccessor();
         services.AddSingleton<TimeProvider>(_time);
@@ -495,6 +539,18 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
             allow.Setup(a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((ClaimsPrincipal _, IReadOnlyList<Guid> ids, HttpContext _, CancellationToken _) => global::Sprk.Bff.Api.Services.Ai.AuthorizationResult.Authorized(ids));
             services.AddSingleton(allow.Object);
+        }
+        else if (throwingDocumentCheck)
+        {
+            // The document check itself faults (the seam the store calls), with a message that must not leave the store.
+            var faulting = new Mock<IAiAuthorizationService>();
+            faulting.Setup(a => a.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    Interlocked.Increment(ref _accessFaults);
+                    return Task.FromException<global::Sprk.Bff.Api.Services.Ai.AuthorizationResult>(new InvalidOperationException(FaultText));
+                });
+            services.AddSingleton(faulting.Object);
         }
         else
         {
@@ -533,9 +589,21 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
         Accessor = _root.GetRequiredService<IHttpContextAccessor>();
     }
 
-    public static RunReadAccessWorld Create(bool legacyStore = false, bool forceDocumentAllow = false) => new(legacyStore, forceDocumentAllow);
+    public static RunReadAccessWorld Create(bool legacyStore = false, bool forceDocumentAllow = false, bool throwingDocumentCheck = false) =>
+        new(legacyStore, forceDocumentAllow, throwingDocumentCheck);
+
+    /// <summary>The text of a faulted access check: it must reach neither a caller's answer nor the store's log.</summary>
+    public const string FaultText = "SECRET-031 access source fault: row 'Project Falcon' for caller-token-x";
+
+    private int _accessFaults;
 
     public InMemoryDataverse Rows { get; } = new();
+
+    /// <summary>Every log entry of the world's services (formatted message, structured values, exception text).</summary>
+    public PlaybookRunWorld.LogCapture Logs { get; } = new();
+
+    /// <summary>How many access checks faulted (the throwing document check, or the access data source under <see cref="ThrowAccess"/>).</summary>
+    public int AccessFaults => Volatile.Read(ref _accessFaults);
 
     public Mock<IDataverseUserClient> DataverseUser { get; } = new();
 
@@ -548,6 +616,9 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
 
     /// <summary>The access data source never answers (it ignores its token), as a hung Dataverse would.</summary>
     public bool HangAccess { get; set; }
+
+    /// <summary>The access data source throws (<see cref="FaultText"/>), as a faulted Dataverse call would.</summary>
+    public bool ThrowAccess { get; set; }
 
     public static string TokenOf(string oid) => "caller-token-" + oid;
 
@@ -692,6 +763,12 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
         if (HangAccess)
         {
             return new TaskCompletionSource<AccessSnapshot>().Task;
+        }
+
+        if (ThrowAccess)
+        {
+            Interlocked.Increment(ref _accessFaults);
+            throw new InvalidOperationException(FaultText);
         }
 
         var granted = token == TokenOf(oid) && _grants.ContainsKey((oid, resource));
