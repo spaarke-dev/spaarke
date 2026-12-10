@@ -15,10 +15,10 @@
 | 007 | Template and capability index in .claude files | 0 | ✅ [done] | 001, 002, 006 | serial (main session only, .claude/) | STANDARD | sonnet / high |
 | 008 | Phase 0 verification and PR | 0 | ✅ [PR #4034 merged a71011d7ea] | 001–007 | serial | STANDARD | sonnet / high |
 | 010 | Pilot: OfficeVersionSave factory shared mode — **OWNER REVIEW GATE** | 1 | ✅ [done — owner approved 2026-12-10, PR #4041] | 008 (merged) | serial (pilot) | FULL | opus / high |
-| 011 | OfficeVersionSave email-attachments-add family | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |
-| 012 | OfficeVersionSave email re-save and email save family | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |
-| 013 | OfficeVersionSave suggested filing and collision family | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |
-| 014 | OfficeVersionSave remaining save classes and factory tests | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |
+| 011 | OfficeVersionSave email-attachments-add family | 1 | 🔄 [PR #4095, stacked on #4094] | 010 (owner-approved) | Group C | FULL | sonnet / high |
+| 012 | OfficeVersionSave email re-save and email save family | 1 | 🔄 [PR #4094] | 010 (owner-approved) | Group C | FULL | sonnet / high |
+| 013 | OfficeVersionSave suggested filing and collision family | 1 | 🔄 [PR #4092] | 010 (owner-approved) | Group C | FULL | sonnet / high |
+| 014 | OfficeVersionSave remaining save classes and factory tests | 1 | 🔄 [PR #4093] | 010 (owner-approved) | Group C | FULL | sonnet / high |
 | 019 | Phase 1 close-out: budget rows and shard caps | 1 | 🔲 [open] | 010–014 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
 | 020 | Api.Office quick-create factory and contract tests | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |
 | 022 | Api.Office todo factories and contract tests | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |

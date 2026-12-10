@@ -23,9 +23,15 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 ✅ (#4034). Task 010 ✅ — owner approved the pilot 2026-12-10 (notes/decisions.md); PR #4041 ready to merge (coordinator merges
-when green; only failure = known Dependencies audit #4006). OfficeVersionSaveCaptureHost moved to its own file for word-add-in-r1.
-Open: (1) tell word-add-in-r1 (local_62e28201-4f49-4c5e-91f9-82416244d8c4) when #4041 merges — they convert task 155 tests on top;
-(2) after #4041 merges: tasks 011–014 (Phase 1, per TASK-INDEX parallel groups), each own worktree+PR from master;
-(3) #3987 overlap: whichever lands second resolves. Task 060 not before 2026-12-16.
+## Parallel Execution / active step (checkpoint 2026-12-10, Phase 1 PRs open)
+Done: Phase 0 #4034, pilot 010 #4041 (owner-approved). Owner said 'Yes, start them' for 011–014; all four converted, reviewed, PRs open:
+- 013: PR #4092 — CI 47/47 green, no hidden shard failures. Waiting for merge OK (owner, or coordinator's 'merge when green').
+- 014: PR #4093 — review F2 fixed (identity-route host = deferral owned by task 032; 032 POML notes updated). CI running.
+- 012: PR #4094 — new OfficeVersionSaveOptionalSwapsHost (consolidated single optional-swap fixture). Needs OWNER OK on optional
+  override slots (FR-03 deviation) before merge. Overlaps #3987 on OfficeEmailSentDateTests.cs.
+- 011: PR #4095 — stacked on #4094 (merges claude/ths-p1-012); merge #4094 first.
+OPEN OWNER QUESTION: allow optional override slots (unset = host's registered default) only where the old per-test host kept the
+default and every swapping test asserts the swap's effect? On yes: add the rule to notes/conversion-procedure.md (in #4094 or bookkeeping).
+This worktree is on branch claude/ths-bookkeeping (local commits only): TASK-INDEX 011–014 = PR numbers. After merges: mark ✅,
+POML status completed, push bookkeeping, remove ths-p1-* worktrees via scripts/worktree/Remove-WorktreeSafe.ps1, run
+pwsh scripts/check-task-status-drift.ps1 -Project bff-test-host-sharing-r1. word-add-in-r1 #3987 added the ChildAccessPermission budget row.
