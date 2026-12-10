@@ -136,6 +136,8 @@ Failing tests (each list is the same before and after):
 - `OfficeEmailAttachmentsAddReviewTests.Add_LinksTheChildrenToTheEmlRowsOwnCommunication_AndRunsNoCapture`
 - `OfficeEmailAttachmentsAddReviewTests.Add_ToAMailboxCapturedEml_MatchesThroughItsOwnCommunication_AndRefusesAnotherEmail`
 
+**Re-run after the consolidation** (`74030a97ea`, SameName and Review on `OfficeVersionSaveOptionalSwapsHost`): seed S3 applied in a throwaway worktree (`ths-p1-011-seed-conv`, removed with `Remove-WorktreeSafe.ps1`, never committed): the nine classes fail 2 of 48, the same two tests as the S3 list above (both `OfficeEmailAttachmentsAddReviewTests`): identical to the before-list.
+
 **S4** (26 failing, before = after):
 - `OfficeEmailAttachmentsAddByDocumentTests.Add_NamingAFileTheStoredEmailDoesNotHold_ReportsItNotStored_AndNeverCreatesItFromTheRequest`
 - `OfficeEmailAttachmentsAddByDocumentTests.Add_NamingASavedNameAndAnUnsavedOne_QueuesOnlyTheUnsavedOne_NeverASecondChild`
