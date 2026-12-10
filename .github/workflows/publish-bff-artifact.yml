@@ -64,6 +64,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/publish-bff-artifact.yml'
+      # The required-ancestors map the manifest carries (uac-r2 ruling 5; H11c reads it).
+      - 'config/bff-required-ancestors.json'
       - 'src/client/widgets/spaarke-decisions/**'
       - 'src/client/widgets/spaarke-briefing/**'
       - 'src/client/widgets/spaarke-search-results/**'
@@ -127,13 +129,15 @@ jobs:
           fi
           echo "SOURCE_SHA=${source_sha}" >> "$GITHUB_ENV"
 
-      # Empty sha input: ref '' and fetch-depth 1, i.e. checkout's defaults, exactly as before (github.sha, which
-      # SOURCE_SHA equals). With a sha: check out SOURCE_SHA with full history (fetch-depth 0) for the ancestor check.
+      # Empty sha input: ref '' (checkout's default, github.sha, which SOURCE_SHA equals). With a sha: check out
+      # SOURCE_SHA. Always full history (fetch-depth 0): the master check below and the required-ancestors map
+      # (config/bff-required-ancestors.json, uac-r2 ruling 5) both run `git merge-base --is-ancestor`, which a shallow
+      # clone cannot answer.
       - name: Checkout
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.sha != '' && env.SOURCE_SHA || '' }}
-          fetch-depth: ${{ inputs.sha == '' && 1 || 0 }}
+          fetch-depth: 0
 
       - name: Verify the source commit is on master (input sha only)
         if: inputs.sha != ''
@@ -151,6 +155,40 @@ jobs:
             exit 1
           fi
           echo "${SOURCE_SHA} is on origin/master."
+
+      # uac-r2 ruling 5 (2026-12-08): "the BFF contains #N" is an ANCESTRY check. The L2 Worker cannot run git, so the
+      # manifest carries, for each entry of config/bff-required-ancestors.json, whether that commit is an ancestor of (or
+      # equal to) SOURCE_SHA. H9 saves the map; H11c refuses at a named gate without isAncestor = true. A git error (an
+      # unknown commit, a shallow clone) FAILS the publish: isAncestor is never written true on an error.
+      - name: Compute the required ancestors (config/bff-required-ancestors.json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          source = os.environ['SOURCE_SHA']
+          if subprocess.run(['git', 'rev-parse', '--is-shallow-repository'], capture_output=True, text=True, check=True).stdout.strip() != 'false':
+              sys.exit('::error::The checkout is shallow; the required-ancestors check needs full history.')
+          cfg = json.load(open('config/bff-required-ancestors.json'))
+          if cfg.get('schemaVersion') != 1 or not isinstance(cfg.get('ancestors'), list) or not cfg['ancestors']:
+              sys.exit('::error::config/bff-required-ancestors.json: schemaVersion must be 1 and ancestors a non-empty list.')
+          result = {}
+          for entry in cfg['ancestors']:
+              name, sha = entry.get('name'), entry.get('sha')
+              if not isinstance(name, str) or not name.strip() or name in result:
+                  sys.exit(f'::error::config/bff-required-ancestors.json: entry name {name!r} is empty or repeated.')
+              if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+                  sys.exit(f'::error::config/bff-required-ancestors.json: {name}: sha {sha!r} is not a full 40-character lowercase commit id.')
+              if subprocess.run(['git', 'cat-file', '-e', sha + '^{commit}']).returncode != 0:
+                  sys.exit(f'::error::{name}: commit {sha} is not in this checkout; refusing to guess its ancestry.')
+              rc = subprocess.run(['git', 'merge-base', '--is-ancestor', sha, source]).returncode
+              if rc not in (0, 1):
+                  sys.exit(f'::error::{name}: git merge-base --is-ancestor {sha} {source} failed (exit {rc}).')
+              result[name] = {'sha': sha, 'isAncestor': rc == 0}
+              print(f'{name}: {sha} ancestor of {source}: {rc == 0}')
+          json.dump(result, open('out/required-ancestors.json', 'w'), indent=2)
+          PY
 
       - name: Refuse a publish from a branch other than master
         if: env.PUBLISH == 'true' && env.ON_MASTER != 'true'
@@ -384,10 +422,22 @@ jobs:
               "archTests": "${{ steps.gate-status.outputs.archtests }}",
               "namingConformance": "${{ steps.gate-status.outputs.naming }}",
               "graphAppRoleParity": "Skipped"
-            }
+            },
+            "requiredAncestors": $(cat out/required-ancestors.json)
           }
           EOF
-          python3 -c "import json; m = json.load(open('out/manifest.json')); print(m)"
+          python3 - <<'PY'
+          import json, os
+          m = json.load(open('out/manifest.json'))
+          cfg = json.load(open('config/bff-required-ancestors.json'))
+          assert m['sha'] == os.environ['SOURCE_SHA'], m
+          # Every configured name is in the map with its sha and a boolean isAncestor (H11c reads it).
+          assert sorted(m['requiredAncestors']) == sorted(a['name'] for a in cfg['ancestors']), m['requiredAncestors']
+          for a in cfg['ancestors']:
+              e = m['requiredAncestors'][a['name']]
+              assert e['sha'] == a['sha'] and isinstance(e['isAncestor'], bool), e
+          print(m)
+          PY
 
       - name: Keep the zip and manifest as a run artifact
         uses: actions/upload-artifact@v6
@@ -452,6 +502,7 @@ jobs:
           m = json.load(open('out/readback.json'))
           assert m['buildId'] == os.environ['BUILD_ID'] and m['artifactBlobName'] == os.environ['ZIP_NAME'], m
           assert m['sha'] == os.environ['SOURCE_SHA'], m
+          assert isinstance(m.get('requiredAncestors'), dict) and m['requiredAncestors'], m
           print('latest.json read back:', m)
           PY
 

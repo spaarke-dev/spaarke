@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "description": "Named commits a published BFF build must contain (uac-r2 ruling 5, 2026-12-08: 'the BFF contains #N' is an ANCESTRY check). .github/workflows/publish-bff-artifact.yml reads this file and writes, into the artifact manifest, requiredAncestors: { name: { sha, isAncestor } }, computed with 'git merge-base --is-ancestor <sha> <the commit the build was made from>'; a git error fails the publish. H9 saves that map and the manifest sha in InterStepState; an L2 step that needs a named commit refuses at a named manual gate when the map, the entry or isAncestor = true is missing (a build published before this file existed has no map and fails closed until it is republished). Sprk.Provisioning.ControlPlane.Core.csproj embeds this file (linked, never copied). Each sha is the full 40-character commit id on master.",
+  "ancestors": [
+    {
+      "name": "placement-job-3786",
+      "sha": "e92d5898167646344595fe9b430612a83c5fd1d5",
+      "reason": "PR #3786 (191e) the flagged-user placement job; the Billing Administrator role step (H11c) requires it (uac-r2 ruling 5, 2026-12-08)."
+    }
+  ]
+}
