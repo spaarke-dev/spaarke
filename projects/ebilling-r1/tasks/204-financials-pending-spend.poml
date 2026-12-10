@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="204" project="ebilling-r1">
+  <metadata>
+    <title>Financials section shows Pending Spend beside Total Spend to Date</title>
+    <status>in-progress</status>
+    <phase>follow-up</phase>
+    <tags>dataverse, testing</tags>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Script layout change with a Pester test, plus a live dev form re-apply on the owner's OK</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One field added to an existing layout constant; the reference is the task 200 placement script itself</model-tier-reason>
+    <effort>high</effort>
+    <dependencies>200, 203</dependencies>
+  </metadata>
+  <goal>The Matter and Project Financials section shows Pending Spend (D-104) next to Total Spend to Date. Owner, 2026-12-10: the section shows only approved amounts, which is fine, but a pending amount is needed too.</goal>
+  <context>FinanceRollupService already writes sprk_pendingspend on sprk_matter and sprk_project; task 203 keeps it current after every invoice change. The RecordSection control reads its fields through its own $select (src/client/pcf/RecordSection/control/recordSectionConfig.ts), so only the layout changes.</context>
+  <constraints>
+    <constraint>Change only $LayoutJson in scripts/ebilling/Set-EbillingFinancialsSection.ps1 and its assertion in tests/scripts/Set-EbillingFinancialsSection.Tests.ps1. $FinanceFields is unchanged.</constraint>
+    <constraint>The dev form re-apply (-Apply) runs only after the owner's OK typed in this session.</constraint>
+    <constraint>Pester runs on the file's declared version (5.7.1).</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step>Add {"name":"sprk_pendingspend","renderer":"currency"} as the second layout field.</step>
+    <step>Update the layout assertion; run Pester 5.7.1.</step>
+    <step>Open the PR; on the owner's OK run -Apply on dev and verify the read-back; owner checks the section.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion>The layout lists sprk_pendingspend second, with renderer currency; the Pester suite passes.</criterion>
+    <criterion>-Apply on dev rebuilds only the Financials control on both forms and publishes; a second dry run reports both forms placed.</criterion>
+    <criterion>The owner sees Pending Spend in the Financials section of a matter and a project.</criterion>
+  </acceptance-criteria>
+  <outputs>
+    <file>scripts/ebilling/Set-EbillingFinancialsSection.ps1</file>
+    <file>tests/scripts/Set-EbillingFinancialsSection.Tests.ps1</file>
+  </outputs>
+  <knowledge>
+    <files>
+      <file>projects/ebilling-r1/notes/200-record-section-pcf.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+    </files>
+  </knowledge>
+</task>

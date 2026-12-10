@@ -3366,3 +3366,37 @@ The .NET dependency audit (`dotnet list Spaarke.sln package --vulnerable --inclu
 **Related**: ADR-029, ADR-028, `.github/workflows` dependency audit
 
 ---
+
+### DEF-077 — Accruals: define what an accrual is, collect it from outside counsel, and show it beside spend
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-10 |
+| **Source** | Owner, 2026-12-10, after the task 200/203 Financials check: "we need ... also accruals (which require a clear definition of what constitutes accruals; this is a process that most companies request from their outside counsel)". D-14 (2026-10-14) made accruals a fast follower outside R1; design.md "Fast followers" says they are keyed by period × firm × core record and reuse coding and the export batch. |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4030 |
+
+**Description**
+
+The Financials section now shows approved spend (Total Spend to Date) and, with task 204, Pending Spend: invoices submitted and in review. It has no figure for work a firm has done but not yet invoiced. Legal departments get that figure by asking outside counsel for periodic accrual estimates (typically at month or quarter close), and finance books them. Without it, a matter's financial position is understated between invoices, and budget utilization is late by one billing cycle. No definition exists yet:
+- what an accrual covers: unbilled fees and expenses through a cut-off date;
+- the period and cut-off;
+- who submits it: the firm through the SPA, or an internal user;
+- how it is reversed when the invoice arrives;
+- whether it appears in remaining budget and utilization;
+- whether it is exported to AP or GL.
+
+**Entry-points**
+
+- `projects/ebilling-r1/design.md` "Fast followers" (Accruals row) and `notes/decisions-log.md` D-14
+- `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs` (where a third figure would join counted and pending spend)
+- `scripts/ebilling/Set-EbillingFinancialsSection.ps1` (the section layout)
+
+**Suggested fix**: first, a short definition and design note for the owner to decide on. It covers the accrual definition, period and cut-off, submission channel, the reversal rule against the matching invoice, its effect on budget, and export. Then the schema: an accrual record keyed by period × firm × core record. Then the firm request and submission, a roll-up field, and the Financials display.
+
+**Estimated effort**: definition note 1 day; build 1-2 weeks depending on decisions
+**Blockers**: owner decisions on the definition
+**Related**: D-14, D-103, D-104, task 203, task 204
+
+---
