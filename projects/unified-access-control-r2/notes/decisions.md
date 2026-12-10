@@ -1305,3 +1305,5 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10 01:59Z: #4013 applied on ACME by provisioning-r1** (owner go in their session); recorded in their run (a4da5ccdb6).
   - 8 removals, root copies only; U2 and U3 PASS; U1 is the same platform support-role limit as dev, which #4025's classification fix closes.
   - Evidence kept out of git (it contains member ids).
+- **2026-12-10: IP 032 storage, owner decision (relayed by ip-module and recorded at their 61ea357470):** 1a now (an ordinary family uses its business-unit container); 2b is the target for secure families (designed with uac-r2 alongside 031). uac-r2 conditions (a)–(d) carry into the follow-up task 032c, which comes to uac-r2 for review.
+- **IP 032 fixes eece5e03eb..5461d6c75b** (F4 thread-post refusal, F3 per-member exemptions, K playbook-task caller rights via the app-only principal-access probe) are in re-check (one Opus pass).
