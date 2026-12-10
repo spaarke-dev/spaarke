@@ -633,6 +633,13 @@ public partial class RouteAuthorizationGuardTests
             + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own. "
             + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision)."),
 
+        // ---- IP administration: added by spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27) ----
+        new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
+            "The IP administrator routes under /api/ip/admin (their own group, mapped from MapIpEndpoints): PATCH /filing-types/{id:guid} (a firm's name, hidden flag and suffix only; "
+            + "any other column is ip_reference_row_protected before a read), GET and PUT /numbering (the family pattern and scope, validated by IpNumberPattern.Parse), "
+            + "POST /families/{id:guid}/renumber and POST /rights/{id:guid}/renumber (audited, old number kept as an alias). The whole group sits behind "
+            + "AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly; one uniform 403)."),
+
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
@@ -1395,7 +1402,9 @@ public partial class RouteAuthorizationGuardTests
     // 162 -> 163 (2026-12-08, spaarke-ip-module-r1 task 021; owner E1). Net +1: Api/Ip/IpEndpoints.cs ADDED -- PATCH
     // /api/ip/{table}/{id:guid}/key-fields (RouteLevelGate, its own /api/ip group; the decision is in the handler, AS THE CALLER:
     // HandlerDecisions below). Classified by GovernedFiles. Rebase note: other branches move this count too; recount at merge.
-    private const int ExpectedEndpointFileCount = 163;
+    // 163 -> 164 (2026-12-10, spaarke-ip-module-r1 task 027). Net +1: Api/Ip/IpAdminEndpoints.cs ADDED -- the /api/ip/admin routes (RouteLevelGate, behind
+    // AddIpAdministratorAuthorizationFilter, an admin mechanism; AdminOnlyRoutes group added with it). Classified by GovernedFiles. Rebase note: recount at merge.
+    private const int ExpectedEndpointFileCount = 164;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1649,6 +1658,10 @@ public partial class RouteAuthorizationGuardTests
             + "(ExternalAccessAdministratorAuthority): the caller's systemuserid from WhoAmI over their own token, the profile "
             + "resolved by its pinned name to exactly one id, one app-credential membership query; any fault, timeout, empty "
             + "WhoAmI, or missing or ambiguous profile is the same 403. No cache. External-access-r3 slice C3."),
+        new AdminMechanism("AddIpAdministratorAuthorizationFilter",
+            "A Dataverse security role, named in configuration (Ip:AdministratorRoleName, default 'Spaarke IP Administrator') and assigned to the "
+            + "caller directly (IpAdministratorAuthority): the caller's systemuserid from WhoAmI over their own token, one app-credential role query; any fault, "
+            + "timeout, empty WhoAmI or blank role name is the same 403. No cache. spaarke-ip-module-r1 task 027 (FR-27)."),
     };
 
     // =============================================================================================
@@ -1968,6 +1981,7 @@ public partial class RouteAuthorizationGuardTests
     private const string RegistrationApproverRole = "AddRegistrationAuthorizationFilter";
     private const string KeylessProofRole = "AddKeylessProofAuthorizationFilter";
     private const string ExternalAccessAdministrator = "AddExternalAccessAdministratorAuthorizationFilter";
+    private const string IpAdministratorRole = "AddIpAdministratorAuthorizationFilter";
 
     private static readonly IReadOnlyList<AdminOnlyGroup> AdminOnlyRoutes = new[]
     {
@@ -2026,6 +2040,20 @@ public partial class RouteAuthorizationGuardTests
             {
                 "POST /api/v1/external-access/remove-person",
                 "POST /api/v1/external-access/reinstate-person",
+            }),
+        new AdminOnlyGroup("Api/Ip/IpAdminEndpoints.cs", IpAdministratorRole,
+            "IP MODULE administration behind the IP Administrator role (FR-27): a firm's filing-type name, hidden flag and suffix (never the "
+            + "reference columns), the family numbering pattern and scope, and the audited renumber of a family or right. The filing type and the "
+            + "numbering are firm-wide settings, not a record a per-resource right can decide; the renumber reads and writes the row AS THE CALLER, "
+            + "so Dataverse still applies their record rights. 401/403 and the exact route set are proven by "
+            + "tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpAdminEndpointsTests.cs (task 027).",
+            new[]
+            {
+                "PATCH /api/ip/admin/filing-types/{id:guid}",
+                "GET /api/ip/admin/numbering",
+                "PUT /api/ip/admin/numbering",
+                "POST /api/ip/admin/families/{id:guid}/renumber",
+                "POST /api/ip/admin/rights/{id:guid}/renumber",
             }),
         new AdminOnlyGroup("Api/Ai/RagEndpoints.cs", RagApiKeyCredential,
             "enqueue-indexing is SERVICE AUTOMATION behind the RagApiKey machine credential (no user acts). The key "

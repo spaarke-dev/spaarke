@@ -1,3 +1,5 @@
+using Sprk.Bff.Api.Api.Filters;
+
 namespace Sprk.Bff.Api.Infrastructure.DI;
 
 /// <summary>
@@ -18,6 +20,11 @@ public static class IpModule
     public static IServiceCollection AddIpModule(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
+
+        // Task 027 (FR-27): the IP role names, read from configuration (section "Ip"); defaults are the owner's names (2026-12-08). No
+        // ValidateOnStart: nothing is demanded of a stamp, and a blank administrator role name refuses every caller (fail closed).
+        services.AddOptions<IpAdminOptions>().BindConfiguration(IpAdminOptions.SectionName);
+
         return services;
     }
 }

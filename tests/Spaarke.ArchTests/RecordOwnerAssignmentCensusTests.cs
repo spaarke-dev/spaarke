@@ -3122,6 +3122,9 @@ public class RecordOwnerAssignmentCensusTests
                                + "reason, derived status columns (choices) and approver (a user or contact). The stage and closed reason are "
                                + "lookups to reference rows, not ownership parents, so the PATCH files the right under nothing and decides no owner. "
                                + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's).",
+        ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
+                                + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
+                                + "written, so the PATCHes file the row under nothing and decide no owner.",
         ["DataverseSearchDataHandler.cs"] = "POSTs to the Dataverse search action (searchquery) — a READ; writes no row.",
         ["InquiryDispositionService.cs"] = "Ontology task 071 (D-111): the caller's own PATCHes of scalar columns only (the inquiry's "
                                            + "disposition and state, the reply's association status, the outcome To Do's state): no lookup "

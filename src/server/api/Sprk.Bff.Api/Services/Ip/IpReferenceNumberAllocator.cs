@@ -376,7 +376,7 @@ internal static class IpReferenceNumberAllocator
     }
 
     /// <summary>Why a named number cannot be kept, or <c>null</c> when it can.</summary>
-    private static string? SuppliedProblem(string? number)
+    internal static string? SuppliedProblem(string? number)
     {
         if (string.IsNullOrWhiteSpace(number))
             return "is blank";
