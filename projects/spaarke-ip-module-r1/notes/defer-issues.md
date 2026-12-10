@@ -20,6 +20,7 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-33 | Writer-only columns not refused on the chat-confirm update path, platform-wide (IP example: sprk_localfields) | Chat/AI update path owners; uac-r2 | #4076 |
 | DEF-30 | Family push: party-row propagation executor (task 035 D1) | IP module / rules engine R4 (task 037) | #4071 |
 | DEF-31 | Edits outside the BFF child-record update do not mark a right field local (task 035 D2) | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
 | DEF-32 | Purpose-aware family push has no owning task (task 035 D3) | IP module main session: assign to a task | #4073 |
