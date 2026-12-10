@@ -25,3 +25,19 @@ All times UTC, 2026-12-10. Environment: dev (`spaarkedev1`).
 ## The Console went first (02:28 → 04:27)
 
 `deploy-spaarke-ai.yml` deploys the Console to dev on every master push that touches its source trees, so the merge put the client side of task 031 (no `index-file` call) on dev two hours before the BFF that enqueues indexing from the attach endpoint. Documents filed through the Console in that window would have had no search entry. A read-only count found **0** `sprk_document` rows created between 02:28Z and 04:27:03Z, so no backfill was needed (uac-r2 informed). Lesson: a PR that changes the Console's client together with a BFF contract the client relies on reaches dev client-first; order the merge after the BFF deploy, or make the client tolerate the old BFF.
+
+## Conversation Panel 1.18.14 — live check on MAT-000125 (2026-12-10 ~10:40 UTC, browser pane, Email & Messages tab)
+
+Reads of `by-regarding` recorded with a PerformanceObserver (seconds since page load). The page clears its resource-timing list, so `getEntriesByType` alone undercounts.
+
+| Check | Expected | Seen | Result |
+|---|---|---|---|
+| Idle back-off | ~30 s after 3 unchanged reads | 61 → 92 → 123 → 154 (31 s steps) | pass |
+| Paused under the panel's own modal | no poll while open | modal opened at 172 (one read: the modal's own load); none 172–214 although the next poll was due at ~185 | pass |
+| Immediate read on close | read at close, then 5 s | close at 214 → read 214, then 220 | pass |
+| Paused while hidden | no poll while hidden | hidden (simulated: `visibilityState`/`hidden` overridden + `visibilitychange`) 225–267: no reads although 5 s polls were due | pass |
+| Immediate read on resume | read when visible | visible at 267 → read 267 | pass |
+
+Before a hard reload the page ran its cached 1.18.11 bundle (fixed 5 s reads). Not checked live: a Dataverse `navigateTo` dialog over the form (task 034's iframe-dialog rule).
+
+**Gotcha (dev, 2026-12-10):** after a successful import the `customcontrols` row keeps its old `version` and `modifiedon` (the panel still reads 1.18.11 from 12-02; the timeline controls 1.0.9 / 1.0.7). It is not evidence of a failed deploy. Verify the deployed code through the `cc_<namespace>.<control>/bundle.js` web resource instead: panel bundle modified 10:25:17 and contains `1.18.14`; both timeline bundles modified 04:33 and contain the modal selector. Then hard-reload the form, because the browser keeps the old bundle cached.

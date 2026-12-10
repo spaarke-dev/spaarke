@@ -62,3 +62,7 @@ Counts after: shared `CommunicationTimeline` folder 11 suites / 129 tests pass; 
 | 5 | K | A throw in `onGroups`/mapping skips `onResult` and is reported as an error. | Same data already fails `buildPreviewModel` in render; now shows the error notice instead. Mapping per poll is cheap at 5–30 s. |
 
 rework: 1 round (F1 #1, F4 #2) task 035
+
+## Deployed and checked live (coordinator, 2026-12-10)
+
+Deployed to dev 10:25 UTC as 1.18.14 (owner OK). Live check on MAT-000125 passes: 31 s idle cadence, paused under the panel modal with a read at close, paused while hidden with a read on resume. Table and the stale `customcontrols.version` gotcha in `notes/deploy-log.md`.
