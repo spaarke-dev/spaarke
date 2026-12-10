@@ -15,10 +15,13 @@ namespace Spaarke.ArchTests;
 /// <c>Sprk.Bff.Api</c> (Mono.Cecil, the <see cref="BillingRuleDefinitionCallerGuardTests"/> pattern) pins:
 /// <list type="number">
 /// <item><b>The chain.</b> Every reference (a call, a delegate or method group <c>ldftn</c>/<c>ldvirtftn</c>, an expression tree <c>ldtoken</c>, a
-/// <c>newobj</c>) to each <see cref="PinnedMembers"/> target comes from its ONE allowed source method, and each target is declared exactly once
-/// (an overload fails): the writer client's <c>ExecuteTransactionAsync</c> from <c>DecisionRecordWriter.CommitIpCloseAsync</c>;
-/// <c>CommitIpCloseAsync</c> from <c>IpStageChange.CloseNonRoutineAsync</c>; <c>IpCloseDecisionRecord.Of</c> (the record's one factory; its
-/// constructor is private) from <c>DecisionRecordWriter.BuildIpCloseDecisionAsync</c>.</item>
+/// <c>newobj</c>) to each <see cref="PinnedMembers"/> target comes from its ONE allowed source method, and each target AND each allowed caller is
+/// declared exactly once across its outer type and all that type's nested types (an overload or a same-named method in a nested type fails). Every
+/// member is keyed by its FULL signature (the declaring type's full name including nested types, the method name and the parameter types), so
+/// neither a nested type's method of the same name nor an overload of the allowed caller is "the allowed caller": the writer client's
+/// <c>ExecuteTransactionAsync</c> from <c>DecisionRecordWriter.CommitIpCloseAsync</c>; <c>CommitIpCloseAsync</c> from
+/// <c>IpStageChange.CloseNonRoutineAsync</c>; <c>IpCloseDecisionRecord.Of</c> (the record's one factory; its constructor is private) from
+/// <c>DecisionRecordWriter.BuildIpCloseDecisionAsync</c>.</item>
 /// <item><b>The one Decision Record create.</b> Inside <c>DecisionRecordWriter</c> (every nested and compiler-generated type), exactly one
 /// <c>newobj CreateRequest</c>, in <c>CommitIpCloseAsync</c> (review item 1; the source-scan half is in
 /// <see cref="DecisionRecordContextImmutabilityTests"/>).</item>
@@ -31,9 +34,14 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Must-fire controls: <see cref="IpCloseGuardControlFixtures"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>How a reference is attributed.</b> To its source method: a compiler-generated async state machine (<c>&lt;M&gt;d__N</c>), lambda
-/// (<c>&lt;M&gt;b__N</c>), closure or local function (<c>&lt;M&gt;g__L|N</c>) counts as the method <c>M</c> it was written in, under the outermost
-/// declaring type. So a local function or lambda written INSIDE an allowed method counts as that method (it is that method's source).</para>
+/// <para><b>How a reference is attributed.</b> To the method it was WRITTEN in, by full signature (<see cref="MemberSig"/>), not by name. A
+/// compiler-generated method is mapped back through the IL, never through its name: an async or iterator state machine (<c>&lt;M&gt;d__N</c>)
+/// to the method carrying its <c>AsyncStateMachine</c>/<c>IteratorStateMachine</c> attribute; a lambda (<c>&lt;M&gt;b__N_M</c>, in the
+/// <c>&lt;&gt;c</c> class or a display class) or a local function (<c>&lt;M&gt;g__L|N_M</c>) to the method whose body creates or calls it, and
+/// so on up the chain until a method the author wrote. The parent is found through nested types too (a state machine or display class nests
+/// in the declaring type, or in another generated type). So a lambda or local function written INSIDE an allowed method is that method's
+/// source, one written in an overload or in a nested type's method of the same name is not, and a generated method nobody references (hand-made
+/// IL) keeps its own generated signature, which is never an allowed caller (fail closed).</para>
 /// <para><b>How a table argument is read.</b> Backwards from the call over straight-line IL (stack effects from Cecil's opcode metadata and the
 /// callee signatures) to the instruction that pushed the argument. Any branch, merge point or unknown stack effect on the way makes the table
 /// "not a constant" (fail closed). C# <c>const</c> strings are inlined as <c>ldstr</c>, so a named constant is a constant here.</para>
@@ -61,13 +69,48 @@ public class IpCloseWriterCallSiteGuardTests
     internal const string StageChange = "Sprk.Bff.Api.Services.Ip.IpStageChange";
     private const string CreateRequestType = "Microsoft.Xrm.Sdk.Messages.CreateRequest";
 
-    /// <summary>Each pinned member (declaring type, name) and the ONE source method (outermost type::method) allowed to reference it.</summary>
-    internal static readonly IReadOnlyDictionary<(string Type, string Method), string> PinnedMembers = new Dictionary<(string, string), string>
+    private const string Ct = "System.Threading.CancellationToken";
+
+    /// <summary>A method's FULL signature: the declaring type's full name (nested types as <c>Outer/Inner</c>), the name and the parameter types
+    /// (Cecil full names, comma-joined). The one key for every pin, allowed caller and reference source.</summary>
+    internal sealed record MemberSig(string Type, string Name, string Parameters)
     {
-        [(WriterClient, "ExecuteTransactionAsync")] = $"{RecordsWriter}::CommitIpCloseAsync",
-        [(RecordsWriter, "CommitIpCloseAsync")] = $"{StageChange}::CloseNonRoutineAsync",
-        [(CloseRecord, "Of")] = $"{RecordsWriter}::BuildIpCloseDecisionAsync",
-        [(CloseRecord, ".ctor")] = $"{CloseRecord}::Of",
+        public override string ToString() => $"{Type}::{Name}({Parameters})";
+    }
+
+    internal static MemberSig Sig(string type, string name, params string[] parameters) => new(type, name, string.Join(",", parameters));
+
+    internal static MemberSig SigOf(MethodReference method) =>
+        new(method.DeclaringType.FullName, method.Name, string.Join(",", method.Parameters.Select(p => p.ParameterType.FullName)));
+
+    // The pinned members and their one allowed caller each. A renamed or re-typed one fails the declaration check (see PinnedMembers).
+    internal static readonly MemberSig ExecuteTransaction = Sig(WriterClient, "ExecuteTransactionAsync",
+        "System.Collections.Generic.IReadOnlyList`1<Microsoft.Xrm.Sdk.OrganizationRequest>", Ct);
+
+    internal static readonly MemberSig CommitIpClose = Sig(RecordsWriter, "CommitIpCloseAsync", CloseRecord, "Microsoft.Xrm.Sdk.Messages.UpdateRequest", Ct);
+
+    internal static readonly MemberSig CloseNonRoutine = Sig(StageChange, "CloseNonRoutineAsync",
+        "System.Guid", $"{StageChange}/Change", "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange/StoredRow", "Sprk.Bff.Api.Services.Ip.IpStatusRules/IpStage",
+        "Sprk.Bff.Api.Services.Ip.IpStatusRules/IpClosedReason", "Sprk.Bff.Api.Services.Ip.IpStatusRules/Derived",
+        "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient", $"{StageChange}/NonRoutineCloseWriter",
+        "Microsoft.Extensions.Logging.ILogger", "System.String", "System.DateTimeOffset", Ct);
+
+    internal static readonly MemberSig BuildIpCloseDecision = Sig(RecordsWriter, "BuildIpCloseDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpCloseDecisionRecordRequest", Ct);
+
+    private static readonly string[] RecordFactoryParameters =
+        ["System.Guid", "Microsoft.Xrm.Sdk.Entity", "Sprk.Bff.Api.Services.Signals.RecordedDecisionClass", "System.Nullable`1<System.Guid>"];
+
+    internal static readonly MemberSig RecordFactory = Sig(CloseRecord, "Of", RecordFactoryParameters);
+
+    internal static readonly MemberSig RecordConstructor = Sig(CloseRecord, ".ctor", RecordFactoryParameters);
+
+    /// <summary>Each pinned member (by full signature) and the ONE source method (by full signature) allowed to reference it.</summary>
+    internal static readonly IReadOnlyDictionary<MemberSig, MemberSig> PinnedMembers = new Dictionary<MemberSig, MemberSig>
+    {
+        [ExecuteTransaction] = CommitIpClose,
+        [CommitIpClose] = CloseNonRoutine,
+        [RecordFactory] = BuildIpCloseDecision,
+        [RecordConstructor] = RecordFactory,
     };
 
     /// <summary>The writer client's methods that write a row named by their FIRST argument (the table).</summary>
@@ -76,8 +119,8 @@ public class IpCloseWriterCallSiteGuardTests
         "UpdateAsync", "UpdateIfRowVersionMatchesAsync", "AssignAsync",
     };
 
-    /// <summary>Source methods (outermost type::method) whose writer-client update or assign takes its table from a variable, each with the
-    /// reviewed reason it can never be an IP table. Empty today: every site passes a constant.</summary>
+    /// <summary>Source methods (full signature, <see cref="MemberSig"/> text) whose writer-client update or assign takes its table from a variable,
+    /// each with the reviewed reason it can never be an IP table. Empty today: every site passes a constant.</summary>
     internal static readonly IReadOnlyDictionary<string, string> ReviewedVariableTableSites = new Dictionary<string, string>(StringComparer.Ordinal);
 
     /// <summary>The writer client's declared public methods (besides constructors). A new one fails <see cref="WriterClientGrowsNoNewMethod"/>.</summary>
@@ -101,7 +144,7 @@ public class IpCloseWriterCallSiteGuardTests
         using var module = Bff();
         var references = References(module);
 
-        var problems = PinProblems(module, references, PinnedMembers);
+        var problems = PinProblems(references, PinnedMembers, targets: module, callers: module);
         Assert.True(problems.Count == 0,
             "The writer identity's IP right update must stay reachable from the non-routine close only (uac-r2, task 023 criterion 4):\n  "
             + string.Join("\n  ", problems));
@@ -114,7 +157,7 @@ public class IpCloseWriterCallSiteGuardTests
 
         var creates = References(module).Where(r => r.Outer == RecordsWriter && r.TargetType == CreateRequestType && r.TargetName == ".ctor").ToList();
 
-        Assert.True(creates.Count == 1 && creates[0].Source == $"{RecordsWriter}::CommitIpCloseAsync",
+        Assert.True(creates.Count == 1 && creates[0].Source == CommitIpClose.ToString(),
             "DecisionRecordWriter must build exactly one CreateRequest, in CommitIpCloseAsync (uac-r2 review item 1); found: "
             + string.Join("; ", creates.Select(c => $"{c.Source} ({c.Opcode})")));
     }
@@ -193,6 +236,16 @@ public class IpCloseWriterCallSiteGuardTests
     // =====================================================================================
 
     private const string Fixtures = "Spaarke.ArchTests.IpCloseGuardControlFixtures";
+    private const string OverloadFixture = "Spaarke.ArchTests.IpCloseGuardOverloadFixture";
+    private const string NestedFixture = "Spaarke.ArchTests.IpCloseGuardNestedCallerFixture";
+    private const string CallerOverloadFixture = "Spaarke.ArchTests.IpCloseGuardCallerOverloadFixture";
+    private const string AttributionFixture = "Spaarke.ArchTests.IpCloseGuardAttributionFixture";
+    private const string UpdateRequestType = "Microsoft.Xrm.Sdk.Messages.UpdateRequest";
+
+    private static readonly MemberSig NestedAllowedCaller = Sig(NestedFixture, "CommitIpCloseAsync", WriterClient,
+        "System.Collections.Generic.IReadOnlyList`1<Microsoft.Xrm.Sdk.OrganizationRequest>", Ct);
+
+    private static readonly MemberSig CallerOverloadAllowed = Sig(CallerOverloadFixture, "CloseNonRoutineAsync", RecordsWriter, CloseRecord, UpdateRequestType, Ct);
 
     [Theory(DisplayName = "IP close guard control (must fire): a second caller, a method group, an expression tree and a lambda each reference a pinned member from outside its caller")]
     [InlineData(nameof(IpCloseGuardControlFixtures.SecondTransactionCaller), "ExecuteTransactionAsync", "Callvirt")]
@@ -205,26 +258,105 @@ public class IpCloseWriterCallSiteGuardTests
     public void PinFiresOnEachForbiddenShape(string fixture, string member, string opcode)
     {
         using var module = Controls();
-        var problems = PinProblems(module, References(module).Where(r => r.Outer == Fixtures).ToList(), PinnedMembers, checkDeclarations: false);
+        var problems = PinProblems(References(module).Where(r => r.Outer == Fixtures).ToList(), PinnedMembers);
 
-        Assert.Contains(problems, p => p.Contains($"{Fixtures}::{fixture}", StringComparison.Ordinal)
-                                       && p.Contains($"::{member} ", StringComparison.Ordinal) && p.Contains($"({opcode})", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal)
+                                       && p.Contains($"::{member}(", StringComparison.Ordinal) && p.Contains($"({opcode})", StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "IP close guard control (must fire): a second declaration (an overload) of a pinned member, and a missing allowed caller")]
+    [Fact(DisplayName = "IP close guard control (must fire): a second declaration (an overload) of a pinned target, and a missing allowed caller")]
     public void PinFiresOnAnOverloadAndOnAMissingCaller()
     {
         using var module = Controls();
         var references = References(module).Where(r => r.Outer == Fixtures).ToList();
-        var overloaded = new Dictionary<(string, string), string>
+        var overloaded = new Dictionary<MemberSig, MemberSig>
         {
-            [("Spaarke.ArchTests.IpCloseGuardOverloadFixture", "CommitIpCloseAsync")] = $"{Fixtures}::SecondCommitCaller",
+            [Sig(OverloadFixture, "CommitIpCloseAsync", CloseRecord, UpdateRequestType, Ct)] =
+                Sig(Fixtures, nameof(IpCloseGuardControlFixtures.SecondCommitCaller), RecordsWriter, CloseRecord, UpdateRequestType),
         };
 
-        var problems = PinProblems(module, references, overloaded);
+        var problems = PinProblems(references, overloaded, targets: module, callers: module);
 
-        Assert.Contains(problems, p => p.Contains("CommitIpCloseAsync is declared 2 times", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("CommitIpCloseAsync(", StringComparison.Ordinal) && p.Contains("is declared 2 times across", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.Contains("never references it", StringComparison.Ordinal));
+    }
+
+    // Review round 3, F3 (a): the guard used to key a caller by its OUTER type and method NAME, so a class nested in the allowed caller's type
+    // with a method of the same name was "the allowed caller".
+
+    [Fact(DisplayName = "IP close guard control (must fire, round 3 F3a): a class nested in the allowed caller's type, with its own method of the same name, calls a pinned member")]
+    public void PinFiresOnANestedTypesMethodOfTheAllowedCallersName()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == NestedFixture).ToList();
+        var pinned = new Dictionary<MemberSig, MemberSig> { [ExecuteTransaction] = NestedAllowedCaller };
+
+        // The signature key alone: the nested method has the same name AND the same parameters, only its declaring type differs.
+        var byReference = PinProblems(references, pinned);
+        Assert.Contains(byReference, p => p.StartsWith($"{NestedFixture}/Sneaky::CommitIpCloseAsync(", StringComparison.Ordinal)
+                                          && p.Contains($"references {ExecuteTransaction}", StringComparison.Ordinal));
+        Assert.DoesNotContain(byReference, p => p.StartsWith($"{NestedAllowedCaller} references", StringComparison.Ordinal));
+
+        // The declaration count alone: no reference is read, the second same-named declaration is refused on its own.
+        var byDeclaration = PinProblems([], pinned, callers: module);
+        Assert.Contains(byDeclaration, p => p.Contains("allowed caller", StringComparison.Ordinal)
+                                            && p.Contains("is declared 2 times across", StringComparison.Ordinal) && p.Contains($"{NestedFixture}/Sneaky::CommitIpCloseAsync(", StringComparison.Ordinal));
+    }
+
+    // Review round 3, F3 (b): a second overload of the allowed caller used to be "the allowed caller" (same outer type, same name).
+
+    [Fact(DisplayName = "IP close guard control (must fire, round 3 F3b): a second overload of the allowed caller calls a pinned member without the caller's access check")]
+    public void PinFiresOnAnOverloadOfTheAllowedCaller()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == CallerOverloadFixture).ToList();
+        var pinned = new Dictionary<MemberSig, MemberSig> { [CommitIpClose] = CallerOverloadAllowed };
+
+        var byReference = PinProblems(references, pinned);
+        Assert.Contains(byReference, p => p.StartsWith($"{CallerOverloadFixture}::CloseNonRoutineAsync({RecordsWriter},{CloseRecord},{UpdateRequestType}) references", StringComparison.Ordinal));
+        Assert.DoesNotContain(byReference, p => p.StartsWith($"{CallerOverloadAllowed} references", StringComparison.Ordinal));
+
+        var byDeclaration = PinProblems([], pinned, callers: module);
+        Assert.Contains(byDeclaration, p => p.Contains("allowed caller", StringComparison.Ordinal) && p.Contains("is declared 2 times across", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP close guard control (must fire): a pin whose signature differs from the one declaration (re-typed), and a pinned type that is gone (renamed)")]
+    public void PinFiresOnAChangedSignatureAndOnAMissingType()
+    {
+        using var module = Controls();
+        var retyped = new Dictionary<MemberSig, MemberSig>
+        {
+            [Sig(AttributionFixture, "AsyncCaller", "System.Int32")] = Sig(AttributionFixture, "LambdaCaller", WriterClient),
+            [Sig("Spaarke.ArchTests.NoSuchType", "X")] = Sig(AttributionFixture, "LambdaCaller", WriterClient),
+        };
+
+        var problems = PinProblems([], retyped, targets: module, callers: module);
+
+        Assert.Contains(problems, p => p.Contains("another signature", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("not in the assembly", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP close guard control: a lambda, a local function, an async method and a static lambda are attributed to the exact overload they were written in, nested types included")]
+    public void GeneratedMethodsAreAttributedToTheirWrittenMethodBySignature()
+    {
+        using var module = Controls();
+        var sources = References(module)
+            .Where(r => r.Outer == AttributionFixture && r.Target == ExecuteTransaction.ToString())
+            .Select(r => r.Source).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+        string Written(string method, params string[] parameters) => Sig(AttributionFixture, method, parameters).ToString();
+        var expected = new[]
+        {
+            Written("AsyncCaller", WriterClient, Ct),
+            Written("LambdaCaller", WriterClient),
+            Written("LocalFunctionCaller", WriterClient),
+            Written("Overloaded", WriterClient),
+            Written("Overloaded", WriterClient, "System.Int32"),
+            Written("StaticLambda"),
+            Sig($"{AttributionFixture}/Inner", "AsyncWithLambda", WriterClient).ToString(),
+        }.OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+        Assert.Equal(expected, sources);
     }
 
     [Theory(DisplayName = "IP close guard control (must fire): a writer update of an IP table, a variable table, a method group, and an IP update with no writer exemption")]
@@ -238,7 +370,7 @@ public class IpCloseWriterCallSiteGuardTests
     public void UpdateRuleFiresOnEachForbiddenShape(string fixture, string why)
     {
         using var module = Controls();
-        var updates = References(module).Where(r => r.Outer == Fixtures && r.Source == $"{Fixtures}::{fixture}" && IsWriterUpdate(r)).ToList();
+        var updates = References(module).Where(r => r.Outer == Fixtures && r.Source.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal) && IsWriterUpdate(r)).ToList();
         Assert.NotEmpty(updates);
 
         // The rule has no holder exemption: the same updates written inside DecisionRecordWriter would be judged identically, because the
@@ -251,15 +383,16 @@ public class IpCloseWriterCallSiteGuardTests
     {
         using var module = Controls();
         var updates = References(module).Where(r => r.Outer == Fixtures && IsWriterUpdate(r)).ToList();
-        var reviewed = new Dictionary<string, string>(StringComparer.Ordinal) { [$"{Fixtures}::VariableTableUpdate"] = "control" };
+        string SourceOf(string fixture) => updates.Single(u => u.Source.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal)).Source;
+        var reviewed = new Dictionary<string, string>(StringComparer.Ordinal) { [SourceOf("VariableTableUpdate")] = "control" };
 
         var problems = UpdateProblems(updates, reviewed);
-        Assert.DoesNotContain(problems, p => p.Contains("::VariableTableUpdate ", StringComparison.Ordinal));
-        Assert.Contains(problems, p => p.Contains("::ParameterTableUpdate ", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("::VariableTableUpdate(", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.Contains("::ParameterTableUpdate(", StringComparison.Ordinal));
 
         // An IP table constant is never blessed by the reviewed list.
-        var ipReviewed = new Dictionary<string, string>(StringComparer.Ordinal) { [$"{Fixtures}::IpTableUpdate"] = "control" };
-        Assert.Contains(UpdateProblems(updates, ipReviewed), p => p.Contains("::IpTableUpdate ", StringComparison.Ordinal));
+        var ipReviewed = new Dictionary<string, string>(StringComparer.Ordinal) { [SourceOf("IpTableUpdate")] = "control" };
+        Assert.Contains(UpdateProblems(updates, ipReviewed), p => p.Contains("::IpTableUpdate(", StringComparison.Ordinal));
 
         // The real Decision Record writer's own references are scanned (no exemption by holder): each of its writer-client references is
         // attributed under DecisionRecordWriter, and the update rule runs over every type, the writer included.
@@ -277,37 +410,46 @@ public class IpCloseWriterCallSiteGuardTests
         foreach (var safe in new[] { nameof(IpCloseGuardControlFixtures.NonIpConstantUpdate), nameof(IpCloseGuardControlFixtures.NonIpConstFieldUpdate),
                      nameof(IpCloseGuardControlFixtures.NonIpConstantAssign) })
         {
-            Assert.Contains(updates, u => u.Source == $"{Fixtures}::{safe}");
-            Assert.DoesNotContain(problems, p => p.Contains($"::{safe} ", StringComparison.Ordinal));
+            Assert.Contains(updates, u => u.Source.StartsWith($"{Fixtures}::{safe}(", StringComparison.Ordinal));
+            Assert.DoesNotContain(problems, p => p.Contains($"::{safe}(", StringComparison.Ordinal));
         }
 
         // The real chain: each allowed caller references its member, nothing else does (the real-assembly test, restated as a control).
         using var bff = Bff();
         var references = References(bff);
-        foreach (var ((type, name), caller) in PinnedMembers)
-            Assert.Contains(references, r => r.TargetType == type && r.TargetName == name && r.Source == caller);
+        foreach (var (target, caller) in PinnedMembers)
+            Assert.Contains(references, r => r.Target == target.ToString() && r.Source == caller.ToString());
     }
 
     // =====================================================================================
     // The scan
     // =====================================================================================
 
-    /// <summary>One IL reference to a method: who (outermost type, source method), what (target type and name), how (opcode), and for a direct
-    /// call the instruction that pushed the first argument (null when it cannot be read on straight-line code).</summary>
-    internal sealed record Reference(string Outer, string Source, string TargetType, string TargetName, string Opcode, Instruction? FirstArgument);
+    /// <summary>One IL reference to a method: who (the outermost type, and the source method by full signature), what (the target's declaring type,
+    /// name and full signature), how (opcode), and for a direct call the instruction that pushed the first argument (null when it cannot be read
+    /// on straight-line code).</summary>
+    internal sealed record Reference(string Outer, string Source, string TargetType, string TargetName, string Target, string Opcode, Instruction? FirstArgument);
 
     private static bool IsWriterUpdate(Reference r) => r.TargetType == WriterClient && WriterUpdateMethods.Contains(r.TargetName);
 
+    private static TypeDefinition Outermost(TypeDefinition type)
+    {
+        while (type.DeclaringType is not null) type = type.DeclaringType;
+        return type;
+    }
+
+    private static IEnumerable<TypeDefinition> TypeTree(TypeDefinition type) => new[] { type }.Concat(type.NestedTypes.SelectMany(TypeTree));
+
     internal static List<Reference> References(ModuleDefinition module)
     {
+        var origins = new Origins(module);
         var found = new List<Reference>();
         foreach (var type in module.GetTypes())
         {
-            var outer = type;
-            while (outer.DeclaringType is not null) outer = outer.DeclaringType;
+            var outer = Outermost(type);
             foreach (var method in type.Methods.Where(m => m.HasBody))
             {
-                var source = $"{outer.FullName}::{SourceMethodName(type, method)}";
+                var sources = origins.Of(method);
                 var targets = BranchTargets(method.Body);
                 foreach (var instruction in method.Body.Instructions)
                 {
@@ -324,7 +466,9 @@ public class IpCloseWriterCallSiteGuardTests
                         first = Producer(instruction, depth, targets);
                     }
 
-                    found.Add(new Reference(outer.FullName, source, target.DeclaringType.FullName, target.Name, instruction.OpCode.Code.ToString(), first));
+                    var targetSignature = SigOf(target).ToString();
+                    foreach (var source in sources)
+                        found.Add(new Reference(outer.FullName, source, target.DeclaringType.FullName, target.Name, targetSignature, instruction.OpCode.Code.ToString(), first));
                 }
             }
         }
@@ -332,44 +476,150 @@ public class IpCloseWriterCallSiteGuardTests
         return found;
     }
 
-    private static readonly Regex GeneratedName = new(@"^<+([^<>]+)>", RegexOptions.CultureInvariant);
-
-    /// <summary>The method a compiler-generated method or type was written in (lambda, local function, state machine), else the method itself.</summary>
-    private static string SourceMethodName(TypeDefinition type, MethodDefinition method)
+    /// <summary>Maps every method with a body to the method(s) the author WROTE it in, by full signature. A method the compiler generated (its
+    /// name or any enclosing type's name starts with '&lt;', which no C# identifier can) is attributed to whoever references it: an async or
+    /// iterator state machine to the method carrying its state-machine attribute, a lambda or local function to the method whose body creates
+    /// (<c>ldftn</c>, <c>newobj</c>) or calls it, transitively. Nothing is read from the generated NAME, so an overload or a nested type's method
+    /// of the same name is never confused with the method it resembles.</summary>
+    private sealed class Origins
     {
-        var fromMethod = GeneratedName.Match(method.Name);
-        if (fromMethod.Success)
-            return fromMethod.Groups[1].Value;
-        for (var t = type; t is not null; t = t.DeclaringType)
+        private static readonly HashSet<string> StateMachineAttributes = new(StringComparer.Ordinal)
         {
-            var fromType = GeneratedName.Match(t.Name);
-            if (fromType.Success)
-                return fromType.Groups[1].Value;
+            "System.Runtime.CompilerServices.AsyncStateMachineAttribute",
+            "System.Runtime.CompilerServices.IteratorStateMachineAttribute",
+            "System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute",
+        };
+
+        private readonly Dictionary<MethodDefinition, HashSet<MethodDefinition>> _parents = new();
+        private readonly Dictionary<MethodDefinition, IReadOnlyList<string>> _done = new();
+
+        internal Origins(ModuleDefinition module)
+        {
+            foreach (var method in module.GetTypes().SelectMany(t => t.Methods).ToList())
+            {
+                foreach (var attribute in method.CustomAttributes.Where(a => StateMachineAttributes.Contains(a.AttributeType.FullName)))
+                {
+                    if (attribute.ConstructorArguments.Count == 1 && attribute.ConstructorArguments[0].Value is TypeReference machine
+                        && module.GetType(machine.FullName) is { } machineType)
+                    {
+                        foreach (var member in machineType.Methods)
+                            AddParent(member, method);
+                    }
+                }
+
+                if (!method.HasBody)
+                    continue;
+                foreach (var instruction in method.Body.Instructions)
+                {
+                    if (instruction.Operand is MethodReference reference
+                        && instruction.OpCode.Code is (Code.Call or Code.Callvirt or Code.Ldftn or Code.Ldvirtftn or Code.Newobj or Code.Ldtoken)
+                        && IsGeneratedName(reference) && Definition(reference) is { } target && target != method && IsGenerated(target))
+                    {
+                        AddParent(target, method);
+                    }
+                }
+            }
         }
 
-        return method.Name;
+        private void AddParent(MethodDefinition child, MethodDefinition parent)
+        {
+            if (!_parents.TryGetValue(child, out var set))
+                _parents[child] = set = new HashSet<MethodDefinition>();
+            set.Add(parent);
+        }
+
+        /// <summary>The method(s) <paramref name="method"/> was written in (itself when the author wrote it). A generated method nobody
+        /// references keeps its own generated signature, which is never an allowed caller (fail closed).</summary>
+        internal IReadOnlyList<string> Of(MethodDefinition method)
+        {
+            if (_done.TryGetValue(method, out var known))
+                return known;
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            Collect(method, found, []);
+            IReadOnlyList<string> result = found.Count > 0 ? [.. found] : [SigOf(method).ToString()];
+            _done[method] = result;
+            return result;
+        }
+
+        private void Collect(MethodDefinition method, SortedSet<string> found, HashSet<MethodDefinition> seen)
+        {
+            if (!IsGenerated(method))
+            {
+                found.Add(SigOf(method).ToString());
+                return;
+            }
+
+            if (!seen.Add(method) || !_parents.TryGetValue(method, out var parents))
+                return;
+            foreach (var parent in parents)
+                Collect(parent, found, seen);
+        }
+
+        private static bool IsGenerated(MethodDefinition method) => method.Name.StartsWith('<') || InGeneratedType(method.DeclaringType);
+
+        private static bool InGeneratedType(TypeReference? type)
+        {
+            for (var t = type; t is not null; t = t.DeclaringType)
+            {
+                if (t.Name.StartsWith('<'))
+                    return true;
+            }
+
+            return false;
+        }
+
+        // A cheap name test first, so only a possibly generated own-module member is ever resolved (never an external assembly's).
+        private static bool IsGeneratedName(MethodReference reference) => reference.Name.StartsWith('<') || InGeneratedType(reference.DeclaringType);
+
+        private static MethodDefinition? Definition(MethodReference reference)
+        {
+            if (reference is MethodDefinition definition)
+                return definition;
+            if (reference is GenericInstanceMethod generic)
+                return Definition(generic.ElementMethod);
+            return reference.DeclaringType.GetElementType() is TypeDefinition ? reference.Resolve() : null;
+        }
     }
 
     internal static List<string> PinProblems(
-        ModuleDefinition module, IReadOnlyList<Reference> references, IReadOnlyDictionary<(string Type, string Method), string> pinned, bool checkDeclarations = true)
+        IReadOnlyList<Reference> references, IReadOnlyDictionary<MemberSig, MemberSig> pinned, ModuleDefinition? targets = null, ModuleDefinition? callers = null)
     {
         var problems = new List<string>();
-        foreach (var ((type, name), allowed) in pinned)
+        foreach (var (target, allowed) in pinned)
         {
-            if (checkDeclarations)
+            if (targets is not null)
+                problems.AddRange(DeclarationProblems(targets, target, "pinned target"));
+            if (callers is not null)
             {
-                var declared = module.GetType(type)?.Methods.Count(m => m.Name == name) ?? 0;
-                if (declared != 1)
-                    problems.Add($"{type}::{name} is declared {declared} times (expected exactly 1; an overload is a second entry point)");
-                if (!references.Any(r => r.TargetType == type && r.TargetName == name && r.Source == allowed))
-                    problems.Add($"{type}::{name}: its allowed caller {allowed} never references it (renamed? update PinnedMembers)");
+                problems.AddRange(DeclarationProblems(callers, allowed, "allowed caller"));
+                if (!references.Any(r => r.Target == target.ToString() && r.Source == allowed.ToString()))
+                    problems.Add($"{target}: its allowed caller {allowed} never references it (renamed? update PinnedMembers)");
             }
 
-            foreach (var r in references.Where(r => r.TargetType == type && r.TargetName == name && r.Source != allowed))
-                problems.Add($"{r.Source} references {type}::{name} ({r.Opcode}); only {allowed} may");
+            foreach (var r in references.Where(r => r.Target == target.ToString() && r.Source != allowed.ToString()))
+                problems.Add($"{r.Source} references {r.Target} ({r.Opcode}); only {allowed} may");
         }
 
-        return problems;
+        return problems.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The member must be declared exactly once across its outer type and all that type's nested types, and that one declaration must
+    /// have the pinned full signature. (A constructor is counted in its own type: every nested type has one.)</summary>
+    internal static List<string> DeclarationProblems(ModuleDefinition module, MemberSig member, string role)
+    {
+        if (module.GetType(member.Type) is not { } declaring)
+            return [$"{role} {member}: its type is not in the assembly (renamed? update PinnedMembers)"];
+
+        var outer = Outermost(declaring);
+        var scope = member.Name == ".ctor" ? [declaring] : TypeTree(outer).ToList();
+        var declared = scope.SelectMany(t => t.Methods).Where(m => m.Name == member.Name).ToList();
+        if (declared.Count != 1)
+        {
+            return [$"{role} {member} is declared {declared.Count} times across {outer.FullName} and its nested types (expected exactly 1; an overload or a same-named "
+                    + "method in a nested type is a second entry point): " + string.Join("; ", declared.Select(d => SigOf(d).ToString()))];
+        }
+
+        return SigOf(declared[0]) == member ? [] : [$"{role} {member}: its one declaration has another signature, {SigOf(declared[0])} (re-typed? update PinnedMembers)"];
     }
 
     internal static List<string> UpdateProblems(IEnumerable<Reference> updates, IReadOnlyDictionary<string, string> reviewed)
@@ -528,4 +778,70 @@ internal sealed class IpCloseGuardOverloadFixture
     internal Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest update, CancellationToken ct) => Task.CompletedTask;
 
     internal Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest update) => Task.CompletedTask;
+}
+
+/// <summary>Round 3 F3 (a), the reviewer's probe: stands in for <c>DecisionRecordWriter</c>. <c>CommitIpCloseAsync</c> is the allowed caller of the
+/// transaction; <see cref="Sneaky"/>, a class nested in the same type, declares its own <c>CommitIpCloseAsync</c> (same name, same parameters) and
+/// sends an update of an IP right's family. A guard that keys a caller by outer type and name cannot tell the two apart.</summary>
+internal sealed class IpCloseGuardNestedCallerFixture
+{
+    internal static Task CommitIpCloseAsync(OntologyWriterDataverseClient w, IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
+        w.ExecuteTransactionAsync(requests, ct);
+
+    internal sealed class Sneaky
+    {
+        internal static Task CommitIpCloseAsync(OntologyWriterDataverseClient w, IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
+            w.ExecuteTransactionAsync(
+                [new UpdateRequest { Target = new Entity("sprk_ipright", Guid.Empty) { ["sprk_familyid"] = new EntityReference("sprk_ipfamily", Guid.Empty) } }], ct);
+    }
+}
+
+/// <summary>Round 3 F3 (b), the reviewer's probe: stands in for <c>IpStageChange</c>. The first <c>CloseNonRoutineAsync</c> is the allowed caller of
+/// the commit; the second overload commits with no access check of its own. A guard that keys a caller by outer type and name lets it pass.</summary>
+internal sealed class IpCloseGuardCallerOverloadFixture
+{
+    internal static Task CloseNonRoutineAsync(DecisionRecordWriter records, IpCloseDecisionRecord record, UpdateRequest update, CancellationToken ct) =>
+        records.CommitIpCloseAsync(record, update, ct);
+
+    internal static Task CloseNonRoutineAsync(DecisionRecordWriter records, IpCloseDecisionRecord record, UpdateRequest update) =>
+        records.CommitIpCloseAsync(record, update, CancellationToken.None);
+}
+
+/// <summary>Round 3 F3: each compiler-generated shape that holds a call to the writer's transaction, written in a known method. The scan must
+/// attribute each call to the exact method (and overload) it was written in, through nested types too.</summary>
+internal sealed class IpCloseGuardAttributionFixture
+{
+    internal static async Task AsyncCaller(OntologyWriterDataverseClient w, CancellationToken ct)
+    {
+        await Task.Yield();
+        await w.ExecuteTransactionAsync([], ct);
+    }
+
+    internal static Func<Task> LambdaCaller(OntologyWriterDataverseClient w) => () => w.ExecuteTransactionAsync([], CancellationToken.None);
+
+    internal static Task LocalFunctionCaller(OntologyWriterDataverseClient w)
+    {
+        return Local();
+
+        Task Local() => w.ExecuteTransactionAsync([], CancellationToken.None);
+    }
+
+    internal static Func<Task> Overloaded(OntologyWriterDataverseClient w) => () => w.ExecuteTransactionAsync([], CancellationToken.None);
+
+    internal static Func<Task> Overloaded(OntologyWriterDataverseClient w, int n) => () => w.ExecuteTransactionAsync([], CancellationToken.None);
+
+    internal static Func<OntologyWriterDataverseClient, Task> StaticLambda() => static w => w.ExecuteTransactionAsync([], CancellationToken.None);
+
+    internal sealed class Inner
+    {
+        internal static async Task AsyncWithLambda(OntologyWriterDataverseClient w)
+        {
+            Func<Task> send = async () =>
+            {
+                await Task.Yield();
+                await w.ExecuteTransactionAsync([], CancellationToken.None);
+            };
+            await send();
+        }
+    }
 }
