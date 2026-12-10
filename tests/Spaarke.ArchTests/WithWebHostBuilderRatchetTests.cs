@@ -233,13 +233,7 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeCollisionDocumentNarrowingTests.cs"] = (1, "013"),
 
 
-        // Reason: WithRealCapture(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddReviewTests.cs"] = (1, "011"),
 
-        // Reason: the test builds a per-test factory with a Graph-backed OfficeEmailEnricher (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddSameNameTests.cs"] = (1, "011"),
 
 
         // Reason: the test swaps CallerRecordAccessProbe for a read-only caller with a derived host (P2).
