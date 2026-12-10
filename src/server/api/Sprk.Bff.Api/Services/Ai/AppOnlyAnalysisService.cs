@@ -49,6 +49,10 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     private readonly IActionRunner? _actionRunner;
     private readonly ILogger<AppOnlyAnalysisService> _logger;
 
+    // FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): the one run-record writer. Optional so fixtures construct without it;
+    // null means no run row (as before task 030).
+    private readonly PlaybookRuns.PlaybookRunRecordStore? _runRecordStore;
+
     // unified-access-control-r2 task 146: the analysis rows this service creates are owned by the analysed document's
     // team (record-first; the named Secure team for a document of a secure record), never by the application user.
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
@@ -102,7 +106,8 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         ILogger<AppOnlyAnalysisService> logger,
         RecordContainerResolver containerResolver,
         IActionResolver? actionResolver = null,
-        IActionRunner? actionRunner = null)
+        IActionRunner? actionRunner = null,
+        PlaybookRuns.PlaybookRunRecordStore? runRecordStore = null)
     {
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _documentService = documentService;
@@ -120,6 +125,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         _actionResolver = actionResolver;
         _actionRunner = actionRunner;
         _logger = logger;
+        _runRecordStore = runRecordStore;
     }
 
     /// <summary>
@@ -264,6 +270,11 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             "Starting app-only document analysis for {DocumentId} using playbook '{PlaybookName}'",
             documentId, effectivePlaybookName);
 
+        // FR-14 (task 030): the run row of this analysis, when it runs off the node engine (the engine writes its own). Begun where the
+        // analysis starts its AI work (ExecutePlaybookAnalysisAsync); ended in the finally below, with the analysis's own outcome.
+        var run = new AppOnlyRun(documentId);
+        AppOnlyDocumentAnalysisResult? outcome = null;
+
         try
         {
             // 1. Get document metadata from Dataverse
@@ -354,12 +365,13 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
                 effectivePlaybookName,
                 cancellationToken,
                 graphDriveId: document.GraphDriveId,
-                graphItemId: document.GraphItemId);
+                graphItemId: document.GraphItemId,
+                run: run);
 
             if (!analysisResult.IsSuccess)
             {
                 await UpdateSummaryStatusAsync(documentId, SummaryStatusFailed, cancellationToken);
-                return analysisResult;
+                return outcome = analysisResult;
             }
 
             // Mark as completed
@@ -377,7 +389,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
                 "Document Profile updated for {DocumentId} via playbook '{PlaybookName}'",
                 documentId, effectivePlaybookName);
 
-            return analysisResult;
+            return outcome = analysisResult;
         }
         catch (Exception ex)
         {
@@ -393,7 +405,12 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
                 _logger.LogWarning(updateEx, "Failed to update summary status for document {DocumentId}", documentId);
             }
 
-            return AppOnlyDocumentAnalysisResult.Failed(documentId, ex.Message);
+            return outcome = AppOnlyDocumentAnalysisResult.Failed(documentId, ex.Message);
+        }
+        finally
+        {
+            // FR-14 / NFR-02: never throws and never changes the outcome returned above.
+            await EndRunRecordAsync(run, outcome, cancellationToken.IsCancellationRequested);
         }
     }
 
@@ -415,11 +432,15 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         string extractedText,
         string? graphDriveId,
         string? graphItemId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AppOnlyRun? run = null)
     {
         // Resolve the "Document Profiler" Action (ACT-011) via the document-profile Binding — the
         // SAME single routing surface (sprk_playbookconsumer) the wizard + Compose paths use.
         var action = await _actionResolver!.ResolveAsync(ConsumerTypes.DocumentProfile, cancellationToken);
+
+        // FR-14 (task 030): the run row of this prompted run names the Action it ran (on its final write).
+        run?.RanAction(action.Id);
 
         // Wrap the already-extracted text as the Document-channel operand (no OBO text source).
         var documentText = new DocumentText
@@ -495,7 +516,8 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         string playbookName,
         CancellationToken cancellationToken,
         string? graphDriveId = null,
-        string? graphItemId = null)
+        string? graphItemId = null,
+        AppOnlyRun? run = null)
     {
         // Convergence (GitHub #919 / Fix Option 3): the document-profile consumer runs on the
         // direct-Action (ADR-043) completion-engine spine — the SAME ACT-011 "Document Profiler"
@@ -512,8 +534,11 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             _logger.LogInformation(
                 "Playbook '{PlaybookName}' routed to the direct-Action profiling spine (ADR-043) for document {DocumentId}.",
                 playbookName, documentId);
+
+            // FR-14 (task 030): one prompted Action run (no playbook).
+            await BeginRunRecordAsync(run, PlaybookRuns.PlaybookRunKind.Prompted, playbookId: null);
             return await ProfileViaLinearActionAsync(
-                documentId, fileName, documentText, graphDriveId, graphItemId, cancellationToken);
+                documentId, fileName, documentText, graphDriveId, graphItemId, cancellationToken, run);
         }
 
         // 1. Load playbook — FR-P3-01: well-known names resolve via the
@@ -550,6 +575,10 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         _logger.LogInformation(
             "Playbook '{PlaybookName}' (Id={PlaybookId}) has no nodes — using legacy sequential tool execution",
             playbookName, playbook.Id);
+
+        // FR-14 (task 030): a playbook run off the node engine is recorded as the engine records its own no-node (legacy mode) run: Engine,
+        // with the playbook. (The node path above is recorded by the engine itself, with trigger source AppOnly.)
+        await BeginRunRecordAsync(run, PlaybookRuns.PlaybookRunKind.Engine, playbook.Id);
 
         var scopes = await _scopeResolver.ResolvePlaybookScopesAsync(playbook.Id, cancellationToken);
         _logger.LogDebug(
@@ -790,6 +819,8 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             // #2257 (owner round 123): a Service Bus job (profile on upload, email analysis) runs a playbook the routing
             // table chose, with no person in the run; it writes app-only, behind the deny-lists.
             StartedBy = PlaybookRunStartedBy.System,
+            // FR-14 (task 030): the engine's run row says app-only document analysis started it.
+            TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.AppOnly,
             DocumentIds = [documentId],
             UserContext = null,
             Document = documentContext
@@ -1236,6 +1267,92 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         {
             // If parsing fails, store as raw string
         }
+    }
+
+    /// <summary>
+    /// FR-14 (task 030): writes the start (Running) row of an app-only analysis run that does not go through the node engine, when such runs
+    /// are recorded (<see cref="PlaybookRuns.PlaybookRunRecordStore.Records"/>: the System-run switch, off by default). Never throws.
+    /// </summary>
+    private async Task BeginRunRecordAsync(AppOnlyRun? run, PlaybookRuns.PlaybookRunKind kind, Guid? playbookId)
+    {
+        if (run is null || _runRecordStore is null || !_runRecordStore.Records(PlaybookRuns.PlaybookRunTriggerSource.AppOnly))
+        {
+            return;
+        }
+
+        run.Begin(kind, playbookId, DateTimeOffset.UtcNow);
+        await _runRecordStore.TryWriteRunAsync(run.ToRecord(PlaybookRunState.Running, completedAt: null, errorCode: null), "start", _logger);
+    }
+
+    /// <summary>
+    /// FR-14 (task 030): writes the final row of a begun app-only run: Completed when the analysis succeeded, Cancelled when its token was
+    /// cancelled, otherwise Failed with <see cref="PlaybookRunReasonCodes.Failed"/> (a stable code whose category, from
+    /// <see cref="PlaybookFailureCategories.FromCode"/>, is one of the shipped set; ADR-017). The analysis's own message is not written: it
+    /// can carry exception text. Never throws; a run that was not begun writes nothing.
+    /// </summary>
+    private async Task EndRunRecordAsync(AppOnlyRun run, AppOnlyDocumentAnalysisResult? outcome, bool cancelled)
+    {
+        if (!run.Begun || _runRecordStore is null)
+        {
+            return;
+        }
+
+        var state = cancelled ? PlaybookRunState.Cancelled
+            : outcome is { IsSuccess: true } ? PlaybookRunState.Completed
+            : PlaybookRunState.Failed;
+        await _runRecordStore.TryWriteRunAsync(
+            run.ToRecord(state, DateTimeOffset.UtcNow, state == PlaybookRunState.Failed ? PlaybookRunReasonCodes.Failed : null), "complete", _logger);
+    }
+
+    /// <summary>
+    /// FR-14 (task 030): one app-only analysis run's record, built up as the run goes (its kind and playbook when it starts its AI work, the
+    /// Action a prompted run ran). Identifiers and timings only (ADR-015). Regarding the analysed document, which is also its one document.
+    /// </summary>
+    internal sealed class AppOnlyRun
+    {
+        public AppOnlyRun(Guid documentId) => DocumentId = documentId;
+
+        public Guid RunId { get; } = Guid.NewGuid();
+
+        public Guid DocumentId { get; }
+
+        public bool Begun { get; private set; }
+
+        public PlaybookRuns.PlaybookRunKind Kind { get; private set; }
+
+        public Guid? PlaybookId { get; private set; }
+
+        public Guid? ActionId { get; private set; }
+
+        public DateTimeOffset StartedAt { get; private set; }
+
+        public void Begin(PlaybookRuns.PlaybookRunKind kind, Guid? playbookId, DateTimeOffset startedAt)
+        {
+            Begun = true;
+            Kind = kind;
+            PlaybookId = playbookId;
+            StartedAt = startedAt;
+        }
+
+        public void RanAction(Guid actionId) => ActionId = actionId == Guid.Empty ? null : actionId;
+
+        public PlaybookRuns.PlaybookRunRecord ToRecord(PlaybookRunState state, DateTimeOffset? completedAt, string? errorCode) => new()
+        {
+            RunId = RunId,
+            PlaybookId = PlaybookId,
+            Kind = Kind,
+            TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.AppOnly,
+            State = state,
+            StartedAt = StartedAt,
+            CompletedAt = completedAt,
+            ErrorCode = errorCode,
+            // No person started the run: no sprk_triggeredby.
+            TriggeredBy = null,
+            CorrelationId = RunId.ToString("D"),
+            Regarding = new PlaybookRuns.PlaybookRunRegarding("sprk_document", DocumentId),
+            DocumentIds = [DocumentId],
+            ActionId = ActionId,
+        };
     }
 
     /// <summary>

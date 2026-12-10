@@ -160,6 +160,16 @@ public record PlaybookRunRequest
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
 
     /// <summary>
+    /// FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why a run no person started was started, recorded on its run row
+    /// (<c>sprk_triggersource</c>): the scheduler says <see cref="PlaybookRuns.PlaybookRunTriggerSource.Schedule"/>, app-only document
+    /// analysis says <see cref="PlaybookRuns.PlaybookRunTriggerSource.AppOnly"/>. Read only by
+    /// <see cref="IPlaybookOrchestrationService.ExecuteAppOnlyAsync"/> for a <see cref="PlaybookRunStartedBy.System"/> run; <c>null</c> or
+    /// <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/> there reads as <see cref="PlaybookRuns.PlaybookRunTriggerSource.System"/>.
+    /// A person's run is always <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>, whatever this says.
+    /// </summary>
+    public PlaybookRuns.PlaybookRunTriggerSource? TriggerSource { get; init; }
+
+    /// <summary>
     /// spaarkeai-mcp-bff-api-r2 task 037a (owner decision D-037-engine): the <c>sprk_analysis</c> the run's result is saved to. Set ONLY by
     /// the Copilot start (<c>IPlaybookRunAi.StartAsCallerAsync</c>), from the analysis the server has just created AS THE CALLER for
     /// this run; never from caller input (no HTTP route or MCP tool argument binds a <see cref="PlaybookRunRequest"/>, and only that

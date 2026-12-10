@@ -140,6 +140,12 @@ public class PlaybookRunContext
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
 
     /// <summary>
+    /// FR-14 (spaarke-ai-platform-consolidation-r1 task 030): why the run started, written on its run row. <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>
+    /// for a person's run; the background entry's own source (schedule, app-only, system) for a <see cref="PlaybookRunStartedBy.System"/> run.
+    /// </summary>
+    public PlaybookRuns.PlaybookRunTriggerSource TriggerSource { get; init; } = PlaybookRuns.PlaybookRunTriggerSource.Person;
+
+    /// <summary>
     /// User-specific preferences for notification delivery (e.g., quiet hours, channel opt-outs).
     /// Populated from the user's sprk_userpreferences record. Null when not applicable.
     /// </summary>

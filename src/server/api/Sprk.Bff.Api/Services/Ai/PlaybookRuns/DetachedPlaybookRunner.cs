@@ -781,6 +781,8 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                 {
                     RunId = run.RunId,
                     Kind = PlaybookRunKind.Coded,
+                    // FR-14 (task 030): the caller started it (row 1b), so it is a person's run and its row carries the caller as its starter.
+                    TriggerSource = PlaybookRunTriggerSource.Person,
                     State = state,
                     StartedAt = run.StartedAt,
                     CompletedAt = completedAt,
@@ -966,7 +968,8 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         var coded = http.RequestServices?.GetService<PlaybookRunRecordStore>() is { } store
             ? await store.GetOwnedCodedRunAsync(runId, callerOid, cancellationToken).ConfigureAwait(false)
             : null;
-        return coded?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRunLimits.StaleRunningAfter) ?? coded;
+        // FR-14 (task 030): the staleness limit follows the run's trigger source (a caller's Binding run: Person, 60 minutes).
+        return coded?.AsTimedOutIfStale(_time.GetUtcNow(), StoredRunStaleness.LimitFor(coded.TriggerSource)) ?? coded;
     }
 
     /// <summary>Task 032c: a stored coded Binding run as a view: one step (its coded Action), no playbook.</summary>

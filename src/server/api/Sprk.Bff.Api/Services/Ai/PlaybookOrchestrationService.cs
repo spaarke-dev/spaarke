@@ -158,6 +158,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             StartedByOid = Sprk.Bff.Api.Infrastructure.Authentication.CallerResolution.ResolveObjectId(httpContext.User),
             UserId = runUserId is { } resolved && resolved != Guid.Empty ? resolved : null,
             StartedBy = PlaybookRunStartedBy.Person,
+            TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.Person,
             CorrelationId = httpContext.TraceIdentifier
         };
 
@@ -232,7 +233,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             request.Parameters)
         {
             UserId = userId,
-            StartedBy = request.StartedBy
+            StartedBy = request.StartedBy,
+            TriggerSource = TriggerSourceOf(request)
         };
 
         if (request.Document != null)
@@ -701,7 +703,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // #3178: the one read-time staleness rule, shared by the REST status and detail routes and the MCP status tool (both read here).
             // A Running run with no update past the limit was lost (a restart, a failed final write): it reads Failed, timed out. The row
             // is not rewritten, and no background worker looks for such runs (ADR-052).
-            var timedOut = stored?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRunLimits.StaleRunningAfter);
+            // FR-14 (task 030): the limit follows the run's trigger source, so a legitimate long run no person started is not reported lost.
+            var timedOut = stored?.AsTimedOutIfStale(_time.GetUtcNow(), PlaybookRuns.StoredRunStaleness.LimitFor(stored.TriggerSource));
             if (timedOut is not null)
             {
                 _logger.LogDebug(
@@ -740,9 +743,10 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Only a <see cref="PlaybookRunStartedBy.Person"/> run is recorded: the record exists so its starter can read the run
-    /// after a restart or on another instance, and a System run (the scheduler's per-user fan-out) has no starter who
-    /// could read it (<see cref="ReadOwnedStoredRunAsync"/>).
+    /// FR-14 (task 030, #3660): every run kind is recorded, with its trigger source. A person's run always is; a run no person
+    /// started (the scheduler's per-user fan-out, app-only analysis, a background job) only while the System-run switch is on
+    /// (<see cref="PlaybookRuns.PlaybookRunRecordStore.Records"/>, off by default; NFR-02). A run that is not recorded writes
+    /// nothing, node rows included.
     /// </para>
     /// <para>
     /// If the start write fails, the run's node rows are skipped (their parent row may not exist), but the final write
@@ -753,7 +757,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// </remarks>
     private async Task PersistRunAsync(PlaybookRunContext context, string operation, bool isFinal = false)
     {
-        if (_runRecordStore is null || context.StartedBy != PlaybookRunStartedBy.Person)
+        if (_runRecordStore is null || !_runRecordStore.Records(context.TriggerSource))
         {
             return;
         }
@@ -854,7 +858,10 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             CompletedAt = context.CompletedAt,
             ErrorMessage = context.ErrorMessage,
             ErrorCode = context.State == PlaybookRunState.Failed ? context.FailureCode : null,
-            TriggeredBy = context.UserId,
+            // FR-14 (task 030): the run's starter, only when a person started it. A System run's UserId is the user it targets (the
+            // scheduler's per-user notification run), never its starter, so its row has no sprk_triggeredby and no owner read returns it.
+            TriggerSource = context.TriggerSource,
+            TriggeredBy = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
             // The same correlation id the run's failure event carries (BuildRunFailedEvent): the request's trace id,
             // captured at start; the run id for an app-only run.
             CorrelationId = context.CorrelationId ?? context.RunId.ToString("D"),
@@ -863,6 +870,18 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             Summary = BuildSummary(context.State, metrics),
         };
     }
+
+    /// <summary>
+    /// FR-14 (task 030): the trigger source of a run started on the app-only entry. A person's run is
+    /// <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>; a System run takes its background entry's own source, and one that names
+    /// none (or names Person, which a run with no person cannot be) is <see cref="PlaybookRuns.PlaybookRunTriggerSource.System"/>.
+    /// </summary>
+    internal static PlaybookRuns.PlaybookRunTriggerSource TriggerSourceOf(PlaybookRunRequest request) =>
+        request.StartedBy == PlaybookRunStartedBy.Person
+            ? PlaybookRuns.PlaybookRunTriggerSource.Person
+            : request.TriggerSource is { } source && source != PlaybookRuns.PlaybookRunTriggerSource.Person && Enum.IsDefined(source)
+                ? source
+                : PlaybookRuns.PlaybookRunTriggerSource.System;
 
     /// <summary>
     /// The run's record subject: the first record-identity parameter (<see cref="PlaybookParameterPolicy.RecordIdentityParameters"/>)
