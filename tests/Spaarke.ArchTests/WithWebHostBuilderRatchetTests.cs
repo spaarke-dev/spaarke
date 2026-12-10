@@ -223,10 +223,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/ExternalAccess/SecureChildTransitionTests.cs"] = (2, "040"),
 
-        // Reason: the nested Host, built with new in each test, derives a host with the stated narrowing caller (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentContentDuplicateTests.cs"] = (1, "010"),
-
         // Reason: IdentityHost(..) swaps IDataverseService with a derived host per test (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "014"),
@@ -235,10 +231,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeCollisionDocumentNarrowingTests.cs"] = (1, "013"),
 
-        // Reason: the nested Host, built with new in each test, derives a host with the stated narrowing caller (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeContentDuplicateJobStatusTests.cs"] = (1, "010"),
-
         // Reason: WithRealCapture(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddReviewTests.cs"] = (1, "011"),
@@ -246,10 +238,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Reason: the test builds a per-test factory with a Graph-backed OfficeEmailEnricher (P1).
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddSameNameTests.cs"] = (1, "011"),
-
-        // Reason: Host(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailDocumentCommunicationLinkTests.cs"] = (1, "010"),
 
         // Reason: the test swaps CallerRecordAccessProbe for a read-only caller with a derived host (P2).
         // Citation: ADR-038 Amendment A1; spec FR-12.
