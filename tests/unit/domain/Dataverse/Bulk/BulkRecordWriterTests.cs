@@ -1082,7 +1082,8 @@ public class BulkRecordWriterTests
         await NewWriter(fake, registry).WriteAsync(Request(Rows(1200)));
 
         registry.EvaluateCalls.Should().HaveCount(3).And.OnlyContain(sendsBefore => sendsBefore == 0);
-        registry.Contexts.Should().OnlyContain(c => c.BatchId == BatchId && c.ApproverSystemUserId == Approver && c.IdentityProfile == "migration");
+        registry.Contexts.Select(c => c.Principal).Should().AllBeOfType<InvariantPrincipal.Migration>()
+            .Which.Should().OnlyContain(m => m.BatchId == BatchId && m.BatchApproverSystemUserId == Approver && m.IdentityProfile == "migration");
     }
 
     [Fact]

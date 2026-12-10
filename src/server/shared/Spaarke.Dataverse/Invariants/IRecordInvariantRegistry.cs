@@ -8,14 +8,13 @@ namespace Spaarke.Dataverse.Invariants;
 /// so each write-path invariant keeps one implementation (ADR-002 WP-1, WP-7 amendment).
 /// </summary>
 /// <remarks>
-/// <para><b>Minimal by design (task 014).</b> This task defines only the seam the bulk writer
-/// (<see cref="Bulk.BulkRecordWriter"/>) calls. Task 015 implements it (<c>RecordInvariantRegistry</c>) with the extracted checks
-/// and may widen <see cref="InvariantWriteContext"/> to the contract's principal union (§2.1). No pass-through implementation
-/// is registered in production code: a caller that has no registry cannot build the writer.</para>
+/// <para><b>Minimal by design (task 014).</b> This is the seam the bulk writer (<c>Bulk.BulkRecordWriter</c>) calls. Task 015
+/// implements it (<c>RecordInvariantRegistry</c>) over the registered <see cref="InvariantEntry"/> list. No pass-through
+/// implementation is registered in production code: a caller that has no registry cannot build the writer.</para>
 /// <para><b>Chunk-level and async.</b> <see cref="EvaluateAsync"/> takes a whole chunk so an implementation can load the
-/// reference facts its pure checks read (contract §2.1 <c>IReferenceSnapshot</c>) in sets, one load per chunk, before it runs
-/// any check (design §7.2 "one query per chunk, not per row"; task 015 "a chunk-level lookup delegate"). The checks themselves
-/// stay pure.</para>
+/// reference facts its pure checks read (<see cref="IReferenceSnapshot"/>, through <see cref="IReferenceFactLoader"/>) in sets,
+/// one load per chunk, before it runs any check (design §7.2 "one query per chunk, not per row"). The checks themselves stay
+/// pure (<see cref="IRowCheck"/>, <see cref="IRowDerivation"/>).</para>
 /// </remarks>
 public interface IRecordInvariantRegistry
 {
@@ -51,14 +50,14 @@ public interface IRecordInvariantRegistry
 /// <summary>The registry's answer to "may the bulk writer write this table" (contract §2.4, §2.8).</summary>
 public enum RecordTableAdmission
 {
-    /// <summary>The registry has no entry for the table (<see cref="Bulk.BulkWriteCodes.TableUnregistered"/>).</summary>
+    /// <summary>The registry has no entry for the table (the writer's <c>TableUnregistered</c> code).</summary>
     Unregistered,
 
-    /// <summary>The table is not in <c>RecordTableRules.All</c> (<see cref="Bulk.BulkWriteCodes.TableNotARecordTable"/>).</summary>
+    /// <summary>The table is not in <c>RecordTableRules.All</c> (the writer's <c>TableNotARecordTable</c> code).</summary>
     NotARecordTable,
 
-    /// <summary>The table is <c>GenericCreateRefused</c>: a writer-only table such as Signal or Decision Record
-    /// (<see cref="Bulk.BulkWriteCodes.TableGenericCreateRefused"/>).</summary>
+    /// <summary>The table is <c>GenericCreateRefused</c>: a writer-only table such as Signal or Decision Record (the writer's
+    /// <c>TableGenericCreateRefused</c> code).</summary>
     GenericCreateRefused,
 
     /// <summary>The writer may write the table; every row still goes through <see cref="IRecordInvariantRegistry.EvaluateAsync"/>.</summary>
@@ -103,26 +102,56 @@ public sealed record InvariantOperation
 /// <summary>One row handed to <see cref="IRecordInvariantRegistry.EvaluateAsync"/>: the target the writer will send, and its operation.</summary>
 /// <param name="Row">The target: the Create seam's row (with its <c>ownerid</c> bind) or the Update builder's (never <c>ownerid</c>).</param>
 /// <param name="Operation">Create, or Update with the stored row.</param>
-public sealed record InvariantRow(Entity Row, InvariantOperation Operation);
+public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
+{
+    /// <summary>
+    /// The value a check judges for <paramref name="column"/>: the <b>merged row</b> (contract §2.1 rev. 4.1, §2.7). A supplied
+    /// payload value wins; otherwise, on <see cref="InvariantOperationKind.Update"/>, the stored row's supplied value; otherwise
+    /// null. "Supplied" is <see cref="RowSupply.IsSupplied"/>, so a blank payload value never hides a stored one. Every
+    /// create-time check reads columns through this, so a payload cannot do on an existing row what it may not do on a new one.
+    /// </summary>
+    public object? GetMergedValue(string column)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+        if (Row.Attributes.TryGetValue(column, out var payload) && RowSupply.IsSupplied(payload))
+        {
+            return payload;
+        }
+
+        return Operation.StoredRow is { } stored
+               && stored.Attributes.TryGetValue(column, out var storedValue)
+               && RowSupply.IsSupplied(storedValue)
+            ? storedValue
+            : null;
+    }
+}
 
 /// <summary>
-/// The request context a check may read (contract §2.1, §3): the bulk path has no person as caller, so the identity profile and
-/// the batch approver stand in for the caller probes (D-ON-08). The operation is per row (<see cref="InvariantRow.Operation"/>).
+/// The request context a check may read (contract §2.1 <c>WriteContext</c>, §3): who is writing, and under which approval. The
+/// bulk path has no person as caller, so a <see cref="InvariantPrincipal.Migration"/> or
+/// <see cref="InvariantPrincipal.EngineRun"/> principal (the identity profile plus the approver) stands in for the caller probes
+/// (D-ON-08). The operation is per row (<see cref="InvariantRow.Operation"/>).
 /// </summary>
-/// <param name="IdentityProfile">The writer's identity profile (design §9.4), e.g. the migration identity or a rules-engine run.</param>
-/// <param name="BatchId">The import batch (or engine run) the rows belong to.</param>
-/// <param name="ApproverSystemUserId">The person who approved the batch (FR-03); never empty.</param>
-/// <param name="MappingVersion">The approved mapping version, when the caller has one.</param>
-/// <param name="CorrelationId">The caller's correlation id, for the registry's own logs.</param>
-public sealed record InvariantWriteContext(
-    string IdentityProfile,
-    Guid BatchId,
-    Guid ApproverSystemUserId,
-    string? MappingVersion,
-    string? CorrelationId);
+public sealed record InvariantWriteContext
+{
+    /// <param name="principal">Who is writing.</param>
+    /// <param name="correlationId">The caller's correlation id, for the registry's own logs.</param>
+    public InvariantWriteContext(InvariantPrincipal principal, string? correlationId)
+    {
+        Principal = principal ?? throw new ArgumentNullException(nameof(principal));
+        CorrelationId = correlationId;
+    }
+
+    /// <summary>Who is writing (contract §2.1 <c>Principal</c>).</summary>
+    public InvariantPrincipal Principal { get; }
+
+    /// <summary>The caller's correlation id, for the registry's own logs.</summary>
+    public string? CorrelationId { get; }
+}
 
 /// <summary>
-/// The registry's decision for one row (contract §2.2 <c>CheckResult</c> plus §2.3's fill-only proposals).
+/// The registry's decision for one row: the result of all its checks (<see cref="CheckResult"/>, contract §2.2) plus the
+/// fill-only values its derivations proposed (<see cref="DerivationResult"/>, §2.3).
 /// </summary>
 public sealed record InvariantRowDecision
 {
@@ -150,8 +179,8 @@ public sealed record InvariantRowDecision
 
     /// <summary>
     /// For an accepted row, the derived values to fill (contract §2.3). Each names a column the row did NOT supply
-    /// (<see cref="RowSupply.IsSupplied"/>); the writer refuses the row (<see cref="Bulk.BulkWriteCodes.DerivationConflict"/>)
-    /// rather than overwrite a supplied value or a writer-owned landing column.
+    /// (<see cref="RowSupply.IsSupplied"/>); the writer refuses the row (its <c>DerivationConflict</c> code) rather than
+    /// overwrite a supplied value or a writer-owned landing column.
     /// </summary>
     public IReadOnlyDictionary<string, object?> DerivedValues { get; }
 

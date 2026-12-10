@@ -807,8 +807,12 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             }
         }
 
+        // The bulk path always writes as an approved onboarding batch (contract §2.1, D-ON-08); an engine run would need its
+        // principal on the request (rules-engine-r1, not wired in R1).
         var context = new InvariantWriteContext(
-            request.IdentityProfile, request.BatchId, request.ApproverSystemUserId, request.MappingVersion, request.CorrelationId);
+            new InvariantPrincipal.Migration(
+                request.IdentityProfile, request.BatchId, request.ApproverSystemUserId, request.MappingVersion),
+            request.CorrelationId);
         return await RegistryClearedChunk.AfterRegistryAsync(
             _registry,
             request.Table,
