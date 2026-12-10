@@ -7,7 +7,7 @@
 | Field | Value |
 |---|---|
 | Activity | **Writing new task 421 (rule-defined Event task assignment)** with the task-create procedure, as the owner asked ("spec this out for a new task as follows the procedure"). |
-| Next action | Write `tasks/421-rule-defined-task-assignment.poml`, add its TASK-INDEX row, run `scripts/Validate-TaskPoml.ps1` and `check-task-status-drift.ps1`, commit and push. Then send the design to uac-r2 (it asked to review before the build, and the owner reversed its internal-only condition). Tell the owner. |
+| Next action | Task 421 specced (ce47cffc03); uac-r2 had no objection, conditions in notes/task-421-task-assignment.md (3ef68e86f4). 421 waits on 418. DEV: candidate 77 (95f9c76302) deploying 2026-12-10 without the 404 commits; no DEV BFF tests until uac-r2 posts LIVE. Next: the ontology-r1 RuleDomain nit, then 700 step 10 (SpaarkeMaster export, needs the owner OK). |
 | Uncommitted | Only `content/docketing/migration/reports/coverage.json`. Never commit it. |
 
 ## Task 421 spec (owner 2026-12-10)
