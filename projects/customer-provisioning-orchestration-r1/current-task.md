@@ -23,7 +23,7 @@
 ## Coordination items (live)
 
 - **data-onboarding-r1**: #3965 = **ISS-080** (H9 + deploy-bff-api.yml skip the edge-column probe; build after #3963 merges; send uac-r2 the design first). HOLD: no BFF carrying the import-batch edge goes to ACME until ACME has a SpaarkeMaster with the batch columns AND `Setup-OnboardingBatchSchema.ps1 -VerifyOnly` passes there. Their batch columns go into SpaarkeMaster source by their own PR (no version bump), shipped by the next release; they rebase on 994d4e9940.
-- **uac-r2**: dev BFF live candidate 70 `b929f9c416` (gate PASS). Candidate SHAs are NOT on master — publish only master SHAs for stamps. After PR #4013 merges it sends steps for a one-time `Remove-AppOnlyAiTableEndUserPrivileges.ps1` run on ACME (dry run, `-Apply`, `-Verify`; owner go). Role changes go through its gate.
+- **uac-r2**: dev BFF live candidate 70 `b929f9c416` (gate PASS). Candidate SHAs are NOT on master — publish only master SHAs for stamps. #4013 cleanup DONE on ACME 2026-12-10 (owner go; -Verify: U2/U3 PASS, U1 only the accepted Support User limit); re-verify if ACME ever re-imports a pre-#4013 SpaarkeMaster. Role changes go through its gate.
 - **CI**: Tier 2 `rest` / `api-seam` near their 40-min cap (ISS-081 #3972). Master's dependency audit red on Microsoft.Identity.Web (#4006, ebilling-r1). **rules-engine-r1**: rules columns (sprk_rulesimulation + two sprk_storedfile lookups) ship in SpaarkeMaster; no BFF with its task 210 goes anywhere until it sends the SpaarkeMaster version; H12b gains `docketing-settings` (Deferred when schema absent; owner question: seed on every stamp?).
 
 ## Ordering rules (live)
