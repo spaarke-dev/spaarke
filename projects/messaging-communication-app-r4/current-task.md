@@ -1,16 +1,16 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-10 (PR #4010 MERGED 186b3207c3; task 022 next)
+> **Last Updated**: 2026-12-10 ~17:00Z (task 022 STARTED; Step 0.5 done; PR #4010 merged 186b3207c3)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **Task 022 next** (native Message sender behind `ICommunicationChannelSender`, FR-15; opus/xhigh, FULL; POML `tasks/022-native-message-sender.poml`). **PR #4010 MERGED** 2026-12-10 16:40Z as `186b3207c3` on the owner's go (tasks 001–005, 010–013, 020, 021 + #3924; closed #3881, #3924). CI before merge all green (Router, Tier 1 ArchTests, audit, client lint, six Tier 2 shards "passed on first run"). uac-r2 cleared both master merges (`7b396deca1`, `46fd6b0382`); it rides uac-r2's candidate 77 (dev deploy is uac-r2's, with the owner's go there). Closed today: #4028 (Identity.Web 4.16.1, merged) and #4067 (duplicate of #4050, closed unmerged). **Conversation Panel**: master has 1.18.15 (not deployed); theme-r3 (session "dark mode and command bar", local_26cca126) merges master, adds its `colorSchemeClassName` fix, ships one combined **1.18.16** to the owner for a deploy go, and reports back; task 030 uses that build rather than packing its own. |
+| **Active task** | **Task 022 in progress** (native Message sender behind `ICommunicationChannelSender`, FR-15; POML `tasks/022-native-message-sender.poml`). Rigor FULL, opus @ xhigh, steps directional. **Done:** Step 0.5 (rigor declared; conflict-check vs 39 open PRs: no overlap on CommunicationService.cs, CommunicationChannelDispatcher.cs, CommunicationModule.cs, MessagingChannelSender.cs). **Not yet:** Steps 4–7 knowledge load (POML <knowledge> list: api constraints, endpoint/filter/service-registration patterns, BFF CLAUDE.md, bff-extensions, ADR-045/046/010/024/028, testing constraints + mocking patterns, ADR-038, communication-service-architecture.md, notes/acs-transport-assessment.md). Background: PR #4010 MERGED 186b3207c3 (2026-12-10 16:40Z, closed #3881/#3924); uac-r2 and theme-r3 told. Conversation Panel: theme-r3 (local_26cca126) ships combined 1.18.16 to the owner for a deploy go; task 030 uses it. |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`, fast-forwarded to master `186b3207c3`. 022 goes in a new PR from this branch. No temporary worktrees. |
 | **Portfolio** | Project Issue #3887, Board #2 (Tasks Completed kept in sync by hand), Epic #431 |
-| **Next action** | Run task 022 through task-execute: read `notes/acs-transport-assessment.md` (sender section, thread targeting), then the 001 characterization tests; native send replaces `MessagingChannelSender` one-for-one (or drop the sender call, per the POML constraint). uac-r2 reviews the PR. Task 030 waits on theme-r3's 1.18.16 result. |
+| **Next action** | Step 4: read `notes/acs-transport-assessment.md` (sender section + thread targeting) and the knowledge files; then read `Channels/ICommunicationChannelSender.cs`, `MessagingChannelSender.cs`, `CommunicationChannelDispatcher.cs`, `Threads/MessagingThreadKeyStrategy.cs`, `SendMessageAsync` and `PostToRecordThreadAsync` in CommunicationService.cs, and `CommunicationServiceMessageSendCharacterizationTests.cs`. Decide (POML constraint): new `NativeMessageChannelSender` vs dropping the sender call for Messages; record in `notes/task-022-notes.md`. Work on branch `work/messaging-communication-app-r4` (= master 186b3207c3 + 2 docs commits); new PR when done; uac-r2 reviews. Escalate if any non-Acs 001 characterization test must change. |
 
 ## Open with the owner / others
 
