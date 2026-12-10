@@ -1281,3 +1281,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - plain `Set-FeatureRolePrivileges.ps1 -Verify` exits 1 on DEV/ACME until both gaps are removed live (use `-Verify -ChangesOnly`);
     - use ONE tool per environment for the six removals (the new script, for its all-roles union check).
   - CI not reported yet. Merge needs the owner's go.
+- **2026-12-10 00:56Z: #4013 applied on DEV** (owner: "Yes, apply on dev"). Run with `Remove-AppOnlyAiTableEndUserPrivileges.ps1`: dry run, `-Apply`, `-Verify`.
+  - 8 removals on the root copies of Spaarke Basic User and Spaarke Core User; every inherited copy diffed exactly.
+  - U2 and U3 PASS.
+  - U1 FAIL only on a built-in platform support role holding Basic Read on two chat tables. Its member is a platform support account, not an end user. Accepted as a known limit; details in the private note.
+  - Follow-up: classify that account type as platform in the scripts.
+  - Evidence is kept privately (it contains member ids), not in this repo.
