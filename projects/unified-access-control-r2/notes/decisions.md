@@ -1511,3 +1511,13 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - ledger wording (Append/AppendTo, not Read).
   - One fix range to come.
 - **2026-12-10: #4052 MERGED dd59a17117** (test-only) on the owner's "Yes merge". 47 pass; 6 Tier 2 unit shards "passed on first run"; Router, Client lint, Compile and ArchTests green. C:/wtflk removed.
+- **2026-12-10: #4019 + #4047 (master) access look CLEAN** (one Opus pass; no F).
+  - Search is caller-trimmed with recomputed counts; the party fields are never returned; similar documents run as the caller.
+  - Catch-up job: off by default, bounded, container-checked before read. Re-index ids come from the row.
+  - The DEV edge check passes for all 26 columns.
+  - **Preconditions for candidate 76:**
+    - (1) the DEV files-index schema has the organizations and people fields (consolidation to confirm);
+    - (2) the .NET 10.0.16 runtime requirement from the #4050 note (consolidation to answer with a check).
+  - **K1 (asked to fix):** a container-check failure isn't permanent in RagIndexingJobHandler, so it retries pointlessly.
+  - **Recorded:** K2, the records index has stale party names after a rename; K3, the as-caller similar-documents method is unused.
+  - The empty C:/wtrev-4019 folder remains (owner may delete).
