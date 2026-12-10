@@ -1335,3 +1335,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: IP 023 identity.** Option 1 accepted: a narrow grant to the ontology writer identity. Write and AppendTo on sprk_ipright, AppendTo on the stage and closed-reason reference tables; nothing else.
   - Option 2 rejected: sprk_decisionrecord is writer-only (only the writer creates ledger rows).
   - Conditions: declare it in role source and expectations, plus a guard; a single call site (IL guard); the server-built column set; a live change per environment with owner OK.
+- **2026-12-10: #3999 (bff-performance task 040) access review ACCEPTED** (one Opus pass; no F findings). Identities are unchanged from inline; the server builds payloads from caller-checked ids; the job re-runs container resolution and refusals.
+  - Ks: post-send attachment 404 retried before the bell; a RAG storage refusal treated as transient; a possible false bell after an enqueue timeout; to-do attachments now indexed; ArchivedDocumentId/ArchivalWarning null.
+  - Candidate 74 = live 98b63bd83c + master a575733be4, pending the owner's build go.
