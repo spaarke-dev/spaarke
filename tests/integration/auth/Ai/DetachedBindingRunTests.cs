@@ -52,7 +52,7 @@ public sealed class DetachedBindingRunTests
     private const string Matter = "sprk_matter";
 
     private static Task<PlaybookRunStartResult> StartAsync(BindingRunWorld world, HttpContext http, Guid matterId) =>
-        world.Runs.StartBindingRunAsCallerAsync(http, ConsumerType, ConsumerCode, Matter, matterId, CancellationToken.None);
+        world.Runs.StartBindingRunAsCallerAsync(http, ConsumerType, ConsumerCode, Matter, matterId, null, CancellationToken.None);
 
     // ---- one run, the right run ----------------------------------------------------------------------------------------------------
 
@@ -441,7 +441,7 @@ public sealed class DetachedBindingRunTests
         var runner = world.NewRunner(scopes);
         var matterId = world.WritableMatter();
 
-        var started = await runner.StartBindingRunAsCallerAsync(world.CallerContext(), ConsumerType, ConsumerCode, Matter, matterId, CancellationToken.None);
+        var started = await runner.StartBindingRunAsCallerAsync(world.CallerContext(), ConsumerType, ConsumerCode, Matter, matterId, null, CancellationToken.None);
         started.Outcome.Should().Be(PlaybookRunStartOutcome.Started);
         await world.RunFinished();
 

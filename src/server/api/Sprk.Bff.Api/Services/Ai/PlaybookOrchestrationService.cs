@@ -157,6 +157,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         {
             StartedByOid = Sprk.Bff.Api.Infrastructure.Authentication.CallerResolution.ResolveObjectId(httpContext.User),
             UserId = runUserId is { } resolved && resolved != Guid.Empty ? resolved : null,
+            Arguments = request.Arguments,
             StartedBy = PlaybookRunStartedBy.Person,
             TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.Person,
             CorrelationId = httpContext.TraceIdentifier
@@ -233,6 +234,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             request.Parameters)
         {
             UserId = userId,
+            Arguments = request.Arguments,
             StartedBy = request.StartedBy,
             TriggerSource = TriggerSourceOf(request)
         };
@@ -867,6 +869,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             CorrelationId = context.CorrelationId ?? context.RunId.ToString("D"),
             Regarding = ResolveRegarding(context.Parameters),
             DocumentIds = context.DocumentIds,
+            // Task 061: sprk_inputcontextjson v1 - the validated arguments, else the parameters typed by the global allow-list.
+            Arguments = context.Arguments ?? PublicContracts.RunArguments.FromStringMap(context.Parameters),
             Summary = BuildSummary(context.State, metrics),
         };
     }

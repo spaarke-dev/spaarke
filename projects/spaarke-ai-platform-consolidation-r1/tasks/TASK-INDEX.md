@@ -35,7 +35,7 @@
 | 052 | Converge briefing on one component | 5 Pairs | 🔲 [open] | 021, 051 | Group D (serial) |
 | 053 | Deploy Phase 5 to dev and verify parity | 5 Pairs | 🔲 [open] | 050, 051, 052 | — (deploy, uac-r2) |
 | 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | ✅ [done] | none | — (main session) |
-| 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | 🔲 [open] | 013; tell mcp-r2 first | — |
+| 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | ✅ [done] | 013; tell mcp-r2 first | — |
 | 062 | "On behalf of" column on the run row | 6 Durable | 🔲 [open] | 031, 061; mcp-r2 agrees name | — |
 | 063 | Extract intake's runner core behind the contract | 6 Durable | 🔲 [open] | 001, 060, 061, 062; gate: intake-r1 Phase 1 closed, #3857 merged, intake-r1 agrees | — |
 | 064 | Scheduled playbook runs on the BFF runner | 6 Durable | 🔲 [open] | 063 | — |
