@@ -228,9 +228,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "014"),
 
-        // Reason: the nested Host, built with new in each test, derives a host with the stated narrowing caller (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeCollisionDocumentNarrowingTests.cs"] = (1, "013"),
 
 
         // Reason: WithRealCapture(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
@@ -258,9 +255,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSentDateTests.cs"] = (1, "012"),
 
-        // Reason: Host(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeSaveConfirmsSuggestedFilingTests.cs"] = (1, "013"),
 
         // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
         // added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open.
