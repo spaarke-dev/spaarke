@@ -94,7 +94,7 @@ internal sealed class MatterSummaryWorld
             new(runId, Guid.Empty, PlaybookRunPhase.Running, null, 0, 0, 0, null, Now, null, FromDurableRecord: false);
 
         public Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
-            HttpContext http, string bindingConsumerType, string bindingConsumerCode, string hostEntity, Guid recordId, CancellationToken cancellationToken)
+            HttpContext http, string bindingConsumerType, string bindingConsumerCode, string hostEntity, Guid recordId, RunArguments? arguments, CancellationToken cancellationToken)
         {
             Starts.Enqueue((bindingConsumerType, bindingConsumerCode, hostEntity, recordId));
             if (_scripted.TryGetValue(recordId, out var scripted))
@@ -117,7 +117,7 @@ internal sealed class MatterSummaryWorld
         public string? RunConsoleLink(HttpContext http, Guid? documentId) => ConsoleLink;
 
         public Task<PlaybookRunStartResult> StartAsCallerAsync(
-            HttpContext http, Guid playbookId, Guid[] documentIds, IReadOnlyDictionary<string, string>? parameters, string? userContext, CancellationToken cancellationToken) =>
+            HttpContext http, Guid playbookId, Guid[] documentIds, RunArguments? arguments, string? userContext, CancellationToken cancellationToken) =>
             throw new NotSupportedException("The matter-summary tool never starts an engine run.");
 
         public Task<PlaybookRunResults?> ReadResultsAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>

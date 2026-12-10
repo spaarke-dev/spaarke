@@ -203,9 +203,41 @@ export interface SendCommunicationOptions {
   fromMailbox?: string;
 }
 
-/** Successful send result. Extra BFF fields are discarded. */
-export interface SendCommunicationResult {
-  /** GUID of the created `sprk_communication` record. */
+/**
+ * One named document a Message was sent WITHOUT (messaging-communication-app-r4 task 004, FR-07). The message itself was
+ * sent; the composer shows the file as "not attached" and keeps it so the user can send it again.
+ */
+export interface IAttachmentNotAttached {
+  /** The `sprk_document` id the request named in `attachmentDocumentIds`. */
+  documentId: string;
+  fileName: string;
+  /**
+   * Why: `MESSAGE_NOT_RECORDED`, `ATTACHMENT_NOT_STORED`, `ATTACHMENT_DOWNLOAD_FAILED`, or a code the attachment store
+   * refused with (for example `ATTACHMENT_UPLOAD_FAILED`, `ATTACHMENT_TOO_LARGE`). An unknown code still means "not attached".
+   */
+  reason: string;
+}
+
+/**
+ * Successful result of a Message send. Other BFF fields are discarded.
+ *
+ * `communicationId` is absent when the server SENT the message but did not record it (the non-fatal record-create
+ * failure: a 2xx with `communicationId: null`). That is a sent message, not a failure: every named file is then in
+ * `attachmentsNotAttached` with reason `MESSAGE_NOT_RECORDED`. Resending would duplicate the message.
+ */
+export interface SendMessageResult {
+  /** GUID of the created `sprk_communication` record; absent when the message was sent without a record. */
+  communicationId?: string;
+  /**
+   * Message sends only: the named documents the message was sent without. Absent (not empty) when every file was
+   * attached, for every email send, and for a send with no attachment.
+   */
+  attachmentsNotAttached?: IAttachmentNotAttached[];
+}
+
+/** Successful send result (Email, or any send whose type is not known to be a Message). Other BFF fields are discarded. */
+export interface SendCommunicationResult extends SendMessageResult {
+  /** GUID of the created `sprk_communication` record. An Email send without one is an error, so it is always present. */
   communicationId: string;
 }
 
@@ -424,10 +456,18 @@ function resolveUrl(base: string | undefined): string {
  * console.log('Communication ID:', result.communicationId);
  * ```
  */
+export function sendCommunication(
+  opts: SendCommunicationOptions & { communicationType: 'message' },
+  client: ICommunicationApiClientOptions
+): Promise<SendMessageResult>;
+export function sendCommunication(
+  opts: SendCommunicationOptions,
+  client: ICommunicationApiClientOptions
+): Promise<SendCommunicationResult>;
 export async function sendCommunication(
   opts: SendCommunicationOptions,
   client: ICommunicationApiClientOptions
-): Promise<SendCommunicationResult> {
+): Promise<SendMessageResult> {
   const isMessage = opts.communicationType === 'message';
 
   // Email (default) keeps its original required-field contract exactly. Message (ACS Chat) only
@@ -441,7 +481,9 @@ export async function sendCommunication(
       throw new Error('sendCommunication: subject is required.');
     }
   }
-  if (typeof opts.body !== 'string' || (isMessage && !opts.body.trim())) {
+  // A Message with attachments may have no text (FR-08: an attachment-only message); one with neither is refused.
+  const hasAttachments = (opts.attachmentDocumentIds?.length ?? 0) > 0;
+  if (typeof opts.body !== 'string' || (isMessage && !opts.body.trim() && !hasAttachments)) {
     throw new Error('sendCommunication: body is required.');
   }
   if (!client.authenticatedFetch) {
@@ -521,9 +563,36 @@ export async function sendCommunication(
 
   const id = (payload['communicationId'] as string | undefined) ?? (payload['CommunicationId'] as string | undefined);
 
-  if (!id) {
+  // An Email without an id is an error (the caller cannot know whether it went out). A Message without one is a sent
+  // message the server did not record (2xx, `communicationId: null`): return it, so the caller shows "sent" (and the
+  // files as not attached) instead of a failure that invites a duplicate resend.
+  if (!id && !isMessage) {
     throw new Error('sendCommunication: response did not include communicationId.');
   }
 
-  return { communicationId: id };
+  const notAttached = parseNotAttached(payload['attachmentsNotAttached'] ?? payload['AttachmentsNotAttached']);
+  return {
+    ...(id ? { communicationId: id } : {}),
+    ...(notAttached ? { attachmentsNotAttached: notAttached } : {}),
+  };
+}
+
+/** The `attachmentsNotAttached` entries of a send response; anything malformed is skipped, an empty list is absent. */
+function parseNotAttached(raw: unknown): IAttachmentNotAttached[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: IAttachmentNotAttached[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const documentId = e['documentId'] ?? e['DocumentId'];
+    if (typeof documentId !== 'string' || !documentId) continue;
+    const fileName = e['fileName'] ?? e['FileName'];
+    const reason = e['reason'] ?? e['Reason'];
+    out.push({
+      documentId,
+      fileName: typeof fileName === 'string' ? fileName : '',
+      reason: typeof reason === 'string' ? reason : '',
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }

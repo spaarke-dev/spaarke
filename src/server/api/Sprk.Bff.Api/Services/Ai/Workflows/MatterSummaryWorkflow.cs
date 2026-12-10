@@ -58,6 +58,7 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// <para><b>ADR-015.</b> Logs carry ids, counts, error codes and timings, never row content.</para>
 /// <para>Non-sealed only for the ADR-032 kill-switch peer <see cref="NullMatterSummaryWorkflow"/> (compound AI gate OFF).</para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): runs inside the request; no fan-out, no timer.
 public class MatterSummaryWorkflow : ICodedWorkflow
 {
     /// <summary>The prompted Action that narrates the collected facts (<c>sprk_analysisaction.sprk_actioncode</c>).</summary>

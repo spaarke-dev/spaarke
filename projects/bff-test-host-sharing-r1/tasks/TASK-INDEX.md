@@ -13,8 +13,8 @@
 | 006 | Authoring template in tests and standards docs | 0 | ✅ [done] | 001, 002 | Group B | FULL | sonnet / high |
 | 005 | Host budget file and nightly comparison | 0 | ✅ [done] | 001, 002, 003, 004 | serial (workflow, host-budget.json) | FULL | sonnet / high |
 | 007 | Template and capability index in .claude files | 0 | ✅ [done] | 001, 002, 006 | serial (main session only, .claude/) | STANDARD | sonnet / high |
-| 008 | Phase 0 verification and PR | 0 | 🔄 [PR #4034 open, CI running] | 001–007 | serial | STANDARD | sonnet / high |
-| 010 | Pilot: OfficeVersionSave factory shared mode — **OWNER REVIEW GATE** | 1 | 🔲 [open] | 008 (merged) | serial (pilot) | FULL | opus / high |
+| 008 | Phase 0 verification and PR | 0 | ✅ [PR #4034 merged a71011d7ea] | 001–007 | serial | STANDARD | sonnet / high |
+| 010 | Pilot: OfficeVersionSave factory shared mode — **OWNER REVIEW GATE** | 1 | ✅ [done — owner approved 2026-12-10, PR #4041] | 008 (merged) | serial (pilot) | FULL | opus / high |
 | 011 | OfficeVersionSave email-attachments-add family | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |
 | 012 | OfficeVersionSave email re-save and email save family | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |
 | 013 | OfficeVersionSave suggested filing and collision family | 1 | 🔲 [open] | 010 (owner-approved) | Group C | FULL | sonnet / high |

@@ -133,6 +133,13 @@ public record PlaybookRunRequest
     public IReadOnlyDictionary<string, string>? Parameters { get; init; }
 
     /// <summary>
+    /// Task 061 (FR-24a): the run's arguments as the start validated them (typed when the playbook declares them). The engine still
+    /// substitutes <see cref="Parameters"/>; this is what the run record stores in <c>sprk_inputcontextjson</c> v1. <c>null</c> when the
+    /// entry did not validate them (the record then stores <see cref="Parameters"/> typed by the global allow-list).
+    /// </summary>
+    public PublicContracts.RunArguments? Arguments { get; init; }
+
+    /// <summary>
     /// Pre-loaded document context with extracted text.
     /// When provided, PlaybookOrchestrationService sets this on PlaybookRunContext.Document
     /// so all nodes share the same extracted text without re-downloading from SPE.
@@ -158,6 +165,16 @@ public record PlaybookRunRequest
     /// and only <see cref="IPlaybookOrchestrationService.ExecuteAppOnlyAsync"/> honours it: an HTTP run is always a person's.
     /// </summary>
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
+
+    /// <summary>
+    /// FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why a run no person started was started, recorded on its run row
+    /// (<c>sprk_triggersource</c>): the scheduler says <see cref="PlaybookRuns.PlaybookRunTriggerSource.Schedule"/>, app-only document
+    /// analysis says <see cref="PlaybookRuns.PlaybookRunTriggerSource.AppOnly"/>. Read only by
+    /// <see cref="IPlaybookOrchestrationService.ExecuteAppOnlyAsync"/> for a <see cref="PlaybookRunStartedBy.System"/> run; <c>null</c> or
+    /// <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/> there reads as <see cref="PlaybookRuns.PlaybookRunTriggerSource.System"/>.
+    /// A person's run is always <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>, whatever this says.
+    /// </summary>
+    public PlaybookRuns.PlaybookRunTriggerSource? TriggerSource { get; init; }
 
     /// <summary>
     /// spaarkeai-mcp-bff-api-r2 task 037a (owner decision D-037-engine): the <c>sprk_analysis</c> the run's result is saved to. Set ONLY by

@@ -4,7 +4,7 @@
     <title>Rebase PR #3213 and merge it with PR #3665</title>
     <phase>0b Docs pair</phase>
     <gate>blocked: owner approves PR #3665</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Docs and ADR text only; no code. ADR amendment wording needs review, so not MINIMAL.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -38,7 +38,7 @@
       <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/design.md</file>
     </relevant-files>
     <dependencies>
-      <dependency task="owner" status="pending">Owner approval of PR #3665 and a go per merge</dependency>
+      <dependency task="owner" status="met">Owner approval of PR #3665 and a go per merge</dependency>
     </dependencies>
   </context>
 

@@ -63,6 +63,9 @@ import {
   makeStyles,
   tokens,
   Button,
+  MessageBar,
+  MessageBarBody,
+  MessageBarActions,
   Toast,
   ToastTitle,
   ToastBody,
@@ -70,17 +73,39 @@ import {
   useId,
   useToastController,
 } from '@fluentui/react-components';
-import { authenticatedFetch } from '@spaarke/auth';
+import { authenticatedFetch, getAuthProvider } from '@spaarke/auth';
 import {
   ConversationWorkspace,
   ConversationView,
+  RichFilePreviewDialog,
   getCurrentUserId,
   createXrmNavigationService,
+  createXrmEmailComposeHandlers,
   openEmailRecord,
+  openInDesktopApp,
+  OPEN_IN_DESKTOP_FAILED_MESSAGE,
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
 } from '@spaarke/ui-components';
 import type { IConversationRendererProps } from '@spaarke/ui-components';
+import { AttachmentApiService } from '../../logic/attachments';
+import { useConversationAttachmentOpen } from '../../components/AttachmentPreview';
 import { useCommunicationArrivals, type ArrivalEvent } from './useCommunicationArrivals';
 import { getCommunicationArrivalsSubscribe } from './communicationArrivalsSeam';
+
+/**
+ * The host BFF base URL (host only) the already-initialised `@spaarke/auth` provider resolves relative URLs against.
+ * The shell is mounted without a `bffBaseUrl` prop (see the note at the `<ConversationWorkspace>` mount), so the
+ * widget reads it from the provider it already uses for `authenticatedFetch`. '' when auth is not initialised: the
+ * attach gate then stays off and Open uses relative URLs, which `authenticatedFetch` resolves.
+ */
+function resolveHostBffBaseUrl(): string {
+  try {
+    return getAuthProvider().getConfig().bffBaseUrl;
+  } catch {
+    return '';
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Styles — `makeStyles` at module scope (ADR-021: Fluent v9 semantic tokens
@@ -204,6 +229,49 @@ export const CommunicationsWorkspaceWidget: React.FC<CommunicationsWorkspaceWidg
   // mechanism, root CLAUDE.md §11).
   const navigationService = React.useMemo(() => createXrmNavigationService(), []);
 
+  // ── Message attachments (messaging-communication-app-r4 FR-10/FR-11, task 011) ──
+  // Host BFF base URL: read once from the initialised `@spaarke/auth` provider (see `resolveHostBffBaseUrl`).
+  const hostBffBaseUrl = React.useMemo(resolveHostBffBaseUrl, []);
+
+  // Open (FR-10): ALWAYS wired, never gated — a recipient can open a received attachment whatever the BFF flag says.
+  // `useConversationAttachmentOpen` wraps the shared `useAttachmentPreview`; the dialog is rendered below exactly as
+  // `EmailReadingAttachments` renders it (same inputs, same `closeOnOpenDesktopError`).
+  const attachmentApiService = React.useMemo(() => new AttachmentApiService(hostBffBaseUrl), [hostBffBaseUrl]);
+  const [openError, setOpenError] = React.useState<string | null>(null);
+  const { onOpenAttachment: openAttachment, dialogProps: attachmentDialogProps } = useConversationAttachmentOpen({
+    apiService: attachmentApiService,
+    apiBaseUrl: hostBffBaseUrl,
+    openInDesktopApp,
+    openInDesktopFailedMessage: OPEN_IN_DESKTOP_FAILED_MESSAGE,
+    logTag: 'CommunicationsWorkspaceWidget',
+    onOpenRecord: id => {
+      void (
+        navigationService.openRecordModal?.('sprk_document', id) ?? navigationService.openRecord('sprk_document', id)
+      );
+    },
+    onOpenDesktopError: setOpenError,
+    onOpenError: setOpenError,
+    // The error bar renders above the shell; close the modal preview so the message is not hidden behind it.
+    closeOnOpenDesktopError: true,
+  });
+  // A new open starts clean: the previous failure's bar is cleared before the next attempt.
+  const onOpenAttachment = React.useCallback(
+    (...args: Parameters<typeof openAttachment>): void => {
+      setOpenError(null);
+      openAttachment(...args);
+    },
+    [openAttachment]
+  );
+
+  // Attach (FR-11): the SAME upload and document-picker handlers the email composer gets in this environment
+  // (`createXrmEmailComposeHandlers`), passed to ConversationView ONLY once the BFF reports `messageAttachments: true`
+  // on its anonymous `GET /api/config`. Absent / failed / not yet loaded = false = no attach control at all.
+  const composeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl: hostBffBaseUrl }),
+    [hostBffBaseUrl]
+  );
+  const attachmentsEnabled = usePublicFeatureFlag(hostBffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
+
   // Right-pane renderer seam (see ConversationWorkspace.tsx module header
   // "Renderer seam") — wires the REAL `<ConversationView>` in, mounted (not
   // re-implemented) per root CLAUDE.md §11. Forwards the shell's
@@ -244,9 +312,14 @@ export const CommunicationsWorkspaceWidget: React.FC<CommunicationsWorkspaceWidg
         onOpenEmail={msg => {
           void openEmailRecord(msg.id, { single: true });
         }}
+        // Open a received attachment in RichFilePreviewDialog (FR-10) — never gated by the attach flag.
+        onOpenAttachment={onOpenAttachment}
+        // Attach menu (FR-11): both handlers only when the BFF flag is on; with neither, no attach control renders.
+        onUploadLocalAttachment={attachmentsEnabled ? composeHandlers.onUploadLocalAttachment : undefined}
+        onLookupRecord={attachmentsEnabled ? composeHandlers.onLookupRecord : undefined}
       />
     ),
-    [currentUserSystemUserId, navigationService]
+    [currentUserSystemUserId, navigationService, onOpenAttachment, attachmentsEnabled, composeHandlers]
   );
 
   // FR-22 awareness count as the ThreadList header accessory (round 3 item 3) —
@@ -270,6 +343,17 @@ export const CommunicationsWorkspaceWidget: React.FC<CommunicationsWorkspaceWidg
       {/* Awareness toaster — raises an info toast per consumed `communication-arrived` (signal-only). */}
       <Toaster toasterId={toasterId} position="top-end" />
 
+      {openError && (
+        <MessageBar intent="error" data-testid="attachment-open-error">
+          <MessageBarBody>{openError}</MessageBarBody>
+          <MessageBarActions>
+            <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={() => setOpenError(null)}>
+              Dismiss
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      )}
+
       <div className={styles.body}>
         {/* Record-less / workspace mode: no `regarding` prop — the all-mode
             thread list (FR-16) includes every thread the caller may see,
@@ -286,6 +370,8 @@ export const CommunicationsWorkspaceWidget: React.FC<CommunicationsWorkspaceWidg
           threadsHeaderAccessory={threadsHeaderAccessory}
         />
       </div>
+
+      {attachmentDialogProps && <RichFilePreviewDialog {...attachmentDialogProps} />}
     </div>
   );
 };

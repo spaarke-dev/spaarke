@@ -7,7 +7,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel |
 |-----|-------|-------|--------|--------------|----------|
-| 001 | Rebase PR #3213 and merge it with PR #3665 | 0b Docs pair | 🔲 [open] | gate: owner approves #3665 | — (main session) |
+| 001 | Rebase PR #3213 and merge it with PR #3665 | 0b Docs pair | ✅ [done] | gate: owner approves #3665 | — (main session) |
 | 010 | Console playbook picker runs via chat dispatch | 1 Defects | ✅ [done] | none | Group A |
 | 011 | Send to Index indexes without re-profiling | 1 Defects | ✅ [done] | none | Group A |
 | 012 | One writer for records-index documents | 1 Defects | ✅ [done] | none | Group A |
@@ -20,7 +20,7 @@
 | 025 | D7-2: intake's engine image takes engines only from src/accelerators | 2b D7 | ✅ [done] | none | Group B |
 | 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
-| 030 | Every run kind writes a run row with its trigger source | 3 Run record | 🔲 [open] | 013, 032; mcp-r2 agrees schema | — |
+| 030 | Every run kind writes a run row with its trigger source | 3 Run record | ✅ [done] | 013, 032; mcp-r2 agrees schema | — |
 | 031 | Run-row read rule: admins, starter, document access | 3 Run record | 🔲 [open] | 030 | — |
 | 032 | No empty analysis row; delete dead AI code | 3 Run record | ✅ [done] | none | Group B |
 | 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | ✅ [done] | none (stamp check first) | Group B |
@@ -35,7 +35,7 @@
 | 052 | Converge briefing on one component | 5 Pairs | 🔲 [open] | 021, 051 | Group D (serial) |
 | 053 | Deploy Phase 5 to dev and verify parity | 5 Pairs | 🔲 [open] | 050, 051, 052 | — (deploy, uac-r2) |
 | 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | ✅ [done] | none | — (main session) |
-| 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | 🔲 [open] | 013; tell mcp-r2 first | — |
+| 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | ✅ [done] | 013; tell mcp-r2 first | — |
 | 062 | "On behalf of" column on the run row | 6 Durable | 🔲 [open] | 031, 061; mcp-r2 agrees name | — |
 | 063 | Extract intake's runner core behind the contract | 6 Durable | 🔲 [open] | 001, 060, 061, 062; gate: intake-r1 Phase 1 closed, #3857 merged, intake-r1 agrees | — |
 | 064 | Scheduled playbook runs on the BFF runner | 6 Durable | 🔲 [open] | 063 | — |
