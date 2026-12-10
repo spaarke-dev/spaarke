@@ -162,6 +162,32 @@ public sealed class IntakeRunSubjectClassifierTests
         log.Should().NotContain("requester-asserted", "the requester of an untyped request asserted no type");
     }
 
+    [Fact]
+    public async Task ProcessAsync_AnUntypedRequestWhoseLaterNdaSubjectIsNotADocx_IsNotInferred_AndIsTriagedNoHarness_NeverRoutedToTheHarness()
+    {
+        var bed = new IntakeRunTestBed(requestType: null);
+        bed.TextReader.Setup(r => r.LocateSourceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, CancellationToken _) =>
+                new IntakeSourceFile(id, "drive-1", $"item-{id:N}", id == SecondDocumentId ? "Second NDA.pdf" : "Acme NDA.docx"));
+        bed.SeedDocument(SecondDocumentId);
+        bed.ClassifyAs(IntakeRunTestBed.DocumentId, "nda", 0.93);
+        bed.ClassifyAs(SecondDocumentId, "nda", 0.95);
+        var runId = await bed.CreateRunAsync(content: [IntakeRunTestBed.DocumentId, SecondDocumentId]);
+
+        var outcome = await bed.CreateHandler().ProcessAsync(IntakeRunTestBed.Job(runId), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var state = bed.Run(runId).State;
+        state.InferredRequestType.Should().BeNull("every subject goes to the inferred type's harness, and a .pdf NDA cannot be reviewed");
+        state.UntypedTriageCode.Should().Be(IntakeRunCodes.TriageNoHarness);
+        state.SubjectDocumentIds.Should().BeEmpty("an untyped request with no inferred type keeps no subjects beyond the door's own");
+        state.Route!.HarnessKey.Should().BeNull();
+        state.Route.TriageCode.Should().Be(IntakeRunCodes.TriageNoHarness);
+        bed.Harness.StepCalls.Should().BeEmpty();
+        bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
+        RequestTypeWrites(bed).Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData("not-an-agreement", IntakeRunCodes.TriageNotAgreement)]
     [InlineData("low-confidence", IntakeRunCodes.TriageLowConfidence)]

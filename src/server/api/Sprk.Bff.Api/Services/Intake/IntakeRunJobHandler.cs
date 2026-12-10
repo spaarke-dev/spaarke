@@ -404,7 +404,29 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 && c.Confidence >= threshold;
 
             // In filing order (the order the door named the content in). More than the cap is decided at Route (triage).
-            var subjects = fixedSubjects ?? state.ContentDocumentIds.Distinct().Where(IsRequestTypeDocument).ToList();
+            IReadOnlyList<Guid> subjects = fixedSubjects ?? state.ContentDocumentIds.Distinct().Where(IsRequestTypeDocument).ToList();
+            // Every subject of an untyped request goes to the inferred type's harness, so each must be a format it can review, not only
+            // subject 0 (a later .pdf classified as the same type would otherwise be held by the harness). One that is not: no inference,
+            // a person decides (no_harness), and the request keeps no subjects beyond the door's own.
+            if (untyped && inferredRequestType is { } subjectsToken)
+            {
+                foreach (var subjectId in subjects)
+                {
+                    if (await WhileHeartbeatingAsync(d, t => _classifier.IsReviewableAsync(subjectsToken, subjectId, t), ct).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+
+                    _logger.LogInformation("Intake run {RunId}: untyped request; a subject is not a format the {InferredRequestType} harness can review",
+                        d.RunId, subjectsToken);
+                    inferredRequestType = null;
+                    requestType = null;
+                    untypedTriageCode = IntakeRunCodes.TriageNoHarness;
+                    subjects = fixedSubjects ?? (IReadOnlyList<Guid>)Array.Empty<Guid>();
+                    break;
+                }
+            }
+
             // An untyped request with no inferred type asserted no type, so none of its subjects is recorded as asserted (it goes to triage).
             var asserted = untyped && inferredRequestType is null ? null : fixedSubjects?.Where(id => !IsRequestTypeDocument(id)).ToList();
             var first = subjects.Count > 0 ? subjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
@@ -1018,7 +1040,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// The one place the run classifies a document (task 021c-1), through the shared <see cref="IntakeSubjectClassifier"/> and its cache
     /// (task 021c-4), so the run and the external picker cannot disagree. Null when the document has no readable text, or when the request
     /// type has no classifier (its documents are never sent to the agreement classifier). An untyped request's documents always go to the
-    /// agreement classifier (owner decision 2026-12-10). <see cref="FeatureDisabledException"/> reaches the caller (the run is held).
+    /// agreement classifier (owner decision 2026-12-10). <see cref="FeatureDisabledException"/> reaches the caller: a typed request's run
+    /// is held; an untyped request's run goes to triage.
     /// </summary>
     private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, bool untyped, string? requestType, Guid documentId, CancellationToken ct)
     {
