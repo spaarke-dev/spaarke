@@ -1487,3 +1487,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Rollback 7fc6201c40 (C:/wtdep74).
   - The rules Official import hold is lifted (owner go in their session).
 - **2026-12-10: PR #4052** (test-only): the OrganizationMembershipReadTests junction-fault control uses the default timeout (a flake ebilling reported). Awaiting CI and the owner's merge go.
+- **2026-12-10: rules Official release 2027.Q1-full-draft imported on DEV** (11:18:21Z, owner go in rules-engine's session, after the candidate 75 GATE PASS). Verified read-only here: the ruleset and the bundle storedfile are owned by the Spaarke Product Content Owners team; the team has 0 members. The re-post returns alreadyApplied. No rules.evaluate enqueue yet; the smoke test is a separate owner OK.
