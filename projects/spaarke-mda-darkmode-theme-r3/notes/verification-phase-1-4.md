@@ -10,13 +10,15 @@ Cells: PASS / FAIL / KL (known limit) / n/a. Light-OS and Dark-OS are the emulat
 
 | Check | Light · OS light | Light · OS dark | Dark · OS light | Dark · OS dark |
 |---|---|---|---|---|
-| SC-1 switch placement | (theme-independent) | | | |
-| SC-2 stored `auto` → light | | | n/a | n/a |
-| SC-3 surfaces follow Spaarke, not OS | | | | |
-| SC-4 step headers | | | | |
-| SC-5 sync | (theme-independent) | | | |
-| SC-8 guards | (static) | | | |
-| SC-11 logo | | | | |
+| SC-1 switch placement | PASS (theme-independent) | | | |
+| SC-2 stored `auto` → light | PASS | PASS | n/a | n/a |
+| SC-3 surfaces follow Spaarke, not OS | PASS (SC-2 run) | PASS | PASS except D-046-1 | PASS except D-046-1 |
+| SC-4 step headers | PASS (OS dark) | | PASS (OS dark) | |
+| SC-5 sync | PASS (theme-independent; one-profile simulation) | | | |
+| SC-8 guards | PASS (static) | | | |
+| SC-11 logo | PASS (OS dark) | | PASS (OS dark) | |
+
+Cells left blank were not run separately: SC-3 shows that nothing Spaarke draws reads the OS mode, so SC-4 and SC-11 (which depend only on the Spaarke choice) were run once per Spaarke theme.
 
 ## SC-1 — switch placement
 
@@ -34,10 +36,6 @@ Live, 2026-12-10 (count of "Dark Mode" entries on the page's main command bar, v
 
 No table shows two. (A first pass counted a second bar on the Budget view; on a clean load that view has one command bar — the extra bar was the previous page still in memory during in-app navigation.)
 
-## SC-8 — guards
-
-`npx jest src/__tests__/themeGuards.test.ts` in `Spaarke.UI.Components`, 2026-12-10: 191 / 191 pass (1 suite). The ratchet fails on any new `prefers-color-scheme` outside `src/client/office-addins/**`, any `spaarke_theme`, or any local theme-detection function, and on any baseline entry that no longer violates; so a pass means no violation beyond the baseline. PASS.
-
 Subgrids (negative), 2026-12-10: every visible tab of the Matter main form (7 tabs, 9 subgrids) and the Organization main form (3 subgrids) was opened; each subgrid command bar and every subgrid "More commands" menu (9 opened) was searched for "Dark Mode": 0 found. PASS.
 
 Full-page code pages (toggle = a button labelled "Current theme: … Click to switch to …"):
@@ -51,6 +49,10 @@ Full-page code pages (toggle = a button labelled "Current theme: … Click to sw
 The Events custom page (`pagetype=custom&name=sprk_eventspage`) is not part of the Matter Management app on dev ("Page not found"); the full-page run used the web resource directly, which is the same page with no launch data. Seen in passing: the Events grid shows logical column names (already filed, #3486).
 
 SC-1: PASS.
+
+## SC-8 — guards
+
+`npx jest src/__tests__/themeGuards.test.ts` in `Spaarke.UI.Components`, 2026-12-10: 191 / 191 pass (1 suite). The ratchet fails on any new `prefers-color-scheme` outside `src/client/office-addins/**`, any `spaarke_theme`, or any local theme-detection function, and on any baseline entry that no longer violates; so a pass means no violation beyond the baseline. PASS.
 
 ## SC-2 — no "Auto"; stored `auto` renders light
 
@@ -82,3 +84,72 @@ SC-2: PASS.
 | EventCommands dialogs (FR-15) | n/a: held, not present on dev (rebuild-list §10 item 5) | | |
 
 **D-046-1 (defect, F-class: FR-06 / SC-3 not met in PCF portals).** In a PCF, `color-scheme` is set inline on the host's `FluentProvider` (`style={{ colorScheme }}`: the 8 `usePcfTheme` hosts, DocumentRelationshipViewer, FormWizardHost). Fluent renders dialogs, popovers and listboxes into a portal under `<body>`; the portal node copies the provider's class names (`applyStylesToPortals`, `@fluentui/react-provider` `useFluentProviderContextValues.js:31`, `@fluentui/react-portal` `usePortalMountNode.js:201`) but not its inline style. On a platform form the document root is the platform's (`normal`), so every Spaarke portal on a form computes `color-scheme: normal`. Seen: the in-app Create New Event wizard in Spaarke Dark — the dialog surface and its native `<input type="date">` (Due Date) compute `normal`, so the date control's calendar icon and picker draw with light-scheme colours on a dark field. Code pages are not affected (their page root carries the scheme; portals inherit). In Light the effect is nil (`normal` renders light). Fix: carry the scheme in a class on the provider (which Fluent copies to portals), in the shared hook, adopted by the 10 hosts.
+
+## SC-4 — step headers on two lines
+
+Render test `src/components/Wizard/__tests__/WizardStepHeader.test.tsx`, 2026-12-10: 4 / 4 pass (title is an `h2`, subtitle a `p`, neither inline).
+
+Live, 2026-12-10, wizards opened in-app from the Matter form (`__sprkInAppWizardOpener`), OS emulated dark. For every visible header: `h2` and `p` both `display: block`, and the subtitle's top is at or below the title's bottom.
+
+| Step header (component) | Wizard | Light | Dark |
+|---|---|---|---|
+| Add file(s) (CreateRecordWizard) | Create Event, To Do, Project | separate lines | separate lines |
+| Event Details (CreateEventStep) | Create Event | separate lines | separate lines (follow-on run) |
+| Report Card Details (CreateReportCardStep) | Create Report Card | separate lines | — |
+| To Do Details (CreateTodoStep) | Create To Do | — | separate lines; dialog rgb(41,41,41) |
+| Create Event (CreateEventFollowOnStep) | Create Project → Next Steps → Create Event | — | separate lines |
+
+SC-4: PASS. Each header was seen in at least one theme and the rule is theme-independent CSS; Report Card was not reopened in Dark.
+
+Seen in passing: in the follow-on step, "Create Event" and the embedded CreateEventStep's own "Event Details" header both show (two headers, one under the other). Not a theme defect; noted, not filed (the follow-on reuses the step as designed).
+
+## SC-11 — header logo
+
+| When | Theme | Logo |
+|---|---|---|
+| Fresh load (page reloaded by the enable rule, C04) | Dark | `sprk_spaarkelogoallwhite` |
+| After switching Dark → Light in the menu | Light | `sprk_SpaarkeBlackFullLogoSVG` |
+| After switching Light → Dark in the menu | Dark | `sprk_spaarkelogoallwhite` |
+| Fresh load | Light | `sprk_SpaarkeBlackFullLogoSVG` |
+
+SC-11: PASS.
+
+## SC-5 — sync (one-profile simulation)
+
+Deviation (recorded per the task): one browser profile, so "profile B" is the same profile with its local keys removed.
+
+1. Profile A: menu → Dark at 11:03:19Z. `sprk_userpreferences` theme row (type 100000003) = `dark`, `modifiedon` 11:03:19Z, written before the reload (C06). Earlier menu → Light was written at 11:02:45Z, one second after the click.
+2. Profile B: `spaarke-theme` and `spaarke-theme-changed-at` removed; Console opened. Result: the stored value became `dark` with stamp = the row's `modifiedon` (1796900599000), the shell reloaded with the dark flag, the Console rendered `color-scheme: dark` and its toggle read "Current theme: Dark theme". PASS.
+3. FR-11 reverse: local `light` stamped now (newer than the row) and a fresh load. The page stayed Light (no flag, black logo); the row stayed `dark` — the spec says a value read during sync is not written back. PASS.
+
+The table's entity set is `sprk_userpreferenceses` (logical name `sprk_userpreferences`).
+
+## Regression rows (`notes/regression-inventory.md`, every ✔)
+
+| Row | Check | Result |
+|---|---|---|
+| C02 | shell dark/light after a switch | PASS: flag added on Dark, removed on Light, shell follows (SC-11 runs) |
+| C03 | switch on views and forms; none on subgrids | PASS (SC-1) |
+| C04 | page with URL and storage disagreeing | PASS: storage `dark`, URL without flag → reload with the flag |
+| C05 | logo black/white after a switch and a fresh load | PASS (SC-11) |
+| C06 | two-profile check | PASS (SC-5) |
+| C07 | read from Dataverse on load; newer local wins | PASS (SC-5 steps 2–3) |
+| C08 | tab A change → tab B follows; display size still changes | PASS: two tabs on the Console; Console toggle in tab A → tab B's Console went Light live (rgb(255,255,255), toggle relabelled, no reload). `spaarke-display-size=large` in tab A → tab B `--sprk-ui-scale` 1 → 1.25; key removed → 1 (original state: no key) |
+| C09 | code-page rule | PASS (SC-2, SC-3) |
+| C10 | PCF rule | PASS (SC-3 on forms) |
+| C11 | external SPA toggle | n/a on dev: external SPA held (045 rebuild list) |
+| C12 | shared shells | PASS (SC-3), except D-046-1 for the in-app wizard's portal |
+| C14 | Console, Events page, one grid page | PASS: Console (SC-3, C08); Events page (SC-1); Communications grid page `sprk_communicationspage.html` light in Light (0 dark / 9 light, root `light`) and live to Dark on a change event (9 / 0, root `dark`) |
+| C15 | DocumentUploadWizard follows Dark | PASS (SC-3: 10 / 0, root `dark`) |
+| C16 | Communication form follows a change | PASS: menu → Dark on the Communication form; after the reload 59 dark / 4 light (shell + account menu only); Spaarke PCF inputs `color-scheme: dark` |
+| C17 | Matter form header follows Dark | PASS (SC-3: 86 / 4 platform) |
+| C18 | Windows high contrast applies to Matter header | Not runnable live: the browser pane cannot emulate `forced-colors`. Covered by `utils/__tests__/pcfThemeHost.test.ts` (high-contrast branch) and the FR-24 guard allow-list |
+| C20 | Document form viewer follows Light with OS dark | PASS (SC-3: 0 dark / 41 light) |
+| C21 | To Do dialog opens and saves; dark content; frame like other dialogs | Opens: PASS (record dialog via `navigateTo`, frame rgb(41,41,41), 24 dark / 2 light — the two are a platform control and the Tracking chip; no injected stylesheet). **Save not run**: a record save is a Dataverse write and needs the owner's go |
+| C22 | EventCommands dialog light with Spaarke Light and OS dark | n/a on dev: EventCommands dialogs held (045 rebuild list) |
+| C23 | SPA toggle; Teams tab | n/a on dev: external SPA held |
+| C26 | display size | PASS (under C08) |
+
+## Found in passing
+
+**D-046-2 (pre-existing, outside this project).** Required-field labels show two asterisks ("Project Name * *"). Fluent's `Field` with `required` adds its own marker, and these labels add a hand-written `' *'` too: `CreateProjectWizard/CreateProjectStep.tsx:526` (Project Name), `CreateMatterWizard/CreateRecordStep.tsx` `renderLabel` (Matter Name, line 630), and `LookupField/LookupField.tsx:624` (every required lookup, `<Field label={renderLabel()} required={required}>` at line 647). Introduced 2026-03-19 (d474e46df6). Seen in the Create New Project wizard on dev. Filed (see `defer-issues.md`).
