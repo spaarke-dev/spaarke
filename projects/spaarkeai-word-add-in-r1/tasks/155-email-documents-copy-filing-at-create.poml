@@ -4,7 +4,7 @@
     <title>Task 144 part 2: email documents created or linked after C exists copy C's filing in the same write</title>
     <phase>Phase 7: email filing alignment (task 144, owner 2026-12-04)</phase>
     <gate>after 154</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF .cs on six create/link paths; tags bff-api, dataverse.</rigor-reason>
     <model-tier>opus</model-tier>
