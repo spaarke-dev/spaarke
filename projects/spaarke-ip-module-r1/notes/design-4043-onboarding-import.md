@@ -62,3 +62,31 @@ A bulk load that writes `sprk_ipright` / `sprk_ipfamily` / `sprk_iprightlink` di
 1. uac-r2 rules on §5.
 2. Onboarding confirms §3 A fits task 037/070 (typed IP writer, plan order: families, then rights, then links).
 3. This project adds a task (R1, before onboarding 070) for the §3 A extraction. It's tracked on #4043.
+
+## 7. uac-r2 ruling (2026-12-10)
+
+**Option A is accepted.** One shared owner in `Spaarke.Dataverse`; B (bulk load on the BFF) and C (two owners) are rejected.
+
+1. **Migration identity on IP tables: yes in principle.** The exact grant goes back to uac-r2 as a role script before it's applied anywhere.
+   - **Tables:** only `sprk_ipfamily`, `sprk_ipright` and `sprk_iprightlink`, plus AppendTo on the IP reference tables they look up.
+   - **Privileges:** Create, Append and AppendTo. Read only as far as `HoldsAsync` and resumability need.
+   - **Not granted:** no Delete. No Write unless the resumable path provably needs it (name the calls). No Assign unless creating rows owned by the resolved team needs it on this platform; if so, prove it with one DEV create and report.
+   - **Script:** dry run by default, then `-Apply`, `-Verify` and `-Rollback`, with a role guard pinning the exact set.
+   - **BFF:** the system-principal refusal on IP tables stays on every BFF path. The exception lives only in the job's typed IP writer, behind `MigrationGuard` and a Released `sprk_importbatch`, with an IL caller guard (one call site).
+2. **Ownership:** the same `IRecordOwnershipResolver` rule as the BFF, through the shared library, failing closed. An imported row never stays owned by the migration identity; there's no fallback to the identity, the job or a default team. If ownership can't be resolved, the row is refused.
+3. **Secure families are refused on import in R1**, with the same refusal as storage. A row that would land in, or link to, a secure family is a row refusal, never skip-and-continue with a partial family.
+4. **Files:** the core-record rule, with nothing IP-specific beyond item 3. The import never writes Decision Records.
+
+**Import-only closed rights, accepted with these conditions:**
+- (a) A closed status only when the writer is the migration identity AND all landing columns are present AND the batch is Released.
+- (b) The BFF create and key-field paths keep refusing a non-routine close.
+- (c) A guard pins that the user path never reads the landing columns as permission.
+- (d) No BFF route accepts the landing columns from a user request body.
+- (e) Legacy numbers are kept only after `HoldsAsync` and the alternate key. A collision is a row refusal, never a renumber.
+
+**Gates before onboarding task 070:**
+- The shared-core move PR and the role script each go to uac-r2.
+- Applying any grant needs the owner's go in the applying session.
+- The ACME hold on the import-batch edge still applies.
+
+**Next:** onboarding confirms option A fits tasks 037 and 070. Then this project adds the extraction task through `/task-create`.
