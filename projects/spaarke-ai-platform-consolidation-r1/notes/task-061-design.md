@@ -1,6 +1,6 @@
 # Task 061 design: durable-workflow contract and typed run arguments (step 1)
 
-Draft for mcp-r2's agreement. No product code yet. Line numbers are at `d712ffa0f1`; the POML's have drifted (`IPlaybookRunAi.cs:288` → :304, `DetachedPlaybookRunner.cs:150/:285` → :171/:302, `PlaybookRunRecordStore.cs:536` → :605).
+Step 1 draft, agreed with mcp-r2 and intake-r1 on 2026-12-10. §9 records their answers and what changed while building steps 2–7. Line numbers are at `d712ffa0f1`; the POML's have drifted (`IPlaybookRunAi.cs:288` → :304, `DetachedPlaybookRunner.cs:150/:285` → :171/:302, `PlaybookRunRecordStore.cs:536` → :605).
 
 ## 1. Contract types (`Services/Ai/DurableWorkflows/DurableWorkflowContract.cs`)
 
@@ -140,3 +140,34 @@ There is no `tools/list` diff, so the conformance host is unaffected.
 | 5 | Guard and fixtures; `[WorkflowHost]` on the four workflows; `RunArgumentsStartValidationSeamTests.cs` (missing, undeclared, wrong type, on-behalf-of refused, v0 read, v1 refs only, MCP isError with no row or job, replay, NDA expressible); the sentinel test | 1.5 d |
 
 Total: about 4.5 days plus review. Publish-size delta about 0 (no package).
+
+## 9. Agreements and as-built changes (steps 2–7)
+
+**mcp-r2 answers (2026-12-10).**
+- Required change A is built. `ErrorOf(PlaybookRunAuthorization)` (`RunPlaybookTool.cs`) maps `ArgumentsInvalid` to `playbook.arguments.invalid` with 400, not the default 403. The text names the argument (cut to 64 characters with `Cut`) and the expected type, never the value, for example "The argument 'X' must be an Integer. Send the call again with a value of that type."
+- Q1: keep both codes. `playbook.parameter-rejected` is for the global allow-list; `playbook.arguments.invalid` is only for a mismatch with the declaration.
+- Q2: the Start node's ConfigJson is the declaration.
+- Q3: refuse. `FingerprintOf` is unchanged, with no normalisation.
+- Q4: `spaarke_list_playbooks` does not change in r1. The description (1,003 characters) and the input schema are unchanged, and a test pins both.
+
+**intake-r1 answers (2026-12-10).**
+- Approve is a skippable `PersonDecision` step, but not the final one: … → Persist → Approve → Return. It is skipped by returning `Completed` with no wait when `ApprovalRequired = false`. The wait's external id is the request or the run, never a job.
+- Persist, `CanHandle`, Return and the request stages stay intake-only.
+- Subjects run in sequence. Intake declares `BffRunner` with `Sequential`.
+- ADR-013 placement: the types intake will reference (step definition, outcome, result reference, context, definition, `IDurableWorkflow`, the run-argument types) are in `Services/Ai/PublicContracts/` (`DurableWorkflowContract.cs`, `RunArguments.cs`). The internals are in `Services/Ai/DurableWorkflows/` (`RunArgumentDeclarations.cs`, `RunInputContext.cs`). The adapter goes in `Services/Intake/**` in task 063.
+- The front-door mapping for 063 is in `task-061-notes.md`.
+
+**contracts-r2 review keys (coordinator, 2026-12-10).** On `work/specialist-legal-agents-contracts-r2` (not yet on master), `sprk_inputcontextjson` also carries `reviewType`, `reviewSide` and `reviewOperation`. These are top-level camelCase members (`JsonSerializerDefaults.Web`), written only when set, and its review, redline and key-term reads branch on them.
+- v1 keeps them at the top level with the same names and casing. `RunInputContext.Serialize(documentIds, arguments, StoredReviewKeys? review)` writes them.
+- `RunInputContext.Read(...).Review` reads them back for v0 and v1 rows.
+- Their reader ignores the members v1 adds, so it reads a v1 row unchanged. A seam test runs a copy of their reader on a v1 row.
+- After their merge: their `InputContext` write becomes `RunInputContext.Serialize(run.DocumentIds, run.Arguments, new StoredReviewKeys(run.ReviewType, run.ReviewSide, run.ReviewOperation))`, and `ReadInputContext` should delegate to `RunInputContext.Read`. The 061 edits to `PlaybookRunRecordStore.cs` are kept to the write line and one `Arguments` property, so theirs merges first with a one-line conflict.
+
+**Deviations from §1–§8.**
+1. **File placement.** The contract types are in `PublicContracts/`, not `DurableWorkflows/` (the ADR-013 answer above).
+2. **`IDurableWorkflow` does not extend `ICodedWorkflow`.** A BFF-runner or Durable Task step function has no `ExecuteAsync`. A workflow that also runs in a request implements both. The FR-26 guard scans implementers of either.
+3. **The signatures take `RunArguments?`.** Null means no arguments, so callers with none (the matter-summary tool) need no wrapper.
+4. **Declarations only narrow the global allow-list.** A Start-node name must already be allowed by `PlaybookParameterPolicy`. A record key takes its entity from the policy, a typed key keeps the policy's type and range, and a text key may narrow to token, integer, boolean or date. A name off the list is dropped and logged by name. Values render into app-only nodes, so a declaration never widens what a caller can send.
+5. **The Binding path validates too.** `StartBindingRunAsCallerAsync` validates against the Action's `sprk_inputschema` before the rights check, and passes the typed values to the coded workflow as `ArgumentsJson`. Previously that was always `"{}"`.
+6. **The FR-26 census is seven types.** The three AI-off stand-ins (`NullDailyBriefingCollector`, `NullDailyBriefingNarrator`, `NullMatterSummaryWorkflow`) subclass workflows. The attribute is not inherited, so each declares `InRequest`. Check (c) applies to `InRequest` as well as `BffRunner`, and none of the seven reaches a forbidden primitive.
+7. **Size cap.** If a document would go past 16 KiB, v1 writes `"argumentsOmitted": true` in place of the arguments and keeps the document ids.
