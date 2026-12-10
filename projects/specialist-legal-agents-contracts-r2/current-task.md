@@ -30,6 +30,7 @@
 ### Critical Context
 - **Merge gate.** No BFF code merges to master before umbrella task 031 is done; nothing under `Services/Intake/**` before intake's Phase 1 closes. Intake-approved facade changes still need the owner's merge go.
 - **Consolidation PR #4074** (their 030 + 061, not merged; waits on the run-row column on dev). Once on master: merge master here; in `PlaybookRunRecordStore.cs` write review rows through `DurableWorkflows.RunInputContext.Serialize(...)` (review fields stay top-level camelCase `reviewType`/`reviewSide`/`reviewOperation`) and make `ReadInputContext` call `RunInputContext.Read`. Tell consolidation before adding any field to sprk_inputcontextjson.
+- **Consolidation's task 031 PR** (after #4074; number to come): `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take a `ClaimsPrincipal caller` instead of the oid string. On that master merge, update the 7 calls in `EngineNodeRunStoreTests`. Our review reads (`GetOwnedReviewRunAsync`, route-code and conversation finders) are untouched and stay starter-only.
 - **Owner gates.** Every DEV write or deploy needs the owner's go; dev BFF deploys only through uac-r2.
 - **Pre-commit scan.** Run `pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1` before every commit.
 - **Full-suite noise.** Failures in unrelated web-host classes during full unit runs pass in isolation (machine load).
