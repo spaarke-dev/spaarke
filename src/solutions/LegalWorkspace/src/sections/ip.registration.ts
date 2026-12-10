@@ -11,7 +11,8 @@
  * (the widget's `XrmDataverseClient`), so Dataverse record access decides which rights a reader
  * sees and the grid counts only the rows it received (uac-r2 section 3c: nothing counts a record
  * the reader cannot access). Nothing here writes an IP table: "New" opens the IP create wizard
- * code page (`sprk_createiprightwizard`, task 042) and the BFF does the write.
+ * (`sprk_createiprightwizard`, task 042) and the BFF does the write. When the wizard closes the
+ * grid is refreshed (`refreshSignal`), so a right it created shows without a manual refresh.
  *
  * DEPLOYMENT REQUIREMENT: the `sprk_gridconfiguration` row `IP_CONFIG_ID` must exist in the
  * target environment. It ships in `scripts/seed-data/reference/sprk_gridconfiguration.json`
@@ -58,9 +59,24 @@ export async function openIpCreateWizard(): Promise<void> {
   }
 }
 
-/** Stable identity across renders (the grid rebuilds its command list when the handler changes). */
-const handleCreateNew = (): void => {
-  void openIpCreateWizard();
+/**
+ * The widget with the "New" handler that refreshes the grid once the wizard closes (task 042; the task 041 hand-over). The
+ * handler's identity is stable (the grid rebuilds its command list when it changes); the counter is the only thing that moves.
+ * A cancelled wizard refreshes too: one extra read, no state to reason about.
+ */
+const IpSectionContent: React.FC<{
+  configId: string;
+  pageSize?: number;
+  availableViews?: string[];
+}> = ({ configId, pageSize, availableViews }) => {
+  const [refreshSignal, setRefreshSignal] = React.useState(0);
+  const onCreateNew = React.useCallback((): void => {
+    void openIpCreateWizard().then(() => setRefreshSignal(n => n + 1));
+  }, []);
+  return React.createElement(DataverseEntityViewWidget, {
+    data: { configId, pageSize, availableViews, onCreateNew, refreshSignal },
+    widgetType: "ip-list",
+  });
 };
 
 export const ipRegistration: SectionRegistration = {
@@ -84,14 +100,10 @@ export const ipRegistration: SectionRegistration = {
       hideTitle: true,
       style: { overflow: "hidden" },
       renderContent: () =>
-        React.createElement(DataverseEntityViewWidget, {
-          data: {
-            configId: effectiveConfigId,
-            pageSize: instanceOverrides?.pageSize,
-            availableViews: instanceOverrides?.availableViews,
-            onCreateNew: handleCreateNew,
-          },
-          widgetType: "ip-list",
+        React.createElement(IpSectionContent, {
+          configId: effectiveConfigId,
+          pageSize: instanceOverrides?.pageSize,
+          availableViews: instanceOverrides?.availableViews,
         }),
     };
   },
