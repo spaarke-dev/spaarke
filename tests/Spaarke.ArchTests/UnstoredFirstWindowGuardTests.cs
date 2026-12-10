@@ -139,7 +139,7 @@ public class UnstoredFirstWindowGuardTests
 
     private static List<(string File, string Statement, string Site)> ScanTree()
         => SourceScan.ServerSourceFiles()
-            .SelectMany(f => ScanText(SourceScan.Relative(f).Replace('\\', '/'), File.ReadAllText(f)))
+            .SelectMany(f => ScanText(SourceScan.Relative(f).Replace('\\', '/'), SourceScan.ReadText(f)))
             .ToList();
 
     private static List<(string File, string Statement, string Site)> ScanText(string relativeFile, string rawText)

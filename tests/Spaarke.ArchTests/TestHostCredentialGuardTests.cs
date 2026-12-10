@@ -42,7 +42,7 @@ public class TestHostCredentialGuardTests
 
         foreach (var file in TestSourceFiles())
         {
-            var code = File.ReadAllText(file);
+            var code = SourceScan.ReadText(file);
 
             // Comment-only mentions are not declarations. Several files DESCRIBE using the real app
             // via WebApplicationFactory<Program> in prose while their fixture lives elsewhere; the
@@ -94,7 +94,7 @@ public class TestHostCredentialGuardTests
         // Guards against the vacuous pass: if TestsRoot were wrong or the enumeration empty, the rule
         // above would be green while checking nothing at all.
         var declaring = TestSourceFiles()
-            .Count(f => FactoryDeclaration.IsMatch(File.ReadAllText(f)));
+            .Count(f => FactoryDeclaration.IsMatch(SourceScan.ReadText(f)));
 
         Assert.True(declaring >= 40,
             $"Expected the tree to contain many WebApplicationFactory<Program> fixtures; found {declaring}. "

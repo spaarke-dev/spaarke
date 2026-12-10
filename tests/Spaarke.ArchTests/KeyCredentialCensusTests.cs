@@ -134,8 +134,8 @@ public class KeyCredentialCensusTests
     [Fact(DisplayName = "D13/T230b: every stamp key setting is refused by H13 (L2 StampKeySettingCatalog) and reported by the keyless proof")]
     public void EveryStampKeySetting_IsCatalogued_AndProbed()
     {
-        var catalog = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, L2CatalogFile));
-        var probes = string.Concat(ProbeFiles.Select(f => File.ReadAllText(Path.Combine(SourceScan.RepoRoot, f))));
+        var catalog = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, L2CatalogFile));
+        var probes = string.Concat(ProbeFiles.Select(f => SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, f))));
         var missing = new List<string>();
 
         foreach (var entry in Census.Where(e => e.StampResource))
@@ -199,7 +199,7 @@ public class KeyCredentialCensusTests
         var testProject = $"{Path.DirectorySeparatorChar}Sprk.Provisioning.ControlPlane.Tests{Path.DirectorySeparatorChar}";
         foreach (var file in SourceScan.ServerSourceFiles().Where(f => !f.Contains(testProject, StringComparison.Ordinal)))
         {
-            var sites = FindSites(File.ReadAllLines(file));
+            var sites = FindSites(SourceScan.ReadLines(file));
             if (sites.Count > 0)
             {
                 var name = Path.GetFileName(file);

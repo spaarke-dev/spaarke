@@ -130,7 +130,7 @@ public class PrivateMessageWriteGuardCensusTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             callers.AddRange(FindCallers(relative, lines));
             foreach (var (member, asksGuard) in MemberGuards(relative, lines))
                 members[member] = asksGuard;
@@ -255,7 +255,7 @@ public class PrivateMessageWriteGuardCensusTests
             var relative = SourceScan.Relative(file).Replace('\\', '/');
             if (!GuardedWithoutTheColumnRule.Any(m => m.File == relative))
                 continue;
-            foreach (var (member, asksGuard) in MemberGuards(relative, File.ReadAllLines(file)))
+            foreach (var (member, asksGuard) in MemberGuards(relative, SourceScan.ReadLines(file)))
                 members[member] = members.TryGetValue(member, out var seen) ? seen | asksGuard : asksGuard;
         }
 

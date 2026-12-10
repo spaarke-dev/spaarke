@@ -37,7 +37,7 @@ public class ServiceBusSenderGuardTests
                 continue;
             }
 
-            foreach (var (line, text) in FindDirectSenderCreations(File.ReadAllLines(file)))
+            foreach (var (line, text) in FindDirectSenderCreations(SourceScan.ReadLines(file)))
             {
                 offenders.Add($"{relative}:{line}: {text}");
             }
