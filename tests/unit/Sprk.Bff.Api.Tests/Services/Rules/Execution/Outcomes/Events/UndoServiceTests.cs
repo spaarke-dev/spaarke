@@ -25,18 +25,28 @@ public sealed class UndoServiceTests
 
     private static readonly Guid Right = Guid.Parse("40300000-0000-4000-8000-0000000000f1");
 
+    /// <summary>The BFF's own systemuser: the run rows it writes carry it as <c>createdby</c> and <c>modifiedby</c>.</summary>
+    private static readonly Guid App = Guid.Parse("40300000-0000-4000-8000-0000000000a1");
+
+    private static readonly Guid RunId = RunRecorder.RunIdFor(Completion, Right, EvaluateActionJobHandler.DefaultPassKey);
+
     private readonly Mock<IGenericEntityService> _dataverse = new();
-    private readonly Mock<RunRecorder> _runs = new(
-        Mock.Of<IGenericEntityService>(), Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
+
+    // The run is read by the real RunRecorder (uac-r2 access review F1: who wrote the row is part of the answer).
+    private readonly Mock<IGenericEntityService> _runRows = new();
 
     private Entity _action = EventOutcomeTestData.EngineRow(Completion);
     private readonly List<Entity> _created = [];
-    private RulesRunStatus? _runStatus = RulesRunStatus.Completed;
+    private Entity? _run = RunRow(RulesRunStatus.Completed);
 
     public UndoServiceTests()
     {
-        _runs.Setup(r => r.ReadAsync(RunRecorder.RunIdFor(Completion, Right, EvaluateActionJobHandler.DefaultPassKey), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => _runStatus is { } status ? new StoredRun(status, null) : null);
+        _runRows.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        _runRows.Setup(e => e.RetrieveAsync(RunRecorder.RunEntity, RunId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns(() => _run is { } row
+                ? Task.FromResult(row)
+                : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" })));
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
@@ -132,7 +142,7 @@ public sealed class UndoServiceTests
     [InlineData(RulesRunStatus.Failed)]
     public async Task BeforeTheCompletionsEvaluationHasCompleted_UndoIsPending_NeverAnEmptyReady(RulesRunStatus? status)
     {
-        _runStatus = status;
+        _run = status is { } s ? RunRow(s) : null;
 
         var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
 
@@ -140,7 +150,83 @@ public sealed class UndoServiceTests
             "what the queued evaluation will create is not known yet (review F1)");
     }
 
-    private UndoService Service() => new(_dataverse.Object, _runs.Object, NullLogger<UndoService>.Instance);
+    /// <summary>
+    /// uac-r2 access review F1: a team member can create, write and share run rows at Basic depth and the run id is predictable, so a
+    /// Completed run row they created, or one they changed after the job wrote it, is not evidence the evaluation completed.
+    /// </summary>
+    [Theory]
+    [InlineData("foreign-created")]
+    [InlineData("foreign-modified")]
+    [InlineData("created-on-behalf")]
+    [InlineData("no-creator")]
+    [InlineData("another-run")]
+    [InlineData("marked-tampered")]
+    [InlineData("foreign-other-job-type")]
+    public async Task ACompletedRunRowThisApplicationDidNotWriteAlone_IsRefused_NeverReady(string how)
+    {
+        _created.Add(Untouched(NextRenewal));
+        var person = new EntityReference("systemuser", Person);
+        switch (how)
+        {
+            case "foreign-created":
+                _run = RunRow(RulesRunStatus.Completed, createdBy: Person, modifiedBy: Person);
+                break;
+            case "foreign-modified":
+                _run = RunRow(RulesRunStatus.Completed, modifiedBy: Person);
+                break;
+            case "created-on-behalf":
+                _run = RunRow(RulesRunStatus.Completed);
+                _run["createdonbehalfby"] = person;
+                break;
+            case "no-creator":
+                _run = RunRow(RulesRunStatus.Completed);
+                _run.Attributes.Remove("createdby");
+                break;
+            case "another-run":
+                _run = RunRow(RulesRunStatus.Completed, stateRunId: Guid.Parse("40300000-0000-4000-8000-0000000000b1"));
+                break;
+            case "foreign-other-job-type":
+                _run = RunRow(RulesRunStatus.Completed, createdBy: Person, modifiedBy: Person);
+                _run[RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation - 1);
+                break;
+            default:
+                _run = RunRow(RulesRunStatus.Failed, errorCode: "rules.run.tampered");
+                break;
+        }
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.State.Should().Be(UndoState.Refused);
+        decision.Code.Should().Be("rules.undo.run_tampered");
+        decision.Rows.Should().BeEmpty("nothing is cancelled on the word of a run row the job did not write");
+    }
+
+    private UndoService Service() =>
+        new(_dataverse.Object, new RunRecorder(_runRows.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
+            NullLogger<UndoService>.Instance);
+
+    /// <summary>The completion's run row as the job writes it (job type 8, the run document, the application as creator and modifier).</summary>
+    private static Entity RunRow(RulesRunStatus status, Guid? createdBy = null, Guid? modifiedBy = null, Guid? stateRunId = null, string? errorCode = null)
+    {
+        var state = new RulesRunState
+        {
+            RunId = stateRunId ?? RunId,
+            ActionEventId = Completion,
+            RightId = Right,
+            PassKey = EvaluateActionJobHandler.DefaultPassKey,
+            AsOf = "2026-12-09",
+            EvaluatedAt = "2026-12-09T12:00:00Z",
+            Status = status,
+            ErrorCode = errorCode,
+        };
+        return new Entity(RunRecorder.RunEntity, RunId)
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
+            [RunRecorder.ResultColumn] = state.Serialize(),
+            ["createdby"] = new EntityReference("systemuser", createdBy ?? App),
+            ["modifiedby"] = new EntityReference("systemuser", modifiedBy ?? App),
+        };
+    }
 
     private static Entity Untouched(Guid id, params (string Column, object? Value)[] overrides)
     {

@@ -72,3 +72,35 @@ Known limits (K-class, for the independent pass or the owner):
 - **K1 (diagnostic cap).** `RunDiagnostics.Capped` keeps review items first and then informational ones, each in plan order, before taking the first 100; the size trim in `RulesRunState.Serialize` also reorders review-first before halving. The status is still decided on every diagnostic.
 - **Publish-size delta:** no package change (`git diff 60f1b380b0^ 60f1b380b0 -- '*.csproj' '*.props'` is empty; none since task 210's commit either), so no measured master build was made; task 401 adds about 1,200 lines of source in 9 files. Task 210's fresh-master measurement stands: branch HEAD 42.73 MB framework-dependent linux-x64 zipped, +0.035 MB for 210's BFF files; 401's source is the same order, so the total stays about 42.8 MB (under 55/60 MB). The CVE scan is not applicable (no package change).
 - **Shared-file edit for F1b:** `tests/Spaarke.ArchTests/ExternalDocumentNarrowingGuardTests.cs` (`GenericWritersThatUpdateNoDocument`): two entries, `RunRecorder::WriteGuardedAsync` and `RunRecorder::ResumeAsync` (they call `UpdateIfRowVersionMatchesAsync` on `sprk_processingjob` only, no document column). `RulesModule.Evaluation.cs` was not touched.
+
+## Access review F1 (uac-r2): the run row is not trusted
+
+**Threat.** Run rows (`sprk_processingjob`, job type 8) are owned by the source Action's team, and "Spaarke Office Add In User" grants Create, Read, Write, Delete and Share at Basic depth on that table. The run id is predictable (`RunIdFor`: Action + right + pass key). A team member could (a) pre-create the run as Completed, (b) edit `asOf`/`evaluatedAt` on an open or Failed run, (c) edit `runId` so the job wrote its result onto another run, or (d) delete the row.
+
+**Fix.**
+- **The payload is trusted; the row is not.** `RunRecorder.Verify` runs on every stored run `StartAsync`/`ResumeAsync` takes up (and in `ActionGoneAsync`). It refuses the run unless all of these hold:
+  - the row is intact: `createdby` and `modifiedby` are the BFF's own systemuser (`IGenericEntityService.GetCurrentIdentityIdAsync`, WhoAmI cached per connection, as `RuleSetService` and `RecordRepairPassJob` use it), and no `created/modifiedonbehalfby` is set;
+  - the stored run id, Action, right and pass key are the payload's;
+  - `asOf` and `evaluatedAt` parse;
+  - `asOf` equals the payload's, when the payload names one. The handler also uses the payload's as-of directly.
+- **Every guarded write refuses a row that is not intact.** This covers `FinishAsync`, `NoteAttemptFailureAsync` and the check before the hand-off to the executor. A foreign edit that lands between the read and the write changes the row version, so the re-read refuses it.
+- **Refused (`rules.run.tampered`, 18 characters).** `MarkTamperedAsync` writes the row Failed, with a state built from the payload, never the stored one. It overwrites a forged Completed. The delivery is Poisoned. A marked row is never taken up again and never completed: `Verify`/`EnsureWritable` refuse `IsMarkedTampered`. If the mark cannot be written, the delivery fails retryably, so the next delivery marks it.
+  - A person's row at the run id with another job type is refused as tampered and left unwritten.
+- **Genuine row, different as-of (`rules.run.payload_conflict`).** The delivery is Poisoned and the row is left as it is (it is the other job's run).
+- **UndoService.** It believes the run's status only when `RunRecorder.IsTrustedRunOf` holds: the row is intact, not marked, and is this completion's run. Any other row is Refused with `rules.undo.run_tampered`, never Ready. No row is still Pending.
+- **(d) Deleted row: re-created, never passed.**
+  - Deleted between deliveries: the next delivery creates the row anew, owned and app-stamped, and evaluates again. A redelivery that creates the row logs 50509 `RunRecreated`. Task 402's executor claims make the effects idempotent.
+  - Deleted during a delivery: the check before the hand-off finds no row and throws. The plan is not executed, the delivery fails retryably, and the next delivery re-creates the run.
+  - UndoService answers Pending while the row is gone.
+- **The 401 guarantees still hold.** Every write is conditional on the row version. Superseded deliveries change nothing. After the row exists, every fault ends Failed on the final delivery; a tampered row ends Failed `rules.run.tampered`.
+- **`CompletionActionEnqueuer` still has no caller**, only its DI registration.
+- **Tests.** `EvaluateActionJobHandlerTamperTests` covers (a), (a) with the Action gone, (a) with another job type, (b) open/Failed, (b) during the finish, (b) before the hand-off, the payload conflict, (c), (d) after completion, (d) during a delivery, and a normal run. `UndoServiceTests` has seven untrusted-run cases. The new tests fail before the fix; the existing 401 tests are unchanged and pass.
+
+**Known limits (K):**
+- **K** The `TraceFacts` in `sprk_result` (the plan's trace) are readable by the Action's owning team. This includes the facts of walled rights, which are read with `FactCaller.ForBackgroundRun()`. Share at Basic depth lets a team member widen that to anyone. The owner is set only once, at create, so a later Make Secure or re-filing does not narrow existing run rows (see the uac-r2 hand-off above).
+- **K** Task 213 changes the plan JSON and the plan hashes through the shared `Spaarke.Rules` core. A run completed before 213 holds a hash that a later evaluation of the same inputs will not reproduce (`PlanChangedOnRetry` is information only).
+- **K** Trust rests on one WhoAmI id. Switching the BFF's Dataverse identity (managed identity vs app registration, `Graph:ManagedIdentity:Enabled`), or a second host with the other identity on the same queue, makes earlier runs foreign. Open runs are then marked tampered, and UndoService refuses completions recorded before the switch. This fails closed. An allow-list of BFF application users would lift it.
+- **K** Anyone with Create on the table can block an evaluation by creating a row at the predicted id. The run is marked Failed and Poisoned for good, and the row stays the creator's. This fails closed. An HMAC run id or delete-and-recreate would lift it.
+- **K** Deleting the row moves `asOf`/`evaluatedAt` forward to the re-creating delivery's date when the payload names no `AsOfDate`. The only producer, `CompletionActionEnqueuer`, names none; stamping `AsOfDate` when it is wired closes this.
+- **K** `evaluatedAt` is not in the payload. It is protected by provenance and a parse check, not compared. The stored `FamilyId` is not compared either; it is not part of the run id, and the job uses the payload's.
+- **K** Generic app-only update paths (`UpdateRecordActionCore`, the playbook output mapping) do not refuse `sprk_processingjob`. An app-only write there would re-stamp `modifiedby`. No path a team member can reach was found. Registering the table writer-only in `RecordTableRules` would close it (defence in depth; not done here).

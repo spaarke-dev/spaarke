@@ -23,11 +23,22 @@ using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 
-/// <summary>An in-memory <c>IGenericEntityService</c> for the Action and run rows: create, update and retrieve by id, every call recorded.</summary>
+/// <summary>
+/// An in-memory <c>IGenericEntityService</c> for the Action and run rows: create, update and retrieve by id, every call recorded. Every write
+/// through the service is stamped as Dataverse does (<c>createdby</c>/<c>modifiedby</c> = the application, <see cref="AppIdentity"/>, which
+/// <c>GetCurrentIdentityIdAsync</c> answers); <see cref="PersonCreate"/> and <see cref="PersonWrite"/> are a team member's own writes.
+/// </summary>
 internal sealed class RunRowsFake
 {
+    /// <summary>The BFF's own systemuser.</summary>
+    public static readonly Guid AppIdentity = Guid.Parse("a99a0000-0000-4000-8000-000000000401");
+
+    /// <summary>A member of the Action's owning team, writing directly in Dataverse.</summary>
+    public static readonly Guid Person = Guid.Parse("bee00000-0000-4000-8000-000000000401");
+
     public RunRowsFake()
     {
+        Mock.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(AppIdentity);
         Mock.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] _, CancellationToken _) =>
             {
@@ -45,7 +56,7 @@ internal sealed class RunRowsFake
                     return Task.FromException<Guid>(new InvalidOperationException("Cannot insert duplicate key"));
                 }
 
-                Rows[entity.Id] = Clone(entity);
+                Rows[entity.Id] = Stamp(Clone(entity), AppIdentity, created: true);
                 Versions[entity.Id] = 1;
                 return Task.FromResult(entity.Id);
             });
@@ -58,7 +69,7 @@ internal sealed class RunRowsFake
                     return Task.FromException(NotFound());
                 }
 
-                Apply(row, fields);
+                Stamp(Apply(row, fields), AppIdentity);
                 Versions[id]++;
                 return Task.CompletedTask;
             });
@@ -82,7 +93,7 @@ internal sealed class RunRowsFake
                     return Task.FromException(new DBConcurrencyException("version mismatch"));
                 }
 
-                Apply(row, fields);
+                Stamp(Apply(row, fields), AppIdentity);
                 Versions[id]++;
                 return Task.CompletedTask;
             });
@@ -102,19 +113,46 @@ internal sealed class RunRowsFake
     /// <summary>Runs once, just before the next conditional update compares versions: another delivery writing in between.</summary>
     public Action? BeforeConditionalUpdate { get; set; }
 
-    /// <summary>Another delivery's write: sets <paramref name="fields"/> on the row and bumps its version.</summary>
+    /// <summary>Another delivery's write (the application's own): sets <paramref name="fields"/> on the row and bumps its version.</summary>
     public void ForeignWrite(Guid id, Dictionary<string, object> fields)
     {
-        Apply(Rows[id], fields);
+        Stamp(Apply(Rows[id], fields), AppIdentity);
         Versions[id]++;
     }
 
-    private static void Apply(Entity row, Dictionary<string, object> fields)
+    /// <summary>A team member's direct Dataverse update (Write at Basic depth): <c>modifiedby</c> becomes <see cref="Person"/>.</summary>
+    public void PersonWrite(Guid id, Dictionary<string, object> fields)
+    {
+        Stamp(Apply(Rows[id], fields), Person);
+        Versions[id]++;
+    }
+
+    /// <summary>A team member's direct Dataverse create (Create at Basic depth): <c>createdby</c> and <c>modifiedby</c> are <see cref="Person"/>.</summary>
+    public void PersonCreate(Entity row)
+    {
+        Rows[row.Id] = Stamp(row, Person, created: true);
+        Versions[row.Id] = 1;
+    }
+
+    private static Entity Apply(Entity row, Dictionary<string, object> fields)
     {
         foreach (var (column, value) in fields)
         {
             row[column] = value is DBNull ? null : value;
         }
+
+        return row;
+    }
+
+    private static Entity Stamp(Entity row, Guid by, bool created = false)
+    {
+        if (created)
+        {
+            row["createdby"] = new EntityReference("systemuser", by);
+        }
+
+        row["modifiedby"] = new EntityReference("systemuser", by);
+        return row;
     }
 
     private Entity Versioned(Entity copy, Guid id)

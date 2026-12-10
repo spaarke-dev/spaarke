@@ -18,8 +18,52 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// <param name="PriorStatus">The status the row held when this call found it (<see cref="RulesRunStatus.InProgress"/> for a new row).</param>
 public sealed record RunStart(Guid RunId, bool Created, RulesRunState State, RulesRunStatus PriorStatus);
 
-/// <summary>A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document) and its row version (the guard of every later write).</summary>
-public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null);
+/// <summary>Who wrote a run row, as its system columns say (uac-r2 access review F1). Only <see cref="Intact"/> is trusted.</summary>
+public enum RunIntegrity
+{
+    /// <summary>The creator or last modifier could not be read: not trusted (fail closed).</summary>
+    Unverified,
+
+    /// <summary>Created and last modified by this application's own Dataverse identity, never on behalf of anyone.</summary>
+    Intact,
+
+    /// <summary>Created by another identity (or on its behalf): the row is not this application's run.</summary>
+    ForeignCreated,
+
+    /// <summary>Created by this application, then modified by another identity (or on its behalf).</summary>
+    ForeignModified,
+}
+
+/// <summary>A run row as stored: its status, its parsed result document (null when the stored text is not a rules run document), its row version (the guard of every later write) and who wrote it.</summary>
+public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, string? RowVersion = null, RunIntegrity Integrity = RunIntegrity.Unverified)
+{
+    /// <summary>True only when this application alone created and modified the row.</summary>
+    public bool IsIntact => Integrity == RunIntegrity.Intact;
+
+    /// <summary>True when this application marked the run tampered (<see cref="RunRecorder.TamperedCode"/>): it is never taken up again.</summary>
+    public bool IsMarkedTampered => Status == RulesRunStatus.Failed && string.Equals(State?.ErrorCode, RunRecorder.TamperedCode, StringComparison.Ordinal);
+}
+
+/// <summary>
+/// The stored run cannot be trusted or disagrees with the job (uac-r2 access review F1). <see cref="MarkFailed"/>: the row is not this
+/// application's work (a foreign writer, or a state no delivery of this run could have written), so the job writes it Failed with
+/// <see cref="Code"/>; otherwise the row is left as it is (it is already marked, or it is a genuine run another job's payload disagrees with).
+/// </summary>
+public sealed class RulesRunRefusedException(Guid runId, string code, string reason, bool markFailed)
+    : InvalidOperationException($"Rules run {runId} refused ({code}, {reason}).")
+{
+    /// <summary>The run.</summary>
+    public Guid RunId { get; } = runId;
+
+    /// <summary>The stable code (<see cref="RunRecorder.TamperedCode"/> or <see cref="RunRecorder.PayloadConflictCode"/>).</summary>
+    public string Code { get; } = code;
+
+    /// <summary>A short fixed word for the log (never content).</summary>
+    public string Reason { get; } = reason;
+
+    /// <summary>True when the job must write the run Failed with <see cref="Code"/>.</summary>
+    public bool MarkFailed { get; } = markFailed;
+}
 
 /// <summary>What a guarded write of the run row did.</summary>
 public enum RunWriteOutcome
@@ -63,6 +107,13 @@ public sealed class RulesRunOwnerRefusedException(Guid runId, string refusalCode
 /// <para><b>Terminal status last.</b> The row is created InProgress; the terminal status and the result are one final update. A row left
 /// InProgress or Failed by an earlier delivery is taken up again by <see cref="StartAsync"/> (same row, same id); a Completed row is
 /// returned as it is and the handler does nothing more.</para>
+/// <para><b>The row is not trusted (uac-r2 access review F1).</b> The owning team can create, write, delete and share run rows directly in
+/// Dataverse, and the run id is predictable. So every read records who wrote the row (<see cref="RunIntegrity"/>: <c>createdby</c> and
+/// <c>modifiedby</c> against this application's own identity, <see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>, and no
+/// on-behalf-of writer). A run is taken up (<see cref="StartAsync"/>) only when the row is intact and its identity (run id, Action, right,
+/// pass key) is the job's and, when the job names one, its as-of is the job's (<see cref="Verify"/>); every guarded write refuses a row that
+/// is not intact. A refused row is written Failed <see cref="TamperedCode"/> (<see cref="MarkTamperedAsync"/>) and is never taken up or
+/// completed again. A deleted row is re-created by the next delivery (the run id is deterministic): a new evaluation, never a pass.</para>
 /// <para>§11: <i>Existing</i> - <c>IntakeRunStore</c> writes intake runs (job type 7) with a request lookup and a stage machine;
 /// <c>IProcessingJobService</c> maps Office saves. <i>Extension</i> - neither can hold a rules run (no request, no stages, one JSON
 /// result), and the Office service must not see these rows; the table is reused, not a new one. <i>Cost of doing nothing</i> - a retried
@@ -85,6 +136,16 @@ public class RunRecorder
     internal const string ErrorMessageColumn = "sprk_errormessage";
     internal const string PayloadColumn = "sprk_payload";
     internal const string ResultColumn = "sprk_result";
+    internal const string CreatedByColumn = "createdby";
+    internal const string ModifiedByColumn = "modifiedby";
+    internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
+    internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
+
+    /// <summary>The run row is not this application's work (a foreign creator or modifier, or a state no delivery wrote): the run is Failed and never completed.</summary>
+    public const string TamperedCode = "rules.run.tampered";
+
+    /// <summary>The run row is genuine but the job names another as-of date: this delivery is refused and the row is left as it is.</summary>
+    public const string PayloadConflictCode = "rules.run.payload_conflict";
 
     /// <summary>The characters <c>sprk_correlationid</c> holds.</summary>
     private const int CorrelationMaxLength = 36;
@@ -94,7 +155,8 @@ public class RunRecorder
     /// <summary>How many times a guarded write re-reads and retries when another delivery changed the row between its read and its write.</summary>
     private const int ConflictAttempts = 3;
 
-    private static readonly string[] ReadColumns = [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn];
+    private static readonly string[] ReadColumns =
+        [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn];
 
     private readonly IGenericEntityService _entities;
     private readonly IRecordOwnershipResolver _owners;
@@ -134,7 +196,15 @@ public class RunRecorder
     /// </summary>
     /// <exception cref="RulesRunOwnerRefusedException">No owner resolved for the Action; nothing was written.</exception>
     /// <exception cref="InvalidOperationException">A row with the run's id exists and is not a rules run.</exception>
-    public virtual async Task<RunStart> StartAsync(RulesRunState seed, string correlationId, CancellationToken ct)
+    /// <exception cref="RulesRunRefusedException">The existing row is not trusted or disagrees with <paramref name="seed"/> (<see cref="Verify"/>).</exception>
+    public virtual Task<RunStart> StartAsync(RulesRunState seed, string correlationId, CancellationToken ct) =>
+        StartAsync(seed, correlationId, asOfFromJob: false, ct);
+
+    /// <summary>
+    /// <see cref="StartAsync(RulesRunState, string, CancellationToken)"/>, where <paramref name="asOfFromJob"/> says the seed's as-of came
+    /// from the job (the payload named one), so an existing run must hold that same as-of.
+    /// </summary>
+    public virtual async Task<RunStart> StartAsync(RulesRunState seed, string correlationId, bool asOfFromJob, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(seed);
         var runId = seed.RunId;
@@ -142,7 +212,7 @@ public class RunRecorder
         var existing = await ReadAsync(runId, ct).ConfigureAwait(false);
         if (existing is not null)
         {
-            return await ResumeAsync(runId, existing, seed, ct).ConfigureAwait(false);
+            return await ResumeAsync(runId, existing, seed, asOfFromJob, ct).ConfigureAwait(false);
         }
 
         var owner = await _owners.ResolveOwnerAsync(
@@ -187,7 +257,7 @@ public class RunRecorder
                 throw;
             }
 
-            return await ResumeAsync(runId, raced, seed, ct).ConfigureAwait(false);
+            return await ResumeAsync(runId, raced, seed, asOfFromJob, ct).ConfigureAwait(false);
         }
     }
 
@@ -206,19 +276,34 @@ public class RunRecorder
             throw new ArgumentException("A finished run is Completed, CompletedWithDiagnostics or Failed.", nameof(state));
         }
 
+        return await WriteGuardedAsync(state.RunId, stored => !IsComplete(stored.Status), () => FinishFields(state), trustedOnly: true, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes the run Failed with <see cref="TamperedCode"/> (uac-r2 access review F1), whatever the row holds: the status a foreign writer
+    /// set (Completed included) is overwritten, and the result is <paramref name="seed"/> (built from the job's payload), never the stored
+    /// state. Conditional on the row version read, like every write. A marked run is never taken up again (<see cref="Verify"/>).
+    /// </summary>
+    public virtual async Task<RunWriteOutcome> MarkTamperedAsync(RulesRunState seed, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        seed.ResetForAttempt();
+        seed.Status = RulesRunStatus.Failed;
+        seed.ErrorCode = TamperedCode;
+        return await WriteGuardedAsync(seed.RunId, _ => true, () => FinishFields(seed), trustedOnly: false, ct).ConfigureAwait(false);
+    }
+
+    private Dictionary<string, object> FinishFields(RulesRunState state)
+    {
         var failed = state.Status == RulesRunStatus.Failed;
-        return await WriteGuardedAsync(
-            state.RunId,
-            stored => !IsComplete(stored.Status),
-            () => new Dictionary<string, object>
-            {
-                [ResultColumn] = state.Serialize(),
-                [ProgressColumn] = failed ? 0 : 100,
-                [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
-                [ErrorCodeColumn] = state.ErrorCode is { } code ? code : DBNull.Value,
-                [StatusColumn] = new OptionSetValue((int)(failed ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed)),
-            },
-            ct).ConfigureAwait(false);
+        return new Dictionary<string, object>
+        {
+            [ResultColumn] = state.Serialize(),
+            [ProgressColumn] = failed ? 0 : 100,
+            [CompletedColumn] = _time.GetUtcNow().UtcDateTime,
+            [ErrorCodeColumn] = state.ErrorCode is { } code ? code : DBNull.Value,
+            [StatusColumn] = new OptionSetValue((int)(failed ? ProcessingJobStatus.Failed : ProcessingJobStatus.Completed)),
+        };
     }
 
     /// <summary>
@@ -238,6 +323,7 @@ public class RunRecorder
                 [ResultColumn] = state.Serialize(),
                 [ErrorCodeColumn] = errorCode,
             },
+            trustedOnly: true,
             ct).ConfigureAwait(false);
     }
 
@@ -248,15 +334,22 @@ public class RunRecorder
     /// Reads the run, asks <paramref name="mayWrite"/> of what is stored, and updates it conditional on the row version that was read
     /// (<c>UpdateIfRowVersionMatchesAsync</c>, as task 305's <c>EngineEventWriter</c> does). A version mismatch (another delivery wrote between
     /// the read and the write) re-reads and asks again, up to <see cref="ConflictAttempts"/> times; a refusal is
-    /// <see cref="RunWriteOutcome.Superseded"/>.
+    /// <see cref="RunWriteOutcome.Superseded"/>. <paramref name="trustedOnly"/>: a row that is not intact, or that this application marked
+    /// tampered, is refused (<see cref="RulesRunRefusedException"/>) before <paramref name="mayWrite"/> is asked, so a status a foreign writer
+    /// set never decides a write and a marked run is never completed.
     /// </summary>
     private async Task<RunWriteOutcome> WriteGuardedAsync(
-        Guid runId, Func<StoredRun, bool> mayWrite, Func<Dictionary<string, object>> fields, CancellationToken ct)
+        Guid runId, Func<StoredRun, bool> mayWrite, Func<Dictionary<string, object>> fields, bool trustedOnly, CancellationToken ct)
     {
         for (var attempt = 0; attempt < ConflictAttempts; attempt++)
         {
             var stored = await ReadAsync(runId, ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"Rules run {runId} no longer exists.");
+            if (trustedOnly)
+            {
+                EnsureWritable(runId, stored);
+            }
+
             if (!mayWrite(stored))
             {
                 _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
@@ -282,8 +375,10 @@ public class RunRecorder
 
         throw new InvalidOperationException($"Rules run {runId} kept changing under this delivery; the write was not applied.");
     }
+
     /// <summary>The run's stored state and status; null when there is no such row. A row of another job type is a fault, not a run.</summary>
     /// <exception cref="InvalidOperationException">A row with this id exists and is not a rules run.</exception>
+    /// <exception cref="RulesRunRefusedException">A row with this id is not a rules run and was not written by this application alone (left as it is).</exception>
     public virtual async Task<StoredRun?> ReadAsync(Guid runId, CancellationToken ct)
     {
         Entity row;
@@ -296,23 +391,108 @@ public class RunRecorder
             return null;
         }
 
+        var integrity = IntegrityOf(row, await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false));
         if (row.GetAttributeValue<OptionSetValue>(JobTypeColumn)?.Value != (int)ProcessingJobType.RulesEvaluation)
         {
-            throw new InvalidOperationException($"Row {runId} exists in {RunEntity} but is not a rules run.");
+            // A person's row (or edit) at the run's id is tampering, not a fault a retry can clear; it is not ours to write either.
+            throw integrity == RunIntegrity.Intact
+                ? new InvalidOperationException($"Row {runId} exists in {RunEntity} but is not a rules run.")
+                : new RulesRunRefusedException(runId, TamperedCode, "job_type", markFailed: false);
         }
 
         var state = RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn));
         var status = state?.Status ?? StatusOfRow(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value);
         var version = row.RowVersion
             ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
-        return new StoredRun(status, state, version);
+        return new StoredRun(status, state, version, integrity);
     }
 
-    private async Task<RunStart> ResumeAsync(Guid runId, StoredRun existing, RulesRunState seed, CancellationToken ct)
+    /// <summary>Who wrote <paramref name="row"/>, against <paramref name="app"/> (this application's own systemuser). Fail closed.</summary>
+    internal static RunIntegrity IntegrityOf(Entity row, Guid app)
+    {
+        var createdBy = row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id;
+        var modifiedBy = row.GetAttributeValue<EntityReference>(ModifiedByColumn)?.Id;
+        if (app == Guid.Empty || createdBy is not { } creator || creator == Guid.Empty || modifiedBy is not { } modifier || modifier == Guid.Empty)
+        {
+            return RunIntegrity.Unverified;
+        }
+
+        if (creator != app || row.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is not null)
+        {
+            return RunIntegrity.ForeignCreated;
+        }
+
+        return modifier != app || row.GetAttributeValue<EntityReference>(ModifiedOnBehalfByColumn) is not null
+            ? RunIntegrity.ForeignModified
+            : RunIntegrity.Intact;
+    }
+
+    /// <summary>
+    /// Refuses a stored run this delivery may not take up (uac-r2 access review F1). Not intact, unreadable, an identity (run id, Action,
+    /// right, pass key) other than <paramref name="expected"/>'s, or an as-of or instant that does not parse: <see cref="TamperedCode"/>, and
+    /// the row is to be marked. Already marked tampered: <see cref="TamperedCode"/>, left as it is. A genuine run whose as-of differs from the
+    /// one the job names (<paramref name="asOfFromJob"/>): <see cref="PayloadConflictCode"/>, left as it is.
+    /// </summary>
+    /// <exception cref="RulesRunRefusedException">The run is refused.</exception>
+    internal static void Verify(Guid runId, StoredRun stored, RulesRunState expected, bool asOfFromJob)
+    {
+        EnsureWritable(runId, stored);
+        if (stored.State is not { } state)
+        {
+            throw new RulesRunRefusedException(runId, TamperedCode, "unreadable", markFailed: true);
+        }
+
+        if (!IsIdentityOf(state, runId, expected.ActionEventId, expected.RightId, expected.PassKey))
+        {
+            throw new RulesRunRefusedException(runId, TamperedCode, "identity", markFailed: true);
+        }
+
+        if (state.AsOf is not { } asOf || !NodaTime.Text.LocalDatePattern.Iso.Parse(asOf).Success
+            || state.EvaluatedAt is not { } at || !NodaTime.Text.InstantPattern.ExtendedIso.Parse(at).Success)
+        {
+            throw new RulesRunRefusedException(runId, TamperedCode, "instant", markFailed: true);
+        }
+
+        if (asOfFromJob && !string.Equals(asOf, expected.AsOf, StringComparison.Ordinal))
+        {
+            throw new RulesRunRefusedException(runId, PayloadConflictCode, "as_of", markFailed: false);
+        }
+    }
+
+    /// <summary>Refuses a row that is not intact (to be marked) or that is already marked tampered (left as it is).</summary>
+    /// <exception cref="RulesRunRefusedException">The run is refused.</exception>
+    internal static void EnsureWritable(Guid runId, StoredRun stored)
+    {
+        if (!stored.IsIntact)
+        {
+            throw new RulesRunRefusedException(runId, TamperedCode, stored.Integrity.ToString(), markFailed: true);
+        }
+
+        if (stored.IsMarkedTampered)
+        {
+            throw new RulesRunRefusedException(runId, TamperedCode, "marked", markFailed: false);
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="stored"/> is intact, not marked tampered, and is the run of this Action, right and pass key: the only run a
+    /// reader may take a status from (<c>UndoService</c>).
+    /// </summary>
+    internal static bool IsTrustedRunOf(StoredRun stored, Guid actionEventId, Guid rightId, string passKey) =>
+        stored.IsIntact && !stored.IsMarkedTampered && stored.State is { } state
+        && IsIdentityOf(state, RunIdFor(actionEventId, rightId, passKey), actionEventId, rightId, passKey);
+
+    private static bool IsIdentityOf(RulesRunState state, Guid runId, Guid actionEventId, Guid rightId, string passKey) =>
+        state.RunId == runId && state.ActionEventId == actionEventId && state.RightId == rightId
+        && string.Equals(state.PassKey, passKey, StringComparison.Ordinal);
+
+    private async Task<RunStart> ResumeAsync(Guid runId, StoredRun existing, RulesRunState seed, bool asOfFromJob, CancellationToken ct)
     {
         for (var attempt = 0; attempt < ConflictAttempts; attempt++)
         {
-            var (status, stored, version) = existing;
+            // The stored state is used only when this application wrote it and it is this job's run (uac-r2 access review F1).
+            Verify(runId, existing, seed, asOfFromJob);
+            var (status, stored, version, _) = existing;
             if (status != RulesRunStatus.Failed)
             {
                 return new RunStart(runId, Created: false, stored ?? seed, status);

@@ -17,8 +17,14 @@ internal static class UndoCodes
     /// <summary>The completion Action's evaluation has not completed: what it will create is not known yet, so nothing can be decided.</summary>
     internal const string EvaluationPending = "rules.undo.evaluation_pending";
 
+    /// <summary>
+    /// The completion's run row was not written by this application alone, is not that completion's run, or was marked tampered (uac-r2
+    /// access review F1): its status is not evidence that the evaluation completed, so nothing may be cancelled.
+    /// </summary>
+    internal const string RunTampered = "rules.undo.run_tampered";
+
     /// <summary>Every code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [NotEngineAction, Touched, EvaluationPending];
+    internal static readonly IReadOnlyList<string> All = [NotEngineAction, Touched, EvaluationPending, RunTampered];
 }
 
 /// <summary>How an undo was decided.</summary>
@@ -54,7 +60,9 @@ internal sealed record UndoDecision(UndoState State, IReadOnlyList<Guid> Rows, I
 /// of another column hides that edit from <c>modifiedby</c> (the External SPA PATCH of a name or description, a later engine restamp); it is
 /// seen only once task 404's per-field provenance (<c>sprk_fieldprovenance</c>) exists (hand-off to 404).</para>
 /// <para><b>Not before the evaluation has completed (review F1).</b> Until the completion Action's <c>rules.evaluate</c> run is Completed,
-/// what it will create is unknown, so the answer is <see cref="UndoState.Pending"/>, never an empty Ready.</para>
+/// what it will create is unknown, so the answer is <see cref="UndoState.Pending"/>, never an empty Ready. The run's status is believed only
+/// from a row the application alone created and modified that is this completion's run (<see cref="RunRecorder.IsTrustedRunOf"/>); any other
+/// row, or one the job marked tampered, is <see cref="UndoState.Refused"/> <see cref="UndoCodes.RunTampered"/> (uac-r2 access review F1).</para>
 /// <para><b>The cancel write is not here.</b> Cancelling writes the status triple, which has four server-side owners today (issue #3933 D1).
 /// The cancel waits for #3933's single owner (hand-off to 404 and the #3933 fix); this decision is what that write asks first. The IP renewal
 /// rows a completion raises through W3 (task 405) are the IP module's to undo.</para>
@@ -95,9 +103,29 @@ internal sealed class UndoService
         if (action.Count == 0 || !EngineEventColumns.IsEngineStamped(action[0]))
             return new UndoDecision(UndoState.Refused, [], [], UndoCodes.NotEngineAction);
 
-        // The completion's evaluation (the run CompletionActionEnqueuer enqueued: default pass) must be complete first.
-        var run = await _runs.ReadAsync(RunRecorder.RunIdFor(completionActionId, rightId, EvaluateActionJobHandler.DefaultPassKey), ct).ConfigureAwait(false);
-        if (run is null || !RunRecorder.IsComplete(run.Status))
+        // The completion's evaluation (the run CompletionActionEnqueuer enqueued: default pass) must be complete first. Its status is
+        // believed only from a row this application alone wrote and that is this completion's run (uac-r2 access review F1).
+        StoredRun? run;
+        try
+        {
+            run = await _runs.ReadAsync(RunRecorder.RunIdFor(completionActionId, rightId, EvaluateActionJobHandler.DefaultPassKey), ct).ConfigureAwait(false);
+        }
+        catch (RulesRunRefusedException)
+        {
+            // A person's row of another job type at the run's id.
+            run = new StoredRun(RulesRunStatus.Failed, null, null, RunIntegrity.Unverified);
+        }
+
+        if (run is null)
+            return new UndoDecision(UndoState.Pending, [], [], UndoCodes.EvaluationPending);
+        if (!RunRecorder.IsTrustedRunOf(run, completionActionId, rightId, EvaluateActionJobHandler.DefaultPassKey))
+        {
+            _logger.LogWarning("[RULES-UNDO] Undo of completion Action {ActionId} refused: its evaluation run row is not trusted ({Integrity}).",
+                completionActionId, run.Integrity);
+            return new UndoDecision(UndoState.Refused, [], [], UndoCodes.RunTampered);
+        }
+
+        if (!RunRecorder.IsComplete(run.Status))
             return new UndoDecision(UndoState.Pending, [], [], UndoCodes.EvaluationPending);
 
         var rows = await ReadAsync(EngineEventColumns.SourceAction, completionActionId, MaxRows + 1, ct).ConfigureAwait(false);
