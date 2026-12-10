@@ -12,7 +12,7 @@ Cells: PASS / FAIL / KL (known limit) / n/a. Light-OS and Dark-OS are the emulat
 |---|---|---|---|---|
 | SC-1 switch placement | PASS (theme-independent) | | | |
 | SC-2 stored `auto` → light | PASS | PASS | n/a | n/a |
-| SC-3 surfaces follow Spaarke, not OS | PASS (SC-2 run) | PASS | PASS except D-046-1 | PASS except D-046-1 |
+| SC-3 surfaces follow Spaarke, not OS | PASS (SC-2 run) | PASS | PASS (D-046-1 fixed, rechecked live 2026-12-10) | PASS (D-046-1 fixed, rechecked live 2026-12-10) |
 | SC-4 step headers | PASS (OS dark) | | PASS (OS dark) | |
 | SC-5 sync | PASS (theme-independent; one-profile simulation) | | | |
 | SC-8 guards | PASS (static) | | | |
@@ -79,7 +79,7 @@ SC-2: PASS.
 | Communication main form (Communication* PCFs, RegardingResolver) | 59 / 4 (platform + Copilot banner); Spaarke PCF inputs `color-scheme: dark` (5) | — | 0 / 62; Spaarke PCF inputs `light` (5) |
 | Console `sprk_spaarkeai` | — | 35 / 0, root `dark`, scroller `dark` | 0 / 33, root `light` |
 | Email `sprk_emailpage` | — | 14 / 0, root `dark` | (SC-2 run: 0 / 14, root `light`) |
-| In-app wizard (Create New Event, SprkModal from the Matter form) | 4 / 0 backgrounds — **but `color-scheme: normal` on the dialog and its inputs (D-046-1)** | same (D-046-1) | 0 / 3, light |
+| In-app wizard (Create New Event, SprkModal from the Matter form) | 4 / 0 backgrounds; first run `color-scheme: normal` on the dialog and its inputs (D-046-1). **Recheck after the deploy: portal carries `sprk-color-scheme-dark`; dialog surface and the text, date, combobox and textarea inputs all `dark`** | same | 0 / 3, light |
 | DocumentUploadWizard (navigateTo dialog) | — | 10 / 0, root `dark`; platform frame rgb(41,41,41) with the shell flag | 0 / 9, root `light` |
 | EventCommands dialogs (FR-15) | n/a: held, not present on dev (rebuild-list §10 item 5) | | |
 
@@ -138,19 +138,21 @@ The table's entity set is `sprk_userpreferenceses` (logical name `sprk_userprefe
 | C09 | code-page rule | PASS (SC-2, SC-3) |
 | C10 | PCF rule | PASS (SC-3 on forms) |
 | C11 | external SPA toggle | n/a on dev: external SPA held (045 rebuild list) |
-| C12 | shared shells | PASS (SC-3), except D-046-1 for the in-app wizard's portal |
+| C12 | shared shells | PASS (SC-3); the in-app wizard's portal is `dark` since the D-046 deploy |
 | C14 | Console, Events page, one grid page | PASS: Console (SC-3, C08); Events page (SC-1); Communications grid page `sprk_communicationspage.html` light in Light (0 dark / 9 light, root `light`) and live to Dark on a change event (9 / 0, root `dark`) |
 | C15 | DocumentUploadWizard follows Dark | PASS (SC-3: 10 / 0, root `dark`) |
 | C16 | Communication form follows a change | PASS: menu → Dark on the Communication form; after the reload 59 dark / 4 light (shell + account menu only); Spaarke PCF inputs `color-scheme: dark` |
 | C17 | Matter form header follows Dark | PASS (SC-3: 86 / 4 platform) |
 | C18 | Windows high contrast applies to Matter header | Not runnable live: the browser pane cannot emulate `forced-colors`. Covered by `utils/__tests__/pcfThemeHost.test.ts` (high-contrast branch) and the FR-24 guard allow-list |
 | C20 | Document form viewer follows Light with OS dark | PASS (SC-3: 0 dark / 41 light) |
-| C21 | To Do dialog opens and saves; dark content; frame like other dialogs | Opens: PASS (record dialog via `navigateTo`, frame rgb(41,41,41), 24 dark / 2 light — the two are a platform control and the Tracking chip; no injected stylesheet). **Save not run**: a record save is a Dataverse write and needs the owner's go |
+| C21 | To Do dialog opens and saves; dark content; frame like other dialogs | Opens: PASS (record dialog via `navigateTo`, frame rgb(41,41,41), 24 dark / 2 light — the two are a platform control and the Tracking chip; no injected stylesheet). **Save: PASS** (owner go 2026-12-10) — a new To Do "TEST 046 C21 To Do save (dark-mode verification)" saved from the dialog in Dark; title shows Saved, content stays dark; kept on dev as a TEST record. Console: a 400 from TrackingFieldTrio reading `sprk_issecure` on `sprk_todo` (found in passing, #4059) |
 | C22 | EventCommands dialog light with Spaarke Light and OS dark | n/a on dev: EventCommands dialogs held (045 rebuild list) |
 | C23 | SPA toggle; Teams tab | n/a on dev: external SPA held |
 | C26 | display size | PASS (under C08) |
 
 ## Found in passing
+
+**#4059 (pre-existing, unified-access-control-r2 code).** TrackingFieldTrio reads `sprk_issecure` on the To Do form; `sprk_todo` has no such column, so every To Do open makes a 400 call and logs a console error. It fails closed to named grants, which is right for a non-securable table; the cost is noise. Filed: DI-008, #4059.
 
 **D-046-2 (pre-existing, outside this project).** Required-field labels show two asterisks ("Project Name * *"). Fluent's `Field` with `required` adds its own marker, and these labels add a hand-written `' *'` too: `CreateProjectWizard/CreateProjectStep.tsx:526` (Project Name), `CreateMatterWizard/CreateRecordStep.tsx` `renderLabel` (Matter Name, line 630), and `LookupField/LookupField.tsx:624` (every required lookup, `<Field label={renderLabel()} required={required}>` at line 647). Introduced 2026-03-19 (d474e46df6). Seen in the Create New Project wizard on dev. Filed: DI-007, #4053.
 
@@ -163,3 +165,28 @@ The table's entity set is `sprk_userpreferenceses` (logical name `sprk_userprefe
 Matter form, Spaarke Dark, 2026-12-10: Spaarke providers that compute `color-scheme: normal` — the header field control (`sprk_matternumber`), TrackingFieldTrio (`cc_1774031976947`: a text input and three checkboxes `normal`), the Monitor field, and three VisualHost charts. These hosts resolve the theme but never set a scheme (the class-based `PcfThemeHost` hosts, SemanticSearchControl and RelatedDocumentCount, use `PCF_HOST_PROVIDER_STYLE`, which has none; MatterHeader, RecordHeader, TrackingFieldTrio, VisualHost and ScopeConfigEditor were kept unchanged, regression row C17). Visible effect is small (Fluent checkboxes and inputs draw their own surfaces), but FR-06 says every PCF host that resolves the theme through the shared module sets the scheme on the roots it controls. Disposition: extended (owner go 2026-12-10), commit f63b5f7a5c. `getColorSchemeClassName()` in UIC `utils/themeStorage.ts` returns a static class (`sprk-color-scheme-dark` / `-light`) backed by one injected style element, so class hosts need no hook; `usePcfTheme` returns the same class. Applied to RecordHeader, RecordSection, VisualHost, SpeDocumentViewer (viewer and host), ScopeConfigEditor (index and shell), SemanticSearchControl, RelatedDocumentCount, UpdateRelatedButton, TrackingFieldTrio and `PcfThemeHost`. MatterHeader was retired on master (#3095). Guard: theme rule 9 `pcf-color-scheme` (`src/__tests__/themeGuards.test.ts`) fails the build for a PCF `FluentProvider` without the class or with an inline `colorScheme`; 7 must-fire and 9 must-not-fire controls; it found one host the sweep missed (SpeDocumentViewerHost), fixed before commit. Tests: themeGuards, usePcfTheme, themeStorage, 323 pass.
 
 **Deploy (2026-12-10).** Master merged first (2c72bfa2f9; 167 commits, incl. bff-performance-r1). 18 PCFs rebuilt and imported; versions and results in the deploy table below. **Held: CommunicationConversationPanel** — dev runs 1.18.14 built from messaging-communication-app-r4 (tasks 011-013 and a config-read retry, not on master); a build from this branch would remove that work from dev. It gets the class when that branch reaches master and is redeployed. CommunicationTimeline and CommunicationTimelineRegarding were deployed by bff-performance-r1 today at 1.0.12 / 1.0.10 with code equal to this branch after the merge; they go out above those versions.
+
+| Solution | Version on dev | Import |
+|---|---|---|
+| CommunicationActionsSolution | 1.3.34 | PASS (retry: first run hit "another solution installing") |
+| CommunicationAttachmentsSolution | 1.3.10 | PASS |
+| CommunicationConnectionsSolution | 1.8.1 | PASS |
+| CommunicationMessageActionsSolution | 1.0.13 | PASS (retry) |
+| CommunicationTimelineSolution | 1.0.13 | PASS (retry) |
+| CommunicationTimelineRegardingSolution | 1.0.11 | PASS (retry) |
+| RegardingResolverSolution | 1.6.13 | PASS |
+| SpaarkeDocumentRelationshipViewer | 1.0.43 | PASS |
+| SpaarkeFormWizardHost | 1.0.1 | PASS |
+| RecordHeaderPcf | 1.1.17.0 | PASS |
+| RecordSectionPcf | 1.0.1.0 | PASS |
+| VisualHostSolution | 1.4.45 | PASS |
+| SpaarkeSpeDocumentViewer | 1.0.34 | PASS |
+| ScopeConfigEditorSolution | 1.3.3 | PASS |
+| SpaarkeSemanticSearch | 1.1.101 | PASS |
+| SpaarkeRelatedDocumentCount | 1.21.13 | PASS |
+| UpdateRelatedButtonSolution | 1.0.3 | PASS |
+| TrackingFieldTrioSolution | 1.0.74 | PASS |
+
+Each confirmed from Dataverse (solution version equals the ZIP, newest importjob progress 100). Build: commit 11b6c78312, all 18 `build:prod` PASS, no bundled React.
+
+**Live recheck (Matter form, 2026-12-10).** Dark: every Spaarke provider carries `sprk-color-scheme-dark` and computes `dark` — header (`sprk_matternumber`), FormWizardHost, TrackingFieldTrio, Monitor, the three VisualHost charts. The two providers without the class: the Power Apps application shell (Microsoft's, outside any Spaarke host) and the held CommunicationConversationPanel on `sprk_mattername` (root `dark` by its inline style). Light: the same providers carry `sprk-color-scheme-light` and compute `light`. In-app wizard: see SC-3.

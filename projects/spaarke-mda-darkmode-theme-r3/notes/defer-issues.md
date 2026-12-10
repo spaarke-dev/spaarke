@@ -44,3 +44,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 046 (Create New Project wizard on dev, Enter Info step).
 - **What**: `Field` with `required` adds Fluent's marker and the label adds a hand-written `' *'`: CreateProjectStep (Project Name), CreateRecordStep `renderLabel` (Matter Name), LookupField `renderLabel` (every required lookup). Pre-existing since 2026-03-19.
 - **r3 handling**: not a theme defect; filed, not fixed here.
+
+## DI-008 — TrackingFieldTrio reads `sprk_issecure` on To Do (2026-12-10)
+- **GitHub**: #4059
+- **Found by**: task 046 (C21 To Do save on dev).
+- **What**: `ensureSecureFlag` and the owner/BU read in `src/client/pcf/TrackingFieldTrio/index.ts` select `sprk_issecure` on any host table; `sprk_todo` has no such column, so each To Do open returns 400 and logs an error. Fails closed to named grants (the right outcome). Pre-existing since uac-r2 task 138.
+- **r3 handling**: not a theme defect; filed for uac-r2, not fixed here.
