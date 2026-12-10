@@ -268,7 +268,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2652 |
 | **Class** | Follow-up; blocked on unified-access-control-r2 task 198 reaching master |
 | **Failure** | `DirectMessageRecipient.ReadParticipantsAsync` deliberately duplicates the participant rule of `IDirectThreadAccessService.GetParticipantSystemUserIdsAsync`: the thread typed Direct; the user owner plus systemuser shares carrying the Read bit; a strict read. Two readers can drift, and then the stamp and the grant path would disagree on who a message's participants are. Fix: once 198 is on master, call the shared reader and delete the duplicate, keeping the stamp's tests passing |
-| **Status** | Open, unblocked 2026-12-10: uac-r2 task 198 is on master (the shared reader gates on Direct and reads Read shares strictly). The fix edits `DirectMessageRecipient`, which is call-only here, so it was offered to uac-r2 on 2026-12-10; this project edits it only on the owner's OK. |
+| **Status** | Handed to unified-access-control-r2 (2026-12-10, its answer). Unblocked (uac-r2 task 198 is on master), but it is duplication, not a defect: the private reader already gates on Direct and reads the owner and Read shares strictly. #2652 stays open on uac-r2's side, with the Read-bit and principal-type equivalence check as its precondition. This project does not edit `DirectMessageRecipient` (call-only). |
 ## DI-026 — Check that no strict Direct pair thread is Record-Anchored before the Direct settings go live
 
 | Field | Value |
