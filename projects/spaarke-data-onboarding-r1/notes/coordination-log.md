@@ -606,3 +606,4 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - (c) A `MigrationGuard`-scoped exception for the migration identity on IP tables, for rows of a Released batch.
 
 **Open, owner-level.** Does a historic non-routine close need one Decision Record per right (possibly thousands) or one record per batch?
+- **2026-12-10 update:** ip-module-r1 reopened DEF-18 as DEF-24, #4043, carrying our three points and (a)/(b)/(c). They agree (a) is the ADR-002 shape and will write the design note before our task 070. They are asking the owner about (b), and taking (c) to uac-r2: per the owner and uac-r2 (2026-12-09), only the ontology writer creates Decision Records, so a historic close may need that writer's identity even inside our job. Task 070 now holds on #4043 (POML dependency and TASK-INDEX row).

@@ -35,6 +35,7 @@
     <dependencies>
       <dependency task="015" status="pending">Invariant registry.</dependency>
       <dependency task="030" status="pending">Descriptor model, registry, metadata test, no-table-name ArchTest.</dependency>
+      <dependency task="ip-module-r1 DEF-24 (#4043)" status="pending">The IP write path for the migration load: (a) numbering Plan/HoldsAsync and the non-routine close plus Decision Record composition in `Spaarke.Dataverse`, one owner shared by the BFF routes and our job writer; (b) Decision Record granularity for historic closes (owner); (c) the migration identity on IP tables and who creates the Decision Record (uac-r2 ruling). Replaces DEF-18; ip-module writes the design note before this task runs. Hold on #4043.</dependency>
     </dependencies>
   </context>
 

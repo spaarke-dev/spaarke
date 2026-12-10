@@ -58,7 +58,7 @@
 | 064 | Retention lifecycle and SQL repository access | 4 | 🔲 [open] | 018, 020 | Group J | sonnet / high | STANDARD | startable after deps |
 | 065 | Deploy Phase 4 to DEV | 4 | 🔲 [open] | 039, 054, 060, 061, 062, 063, 064 | serial | sonnet / high | STANDARD | owner OK per live change; BFF via uac-r2 gate |
 | 066 | Measured rehearsal cutover (M-ON-1 to M-ON-12) | 4 | 🔲 [open] | 057, 065 | serial | opus / high | STANDARD | owner OK: customer-sized env |
-| 070 | IP table descriptors and invariants | 5 | 🔲 [open] | 015, 030, 040 | Group K | sonnet / high | FULL | **blocked**: ip-module schema stable; D-ON-23: `sprk_ipright` declares the IP trigger-policy facts |
+| 070 | IP table descriptors and invariants | 5 | 🔲 [open] | 015, 030, 040 | Group K | sonnet / high | FULL | **blocked**: ip-module schema stable; ip-module DEF-24 (#4043) write path for the migration load (numbering, historic closes, migration identity); D-ON-23: `sprk_ipright` declares the IP trigger-policy facts |
 | 071 | IP docket and docket-build contract test | 5 | 🔲 [open] | 056, 063, 070 | serial | sonnet / high | STANDARD | **blocked**: rules engine consumer exists |
 | 072 | Mid synthetic IP portfolio load | 5 | 🔲 [open] | 066, 071 | serial | sonnet / high | STANDARD | owner OK per live load |
 | 080 | Operator runbook, scripts and batch views | 6 | 🔲 [open] | 042, 046, 048, 065 | Group K | sonnet / high | STANDARD | startable after deps; D-ON-23: stages start only via 042's route; presets, Baselining confirm and four-eyes in the runbook |
