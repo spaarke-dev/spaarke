@@ -636,3 +636,14 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   - **Depth:** a Write grant would need a depth covering the owner teams.
   - **Plan order breaks `ip_required_link_missing`:** a right is created before its required link. We recommended checking it at validation over the staged batch, skipping it at create on the Migration path only, and having verify prove it after load.
   - Waiting on their answers before they scope the extraction task.
+- **2026-12-10, ip-module's answers** (from DEV metadata):
+  - **(b) Two lookup cycles:**
+    - `sprk_ipfamily.sprk_firstfilingrightid` → right, against `sprk_ipright.sprk_familyid` → family;
+    - `sprk_ipright.sprk_parentrightid`, a self-reference.
+    - No cycles on `sprk_iprightlink` or on the `sprk_regardingipfamily` stamp.
+    - So the second pass needs Write on those two columns only. ip-module sent uac-r2 a two-column-pinned updater with an IL guard and no ownerid.
+  - **(c)** No IP delta in R1.
+  - **Etag-skip:** ip-module asks us to take the etag-skip writer change anyway; recorded as a follow-up in current-task.
+  - **Required-link rule:** stays one pure core; its snapshot holds the right's links. The BFF fills it from Dataverse; our job fills it from Dataverse plus the batch's STAGED links (same Released batch). No bypass.
+  - **Rules not affected:** `ip_link_target_incomplete` and status derivation read nothing that loads later.
+  - **Next:** ip-module creates the extraction task after uac-r2 rules on ownership and Write.
