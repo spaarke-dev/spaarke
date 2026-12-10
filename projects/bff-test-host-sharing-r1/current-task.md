@@ -23,15 +23,11 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution / active step (checkpoint 2026-12-10, Phase 1 PRs open)
-Done: Phase 0 #4034, pilot 010 #4041 (owner-approved). Owner said 'Yes, start them' for 011–014; all four converted, reviewed, PRs open:
-- 013: PR #4092 — CI 47/47 green, no hidden shard failures. Waiting for merge OK (owner, or coordinator's 'merge when green').
-- 014: PR #4093 — review F2 fixed (identity-route host = deferral owned by task 032; 032 POML notes updated). CI running.
-- 012: PR #4094 — new OfficeVersionSaveOptionalSwapsHost (consolidated single optional-swap fixture). Needs OWNER OK on optional
-  override slots (FR-03 deviation) before merge. Overlaps #3987 on OfficeEmailSentDateTests.cs.
-- 011: PR #4095 — stacked on #4094 (merges claude/ths-p1-012); merge #4094 first.
-OWNER DECIDED 2026-12-10: optional override slots ALLOWED — rule in conversion-procedure §2 + decisions.md (commit 31a8268472 on #4094).
-CI: #4092 #4093 #4095 green (no hidden shard failures); #4094 re-running after the docs push. Merges wait on the owner or coordinator.
-This worktree is on branch claude/ths-bookkeeping (local commits only): TASK-INDEX 011–014 = PR numbers. After merges: mark ✅,
-POML status completed, push bookkeeping, remove ths-p1-* worktrees via scripts/worktree/Remove-WorktreeSafe.ps1, run
-pwsh scripts/check-task-status-drift.ps1 -Project bff-test-host-sharing-r1. word-add-in-r1 #3987 added the ChildAccessPermission budget row.
+## Parallel Execution / active step (checkpoint 2026-12-10, Phase 1 tasks 011–014 done)
+Done: Phase 0 #4034; pilot 010 #4041; 013 #4092 (9e61cabcb1); 014 #4093 (592c1adb72); 012 #4094 (1be9e35eb9); 011 #4095 (91a29d2b33).
+All merged on the owner's 'Yes, merge them' (2026-12-10). Phase 1 totals for 011–014: hosts 188 -> 33, same tests, leak checks IDENTICAL.
+Owner decision 2026-12-10: optional override slots allowed (conversion-procedure §2, decisions.md); reference OfficeVersionSaveOptionalSwapsHost.
+Follow-ups recorded: task 032 owns the OfficeAttachmentSaveNamingTests identity-route ratchet entry (convert, remove, budget 2 -> 1);
+task 023 must reset the virtual EmailFiling property (added by #3987) on the base Office factories.
+Next: the next 🔲 in TASK-INDEX (Phase 1 close-out / host-budget rows from notes/host-budget/010–014.md), task 060 not before 2026-12-16.
+
