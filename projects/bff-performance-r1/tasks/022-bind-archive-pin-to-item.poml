@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="bff-performance-r1">
+  <metadata>
+    <title>Bind the post-send archive pin to the sent drive item (issue #4044)</title>
+    <phase>2 Send tail</phase>
+    <gate>after 020/021 (merged in #3999)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF .cs on the send/archive path (bff-api) and a queued job payload contract</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Three scoped fixes named by file and line in #4044 with the existing pin code as the reference</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>serial</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>020, 021</deps>
+    <tags>bff-api, backend, testing, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Fix the three items of issue #4044 (filed by uac-r2 from a review of task 020's archive pin) in the BFF: keep exception text out of the pinned read's 502 detail; record the drive item id with each pinned version at send time and refuse when the row's item differs at job time; add unit tests for the pinned path's container refusal, the lifted total cap and the item mismatch.</prompt>
+  <role>SPAARKE platform developer on the BFF communication send path. Follow ADRs strictly.</role>
+  <goal>The post-send job archives an attachment only from the same drive item and version the send read; a different item is a refusal handled like an unreadable pinned version; no response detail carries exception text; unit tests cover the three behaviours.</goal>
+
+  <context>
+    <background>Read `gh issue view 4044` first. Code (line numbers on this branch): `CommunicationService.cs` — `OutboundAttachmentSource(DocumentId, DriveId, VersionId)` ~:5253; the send builds the job payload's `CommunicationPostSendAttachment(s.DocumentId, s.VersionId)` ~:4985; `DownloadSentAttachmentsAsync` ~:4360 passes `pinnedVersionIds` ~:4366; the download loop applies the pin ~:5532-5543 via `ReadPinnedVersionAsync` ~:5657 (its 502 detail with `ex.Message` is item 1); the lifted total cap is `pinnedVersionIds is null &amp;&amp; totalSize > MaxTotalAttachmentSizeBytes` ~:5514. Payload records: `CommunicationPostSendJobHandler.cs` ~:15-45 (`CommunicationPostSendAttachment`; a null `VersionId` already makes the job raise the archive bell instead of archiving copies). How a pinned version that cannot be read is refused today (409, the job bells at once) is the pattern for the new mismatch refusal; `CommunicationPostSendJobHandler` maps it as a permanent refusal (see commit 492e7aa2df). Every pinned byte read still runs `CheckAttachmentSourcesAsync` first; keep that order.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</file>
+      <file role="modify">tests/integration/data-mutation/Communication/CommunicationPostSendTests.cs (only if an existing test needs the new member)</file>
+      <file role="new">a unit test file under tests/unit/Sprk.Bff.Api.Tests/ next to the existing CommunicationService unit tests (find them first)</file>
+      <file role="canonical-reference">the existing pinned-version-unreadable 409 path in CommunicationService.cs and its handling in CommunicationPostSendJobHandler.cs</file>
+    </relevant-files>
+  </context>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row; the pin is `CommunicationPostSendAttachment` (CommunicationPostSendJobHandler.cs ~:40) and `OutboundAttachmentSource` (CommunicationService.cs ~:5253). The new member extends them; the new unit-test file joins the existing CommunicationService unit tests.</existing>
+    <extension>Yes: one optional member on the existing payload record and source record; no new type, seam or registration.</extension>
+    <cost-of-doing-nothing>A row repointed between send and job makes the job archive a version of a different file than the one sent (see #4044).</cost-of-doing-nothing>
+  </justification>
+
+  <constraints>
+    <constraint source="project">Payload compatibility: add `DriveItemId` as an OPTIONAL trailing member of `CommunicationPostSendAttachment` (default null). A queued payload without it (written before this deploy) is treated exactly like a null `VersionId` today: no copy archived from an unverifiable pin, the existing bell. Never fall back to version-only matching.</constraint>
+    <constraint source="project">At send time, record the item id the send actually read for each attachment, alongside the version. At job time, before reading bytes, compare the row's current item id with the recorded one; a mismatch is a refusal with the same status, code family and job handling (permanent, bell at once) as an unreadable pinned version. Log the document id and both item ids; the response/bell detail names no ids and no exception text.</constraint>
+    <constraint source="project">Item 1: remove `ex.Message` (and any other exception text) from every ProblemDetails `detail` on the pinned path; keep it in the structured log.</constraint>
+    <constraint source="project">No change to the container/row checks or their order; no new endpoint, job type, package, column or DI registration (NFR-05).</constraint>
+    <constraint source="project">Public repo: commit messages, notes and comments describe behaviour, not how to exploit anything (NFR-08). Name the issue as "see #4044", never a closing keyword.</constraint>
+    <constraint source="root CLAUDE.md §10">Measure the BFF publish-size delta against a fresh master build (short paths, Compress-Archive, matching file counts) and record it in the task notes.</constraint>
+    <constraint source="project">Work and commit on the current branch in this worktree; no checkout/switch, no stash, no push, no writes to dev/Azure/Dataverse/GitHub.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-007-spefilestore.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/bff-performance-r1/notes/task-020-notes.md</file>
+      <file>projects/bff-performance-r1/notes/p1-tail-parity.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read #4044, the pin code and its existing tests; find the existing CommunicationService unit-test fixture.</step>
+    <step order="2">Item 1: strip exception text from the pinned path's details.</step>
+    <step order="3">Item 2: record the item id at send; compare at job time; refuse on mismatch; handle payloads without it as an unverifiable pin.</step>
+    <step order="4">Item 3: unit tests (each fails before the change where a change is made): pinned-path container refusal; lifted total cap for a pinned read; item mismatch refused and mapped permanent; payload without item id archives no copy; 502 detail carries no exception text.</step>
+    <step order="5">Build the BFF (0 warnings), run the unit tests you added plus `CommunicationPostSend|CommunicationService|Archive|RouteCallBudget` and the ArchTests; measure publish size.</step>
+    <step order="6">Write projects/bff-performance-r1/notes/task-022-notes.md; update TASK-INDEX.md: change this task's status cell to `✅ [done]`; commit.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the send path cannot know the item id it read for some attachment source, STOP and report which source and why.</trigger>
+    <trigger>If no unit-test fixture can construct CommunicationService for the pinned path without a new seam or registration, STOP and report the options.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/ (new unit tests)</output>
+    <output type="docs">projects/bff-performance-r1/notes/task-022-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">No ProblemDetails detail on the pinned read path contains exception text; the log keeps it.</criterion>
+    <criterion testable="true">The job payload carries the item id per pinned attachment; a job whose row now points to another item refuses with the unreadable-pin status and is handled as permanent (bell at once, no retries).</criterion>
+    <criterion testable="true">A payload with a version but no item id archives no copy and raises the existing bell; never version-only matching.</criterion>
+    <criterion testable="true">Same item and version: the copy is archived exactly as before (existing integration tests pass unchanged).</criterion>
+    <criterion testable="true">Unit tests cover: container refusal on the pinned path, the lifted total cap for pinned reads, item mismatch, missing item id, detail without exception text.</criterion>
+    <criterion testable="true">Negative: container/row checks unchanged and still first; no new endpoint, job type, package, column or registration.</criterion>
+    <criterion testable="true">BFF builds with 0 warnings; publish-size delta recorded.</criterion>
+    <criterion testable="true">Test scope: the criteria above; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
