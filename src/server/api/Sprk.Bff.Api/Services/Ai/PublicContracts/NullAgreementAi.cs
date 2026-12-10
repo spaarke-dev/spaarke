@@ -88,6 +88,14 @@ public sealed class NullAgreementAi : IAgreementAi
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
+    public Task<AgreementObligationsResult> ExtractObligationsAsync(
+        AgreementObligationsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(ExtractObligationsAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
     private void LogDisabled(string method)
     {
         _logger.LogDebug(

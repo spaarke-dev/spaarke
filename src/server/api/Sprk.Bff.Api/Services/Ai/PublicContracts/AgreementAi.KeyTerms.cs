@@ -501,7 +501,7 @@ internal static partial class AgreementKeyTermsAssembler
 
     private static bool IsLine(string? value, int max) => value is not null && AgreementRedlineSummaryAssembler.IsCleanLine(value, max);
 
-    private static bool IsWellFormedUtf16(string value)
+    internal static bool IsWellFormedUtf16(string value)
     {
         try
         {
@@ -514,7 +514,7 @@ internal static partial class AgreementKeyTermsAssembler
         }
     }
 
-    private static string ReadRequiredString(JsonElement item, string name, string path)
+    internal static string ReadRequiredString(JsonElement item, string name, string path)
     {
         var element = item.GetProperty(name);
         return element.ValueKind == JsonValueKind.String ? ReadString(element, $"{path}.{name}") : throw Refuse($"{path}.{name}");
@@ -534,7 +534,7 @@ internal static partial class AgreementKeyTermsAssembler
     }
 
     /// <summary>A member name for a path: only a short plain token is echoed, anything else is hidden (a path is logged; the model's text must not be).</summary>
-    private static string SafeName(string name) =>
+    internal static string SafeName(string name) =>
         name.Length is > 0 and <= 30 && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') ? name : "member";
 
     private static AgreementOutputRefusal Refuse(string path) => new(AgreementAiException.OutputInvalid, path);

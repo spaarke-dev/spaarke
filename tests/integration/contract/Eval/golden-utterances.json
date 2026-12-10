@@ -2672,6 +2672,26 @@
         "dispatchAssertPhase": "P3",
         "activatedBy": "specialist-legal-agents-contracts-r2 task 022 (FR-19)"
       }
+    },
+    {
+      "caseId": "GU-156",
+      "family": "agreement-obligations",
+      "ucId": "UC-D-3",
+      "channel": "event",
+      "utterance": "the contracts obligation extraction proposes the obligations and deadlines one agreement's text states, each with a verified quote and a due date only when the agreement states one (specialist-legal-agents-contracts-r2 task 023 part A, FR-20)",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementObligations constant (added by specialist-legal-agents-contracts-r2 task 023 part A). A Linear AI Consumer, same shape as GU-155 agreement-key-terms: invoked server-side through IAgreementAi.ExtractObligationsAsync (the agreement-obligations Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiObligationsSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementObligationsActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "mcp-contract-review" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "agreement-obligations",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "specialist-legal-agents-contracts-r2 task 023 part A (FR-20)"
+      }
     }
   ]
 }

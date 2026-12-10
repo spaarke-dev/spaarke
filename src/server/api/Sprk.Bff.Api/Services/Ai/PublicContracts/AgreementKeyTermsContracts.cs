@@ -172,23 +172,7 @@ public static class AgreementKeyTermsLimits
     /// </remarks>
     public static int MaxColumnsPerRunFor(string agreementText)
     {
-        ArgumentNullException.ThrowIfNull(agreementText);
-        long letters = 0;
-        long beyondLatin = 0;
-        foreach (var rune in agreementText.EnumerateRunes())
-        {
-            if (Rune.IsLetter(rune))
-            {
-                letters++;
-                if (rune.Value > 0x024F)
-                {
-                    beyondLatin++;
-                }
-            }
-        }
-
-        // More than 5 %: beyondLatin / letters > 1 / 20.
-        return beyondLatin * 20 > letters ? MaxColumnsPerRunAnyScript : MaxColumnsPerRunLatin;
+        return AgreementOutputBudget.IsMostlyBeyondLatin(agreementText) ? MaxColumnsPerRunAnyScript : MaxColumnsPerRunLatin;
     }
 
     /// <summary>The longest position text of one column.</summary>
@@ -214,6 +198,38 @@ public static class AgreementKeyTermsLimits
 
     /// <summary>The longest note of a cell, the facade's own additions included.</summary>
     public const int MaxNoteChars = 160;
+}
+
+/// <summary>
+/// The one script classifier the output-ceiling bounds of this facade's extractions share (key-term columns per run, obligation proposals per run). Moved out of
+/// <see cref="AgreementKeyTermsLimits.MaxColumnsPerRunFor"/> unchanged so a second extraction does not copy it.
+/// </summary>
+internal static class AgreementOutputBudget
+{
+    /// <summary>
+    /// True when more than 5 % of the text's letters (<see cref="Rune.IsLetter"/>) are above U+024F (past Latin Extended-B): the text is then not read as Latin and the
+    /// one-token-per-character bound applies. A text with no letters counts as Latin.
+    /// </summary>
+    public static bool IsMostlyBeyondLatin(string agreementText)
+    {
+        ArgumentNullException.ThrowIfNull(agreementText);
+        long letters = 0;
+        long beyondLatin = 0;
+        foreach (var rune in agreementText.EnumerateRunes())
+        {
+            if (Rune.IsLetter(rune))
+            {
+                letters++;
+                if (rune.Value > 0x024F)
+                {
+                    beyondLatin++;
+                }
+            }
+        }
+
+        // More than 5 %: beyondLatin / letters > 1 / 20.
+        return beyondLatin * 20 > letters;
+    }
 }
 
 /// <summary>One column of a key-term extraction: what to take from the agreement, and how to show it.</summary>

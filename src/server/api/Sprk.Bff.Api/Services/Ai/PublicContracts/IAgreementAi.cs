@@ -139,4 +139,23 @@ public interface IAgreementAi
     Task<AgreementKeyTermsResult> ExtractKeyTermsAsync(
         AgreementKeyTermsRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs <see cref="ConsumerTypes.AgreementObligations"/> ONCE over one agreement's text and returns the obligations and deadlines it states as PROPOSALS
+    /// (specialist-legal-agents-contracts-r2 task 023 part A, FR-20, FR-03): a closed <see cref="AgreementObligationKinds"/> kind, a subject, who owes it, a calendar due date
+    /// only when the agreement states one (a relative rule goes in the due rule, never computed), the quote and clause that support it, a reason and a closed confidence.
+    /// The model tier is the caller's, passed on the run. The request is refused before any Action is resolved when the text is empty, malformed or over its bound, or the
+    /// party hint is blank, not one plain line or over its bound (<see cref="AgreementObligationsLimits"/>); nothing is cut to fit. The answer is checked strictly (closed
+    /// members, kinds and confidences, every member bounded, a real calendar date, a date or a rule on every time-bound kind, at most
+    /// <see cref="AgreementObligationsLimits.MaxProposalsPerRunFor"/> proposals), then each quote is checked against the agreement text: a proposal whose quote is not in the
+    /// text is DROPPED and only counted (<see cref="AgreementObligationsResult.DroppedCount"/>). The facade stores nothing and creates nothing: a proposal becomes an event only
+    /// through the caller's own confirmed path. The facade does not segment: a text with more obligations than one call takes is split by the caller, one call per segment.
+    /// </summary>
+    /// <exception cref="ArgumentException">The text is empty, not well formed or over its bound, the party hint is malformed or over its bound, or the tier is undefined (caller bugs; nothing ran).</exception>
+    /// <exception cref="AgreementAiException">
+    /// Binding missing, completion failed, or the output does not meet its contract (<see cref="AgreementAiException.OutputInvalid"/>). No partial result is ever returned.
+    /// </exception>
+    Task<AgreementObligationsResult> ExtractObligationsAsync(
+        AgreementObligationsRequest request,
+        CancellationToken cancellationToken = default);
 }
