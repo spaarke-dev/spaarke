@@ -1,0 +1,113 @@
+{
+  "description": "Shared parity cases for the quote check. One rule, two implementations: library_grid.check_quote (src/accelerators/core/engines/library_grid.py, Python, read by acclerator-r1's unittest in src/accelerators/core/engines/tests) and AgreementQuoteCheck (src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts, C#, read by AgreementQuoteCheckParityTests). Each case gives the RAW agreement text: a reader applies norm(text) first and then check_quote(quote, normed text), as library_grid does. text null means no text (the result is unchecked). expected is exactly verified, NOT FOUND or unchecked. Change a case only with both readers in the same PR (task 022, decisions 2026-12-10).",
+  "version": 1,
+  "cases": [
+    {
+      "id": "exact-match",
+      "quote": "The Supplier shall indemnify the Customer.",
+      "text": "12.1 The Supplier shall indemnify the Customer. 12.2 Other terms.",
+      "expected": "verified"
+    },
+    {
+      "id": "not-in-text",
+      "quote": "The Customer shall indemnify the Supplier.",
+      "text": "12.1 The Supplier shall indemnify the Customer.",
+      "expected": "NOT FOUND"
+    },
+    {
+      "id": "case-differs",
+      "quote": "THE SUPPLIER SHALL INDEMNIFY",
+      "text": "the supplier shall indemnify the customer",
+      "expected": "verified"
+    },
+    {
+      "id": "curly-single-quotes",
+      "quote": "the Supplier’s liability",
+      "text": "the Supplier's liability is capped",
+      "expected": "verified"
+    },
+    {
+      "id": "curly-double-quotes",
+      "quote": "“Confidential Information” means",
+      "text": "\"Confidential Information\" means any information",
+      "expected": "verified"
+    },
+    { "id": "backtick-fold", "quote": "the Customer`s data", "text": "the Customer's data", "expected": "verified" },
+    {
+      "id": "acute-accent-not-folded-nfkc-decomposes-it-first",
+      "quote": "the Supplier´s data",
+      "text": "the Supplier's data",
+      "expected": "NOT FOUND"
+    },
+    {
+      "id": "en-and-em-dash-fold",
+      "quote": "30–60 days — at the latest",
+      "text": "30-60 days - at the latest",
+      "expected": "verified"
+    },
+    {
+      "id": "minus-sign-fold",
+      "quote": "a rate of −2 percent",
+      "text": "a rate of -2 percent",
+      "expected": "verified"
+    },
+    {
+      "id": "nbsp-and-spaces-collapse",
+      "quote": "within  thirty (30)   days",
+      "text": "payable within thirty (30)\n days of invoice",
+      "expected": "verified"
+    },
+    {
+      "id": "nfkc-fullwidth-and-ligature",
+      "quote": "ﬁnal ＡＣＣＥＰＴＡＮＣＥ",
+      "text": "final acceptance of the deliverables",
+      "expected": "verified"
+    },
+    {
+      "id": "three-dot-ellipsis",
+      "quote": "The Supplier shall ... within thirty days",
+      "text": "The Supplier shall, at its own cost, re-perform the services within thirty days.",
+      "expected": "verified"
+    },
+    {
+      "id": "unicode-ellipsis",
+      "quote": "The Supplier shall … within thirty days",
+      "text": "The Supplier shall, at its own cost, re-perform the services within thirty days.",
+      "expected": "verified"
+    },
+    {
+      "id": "bracketed-ellipsis",
+      "quote": "The Supplier shall [...] within thirty days",
+      "text": "The Supplier shall, at its own cost, re-perform the services within thirty days.",
+      "expected": "verified"
+    },
+    {
+      "id": "parts-out-of-order",
+      "quote": "within thirty days ... The Supplier shall",
+      "text": "The Supplier shall re-perform the services within thirty days.",
+      "expected": "verified"
+    },
+    {
+      "id": "one-part-missing",
+      "quote": "The Supplier shall ... within ninety days",
+      "text": "The Supplier shall re-perform the services within thirty days.",
+      "expected": "NOT FOUND"
+    },
+    {
+      "id": "edge-punctuation-stripped",
+      "quote": "\"capped at the fees paid;\"",
+      "text": "liability is capped at the fees paid in the prior 12 months",
+      "expected": "verified"
+    },
+    { "id": "all-punctuation-quote", "quote": "... ; ,", "text": "any text at all", "expected": "unchecked" },
+    { "id": "empty-quote", "quote": "", "text": "any text at all", "expected": "unchecked" },
+    { "id": "null-text", "quote": "The Supplier shall indemnify", "text": null, "expected": "unchecked" },
+    {
+      "id": "four-dots-leave-no-extra-part",
+      "quote": "governed by the laws of England....",
+      "text": "This Agreement is governed by the laws of England and Wales.",
+      "expected": "verified"
+    },
+    { "id": "inner-punctuation-kept", "quote": "fees paid; and", "text": "fees paid, and", "expected": "NOT FOUND" }
+  ]
+}
