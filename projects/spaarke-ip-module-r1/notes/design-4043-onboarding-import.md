@@ -90,3 +90,28 @@ A bulk load that writes `sprk_ipright` / `sprk_ipfamily` / `sprk_iprightlink` di
 - The ACME hold on the import-batch edge still applies.
 
 **Next:** onboarding confirms option A fits tasks 037 and 070. Then this project adds the extraction task through `/task-create`.
+
+## 8. Onboarding confirmation (2026-12-10): option A fits tasks 037 and 070, on four conditions
+
+These come from onboarding's invariant registry contract (`projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md` §2 and §4 on `work/spaarke-data-onboarding-r1`, signed off by uac-r2 and field-mapping).
+
+1. **Shapes.** Each moved IP core is either `Check(RowValues, WriteContext, IReferenceSnapshot) -> Accept | Reject(code, column, reason)` or `Derive(...) -> Proposed(column -> value)[] | Reject`.
+   - Cores are pure: no I/O, no clock, no randomness. Every read is a fact in a snapshot loaded before the run.
+   - A core that can't decide rejects with `...undecided` and never accepts.
+   - The BFF fills a one-row snapshot; the job fills a batch snapshot.
+   - Derivations run before checks, in `RecordCreationService` pipeline order, which a guard test pins.
+   - Reject codes keep their names (for example `ip_number_collision`) and stay stable.
+2. **Numbering.** The cores don't call `HoldsAsync`. Instead this project provides the snapshot-filling read: normalised numbers already held, scoped to the batch's families and offices. A pure core then decides `ip_number_collision`.
+   - The alternate key stays the write-time backstop; a key fault is a row refusal.
+   - In-batch duplicates are onboarding's check (their task 034), keyed on `IpNumberNormalizer`, which must stay **public and stable**.
+3. **Ownership.** `RecordOwnershipResolver` does NOT move. The job calls an existing BFF admin route, which calls `ResolveOwnerAsync` unchanged (ADR-052). That route refuses secure answers.
+   - IP tables must be added to the lineage the route accepts.
+   - **This differs from uac-r2 ruling 2 ("through the shared library"). uac-r2 must confirm the admin route satisfies it.**
+4. **Closed-on-import.** It's keyed on `WriteContext.Principal = Migration(identity, batchId, approver, mappingVersion)` together with the landing columns, never on landing columns alone. The guard that the user path never reads landing columns as permission is the must-fire.
+
+**Load order:** families, then rights, then links comes from onboarding's descriptor order. Nothing is needed from this project.
+
+**Next:**
+- uac-r2 confirms condition 3.
+- This project creates the extraction task with `/task-create`. Scope: move the IP Check/Derive cores and the numbering plan into `Spaarke.Dataverse` in the registry-contract shapes; add the held-numbers snapshot read; keep `IpNumberNormalizer` public; add the IP tables to the owner-resolution admin route's lineage, if uac-r2 agrees.
+- Onboarding task 070 holds on #4043 until that task lands.
