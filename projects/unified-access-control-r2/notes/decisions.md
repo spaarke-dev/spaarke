@@ -1465,3 +1465,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - ArchTests 3297/3298. The one failure is test-only: master's new host-sharing ratchet (#4034) flags the live-only specialist spike test; specialist told.
   - Focused unit tests 1145/1145; the rules owner tests 23/23.
   - Awaiting the owner's deploy go for the exact SHA.
+- **2026-12-10: IP 023 reviews of the fix round and slice C.**
+  - **Fix round** (5cac58521b..29757160ec), two F findings:
+    - F3: the IL guard keys callers by name, so a nested same-name method or an overload bypasses it (proved by a probe). Key by full signature and add controls.
+    - F4: Commit ignores RelatedEntities, KeyAttributes and Parameters; refuse them.
+    - K2: rollback removes only what -Apply added.
+    - K1: Decision Record columns are unchecked (pinned caller only); recorded.
+  - **Slice C** (70e7f32cea..5cac58521b): no F. StatusIsStored can't be set by a caller; the create refusal is server-only ids; no unnarrowed Decision Record reader.
+    - K1/K2/K3 are notes and test-name fixes, plus preferably refusing before the family is created.
+  - One fix commit to come; re-check that diff.
