@@ -77,7 +77,7 @@ public sealed class ReleaseImporterTests
 
         await rig.ImportAsync();
 
-        rig.Files.OwnerContexts.Should().Contain(c => c.ChildEntityLogicalName == "sprk_ruleset" && c.CallerObjectId == RulesStoreRig.CallerOid);
+        rig.Files.OwnerContexts.Should().Contain(c => c.ChildEntityLogicalName == "sprk_ruleset" && c.OfficialRulesRelease && c.CallerObjectId == null && c.RequestedBy!.ObjectId == RulesStoreRig.CallerOid);
         rig.RuleSets.Only().GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(StoredFileRig.TeamId);
     }
 
@@ -282,6 +282,19 @@ public sealed class ReleaseImporterTests
 
         result.ErrorCode.Should().Be(ReleaseImportErrors.Retired);
         rig.RuleSets.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Import (Q-700-1): the release row and its bundle file are asked the Official release question (the root's product content team), never the caller's")]
+    public async Task OwnerQuestions_AreTheOfficialReleaseQuestion()
+    {
+        var rig = new RulesStoreRig();
+
+        var result = await rig.ImportAsync();
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        rig.Files.OwnerContexts.Should().HaveCount(3, "the release row, then its bundle and manifest files");
+        rig.Files.OwnerContexts.Should().OnlyContain(c => c.OfficialRulesRelease && c.CallerObjectId == null && c.CallerSystemUserId == null);
+        rig.Files.OwnerContexts.Select(c => c.ChildEntityLogicalName).Should().Equal("sprk_ruleset", "sprk_storedfile", "sprk_storedfile");
     }
 
     [Fact(DisplayName = "Import: no owner for the release row (the caller's business unit cannot own it) refuses with the resolver's own code and writes nothing")]

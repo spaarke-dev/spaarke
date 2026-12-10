@@ -1148,6 +1148,36 @@ public sealed record RecordOwnershipContext
     };
 
     /// <summary>
+    /// spaarke-rules-engine-r1 Q-700-1 (owner 2026-12-10, uac-r2 conditions): the question for a row of an OFFICIAL rules release —
+    /// Spaarke product content — answered by the product content owner team in the ROOT business unit
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.ProductContentOwnerTeam"/>), never by the caller's business unit, any
+    /// parent, the root's default team, the importing administrator or the application user. A refusal when that team cannot be
+    /// used (<see cref="RecordOwnerRefusal.ProductContentOwnerTeamUnresolved"/>).
+    /// </summary>
+    /// <remarks>
+    /// The ONLY way to set <see cref="OfficialRulesRelease"/> (its setter is private to this type, so a <c>with</c> elsewhere cannot).
+    /// Two callers, pinned by <c>OfficialRulesReleaseOwnerCallerGuardTests</c>: <c>ReleaseImporter</c> (the release row, Official
+    /// scope only) and <c>StoredFileService.CreateOfficialRulesReleaseFileAsync</c> (the bundle file), which only the importer calls.
+    /// The question names no parent and no caller; the resolver refuses one that has gained either.
+    /// </remarks>
+    /// <param name="table"><c>sprk_ruleset</c> or <c>sprk_storedfile</c> (<see cref="RecordOwnershipResolver.ProductContentTables"/>).</param>
+    /// <exception cref="ArgumentException"><paramref name="table"/> is not one of those two.</exception>
+    internal static RecordOwnershipContext ForOfficialRulesRelease(string table)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        var name = table.Trim().ToLowerInvariant();
+        if (!RecordOwnershipResolver.ProductContentTables.Contains(name))
+            throw new ArgumentException($"'{table}' is not an Official rules release table.", nameof(table));
+        return new RecordOwnershipContext { ChildEntityLogicalName = name, OfficialRulesRelease = true };
+    }
+
+    /// <summary>
+    /// Q-700-1: the question is an Official rules release row's (<see cref="ForOfficialRulesRelease"/>, the only setter). The resolver
+    /// answers it with the product content owner team in the root, before any other rule.
+    /// </summary>
+    internal bool OfficialRulesRelease { get; private init; }
+
+    /// <summary>
     /// The owner is the given user's business-unit team; used when a row is owned on behalf of a person who is not the
     /// caller (D-134: a personal To Do's Assigned To). No parent is named, so the resolver answers through its unfiled
     /// path (<see cref="UnfiledOwnership.ActingUserTeam"/>) with <paramref name="systemUserId"/> as the user.
@@ -2053,6 +2083,15 @@ public static class RecordOwnerRefusal
     /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus"/>).</summary>
     public const string RestrictedContentOwnerTeamUnresolved = "record_owner_restricted_content_team_unresolved";
 
+    /// <summary>spaarke-rules-engine-r1 Q-700-1: an Official rules release row's product content owner team cannot be used — no
+    /// single root business unit, or the named team is missing, ambiguous, outside the root or has a member
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.ProductContentOwnerTeamStatus"/>), or the question was not the release
+    /// importer's own. Nothing is written; an administrator creates or repairs the team. HTTP 409.</summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="RestrictedContentOwnerTeamUnresolved"/>, which
+    /// names the customer unit's team. (2) Extension — one more code in the set every writer already renders. (3) Cost of doing
+    /// nothing — a refused release would name the customer team, which is not the cause and is not what an operator must fix.</remarks>
+    public const string ProductContentOwnerTeamUnresolved = "record_owner_product_content_team_unresolved";
+
     /// <summary>
     /// #2468 / #2471 follow-up: a document's primary parent is a communication, and whether that communication is filed
     /// under anything cannot be decided — the communication, or the thread it sits in, did not come back.
@@ -2586,6 +2625,19 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     public static bool IsRestrictedContentTable(string? table) =>
         !string.IsNullOrWhiteSpace(table) && RestrictedContentTableSet.Contains(table.Trim());
 
+    /// <summary>
+    /// spaarke-rules-engine-r1 Q-700-1 (owner 2026-12-10, uac-r2 conditions): the two tables of an Official rules release — the
+    /// release row and its bundle file — whose rows the release importer, and only it, owns to the product content owner team in the
+    /// ROOT business unit (<see cref="RecordOwnershipContext.ForOfficialRulesRelease"/>). Both are hard-deny tables; for every
+    /// other question about them the restricted-content rule is unchanged, so an answer in the root still refuses.
+    /// <c>config/product-content-owner-role.json</c> lists exactly these (<c>ProductContentOwnerRoleGuardTests</c>).
+    /// </summary>
+    private static readonly HashSet<string> ProductContentTableSet = new(
+        ["sprk_ruleset", "sprk_storedfile"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The Official rules release tables (<see cref="ProductContentTableSet"/>).</summary>
+    public static IReadOnlyCollection<string> ProductContentTables => ProductContentTableSet;
+
     private sealed class CitationComparer : IEqualityComparer<(string Table, string Column)>
     {
         public static readonly CitationComparer Instance = new();
@@ -2818,6 +2870,10 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<RecordOwnerResolution> ResolveOwnerOnlyAsync(
         RecordOwnershipContext context, bool committedParentReads, CancellationToken ct)
     {
+        // Q-700-1: an Official rules release row is Spaarke product content, owned in the root; nothing below applies to it.
+        if (context.OfficialRulesRelease)
+            return await OfficialRulesReleaseOwnerAsync(context, ct).ConfigureAwait(false);
+
         var parents = CollectParents(context);
 
         // fm task 052b (owner 2026-11-08): a contact is owned by the customer business unit's default Owner team — AFTER the
@@ -6113,6 +6169,47 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         }
 
         return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value) with { InPlaceOfDefaultTeamId = defaultTeam.OwningTeamId };
+    }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 Q-700-1 (owner 2026-12-10, uac-r2 conditions): the owner of an Official rules release row — the
+    /// product content owner team in the ROOT business unit (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.ProductContentOwnerTeam"/>).
+    /// FAIL CLOSED with <see cref="RecordOwnerRefusal.ProductContentOwnerTeamUnresolved"/>: a question that is not exactly the
+    /// factory's (another table, a parent, a Secure-only parent, an unfiled rule, a caller, a planned owner — only
+    /// <see cref="RecordOwnershipContext.RequestedBy"/>, which decides nothing, may be added), and a team that cannot be used. Never the
+    /// root's default team, the caller's, the administrator or the application user. A Dataverse fault propagates.
+    /// </summary>
+    private async Task<RecordOwnerResolution> OfficialRulesReleaseOwnerAsync(RecordOwnershipContext context, CancellationToken ct)
+    {
+        if (!ProductContentTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
+            || context.HasTarget || context.Parents.Count > 0 || context.SecureOnlyParents.Count > 0
+            || context.CallerObjectId is not null || context.CallerSystemUserId is not null
+            || context.WhenUnfiled != UnfiledOwnership.ActingUserTeam || context.UnfiledFrom is not null
+            || context.KeepCreatorUnlessTargetIsTeamOwned || context.UnsecuringRoot is not null || context.PlannedOwningTeams is not null)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owner for an Official rules release {Table} row: the question is not the release importer's "
+                + "own (it names a parent, a caller or another rule). Q-700-1.", context.ChildEntityLogicalName);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.ProductContentOwnerTeamUnresolved,
+                "an Official rules release row is owned only through the release importer's own question");
+        }
+
+        var identity = await Sprk.Bff.Api.Infrastructure.Dataverse.ProductContentOwnerTeam
+            .IdentifyAsync(_dataverse, _configuration, ct).ConfigureAwait(false);
+        if (!identity.IsResolved)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owning team for an Official rules release {Table} row: the product content owner team cannot "
+                + "be used ({Status}; root business unit {RootBusinessUnitId}; {MembersFound} member(s) read). It is never the root's "
+                + "default team, the importing administrator or the application user (Q-700-1).",
+                context.ChildEntityLogicalName, identity.Status, identity.RootBusinessUnitId, identity.MembersFound);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.ProductContentOwnerTeamUnresolved,
+                $"the product content owner team cannot be used ({identity.Status})");
+        }
+
+        return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value);
     }
 
     /// <summary>

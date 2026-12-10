@@ -4388,6 +4388,9 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("RuleSetService.cs", "ContentOwnerContext", "the calling admin (oid) of a rule set, policy or policy version create"),
         // ebilling-r1 task 086: every Stored File records the person who asked (none for a job or a contact uploader, model 5.2 K6).
         new PersonBearingWriter("StoredFileService.cs", "StageCreateFlipAsync", "the caller (or the app create's requestedBy) as RequestedBy of the file's owner"),
+        // spaarke-rules-engine-r1 Q-700-1: an Official rules release's files and row record the approving administrator (RequestedBy).
+        new PersonBearingWriter("StoredFileService.cs", "OfficialRulesReleaseQuestionOf", "the approving administrator (requestedBy) of an Official rules release file"),
+        new PersonBearingWriter("ReleaseImporter.cs", "OwnerQuestionOf", "the approving administrator (oid) of an Official rules release row"),
         // ebilling-r1 task 089b: an override row records the calling billing admin (the owner question's RequestedBy, which ApplyTo stamps).
         new PersonBearingWriter("ProcedureAssignmentService.cs", "AssignmentCreateAsync", "the calling billing admin (oid) of an assignment, rule Exclude or rule change"),
         // ebilling-r1 task 089c: a change rule's record-scoped set, record rule and version record the calling billing admin too.

@@ -387,12 +387,25 @@ public sealed class ReleaseImporter
         }
     }
 
+    /// <summary>
+    /// Q-700-1 (owner 2026-12-10, uac-r2 conditions): the owner question of a release row of <paramref name="scope"/>. An OFFICIAL
+    /// release is Spaarke product content: the product content owner team in the root
+    /// (<see cref="RecordOwnershipContext.ForOfficialRulesRelease"/>). Any other scope keeps the hard-deny row's own question
+    /// (<see cref="RuleSetService.ContentOwnerContext"/>: the caller's customer restricted-content team, which refuses in the root).
+    /// The ONE call site of the Official route for a rule set (<c>OfficialRulesReleaseOwnerCallerGuardTests</c>).
+    /// </summary>
+    internal static RecordOwnershipContext OwnerQuestionOf(int scope, Guid? callerObjectId) =>
+        scope == ReleaseManifestRow.ScopeOfficial
+            ? RecordOwnershipContext.ForOfficialRulesRelease("sprk_ruleset") with { RequestedBy = RecordRequester.Of(objectId: callerObjectId) }
+            : RuleSetService.ContentOwnerContext("sprk_ruleset", callerObjectId);
+
     /// <summary>Writes the release row, Draft. Null when it is written (or another request wrote the same one); otherwise the refusal.</summary>
     private async Task<ReleaseImportResult?> CreateRowAsync(
         Guid ruleSetId, ReleaseManifest manifest, DateTime? effectiveFrom, ReleaseImportRequest request, CancellationToken ct)
     {
-        // A hard-deny row: the owner question is the row's own (ForRow names sprk_ruleset), asked as every rule set the BFF creates is.
-        var owner = await _owners.ResolveOwnerAsync(RuleSetService.ContentOwnerContext("sprk_ruleset", request.CallerObjectId), ct).ConfigureAwait(false);
+        // Q-700-1 (owner 2026-12-10): an Official release is Spaarke product content, owned by the product content owner team in the
+        // root business unit (OwnerQuestionOf); the caller's business unit decides nothing.
+        var owner = await _owners.ResolveOwnerAsync(OwnerQuestionOf(ReleaseManifestRow.ScopeOfficial, request.CallerObjectId), ct).ConfigureAwait(false);
         if (!owner.IsOwned)
         {
             _logger.LogWarning("Rules release {RuleSetId}: no owner resolved ({OwnerCode}); nothing was written", ruleSetId, owner.RefusalCode);
@@ -448,7 +461,7 @@ public sealed class ReleaseImporter
             ContentType = ContentTypeJson,
         };
         await using var content = new MemoryStream(bytes, writable: false);
-        var created = await _files.CreateForAppAsync(spec, content, actingSystemUserId, ct).ConfigureAwait(false);
+        var created = await _files.CreateOfficialRulesReleaseFileAsync(spec, content, actingSystemUserId, ct).ConfigureAwait(false);
         if (created.IsCreated)
         {
             return null;

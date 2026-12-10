@@ -56,7 +56,10 @@ public class HardDenyOwnershipQuestionGuardTests
     private static readonly string[] Asks =
         [nameof(IRecordOwnershipResolver.ResolveOwnerAsync), nameof(IRecordOwnershipResolver.ResolveOwningTeamAsync)];
 
-    private static readonly string[] TableBuilders = [nameof(RecordOwnershipContext.ForRow), nameof(RecordOwnershipContext.ForChild)];
+    /// <remarks>spaarke-rules-engine-r1 Q-700-1: <c>ForOfficialRulesRelease</c> names the row's table too (only <c>sprk_ruleset</c> or
+    /// <c>sprk_storedfile</c>, and it names no parent); its callers are pinned by <c>OfficialRulesReleaseOwnerCallerGuardTests</c>.</remarks>
+    private static readonly string[] TableBuilders =
+        [nameof(RecordOwnershipContext.ForRow), nameof(RecordOwnershipContext.ForChild), nameof(RecordOwnershipContext.ForOfficialRulesRelease)];
 
     /// <summary>Every way to build a question that does not name the row's table through the one builder.</summary>
     private static readonly string[] BannedBuilders =

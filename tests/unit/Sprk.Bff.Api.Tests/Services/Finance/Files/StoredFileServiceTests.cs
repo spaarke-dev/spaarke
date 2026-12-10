@@ -1079,6 +1079,61 @@ public sealed class StoredFileServiceTests
         rig.Dataverse.Writes.Should().Be(0);
     }
 
+    [Fact(DisplayName = "Official release file (Q-700-1): a rules release bundle under a rule set is asked the Official release question, never its own")]
+    public async Task CreateOfficialRulesReleaseFile_AsksTheOfficialQuestion()
+    {
+        var rig = new StoredFileRig();
+        var spec = Spec(purpose: StoredFilePurpose.RulesReleaseBundle, parent: new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "bundle.json" };
+        var admin = Guid.NewGuid();
+
+        var result = await rig.Service.CreateOfficialRulesReleaseFileAsync(spec, new MemoryStream(Pdf), admin, CancellationToken.None);
+
+        result.IsCreated.Should().BeTrue();
+        rig.OwnerContexts.Should().ContainSingle();
+        rig.OwnerContexts[0].OfficialRulesRelease.Should().BeTrue();
+        rig.OwnerContexts[0].ChildEntityLogicalName.Should().Be("sprk_storedfile");
+        rig.OwnerContexts[0].RequestedBy!.SystemUserId.Should().Be(admin);
+    }
+
+    [Fact(DisplayName = "Official release file (Q-700-1, must not fire): any other file is refused before any read or write")]
+    public async Task CreateOfficialRulesReleaseFile_RefusesEveryOtherFile()
+    {
+        var ruleSet = new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid());
+        var bundle = Spec(purpose: StoredFilePurpose.RulesReleaseBundle, parent: ruleSet) with { ContentType = "application/json", Name = "bundle.json" };
+        var others = new[]
+        {
+            Spec(purpose: StoredFilePurpose.InvoiceSupportingFile),
+            bundle with { Parent = new StoredFileParent(StoredFileParentKind.RuleSimulation, Guid.NewGuid()) },
+            bundle with { FirmVisible = true },
+            bundle with { SourceDocumentId = Guid.NewGuid() },
+        };
+
+        foreach (var spec in others)
+        {
+            var rig = new StoredFileRig();
+            var result = await rig.Service.CreateOfficialRulesReleaseFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+            result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+            rig.OwnerContexts.Should().BeEmpty();
+            rig.Gateway.StorageCalls.Should().Be(0);
+            rig.Dataverse.Writes.Should().Be(0);
+        }
+    }
+
+    [Fact(DisplayName = "App create (Q-700-1, must not fire): a rules release bundle through the generic create keeps the row's own question")]
+    public async Task CreateForApp_RulesReleaseBundle_KeepsItsOwnQuestion()
+    {
+        var rig = new StoredFileRig();
+        var spec = Spec(purpose: StoredFilePurpose.RulesReleaseBundle, parent: new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "bundle.json" };
+
+        await rig.Service.CreateForAppAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        rig.OwnerContexts.Should().ContainSingle().Which.OfficialRulesRelease.Should().BeFalse();
+    }
+
     // =============================================================================================================================
     // Job read
     // =============================================================================================================================

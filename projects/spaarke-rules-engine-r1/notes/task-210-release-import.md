@@ -114,3 +114,23 @@ ISS-038 reader census (no write), `AccessTableReaderScanTests` (`sprk_rulesimula
 ## Verification
 
 See the report in the task's final message: BFF build 0 warnings; `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` 1680 passed (96 of them are this task's: 31 importer, 20 store, 8 compiled index, 19 auth, 18 Stored File purposes); ArchTests 3108 passed, 0 failed (full run after the last change); `dotnet format whitespace` clean on every changed .cs file; Pester (v3.4, as its header says) `Test-EbillingFileStoreRole.Tests.ps1` 22 passed.
+
+## Ownership of Official release rows (Q-700-1, owner 2026-12-10; uac-r2 conditions 2026-12-10)
+
+**Rule.** An Official release row (`sprk_ruleset`, `sprk_scope` Official) and its stored files (`sprk_storedfile`, purpose `RulesReleaseBundle` = 100000005: `bundle.json` and `manifest.json`) are Spaarke product content. They are owned by the named, memberless Owner team **"Spaarke Product Content Owners"** (`ProductContent:OwnerTeamName`) in the ROOT business unit. The role is **"Product Content Owner"**: Read at Basic on `sprk_ruleset` and `sprk_storedfile` only (`config/product-content-owner-role.json`).
+
+**How.**
+- `RecordOwnershipContext.ForOfficialRulesRelease(table)` is the only setter of the `private init` flag `OfficialRulesRelease`.
+- `RecordOwnershipResolver.OfficialRulesReleaseOwnerAsync` answers that question with `ProductContentOwnerTeam.IdentifyAsync`. The team must be: the one root business unit; exactly one non-default Owner team with the name; none of that name in any other unit; no member of any kind.
+- Anything else refuses with `record_owner_product_content_team_unresolved`, and so does a question that gained a parent, a caller or another rule. There is no fallback to the root default team, the administrator or the application user.
+- The callers are `ReleaseImporter.OwnerQuestionOf` (Official scope only; any other scope keeps `RuleSetService.ContentOwnerContext`) and `StoredFileService.CreateOfficialRulesReleaseFileAsync`. That method refuses any spec other than a non-Firm-visible, sourceless `RulesReleaseBundle` under a rule set, and only `ReleaseImporter.StoreFileAsync` calls it. `OfficialRulesReleaseOwnerCallerGuardTests` (IL) pins those call sites.
+- Every other hard-deny question, including ebilling's `RuleSetService` and an ordinary `sprk_storedfile` or `sprk_ruleset` row answered at the root, still refuses with `AnswerIsRootBusinessUnit`. `OfficialRulesReleaseOwnerTests` has the must-not-fire controls.
+
+**Readers (uac-r2 condition 5): confirmed, no user path depends on business-unit depth.**
+- Official release rows are read only by `RuleStore` (`ReadReleaseRowAsync` and the applied-release query on `sprk_scope = Official`). It reads app-only through `IGenericEntityService`, behind the rules routes' own authorization.
+- No client code (`src/client`, `src/solutions`) reads Official release rows.
+- Release files are read only by `RuleStore`, through `StoredFileService`, app-only. The eBilling download route (`StoredFileEndpoints`) answers NotFound for `RulesReleaseBundle` before any caller Read probe.
+- No user role is changed. Holding Read on the rule set grants nothing through a BFF route. A System Administrator's own org-wide Read in the maker is unaffected.
+- Not reached by the reconciler. `SecureChildLineage` files `sprk_ruleset` only under matter, project and work assignment, and `sprk_storedfile` only under invoice, and a release row has none of these.
+
+**Live prerequisite.** Every environment needs the team. On DEV it does not exist yet (read-only check 2026-12-09: root "Spaarke" 06fbf21c-1872-f011-b4cb-7c1e52671ad0 has no team of that name). The creation script is `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1`: `-PlanOnly`, then `-Apply` (owner go), then `-Verify`. Provisioning: `handoff-provisioning-product-content-team.md`.
