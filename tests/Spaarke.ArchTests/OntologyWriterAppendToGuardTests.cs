@@ -49,14 +49,11 @@ public class OntologyWriterAppendToGuardTests
 
     /// <summary>
     /// Required grants the role source does not hold YET, each with its reason (a ratchet: a line the role then holds fails as stale).
-    /// spaarke-ip-module-r1 task 023 criterion 4: a Decision Record filed under an IP right needs the writer's AppendTo on the right and the
-    /// family. The writer-identity role change is with uac-r2 and the owner (2026-12-09) and lands with slice B, which writes such a record.
+    /// Empty: spaarke-ip-module-r1 task 023 criterion 4 slice B declared the IP grants (AppendTo on the right and the family) in the role
+    /// source, with the rest of the IP close grant (<c>IpCloseWriterRoleGuardTests</c>); the live role follows through
+    /// <c>scripts/Set-OntologyWriterIpCloseGrant.ps1</c> (uac-r2 gate, owner OK).
     /// </summary>
-    private static readonly IReadOnlyDictionary<string, string> PendingRoleGrants = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-    {
-        ["prvAppendTosprk_ipright"] = "task 023 criterion 4 slice B: writer role grant pending uac-r2 and the owner (2026-12-09)",
-        ["prvAppendTosprk_ipfamily"] = "task 023 criterion 4 slice B: writer role grant pending uac-r2 and the owner (2026-12-09)",
-    };
+    private static readonly IReadOnlyDictionary<string, string> PendingRoleGrants = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Every parent the BFF writes a regarding lookup to on a ledger table: the union of the two hosts' maps (task 023 criterion 4 split
     /// them: the Decision Record's adds the IP right and family; the Signal's does not).</summary>
