@@ -837,6 +837,43 @@ public static class ChildRecordEndpoints
     /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when an update
     /// moves the invoice to another core record. Null on the event and communication filing routes, which write no invoice;
     /// an invoice core-lookup change without it fails closed.</param>
+    /// <summary>
+    /// Task 035 (FR-13, FR-20): adds to a right's, inventor link's or ownership row's update the columns that say the row is local now
+    /// (<see cref="IpFieldOwnership.LocalMarksFor"/>: on a right the list of edited fields, read here AS THE CALLER; on a party row the
+    /// inherited flag cleared). A read that fails is the caller's own failure and nothing is written; a list that would not fit its
+    /// column refuses the edit rather than truncating the list (a name left off it would be overwritten silently).
+    /// </summary>
+    internal static async Task<(DataverseWriteItemMapper.MappedItem? Item, IResult? Failure)> MarkIpEditLocalAsync(
+        IDataverseUserClient user, string entity, string entitySet, Guid id, DataverseWriteItemMapper.MappedItem item, CancellationToken ct)
+    {
+        string? stored = null;
+        if (IpFieldOwnership.TracksLocalFields(entity))
+        {
+            var read = await user.GetAsync($"{entitySet}({id:D})?$select={IpFieldOwnership.LocalFieldsColumn}", ct).ConfigureAwait(false);
+            if (!read.IsSuccess)
+            {
+                return (null, read.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
+                    ? Problem(StatusCodes.Status404NotFound, NotFoundCode, $"The {Noun(entity)} was not found.")
+                    : CallerFailure(read, entity));
+            }
+
+            stored = read.Body is { ValueKind: JsonValueKind.Object } body
+                     && body.TryGetProperty(IpFieldOwnership.LocalFieldsColumn, out var list) && list.ValueKind == JsonValueKind.String
+                ? list.GetString()
+                : null;
+        }
+
+        var edited = item.Columns.Concat(item.Lookups.Select(l => l.Column));
+        var marks = IpFieldOwnership.LocalMarksFor(entity, stored, edited);
+        if (marks is null)
+        {
+            return (null, Problem(StatusCodes.Status400BadRequest, InvalidPayloadCode,
+                $"The {Noun(entity)} was not saved: too many fields have been edited on it to keep track of."));
+        }
+
+        return (marks.Count == 0 ? item : OwnedChildWrite.WithColumnsSet(entity, item, marks), null);
+    }
+
     internal static async Task<IResult> UpdateAsync(
         string entity,
         Guid id,
@@ -964,6 +1001,16 @@ public static class ChildRecordEndpoints
         }
 
         mapped = mapped with { Item = prepared.Item };
+
+        // Task 035 (FR-13, FR-20): an edit of a right, an inventor link or an ownership row marks what it edited as LOCAL, in the same
+        // write, so a later family push asks a Confirm instead of overwriting it. Other tables: nothing is added.
+        if (IpFieldOwnership.TracksEdits(entity))
+        {
+            var marked = await MarkIpEditLocalAsync(user, entity, entitySet, id, mapped.Item!, ct).ConfigureAwait(false);
+            if (marked.Failure is { } markFailure)
+                return markFailure;
+            mapped = mapped with { Item = marked.Item! };
+        }
 
         // #2799 (uac-r2): the application writer of a locked invoice-family column (checked as the caller first). Absent, a write
         // of one is unanswered and nothing is written (fail closed); a write without one never uses it.

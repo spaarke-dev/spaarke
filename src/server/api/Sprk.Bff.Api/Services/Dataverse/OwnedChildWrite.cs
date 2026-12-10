@@ -1925,6 +1925,10 @@ internal static class OwnedChildWrite
                     // Task 023: a derived choice value (the IP lifecycle and ST.27 state and stage) as its option number.
                     body[column] = JsonSerializer.SerializeToElement(choice);
                     break;
+                case bool flag:
+                    // Task 035: a yes/no the server sets with the edit (a party row's inherited flag).
+                    body[column] = JsonSerializer.SerializeToElement(flag);
+                    break;
                 case null:
                     body[column] = JsonSerializer.SerializeToElement<string?>(null); // a clear (option (b): a blank name or number)
                     break;
@@ -1969,7 +1973,7 @@ internal static class OwnedChildWrite
                                                                 && string.Equals(type.LogicalName, RecordTypeTable, StringComparison.OrdinalIgnoreCase):
                     written[$"{RegardingRecordTypeNavigationPropertyOf(table)}@odata.bind"] = $"/{RecordTypeEntitySet}({type.Id:D})";
                     break;
-                case string or null or long:
+                case string or null or long or bool:
                     written[column] = value;
                     break;
                 default:
