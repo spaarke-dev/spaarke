@@ -1,32 +1,44 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-10 (checkpoint at 85% context, wave 7 merging)
+> **Last Updated**: 2026-12-10 (after wave 7 and the DEF-27 fix)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Wave** | 7. Merged and pushed to `work/spaarke-ip-module-r1`: 023 (criterion 4 included; uac-r2 accepted round 3), 027, 028 (inventor-matches moved to POST), 033, 040 (partial), 041. |
-| **Open branches** | `ip-r1/task-035` (`C:\wt\ip035`, tip ad14d24155) and `ip-r1/task-050` (`C:\wt\ip050`, tip 939638b593). Both are done and wait on uac-r2 review before merge. |
-| **Next action** | 1. When uac-r2 accepts 035 and 050, merge each: resolve the ledger/census conflicts by keeping both sides (Python re-sub), build, run the IP tests and the full ArchTests (only 3 known failures: ISS-039, Core User ratchet, 022b = #3954), push, mark TASK-INDEX, then remove the worktree with `scripts/worktree/Remove-WorktreeSafe.ps1` and delete the branch. 2. After 050 is accepted, run `Set-SecureRecordOwnerRolePrivileges.ps1 -Apply` then `-Verify` in DEV from `C:\wt\ip050` (owner OK given). 3. After 050 merges, re-run `scripts/Deploy-IpMatterManagementUi.ps1 -Apply` in DEV to add the Allowance Date and National Phase Entry Date fields to the IP Right form (owner OK for 040's DEV changes). |
-| **Live DEV today** | Applied: 040's areas, forms, views and web resource; 050's two tables, the IP role privileges and the two date columns; 035's `sprk_localfields`; the batch column on the four link/party tables (just applied, `-Verify` PASS for both). Owner OK for each is in `notes/decisions.md`. |
+| **Branch tip** | `work/spaarke-ip-module-r1` is at d06731497b and pushed. Master was merged in twice on 2026-12-10, so the branch includes onboarding's invariant types (#4078). |
+| **Done this wave** | 023, 027, 028, 033, 035, 040 (owner app step done; UI hand check pending), 041 and 050. All are merged, and the master-merge fixes are pushed (FR-12 shared host for the lookup tests, the field-mapping filing table, `isIpFamily` in the split resolver). DEF-27 #4057 (office-canonical `IpNumberNormalizer.IdentityNumber`) is merged and onboarding has been told. |
+| **Next wave** | Tasks 029 (opus/high), 042 and 044 (sonnet/high) run in parallel, each in its own worktree under `C:\wt\` cut from the work branch. Task 036 follows 029, because it consumes the moved cores. Then 051 and 054. Task 031 is BLOCKED by #4060 (the IP role team reaches the Secure Record BU); bring the design to uac-r2 before building it. |
+| **Merge routine** | After a task reports: run full ArchTests in its worktree (only 3 known failures: ISS-039, the Core User ratchet, 022b = #3954). Merge into the work branch, keeping both sides on ledger and census conflicts. Then build, run the affected tests and the full ArchTests, and push. Mark it in TASK-INDEX, run `Remove-WorktreeSafe.ps1`, and delete the branch. Anything that touches access, secure lists or guards goes to uac-r2 for review before merge. |
 
-## Owner to-dos (told; pending)
+## Live DEV (all with owner OK, recorded in `notes/decisions.md`)
 
-- Add the 11 IP and reference tables to the Matter Management app in the app designer (`AddAppComponents` has no effect), then save and publish. Then do a UI hand check (040 notes).
-- #4055: auditing on `sprk_ipfilingtype_ref` and `environmentvariablevalue`.
-- #4056: gate the Console IP section in stamps that have no IP tables.
+- Task 040: IP areas, forms, views and web resource. The IP Right form now carries the two 050 date fields. The 11 IP tables are in Matter Management (owner, in the app designer), and the site map was restored to the four IP areas. `-Verify` PASS.
+- Task 050: two tables, IP role privileges, the two date columns. Task 035: `sprk_localfields`. The batch column is on the four link and party tables. The Secure Record Owner role has Read at Basic on 7 IP tables (48/48).
+- DEF-27: the re-key dry run found 0 rights in DEV, so nothing needs re-keying.
+
+## Owner to-dos
+
+- UI hand check in Matter Management: the four IP areas open, and the IP Right form shows its sections and the two date fields.
+- #4055 (auditing on filing types and env-var values) and #4056 (gate the Console IP section where the IP tables don't exist).
 
 ## Open threads
 
-- **#4043 / task 029 (shared IP rule cores):** the design is settled (`notes/design-4043-onboarding-import.md` §7-§10). Gate: onboarding's types-only PR on master (the first step of its task 015, waiting on its owner's OK).
-- **#4057 (office-blind identity key):** fix before 029. Onboarding's task 034 waits on it; give it the function name and form once done.
-- **Rules engine:** closed rights trigger no rules (Q-IP-4043, recorded).
-- **K4 (023):** prove the close needs no Read with one real non-routine close in DEV. This rides on the phase-1 BFF deploy (task 047) through the uac-r2 gate.
-- **Deferred from 035:** D1 party-row propagation executor; D3 the purpose-aware push is unassigned. File both with `/project-defer-issue-tracking` after the merge. **Deferred from 050:** D3-D5 go to task 051.
-- **Still open:** tasks 031, 036, 037, 042-048, 051-067, 090. The next wave after 035 and 050 is 031, 036, 042, 044, 051, 054.
+- **uac-r2:**
+  - tell it when IP work reaches master, so it can ride a dev candidate;
+  - K4 of 023 (one real non-routine close) and 051's Secure Record Owners assignment probe are proven in DEV then.
+- **Issues filed this wave:**
+  - #4058: office-mail rung follow-ups;
+  - #4060: blocks 031;
+  - #4071, #4072, #4073 and #4076: task 035 follow-ups;
+  - #4091: DEF-34, the remaining office-blind international numbers.
+- **Onboarding:** its task 070 calls `IpReferenceNumberAllocator` (DEF-18). Tell it before changing those signatures.
+- **Still open:** tasks 031, 036, 037, 042-048, 051-067 and 090.
 
 ## Commit notes
 
-Before each commit, run `$env:PATH = "C:\code_files\spaarke\node_modules\.bin;" + $env:PATH`. Merge commits may skip hooks (`git -c core.hooksPath=NUL commit --no-edit`). Never use `git stash`.
+- Before each commit, run `$env:PATH = "C:\code_files\spaarke\node_modules\.bin;" + $env:PATH`.
+- Merge commits may skip hooks (`git -c core.hooksPath=NUL commit --no-edit`).
+- Never use `git stash`.
+- A fresh restore may need `-p:NuGetAudit=false`.
