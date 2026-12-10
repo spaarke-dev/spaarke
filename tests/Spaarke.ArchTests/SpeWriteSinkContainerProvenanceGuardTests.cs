@@ -314,6 +314,7 @@ public class SpeWriteSinkContainerProvenanceGuardTests
     //   Services/Communication/IncomingCommunicationProcessor.cs:921   UploadSmallAsync               record
     //   Services/Communication/IncomingCommunicationProcessor.cs:1093  UploadSmallAsync               record
     //   Services/Communication/MessageAttachmentMaterializer.cs        UploadSmallAsync               record
+    //   Services/Communication/MessageAttachmentMaterializer.cs        DeleteFileAsync                record  <-- #3924
     //          (file was DELETED 2026-08-28 and RESTORED 2026-08-29 — see the entry in AllowList for why
     //           the "Dead" classification it was deleted under did not hold)
     //   Services/Compose/ComposeService.cs:442                    ReplaceFileContentAsUserAsync       CLIENT
@@ -1001,6 +1002,15 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "using the shared archive container, which is the CLAUDE.md §10 F.1 asymmetric-registration "
             + "trap being avoided rather than fallen into. Its upload also lands FLAT with the "
             + "communication id folded into a SANITIZED filename, so it can no longer mint folders."),
+
+        new SinkSite("Services/Communication/MessageAttachmentMaterializer.cs", "DeleteFileAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "the (driveId, fileHandle.Id) THIS MaterializeAsync call just uploaded: the resolver-decided drive and "
+            + "the item id the upload returned",
+            "#3924 compensation (messaging-communication-app-r4): when the sprk_document or link-row create after "
+            + "the upload fails, the item this same call created is deleted, and only once no row points at it "
+            + "(the document was never created, or its delete succeeded). Best-effort, never the caller's own "
+            + "item (ADR-003; ADR-007); the OfficeStorageUploader cleanup above is the same shape."),
 
         // ---------------------------------------------------------------------------------------------
         // Dead — expected to be deleted, not classified forever. None today: the last entry

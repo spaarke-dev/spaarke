@@ -452,7 +452,7 @@ public class RagIndexingJobHandler : IJobHandler
                errorMessage.Contains("not supported", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("extraction failed", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("empty", StringComparison.OrdinalIgnoreCase) ||
-               errorMessage.Contains("Document storage could not be verified", StringComparison.OrdinalIgnoreCase);
+               errorMessage.Contains(FileIndexingResult.StorageUnverifiedError, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
