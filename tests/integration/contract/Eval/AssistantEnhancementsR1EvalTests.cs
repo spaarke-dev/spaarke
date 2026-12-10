@@ -36,9 +36,10 @@ namespace Sprk.Bff.Api.Tests.Eval.AssistantR1;
 /// <b>catalogStatus grounding</b> (honest — no invented capability names): <c>existing</c> ⇒ a
 /// <see cref="ConsumerTypes"/> constant; <c>mirrored</c> ⇒ a row in
 /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; <c>live-catalog</c> ⇒ a capability seeded live
-/// on spaarkedev1 whose mirror/constant parity is still pending (create-todo / create-project — the
-/// surface-launch create capabilities have no server-side <c>ConsumerTypes</c> dependency, so they carry
-/// no constant by design; the case must cite its <c>seededBy</c> task).
+/// on spaarkedev1 whose mirror/constant parity is still pending (the case must cite its <c>seededBy</c>
+/// task). create-todo / create-project were <c>live-catalog</c> until fix/ai-catalog-boot-drift added their
+/// <see cref="ConsumerTypes"/> constants (their live Binding rows made the boot catalog check Unhealthy
+/// without them); their cases are now <c>existing</c>.
 /// </para>
 /// <para>
 /// <b>Relationship to task 031</b>: <c>PreferenceNotPermissionInvariantTests</c> proves preference≠permission
