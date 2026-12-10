@@ -4,7 +4,7 @@
     <title>Poll the Conversation Panel through the backed-off hook</title>
     <phase>4 Deploy, measure, close</phase>
     <gate>after 041 (owner decision #p4-panel)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies PCF .tsx code and a shared .ts hook (tags pcf, typescript)</rigor-reason>
     <model-tier>sonnet</model-tier>
