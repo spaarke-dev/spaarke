@@ -465,6 +465,9 @@ public static class FinanceModule
         // No new config switch: both keys are the AI gate's own. Every dependency is registered under the same gate or unconditionally
         // (IntakeContentTextReader in JobProcessingModule, IFieldMappingDataverseService, FinanceTelemetry, TimeProvider), so the
         // IJobHandler enumeration never throws (GateCombinationConstructibilityTests).
+        // The organization base currency the job binds a currency-less document to for its Money total hint (K2): read once, cached per process.
+        services.AddSingleton<OrganizationBaseCurrency>();
+
         if (RegistersInvoiceAttachmentClassification(configuration))
         {
             services.AddScoped<IJobHandler, InvoiceAttachmentClassificationJobHandler>();

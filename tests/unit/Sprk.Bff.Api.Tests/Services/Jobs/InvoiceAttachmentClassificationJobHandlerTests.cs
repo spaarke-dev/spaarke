@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -6,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
@@ -38,6 +41,7 @@ namespace Sprk.Bff.Api.Tests.Services.Jobs;
 public sealed class InvoiceAttachmentClassificationJobHandlerTests
 {
     private static readonly Guid DocumentId = Guid.Parse("20800000-0000-4000-8000-000000000001");
+    private static readonly Guid BaseCurrencyId = Guid.Parse("20800000-0000-4000-8000-0000000000b1");
     private static readonly DateTime Now = new(2026, 12, 10, 9, 30, 0, DateTimeKind.Utc);
 
     private const string SecretVendor = "Zebra Secret Law LLP";
@@ -59,6 +63,11 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
 
         /// <summary>The row is gone when the write arrives (the read still saw it).</summary>
         public bool DeleteBeforeWrite { get; set; }
+
+        /// <summary>The organization base currency; null = the organization has none.</summary>
+        public Guid? BaseCurrencyId { get; set; } = InvoiceAttachmentClassificationJobHandlerTests.BaseCurrencyId;
+        public Exception? BaseCurrencyFault { get; set; }
+        public int OrganizationReads { get; private set; }
 
         public string? Text { get; set; } = SecretText;
         public Exception? TextFault { get; set; }
@@ -126,6 +135,25 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
                     return Task.CompletedTask;
                 });
 
+            var organizations = new Mock<IGenericEntityService>(MockBehavior.Strict);
+            organizations.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    OrganizationReads++;
+                    if (BaseCurrencyFault is { } fault)
+                    {
+                        throw fault;
+                    }
+
+                    var org = new Entity("organization");
+                    if (BaseCurrencyId is { } id)
+                    {
+                        org["basecurrencyid"] = new EntityReference("transactioncurrency", id);
+                    }
+
+                    return Task.FromResult(new EntityCollection([org]));
+                });
+
             var reader = new Mock<IntakeContentTextReader>(
                 Mock.Of<IGenericEntityService>(),
                 new RecordContainerResolver(Mock.Of<ISecurableEntityRegistry>(), Mock.Of<IGenericEntityService>(), NullLogger<RecordContainerResolver>.Instance),
@@ -154,6 +182,7 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
 
             return new InvoiceAttachmentClassificationJobHandler(
                 records.Object,
+                new OrganizationBaseCurrency(organizations.Object),
                 reader.Object,
                 ai.Object,
                 Mock.Of<IOptionsMonitor<EbillingOptions>>(m => m.CurrentValue == new EbillingOptions { Enabled = EbillingEnabled }),
@@ -228,15 +257,15 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
             .And.Contain("sprk_invoicevendornamehint", SecretVendor)
             .And.Contain("sprk_invoicenumberhint", "INV-2026-0042")
             .And.Contain("sprk_invoicecurrencyhint", "CAD")
-            .And.Contain("sprk_invoicedatehint", new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc))
+            .And.Contain("sprk_invoicedatehint", new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc))
             .And.Contain("sprk_invoicetotalhint", 1234.5m);
         write.Fields.Keys.Should().NotContain(["sprk_invoicehintsjson", "sprk_mattersuggestedref", "sprk_mattersuggestionjson"],
             "the hints JSON is not written and matching is out of R1 (D-62/D-65)");
         h.AiCalls.Should().Be(1);
     }
 
-    [Fact(DisplayName = "208: a row with no currency keeps the total hint blank and still writes everything else")]
-    public async Task RowWithoutCurrency_LeavesTheTotalBlank()
+    [Fact(DisplayName = "208: a row with no currency is bound to the organization base currency in the same write, and the total hint is written")]
+    public async Task RowWithoutCurrency_IsBoundToTheBaseCurrency()
     {
         var h = new Harness { Row = NewRow(currency: false), Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m, FullHints()) };
 
@@ -244,8 +273,84 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var fields = h.Writes.Should().ContainSingle().Subject.Fields;
-        fields.Keys.Should().NotContain("sprk_invoicetotalhint");
-        fields.Should().Contain("sprk_invoicenumberhint", "INV-2026-0042").And.Contain("sprk_invoicereviewstatus", 100000000);
+        fields.Should().Contain("transactioncurrencyid@odata.bind", $"/transactioncurrencies({BaseCurrencyId:D})")
+            .And.Contain("sprk_invoicetotalhint", 1234.5m)
+            .And.Contain("sprk_invoicenumberhint", "INV-2026-0042");
+        h.OrganizationReads.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "208: a failed base-currency read leaves the total blank, writes every other column and does not fail the job")]
+    public async Task BaseCurrencyReadFails_LeavesTheTotalBlank()
+    {
+        var h = new Harness
+        {
+            Row = NewRow(currency: false),
+            Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m, FullHints()),
+            BaseCurrencyFault = new HttpRequestException("dataverse down"),
+        };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var fields = h.Writes.Should().ContainSingle().Subject.Fields;
+        fields.Keys.Should().NotContain(["sprk_invoicetotalhint", "transactioncurrencyid@odata.bind"]);
+        fields.Should().Contain("sprk_invoicenumberhint", "INV-2026-0042")
+            .And.Contain("sprk_classification", 100000000)
+            .And.Contain("sprk_invoicereviewstatus", 100000000);
+    }
+
+    [Fact(DisplayName = "208: an organization with no base currency leaves the total blank the same way")]
+    public async Task NoBaseCurrency_LeavesTheTotalBlank()
+    {
+        var h = new Harness { Row = NewRow(currency: false), Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m, FullHints()), BaseCurrencyId = null };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        h.Writes.Should().ContainSingle().Subject.Fields.Keys.Should().NotContain(["sprk_invoicetotalhint", "transactioncurrencyid@odata.bind"]);
+    }
+
+    [Fact(DisplayName = "208: a row that has its own currency keeps it: no bind, no base-currency read, the total is written")]
+    public async Task RowWithCurrency_IsUnchanged()
+    {
+        var h = new Harness { Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m, FullHints()) };
+
+        await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        var fields = h.Writes.Should().ContainSingle().Subject.Fields;
+        fields.Keys.Should().NotContain("transactioncurrencyid@odata.bind");
+        fields.Should().Contain("sprk_invoicetotalhint", 1234.5m);
+        h.OrganizationReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "208: no currency and no total hint: the base currency is not read and not bound")]
+    public async Task NoCurrencyAndNoTotal_DoesNotReadTheBaseCurrency()
+    {
+        var hints = FullHints() with { TotalAmount = null };
+        var h = new Harness { Row = NewRow(currency: false), Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m, hints) };
+
+        await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        h.Writes.Should().ContainSingle().Subject.Fields.Keys.Should().NotContain(["sprk_invoicetotalhint", "transactioncurrencyid@odata.bind"]);
+        h.OrganizationReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "208: the base currency is read once per process and a failed read is not cached")]
+    public async Task OrganizationBaseCurrency_IsCachedOnlyWhenFound()
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var calls = 0;
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns(() => ++calls == 1
+                ? throw new HttpRequestException("down")
+                : Task.FromResult(new EntityCollection([new Entity("organization") { ["basecurrencyid"] = new EntityReference("transactioncurrency", BaseCurrencyId) }])));
+        var baseCurrency = new OrganizationBaseCurrency(entities.Object);
+
+        await FluentActions.Awaiting(() => baseCurrency.GetAsync(CancellationToken.None)).Should().ThrowAsync<HttpRequestException>();
+        (await baseCurrency.GetAsync(CancellationToken.None)).Should().Be(BaseCurrencyId);
+        (await baseCurrency.GetAsync(CancellationToken.None)).Should().Be(BaseCurrencyId);
+
+        calls.Should().Be(2, "the failure was not cached, the success was");
     }
 
     [Fact(DisplayName = "208: a NotInvoice at 0.9 is written as NotInvoice and the review status is left out")]
@@ -712,6 +817,91 @@ public sealed class InvoiceAttachmentClassificationJobHandlerTests
 
         failure.ErrorMessage.Should().Be(nameof(HttpRequestException));
         aiFailure.ErrorMessage.Should().Be(InvoiceAiException.CompletionFailed);
+    }
+
+    // ── Telemetry ──
+
+    /// <summary>Collects the finance.classification.* measurements (name, tags) while it lives. Only this class records them.</summary>
+    private sealed class MetricProbe : IDisposable
+    {
+        private readonly MeterListener _listener = new();
+        private readonly object _gate = new();
+        private readonly List<(string Name, Dictionary<string, object?> Tags)> _measurements = [];
+
+        public MetricProbe()
+        {
+            _listener.InstrumentPublished = (instrument, listener) =>
+            {
+                if (instrument.Meter.Name == "Sprk.Bff.Api.Finance" && instrument.Name.StartsWith("finance.classification", StringComparison.Ordinal))
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            };
+            _listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) => Add(instrument.Name, tags));
+            _listener.SetMeasurementEventCallback<double>((instrument, _, tags, _) => Add(instrument.Name, tags));
+            _listener.Start();
+        }
+
+        private void Add(string name, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+        {
+            var copy = new Dictionary<string, object?>();
+            foreach (var tag in tags)
+            {
+                copy[tag.Key] = tag.Value;
+            }
+
+            lock (_gate)
+            {
+                _measurements.Add((name, copy));
+            }
+        }
+
+        public List<(string Name, Dictionary<string, object?> Tags)> Measurements
+        {
+            get
+            {
+                _listener.RecordObservableInstruments();
+                lock (_gate)
+                {
+                    return [.. _measurements];
+                }
+            }
+        }
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    [Fact(DisplayName = "208 K5: the classification metrics carry the classification and the error code, never the document id")]
+    public async Task Metrics_CarryNoDocumentId()
+    {
+        using var probe = new MetricProbe();
+        var ok = new Harness { Ai = Result(InvoiceClassification.InvoiceCandidate, 0.9m) };
+        await ok.Build().ProcessAsync(Job(), CancellationToken.None);
+        var failing = new Harness { AiFault = new InvoiceAiException(InvoiceAiException.CompletionFailed, ConsumerTypes.InvoiceClassify, "failed") };
+        await failing.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        var measurements = probe.Measurements;
+        measurements.Should().NotBeEmpty();
+        measurements.SelectMany(m => m.Tags.Keys).Should().NotContain("document.id");
+        measurements.Should().Contain(m => m.Name == "finance.classification.successes" && (string?)m.Tags["finance.classification"] == "InvoiceCandidate");
+        measurements.Should().Contain(m => m.Name == "finance.classification.failures" && (string?)m.Tags["finance.error_code"] == InvoiceAiException.CompletionFailed);
+    }
+
+    [Fact(DisplayName = "208 K6: output_invalid followed by a failing write records the classification failure once")]
+    public async Task InvalidOutputThenWriteFault_RecordsOneFailure()
+    {
+        using var probe = new MetricProbe();
+        var h = new Harness
+        {
+            AiFault = new InvoiceAiException(InvoiceAiException.OutputInvalid, ConsumerTypes.InvoiceClassify, "bad output"),
+            UpdateFault = new HttpRequestException("dataverse down"),
+        };
+
+        var outcome = await h.Build().ProcessAsync(Job(), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        probe.Measurements.Count(m => m.Name == "finance.classification.failures").Should().Be(1);
+        probe.Measurements.Single(m => m.Name == "finance.classification.failures").Tags["finance.error_code"].Should().Be(InvoiceAiException.OutputInvalid);
     }
 
     // ── The producer contract ──

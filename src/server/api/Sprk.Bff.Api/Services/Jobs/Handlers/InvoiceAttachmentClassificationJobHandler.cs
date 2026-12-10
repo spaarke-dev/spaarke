@@ -70,6 +70,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
     internal const string ColDateHint = "sprk_invoicedatehint";
     internal const string ColTotalHint = "sprk_invoicetotalhint";
     private const string ColRowCurrency = "_transactioncurrencyid_value";
+    internal const string ColBindCurrency = "transactioncurrencyid@odata.bind";
 
     // sprk_classification option values.
     internal const int ClassificationInvoiceCandidate = 100000000;
@@ -91,6 +92,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
     ];
 
     private readonly IFieldMappingDataverseService _records;
+    private readonly OrganizationBaseCurrency _baseCurrency;
     private readonly IntakeContentTextReader _text;
     private readonly IInvoiceAi _invoiceAi;
     private readonly IOptionsMonitor<EbillingOptions> _ebilling;
@@ -101,6 +103,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
 
     public InvoiceAttachmentClassificationJobHandler(
         IFieldMappingDataverseService records,
+        OrganizationBaseCurrency baseCurrency,
         IntakeContentTextReader text,
         IInvoiceAi invoiceAi,
         IOptionsMonitor<EbillingOptions> ebilling,
@@ -110,6 +113,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
         ILogger<InvoiceAttachmentClassificationJobHandler> logger)
     {
         _records = records ?? throw new ArgumentNullException(nameof(records));
+        _baseCurrency = baseCurrency ?? throw new ArgumentNullException(nameof(baseCurrency));
         _text = text ?? throw new ArgumentNullException(nameof(text));
         _invoiceAi = invoiceAi ?? throw new ArgumentNullException(nameof(invoiceAi));
         _ebilling = ebilling ?? throw new ArgumentNullException(nameof(ebilling));
@@ -151,6 +155,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
     {
         var stopwatch = Stopwatch.StartNew();
         Stopwatch? classificationClock = null;
+        var failureRecorded = false;
         var documentId = Guid.Empty;
 
         try
@@ -188,7 +193,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
-            classificationClock = _telemetry.RecordClassificationStart(documentId.ToString());
+            classificationClock = _telemetry.RecordClassificationStart();
 
             var degraded = false;
             Verdict verdict;
@@ -203,7 +208,8 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
                 _logger.LogWarning(
                     "Invoice attachment classification job {JobId}: document {DocumentId} has no usable model output ({ReasonCode}); writing Unknown for review",
                     job.JobId, documentId, ex.ReasonCode);
-                _telemetry.RecordClassificationFailure(classificationClock, documentId.ToString(), ex.ReasonCode);
+                _telemetry.RecordClassificationFailure(classificationClock, ex.ReasonCode);
+                failureRecorded = true;
                 verdict = UnclassifiedVerdict;
                 degraded = true;
             }
@@ -215,7 +221,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
 
             if (!degraded)
             {
-                _telemetry.RecordClassificationSuccess(classificationClock, documentId.ToString(), verdict.Classification.ToString());
+                _telemetry.RecordClassificationSuccess(classificationClock, verdict.Classification.ToString());
             }
 
             _logger.LogInformation(
@@ -239,9 +245,9 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
             _logger.LogError(
                 "Invoice attachment classification job {JobId} failed for document {DocumentId}: {ReasonCode} (attempt {Attempt}/{MaxAttempts}, delivery {DeliveryCount}, final {IsFinal})",
                 job.JobId, documentId, ex.ReasonCode, job.Attempt, job.MaxAttempts, job.DeliveryCount, job.IsFinalDelivery);
-            if (classificationClock != null)
+            if (classificationClock != null && !failureRecorded)
             {
-                _telemetry.RecordClassificationFailure(classificationClock, documentId.ToString(), ex.ReasonCode);
+                _telemetry.RecordClassificationFailure(classificationClock, ex.ReasonCode);
             }
 
             return await FallbackOnFinalDeliveryAsync(job, documentId, ex.ReasonCode, stopwatch, ct).ConfigureAwait(false)
@@ -252,9 +258,9 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
             // A fault in a read, the text or the write (or a cancellation): retryable, never success. ADR-015: the exception type only.
             _logger.LogError(
                 "Invoice attachment classification job {JobId} failed for document {DocumentId} ({ExceptionType})", job.JobId, documentId, ex.GetType().Name);
-            if (classificationClock != null)
+            if (classificationClock != null && !failureRecorded)
             {
-                _telemetry.RecordClassificationFailure(classificationClock, documentId.ToString(), "transient_error");
+                _telemetry.RecordClassificationFailure(classificationClock, "transient_error");
             }
 
             return await FallbackOnFinalDeliveryAsync(job, documentId, "transient_error", stopwatch, ct).ConfigureAwait(false)
@@ -276,9 +282,17 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
     /// </summary>
     private async Task<bool> WriteAsync(Guid jobId, Guid documentId, DocumentState state, Verdict verdict, CancellationToken ct)
     {
+        Guid? baseCurrencyId = null;
+        var baseCurrencyRead = false;
         for (var attempt = 1; ; attempt++)
         {
-            var fields = BuildFields(verdict, state, _clock.GetUtcNow().UtcDateTime);
+            if (!state.HasCurrency && !baseCurrencyRead && UsableTotal(verdict) is not null)
+            {
+                baseCurrencyId = await TryReadBaseCurrencyAsync(jobId, ct).ConfigureAwait(false);
+                baseCurrencyRead = true;
+            }
+
+            var fields = BuildFields(verdict, state, _clock.GetUtcNow().UtcDateTime, baseCurrencyId);
             try
             {
                 await _records.UpdateRecordFieldsIfUnchangedAsync(Document, documentId, fields, state.Version, ct).ConfigureAwait(false);
@@ -307,6 +321,37 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
 
                 state = current;
             }
+        }
+    }
+
+    /// <summary>The total hint as it is written (two places), or null when there is none or it is outside the column's 0 to 1,000,000,000.</summary>
+    private static decimal? UsableTotal(Verdict verdict) =>
+        verdict.Hints?.TotalAmount is { } total && total >= 0m && total <= TotalHintMax
+            ? Math.Round(total, 2, MidpointRounding.AwayFromZero)
+            : null;
+
+    /// <summary>
+    /// The organization base currency for a row with none, or null when it cannot be read: that must not fail the job, so the total stays
+    /// blank and every other column is still written. ADR-015: the exception type only.
+    /// </summary>
+    private async Task<Guid?> TryReadBaseCurrencyAsync(Guid jobId, CancellationToken ct)
+    {
+        try
+        {
+            var id = await _baseCurrency.GetAsync(ct).ConfigureAwait(false);
+            if (id is null)
+            {
+                _logger.LogWarning("Invoice attachment classification job {JobId}: the organization has no base currency; the total hint is left blank", jobId);
+            }
+
+            return id;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Invoice attachment classification job {JobId}: the base currency could not be read ({ExceptionType}); the total hint is left blank",
+                jobId, ex.GetType().Name);
+            return null;
         }
     }
 
@@ -433,7 +478,7 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
     }
 
     /// <summary>The one PATCH body: the classification columns, the hints that are present and usable, and ToReview when it applies.</summary>
-    private static Dictionary<string, object?> BuildFields(Verdict verdict, DocumentState state, DateTime nowUtc)
+    private static Dictionary<string, object?> BuildFields(Verdict verdict, DocumentState state, DateTime nowUtc, Guid? baseCurrencyId)
     {
         var fields = new Dictionary<string, object?>
         {
@@ -463,13 +508,25 @@ public sealed class InvoiceAttachmentClassificationJobHandler : IJobHandler
             if (hints.InvoiceDate is { } rawDate
                 && DateTime.TryParseExact(rawDate.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
             {
-                fields[ColDateHint] = DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
+                // sprk_invoicedatehint is a UserLocal date column: midnight UTC shows the previous day to a user west of UTC, so the date is
+                // written at 12:00 UTC (the same calendar day in every time zone from UTC-12 to UTC+11).
+                fields[ColDateHint] = DateTime.SpecifyKind(date.Date.AddHours(12), DateTimeKind.Utc);
             }
 
-            // A Money column needs the row's currency; a row with none keeps the total blank rather than fail the write.
-            if (state.HasCurrency && hints.TotalAmount is { } total && total >= 0m && total <= TotalHintMax)
+            // A Money column needs the row's currency. A row with its own currency keeps it. A row with none is bound to the organization
+            // base currency in this same write (K2: every document intake files has none); if that currency could not be read, the total
+            // stays blank rather than fail the write.
+            if (UsableTotal(verdict) is { } total)
             {
-                fields[ColTotalHint] = Math.Round(total, 2, MidpointRounding.AwayFromZero);
+                if (state.HasCurrency)
+                {
+                    fields[ColTotalHint] = total;
+                }
+                else if (baseCurrencyId is { } baseCurrency)
+                {
+                    fields[ColBindCurrency] = $"/transactioncurrencies({baseCurrency:D})";
+                    fields[ColTotalHint] = total;
+                }
             }
         }
 
