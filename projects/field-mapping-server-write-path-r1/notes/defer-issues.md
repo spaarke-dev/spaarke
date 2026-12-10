@@ -650,3 +650,14 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Defect, user-visible layout. |
 | **Need** | The banner and its keep/move options sit in normal flow without overlapping the step heading. |
 | **Status** | Fixed: PR #3900 merged 2026-12-07 as e2be1b02a9 (wizard shell keeps a direct-child MessageBar at content height). The Console (sprk_spaarkeai) has carried it on dev since 2026-12-07 (CI deploy). The five standalone Create wizard pages were deployed to dev from master d2b48b089e on 2026-12-08 at 22:46Z (owner go). **Verified on dev 2026-12-08 at 1440×900** (MAT-000121 run): the filing banner keeps its full height and the "Enter Info" heading sits below it. Closed. Deploy note: right after the publish the app still served the old page from its service-worker "WebResources" cache (same version token, keyed by the full URL with `?data=`); a user may need a hard refresh or a later app load before a redeployed wizard page shows. |
+
+## DI-065 — A to-do update that moves only its regarding pair keeps the old owner
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-10, closing PR #4079 (DI-017) review; uac-r2 accepted it as an existing limit (K1) and asked for it to be filed |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4083 |
+| **Class** | Out of scope, pre-existing: the fix is in `RecordOwnershipResolver` / `OwnedChildWrite` (do-not-edit for this project) |
+| **Owner task** | UAC-r2 |
+| **Failure** | Owner re-decision on a pair-only move covers communications only (`RecordOwnershipResolver` ~:3176-3189). The generic child update (`OwnedChildWrite.RefileAsync` ~:2426) checks AppendTo on the pair's record and writes the update as ordinary, so a regarding-builder host row (`sprk_todo`) keeps its owner. The reconciler's ordinary pass starts from parents, so only the per-instance catch-up sweep corrects it, and only while `OrdinaryMovesWritesEnabled` is set. The product clients write the lookup with the pair, so they do not reach this. |
+| **Status** | Filed 2026-12-10, handed to UAC-r2. |
