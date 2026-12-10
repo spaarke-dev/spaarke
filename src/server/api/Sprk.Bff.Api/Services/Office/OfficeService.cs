@@ -878,11 +878,15 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             if (!IsVersionSave(request))
             {
                 // Task 141 review: a named add's communication is the .eml row's own link, final even when it is none: no lookup
-                // by the request's Message-ID.
+                // by the request's Message-ID. Task 155h (uac-r2 K2): a key-matched add whose .eml row names its own C was decided
+                // over that C, so its children link to that C (and copy the .eml's filing under it), never to the C the request's
+                // Message-ID reconciles to.
                 var (communicationResolved, relatedCommunicationId) = namedEmailAdd
                     ? (true, emailCommunicationId)
-                    : await _documentPersistence
-                        .ResolveEmailCommunicationAsync(request, emailCommunicationId, emailMessageIdFallback, cancellationToken);
+                    : attachmentAdd is not null && resaveCommunicationId is { } resaveLink
+                        ? (true, (Guid?)resaveLink)
+                        : await _documentPersistence
+                            .ResolveEmailCommunicationAsync(request, emailCommunicationId, emailMessageIdFallback, cancellationToken);
                 if (!communicationResolved)
                 {
                     // 194b V-fix (verifier B F1/F2): a read that FAILED is transient, not a refusal: the retryable

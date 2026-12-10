@@ -82,6 +82,9 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
         body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_009");
         body["reasonCode"]!.GetValue<string>().Should().Be("insufficient_rights", "M5, the same refusal a first save gets");
         body["entityType"]!.GetValue<string>().Should().Be("matter", "the PICK's type, never X's");
+        // uac-r2 K3: the refusal reveals nothing of X: not its id anywhere, and no record the email is filed to.
+        body.ToJsonString().Should().NotContain(EmailFilingSaveHost.X.ToString());
+        body["emailFiledTo"].Should().BeNull("a refusal names no record the email is filed to");
         ShouldHaveQueuedNothingMore(host);
     }
 
@@ -100,6 +103,46 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
 
         await ShouldBeTheDuplicateAsync(response);
         ShouldHaveQueuedNothingMore(host);
+    }
+
+    // ── 3b (uac-r2 K3). The reverse of 3: the .eml lost a link C's decision still names ──────────────────────────────
+
+    [Fact]
+    public async Task TheEmlsEventColumnIsEmptyWhereCsDecisionNamesTheEvent_TheDuplicateAnswer_NothingQueued()
+    {
+        using var host = EmailFilingSaveHost.ResolvedToX();
+        var (emlId, _) = await FirstSaveAsync(host);
+        var eventColumn = EmailDocumentFilingMap.RelatedFieldFor("sprk_event")!.LogicalName;
+        host.World.Documents[emlId].OtherFilingLinks.Remove(eventColumn).Should().BeTrue("precondition: the .eml was filed to the event");
+
+        var response = await host.SendAsync(ReSave());
+
+        await ShouldBeTheDuplicateAsync(response);
+        ShouldHaveQueuedNothingMore(host);
+    }
+
+    // ── 3c (uac-r2 K3). The .eml re-filed on its own to Z, which C does not name; C still Resolved to X ────────────────
+
+    [Fact]
+    public async Task TheEmlReFiledOnItsOwnToZ_CStillResolvedToX_TheDuplicateAnswer_NoJobNoChildNoWrite()
+    {
+        var z = Guid.Parse("155b8000-0000-4000-8000-0000000000a6");
+        using var host = EmailFilingSaveHost.ResolvedToX();
+        var (emlId, _) = await FirstSaveAsync(host);
+        var emlRow = host.World.Documents[emlId];
+        emlRow.OtherFilingLinks.Clear();
+        emlRow.MatterId = z;
+        var documentUpdates = host.World.DocumentUpdates.Count;
+        var genericUpdates = host.World.GenericUpdates.Count;
+
+        var response = await host.SendAsync(ReSave());
+
+        await ShouldBeTheDuplicateAsync(response);
+        ShouldHaveQueuedNothingMore(host);
+        host.World.DocumentUpdates.Should().HaveCount(documentUpdates, "no document is written");
+        host.World.GenericUpdates.Should().HaveCount(genericUpdates, "no row is written");
+        host.CommunicationWrites.Should().BeEmpty("C is never moved");
+        emlRow.MatterId.Should().Be(z, "the .eml's own filing is left as it is");
     }
 
     // ── 4. Container moved: the governing record's container is not the .eml's drive ────────────────────────────────
@@ -188,6 +231,35 @@ public sealed class OfficeEmailResaveFollowsCommunicationFilingTests
         body["attachmentsAdded"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(B);
         body["emailFiledTo"].Should().BeNull();
         (await RunWorkerAsync(host, AddPayload(host))).Association!.RecordId.Should().Be(EmailFilingSaveHost.Y, "the pick, as today");
+    }
+
+    // ── 8 (uac-r2 K2). The request's Message-ID reconciles to C2, not the .eml row's own C ──────────────────────────────
+
+    [Fact]
+    public async Task TheRequestsMessageIdReconcilesToC2_TheAddsChildLinksToTheEmlRowsOwnC_NotC2()
+    {
+        var ownC = Guid.Parse("155b8000-0000-4000-8000-0000000000c7");
+        using var host = EmailFilingSaveHost.ResolvedToX();
+        var (emlId, _) = await FirstSaveAsync(host);
+        // The .eml row's own C, Resolved to X as the .eml is filed. The re-save's capture still reconciles the request's Message-ID to
+        // the host's C (C2), a different communication.
+        host.World.EmailFiling.SeedCommunication(
+            ownC,
+            AssociationStatusCodes.Resolved,
+            primary: new EntityReference("sprk_project", EmailFilingSaveHost.X),
+            alsoFiledTo: [new EntityReference("sprk_event", EmailFilingSaveHost.XEvent)]);
+        host.World.Documents[emlId].RelatedCommunicationId = ownC;
+        host.CommunicationId.Should().NotBe(ownC, "precondition: C2 is not the .eml row's C");
+
+        var response = await host.SendAsync(ReSave());
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        JsonNode.Parse(text)!["attachmentsAdded"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(B);
+        var child = await RunWorkerAsync(host, AddPayload(host));
+        child.RelatedCommunicationId.Should().Be(ownC, "the C the add was decided over, never the request's C2");
+        child.Association!.RecordId.Should().Be(EmailFilingSaveHost.X);
+        child.ParentDocumentLookup.Should().Be(emlId);
     }
 
     // ── Edge: the .eml row's C cannot be read ───────────────────────────────────────────────────────────────────────
