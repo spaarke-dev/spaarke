@@ -24,11 +24,9 @@ fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
 ## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 tasks 001–007 ✅. Task 008: **PR #4034 OPEN** (https://github.com/spaarke-dev/spaarke/pull/4034), bound to this session, NOT to be merged
-without owner OK. Head d15d605808 (master merged at e5ebecc324).
-- Review: opus adversarial → fix round 1 (410259465e) → sonnet scoped re-check → one more F1 fixed (5fd876846f). Nightly job runs both Pester files.
-- Master drift caught by the ratchet: RouteCallBudgetTests (bff-performance-r1 task 021) → baseline entry (owner task 034) + host-budget row 2.
-- Local: build 0/0; controls 29/29; full ArchTests 3253/3253 (pre-master-merge); guards 105/105 after merge; Pester 5.7.1 30/30.
-NEXT: read PR #4034 CI shard verdicts AND job annotations (Tier 2 advisory can hide failures) → if green mark 008 ✅ (POML + TASK-INDEX),
-drift check (-Project bff-test-host-sharing-r1), /devops-project-sync. After owner merges #4034: task 010 pilot (OWNER REVIEW GATE).
+Phase 0 ✅ (#4034 merged a71011d7ea). Task 010 pilot: **PR #4041 OPEN — OWNER REVIEW GATE** (do not merge; coordinator puts it to owner).
+Branch claude/test-host-sharing-p1-pilot in this worktree. Result: 4 classes 80 → 4 hosts, 197.7 → 23.3 s wall, 89/89 names identical,
+leak checks IDENTICAL, 4 seeds identical lists; review (opus) fixes in e665c5401f. Notes: notes/task-010-notes.md, notes/host-budget/010.md.
+Open: (1) when #3987 (word-add-in-r1 155) merges → merge origin/master into the pilot branch, resolve here (coordinator decision A);
+(2) read #4041 CI shard verdicts + annotations; (3) on owner approval: record it in notes/decisions.md, mark 010 ✅, unblock 011–014.
 Task 060 not before 2026-12-16.

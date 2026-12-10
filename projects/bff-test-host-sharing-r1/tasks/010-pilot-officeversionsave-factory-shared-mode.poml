@@ -4,7 +4,7 @@
     <title>Pilot: OfficeVersionSave factory shared mode</title>
     <phase>1 Pilot OfficeVersionSave</phase>
     <gate>after the Phase 0 PR (008) is merged to master; ENDS WITH OWNER REVIEW GATE (011-014 wait for the owner's approval of this PR)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies test code under tests/** (root CLAUDE.md section 8: tests/** changes run FULL with code-review and adr-check)</rigor-reason>
     <model-tier>opus</model-tier>
