@@ -1257,3 +1257,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **K3 / cross-project (owned by uac-r2):** remove Write, Delete and Share on sprk_processingjob from "Spaarke Office Add In User" (keep Read). Same pattern as #4013: role source, guard, live script, owner go.
   - Affects onboarding four-eyes run rows and rules-engine run rows.
   - Premise so far: Office job writes go through IProcessingJobService; no client writes. Confirm fully before the change.
+- **2026-12-10 00:26Z: candidate 72 (0830dc898e) DEPLOYED to dev on the owner's go ("Yes, deploy 0830dc898e").**
+  - Package 44.04 MB; 4 critical files hash-verified; health passed; started 00:26:02Z.
+  - **Gate PASS:** 0 5xx, no exceptions, jobs OK, placement heartbeat ok.
+  - The gate script's heartbeat query alias was fixed.
+  - Rollback: 5665e73d58 (C:/wtdep71).
+  - LIVE/GATE notices sent to the list, plus #3933 and provisioning-r1 (GATE only).
+- **PR #4025** (processing-job role privileges): the first Opus pass found F2. The removals weren't in `config/feature-role-privileges.json` or the pending release gaps, and the same was true of #4013's AI-table removals. Fix in progress.
+  - K: the new script has no restore, and its union check uses -AllowMissing.
+- **rules-engine F1 fix a89ec50c9a** received; the re-check (one Opus pass) is running. Candidate 73 waits for it and the owner's build go.
