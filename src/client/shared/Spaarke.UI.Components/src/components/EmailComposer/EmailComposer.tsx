@@ -85,15 +85,13 @@ import {
   toSendRequestError,
   type ISendFailureDescription,
 } from './describeSendFailure';
-import { discardUpload } from './uploadDiscard';
-
 import {
-  emailComposerReducer,
-  initialState,
-  validateState,
-  mapStateToSendRequest,
-  validateLocalAttachmentFile,
-} from './EmailComposer.reducer';
+  DOCUMENT_LOGICAL_NAME,
+  pickedDocumentToAttachmentItem,
+  useComposerAttachments,
+} from './useComposerAttachments';
+
+import { emailComposerReducer, initialState, validateState, mapStateToSendRequest } from './EmailComposer.reducer';
 import type {
   EmailComposerState,
   IAttachmentItem,
@@ -101,6 +99,7 @@ import type {
   IEmailComposerProps,
   IComposerAttachmentSource,
   IPickedRecord,
+  IUploadedLocalAttachment,
   IRecipient,
   IRecipientLookupResult,
   IRecipientLookupSkip,
@@ -122,10 +121,9 @@ import { InternalOnlySwitch } from './subcomponents/InternalOnlySwitch';
 import { ComposerActionBar } from './subcomponents/ComposerActionBar';
 import { ComposerSendButton } from './subcomponents/ComposerSendButton';
 
-// The Dataverse logical name for a governed Document — the Attach menu's "Link documents"
-// picks this type and ATTACHES it, so it's intentionally excluded from the record-search
-// catalog (which inserts a body LINK for every other type). Owner UAT 2026-07-24.
-const DOCUMENT_LOGICAL_NAME = 'sprk_document';
+// DOCUMENT_LOGICAL_NAME (a governed Document) now lives in useComposerAttachments.ts: the Attach menu's "Link
+// documents" picks this type and ATTACHES it, so it's intentionally excluded from the record-search catalog (which
+// inserts a body LINK for every other type). Owner UAT 2026-07-24.
 
 // "From:" sender option labels (owner UAT 2026-07-30, item 3). The engine has NO current-user
 // identity data source (context-agnostic, ADR-012), so the "user" option falls back to the
@@ -594,13 +592,9 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // Imperative handle to the HTML body editor — used to insert a record link AT THE CURSOR
   // (owner UAT 2026-07-24) rather than appending to the end. Null in plain-text mode.
   const bodyEditorRef = React.useRef<RichTextEditorRef>(null);
-  // Local-file picker input (trigger lives in the Attach menu beside the Attachments heading;
-  // owner UAT 2026-07-24, moved task 197). Pick-time policy rejections surface here.
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-  // Late-bound handle to handleAddAttachment (defined below) so the file-pick callback,
-  // declared earlier, can invoke it without a temporal-dead-zone reference.
-  const handleAddAttachmentRef = React.useRef<((item: IAttachmentItem) => void) | null>(null);
-  const [pickErrors, setPickErrors] = React.useState<string[]>([]);
+  // The local-file picker input, its pick-time rejections and the upload/discard pipeline come from the shared
+  // `useComposerAttachments` hook (called below, once `sentOrMaybeSentRef` exists); the conversation compose bar runs
+  // the same hook. The trigger lives in the Attach menu beside the Attachments heading (owner UAT 2026-07-24, task 197).
   // Related-to section defaults expanded (shows what the email is associated to); Attachments
   // defaults collapsed (owner UAT 2026-07-24 — the latter is owned by AttachmentList).
   const [relatedCollapsed, setRelatedCollapsed] = React.useState(false);
@@ -636,19 +630,7 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // text appends since the textarea has no cursor handle here).
   const handleRecordPicked = React.useCallback((picked: IPickedRecord) => {
     if (picked.entityType === DOCUMENT_LOGICAL_NAME) {
-      dispatch({
-        type: 'ADD_ATTACHMENT',
-        item: {
-          id: `doc:${picked.id}`,
-          source: 'related',
-          fileName: picked.name,
-          sizeBytes: picked.sizeBytes ?? 0,
-          documentId: picked.id,
-          linkUrl: picked.url,
-          selected: true,
-          linkSelected: false,
-        },
-      });
+      dispatch({ type: 'ADD_ATTACHMENT', item: pickedDocumentToAttachmentItem(picked) });
       return;
     }
     if (!picked.url || !isSafeHref(picked.url)) return;
@@ -665,37 +647,6 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
         : `${cur.body}${cur.body ? '\n' : ''}${label}: ${picked.url}`;
     dispatch({ type: 'SET_FIELD', field: 'body', value: nextBody });
   }, []);
-
-  // Local-file pick (Attach menu → "Add files"). CHAT-ATTACHMENT-POLICY gate BEFORE state entry;
-  // rejected files are dropped and surfaced (never silently). Moved out of AttachmentList when
-  // the add controls hoisted to the RTF toolbar (owner UAT 2026-07-24).
-  const handleLocalFilesPicked = React.useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files;
-      if (!files) return;
-      const rejections: string[] = [];
-      for (let i = 0; i < files.length; i += 1) {
-        const file = files[i];
-        const rejection = validateLocalAttachmentFile(file);
-        if (rejection) {
-          rejections.push(rejection.message);
-          continue;
-        }
-        handleAddAttachmentRef.current?.({
-          id: `local:${file.name}:${file.size}:${i}:${state.attachments.length}`,
-          source: 'local',
-          fileName: file.name,
-          sizeBytes: file.size,
-          mimeType: file.type || undefined,
-          file,
-          selected: true,
-        });
-      }
-      setPickErrors(rejections);
-      e.target.value = ''; // reset so re-selecting the same file fires onChange again
-    },
-    [state.attachments.length]
-  );
 
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
@@ -809,9 +760,8 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   // gate in AttachmentList) is uploaded to a governed sprk_document via the
   // host-injected `onUploadLocalAttachment`, then patched with its `documentId`
   // so it flows into the EXISTING send path (ADR-045 — no new send/upload path).
-  // Absent resolver → local picks stay display-only (pre-task-042 behavior).
-  const [resolvingIds, setResolvingIds] = React.useState<ReadonlySet<string>>(() => new Set());
-  const [uploadError, setUploadError] = React.useState<string | undefined>();
+  // Absent resolver → local picks stay display-only (pre-task-042 behavior). The pipeline is the shared
+  // `useComposerAttachments` hook, called below.
   // The "Email not sent" / "Draft not saved" dialog (owner decision 2026-10-09: a failed send is
   // never silent). Transient UI state, not engine state. Non-null → the dialog is open.
   const [failureNotice, setFailureNotice] = React.useState<ISendFailureDescription | null>(null);
@@ -843,76 +793,38 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
   const deliveredRef = React.useRef(false);
   // Set once an attempt may have sent the email: the discard prompt then no longer says it "will not be sent".
   const maybeSentRef = React.useRef(false);
-  // Attachments whose upload was still running when the user removed them or abandoned the draft: the document such
-  // an upload creates is deleted when it arrives (its id never reached the draft, the host or a send).
-  const removedWhileUploadingRef = React.useRef(new Set<string>());
-
-  const runDiscard = React.useCallback((documentId: string | undefined, discard: (() => Promise<void>) | undefined) => {
-    if (!discard || (documentId && sentOrMaybeSentRef.current.has(documentId))) return;
-    discardUpload(discard);
-  }, []);
-
-  const onUploadLocalAttachment = props.onUploadLocalAttachment;
-  const handleAddAttachment = React.useCallback(
-    (item: IAttachmentItem) => {
-      dispatch({ type: 'ADD_ATTACHMENT', item });
-      if (item.source !== 'local' || !item.file || !onUploadLocalAttachment) return;
-      const file = item.file;
-      setUploadError(undefined);
-      setResolvingIds(prev => new Set(prev).add(item.id));
-      onUploadLocalAttachment(file)
-        .then(res => {
-          if (!mountedRef.current || removedWhileUploadingRef.current.has(item.id)) {
-            // Nobody will ever reference this document: the composer is gone or discarded, or the file was removed
-            // while it uploaded. (A wizard step that unmounts mid-upload uploads the file again itself.)
-            removedWhileUploadingRef.current.delete(item.id);
-            runDiscard(res.documentId, res.discard);
-            return;
-          }
-          dispatch({
-            type: 'RESOLVE_ATTACHMENT_DOCUMENT',
-            id: item.id,
-            documentId: res.documentId,
-            driveItemId: res.driveItemId,
-            linkUrl: res.linkUrl,
-            discard: res.discard,
-          });
-        })
-        .catch((err: unknown) => {
-          if (!mountedRef.current) return;
-          // Upload failed → drop the unsendable item and surface a visible
-          // error. Never blocks sending the already-resolved attachments.
-          dispatch({ type: 'REMOVE_ATTACHMENT', id: item.id });
-          setUploadError(`Could not attach ${item.fileName}: ${err instanceof Error ? err.message : 'upload failed'}.`);
-        })
-        .finally(() => {
-          if (!mountedRef.current) return;
-          setResolvingIds(prev => {
-            const next = new Set(prev);
-            next.delete(item.id);
-            return next;
-          });
-        });
-    },
-    [onUploadLocalAttachment, runDiscard]
-  );
-  handleAddAttachmentRef.current = handleAddAttachment;
-
-  // Removing a file from the draft deletes the document this composer uploaded for it (remove-then-reattach leaves
-  // nothing behind); a picked or carried document is only taken off the email.
-  const handleRemoveAttachment = React.useCallback(
-    (id: string) => {
-      const item = stateRef.current.attachments.find(a => a.id === id);
-      if (item?.discard) {
-        runDiscard(item.documentId, item.discard);
-      } else if (item?.source === 'local' && !item.documentId) {
-        // Its upload may still be running: the document it creates is deleted when it arrives.
-        removedWhileUploadingRef.current.add(id);
-      }
-      dispatch({ type: 'REMOVE_ATTACHMENT', id });
-    },
-    [runDiscard]
-  );
+  // The picker, file gate, upload and discard pipeline is the shared `useComposerAttachments` hook (the conversation
+  // compose bar runs the same one); the list itself stays in this composer's reducer. A local file whose upload was
+  // still running when the user removed it or abandoned the draft has its document deleted when the upload arrives.
+  const {
+    fileInputRef,
+    openFilePicker,
+    resolvingIds,
+    uploadError,
+    pickErrors,
+    handleFilesPicked: handleLocalFilesPicked,
+    removeAttachment: handleRemoveAttachment,
+    discardAttachmentUpload: runDiscard,
+    abandonPendingUpload,
+  } = useComposerAttachments({
+    items: state.attachments,
+    addItem: React.useCallback((item: IAttachmentItem) => dispatch({ type: 'ADD_ATTACHMENT', item }), []),
+    removeItem: React.useCallback((id: string) => dispatch({ type: 'REMOVE_ATTACHMENT', id }), []),
+    resolveItem: React.useCallback(
+      (id: string, res: IUploadedLocalAttachment) =>
+        dispatch({
+          type: 'RESOLVE_ATTACHMENT_DOCUMENT',
+          id,
+          documentId: res.documentId,
+          driveItemId: res.driveItemId,
+          linkUrl: res.linkUrl,
+          discard: res.discard,
+        }),
+      []
+    ),
+    onUploadLocalAttachment: props.onUploadLocalAttachment,
+    isKept: React.useCallback((documentId: string) => sentOrMaybeSentRef.current.has(documentId), []),
+  });
 
   // ── RTF toolbar slot (owner UAT 2026-07-24) ────────────────────────────────
   // The attachment / record-lookup / connector actions live INLINE in the RichTextEditor
@@ -1124,7 +1036,7 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
         </MenuTrigger>
         <MenuPopover>
           <MenuList>
-            {canAddLocal && <MenuItem onClick={() => fileInputRef.current?.click()}>Add files</MenuItem>}
+            {canAddLocal && <MenuItem onClick={openFilePicker}>Add files</MenuItem>}
             {canLinkDocument && <MenuItem onClick={runDocumentLink}>Link documents</MenuItem>}
           </MenuList>
         </MenuPopover>
@@ -1473,11 +1385,11 @@ export const EmailComposer = forwardRef<IEmailComposerHandle, IEmailComposerProp
     // The email will not be sent: every document this composer uploaded and no attempt may have sent goes, and an
     // upload still running is deleted when it arrives.
     for (const a of stateRef.current.attachments) {
-      if (a.source === 'local' && !a.documentId) removedWhileUploadingRef.current.add(a.id);
+      if (a.source === 'local' && !a.documentId) abandonPendingUpload(a.id);
     }
     for (const a of stateRef.current.attachments) runDiscard(a.documentId, a.discard);
     onCancel?.();
-  }, [onCancel, runDiscard]);
+  }, [onCancel, runDiscard, abandonPendingUpload]);
   const requestCancel = React.useCallback(() => {
     // No host close wired: Cancel does nothing, as before.
     if (!onCancel) return;

@@ -384,7 +384,7 @@ public class RagIndexingJobHandlerTests
         _fileIndexingServiceMock
             .Setup(x => x.IndexFileAppOnlyAsync(
                 It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(FileIndexingResult.Failed("Document storage could not be verified"));
+            .ReturnsAsync(FileIndexingResult.Failed(FileIndexingResult.StorageUnverifiedError));
 
         // Act
         var result = await _handler.ProcessAsync(job, CancellationToken.None);
@@ -411,6 +411,15 @@ public class RagIndexingJobHandlerTests
         // Assert — "not found" is a permanent failure
         result.Status.Should().Be(JobStatus.Poisoned);
         result.ErrorMessage.Should().Contain("not found");
+    }
+
+    [Fact]
+    public void DescribeRuntime_NamesTheRunningRuntimeAndAspNetCore()
+    {
+        var described = global::Sprk.Bff.Api.Infrastructure.DI.StartupDiagnostics.DescribeRuntime();
+
+        described.Should().StartWith(System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
+        described.Should().Contain("; Microsoft.AspNetCore.App ").And.NotContain("+").And.NotContain("unknown");
     }
 
     [Fact]
