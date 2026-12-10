@@ -72,6 +72,13 @@ public sealed class PlaybookRunRecordStore
     /// <summary>FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why the run started (<see cref="PlaybookRunTriggerSource"/>).</summary>
     internal const string TriggerSourceColumn = "sprk_triggersource";
 
+    /// <summary>
+    /// FR-24a / FR-15 (task 062; name agreed with mcp-r2 2026-12-08): the person the run acts on behalf of (lookup to <c>systemuser</c>,
+    /// optional). Server-set from a verified source only (<see cref="PlaybookRunRecord.OnBehalfOf"/>); no request, tool or run argument
+    /// reaches it.
+    /// </summary>
+    internal const string OnBehalfOfColumn = "sprk_onbehalfofuser";
+
     internal const string NodeRunRunColumn = "sprk_playbookrunid";
     internal const string NodeRunNodeColumn = "sprk_playbooknodeid";
     internal const string SequenceColumn = "sprk_sequence";
@@ -181,6 +188,18 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
+    /// FR-24a (task 062): the user <c>sprk_onbehalfofuser</c> carries for <paramref name="run"/>. A person's run acts for the person who
+    /// started it, so for <see cref="PlaybookRunTriggerSource.Person"/> it is always the starter (<see cref="PlaybookRunRecord.TriggeredBy"/>),
+    /// whatever <see cref="PlaybookRunRecord.OnBehalfOf"/> says: nothing new opens for a person's run (FR-15). Any other source carries the
+    /// value its server-side producer verified (the schedule's owner, task 064; the intake requester, task 063), or none.
+    /// </summary>
+    internal static Guid? EffectiveOnBehalfOf(PlaybookRunRecord run)
+    {
+        var user = run.TriggerSource == PlaybookRunTriggerSource.Person ? run.TriggeredBy : run.OnBehalfOf;
+        return user is { } id && id != Guid.Empty ? id : null;
+    }
+
+    /// <summary>
     /// Creates or updates the run's <c>sprk_playbookrun</c> row, keyed by the run id (an upsert on the primary key).
     /// </summary>
     /// <remarks>
@@ -230,6 +249,12 @@ public sealed class PlaybookRunRecordStore
         if (run.TriggeredBy is { } triggeredBy && triggeredBy != Guid.Empty)
         {
             entity[TriggeredByColumn] = new EntityReference(SystemUserEntity, triggeredBy);
+        }
+
+        // FR-24a (task 062): the person the run acts on behalf of, written only when the server knows one (EffectiveOnBehalfOf).
+        if (EffectiveOnBehalfOf(run) is { } onBehalfOf)
+        {
+            entity[OnBehalfOfColumn] = new EntityReference(SystemUserEntity, onBehalfOf);
         }
 
         if (!string.IsNullOrEmpty(run.CorrelationId))
@@ -331,7 +356,8 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
-    /// Reads a stored run and its node rows for its starter or an administrator (<see cref="PlaybookRunReadScope.Full"/>): the detail read.
+    /// Reads a stored run and its node rows for its starter, the person it acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062) or an
+    /// administrator (<see cref="PlaybookRunReadScope.Full"/>): the detail read.
     /// See <see cref="GetOwnedRunAsync(Guid, ClaimsPrincipal, PlaybookRunReadScope, CancellationToken)"/>.
     /// </summary>
     public Task<StoredPlaybookRun?> GetOwnedRunAsync(Guid runId, ClaimsPrincipal caller, CancellationToken cancellationToken) =>
@@ -341,7 +367,8 @@ public sealed class PlaybookRunRecordStore
     /// Reads a stored run and its node rows for a caller the read rule lets read it (<see cref="DecideReadAsync"/>, FR-15): the run's
     /// starter (<c>sprk_triggeredby</c> → <c>systemuser.azureactivedirectoryobjectid</c>), an administrator, or, for a
     /// <see cref="PlaybookRunReadScope.Status"/> read of a run no person started only, a caller who can open the document or record it
-    /// worked on (that reader's status leaves out the free-text error: <see cref="StoredPlaybookRun.ToStatus"/>). <see langword="null"/>
+    /// worked on (that reader's status leaves out the free-text error: <see cref="StoredPlaybookRun.ToStatus"/>). Task 062: the person the
+    /// run acts on behalf of (<c>sprk_onbehalfofuser</c>) reads it as its starter does, at either scope. <see langword="null"/>
     /// when no row has this run id or the caller may not read it: one answer, so a denied caller does not learn the run exists. The decision
     /// runs before the node rows are read, so a denied caller's request costs no node query.
     /// </summary>
@@ -440,7 +467,8 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
-    /// spaarkeai-mcp-bff-api-r2 task 037b: what a stored run is regarding and the documents it ran on, for its starter or an administrator
+    /// spaarkeai-mcp-bff-api-r2 task 037b: what a stored run is regarding and the documents it ran on, for its starter, the person it acts
+    /// on behalf of (<c>sprk_onbehalfofuser</c>, task 062) or an administrator
     /// (the same decision as <see cref="GetOwnedRunAsync(Guid, ClaimsPrincipal, CancellationToken)"/>, <see cref="DecideReadAsync"/>, at
     /// <see cref="PlaybookRunReadScope.Full"/>: the results read, which a document reader does not get, FR-15), or <see langword="null"/>
     /// when there is no such run, it is not a playbook run, or the caller may not read it. Identifiers only (ADR-015): no node row, no output. Read app-only,
@@ -472,7 +500,8 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
-    /// A stored coded Binding run for its starter or an administrator (<see cref="PlaybookRunReadScope.Full"/>). See
+    /// A stored coded Binding run for its starter, the person it acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062) or an
+    /// administrator (<see cref="PlaybookRunReadScope.Full"/>). See
     /// <see cref="GetOwnedCodedRunAsync(Guid, ClaimsPrincipal, PlaybookRunReadScope, CancellationToken)"/>.
     /// </summary>
     public Task<StoredCodedRun?> GetOwnedCodedRunAsync(Guid runId, ClaimsPrincipal caller, CancellationToken cancellationToken) =>
@@ -566,11 +595,11 @@ public sealed class PlaybookRunRecordStore
 
     /// <summary>
     /// FR-15 seam for task 062 ("on behalf of"): the lookup columns to <c>systemuser</c> whose person reads a run as its starter does. Today
-    /// the starter only. Task 062 appends its on-behalf-of column here (named with mcp-r2); every read then selects it
-    /// (<see cref="ReadColumns"/>) and <see cref="DecideReadAsync"/> grants that person <see cref="PlaybookRunReadGrant.OnBehalfOf"/>. No
-    /// column is added by task 031.
+    /// the starter, and (task 062) <see cref="OnBehalfOfColumn"/>; every read selects them (<see cref="ReadColumns"/>) and
+    /// <see cref="DecideReadAsync"/> grants an on-behalf-of person <see cref="PlaybookRunReadGrant.OnBehalfOf"/>. That grant is
+    /// starter-equivalent for status and for detail and results (<c>Full</c>), and never for cancel (starter only).
     /// </summary>
-    internal static readonly IReadOnlyList<string> PersonReaderColumns = [TriggeredByColumn];
+    internal static readonly IReadOnlyList<string> PersonReaderColumns = [TriggeredByColumn, OnBehalfOfColumn];
 
     /// <summary>The columns <see cref="DecideReadAsync"/> reads from a run row; every owner read selects them (<see cref="ReadColumns"/>).</summary>
     private static readonly string[] ReadAccessColumns =
@@ -585,7 +614,8 @@ public sealed class PlaybookRunRecordStore
     /// <list type="number">
     ///   <item>the starter (<c>sprk_triggeredby</c>): <see cref="PlaybookRunReadGrant.Starter"/>. The same lookup and comparison as before
     ///   task 031, so the starter's read and answer are unchanged and cost no further call;</item>
-    ///   <item>a person <see cref="PersonReaderColumns"/> names (task 062's seam; none today): <see cref="PlaybookRunReadGrant.OnBehalfOf"/>;</item>
+    ///   <item>the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062): <see cref="PlaybookRunReadGrant.OnBehalfOf"/>.
+    ///   For a person's run that user is the starter, so nothing new opens; for a run no person started, that person reads it as a starter does;</item>
     ///   <item>an administrator (the <see cref="AdminPolicy"/> policy, evaluated on the principal's claims): <see cref="PlaybookRunReadGrant.Admin"/>,
     ///   any run;</item>
     ///   <item>for a <see cref="PlaybookRunReadScope.Status"/> read of a run no person started only (<see cref="IsUnattended"/>: trigger source
@@ -617,9 +647,17 @@ public sealed class PlaybookRunRecordStore
             return (PlaybookRunReadGrant.Starter, startedByOid);
         }
 
+        var starterId = row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id ?? Guid.Empty;
         foreach (var column in PersonReaderColumns.Where(c => c != TriggeredByColumn))
         {
-            var personOid = await ReadTriggeredByOidAsync(row.GetAttributeValue<EntityReference>(column), cancellationToken).ConfigureAwait(false);
+            var reader = row.GetAttributeValue<EntityReference>(column);
+            if (reader is null || reader.Id == Guid.Empty || reader.Id == starterId)
+            {
+                // No such person, or the starter again (already compared above): no further lookup.
+                continue;
+            }
+
+            var personOid = await ReadTriggeredByOidAsync(reader, cancellationToken).ConfigureAwait(false);
             if (IsSameOid(personOid, callerOid))
             {
                 return (PlaybookRunReadGrant.OnBehalfOf, startedByOid);
@@ -660,7 +698,7 @@ public sealed class PlaybookRunRecordStore
     /// read, never a loop over <c>sprk_inputcontextjson</c>): the run's first document (<see cref="RunInputContext.Read"/>, v0 and v1),
     /// else the record it is regarding when that is a document or a record the existing caller check can answer (matter, project, work
     /// assignment, invoice: <see cref="SemanticSearchAuthorizationFilter.TryResolveAuthorizableEntitySet"/>). <see langword="null"/> when
-    /// the run has neither, and nobody but an administrator reads it.
+    /// the run has neither, and nobody but an administrator (or its starter or on-behalf-of person, steps 1 and 2) reads it.
     /// </summary>
     internal static PlaybookRunRegarding? SubjectOf(Entity row)
     {
@@ -1063,6 +1101,15 @@ public sealed record PlaybookRunRecord
     /// <summary>The person who started the run (<c>sprk_triggeredby</c>, optional since task 030); <c>null</c> when no person did.</summary>
     public Guid? TriggeredBy { get; init; }
 
+    /// <summary>
+    /// FR-24a (task 062): the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>, optional), set by SERVER code from a verified
+    /// source only; <c>null</c> when none. It is never read from a request, an MCP tool input or a run argument (<c>onBehalfOf*</c> is a
+    /// reserved argument name). For a <see cref="PlaybookRunTriggerSource.Person"/> run the writer uses <see cref="TriggeredBy"/>
+    /// whatever this says (<see cref="PlaybookRunRecordStore.EffectiveOnBehalfOf"/>). Tasks 064 (the schedule's owner) and 063 (the intake
+    /// requester) set it for their runs. It carries an id, no token, and authorizes nothing beyond FR-15 reads of this row.
+    /// </summary>
+    public Guid? OnBehalfOf { get; init; }
+
     public string? CorrelationId { get; init; }
 
     public PlaybookRunRegarding? Regarding { get; init; }
@@ -1131,7 +1178,7 @@ internal enum PlaybookRunReadGrant
     /// <summary>The caller started the run (<c>sprk_triggeredby</c>).</summary>
     Starter,
 
-    /// <summary>Task 062's seam: the person the run ran on behalf of. Never granted until 062 adds its column.</summary>
+    /// <summary>Task 062: the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>); read as the starter is, never cancel.</summary>
     OnBehalfOf,
 
     /// <summary>The caller passes the SystemAdmin policy: every run.</summary>
@@ -1146,12 +1193,15 @@ internal enum PlaybookRunReadGrant
 /// </summary>
 public enum PlaybookRunReadScope
 {
-    /// <summary>Everything the run has (the detail route, the results read): its starter and administrators only. The default.</summary>
+    /// <summary>
+    /// Everything the run has (the detail route, the results read): its starter, the person it acts on behalf of (<c>sprk_onbehalfofuser</c>,
+    /// task 062) and administrators only. The default.
+    /// </summary>
     Full = 0,
 
     /// <summary>
-    /// The run's status only (state, counts, timings, failure category and reason code; no free text): also a reader of the document or
-    /// record a run no person started worked on.
+    /// The run's status only (state, counts, timings, failure category and reason code; no free text): the <see cref="Full"/> readers, and
+    /// also a reader of the document or record a run no person started worked on.
     /// </summary>
     Status = 1,
 }
@@ -1179,7 +1229,8 @@ public sealed record StoredCodedRun(
 {
     /// <summary>
     /// FR-15 (task 031): the Entra oid of the run's starter (<c>sprk_triggeredby</c>), or <see langword="null"/> for a run no person started.
-    /// The read may now return the row to an administrator or a document reader too; an action only the starter may take (cancel) compares
+    /// The read may now return the row to the on-behalf-of person (task 062), an administrator or a document reader too; an action only the
+    /// starter may take (cancel) compares
     /// this, as the engine's run does with <see cref="StoredPlaybookRun.StartedByOid"/>.
     /// </summary>
     public string? StartedByOid { get; init; }

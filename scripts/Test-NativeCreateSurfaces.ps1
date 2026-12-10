@@ -10,7 +10,7 @@
 
 .DESCRIPTION
     The table list and each table's expected state are infrastructure/dataverse/ribbon/NativeCreateRibbons/native-create-surfaces.json
-    (the 22 sprk_ tables of RecordTableRules.All the task 050 decision names, plus sprk_procedureversion). For each table it reads:
+    (the 22 sprk_ tables of RecordTableRules.All the task 050 decision names, plus sprk_procedureversion and sprk_playbookrun). For each table it reads:
 
       QUICK CREATE   GET EntityDefinitions(LogicalName='<t>')?$select=IsQuickCreateEnabled. Expected false on every table.
       ASSIGN         RetrieveEntityRibbon(<t>, All): the EFFECTIVE ribbon, i.e. the platform ribbon with every solution's RibbonDiff

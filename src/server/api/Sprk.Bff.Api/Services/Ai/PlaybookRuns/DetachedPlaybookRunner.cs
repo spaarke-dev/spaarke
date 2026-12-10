@@ -806,6 +806,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     CompletedAt = completedAt,
                     ErrorCode = errorCode,
                     TriggeredBy = target.SystemUserId,
+                    OnBehalfOf = target.SystemUserId, // FR-24a (task 062): the caller, the same verified user as the starter; never a request value
                     CorrelationId = launch.CorrelationId,
                     Regarding = new PlaybookRunRegarding(target.HostEntity, target.RecordId),
                     ActionId = target.Binding.ActionId,
@@ -827,7 +828,8 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     /// reason code and failure category; never output or free text). The starter reads their run as before (this process's run table, else
     /// the durable record), unchanged. Anyone else is answered from the durable record only, by the store's one read decision
     /// (the engine's status read, <see cref="PlaybookRunRecordStore.GetOwnedCodedRunAsync"/>, both at
-    /// <see cref="PlaybookRunReadScope.Status"/>): an administrator, or, for a run no person started, a caller who can open its document or
+    /// <see cref="PlaybookRunReadScope.Status"/>): the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062), an
+    /// administrator, or, for a run no person started, a caller who can open its document or
     /// record. Everyone else gets the unknown-run <c>null</c>, so REST and MCP answer the same caller the same way. The results read
     /// (<see cref="ReadResultsAsCallerAsync"/>) and cancel do not widen with it.
     /// </remarks>
@@ -837,10 +839,16 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     /// <summary>Who a runner read lets see a run (FR-15, task 031).</summary>
     private enum RunReadMode
     {
-        /// <summary>The status: the starter, an administrator, or a document or record reader of a run no person started.</summary>
+        /// <summary>
+        /// The status: the starter, the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062), an administrator, or a
+        /// document or record reader of a run no person started.
+        /// </summary>
         Status,
 
-        /// <summary>What the run produced (the results read): the starter and administrators only.</summary>
+        /// <summary>
+        /// What the run produced (the results read): the starter, the person the run acts on behalf of (<c>sprk_onbehalfofuser</c>, task 062)
+        /// and administrators only.
+        /// </summary>
         StarterOrAdmin,
 
         /// <summary>An action only the starter may take: cancel.</summary>
@@ -892,7 +900,8 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         }
 
         // The starter's run, as before. Anyone else only on the store's read decision for this caller (FR-15), never on a status the engine
-        // did not decide that way: a document or record reader for the status only, an administrator for the results too, and nobody but
+        // did not decide that way: a document or record reader for the status only, the on-behalf-of person (task 062) and an administrator
+        // for the results too, and nobody but
         // the starter for a starter-only action. (The engine's read is the status read, so a document reader's results read still costs its
         // one access check before it is refused here.)
         if (!PlaybookRunRecordStore.IsSameOid(status.StartedByOid, callerOid) && !NonStarterMay(mode, status.ReadGrant))
@@ -928,7 +937,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     /// <remarks>
     /// Task 013 (FR-04, #3658). The owner rule is the starter's only (ADR-008: the run the request names is checked before anything is
     /// written; another caller's run and an unknown id are the same <c>null</c>). FR-15 (task 031) widened the READ to administrators and
-    /// document readers (status only); a cancel stays the starter's: <see cref="ReadAsync"/> in <see cref="RunReadMode.StarterOnly"/>. The stop is recorded in shared
+    /// document readers (status only), and task 062 to the on-behalf-of person; a cancel stays the starter's: <see cref="ReadAsync"/> in <see cref="RunReadMode.StarterOnly"/>. The stop is recorded in shared
     /// state only (<see cref="PlaybookRunRecordStore.RequestCancelAsync"/>), even for a run in this process's table, so one path serves every
     /// instance: the run's own execution path reads it between steps. Logs carry the outcome code, run id, phase and correlation id only.
     /// </remarks>
@@ -985,7 +994,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             return null;
         }
 
-        // FR-15 (task 031): results are what the run produced, so the starter and administrators only; a document or record reader of a run
+        // FR-15 (task 031): results are what the run produced, so the starter, the on-behalf-of person (task 062) and administrators only; a document or record reader of a run
         // no person started gets its status (ReadAsCallerAsync), never this. (This process's run table, then the engine's durable read.)
         var run = await ReadAsync(http, runId, RunReadMode.StarterOrAdmin, cancellationToken).ConfigureAwait(false);
         if (run is null)
@@ -995,7 +1004,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
         // The run's link to its results: the run table when the run is still in it, else the record's regarding columns, which the server
         // wrote at the start (task 037a). Checked again on the record by the same read decision at Full scope (FR-15), so a link is read only
-        // for the starter or an administrator; the results themselves are then read as the caller.
+        // for the starter, the on-behalf-of person or an administrator; the results themselves are then read as the caller.
         PlaybookRunLink? link;
         if (_runs.TryGetValue(runId, out var live) && PlaybookRunRecordStore.IsSameOid(live.StartedByOid, callerOid))
         {
@@ -1032,7 +1041,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
 
     /// <summary>
     /// Task 032c: a coded Binding run from its durable record, as the store's read decision lets the caller read it at
-    /// <paramref name="scope"/> (FR-15, task 031: the starter, an administrator, or, for the status only, a reader of the record a run no
+    /// <paramref name="scope"/> (FR-15, task 031: the starter, the on-behalf-of person (task 062), an administrator, or, for the status only, a reader of the record a run no
     /// person started worked on), or <c>null</c>. #3178: a run still
     /// Running past <see cref="PlaybookRunLimits.StaleRunningAfter"/> with no update (a restart interrupted it) reads timed out, by the same rule
     /// as the playbook runs' shared read (<see cref="StoredRunStaleness"/>).

@@ -469,7 +469,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// <remarks>
     /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the run-row read rule
     /// lets the caller read it (FR-15, task 031: <see cref="ReadOwnedStoredRunAsync"/>; the status for a document or record reader of a
-    /// run no person started, the detail for the starter and administrators only), else <c>null</c>.
+    /// run no person started, the detail for the starter, the <c>sprk_onbehalfofuser</c> person (task 062) and administrators only), else <c>null</c>.
     /// </remarks>
     public async Task<PlaybookRunStatus?> GetRunStatusAsync(
         Guid runId,
@@ -559,7 +559,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// <remarks>
     /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the run-row read rule
     /// lets the caller read it (FR-15, task 031: <see cref="ReadOwnedStoredRunAsync"/>; the status for a document or record reader of a
-    /// run no person started, the detail for the starter and administrators only), else <c>null</c>.
+    /// run no person started, the detail for the starter, the <c>sprk_onbehalfofuser</c> person (task 062) and administrators only), else <c>null</c>.
     /// </remarks>
     public async Task<Models.Ai.PlaybookRunDetail?> GetRunDetailAsync(
         Guid runId,
@@ -567,7 +567,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     {
         if (!_activeRuns.TryGetValue(runId, out var context))
         {
-            // FR-15: the detail (node names, timings, node errors) is the starter's and administrators' only.
+            // FR-15: the detail (node names, timings, node errors) is the starter's, the on-behalf-of person's and administrators' only.
             var stored = await ReadOwnedStoredRunAsync(runId, PlaybookRuns.PlaybookRunReadScope.Full, cancellationToken).ConfigureAwait(false);
             if (stored is null)
             {
@@ -677,10 +677,11 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// and detail routes to the handler's decision (<c>RouteAuthorizationGuardTests.Ledger.cs</c>, task 031: the store's
     /// <c>DecideReadAsync</c>); cancel stays caller-scoped. The durable record is returned by the store's one read decision (FR-15, spaarke-ai-platform-consolidation-r1
     /// task 031; <see cref="PlaybookRuns.PlaybookRunRecordStore.GetOwnedRunAsync(Guid, System.Security.Claims.ClaimsPrincipal, PlaybookRuns.PlaybookRunReadScope, CancellationToken)"/>),
-    /// given the request's principal and never its token: the run's starter (unchanged), an administrator, or, for the STATUS read
+    /// given the request's principal and never its token: the run's starter (unchanged), the person it acts on behalf of
+    /// (<c>sprk_onbehalfofuser</c>, task 062; full scope, never cancel), an administrator, or, for the STATUS read
     /// (<paramref name="scope"/> <see cref="PlaybookRuns.PlaybookRunReadScope.Status"/>) of a run no person started, a caller who can open
     /// the document or record the run worked on (without the run's free-text error). The detail read
-    /// (<see cref="PlaybookRuns.PlaybookRunReadScope.Full"/>) stays the starter's and administrators'. Any other caller, a request with no
+    /// (<see cref="PlaybookRuns.PlaybookRunReadScope.Full"/>) stays the starter's, the on-behalf-of person's and administrators'. Any other caller, a request with no
     /// caller, and a person's run read by someone else get <c>null</c>, which the routes already answer with the same 404 as an unknown
     /// run id.
     /// </para>
@@ -872,6 +873,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // scheduler's per-user notification run), never its starter, so its row has no sprk_triggeredby and no owner read returns it.
             TriggerSource = context.TriggerSource,
             TriggeredBy = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
+            // FR-24a (task 062): a person's run acts on behalf of that person (the same verified user). The scheduler's and intake's
+            // on-behalf-of users come from their own server-side producers (tasks 064 and 063); no request field feeds this.
+            OnBehalfOf = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
             // The same correlation id the run's failure event carries (BuildRunFailedEvent): the request's trace id,
             // captured at start; the run id for an app-only run.
             CorrelationId = context.CorrelationId ?? context.RunId.ToString("D"),
