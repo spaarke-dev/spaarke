@@ -19,10 +19,10 @@ export interface ICommunicationTimelineHostProps {
 }
 
 export const CommunicationTimelineHost: React.FC<ICommunicationTimelineHostProps> = ({ context, version }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
+    <FluentProvider theme={theme} className={colorSchemeClassName} style={{ height: '100%', width: '100%' }}>
       <CommunicationTimelineApp context={context} version={version} />
     </FluentProvider>
   );

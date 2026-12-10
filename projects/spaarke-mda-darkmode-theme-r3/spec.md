@@ -281,7 +281,8 @@ R3 does five things:
       - a UIC `overflow: auto|scroll` slot without a thin-scrollbar spread;
       - a `stepSubtitle` style outside `WizardStepHeader`;
       - hex colours in UIC style code;
-      - an `'auto'` theme value.
+      - an `'auto'` theme value;
+      - a PCF `FluentProvider` without the color-scheme class, or with an inline `colorScheme` (added by task 046, D-046-1/D-046-3: rule 9 `pcf-color-scheme`).
     - Acceptance: CI runs each guard, and each guard has a test proving it fires.
 
 25. **FR-25: r2 status correction** (F15).
