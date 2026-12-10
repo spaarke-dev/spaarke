@@ -24,6 +24,13 @@ public interface IRowInvariant
     /// one set read (<see cref="IReferenceFactLoader"/>), and only then runs the invariants. A fact asked for here and not
     /// loaded reads as <see cref="FactState.NotLoaded"/>. The default is none.
     /// </summary>
+    /// <remarks>
+    /// <b>Which row.</b> <paramref name="row"/> is the row as handed to the registry, BEFORE any derivation: its payload and, on
+    /// <see cref="InvariantOperationKind.Update"/>, its stored row (read through <see cref="InvariantRow.GetMergedValue"/>). Facts
+    /// are loaded once, so a key must come from those inputs, never from a derived value. A check whose fact is keyed on a value
+    /// a derivation fills computes the same key from the same inputs the derivation reads (both are pure, so they can share the
+    /// function); otherwise the fact is not loaded and every row is rejected <c>….undecided</c>.
+    /// </remarks>
     IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context) => [];
 }
 

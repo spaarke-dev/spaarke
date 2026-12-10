@@ -2,12 +2,15 @@ namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
 /// Who is writing a row (contract <c>notes/invariant-registry-contract.md</c> §2.1 <c>WriteContext.Principal</c>; D-ON-08, and
-/// rules-engine-r1 D-DK-22 for <see cref="EngineRun"/>). The union is closed: the constructor is private, so these four kinds
-/// are the only ones. A check that needs a kind it was not given rejects the row (§2.2: never accept what it cannot decide).
+/// rules-engine-r1 D-DK-22 for <see cref="EngineRun"/>). These four kinds are the only ones the product builds. The parameterless
+/// constructor is private, but C# requires a non-sealed record's copy constructor to be protected, so the language cannot close
+/// the union. <b>A check that switches on the principal therefore ends with a rejecting default arm</b>
+/// (<c>_ =&gt; CheckResult.Reject("….undecided", …)</c>), never an accepting one (§2.2: never accept what it cannot decide).
 /// </summary>
 /// <remarks>
-/// Every identifier a check may rely on is validated here, once: an empty approver or batch id is refused at construction, so no
-/// check has to treat <see cref="Guid.Empty"/> as "unknown" (fail closed, ADR-002 WP-6).
+/// Every identifier a check may rely on is validated here, once: an empty id (approver, batch, run, release, onboarding batch) is
+/// refused at construction, so no check has to treat <see cref="Guid.Empty"/> as "unknown" (fail closed, ADR-002 WP-6). The
+/// validated members are get-only, so a <c>with</c> expression cannot set them either.
 /// </remarks>
 public abstract record InvariantPrincipal
 {
@@ -92,8 +95,12 @@ public abstract record InvariantPrincipal
         /// <summary>The approver; never empty.</summary>
         public Guid ApproverSystemUserId { get; } = NotEmpty(ApproverSystemUserId, nameof(ApproverSystemUserId));
 
-        /// <summary>The onboarding batch; set only for <see cref="EngineRunKind.DocketBuild"/> (contract §2.1).</summary>
-        public Guid? OnboardingBatchId { get; } = DocketBuildOnly(RunKind, OnboardingBatchId, nameof(OnboardingBatchId));
+        /// <summary>The rules release; never empty when set.</summary>
+        public Guid? ReleaseId { get; } = NotEmptyWhenSet(ReleaseId, nameof(ReleaseId));
+
+        /// <summary>The onboarding batch; set only for <see cref="EngineRunKind.DocketBuild"/> (contract §2.1), never empty when set.</summary>
+        public Guid? OnboardingBatchId { get; } =
+            DocketBuildOnly(RunKind, NotEmptyWhenSet(OnboardingBatchId, nameof(OnboardingBatchId)), nameof(OnboardingBatchId));
 
         /// <summary>The cutover date; set only for <see cref="EngineRunKind.DocketBuild"/> (contract §2.1).</summary>
         public DateOnly? CutoverDate { get; } = DocketBuildOnly(RunKind, CutoverDate, nameof(CutoverDate));
@@ -101,6 +108,9 @@ public abstract record InvariantPrincipal
 
     private static Guid NotEmpty(Guid value, string name) =>
         value == Guid.Empty ? throw new ArgumentException($"{name} must not be empty.", name) : value;
+
+    private static Guid? NotEmptyWhenSet(Guid? value, string name) =>
+        value is { } id ? NotEmpty(id, name) : null;
 
     private static string NotBlank(string value, string name)
     {

@@ -133,6 +133,24 @@ public class InvariantContractTypesTests
         act.Should().Throw<ArgumentException>();
     }
 
+    [Fact]
+    public void EngineRun_WithAnEmptyReleaseId_Throws()
+    {
+        var act = () => new InvariantPrincipal.EngineRun(
+            "engine", EngineRunKind.ReleaseApply, BatchId, ApproverId, Guid.Empty, "hash", null, null);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("ReleaseId");
+    }
+
+    [Fact]
+    public void EngineRun_DocketBuildWithAnEmptyOnboardingBatchId_Throws()
+    {
+        var act = () => new InvariantPrincipal.EngineRun(
+            "engine", EngineRunKind.DocketBuild, BatchId, ApproverId, null, null, Guid.Empty, null);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("OnboardingBatchId");
+    }
+
     // ---- Merged row (contract §2.1 rev. 4.1, §2.7) ----------------------------------------------------------------------
 
     [Fact]
@@ -317,7 +335,7 @@ public class InvariantContractTypesTests
             .AddLoaded(HeldNumbers, ["EP1"], new Dictionary<string, int> { ["EP1"] = 7 })
             .Build();
 
-        snapshot.Lookup(HeldNumbers, "EP1").Should().Be(new FactLookup<int>(FactState.Present, 7));
+        snapshot.Lookup(HeldNumbers, "EP1").Should().Be(FactLookup<int>.Present(7));
     }
 
     [Fact]
@@ -372,6 +390,62 @@ public class InvariantContractTypesTests
             .Build();
 
         snapshot.Lookup(other, "EP1").State.Should().Be(FactState.NotLoaded);
+    }
+
+    [Fact]
+    public void AddLoaded_FoundKeysThatCollideUnderTheComparerWithDifferentValues_Throws()
+    {
+        var found = new Dictionary<string, int>(StringComparer.Ordinal) { ["EP1"] = 1, ["ep1"] = 2 };
+
+        var act = () => new ReferenceSnapshot.Builder().AddLoaded(HeldNumbers, ["EP1"], found);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*compare equal*");
+    }
+
+    [Fact]
+    public void Value_WhenNotLoaded_Throws()
+    {
+        var lookup = ReferenceSnapshot.Empty.Lookup(SecureParents, Guid.NewGuid());
+
+        var act = () => lookup.Value;
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void Value_WhenAbsent_Throws()
+    {
+        var parent = Guid.NewGuid();
+        var lookup = new ReferenceSnapshot.Builder()
+            .AddLoaded(SecureParents, [parent], new Dictionary<Guid, bool>())
+            .Build()
+            .Lookup(SecureParents, parent);
+
+        var act = () => lookup.Value;
+
+        act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void TryGetValue_WhenPresent_ReturnsTheFact()
+    {
+        var parent = Guid.NewGuid();
+        var lookup = new ReferenceSnapshot.Builder()
+            .AddLoaded(SecureParents, [parent], new Dictionary<Guid, bool> { [parent] = true })
+            .Build()
+            .Lookup(SecureParents, parent);
+
+        lookup.TryGetValue(out var secure).Should().BeTrue();
+        secure.Should().BeTrue();
+    }
+
+    [Fact]
+    public void TryGetValue_WhenNotLoaded_ReturnsFalse()
+    {
+        var lookup = ReferenceSnapshot.Empty.Lookup(SecureParents, Guid.NewGuid());
+
+        lookup.TryGetValue(out _).Should().BeFalse();
+        default(FactLookup<bool>).State.Should().Be(FactState.NotLoaded);
     }
 
     [Fact]

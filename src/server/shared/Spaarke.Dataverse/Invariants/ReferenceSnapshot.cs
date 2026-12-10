@@ -77,17 +77,49 @@ public enum FactState
     Present,
 }
 
-/// <summary>The answer to a snapshot lookup.</summary>
+/// <summary>
+/// The answer to a snapshot lookup. The fact's value is readable only when <see cref="FactState.Present"/>: reading
+/// <see cref="Value"/> in any other state throws, so an unloaded <c>bool</c> fact can never read as <c>false</c> and accept a
+/// row (contract §2.2, fail closed). <c>default(FactLookup&lt;T&gt;)</c> is <see cref="FactState.NotLoaded"/>.
+/// </summary>
 /// <typeparam name="TValue">The fact type.</typeparam>
-/// <param name="State">Whether the fact was loaded, and if so whether it exists.</param>
-/// <param name="Value">The fact when <see cref="FactState.Present"/>; default otherwise.</param>
-public readonly record struct FactLookup<TValue>(FactState State, TValue? Value)
+public readonly record struct FactLookup<TValue>
 {
+    private readonly TValue _value;
+
+    private FactLookup(FactState state, TValue value)
+    {
+        State = state;
+        _value = value;
+    }
+
     /// <summary>The fact was not loaded.</summary>
-    public static FactLookup<TValue> NotLoaded => new(FactState.NotLoaded, default);
+    public static FactLookup<TValue> NotLoaded => default;
+
+    /// <summary>The fact was loaded and does not exist.</summary>
+    public static FactLookup<TValue> Absent => new(FactState.Absent, default!);
+
+    /// <summary>The fact was loaded and is <paramref name="value"/>.</summary>
+    public static FactLookup<TValue> Present(TValue value) => new(FactState.Present, value);
+
+    /// <summary>Whether the fact was loaded, and if so whether it exists.</summary>
+    public FactState State { get; }
 
     /// <summary>True when the host loaded this fact (present or absent), so an invariant may decide on it.</summary>
     public bool IsLoaded => State != FactState.NotLoaded;
+
+    /// <summary>The fact.</summary>
+    /// <exception cref="InvalidOperationException">The state is not <see cref="FactState.Present"/>.</exception>
+    public TValue Value => State == FactState.Present
+        ? _value
+        : throw new InvalidOperationException($"The fact is {State}; check State before reading Value.");
+
+    /// <summary>The fact, when <see cref="FactState.Present"/>.</summary>
+    public bool TryGetValue(out TValue value)
+    {
+        value = State == FactState.Present ? _value : default!;
+        return State == FactState.Present;
+    }
 }
 
 /// <summary>
@@ -158,6 +190,12 @@ public sealed class ReferenceSnapshot : IReferenceSnapshot
             var foundByKindComparer = new Dictionary<TKey, TValue>(kind.KeyComparer);
             foreach (var (key, value) in found)
             {
+                if (foundByKindComparer.TryGetValue(key, out var earlier) && !Equals(earlier, value))
+                {
+                    throw new InvalidOperationException(
+                        $"A load of fact kind '{kind.Name}' returned two different facts for keys that compare equal.");
+                }
+
                 foundByKindComparer[key] = value;
             }
 
@@ -172,8 +210,8 @@ public sealed class ReferenceSnapshot : IReferenceSnapshot
             {
                 ArgumentNullException.ThrowIfNull(key, nameof(requestedKeys));
                 var fact = foundByKindComparer.TryGetValue(key, out var value)
-                    ? new FactLookup<TValue>(FactState.Present, value)
-                    : new FactLookup<TValue>(FactState.Absent, default);
+                    ? FactLookup<TValue>.Present(value)
+                    : FactLookup<TValue>.Absent;
                 if (table.TryGetValue(key, out var recorded) && !recorded.Equals(fact))
                 {
                     throw new InvalidOperationException(
@@ -205,6 +243,12 @@ public sealed class ReferenceSnapshot : IReferenceSnapshot
 /// chunk, not per row"). Each host registers its own loaders: the same kind may be loaded from Dataverse alone in the BFF and
 /// from Dataverse plus the staged batch in the onboarding job. Implement <see cref="ReferenceFactLoader{TKey,TValue}"/>.
 /// </summary>
+/// <remarks>
+/// One loader per kind per host: when a fact comes from two sources (Dataverse and the staged batch), the loader merges them
+/// and returns one value per key. Two loads of the same key are compared with <see cref="object.Equals(object?, object?)"/> and
+/// throw when they differ, so a fact type should have value equality (a record, or a value type); a list-valued fact built
+/// twice reads as a disagreement and fails the chunk closed.
+/// </remarks>
 public interface IReferenceFactLoader
 {
     /// <summary>The kind this loader fills.</summary>
