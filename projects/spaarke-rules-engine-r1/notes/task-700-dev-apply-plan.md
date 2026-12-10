@@ -161,3 +161,14 @@ Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`
 - Ownership (read-only): the sprk_ruleset row and the bundle sprk_storedfile are both owned by "Spaarke Product Content Owners" (c12fd856-57f4-f111-a5ee-002248359bb2) in the root BU "Spaarke"; the team has 0 members; `Deploy-RulesProductContentOwnerTeam.ps1 -Verify` PASS.
 - Catalog sync (task 301): 1,611 event types now carry sprk_catalogkind (hidden from the lookup view and the code pickers; the quick-find view is unfiltered, see above).
 - Next: the smoke test (`Invoke-RulesSmokeTest.ps1`), which needs the owner's OK and the two SyntheticPortfolio app settings set by the owner.
+
+## 2026-12-10: DEV smoke test PASSED 5/5 (owner set the two SyntheticPortfolio app settings; process restart 13:51:52Z)
+
+- **First run (rules-smoke-1b5bab45): 2 pass, 3 fail `rules.facts.not_configured`.** Cause: an overlapped recycle. The settings restart started the new process at 13:51:52Z (its startup log says SYNTHETIC PORTFOLIO mode, 3 rights, 1 allowed environment). The old 11:13Z process (candidate 75 without the settings) logged no shutdown and still took 3 of the 5 queue messages at 13:52:14-16Z. With the IP flag off and no synthetic portfolio it refused to build the fact selector (InvalidOperationException, as designed: fails closed). The 2 passes came from the new process at 13:52:19-21Z. Not a code defect. Lesson: after an app-settings change, wait for the old process to drain (a few minutes) before enqueueing jobs; /healthz 200 can come from the old process.
+- **Cleanup, then the second run (rules-smoke-81f45ca5): 5/5 PASS.** Every run Completed, CompletedWithDiagnostics, factSource Synthetic, release docketing/full/2027.Q1-full-draft, diagnostic rules.facts.synthetic. Tasks: US-PAT-IDS-FILING, US-PAT-PRIORITY-CLAIM; US-TM-OA-RESPONSE (members response + extended); US-TM-OPPOSITION-PERIOD; EP-PAT-L1403; EP-PAT-ART94-3-P2M.
+- **Dates (from the run result):**
+  - IDS due 2026-06-02 (filing 2026-03-02).
+  - Priority claim computed 2026-07-03 and rolled to Monday 2026-07-06 (2026-07-03 is the observed Independence Day holiday, then a weekend).
+  - TM office action 2026-05-04: response 2026-08-04, extended / final 2026-11-04.
+- **Known limit, by design (403):** the Tasks carry only sprk_finalduedate. The working sprk_duedate is not written until the #3933 single owner exists. #3933 merged 2026-12-09 (000e503f4f, PR #4009), so task 404 (constraints on lines 40-41) is unblocked for that write. Until 404, a patent Task with no statutory bar shows no date in the UI.
+- Cleanup done: every smoke Action, Task and run row deleted. The two app settings stay set (DEV only; the allowlist gate holds); remove them when IP 061 ships a real fact source.
