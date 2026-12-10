@@ -33,6 +33,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | F1 (existence oracle) + F2 (duplicate mechanism) |
 | **Owner task** | **Timing (F1): fixed by PR #2331** (owner-approved 2026-10-27): quick-create source + Assigned To, push and to-do source use the equalised gate call; `CheckCallerReadAsync` lost its non-equalised mode. **Duplicate copies (F2): still open on #2137**; push consolidates in 040. Other non-equalised sites found in review: #2334 |
 | **Failure** | `GetCallerRightsAsync` (not timing-equalised) makes a missing id ~1.6 s slower than a denied one, with identical text |
+| **Status** | Reviewed 2026-12-10. Timing (F1) fixed by #2331. Duplicate copies (F2): the push copy was folded into `MappingSourceReadProbe` by task 040. `TodoSourceAccessFilter` keeps its own sequence, but it uses the same equalised gate call and the same `read` policy key, so it behaves the same: hygiene, not a defect. #2137 stays open only for that hygiene item (owner to keep or close). |
 
 ## DI-003 — Seeder creates Copy rules with no `sprk_syncmode`; `/push` skips them in new environments
 
@@ -168,6 +169,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Out of scope: changing the client routing of three tables needs its own decision, and billingevent is in ebilling-r1's area |
 | **Owner task** | Unassigned; ebilling-r1 must agree to the billingevent part |
 | **Failure** | `CreateTables` has sprk_budget, sprk_kpiassessment and sprk_billingevent; `BFF_CHILD_CREATE_TABLES` does not, so a wrapped client create of these tables bypasses the BFF. Pinned as `RibbonOnlyCreateTables` in `ChildRecordCreateTablesAgreementTests` |
+| **Status** | Reviewed 2026-12-10: no failing path today. `sprk_billingevent` is gone from the route (ebilling-r1 164a-1). `sprk_budget` and `sprk_kpiassessment` are registry tables, so `noClientRegistryCreate.test.ts` refuses any literal client create of them, and no client code creates them through a variable (searched `src/client`, `src/solutions`). Their ribbon commands post to the route. Joining the client set stays a decision for when a client create of them appears. |
 
 ## DI-016 — Dev BFF logger provider throws BadImageFormatException
 
@@ -304,7 +306,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2772 |
 | **Class** | Follow-up; owner decision (touches FR-23); ebilling-r1 and this project |
 | **Failure** | Rule: on every invoice-family table, a row's regarding pair and its five resolver fields agree with its core lookup, and a write's pair agrees with the stored or written core lookup. Options: (a) refuse a disagreeing pair (ebilling-r1's view), (b) always derive the pair from the core lookup. Scope once decided: six tables × child-record update, chat tool, `UpdateRecordActionCore`, `DataverseUpdateHandler`, push. |
-| **Status** | Owner decided 2026-11-13: (a) refuse (decisions.md). Work: task 045e, after 045d merges. |
+| **Status** | Done: task 045e (refuse a pair that disagrees with the core lookup), merged 2026-11-13 (1c59df2ffc) and on master. #2772 closed 2026-12-10 after confirming it on master. |
 
 ## DI-030 — Three Office save tests time out under a broad parallel test run
 
@@ -324,7 +326,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2874 |
 | **Class** | F2, documentation; outside task 023's scope (other wizards' files; docs task 062) |
 | **Failure** | `CreateMatterWizard.tsx` (~:639) and `CreateProjectWizard.tsx` (~:729) comments say the follow-on `EventService` "drives the Field Mapping Framework engine"; `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md` (~:51, ~:197) lists `eventService.ts` as calling `applyFieldMappings` and as a graceful no-op without a fetch. Since 023 the server maps and the create fails closed. No runtime effect. |
-| **Status** | Filed; fix the comments when those wizards are next touched, the doc in task 062. |
+| **Status** | Closed 2026-12-08: no wizard comment still describes client mapping, and the framework doc describes the server mapping (task 062); #2874 closed. |
 
 ## DI-033 — The Direct owner step read the row version only from the `versionnumber` attribute
 
@@ -394,7 +396,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3039 |
 | **Class** | Latent defect. Events are correct today only because Dataverse lists `sprk_assignedto` first among `sprk_event`'s contact lookups. |
 | **Need** | `eventService.ts` (~:191): pass `'sprk_assignedto'` to `findNavProp`, not `'assignedto'`; add a test with another `assignedto` column listed first. |
-| **Status** | Filed. Not fixed here: task 024 must not edit another wizard's files. |
+| **Status** | Fixed: #3922 (task 090 close-out, merged 2026-12-08); #3039 closed. |
 
 ## DI-040 — A typed email subject over the column length is sent with no communication record (found in the 028 review)
 
@@ -434,7 +436,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3176 |
 | **Class** | Pre-existing. The shared `FileUploadZone` resolves a type only for PDF/DOCX/XLSX, and `AddFilesStep` ignores the validation errors, so the user sees nothing. |
 | **Need** | Every advertised extension resolves to a type; validation errors are shown; tests for each extension and for a shown rejection. |
-| **Status** | Filed. Outside FR-16 (the create payload). |
+| **Status** | Fixed: #3467 (merged 2026-12-01); #3176 closed. |
 
 ## DI-044 — The Create Matter wizard reads the business unit on every submit and discards it (found in the 035 review)
 
@@ -444,7 +446,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3190 |
 | **Class** | Pre-existing. `CreateMatterWizard.tsx` awaits `resolveUserBuDefaults()` (systemuser, then businessunit) and passes the result as `_cascadeDefaults`, which `matterService.createMatter` never reads. |
 | **Need** | Remove the prop, its hosts' wiring and the unused parameter; keep `EntityCreationService.resolveUserBuDefaults` for its container callers; test that a matter create makes no systemuser or businessunit read. |
-| **Status** | Filed. Out of 035 scope (no wizard-logic changes). |
+| **Status** | Fixed: #3922 (task 090 close-out, merged 2026-12-08); #3190 closed. |
 
 ## DI-045 — Field-mapping push cost scales with the child count; a 500-child push can exceed the request limit (#2098)
 
@@ -464,7 +466,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3245 |
 | **Class** | Follow-up, out of scope for this project. Owner decision Q12 hides the native Assign command now (task 051) and sequences any role change after an audit. |
 | **Need** | An audit of every role holding the Assign privilege on a standard-owned table and its legitimate use; then a reviewed role change or a written exception per grant. UAC-r2 owns the change. |
-| **Status** | Filed to UAC-r2. Not done in this project. |
+| **Status** | Done by UAC-r2: the Assign audit and removals were applied on dev 2026-11-27 on the owner's go (PR #3269); #3245 closed. |
 
 ## DI-047 — Demo data v2 writes the deprecated event status column; EventStatusDeprecationTests fails on master (found in the 063 gates)
 
@@ -474,7 +476,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3246 |
 | **Class** | Pre-existing, another project's code (#3110, demo dataset v2). `scripts/demo-data/DemoDataLib.ps1:100` and `reference-names.json:6` name `sprk_eventstatus`; `statuscode` is authoritative (D-28). The guard test fails 1 of 13. |
 | **Need** | Seed event status through `statuscode`/`statecode`; the guard then passes. |
-| **Status** | Filed and reported. Not fixed here (not this project's files). |
+| **Status** | Fixed: #3383 (merged 2026-11-30, by its owner); #3246 closed. |
 
 ## DI-048 — CommunicationConnections New uses platform quick create and fails silently when it is off (found in the 051 review)
 
@@ -514,7 +516,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3258 |
 | **Class** | A follow-on to 064 in this project's code, assigned to us by UAC-r2 on 2026-11-26. A dev check on 2026-11-26 found that none of the 57 rules reads a field-secured source column. |
 | **Need** | Push skips a rule whose source column is field-secured, with a warning, and maps nothing when the column's security state is unknown. Use one predicate shared with create, plus must-fire and must-not-fire tests. |
-| **Status** | Fixing in scope (task 064 follow-on). |
+| **Status** | Fixed on master by 08ba672339 (the push applies the field-secured source rule, shared with create); #3258 closed 2026-12-08. |
 
 ## DI-052 — A missing source column is reported with the field-secured warning text
 
@@ -524,7 +526,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3280 |
 | **Class** | Wording only. A rule whose source column does not exist maps nothing (fail closed), but the warning names it as field-secured. |
 | **Need** | A separate "source column not found" reason from `SecuredColumnsAsync` to the step-3 warning; one test per reason. |
-| **Status** | Filed. Not needed for 064. |
+| **Status** | Fixed: #3922 (task 090 close-out, merged 2026-12-08); #3280 closed. The mixed case (missing + secured columns in one rule) is the 090 review K1 known limit. |
 
 ## DI-053 — Push applies the typed-writer target refusal that create and Repair apply
 
@@ -534,7 +536,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3326 |
 | **Class** | Pre-existing; not changed by 067. Create and Repair refuse a typed-writer column (`ParentLineage` registry) as a mapping target; the push writes as the caller and leaves the column to the caller's Dataverse privileges. |
 | **Need** | The push uses the same predicate (`IsCopyInvariantColumn` → `RefuseAppOnlyWrite`), skips and names a refused rule, and keeps writing ordinary columns. Must-fire on `sprk_firmhold`, `sprk_vendororg`, `sprk_totalamount` for a caller with Update and field-security update. Optional: refuse saving such a rule. |
-| **Status** | Filed. Own task and PR after 067 (access-control review 2026-11-27, option a). |
+| **Status** | Fixed: #3329 (merged 2026-11-28); #3326 closed. |
 
 ## DI-054 — The record-family push panel's skipped-rules line names only one reason
 
