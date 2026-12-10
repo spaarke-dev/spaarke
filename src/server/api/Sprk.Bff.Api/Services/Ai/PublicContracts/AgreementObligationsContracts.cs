@@ -90,6 +90,7 @@ public static class AgreementObligationsLimits
     /// (the longest kind and the longest confidence are used, so the bound only errs high): 1318 characters with its separator. With the <c>{"proposals":[]}</c> wrapper (16
     /// characters): 7 proposals are 9242, 8 would be 10560. The other 40 % absorbs whitespace the model adds and an escaped quote, and text that tokenizes worse than 4 characters
     /// a token: 7 worst proposals stay under the whole ceiling down to about 2.3 characters a token. A real proposal is 200 to 500 characters.
+    /// <para>The estimate is optimistic: JSON escaping (an escaped quote or a non-ASCII character takes more than one character) and padding the model adds are not counted. That is safe because an answer cut off at the ceiling is not valid JSON and is refused as a whole, so nothing unverified passes.</para>
     /// </remarks>
     public const int MaxProposalsPerRunLatin = 7;
 
@@ -187,8 +188,14 @@ public sealed record AgreementObligationsResult
     public required string ActionVersion { get; init; }
 
     /// <summary>
-    /// How many valid candidates the facade dropped because their quote is not in the agreement text (FR-20: "a candidate whose quote is not in the source is dropped"). A count
+    /// How many valid candidates the facade dropped: the quote is not in the agreement text (FR-20: "a candidate whose quote is not in the source is dropped"), is shorter than 20 normalised characters or has an ellipsis, or the proposal lost its unsupported date and has no rule left. A count
     /// only: a dropped candidate is never returned, so the caller cannot show the model's unsupported claim.
     /// </summary>
     public int DroppedCount { get; init; }
+
+    /// <summary>How many due dates were cleared because the proposal's quote does not contain the date's year (the model may have worked the date out). A proposal left with neither a date nor a rule is also in <see cref="DroppedCount"/>.</summary>
+    public int UnsupportedDateCount { get; init; }
+
+    /// <summary>How many proposals were removed as duplicates (same kind and same normalised quote as an earlier one, which is kept).</summary>
+    public int DuplicateCount { get; init; }
 }

@@ -52,9 +52,9 @@ public sealed partial class AgreementAi
         var kinds = result.Proposals.GroupBy(p => p.Kind).ToDictionary(g => g.Key, g => g.Count());
         var confidences = result.Proposals.GroupBy(p => p.Confidence).ToDictionary(g => g.Key, g => g.Count());
         _logger.LogInformation(
-            "Agreement obligations extracted: subjectId={SubjectId} modelTier={ModelTier} proposals={ProposalCount} dropped={DroppedCount} obligation={Obligation} deadline={Deadline} " +
+            "Agreement obligations extracted: subjectId={SubjectId} modelTier={ModelTier} proposals={ProposalCount} dropped={DroppedCount} unsupportedDates={UnsupportedDateCount} duplicates={DuplicateCount} obligation={Obligation} deadline={Deadline} " +
             "notice={Notice} renewal={Renewal} payment={Payment} high={High} medium={Medium} low={Low}",
-            request.SubjectId, request.ModelTier, result.Proposals.Count, result.DroppedCount,
+            request.SubjectId, request.ModelTier, result.Proposals.Count, result.DroppedCount, result.UnsupportedDateCount, result.DuplicateCount,
             kinds.GetValueOrDefault(AgreementObligationKinds.Obligation), kinds.GetValueOrDefault(AgreementObligationKinds.Deadline),
             kinds.GetValueOrDefault(AgreementObligationKinds.Notice), kinds.GetValueOrDefault(AgreementObligationKinds.Renewal),
             kinds.GetValueOrDefault(AgreementObligationKinds.Payment),
@@ -124,9 +124,11 @@ internal static class AgreementObligationsAssembler
             throw Refuse("$");
         }
 
+        var topLevel = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in output.EnumerateObject())
         {
-            if (!string.Equals(member.Name, "proposals", StringComparison.Ordinal))
+            // A repeated member would let one of the two answers be read and the other ignored: refused.
+            if (!string.Equals(member.Name, "proposals", StringComparison.Ordinal) || !topLevel.Add(member.Name))
             {
                 throw Refuse($"$.{AgreementKeyTermsAssembler.SafeName(member.Name)}");
             }
@@ -152,24 +154,59 @@ internal static class AgreementObligationsAssembler
 
         var normalizedText = AgreementQuoteCheck.Normalize(agreementText);
         var kept = new List<AgreementObligationProposal>();
+        var seen = new HashSet<(string Kind, string Quote)>();
+        var dropped = 0;
+        var unsupportedDates = 0;
+        var duplicates = 0;
         foreach (var proposal in valid)
         {
+            // The quote must be in the text, long enough to mean something and a whole passage (no ellipsis): otherwise the candidate is dropped.
             var check = AgreementQuoteCheck.Check(proposal.Quote, normalizedText);
-            if (!string.Equals(check, AgreementQuoteCheck.Verified, StringComparison.Ordinal))
+            var normalizedQuote = AgreementQuoteCheck.Normalize(proposal.Quote);
+            if (!string.Equals(check, AgreementQuoteCheck.Verified, StringComparison.Ordinal)
+                || normalizedQuote.Length < MinQuoteChars
+                || normalizedQuote.Contains("...", StringComparison.Ordinal) || proposal.Quote.Contains('…'))
             {
+                dropped++;
                 continue;
             }
 
-            kept.Add(proposal with { Clause = VerifiedClause(proposal.Clause, normalizedText) });
+            // A date the quote does not support (its year is not in the quote) is cleared: the model may have worked it out. A time-bound kind left with no
+            // date and no rule says nothing about when and is dropped.
+            var dueDate = proposal.DueDate;
+            if (dueDate.Length > 0 && !normalizedQuote.Contains(dueDate[..4], StringComparison.Ordinal))
+            {
+                dueDate = string.Empty;
+                unsupportedDates++;
+                if (AgreementObligationKinds.IsTimeBound(proposal.Kind) && proposal.DueRule.Length == 0)
+                {
+                    dropped++;
+                    continue;
+                }
+            }
+
+            // The same obligation quoted twice (kind and quote) is one proposal: the first is kept.
+            if (!seen.Add((proposal.Kind, normalizedQuote)))
+            {
+                duplicates++;
+                continue;
+            }
+
+            kept.Add(proposal with { DueDate = dueDate, Clause = VerifiedClause(proposal.Clause, normalizedText) });
         }
 
         return new AgreementObligationsResult
         {
             Proposals = kept,
             ActionVersion = AgreementObligationsAction.Version,
-            DroppedCount = valid.Count - kept.Count,
+            DroppedCount = dropped,
+            UnsupportedDateCount = unsupportedDates,
+            DuplicateCount = duplicates,
         };
     }
+
+    /// <summary>The shortest normalised quote a proposal may rest on: a shorter one ("shall pay") matches almost anywhere and proves nothing.</summary>
+    internal const int MinQuoteChars = 20;
 
     private static AgreementObligationProposal ReadProposal(JsonElement item, string path)
     {

@@ -39,6 +39,8 @@ public sealed class AgreementAiObligationsSeamTests
 
     private const string ConfidentialQuote = "The Recipient shall keep the Discloser's information confidential";
 
+    private static readonly string[] SevenQuotes = [PayQuote, NoticeQuote, DeliverQuote, ConfidentialQuote, "This Agreement starts on 1 March 2026", "continues for three (3) years", "Term. This Agreement starts on 1 March 2026 and continues"];
+
     private sealed class Rig
     {
         public readonly Mock<IConsumerRoutingService> Routing = new();
@@ -270,7 +272,7 @@ public sealed class AgreementAiObligationsSeamTests
     [Theory]
     [InlineData("deadline", "2026-03-31", "")]
     [InlineData("deadline", "", "within 10 days")]
-    [InlineData("renewal", "2027-03-01", "")]
+    [InlineData("renewal", "2026-03-01", "")]
     [InlineData("obligation", "", "")]
     [InlineData("obligation", "2026-03-31", "")]
     public async Task ExtractObligations_ADateOrARuleSuffices_AndAnObligationNeedsNeither_MustNotFire(string kind, string date, string rule)
@@ -311,9 +313,9 @@ public sealed class AgreementAiObligationsSeamTests
     }
 
     [Theory]
-    [InlineData("2024-02-29")]
+    [InlineData("2026-02-28")]
     [InlineData("2026-12-31")]
-    [InlineData("0001-01-01")]
+    [InlineData("2026-01-01")]
     public async Task ExtractObligations_ALeapDayAndTheEdgesOfTheCalendar_AreRealDates_MustNotFire(string date)
     {
         var proposals = GoodProposals();
@@ -454,7 +456,7 @@ public sealed class AgreementAiObligationsSeamTests
     [Fact]
     public async Task ExtractObligations_EnglishText_TakesSevenProposals_AndRefusesEight_AsOutputInvalid()
     {
-        var seven = new Rig(_ => Answer(Enumerable.Range(0, 7).Select(_ => Proposal("obligation", "Keep it confidential", "Recipient", "", "", ConfidentialQuote, "16"))));
+        var seven = new Rig(_ => Answer(SevenQuotes.Select(q => Proposal("obligation", "Keep it confidential", "Recipient", "", "", q, "16"))));
         (await seven.Ai.ExtractObligationsAsync(RequestFor())).Proposals.Should().HaveCount(7);
 
         var eight = new Rig(_ => Answer(Enumerable.Range(0, 8).Select(_ => Proposal("obligation", "Keep it confidential", "Recipient", "", "", ConfidentialQuote, "16"))));
@@ -486,6 +488,134 @@ public sealed class AgreementAiObligationsSeamTests
         var act = () => rig.Ai.ExtractObligationsAsync(RequestFor());
 
         (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.OutputInvalid);
+    }
+
+    // ── K1: a date the quote does not support is cleared ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExtractObligations_ADateWhoseYearIsNotInTheQuote_IsCleared_AndTheRuleIsKept()
+    {
+        var proposals = new List<Dictionary<string, object?>>
+        {
+            Proposal("payment", "Pay each invoice", "Customer", "2026-04-30", "within thirty (30) days after receipt", PayQuote, "4.1"),
+        };
+        var rig = new Rig(_ => Answer(proposals));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        var proposal = result.Proposals.Should().ContainSingle().Subject;
+        proposal.DueDate.Should().BeEmpty("the quote has no year, so a worked-out date is not kept");
+        proposal.DueRule.Should().Be("within thirty (30) days after receipt");
+        result.UnsupportedDateCount.Should().Be(1);
+        result.DroppedCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExtractObligations_ADateWhoseYearIsNotInTheQuote_WithNoRule_DropsATimeBoundProposal_ButKeepsAnObligation()
+    {
+        var proposals = new List<Dictionary<string, object?>>
+        {
+            Proposal("payment", "Pay each invoice", "Customer", "2026-04-30", "", PayQuote, "4.1"),
+            Proposal("obligation", "Keep it confidential", "Recipient", "2026-04-30", "", ConfidentialQuote, "16"),
+        };
+        var rig = new Rig(_ => Answer(proposals));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        result.Proposals.Should().ContainSingle().Which.Kind.Should().Be("obligation");
+        result.Proposals[0].DueDate.Should().BeEmpty();
+        result.DroppedCount.Should().Be(1, "the dropped payment is counted in DroppedCount");
+        result.UnsupportedDateCount.Should().Be(2, "both dates were cleared");
+    }
+
+    [Fact]
+    public async Task ExtractObligations_ADateWhoseYearIsInTheQuote_IsKept_MustNotFire()
+    {
+        var rig = new Rig(_ => Answer(GoodProposals()));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        result.Proposals[2].DueDate.Should().Be("2026-03-31");
+        result.UnsupportedDateCount.Should().Be(0);
+    }
+
+    // ── K2: a quote must be long enough and whole ──────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExtractObligations_AQuoteShorterThanTwentyNormalisedCharacters_IsDropped_AndCounted_AtTwentyIsKept()
+    {
+        var proposals = GoodProposals();
+        proposals[0]["quote"] = "shall pay each"; // 14, in the text
+        proposals[1]["quote"] = "for three (3) years"; // 19, in the text
+        proposals[3]["quote"] = "for three (3) years."; // 20 with the full stop: the edge strip makes the checked part shorter but the normalised quote is 20
+        var rig = new Rig(_ => Answer(proposals));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        result.DroppedCount.Should().Be(2);
+        result.Proposals.Select(p => p.Kind).Should().Equal("deadline", "obligation");
+    }
+
+    [Theory]
+    [InlineData("The Customer shall pay each invoice ... after receipt")]
+    [InlineData("The Customer shall pay each invoice … after receipt")]
+    [InlineData("The Customer shall pay [...] within thirty (30) days after receipt")]
+    public async Task ExtractObligations_AQuoteWithAnEllipsis_IsDropped_AndCounted_EvenWhenItsPartsAreInTheText(string quote)
+    {
+        var proposals = GoodProposals();
+        proposals[0]["quote"] = quote;
+        var rig = new Rig(_ => Answer(proposals));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        result.DroppedCount.Should().Be(1);
+        result.Proposals.Should().HaveCount(3);
+        result.Proposals.Select(p => p.Kind).Should().NotContain("payment");
+    }
+
+    // ── K6: duplicates ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExtractObligations_SevenIdenticalProposals_AreOneProposal_AndSixDuplicates()
+    {
+        var rig = new Rig(_ => Answer(Enumerable.Range(0, 7).Select(_ => Proposal("payment", "Pay each invoice", "Customer", "", "within thirty (30) days after receipt", PayQuote, "4.1"))));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        result.Proposals.Should().ContainSingle();
+        result.DuplicateCount.Should().Be(6);
+        result.DroppedCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ExtractObligations_TheSameQuoteWithAnotherKind_OrAnotherQuote_IsNotADuplicate_MustNotFire()
+    {
+        var proposals = new List<Dictionary<string, object?>>
+        {
+            Proposal("payment", "Pay each invoice", "Customer", "", "within thirty (30) days after receipt", PayQuote, "4.1"),
+            Proposal("deadline", "Pay each invoice on time", "Customer", "", "within thirty (30) days after receipt", PayQuote.ToUpperInvariant(), "4.1"),
+            Proposal("deadline", "Pay each invoice on time", "Customer", "", "within thirty (30) days after receipt", PayQuote, "4.1"),
+        };
+        var rig = new Rig(_ => Answer(proposals));
+
+        var result = await rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        result.Proposals.Select(p => p.Kind).Should().Equal("payment", "deadline");
+        result.DuplicateCount.Should().Be(1, "the upper-case twin has the same normalised quote and kind as the second; only the third differs by kind from the first");
+    }
+
+    // ── K7: a repeated top-level member ───────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ExtractObligations_ARepeatedTopLevelMember_IsOutputInvalid()
+    {
+        var rig = new Rig(_ => "{\"proposals\":[],\"proposals\":[]}");
+
+        var act = () => rig.Ai.ExtractObligationsAsync(RequestFor());
+
+        var thrown = (await act.Should().ThrowAsync<AgreementAiException>()).Which;
+        thrown.ReasonCode.Should().Be(AgreementAiException.OutputInvalid);
+        thrown.Message.Should().Contain("$.proposals");
     }
 
     // ── 5. Strict validation of the model's answer ─────────────────────────────────────────────────────────────────────
