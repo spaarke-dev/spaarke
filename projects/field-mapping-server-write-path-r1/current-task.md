@@ -13,7 +13,7 @@
 | **Open PR** | None. #3975 (DI-013: the two multi-container backfill scripts removed, runbook notice) merged 2026-12-08 at c73bc9803d; #2538 closed. #3936 merged earlier at e9e9596a66. SpaarkePackageScope stays out (#2594). |
 | **Worktrees left** | None besides this one (the #3975 worktree and branch are removed). This branch has commits after #3923 (state notes only); they reach master with the next project-branch merge. |
 | **Waiting on peers** | word-add-in-r1: PR #3987 (#3879, DI-062) reviewed 2026-12-09 at head 2249ffa0fd, no blocking finding; it takes nits 1 and 3 after uac-r2's review (CI on that head never ran: GitHub billing block, sent to the owner). data-onboarding-r1: task 015 diff (after its owner's WP-7 decision). |
-| **Dev state** | BFF candidate 72 (0830dc898e) LIVE + GATE PASS (uac-r2, 2026-12-10 00:26Z; rollback 5665e73d58). The MAT-000121 timings were taken on candidate 68. The five standalone Create wizard pages (Matter, Project, Event, To Do, Work Assignment) are deployed from master d2b48b089e (2026-12-08 22:46Z, owner go). |
+| **Dev state** | BFF candidate 73 (98b63bd83c) LIVE + GATE PASS (uac-r2, 2026-12-10 02:22Z; rollback 0830dc898e). The MAT-000121 timings were taken on candidate 68. The five standalone Create wizard pages (Matter, Project, Event, To Do, Work Assignment) are deployed from master d2b48b089e (2026-12-08 22:46Z, owner go). |
 | **Done 2026-12-08** | Matter re-time: MAT-000121, PostCreate 805 ms (was 6,378), total 3,319 ms (was 8,963), `MakerGrantSkipped` logged (`notes/create-latency-design-2026-12-07.md` §7). DI-063 and DI-064 verified on dev (`notes/defer-issues.md`). uac-r2 got the BEFORE and AFTER notices. |
 
 ## Open owner questions
