@@ -60,3 +60,12 @@ Fail-before proof: all of it is new code, so seven mutations were applied to the
 4. Optional: a record-form ribbon button that opens Renumber for the open record (limit 4). Not in FR-27.
 
 rework: none task 044
+
+## DEV deploy 2026-12-10 (spaarkedev1 only; owner OK in decisions.md)
+
+- `npm install --legacy-peer-deps --no-audit --no-fund` and `npm run build` in `src/solutions/IpAdministration` (cache cleared; css-reset check ok; tsc-surface-gate: 43 pre-existing shared-lib errors, surface-owned 0; `dist/sprk_ipadministration.html` 1.13 MB).
+- `scripts/Deploy-IpAdministration.ps1` dry run: would create web resource `sprk_ipadministration` and add area `area_ip_administration` to `sprk_SpaarkeAdministration`; the 4 existing areas compared untouched. Nothing else.
+- `-Apply`: web resource created (`e25d400b-e2f4-f111-a5ed-00224820fd20`) and added to SpaarkeMaster; site map area written (site map `b3e6c66f-f1c3-f111-a05c-0022482913fc`); scoped publish of the web resource, site map and app module `b7e6c66f-f1c3-f111-a05c-0022482913fc`; read-back clean.
+- `-Verify`: VERIFY PASS (web resource up to date, area present and opens `sprk_ipadministration`, published copies equal).
+- Owner check: open the Spaarke Administration app: a new "IP" area with "IP Administration". An IP administrator sees Filing types, Numbering, Renumber; anyone else sees only the refusal. The Read-privilege check on `sprk_ipfilingtype_ref`, `sprk_ipfamily`, `sprk_ipright` for the IP Administrator role is still open (deferred item 2); the lists stay empty without it. The ui-tests are task 048.
+- Rollback: remove the area `area_ip_administration` from the site map, restore the saved site map copy (`C:\tmp\ip-ribbons-backup-2026-12-10\sitemap-b3e6c66f-f1c3-f111-a05c-0022482913fc.xml`; the script also wrote it to `%TEMP%\ip-administration-sitemap-backup`), delete the web resource `sprk_ipadministration`, publish the site map and app module.
