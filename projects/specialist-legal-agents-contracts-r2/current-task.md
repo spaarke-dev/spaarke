@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-09
+> **Last Updated**: 2026-12-10
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -11,38 +11,42 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 020 ✅ (2026-12-09; closes 012 and 013, whose gate-floor step moved to 023). No PR: merge gate (umbrella 031). Before any PR: full ArchTests + full Sprk.Bff.Api.Tests, publish size, and tell intake-r1 first |
-| **Step** | Verified 2026-12-09: BFF build 0 warnings; task 020 tests and the full ArchTests run after the F1–F4 fixes (counts in the commit message); Fable adversarial review F1–F4 fixed in scope; restricted scan clean |
-| **Status** | 001, 002, 003, 010, 011, 012, 013, 020 ✅; 014 🔄 (A, B ✅; C waits on the renderer move); 021–025 🔲 (021 next: copy the 020 tool shape); 040 🔄 (consumer row after 041; 021–023 Action rows need a new go) |
-| **Next Action** | (0) Follow-up job DONE (owner-approved 2026-12-09; second Fable review: F1 fixed, F2 resolved with consolidation). After the rebase onto consolidation's branch: run `NoThirdDurableHostGuardTests` UNCHANGED and send consolidation the result and SHA. If it reports nothing, add no Baseline entry and leave its doc comment alone (consolidation documented our four types as a "known unseen shape"; task 063 folds the review into the runner core). If it reports something, add exactly the types it names, with consolidation's reason text, and send them the diff. Send intake and mcp-r2 the follow-up-job SHA. (1) 020 notices sent 2026-12-09; uac-r2 confirmed 188 r4e; intake facade OK; waiting on mcp-r2 and consolidation: mcp-r2 (rewritten `McpHostContractTests` assertion and store additions, needs their OK), consolidation (store owner review), uac-r2 (188 r4e reason text), intake-r1 (the plan runs inline on their completion processor; lock-window risk). (2) PR #3944 still waits for the owner's go in consolidation's session: when it merges, rebase, fix `projects/INDEX.md`, run `NoThirdDurableHostGuardTests`. (3) Task 021 (redline summary), copying the 020 tool shape. On dev later: check that a no-value touch bumps `modifiedon`, and measure plan latency against the 5-minute lock. |
+| **Task** | None active. 022 ⛔ blocked (owner, 2026-12-10). Next candidates: 023 (obligations), 025 (Word playbook export), 030 (profile endpoints) |
+| **Step** | Branch `work/specialist-legal-agents-contracts-r2` at the master merge 1c671b4d13 (master ede929d09a, consolidation's #4019 guards). BFF build: 0 warnings. ArchTests 3395/3396; the one failure is `NoThirdDurableHostGuardTests` on email post-send code, failing on clean master too; consolidation's #4050 fixes it |
+| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022 ⛔ (part A built: 865236b573); 023–025, 030–033 🔲; 040 🔄 |
+| **Next Action** | (1) PR #4042 (quote-check fixture only, cut from master): waiting on the owner's merge decision; its only red check is the master-wide dependency audit (quality alert #3950). When merged, send acclerator-r1 the master SHA; they then open `fix/accelerator-check-quote-parity`. (2) After #4050 merges, re-run ArchTests. (3) Pick the next task with the owner (023, 025 or 030). |
+
+### Task 022: blocked, owner decision 2026-12-10
+- Owner, relayed by consolidation-r1: "If we are eventually consolidating to one shared runner and still agree that having one runner is the right technical approach then let's wait because we don't need this feature urgently."
+- So: NO third kind "key-terms" on `ContractReviewJobHandler`; its 2026-12-09 exception stays at two kinds (review-segment plan, markup redline summary).
+- 022 runs later as a workflow on the shared runner core (consolidation task 063), keeping the design: a run row through `PlaybookRunRecordStore`, the OBO text read at start, facade extraction, the quote check. 063 waits on intake-r1's Phase 1 closing (their task 029) and consolidation's tasks 061 and 062. Consolidation will tell us when 063 is done.
+- Already built and committed (865236b573): `IAgreementAi.ExtractKeyTermsAsync`, `AgreementKeyTermsContracts.cs`, `AgreementAi.KeyTerms.cs`, the `agreement-key-terms` Action and schemas, `AgreementQuoteCheck` plus the `tests/fixtures/check-quote-parity` fixture. Intake reviewed the diff; the facade is NOT approved for PR or merge until the owner answers intake's method-shape question.
+- Still to build when unblocked: the 063 workflow (batching with `AgreementKeyTermsLimits.MaxColumnsPerRunFor(text)`), the MCP tool `CompareKeyTermsTool`, where the practice columns come from (key-terms.yaml), and the FR-19 wording in spec.md.
 
 ### Critical Context
-- **Merge gate.** No BFF code merges to master before umbrella task 031 is done.
-- **Owner gates.** Every DEV write or deploy needs the owner's go; dev BFF deploys go only through uac-r2.
+- **Merge gate.** No BFF code merges to master before umbrella task 031 is done; nothing under `Services/Intake/**` before intake's Phase 1 closes.
+- **Owner gates.** Every DEV write or deploy needs the owner's go; dev BFF deploys only through uac-r2.
 - **Pre-commit scan.** Run `pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1` before every commit.
-- **Full-suite noise.** About 30 web-host test failures in the full unit run on 2026-12-08 look like machine starvation; rerun those classes on a quieter machine before calling 012 done.
-- **#1576 guard.** Keep `"isdisabled"` a string literal in `PlaybookRunRecordStore.ReviewRunQuery`: the guard does not recognise a const alias.
+- **Full-suite noise.** Failures in unrelated web-host classes during full unit runs pass in isolation (machine load).
+- **#1576 guard.** Keep `"isdisabled"` a string literal in `PlaybookRunRecordStore.ReviewRunQuery`.
+- **Task 025 known limit.** The BFF producer must validate the playbook and catalogue shape and normalise line breaks before staging; a renderer exception exits 1 (contract_error, a DLQ page).
 
 ---
 
 ## Waiting on
 
-| From | What | Sent |
+| From | What | Since |
 |---|---|---|
-| intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Facade diff approved; owner confirmed the shape 2026-12-08 ("Yes, new method"). Owed to them: notice before any PR opens | 2026-12-08 |
-| intake-r1 | 014: A, B and queue (1) agreed in principle with ten conditions (decisions.md 2026-12-08). `review-segment` agreed; "B, revised" approved with conditions (decisions.md). Owed to them: the diff before any PR; python-docx answered (lands with export-playbook; the renderer move may land first) | 2026-12-08 |
-| consolidation-r1 (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | 014: accepted "B, revised" 2026-12-08. Owed to them: the commit when B becomes code, for review of the map and dispatcher seams | 2026-12-08 |
-| Owner | Task 040 go GIVEN 2026-12-08; pass 1 deployed (tables, run columns, msa/dpa, position-plan Action, role Read). Left in 040: the position-plan consumer row after 041's BFF deploy, and 021–023 Action rows (new go) | 2026-12-08 |
-| acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Answered 2026-12-08: schema location agreed (001), renderer moves to `core/engines/` with a CLI after their side-list PR (014). Seed fixes (FR-12) and doc-check engines (024) unscheduled; they take them to the owner | 2026-12-06 |
-| acclerator-r1 | #3945 merged and picked up (`2e5098fb36`). #3974 (Mutual v1.2 delete) merged 2026-12-09 01:28Z; they will confirm, then we re-baseline the joined ratchet | 2026-12-09 |
-
-mcp-r2 and consolidation-r1 approved the #1576 run-store condition (2026-12-08). consolidation-r1's task 013 (cancel as caller; PR #3944, open 2026-12-08, methods next to `IsSameOid`) also edits `PlaybookRunRecordStore.cs`; our 014-B complete method will too; they check overlap when it lands, and whichever PR merges second rebases.
+| Owner | #4042 merge decision (audit red is master-wide, #3950) | 2026-12-10 |
+| Owner via intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Approval of the `ExtractKeyTermsAsync` method shape (intake checked 865236b573: additive, matches) | 2026-12-10 |
+| consolidation-r1 (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | #4050 (false NEW RUNNER fix); notice when task 063 is done | 2026-12-10 |
+| acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Opens their check_quote parity PR once #4042's master SHA is sent | 2026-12-10 |
+| Owner | Task 040 remainder: position-plan consumer row after 041's deploy; Action rows for 021 and 023 (a new go) | 2026-12-08 |
 
 ## Open owner questions
 
-None open. Decided 2026-12-08: the positions schema file is our one-file exception under `src/accelerators/**`.
-
-Earlier: Decided 2026-12-07/08: Read privilege User (Basic); role layer by lookup on the person row; one firm row for Phase 1; run row stores `sprk_profilehash` (FR-15). See `notes/decisions.md`.
+- Merge #4042 now, or wait for the #3950 fix?
+- `ExtractKeyTermsAsync` method shape (asked in intake's session).
 
 ---
 
@@ -51,4 +55,5 @@ Earlier: Decided 2026-12-07/08: Read privilege User (Basic); role layer by looku
 - **Project**: specialist-legal-agents-contracts-r2 (Issue #3800, Epic #421)
 - **Project CLAUDE.md**: `CLAUDE.md`
 - **Task Index**: `tasks/TASK-INDEX.md`
+- **Decisions**: `notes/decisions.md`
 - **Umbrella**: `projects/specialist-legal-agents-r1/` on `work/specialist-legal-agents-r1`

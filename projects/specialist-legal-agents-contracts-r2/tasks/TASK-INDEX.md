@@ -19,7 +19,7 @@
 | 012 | Run record, review id, route code and header hashes | 2 | ✅ [done] | 002, 011 | W2b | opus / high | FULL |
 | 020 | General contract review with SIDE_MISMATCH (start-then-status) | 3 | ✅ [done] | 002, 010, 011, 012, 013, 014 | W3a | sonnet / xhigh | FULL |
 | 021 | Redline summary through the markup operation (start-then-status) | 3 | ✅ [done] | 010, 012, 014, 020 | W3b | sonnet / xhigh | FULL |
-| 022 | Key-term compare across agreements | 3 | 🔲 [open] | 012, 014, 020 | W3b | sonnet / high | FULL |
+| 022 | Key-term compare across agreements (part A facade built 865236b573; rest blocked: owner 2026-12-10, runs as a workflow on consolidation task 063) | 3 | ⛔ [blocked] | 012, 014, 020; consolidation 063 | W3b | sonnet / high | FULL |
 | 023 | Obligations and deadlines into events after confirmation | 3 | 🔲 [open] | 012, 013, 020 | W3b | sonnet / xhigh | FULL |
 | 024 | Document checks: doc-checks operation and wiring | 3 | 🔲 [open] | 014, 020 (+ accelerator engines) | W3b | sonnet / high | FULL |
 | 025 | Four-column Word playbook export | 3 | 🔲 [open] | 011, 014 | W3b | sonnet / high | FULL |
