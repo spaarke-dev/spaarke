@@ -375,6 +375,25 @@ public class RagIndexingJobHandlerTests
     }
 
     [Fact]
+    public async Task ProcessAsync_IndexingFails_StorageNotVerified_ReturnsPoisonedOutcome()
+    {
+        // Arrange — the file is not in a container its record may use: no redelivery changes that
+        var job = CreateJobContract();
+        SetupSuccessfulIdempotencyFlow();
+
+        _fileIndexingServiceMock
+            .Setup(x => x.IndexFileAppOnlyAsync(
+                It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FileIndexingResult.Failed("Document storage could not be verified"));
+
+        // Act
+        var result = await _handler.ProcessAsync(job, CancellationToken.None);
+
+        // Assert — a permanent failure (dead-lettered at once), not retried as transient
+        result.Status.Should().Be(JobStatus.Poisoned);
+    }
+
+    [Fact]
     public async Task ProcessAsync_IndexingFails_PermanentError_ReturnsPoisonedOutcome()
     {
         // Arrange — pipeline returns failure with "not found" message → permanent

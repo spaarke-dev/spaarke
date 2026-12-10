@@ -100,6 +100,76 @@ Register the meter (make the name constant accessible, as the other telemetry cl
 
 ---
 
+### ISS-004 — Communication send responses still carry exception text outside the post-send pinned path
+
+| Field | Value |
+|---|---|
+| **Status** | Open (owned by #3903) |
+| **Urgency** | soon |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 022 (see #4044), found while removing exception text from the post-send job's pinned path |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3903 (comment 7577113430 lists the sites) |
+
+**Description**
+
+Pre-existing and outside this project's scope. Several details and warnings in `CommunicationService.cs` put the exception message into the response or send result: `ArchiveExistingAsync`'s not-configured detail, the send's "Unexpected error" details, and the attachment-record and archival warnings. This is the same class as #3903 (messaging-communication-app-r4), so the sites were added there rather than filed as a new issue.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` (lines as of 6edc0baee4: 461, 1189, 3061, 3469, 2842, 2950, 3247, 3357; :5582 was fixed in task 022's review round)
+
+**Suggested fix** (if known)
+
+Use a fixed text plus the correlation id and keep the exception in the log, as task 022 did for the pinned path.
+
+**Estimated effort**: 1–2 hours
+**Blockers**: none
+**Related**: #3903, #4044, task 022 (`notes/task-022-notes.md`)
+
+---
+
+### ISS-005 — Nightly p95 latency check for the budgeted BFF routes
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | soon |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 090 (spec follow-up; owner moved it out of scope 2026-12-08) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4064 |
+
+Needs a read-only CI identity for Application Insights; full text in `notes/followups-draft.md` §1.
+
+---
+
+### ISS-006 — Trace the three measured-but-untraced slow routes
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 090 (spec Out of Scope: untraced routes) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4065 |
+
+`external/notifications`, `records/{table}/{id}/family`, the Office suggestion route; full text in `notes/followups-draft.md` §2.
+
+---
+
+### ISS-007 — Email send with attached files still ~8 s server time (NFR-02 Run B dropped)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | someday |
+| **Filed** | 2026-12-10 |
+| **Source** | Task 041 result, dropped under the stop rules |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4066 |
+
+Full text in `notes/followups-draft.md` §3; numbers in `notes/results-2026-12.md`.
+
+---
+
 ## In Progress
 
 *None.*

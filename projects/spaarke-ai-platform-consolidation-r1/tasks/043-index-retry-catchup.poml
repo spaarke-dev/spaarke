@@ -4,7 +4,7 @@
     <title>Indexing failures retried; catch-up sweep job</title>
     <phase>4 D6</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; creates a scheduled job (.cs) and changes the post-upload indexing path</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -103,6 +103,8 @@
     <criterion testable="true">Catch-up selects documents with a file and no SearchIndexCompletedOn past the grace period; it skips indexed, file-less and too-recent ones.</criterion>
     <criterion testable="true">Catch-up stops at its per-run cap; a second run over the same state uses the same idempotency keys.</criterion>
     <criterion testable="true">Negative: with Enabled=false the job does not dispatch.</criterion>
+<criterion testable="true">Owner decision 2026-12-08 (task 041 escalation): catch-up also re-indexes a document whose profile completed AFTER its last index (party names written after the index ran, on the app-only upload paths: external, Console, email, Office). A document indexed after its profile is not re-selected. Identify the profile's completion from an existing column; if none can tell the order, stop and report instead of adding a column.</criterion>
+<criterion testable="true">Owner decision 2026-12-09 (supersedes the column comparison above, which no existing column supports): the app-only profile completion queues one re-index of its document through IPostUploadIndexingEnqueuer, keyed so a redelivery queues nothing new and a later re-profile queues again; a queue fault never fails the profile.</criterion>
     <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
   </acceptance-criteria>
 
