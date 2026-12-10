@@ -31,4 +31,29 @@ Click 2026-12-10T04:40:28.738Z; "Matter created!" at **10.5 s** (baseline Run A 
 
 ## Run B: both wizard files attached to the email
 
-(pending)
+Click 2026-12-10T04:42:53.519Z; "Matter created!" at **17.8 s** (baseline Run B 36.1 s; target ≤ 20 s).
+
+| Start ms | End ms | Duration ms | Call |
+|---:|---:|---:|---|
+| 1 | 171 | 170 | Dataverse metadata (sprk_matter relationships) |
+| 174 | 2,589 | 2,415 | `POST /api/v1/child-records/sprk_matter` |
+| 2,591 | 2,686 | 96 | Dataverse metadata (sprk_document relationships) |
+| 2,591 | 4,598 | 2,007 | `PUT /api/obo/records/sprk_matter/{id}/files/…agreement.pdf` |
+| 2,591 | 4,462 | 1,871 | `PUT /api/obo/records/sprk_matter/{id}/files/…sow.pdf` |
+| 4,465 | 6,640 | 2,176 | `POST /api/v1/child-records/sprk_document` |
+| 4,601 | 6,723 | 2,123 | `POST /api/v1/child-records/sprk_document` |
+| 6,643 | 8,940 | 2,298 | `POST /api/v1/documents/{id}/file` |
+| 6,726 | 8,990 | 2,264 | `POST /api/v1/documents/{id}/file` |
+| 8,992 | 9,350 | 358 | `POST /api/documents/{id}/analyze` |
+| 8,993 | 9,343 | 351 | `POST /api/documents/{id}/analyze` |
+| 8,994 | 17,606 | 8,613 | `POST /api/communications/send` |
+
+- The send waits for the attached files' documents (by design, FR-03), then takes 8.6 s against 15.6 s (P1).
+- The file chains run side by side; no `index-file` call.
+
+## Summary against the targets
+
+| Run | Baseline | Now | Target | Met |
+|---|---:|---:|---:|---|
+| A (files not on email) | 43.8 s | 10.5 s | ≤ 15 s | yes |
+| B (files on email) | 36.1 s | 17.8 s | ≤ 20 s | yes |
