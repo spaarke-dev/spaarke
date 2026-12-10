@@ -90,8 +90,12 @@ public sealed record AgentProfileView(
     IReadOnlyList<AgentProfileLayerView> Layers,
     IReadOnlyList<AgentProfileEditableLayer> Editable)
 {
-    /// <summary>Builds the view from a resolved profile (its parsed layers and versions) and the caller's editable layers.</summary>
-    public static AgentProfileView Build(AgentProfileResolution resolved, IReadOnlyList<AgentProfileEditableLayer> editable)
+    /// <summary>
+    /// Builds the view from a resolved profile (its parsed layers and versions) and the caller's editable layers. <paramref name="matterWritable"/> is
+    /// true only when the caller holds Write on the matter; the default is read-only, so a missing answer never offers an edit.
+    /// </summary>
+    public static AgentProfileView Build(
+        AgentProfileResolution resolved, IReadOnlyList<AgentProfileEditableLayer> editable, bool matterWritable = false)
     {
         if (!resolved.IsResolved)
         {
@@ -111,12 +115,14 @@ public sealed record AgentProfileView(
                 version.ProfileId,
                 version.VersionId,
                 version.VersionNumber,
-                Editable: version.Layer is ProfileLayerKind.Person or ProfileLayerKind.Matter,
+                Editable: version.Layer == ProfileLayerKind.Person || (version.Layer == ProfileLayerKind.Matter && matterWritable),
                 body,
                 version.Layer == ProfileLayerKind.Firm ? null : Diff(firm, body)));
         }
 
-        return new AgentProfileView(CompiledProfileView.From(resolved.Profile), layers, editable);
+        // The matter layer is editable only when the route proved the caller's Write on the matter (K9); with no proof it is read-only.
+        var shown = editable.Select(e => e.Layer == ProfileLayerKind.Matter ? e with { Editable = matterWritable } : e).ToList();
+        return new AgentProfileView(CompiledProfileView.From(resolved.Profile), layers, shown);
     }
 
     /// <summary>One layer against the firm layer. Reads what each layer states; decides nothing.</summary>

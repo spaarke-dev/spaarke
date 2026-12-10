@@ -86,7 +86,9 @@ public sealed record AgentProfileResolution
 /// read, no firm layer, a body that does not parse, a compile refusal) is never cached, so fixing the data takes effect on the next
 /// call. A profile change or rollback is in force within <see cref="ProfileCacheTtl"/>. A principal without a tenant claim, or a cache
 /// that fails, reads the store
-/// directly. The profile write path (task 030) can evict the caller's no-matter entry with <see cref="ProfileCacheId"/>.</para>
+/// directly. The profile write path (task 030) moves the author's <b>write generation</b> (<see cref="ProfileGenerationResource"/>), which is part of every cache key the
+/// resolver reads and writes for that user, so a write makes every cached entry of the author (no matter and every matter) unreadable at once; entries of other
+/// attorneys (a matter layer they share) expire within <see cref="ProfileCacheTtl"/>. A generation that cannot be read means no cache for that call.</para>
 /// <para>Scoped, because <see cref="ICallerSystemUserResolver"/> is.</para>
 /// </remarks>
 public sealed class AgentProfileResolver : IAgentProfileToolAccess
@@ -99,6 +101,12 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
 
     /// <summary>How long a caller's rows are reused: the owner's 1–2 minute bound (project CLAUDE.md §2; ADR-009 short TTL).</summary>
     internal static readonly TimeSpan ProfileCacheTtl = TimeSpan.FromSeconds(90);
+
+    /// <summary>Tenant-cache resource for a caller's write generation: an opaque token the profile writer replaces on every write.</summary>
+    internal const string ProfileGenerationResource = "agent-profile-generation";
+
+    /// <summary>How long a generation token lives: well past <see cref="ProfileCacheTtl"/>, so an entry cached before a write has expired by the time its token does.</summary>
+    internal static readonly TimeSpan ProfileGenerationTtl = TimeSpan.FromMinutes(5);
 
     private readonly ICallerSystemUserResolver _callers;
     private readonly AgentProfileStore _store;
@@ -176,6 +184,20 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
     {
         // ---- 2. The caller's rows. ------------------------------------------------------------------------------------------
         var cacheId = ProfileCacheId(systemUserId, matterId);
+        if (tenantId is not null)
+        {
+            // The caller's write generation (task 030, K2): a profile write moves it, so entries cached before the write (any matter) are never read again.
+            var generation = await ReadGenerationAsync(tenantId, systemUserId, ct).ConfigureAwait(false);
+            if (generation is null)
+            {
+                tenantId = null; // the generation cannot be known: read the store and cache nothing
+            }
+            else
+            {
+                cacheId += generation;
+            }
+        }
+
         StoredProfileLayers stored;
         bool fromCache;
         try
@@ -299,6 +321,31 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
         }
 
         return (await _store.ReadLayersAsync(systemUserId, matterId, ct).ConfigureAwait(false), false);
+    }
+
+    /// <summary>
+    /// The caller's write generation as a cache-key suffix: empty when the user has never written (or the token expired), <c>:{token}</c>
+    /// after a write; null when the cache cannot answer, so the caller reads the store and caches nothing.
+    /// </summary>
+    private async Task<string?> ReadGenerationAsync(string tenantId, Guid systemUserId, CancellationToken ct)
+    {
+        try
+        {
+            var token = await _cache
+                .GetAsync<string>(tenantId, ProfileGenerationResource, systemUserId.ToString("D"), ProfileCacheVersion, ct: ct)
+                .ConfigureAwait(false);
+            return string.IsNullOrEmpty(token) ? string.Empty : ":" + token;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "AgentProfileResolver: the profile write generation could not be read ({ExceptionType}); reading the store.", ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>Caches rows that resolved to a profile. A cache failure is logged by type; the profile is still served.</summary>

@@ -200,9 +200,25 @@ internal sealed class ProfileDataverse
     /// <summary>When set, the next transaction throws it before applying anything (an all-or-nothing failure).</summary>
     public Exception? TransactionFault { get; set; }
 
-    /// <summary>Applies a transaction all-or-nothing: creates add the row (statecode 0 when absent), updates set the attributes.</summary>
-    private Task Transact(IReadOnlyList<OrganizationRequest> requests)
+    /// <summary>
+    /// Runs once at the start of the next transaction, before it is checked or applied (a race: another writer's whole write can run here, after this
+    /// transaction's author read its state and before it commits).
+    /// </summary>
+    public Func<Task>? BeforeTransaction { get; set; }
+
+    /// <summary>
+    /// Applies a transaction all-or-nothing, as Dataverse does: a create of an id that exists fails (duplicate primary key); an update with
+    /// <see cref="ConcurrencyBehavior.IfRowVersionMatches"/> fails unless its row version is the row's; anything that fails applies nothing. Creates add the row
+    /// (statecode 0 when absent, row version 1); a successful update moves the row's version. A failure is a non-unknown DataverseTransactionException.
+    /// </summary>
+    private async Task Transact(IReadOnlyList<OrganizationRequest> requests)
     {
+        if (BeforeTransaction is { } before)
+        {
+            BeforeTransaction = null;
+            await before().ConfigureAwait(false);
+        }
+
         Transactions.Add(requests);
         if (TransactionFault is { } fault)
         {
@@ -210,6 +226,39 @@ internal sealed class ProfileDataverse
             throw fault;
         }
 
+        // Pass 1: judge every request against the state as it would be, applying nothing.
+        var created = new HashSet<(string, Guid)>();
+        for (var i = 0; i < requests.Count; i++)
+        {
+            switch (requests[i])
+            {
+                case CreateRequest create:
+                    if (_rows.Any(r => r.LogicalName == create.Target.LogicalName && r.Id == create.Target.Id) || !created.Add((create.Target.LogicalName, create.Target.Id)))
+                    {
+                        throw new DataverseTransactionException("duplicate primary key", i, outcomeUnknown: false, null);
+                    }
+
+                    break;
+                case UpdateRequest update:
+                    var existing = _rows.SingleOrDefault(r => r.LogicalName == update.Target.LogicalName && r.Id == update.Target.Id);
+                    if (existing is null && !created.Contains((update.Target.LogicalName, update.Target.Id)))
+                    {
+                        throw new DataverseTransactionException("row not found", i, outcomeUnknown: false, null);
+                    }
+
+                    if (update.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+                        && (existing is null || update.Target.RowVersion is null || update.Target.RowVersion != existing.RowVersion))
+                    {
+                        throw new DataverseTransactionException("row version mismatch", i, outcomeUnknown: false, null);
+                    }
+
+                    break;
+                default:
+                    throw new NotSupportedException($"The in-memory Dataverse does not apply {requests[i].GetType().Name}.");
+            }
+        }
+
+        // Pass 2: apply.
         foreach (var request in requests)
         {
             switch (request)
@@ -222,22 +271,20 @@ internal sealed class ProfileDataverse
                         row["statecode"] = new OptionSetValue(0);
                     }
 
+                    row.RowVersion = "1";
                     _rows.Add(row);
                     break;
                 case UpdateRequest update:
-                    var existing = _rows.Single(r => r.LogicalName == update.Target.LogicalName && r.Id == update.Target.Id);
+                    var target = _rows.Single(r => r.LogicalName == update.Target.LogicalName && r.Id == update.Target.Id);
                     foreach (var attribute in update.Target.Attributes)
                     {
-                        existing[attribute.Key] = attribute.Value;
+                        target[attribute.Key] = attribute.Value;
                     }
 
+                    target.RowVersion = (int.Parse(target.RowVersion ?? "0") + 1).ToString();
                     break;
-                default:
-                    throw new NotSupportedException($"The in-memory Dataverse does not apply {request.GetType().Name}.");
             }
         }
-
-        return Task.CompletedTask;
     }
 
     /// <summary>How many queries were run.</summary>
@@ -246,7 +293,20 @@ internal sealed class ProfileDataverse
     /// <summary>When set, every query throws it.</summary>
     public Exception? Fault { get; set; }
 
-    public void Add(Entity row) => _rows.Add(row);
+    /// <summary>When set, a query that returns this many rows or more without an order and a top count returns only the first rows, in reverse order (an unordered, short page).</summary>
+    public int? UnorderedPageLimit { get; set; }
+
+    /// <summary>When set, called with each query; a returned exception is thrown for that query only.</summary>
+    public Func<QueryExpression, Exception?>? QueryFault { get; set; }
+
+    /// <summary>When true, rows are returned without a row version (a data layer that does not supply one).</summary>
+    public bool OmitRowVersion { get; set; }
+
+    public void Add(Entity row)
+    {
+        row.RowVersion ??= "1";
+        _rows.Add(row);
+    }
 
     public void Remove(Guid id) => _rows.RemoveAll(r => r.Id == id);
 
@@ -255,6 +315,11 @@ internal sealed class ProfileDataverse
     private EntityCollection Run(QueryExpression query)
     {
         Interlocked.Increment(ref _queries);
+        if (QueryFault?.Invoke(query) is { } queryFault)
+        {
+            throw queryFault;
+        }
+
         if (Fault is { } fault)
         {
             throw fault;
@@ -263,14 +328,37 @@ internal sealed class ProfileDataverse
         var matches = _rows
             .Where(r => r.LogicalName == query.EntityName)
             .Where(r => _ignoreCriteria || Matches(r, query.Criteria))
-            .Select(r => Project(r, query.ColumnSet))
             .ToList();
-        return new EntityCollection(matches) { EntityName = query.EntityName };
+        matches = Page(matches, query);
+        var projected = matches
+            .Select(r => Project(r, query.ColumnSet, OmitRowVersion))
+            .ToList();
+        return new EntityCollection(projected) { EntityName = query.EntityName };
     }
 
-    private static Entity Project(Entity row, ColumnSet columns)
+    private List<Entity> Page(List<Entity> matches, QueryExpression query)
     {
-        var projected = new Entity(row.LogicalName, row.Id);
+        foreach (var order in query.Orders.Reverse())
+        {
+            var key = order.AttributeName;
+            matches = (order.OrderType == OrderType.Descending
+                ? matches.OrderByDescending(r => r.Contains(key) ? r[key] : null)
+                : matches.OrderBy(r => r.Contains(key) ? r[key] : null)).ToList();
+        }
+
+        if (query.TopCount is { } top)
+        {
+            return matches.Take(top).ToList();
+        }
+
+        return UnorderedPageLimit is { } limit && query.Orders.Count == 0 && matches.Count >= limit
+            ? Enumerable.Reverse(matches).Take(limit).ToList()
+            : matches;
+    }
+
+    private static Entity Project(Entity row, ColumnSet columns, bool omitRowVersion = false)
+    {
+        var projected = new Entity(row.LogicalName, row.Id) { RowVersion = omitRowVersion ? null : row.RowVersion };
         IEnumerable<string> names = columns.AllColumns ? row.Attributes.Keys.ToList() : columns.Columns;
         foreach (var name in names)
         {

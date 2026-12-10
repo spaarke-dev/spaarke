@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ai.AgentProfiles;
@@ -18,7 +19,7 @@ namespace Sprk.Bff.Api.Api.AgentProfiles;
 /// <c>{matterId}</c> and are gated by <c>AddRecordRouteAccessAuthorizationFilter</c> on <c>sprk_matters</c> (Read to view, Write to change, as the
 /// caller over OBO, fail closed: no Read is the uniform 404, Read without Write is a 403): the existing matter-access check, not a new one.</para>
 /// <para><b>Refusals</b> are ProblemDetails with a stable <c>errorCode</c> (<see cref="AgentProfileWriteCodes"/>, <see cref="AgentProfileResolutionCodes"/>)
-/// and <c>correlationId</c> (ADR-019). A ratchet refusal lists the violations by kind, topic id, side and layer (never position text).</para>
+/// and <c>correlationId</c> (ADR-019). A ratchet refusal lists the violations by kind, topic id, side and layer (never position text; an import answer also returns its unmapped lines, to the author only).</para>
 /// <para><b>ADR-015.</b> Nothing from a body is logged; ids and counts only. <b>ADR-002.</b> Every write is the BFF's, in
 /// <see cref="AgentProfileWriter"/>.</para>
 /// </remarks>
@@ -85,8 +86,18 @@ public static class AgentProfileEndpoints
         var editable = await writer.ListEditableAsync(userId, matterId, ct);
         return editable.RefusalCode is not null
             ? Refusal(http, editable.RefusalCode, editable.Detail)
-            : Results.Ok(AgentProfileView.Build(resolved, editable.Layers));
+            : Results.Ok(AgentProfileView.Build(resolved, editable.Layers, MatterWritable(http, matterId)));
     }
+
+    /// <summary>
+    /// True only when the matter route's own access check (the credited filter) answered with Write for THIS matter. The filter publishes the
+    /// caller's rights on the matter it just checked; anything else (no matter, no answer, another record) is read-only: the matter's layer is
+    /// never offered for editing on a guess.
+    /// </summary>
+    private static bool MatterWritable(HttpContext http, Guid? matterId) =>
+        matterId is { } matter
+        && RecordRouteAccessAuthorizationFilter.TryGetAuthorizedRights(http, MatterEntitySet, matter, out var rights)
+        && OperationAccessPolicy.HasRequiredRights(rights, "write");
 
     // ---- writes --------------------------------------------------------------------------------------------------------
 
