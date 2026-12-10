@@ -82,3 +82,7 @@
 - **CM-1..6** schema gaps (`notes/task-102-content-models.md`): baseDate registration/filing-receipt values, fee type, integer `1.0`, code namespaces.
 - **Earlier:** U-03, U-04, U-05 (trust order, A recommended), U-07, U-08 (**agreed with ip-module-r1 2026-12-08**: purpose key on `sprk_fieldmappingprofile`, folded into 406 and 202; IP asks the owner to sign off the Field Mapping side), U-09 (`sprk_blockid`), U-12–U-15, U-17 (ADR-038 KEEP paths for `Spaarke.Rules.Tests` and `Spaarke.Rules.Migration.Tests`), U-19 (OQ-2), U-20, U-21 (assign email for engine Tasks), SV-10 (`authored-draft`), task 008 Q1–Q3, volume Q1–Q6, confirm live `sprk_eventset` = 0 rows.
 - **Security:** the Helios tree has hard-coded credentials at six locations (`notes/review-helios-docketing-2026-12.md` §6.6) — rotate them at the source.
+
+## Q-700-1: who owns an Official rules release row (sprk_ruleset)?
+
+The DEV import of 2027.Q1-full-draft was refused: sprk_ruleset is a hard-deny table, so the importer asks for the caller's customer restricted-content owner team, and the importing admin sits in the root business unit (Spaarke product data). Options: (a) import as an admin user whose business unit is under a customer unit with that team (DEV: Spaarke Business Unit 1), no code change; (b) the importer takes the target customer business unit as an explicit admin parameter; (c) Official Docketing releases are Spaarke product content and are owned in the root business unit (ownership rule change for this row kind; uac-r2 review). Status: OPEN.
