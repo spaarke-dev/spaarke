@@ -54,7 +54,7 @@ Fixed now: create-path non-routine close (F1), hidden children fail-open (F1), r
 - Unit/seam/data-mutation/contract suites (`Sprk.Bff.Api.Tests`, filter Ip|RecordCreation|RecordTableRules|OwnedChildWrite|ChildRecord|DecisionRecord): 10284 passed, 0 failed, 10 skipped (before the review fixes); re-run after them recorded in the task report.
 - `Spaarke.ArchTests`: 3127 of 3134 passed; the 3 known failures remain (ISS-039 seed, Core User linking ratchet, 022b access-permission tables); 4 failures were mine and are fixed (run-as-user PATCH census, HandlerDecision file:line, fixed-after-create update listing, caller-identity write listing).
 - Mutation proof: removing the children check or the non-routine refusal fails the new tests.
-- Publish-size delta: recorded in the task report (see below).
+- Publish-size delta (CLAUDE.md §10): fresh `origin/master` (27936c9f03) Release publish vs this branch, both short-path, 186 files each, `Compress-Archive` zips: 44,280,381 -> 44,350,793 bytes = +70,412 bytes (+0.07 MB, under the 5 MB threshold). No new package, no new DI registration (static classes, ADR-010).
 
 ## Deferred / for other sessions
 
