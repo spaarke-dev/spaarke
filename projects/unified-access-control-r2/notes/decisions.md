@@ -1374,3 +1374,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     2. Move the TryResolve gate before every create, since a Person run with no user can still create an unfiled task app-only.
   - To file (pre-existing): the task subject logged at Debug; an unparseable regarding silently creates an unfiled task.
   - The 3 branch ArchTest failures are #3954 (IP tables not yet in solution source; the branch can't merge to master until task 046).
+- **2026-12-10: candidate 74 (7fc6201c40) LIVE on dev** on the owner's "Yes, deploy 7fc6201c40". Started 04:27:03Z; 4 critical files hash-match; 44.76 MB. GATE PASS:
+  - 0 5xx, no new exceptions;
+  - jobs and placement heartbeat OK;
+  - login.microsoftonline 4/0 failed, no unexpected 401s;
+  - no CommunicationPostSend/RagIndexing runs yet (low traffic).
+  - Rollback 98b63bd83c (C:/wtdep73).
+- **Pre-existing, found in the gate:** SpeContainerMembershipSync's JIT pass has faulted on sprk_ipfamily/sprk_ipright (no sprk_containerid) at every run since 2026-12-08 17:05Z (failed=2 per heartbeat). The #3980 fix covered the resolver, not this pass.
+  - Fix ba84e69b3b on fix/membership-sync-ip-tables (C:/wtmsync): use GetSecurableContainerOwnersAsync, plus tests. Two Opus passes running.
+  - Also seen: TodoGenerationService logs a missing-attribute exception once a day at 02:00 (3 in 3 days); not yet triaged.
