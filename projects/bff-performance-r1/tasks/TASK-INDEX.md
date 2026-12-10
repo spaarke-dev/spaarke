@@ -20,7 +20,7 @@
 | 032 | Order-preserving concurrent file chains in EntityCreationService | 3 | ✅ [done] | 031 | Group C | opus / high |
 | 033 | Overlap steps in every Create wizard Finish sequence | 3 | ✅ [done] | 032 | Group D | opus / high |
 | 034 | Back off the by-regarding poll and pause it under a modal | 3 | ✅ [done] | 021 | Group C | sonnet / high |
-| 040 | Deploy to dev through the uac-r2 gate | 4 | 🔲 [open] | 003, 004, 010, 011, 012, 021, 030, 031, 033, 034 | serial | sonnet / high |
+| 040 | Deploy to dev through the uac-r2 gate | 4 | ✅ [done] | 003, 004, 010, 011, 012, 021, 030, 031, 033, 034 | serial | sonnet / high |
 | 041 | Re-measure on dev and apply the stop rules | 4 | 🔲 [open] | 040 | serial | sonnet / high |
 | 090 | Project wrap-up | 5 | 🔲 [open] | 041 | serial | sonnet / high |
 
