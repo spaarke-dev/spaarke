@@ -49,6 +49,7 @@
     <constraint source="ADR-028">Scope: BFF calls. @spaarke/auth token acquisition as CreateMatterWizard does; no new auth code.</constraint>
     <constraint source="project">Scope: live writes. Ribbon changes in dev need the owner's OK in chat.</constraint>
     <constraint source="task 041 handover">Scope: Console launch. Add sprk_createiprightwizard to IN_APP_WIZARD_NAMES with an InAppWizardHost renderer so the Console opens it in-app (today task 041 falls back to navigateTo), and refresh the IP grid after the wizard closes (the shared entity-view widget needs a refresh seam; coordinate with its owners). Inventor matching is POST /api/ip/lookups/inventor-matches with a JSON body (task 028).</constraint>
+    <constraint source="task 040 handover, DEF-19 #4021">Scope: Matter Management IP forms. Route the native New command on IP right lists and the family-members / child-rights subgrids to the create wizard, and hide or replace the subgrid Add/Delete commands for links, inventors and owners, so no native command writes an IP row outside the BFF (ribbon-edit skill; DEV is owner-approved for 040-style changes only, so ask before applying).</constraint>
   </constraints>
 
   <knowledge>

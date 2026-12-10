@@ -34,7 +34,7 @@
 | 030 | Family as core record, right as intermediate, restamp on family move (FR-09, FR-16) | 1 | ✅ [accepted by uac-r2 2026-12-09; access-column FLS on 046 (DEF-12); release gate C3 until 046] | 021, 015 | W5 |
 | 031 | Ethical walls on the family, external grants, per-child revocation (FR-16) | 1 | 🔲 [open] | 030 | W7 |
 | 032 | Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17) | 1 | ✅ [merged + uac-r2 accepted 2026-12-10 incl. 032c storage like matters (owner); communication association vocabulary deferred as 032b, DEF-21 #4023] | 015, 030 | W7 |
-| 033 | Inbound office-mail rung: office + normalised number to a right (FR-18) | 1 | 🔲 [open] | 032, 020 | W8 |
+| 033 | Inbound office-mail rung: office + normalised number to a right (FR-18) | 1 | ✅ [done] | 032, 020 | W8 |
 | 034 | Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23) | 1 | ✅ [done] | 021 | W5 |
 | 035 | Inherited vs local fields and family propagation with Confirm (FR-13, FR-20) | 1 | 🔲 [open] | 034 | W7 |
 | 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | 🔲 [open] | 022, 024, 025, 026, 035 | W8 |
