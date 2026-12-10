@@ -10,7 +10,7 @@
 
 ## Task 155: state at checkpoint (2026-12-10 ~16:00Z)
 
-### Pushed (2026-12-10): PR head e01a002fe3 (range 8eaeff585f..e01a002fe3)
+### Pushed (2026-12-10): PR head 5f92e61c46 (range 8eaeff585f..5f92e61c46)
 - Master merges 5a528e27bb and 76b8b41999 (#4041). The merge conflict in `OfficeEndpointsContractTests.cs` was resolved: `EmailFiling` is virtual on the base factory and the version-save factory answers `World.EmailFiling`.
 - 155h 479a42fcbd + K2/K3 d420384f01 + notes.
 - Test-host conversion d68d855d26 + evidence notes 5e47aa15b1:
@@ -21,7 +21,9 @@
 - The Codex thread is replied to and RESOLVED.
 - e01a002fe3: `host-budget.json` row for ChildAccessPermissionReconcileTests (maxHosts 2, measured), as host-sharing asked. The PR description now names the keeps-own-host exception (reason: ownership). Host-sharing: the factory change fits.
 - Master was 87 commits ahead at push; merge-tree clean.
-- **Waiting:** CI on 5e47aa15b1 (read Tier 1 ArchTests + Tier 2 annotations + the Dependencies audit). Test-only re-checks: uac-r2 (requested) and field-mapping-r1 (requested).
+- 5f92e61c46: merge of origin/master (0 behind). CI on e01a002fe3 had failed one test, M6d (external plane): master 66afbee208 (uac-r2 Decision B) now reports CommunicationRestricted for a C hidden by its own Restricted value. The assertion was updated; no product change. Merged tree: Office + ChildAccess + ExternalDocumentNarrowing + EmailDocumentFiling 2266/0/7.
+- **OWNER GO 2026-12-10: "Yes, merge on green".** Re-checks are DONE: uac-r2 ACCEPTED 8eaeff585f..5e47aa15b1, field-mapping-r1 OK. On green (read the Tier 1 ArchTests, the Tier 2 annotations and the office-scope job): `git merge-tree`, then `gh pr merge 3987 --merge`, then send uac-r2 the merge SHA.
+- **Earlier waiting (done):** CI on 5e47aa15b1 (read Tier 1 ArchTests + Tier 2 annotations + the Dependencies audit). Test-only re-checks: uac-r2 (requested) and field-mapping-r1 (requested).
 - **Then:** the owner's explicit merge go, `git merge-tree`, then `gh pr merge 3987 --merge`.
 ### 155h: what it fixes
 - **Source:** Codex P2 review thread on #3987 (opened 2026-12-09 09:47Z, still unresolved), confirmed as a real defect.
