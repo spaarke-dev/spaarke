@@ -379,6 +379,13 @@ public sealed class IntakeRunState
     /// <summary>Subject 0's classification (or, with no subject, the first content document's): what tasks 023/024 read.</summary>
     public IntakeClassification? Classification { get; set; }
 
+    /// <summary>
+    /// Owner decision 2026-12-10: the request-type token (e.g. <c>nda</c>) Classify inferred for an UNTYPED request (no
+    /// <c>sprk_requesttype</c>) from subject 0's classification, written in the write that completes Classify; Route routes on it, so a
+    /// resumed run never classifies again. Null for a typed request, and for an untyped one whose type could not be inferred.
+    /// </summary>
+    public string? InferredRequestType { get; set; }
+
     public IntakeRouteDecision? Route { get; set; }
 
     /// <summary>

@@ -313,6 +313,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 await WriteAsync(d, IntakeRunStage.Classify, null, ct).ConfigureAwait(false);
             }
 
+            // Owner decision 2026-12-10: an UNTYPED request (no sprk_requesttype; an unknown option is not untyped) has every document
+            // classified by the agreement classifier, and its request type is inferred from subject 0 below.
+            var untyped = request.RequestType is null;
             var requestType = RequestTypeToken(request);
             var pending = toClassify.Where(id => !classifications.ContainsKey(id)).ToList();
             for (var i = 0; i < pending.Count; i++)
@@ -321,7 +324,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 IntakeClassification? classification;
                 try
                 {
-                    classification = await ClassifyDocumentAsync(d, requestType, documentId, ct).ConfigureAwait(false);
+                    classification = await ClassifyDocumentAsync(d, untyped, requestType, documentId, ct).ConfigureAwait(false);
                 }
                 catch (FeatureDisabledException)
                 {
@@ -334,6 +337,19 @@ public sealed class IntakeRunJobHandler : IJobHandler
                     state = await WriteAsync(d, IntakeRunStage.Classify, s => (s.Classifications ??= new Dictionary<Guid, IntakeClassification?>())[documentId] = classification, ct)
                         .ConfigureAwait(false);
                 }
+            }
+
+            // Owner decision 2026-12-10: subject 0 (the first fixed subject, else the first content document) names an untyped request's
+            // type; the other subjects are then matched against it exactly as for a typed request (asserted when they are not of it).
+            string? inferredRequestType = null;
+            if (untyped)
+            {
+                var inferFrom = fixedSubjects is { Count: > 0 } ? fixedSubjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
+                inferredRequestType = inferFrom is { } inferId
+                    ? await WhileHeartbeatingAsync(d, t => _classifier.InferRequestTypeAsync(classifications.GetValueOrDefault(inferId), t), ct).ConfigureAwait(false)
+                    : null;
+                requestType = inferredRequestType;
+                _logger.LogInformation("Intake run {RunId}: untyped request; inferred request type {InferredRequestType}", d.RunId, inferredRequestType ?? "(none)");
             }
 
             // Task 021c-4: the request type's own threshold (its registry row's, else the global one), the one the picker used.
@@ -350,7 +366,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
             // In filing order (the order the door named the content in). More than the cap is decided at Route (triage).
             var subjects = fixedSubjects ?? state.ContentDocumentIds.Distinct().Where(IsRequestTypeDocument).ToList();
-            var asserted = fixedSubjects?.Where(id => !IsRequestTypeDocument(id)).ToList();
+            // An untyped request with no inferred type asserted no type, so none of its subjects is recorded as asserted (it goes to triage).
+            var asserted = untyped && inferredRequestType is null ? null : fixedSubjects?.Where(id => !IsRequestTypeDocument(id)).ToList();
             var first = subjects.Count > 0 ? subjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
             var subjectZero = first is { } id0 ? classifications.GetValueOrDefault(id0) : null;
             if (asserted is { Count: > 0 })
@@ -365,6 +382,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.SubjectDocumentIds = subjects.ToList();
                 s.AssertedSubjectIds = asserted is { Count: > 0 } ? asserted.ToList() : null;
                 s.Classification = subjectZero;
+                s.InferredRequestType = inferredRequestType;
                 s.MarkCompleted(IntakeRunStage.Classify);
             }, ct).ConfigureAwait(false);
         }
@@ -379,6 +397,16 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.Route = decision;
                 s.MarkCompleted(IntakeRunStage.Route);
             }, ct, fields).ConfigureAwait(false);
+        }
+
+        // Owner decision 2026-12-10: the type an untyped request was inferred to be is written onto the request while its type is still
+        // empty (never over a type the requester chose). Outside the Route block, so a delivery that crashed before this write retries it;
+        // once written, the re-read request has a type and this is skipped.
+        if (request.RequestType is null && state.InferredRequestType is { } inferred
+            && RequestTypeTokens.FirstOrDefault(p => p.Value == inferred) is { Value: not null } option)
+        {
+            var written = await _store.WriteInferredRequestTypeAsync(d.RequestId, d.RunId, option.Key, ct).ConfigureAwait(false);
+            _logger.LogInformation("Intake run {RunId}: inferred request type {InferredRequestType} written on the request: {Written}", d.RunId, inferred, written);
         }
 
         if (state.Route is not { HarnessKey: { } harnessKey } route)
@@ -604,10 +632,23 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// </summary>
     private async Task<IntakeRouteDecision> RouteAsync(IntakeRequestSnapshot request, IntakeRunState state, CancellationToken ct)
     {
-        var requestType = RequestTypeToken(request);
+        // Owner decision 2026-12-10: an untyped request routes on the type Classify inferred, exactly as a typed request of that type.
+        var requestType = RequestTypeToken(request) ?? state.InferredRequestType;
         if (state.SubjectDocumentIds is not { } subjects)
         {
             return await RouteOnClassificationAsync(request, requestType, state, ct).ConfigureAwait(false);
+        }
+
+        if (request.RequestType is null && requestType is null)
+        {
+            // Untyped, and no type was inferred: the classification's own code at the threshold of the type its sub-domain maps to (the
+            // global one when none does). A confident agreement no request type maps to is not one the pipeline reviews: not_an_agreement.
+            // Never no_harness: nothing was routed.
+            var classifiedType = IntakeSubjectClassifier.RequestTypeOfSubDomain(state.Classification?.SubDomain);
+            var untypedCode = ClassificationTriage(state, await _classifier.ThresholdAsync(classifiedType, ct).ConfigureAwait(false))
+                ?? IntakeRunCodes.TriageNotAgreement;
+            _logger.LogInformation("Intake request {RequestId}: untyped, no request type inferred ({ReasonCode})", request.RequestId, untypedCode);
+            return new IntakeRouteDecision(RequestType: null, state.Classification?.SubDomain, HarnessKey: null, untypedCode);
         }
 
         var documentType = IntakeSubjectClassifier.SubDomainOf(requestType);
@@ -929,12 +970,14 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// <summary>
     /// The one place the run classifies a document (task 021c-1), through the shared <see cref="IntakeSubjectClassifier"/> and its cache
     /// (task 021c-4), so the run and the external picker cannot disagree. Null when the document has no readable text, or when the request
-    /// type has no classifier (its documents are never sent to the agreement classifier). <see cref="FeatureDisabledException"/> reaches
-    /// the caller (the run is held).
+    /// type has no classifier (its documents are never sent to the agreement classifier). An untyped request's documents always go to the
+    /// agreement classifier (owner decision 2026-12-10). <see cref="FeatureDisabledException"/> reaches the caller (the run is held).
     /// </summary>
-    private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, string? requestType, Guid documentId, CancellationToken ct)
+    private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, bool untyped, string? requestType, Guid documentId, CancellationToken ct)
     {
-        var result = await WhileHeartbeatingAsync(d, t => _classifier.ClassifyAsync(requestType, documentId, d.RunId, t), ct).ConfigureAwait(false);
+        var result = await WhileHeartbeatingAsync(d, t => untyped
+            ? _classifier.ClassifyUntypedAsync(documentId, d.RunId, t)
+            : _classifier.ClassifyAsync(requestType, documentId, d.RunId, t), ct).ConfigureAwait(false);
         return result.Classification;
     }
 

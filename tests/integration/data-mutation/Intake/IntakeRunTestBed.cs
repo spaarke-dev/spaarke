@@ -67,7 +67,7 @@ internal sealed class IntakeRunTestBed
     public int ClassifyCalls;
     public int TextReads;
 
-    public IntakeRunTestBed(int requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
+    public IntakeRunTestBed(int? requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
     {
         Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback((JobContract job, CancellationToken _) => { lock (Enqueued) { Enqueued.Add(job); } })
@@ -79,9 +79,14 @@ internal sealed class IntakeRunTestBed
 
         var request = new Entity(IntakeRunStore.RequestEntity, RequestId)
         {
-            [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
             [IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.FrontDoor),
         };
+        if (requestType is { } type)
+        {
+            // Null: an untyped request ("Let Spaarke classify"), whose sprk_requesttype is empty.
+            request[IntakeRunStore.RequestType] = new OptionSetValue(type);
+        }
+
         if (intakeStage is { } stage)
         {
             request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage);

@@ -186,6 +186,30 @@ public sealed class IntakeRequestSubmitServiceTests
     }
 
     [Fact]
+    public async Task Submit_AnUntypedRepeatAfterItsRunWroteTheInferredType_IsStillARepeat_NotAReusedKey()
+    {
+        var world = new IntakeSubmitTestWorld();
+        await world.Submit(type: null);
+
+        // What the run does for an untyped request (owner decision 2026-12-10): stores the inferred type, then writes it onto the request.
+        var run = world.Bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId);
+        var state = IntakeRunState.Parse(run.GetAttributeValue<string>(IntakeRunStore.RunState));
+        state.InferredRequestType = "nda";
+        run[IntakeRunStore.RunState] = state.Serialize();
+        world.Bed.Dataverse.Seed(run);
+        var request = world.Bed.Dataverse.Get(IntakeRunStore.RequestEntity, RequestId);
+        request[IntakeRunStore.RequestType] = new OptionSetValue(FrontDoorIntake.NdaRequestType);
+        world.Bed.Dataverse.Seed(request);
+        var writes = world.Writes.Count;
+
+        var again = await world.Submit(type: null);
+
+        again.Should().Be(new IntakeSubmitResult(IntakeSubmitOutcome.Accepted, RequestId, DocumentId, RunId, Created: false));
+        world.Writes.Should().HaveCount(writes, "a repeat writes nothing");
+        world.RunJobsSent.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Submit_TwoPeopleWithTheSameKey_AreTwoRequests()
     {
         var world = new IntakeSubmitTestWorld();

@@ -176,7 +176,8 @@ public class IntakeRequestSubmitService
                 created = true;
             }
 
-            if (request.RequestType != submission.RequestType || (request.Channel is { } channel && channel != submission.Channel))
+            if (!await IsSameRequestTypeAsync(request, submission.RequestType, runId, ct).ConfigureAwait(false)
+                || (request.Channel is { } channel && channel != submission.Channel))
             {
                 _logger.LogInformation("Submit: key of request {RequestId} was used for another request type or door", requestId);
                 return Result(IntakeSubmitOutcome.KeyReused);
@@ -262,6 +263,26 @@ public class IntakeRequestSubmitService
             _logger.LogWarning("Submit: request {RequestId}: the submit faulted ({ExceptionType}); the same key can be retried", requestId, ex.GetType().Name);
             return Result(IntakeSubmitOutcome.Unavailable);
         }
+    }
+
+    /// <summary>
+    /// The request has the submission's type. Owner decision 2026-12-10: the run of an untyped submission writes the type it inferred onto
+    /// the request, so a repeat of that submission (no type) finds the type its own run inferred, and is still the same request.
+    /// </summary>
+    private async Task<bool> IsSameRequestTypeAsync(IntakeRequestSnapshot request, int? submitted, Guid runId, CancellationToken ct)
+    {
+        if (request.RequestType == submitted)
+        {
+            return true;
+        }
+
+        if (submitted is not null || IntakeSubjectClassifier.RequestTypeToken(request.RequestType) is not { } token)
+        {
+            return false;
+        }
+
+        var run = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+        return run?.State.InferredRequestType == token;
     }
 
     private static string CorrelationFor(string? correlationId, Guid runId) =>

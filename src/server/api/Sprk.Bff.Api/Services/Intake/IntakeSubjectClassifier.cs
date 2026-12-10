@@ -17,7 +17,9 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <c>nda</c>; <see cref="RequestTypeSubDomains"/>) is classified by <see cref="IAgreementAi.ClassifyAsync"/> over the text
 /// <see cref="IntakeContentTextReader"/> reads. Its threshold is the <c>sprk_agreementtype</c> row's <c>sprk_confidencethreshold</c>, else
 /// <see cref="IntakePipelineOptions.EffectiveTriageConfidenceThreshold"/>; its label is the row's <c>sprk_name</c>. A request type with
-/// no classifier (owner Q4) is answered from the upload profile's generic document type, and the agreement classifier is never called.</para>
+/// no classifier (owner Q4) is answered from the upload profile's generic document type, and the agreement classifier is never called.
+/// An UNTYPED request (no <c>sprk_requesttype</c>; owner decision 2026-12-10) is classified by the agreement classifier through
+/// <see cref="ClassifyUntypedAsync"/>, and its request type is inferred from subject 0 (<see cref="InferRequestTypeAsync"/>).</para>
 /// <para><b>Cache (ADR-009/014).</b> A <see cref="IntakeSubjectStatus.Classified"/> verdict of the classifier (sub-domain, confidence,
 /// is-agreement; never the reasoning or any text) is kept 24 h in Redis through <see cref="ITenantCache"/>, keyed by the stamp tenant,
 /// the document id, a hash of the file's SPE eTag, the classifier key and a hash of the registry rows. A replaced file, or a changed
@@ -125,35 +127,86 @@ public class IntakeSubjectClassifier
             };
         }
 
+        return await ClassifyByAgreementAsync(subDomain, documentId, subjectId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Owner decision 2026-12-10: classifies one document of an UNTYPED request (the requester chose "Let Spaarke classify", so
+    /// <c>sprk_requesttype</c> is empty) through the same agreement classifier, cache and registry as <see cref="ClassifyAsync"/>.
+    /// <see cref="IntakeSubjectResult.MatchesRequestType"/> is true when the document is, at or above that type's threshold, the document
+    /// of the request type <see cref="RequestTypeOfSubDomain"/> names. An unknown request-type option is NOT untyped: it keeps
+    /// <see cref="ClassifyAsync"/>'s answer for a type with no classifier.
+    /// </summary>
+    public virtual Task<IntakeSubjectResult> ClassifyUntypedAsync(Guid documentId, Guid? subjectId, CancellationToken ct) =>
+        ClassifyByAgreementAsync(subDomain: null, documentId, subjectId, ct);
+
+    /// <summary>
+    /// Owner decision 2026-12-10: the request type an untyped request is, inferred from its subject 0's stored classification: the token
+    /// whose sub-domain (<see cref="RequestTypeSubDomains"/>) is the classified one, when the document is an agreement at or above that
+    /// type's threshold (<see cref="ThresholdAsync"/>). Null when none is (not an agreement, low confidence, unreadable, or a sub-domain no
+    /// request type maps to). Never calls the classifier.
+    /// </summary>
+    public virtual async Task<string?> InferRequestTypeAsync(IntakeClassification? classification, CancellationToken ct)
+    {
+        if (classification is not { IsAgreement: true, SubDomain: { } subDomain } || RequestTypeOfSubDomain(subDomain) is not { } token)
+        {
+            return null;
+        }
+
+        return classification.Confidence >= await ThresholdAsync(token, ct).ConfigureAwait(false) ? token : null;
+    }
+
+    /// <summary>The request-type token whose classifier's sub-domain is <paramref name="subDomain"/>, or null when no type maps to it.</summary>
+    public static string? RequestTypeOfSubDomain(string? subDomain) =>
+        subDomain is null
+            ? null
+            : RequestTypeSubDomains.FirstOrDefault(p => string.Equals(p.Value, subDomain, StringComparison.OrdinalIgnoreCase)).Key;
+
+    /// <summary>
+    /// The agreement classifier's answer, through the cache. <paramref name="subDomain"/> is the request type's document type; null for an
+    /// untyped request, whose match is decided against the type the classified sub-domain maps to, at that type's threshold.
+    /// </summary>
+    private async Task<IntakeSubjectResult> ClassifyByAgreementAsync(string? subDomain, Guid documentId, Guid? subjectId, CancellationToken ct)
+    {
         var registry = await ReadRegistryAsync(subjectId, ct).ConfigureAwait(false);
         var threshold = ThresholdOf(subDomain, registry);
         var key = await CacheKeyAsync(documentId, registry, ct).ConfigureAwait(false);
 
+        IntakeClassification classification;
         if (key is { } cacheKey && await ReadCacheAsync(cacheKey, documentId, ct).ConfigureAwait(false) is { } cached)
         {
             _logger.LogInformation("Intake classification of document {DocumentId}: cache hit", documentId);
-            return Result(new IntakeClassification(cached.IsAgreement, cached.SubDomain, cached.Confidence), subDomain, threshold, registry);
+            classification = new IntakeClassification(cached.IsAgreement, cached.SubDomain, cached.Confidence);
         }
-
-        var text = await _text.ReadTextAsync(documentId, ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(text))
+        else
         {
-            return new IntakeSubjectResult
+            var text = await _text.ReadTextAsync(documentId, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(text))
             {
-                Status = IntakeSubjectStatus.Unreadable,
-                Source = SourceClassifier,
-                Threshold = threshold,
-            };
+                return new IntakeSubjectResult
+                {
+                    Status = IntakeSubjectStatus.Unreadable,
+                    Source = SourceClassifier,
+                    Threshold = threshold,
+                };
+            }
+
+            var verdict = await _agreementAi.ClassifyAsync(new AgreementClassifyRequest { DocumentText = text, SubjectId = subjectId }, ct)
+                .ConfigureAwait(false);
+            classification = new IntakeClassification(verdict.IsAgreement, verdict.Top?.SubDomainKey, verdict.Top?.Confidence ?? 0);
+
+            if (key is { } writeKey)
+            {
+                await WriteCacheAsync(writeKey, documentId, new CachedVerdict(classification.IsAgreement, classification.SubDomain, classification.Confidence), ct)
+                    .ConfigureAwait(false);
+            }
         }
 
-        var verdict = await _agreementAi.ClassifyAsync(new AgreementClassifyRequest { DocumentText = text, SubjectId = subjectId }, ct)
-            .ConfigureAwait(false);
-        var classification = new IntakeClassification(verdict.IsAgreement, verdict.Top?.SubDomainKey, verdict.Top?.Confidence ?? 0);
-
-        if (key is { } writeKey)
+        if (subDomain is null)
         {
-            await WriteCacheAsync(writeKey, documentId, new CachedVerdict(classification.IsAgreement, classification.SubDomain, classification.Confidence), ct)
-                .ConfigureAwait(false);
+            // Untyped: the type the classified sub-domain maps to, at its own threshold (none: no match, the global threshold).
+            var inferred = classification.IsAgreement ? SubDomainOf(RequestTypeOfSubDomain(classification.SubDomain)) : null;
+            return Result(classification, inferred, ThresholdOf(inferred, registry), registry);
         }
 
         return Result(classification, subDomain, threshold, registry);
@@ -209,10 +262,11 @@ public class IntakeSubjectClassifier
         return Result(new IntakeClassification(cached.IsAgreement, cached.SubDomain, cached.Confidence), subDomain, ThresholdOf(subDomain, registry), registry);
     }
 
-    private static IntakeSubjectResult Result(IntakeClassification classification, string subDomain, double threshold, IReadOnlyList<AgreementTypeInfo>? registry)
+    private static IntakeSubjectResult Result(IntakeClassification classification, string? subDomain, double threshold, IReadOnlyList<AgreementTypeInfo>? registry)
     {
         var typeKey = classification.IsAgreement ? classification.SubDomain : null;
         var matches = typeKey is not null
+            && subDomain is not null
             && string.Equals(typeKey, subDomain, StringComparison.OrdinalIgnoreCase)
             && classification.Confidence >= threshold;
         return new IntakeSubjectResult
