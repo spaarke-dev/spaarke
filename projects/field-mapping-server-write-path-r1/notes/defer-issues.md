@@ -248,7 +248,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2636 |
 | **Class** | F2, a doc that contradicts the code; doc only |
 | **Failure** | Row I-18 of `DATAVERSE-WRITE-PATH-ARCHITECTURE.md` says `sprk_signal` is owned by the writer identity with `owningbusinessunit` set from the matter's unit. Since ontology task 143, `SignalWriter` writes the resolver's team and never sends `owningbusinessunit` (class remarks; census entry `SignalWriter.cs`). I-6 and §5.2 describe the current behaviour. Task 060's edit was confined to §5.2 and an I-6 pointer, so it did not fix I-18. Rewrite or retire the row (task 062 or the ontology project) |
-| **Status** | Open |
+| **Status** | Closed 2026-12-08: write-path doc row I-18 rewritten (Signal ownership by the resolver, written in the create); #2636 closed as completed. Confirmed on master 2026-12-10. |
 
 ## DI-024 — A default displaced by a mapped value is not re-applied when the mapping-source rule removes that value
 
@@ -268,7 +268,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2652 |
 | **Class** | Follow-up; blocked on unified-access-control-r2 task 198 reaching master |
 | **Failure** | `DirectMessageRecipient.ReadParticipantsAsync` deliberately duplicates the participant rule of `IDirectThreadAccessService.GetParticipantSystemUserIdsAsync`: the thread typed Direct; the user owner plus systemuser shares carrying the Read bit; a strict read. Two readers can drift, and then the stamp and the grant path would disagree on who a message's participants are. Fix: once 198 is on master, call the shared reader and delete the duplicate, keeping the stamp's tests passing |
-| **Status** | Open |
+| **Status** | Open, unblocked 2026-12-10: uac-r2 task 198 is on master (the shared reader gates on Direct and reads Read shares strictly). The fix edits `DirectMessageRecipient`, which is call-only here, so it was offered to uac-r2 on 2026-12-10; this project edits it only on the owner's OK. |
 ## DI-026 — Check that no strict Direct pair thread is Record-Anchored before the Direct settings go live
 
 | Field | Value |
@@ -295,7 +295,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2771 |
 | **Class** | K, deployment dependency (customer-provisioning-orchestration-r1 and the deployment guide) |
 | **Failure** | Rule: a chat-created contact, and a contact the repair pass re-owns, is owned by the default team of the unit in `ExternalAccess:CustomerBusinessUnitId`. The setting is required where those run (unset: the chat create is refused with `record_owner_customer_contact_team_unresolved`, and the pass skips the contact table) and names the customer's business unit, never the Secure Record unit. Add it to the deployment guide and the provisioning flow. |
-| **Status** | Open |
+| **Status** | Closed 2026-12-08: the setting and its customer-unit rule are in `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md` (and the write-path and auth architecture docs); #2771 closed as completed. Confirmed on master 2026-12-10. |
 ## DI-029 — Invoice family: the regarding pair agrees with the row's core lookup on every update path
 
 | Field | Value |
