@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -61,6 +62,10 @@ public sealed record PlaybookExportMapped
 /// <para><b>Producer gate (014-C known limit).</b> A renderer exception outside its handled set exits 1, which is a contract error and a dead-letter page, so
 /// <see cref="Finish"/> validates both files before staging (the schema's required members, closed members, enums, id pattern and types, plus what the renderer and python-docx
 /// need: non-blank text, no control characters), normalises every CR and CRLF to LF, and holds the staging bounds. A refusal is a closed code and nothing is staged.</para>
+/// <para><b>Size.</b> The files are written with the default JSON encoder, which writes every non-ASCII character as an escape: 6 bytes for a character in the Basic Multilingual
+/// Plane (a worst case of 200 positions of 1,500 such characters, for example CJK, fits the 2 MB bound), but 12 bytes for one outside it. A profile whose text is largely outside the
+/// BMP (emoji, rare CJK extensions) can therefore be refused as too large (<see cref="PlaybookExportCodes.TooLarge"/>) well before its 1,500-character limit.</para>
+/// <para><b>Version.</b> <c>meta.version</c> is a hash of this export's side, rows and titles (see <c>VersionOf</c>): the same content gives the same version.</para>
 /// <para>ADR-015: nothing here logs, and a code never carries position text.</para>
 /// <para>§11: <i>Existing</i> - <c>render_word_playbook.py</c> and its schema (reused through the engine job), <see cref="AgentProfileResolver"/>'s compiled profile and
 /// <see cref="AgreementPracticeMap"/>. <i>Extension</i> - nothing maps a compiled position to the playbook shape; the dispatch service stages bytes only and the accelerator's
@@ -139,6 +144,17 @@ internal static class PlaybookExportMapper
         var catalogue = new JsonArray();
         foreach (var position in ofSide)
         {
+            // Checked here too, before any serialisation: the JSON writer throws on an unpaired surrogate, and a refusal must be a code, never an exception.
+            if (!IsText(position.Text, nonBlank: true))
+            {
+                return PlaybookExportMapped.Refused(PlaybookExportCodes.PlaybookInvalid);
+            }
+
+            if (!IsText(TitleOf(position.TopicId, titles), nonBlank: true))
+            {
+                return PlaybookExportMapped.Refused(PlaybookExportCodes.CatalogueInvalid);
+            }
+
             topics.Add(new JsonObject
             {
                 ["id"] = position.TopicId,
@@ -158,7 +174,7 @@ internal static class PlaybookExportMapper
             ["title"] = $"{PracticeLabel(practiceKey!)} playbook - {sideKey}",
             ["meta"] = new JsonObject
             {
-                ["version"] = VersionOf(profile.VersionHash),
+                ["version"] = VersionOf(sideKey, topics, catalogue),
                 ["side"] = sideKey,
                 ["status"] = $"Positions in force (layers: {layers})",
             },
@@ -325,13 +341,11 @@ internal static class PlaybookExportMapper
     }
 
     /// <summary>A JSON string with no character python-docx cannot write: a control character other than LF and tab (CR is gone by now), U+FFFE, U+FFFF or an unpaired surrogate.</summary>
-    private static bool IsText(JsonNode? node, bool nonBlank)
-    {
-        if (node is not JsonValue value || !value.TryGetValue<string>(out var text))
-        {
-            return false;
-        }
+    private static bool IsText(JsonNode? node, bool nonBlank) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) && IsText(text, nonBlank);
 
+    private static bool IsText(string text, bool nonBlank)
+    {
         if (nonBlank && string.IsNullOrWhiteSpace(text))
         {
             return false;
@@ -340,7 +354,7 @@ internal static class PlaybookExportMapper
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
-            if ((c < ' ' && c != '\n' && c != '\t') || c is '￾' or '￿')
+            if ((c < ' ' && c != '\n' && c != '\t') || c is '\uFFFE' or '\uFFFF')
             {
                 return false;
             }
@@ -387,10 +401,10 @@ internal static class PlaybookExportMapper
         return slug.Length == 0 ? topicId : string.Concat(char.ToUpper(slug[0], CultureInfo.InvariantCulture).ToString(), slug.AsSpan(1));
     }
 
-    /// <summary>The playbook's version: the first 12 hex digits of the profile's version hash, so a changed layer reads as a new version.</summary>
-    private static string VersionOf(string versionHash)
-    {
-        var hex = versionHash.StartsWith("sha256:", StringComparison.Ordinal) ? versionHash["sha256:".Length..] : versionHash;
-        return hex.Length >= 12 ? hex[..12] : hex.Length > 0 ? hex : "1";
-    }
+    /// <summary>
+    /// The playbook's version: the first 12 hex characters of SHA-256 over the UTF-8 bytes of the side, the rows and the catalogue (before the version is written into
+    /// the file), so it describes THIS export: the same rows and titles give the same version, and an unrelated profile change (another practice or side) does not change it.
+    /// </summary>
+    private static string VersionOf(string side, JsonArray topics, JsonArray catalogue) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(side + "\n" + topics.ToJsonString(WriteOptions) + "\n" + catalogue.ToJsonString(WriteOptions))))[..12];
 }

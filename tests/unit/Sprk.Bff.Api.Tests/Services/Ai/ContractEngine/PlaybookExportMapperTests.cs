@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -58,14 +59,202 @@ public sealed class PlaybookExportMapperTests
 
         mapped.IsMapped.Should().BeTrue();
         mapped.TopicCount.Should().Be(2);
-        var version = profile.VersionHash["sha256:".Length..][..12];
+        const string topics = "[{\"id\":\"nda.term\",\"preferred\":\"Three years from disclosure.\",\"fallback\":null,\"escalate\":null,\"model_language\":null,\"rationale\":null,\"priority\":\"Medium\"},"
+            + "{\"id\":\"nda.governing-law\",\"preferred\":\"New York law.\",\"fallback\":null,\"escalate\":null,\"model_language\":null,\"rationale\":null,\"priority\":\"Medium\"}]";
+        const string catalogueTopics = "[{\"id\":\"nda.term\",\"title\":\"Term\"},{\"id\":\"nda.governing-law\",\"title\":\"Governing law\"}]";
+        var version = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes("mutual\n" + topics + "\n" + catalogueTopics)))[..12];
         Text(mapped.PlaybookJson).Should().Be(
             "{\"title\":\"NDA playbook - mutual\",\"meta\":{\"version\":\"" + version + "\",\"side\":\"mutual\",\"status\":\"Positions in force (layers: firm, person)\"},"
-            + "\"topics\":[{\"id\":\"nda.term\",\"preferred\":\"Three years from disclosure.\",\"fallback\":null,\"escalate\":null,\"model_language\":null,\"rationale\":null,\"priority\":\"Medium\"},"
-            + "{\"id\":\"nda.governing-law\",\"preferred\":\"New York law.\",\"fallback\":null,\"escalate\":null,\"model_language\":null,\"rationale\":null,\"priority\":\"Medium\"}],"
-            + "\"silent_topics\":[]}");
-        Text(mapped.CatalogueJson).Should().Be(
-            "{\"topics\":[{\"id\":\"nda.term\",\"title\":\"Term\"},{\"id\":\"nda.governing-law\",\"title\":\"Governing law\"}]}");
+            + "\"topics\":" + topics + ",\"silent_topics\":[]}");
+        Text(mapped.CatalogueJson).Should().Be("{\"topics\":" + catalogueTopics + "}");
+    }
+
+    private static string VersionIn(PlaybookExportMapped mapped) =>
+        JsonNode.Parse(mapped.PlaybookJson!)!["meta"]!["version"]!.GetValue<string>();
+
+    [Fact]
+    public void TheVersion_DescribesTheExport_NotTheProfile()
+    {
+        var first = PlaybookExportMapper.Map(Compiled(), "nda", "mutual");
+        var again = PlaybookExportMapper.Map(Compiled(), "nda", "mutual");
+        VersionIn(first).Should().MatchRegex("^[0-9a-f]{12}$").And.Be(VersionIn(again));
+
+        // A profile change that touches no exported row (another practice's position) leaves the version alone.
+        var firm = new ProfileLayer
+        {
+            Kind = ProfileLayerKind.Firm,
+            GateFloor = GateRiskTier.Tier2a,
+            AllowedTools = ["spaarke_export_playbook"],
+            AllowedModelTiers = [AiModelTier.Fast, AiModelTier.Standard],
+            DefaultModelTier = AiModelTier.Standard,
+            Positions =
+            [
+                Position("nda.term", "mutual", "Two years from disclosure.", "firm"),
+                Position("nda.governing-law", "mutual", "New York law.", "firm"),
+                Position("msa.liability", "customer", "A different cap.", "firm"),
+            ],
+        };
+        var person = new ProfileLayer { Kind = ProfileLayerKind.Person, Positions = [Position("nda.term", "mutual", "Three years from disclosure.", "person")] };
+        var otherProfile = new AgentProfileCompiler().Compile([firm, person]).Profile!;
+        otherProfile.VersionHash.Should().NotBe(Compiled().VersionHash);
+        VersionIn(PlaybookExportMapper.Map(otherProfile, "nda", "mutual")).Should().Be(VersionIn(first));
+
+        // A changed row or a changed title is a new version.
+        VersionIn(PlaybookExportMapper.Map(Compiled(person: false), "nda", "mutual")).Should().NotBe(VersionIn(first));
+        var titles = new Dictionary<string, string> { ["nda.term"] = "Term of agreement" };
+        VersionIn(PlaybookExportMapper.Map(Compiled(), "nda", "mutual", titles)).Should().NotBe(VersionIn(first));
+    }
+
+    // ---- characters python-docx cannot write ----
+
+    /// <summary>A compiled profile built directly (the compiler would refuse some of these texts), with one NDA position.</summary>
+    private static CompiledAgentProfile Direct(string text) => new()
+    {
+        Positions = [Position("nda.term", "mutual", text, "firm")],
+        GateFloor = GateRiskTier.Tier2a,
+        AllowedTools = [],
+        AllowedModelTiers = [AiModelTier.Fast],
+        DefaultModelTier = AiModelTier.Fast,
+        Layers = [ProfileLayerKind.Firm],
+        VersionHash = "sha256:" + new string('a', 64),
+    };
+
+    [Theory]
+    [InlineData('\uFFFE')]
+    [InlineData('\uFFFF')]
+    public void ANoncharacterInAPosition_ThroughTheCompiler_IsRefused(char bad)
+    {
+        // The compiler accepts these (they are not control characters), so this is a real path.
+        var firm = new ProfileLayer
+        {
+            Kind = ProfileLayerKind.Firm,
+            GateFloor = GateRiskTier.Tier2a,
+            AllowedTools = ["spaarke_export_playbook"],
+            AllowedModelTiers = [AiModelTier.Fast],
+            DefaultModelTier = AiModelTier.Fast,
+            Positions = [Position("nda.term", "mutual", "Two years" + bad + " from disclosure.", "firm")],
+        };
+        var compiled = new AgentProfileCompiler().Compile([firm]);
+        compiled.IsCompiled.Should().BeTrue();
+
+        var mapped = PlaybookExportMapper.Map(compiled.Profile!, "nda", "mutual");
+        mapped.Code.Should().Be(PlaybookExportCodes.PlaybookInvalid);
+        mapped.PlaybookJson.Should().BeNull();
+    }
+
+    // A Fact, not a Theory: the test host's serialisation of theory data replaces an unpaired surrogate with U+FFFD, which would make the case pass for the wrong reason.
+    [Fact]
+    public void ALoneSurrogateInAPosition_ReachingMapDirectly_IsRefusedByTheTextCheck_NotByAnException()
+    {
+        var texts = new[] { new string(['a', (char)0xD800, 'b']), new string(['a', (char)0xDC00, 'b']), new string(['e', 'n', 'd', (char)0xD800]) };
+        foreach (var text in texts)
+        {
+            text.Any(char.IsSurrogate).Should().BeTrue();
+            var mapped = PlaybookExportMapper.Map(Direct(text), "nda", "mutual");
+            mapped.Code.Should().Be(PlaybookExportCodes.PlaybookInvalid);
+            mapped.PlaybookJson.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public void APairedSurrogate_IsAccepted()
+    {
+        PlaybookExportMapper.Map(Direct("Two years \U0001F600 from disclosure."), "nda", "mutual").IsMapped.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ABadCharacterInATitle_IsRefusedAsACatalogueFault()
+    {
+        var titles = new Dictionary<string, string> { ["nda.term"] = "Te\uD800rm" };
+        PlaybookExportMapper.Map(Direct("Two years."), "nda", "mutual", titles).Code.Should().Be(PlaybookExportCodes.CatalogueInvalid);
+    }
+
+    [Theory]
+    [InlineData("\\uFFFE")]
+    [InlineData("\\uFFFF")]
+    public void ANoncharacterEscapeInJson_IsRefusedByTheGate(string escape) =>
+        PlaybookExportMapper.Finish(Playbook("{\"id\":\"nda.term\",\"preferred\":\"a" + escape + "b\",\"priority\":\"High\"}"), GoodCatalogue)
+            .Code.Should().Be(PlaybookExportCodes.PlaybookInvalid);
+
+    [Fact]
+    public void TheGatesSideList_IsTheSchemasSideEnum()
+    {
+        var path = Path.Combine(FindRepoRoot(), "src", "accelerators", "core", "schemas", "legal-playbook.schema.json");
+        var schemaSides = JsonNode.Parse(File.ReadAllText(path))!["properties"]!["meta"]!["properties"]!["side"]!["enum"]!
+            .AsArray().Select(n => n!.GetValue<string>()).ToArray();
+
+        schemaSides.Should().HaveCount(10);
+        AgentProfileCompiler.Sides.Should().BeEquivalentTo(schemaSides);
+
+        // And the gate itself accepts exactly those ten.
+        foreach (var side in schemaSides)
+        {
+            PlaybookExportMapper.Finish(Playbook().Replace("\"side\":\"mutual\"", $"\"side\":\"{side}\"", StringComparison.Ordinal), GoodCatalogue)
+                .IsMapped.Should().BeTrue(side);
+        }
+
+        PlaybookExportMapper.Finish(Playbook().Replace("\"side\":\"mutual\"", "\"side\":\"buyer\"", StringComparison.Ordinal), GoodCatalogue)
+            .Code.Should().Be(PlaybookExportCodes.PlaybookInvalid);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Spaarke.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("The repository root (Spaarke.sln) was not found above the test binaries.");
+    }
+
+    [Fact]
+    public void AWorstCaseOfNonAsciiText_TwoHundredPositionsOf1500BmpCharacters_FitsTheBounds()
+    {
+        // CJK (U+4E00..) is outside ASCII but inside the BMP: the default encoder writes each as a 6-byte escape.
+        var text = new string(Enumerable.Range(0, AgentProfileCompiler.MaxTextLength).Select(i => (char)('\u4E00' + (i % 100))).ToArray());
+        var firm = new ProfileLayer
+        {
+            Kind = ProfileLayerKind.Firm,
+            GateFloor = GateRiskTier.Tier2a,
+            AllowedTools = ["spaarke_export_playbook"],
+            AllowedModelTiers = [AiModelTier.Fast],
+            DefaultModelTier = AiModelTier.Fast,
+            Positions = Enumerable.Range(0, AgentProfileCompiler.MaxPositionsPerType).Select(i => Position($"nda.topic-{i}", "mutual", text, "firm")).ToList(),
+        };
+        var compiled = new AgentProfileCompiler().Compile([firm]);
+        compiled.IsCompiled.Should().BeTrue();
+
+        var mapped = PlaybookExportMapper.Map(compiled.Profile!, "nda", "mutual");
+        mapped.IsMapped.Should().BeTrue();
+        mapped.TopicCount.Should().Be(AgentProfileCompiler.MaxPositionsPerType);
+        mapped.PlaybookJson!.Length.Should().BeLessThan((int)ContractEngineLimits.MaxExportPlaybookFileBytes);
+        (mapped.PlaybookJson.Length + mapped.CatalogueJson!.Length).Should().BeLessThan((int)ContractEngineLimits.MaxExportPlaybookTotalInputBytes);
+    }
+
+    [Fact]
+    public void TextOutsideTheBmp_CanBeRefusedAsTooLarge()
+    {
+        // 12 bytes per character as escapes: 200 positions of 1,500 such characters is about 3.6 MB, over the 2 MB file bound.
+        var text = string.Concat(Enumerable.Repeat("\U00020000", AgentProfileCompiler.MaxTextLength));
+        var firm = new ProfileLayer
+        {
+            Kind = ProfileLayerKind.Firm,
+            GateFloor = GateRiskTier.Tier2a,
+            AllowedTools = ["spaarke_export_playbook"],
+            AllowedModelTiers = [AiModelTier.Fast],
+            DefaultModelTier = AiModelTier.Fast,
+            Positions = Enumerable.Range(0, AgentProfileCompiler.MaxPositionsPerType).Select(i => Position($"nda.topic-{i}", "mutual", text, "firm")).ToList(),
+        };
+        var compiled = new AgentProfileCompiler().Compile([firm]);
+        compiled.IsCompiled.Should().BeTrue();
+
+        PlaybookExportMapper.Map(compiled.Profile!, "nda", "mutual").Code.Should().Be(PlaybookExportCodes.TooLarge);
     }
 
     [Fact]
@@ -170,7 +359,7 @@ public sealed class PlaybookExportMapperTests
     [InlineData("{\"id\":\"nda.term\",\"preferred\":\"x\",\"priority\":\"High\",\"fallback\":5}")]
     [InlineData("{\"id\":\"nda.term\",\"preferred\":\"x\",\"priority\":\"High\",\"model_language_na\":false}")]
     [InlineData("{\"id\":\"nda.term\",\"preferred\":\"a\\u0001b\",\"priority\":\"High\"}")] // a control character python-docx cannot write
-    [InlineData("{\"id\":\"nda.term\",\"preferred\":\"a\\ud800b\",\"priority\":\"High\"}")] // an unpaired surrogate
+    [InlineData("{\"id\":\"nda.term\",\"preferred\":\"a\\ud800b\",\"priority\":\"High\"}")] // an unpaired surrogate ESCAPE: refused by the JSON parse (the text check is tested with ALoneSurrogateInAPosition_*)
     public void AMalformedTopic_IsRefused(string topic) =>
         PlaybookExportMapper.Finish(Playbook(topic), GoodCatalogue).Code.Should().Be(PlaybookExportCodes.PlaybookInvalid);
 
