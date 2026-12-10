@@ -589,3 +589,20 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Checks and collisions.** `HoldsAsync(table, norm, reads, ct)` checks whether a number is held, without writing; task 070's validation run can use it. A named number already held is a typed refusal `ip_number_collision` (their routes answer 409), never an exception.
 - **The one exception.** A duplicate-key fault that the number does not explain (an identity duplicate) still propagates, and their task 021 turns it into its own refusal. Task 070 must catch it and report a row refusal, never a crash.
 - **Links.** Created after both ends exist; their refusal codes become our row refusals; we never delete links. Their only link delete is `DELETE /api/ip/iprightlinks/{id}`.
+
+## 2026-12-10: ip-module-r1 historic non-routine closes, and a correction to the DEF-18 answer (task 070; UNRESOLVED)
+
+**What ip-module proposed.** This is on their branch `ip-r1/task-023b`, not merged.
+- An IP right closed for a non-routine reason (abandoned, withdrawn, surrendered, stop prosecution) cannot be created closed: create returns 400 `ip_nonroutine_close_needs_stage_change`.
+- The import must create the right open, then `PATCH /api/ip/rights/{id}/stage` as the calling person. That writes the close and one Decision Record in one transaction.
+- Access needed: Write and Append on the right, plus AppendTo on the stage and closed-reason rows. If access cannot be confirmed: `ip_close_access_unverified`. A repeat is a 204 no-op.
+- Routine closed reasons can still be set at create.
+
+**Why it doesn't fit.** Our load stage (task 037) runs in `Sprk.Onboarding.Job`. It writes in bulk through `IBulkRecordWriter` in `Spaarke.Dataverse`, app-only as the migration identity under `MigrationGuard`, with no calling person. That also breaks our 2026-12-09 DEF-18 answer ("our BFF writer calls the allocator"): the allocator is `internal static` in the BFF assembly, so the job cannot call it.
+
+**Our proposal (sent 2026-12-10).**
+- (a) Move numbering Plan/HoldsAsync and the non-routine close composition (the close plus its Decision Record in one ExecuteTransaction) into `Spaarke.Dataverse`, so the BFF routes and our typed job writer share one owner (ADR-002).
+- (b) A historic close names the batch's approver or releaser as the accountable person, is marked as a Migration source, and is written together with its Decision Record in one transaction.
+- (c) A `MigrationGuard`-scoped exception for the migration identity on IP tables, for rows of a Released batch.
+
+**Open, owner-level.** Does a historic non-routine close need one Decision Record per right (possibly thousands) or one record per batch?
