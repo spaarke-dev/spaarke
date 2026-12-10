@@ -41,3 +41,9 @@ Reads of `by-regarding` recorded with a PerformanceObserver (seconds since page 
 Before a hard reload the page ran its cached 1.18.11 bundle (fixed 5 s reads). Not checked live: a Dataverse `navigateTo` dialog over the form (task 034's iframe-dialog rule).
 
 **Gotcha (dev, 2026-12-10):** after a successful import the `customcontrols` row keeps its old `version` and `modifiedon` (the panel still reads 1.18.11 from 12-02; the timeline controls 1.0.9 / 1.0.7). It is not evidence of a failed deploy. Verify the deployed code through the `cc_<namespace>.<control>/bundle.js` web resource instead: panel bundle modified 10:25:17 and contains `1.18.14`; both timeline bundles modified 04:33 and contain the modal selector. Then hard-reload the form, because the browser keeps the old bundle cached.
+
+## After the panel deploy
+
+| When | What | Source | Result |
+|---|---|---|---|
+| 15:07:17 | PR #4040 merged to master on the owner's go ("Yes, merge when green"); all checks green, every test shard first-run pass | merge commit `4ab0c73918` | BFF parts (task 022, 492e7aa2df) wait for a DEV candidate through uac-r2 with the owner's deploy go; client parts already on dev |
