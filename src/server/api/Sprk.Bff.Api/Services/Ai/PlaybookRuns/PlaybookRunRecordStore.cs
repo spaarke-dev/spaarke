@@ -64,6 +64,9 @@ public sealed class PlaybookRunRecordStore
     internal const string BindingColumn = "sprk_playbookconsumerid";
     internal const string ParentRunColumn = "sprk_parentrunid";
 
+    /// <summary>FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why the run started (<see cref="PlaybookRunTriggerSource"/>).</summary>
+    internal const string TriggerSourceColumn = "sprk_triggersource";
+
     internal const string NodeRunRunColumn = "sprk_playbookrunid";
     internal const string NodeRunNodeColumn = "sprk_playbooknodeid";
     internal const string SequenceColumn = "sprk_sequence";
@@ -94,14 +97,63 @@ public sealed class PlaybookRunRecordStore
 
     private static readonly JsonSerializerOptions InputContextJson = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// FR-14 (task 030): the upper bound on one fail-safe write (<see cref="TryWriteRunAsync"/>), the same bound the engine puts on its own
+    /// record calls, so a slow Dataverse never holds a run.
+    /// </summary>
+    internal static readonly TimeSpan WriteBudget = TimeSpan.FromSeconds(5);
+
+    /// <summary>Outcome code of a run record write that failed or timed out (the run carries on). The engine logs the same code.</summary>
+    internal const string WriteFailedOutcome = "playbook_run_persist_failed";
+
     private readonly IGenericEntityService _dataverse;
+
+    /// <summary>FR-14 / NFR-02 (task 030): <c>Analysis:SystemRunRecordsEnabled</c>, read once per scope. Off unless configured.</summary>
+    private readonly bool _systemRunRecordsEnabled;
 
     /// <summary>Task 037a: the analysis this scope's runs are regarding (<see cref="LinkRunsToAnalysis"/>).</summary>
     private Guid? _linkedAnalysis;
 
-    public PlaybookRunRecordStore(IGenericEntityService dataverse)
+    /// <param name="dataverse">The app-only Dataverse seam.</param>
+    /// <param name="analysisOptions">
+    /// FR-14 (task 030): carries the System-run switch (<see cref="Sprk.Bff.Api.Configuration.AnalysisOptions.SystemRunRecordsEnabled"/>). Optional so
+    /// existing fixtures construct without it; absent means the switch is off.
+    /// </param>
+    public PlaybookRunRecordStore(IGenericEntityService dataverse, Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.AnalysisOptions>? analysisOptions = null)
     {
         _dataverse = dataverse;
+        _systemRunRecordsEnabled = analysisOptions?.Value.SystemRunRecordsEnabled ?? false;
+    }
+
+    /// <summary>
+    /// FR-14 / NFR-02 (task 030): whether a run that started for <paramref name="source"/> gets a row. A person's run always does. A run no
+    /// person started (schedule, intake, app-only, system) does only when <c>Analysis:SystemRunRecordsEnabled</c> is on: it is off by
+    /// default until run-record retention is decided (owner item A11, #3179; mcp-r2's volume condition, 2026-12-08). Every writer asks this
+    /// BEFORE its first write, so a run that is not recorded writes nothing at all (no run row, no node rows).
+    /// </summary>
+    public bool Records(PlaybookRunTriggerSource source) => source == PlaybookRunTriggerSource.Person || _systemRunRecordsEnabled;
+
+    /// <summary>
+    /// FR-14 / NFR-02 (task 030): <see cref="WriteRunAsync"/>, fail-safe. Bounded by <see cref="WriteBudget"/> even if the Dataverse client
+    /// ignores its token; never throws: a failed or timed-out write is logged with its outcome code, the operation, the run id, the error
+    /// type and the elapsed time only (ADR-015), and returns <c>false</c>. The run's outcome never depends on it.
+    /// </summary>
+    internal async Task<bool> TryWriteRunAsync(PlaybookRunRecord run, string operation, ILogger logger)
+    {
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            using var bound = new CancellationTokenSource(WriteBudget);
+            await WriteRunAsync(run, bound.Token).WaitAsync(WriteBudget).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(
+                "Playbook run record write failed; the run continues - Outcome: {Outcome}, Operation: {Operation}, RunId: {RunId}, RunKind: {RunKind}, TriggerSource: {TriggerSource}, ErrorType: {ErrorType}, ElapsedMs: {ElapsedMs}",
+                WriteFailedOutcome, operation, run.RunId, run.Kind, run.TriggerSource, ex.GetType().Name, stopwatch.ElapsedMilliseconds);
+            return false;
+        }
     }
 
     /// <summary>
@@ -117,7 +169,10 @@ public sealed class PlaybookRunRecordStore
         {
             [NameColumn] = Truncate($"{RunNamePrefix(run.Kind)} {run.RunId:D}", NameMaxLength),
             [RunKindColumn] = new OptionSetValue((int)run.Kind),
-            [InputContextColumn] = JsonSerializer.Serialize(new InputContext(run.DocumentIds), InputContextJson),
+            // FR-14 (task 030): every row says why the run started. A row written before the column existed has none and reads as Person.
+            [TriggerSourceColumn] = new OptionSetValue(ToTriggerSourceOption(run.TriggerSource)),
+            // Task 061: sprk_inputcontextjson v1 (RunInputContext). Its documentIds member is the v0 one, so this file's v0 reader reads it.
+            [InputContextColumn] = DurableWorkflows.RunInputContext.Serialize(run.DocumentIds, run.Arguments),
         };
 
         // sprk_playbookid is optional since the run-record decision: a prompted or coded run has no playbook.
@@ -146,7 +201,9 @@ public sealed class PlaybookRunRecordStore
             entity[column] = value;
         }
 
-        if (run.TriggeredBy is { } triggeredBy)
+        // FR-14 (task 030): sprk_triggeredby is optional. It is written only when a person started the run; a run no person started leaves
+        // it empty, so the owner reads below return null for it (no starter to match).
+        if (run.TriggeredBy is { } triggeredBy && triggeredBy != Guid.Empty)
         {
             entity[TriggeredByColumn] = new EntityReference(SystemUserEntity, triggeredBy);
         }
@@ -261,7 +318,7 @@ public sealed class PlaybookRunRecordStore
         {
             ColumnSet = new ColumnSet(
                 PlaybookColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorMessageColumn,
-                TriggeredByColumn, InputContextColumn, ErrorCodeColumn, ModifiedOnColumn),
+                TriggeredByColumn, InputContextColumn, ErrorCodeColumn, ModifiedOnColumn, TriggerSourceColumn),
             TopCount = 1,
         };
         runQuery.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
@@ -338,7 +395,8 @@ public sealed class PlaybookRunRecordStore
             StartedByOid: startedByOid,
             Nodes: nodes,
             ErrorCode: row.GetAttributeValue<string>(ErrorCodeColumn),
-            ModifiedAt: ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
+            ModifiedAt: ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)),
+            TriggerSource: ReadTriggerSource(row));
     }
 
     /// <summary>
@@ -395,7 +453,7 @@ public sealed class PlaybookRunRecordStore
         {
             ColumnSet = new ColumnSet(
                 RunKindColumn, BindingColumn, StatusColumn, StartedOnColumn, CompletedOnColumn, ErrorCodeColumn, TriggeredByColumn, ModifiedOnColumn,
-                RegardingEntityTypeColumn, RegardingRecordIdColumn),
+                RegardingEntityTypeColumn, RegardingRecordIdColumn, TriggerSourceColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(RunIdColumn, ConditionOperator.Equal, runId);
@@ -435,7 +493,8 @@ public sealed class PlaybookRunRecordStore
             ToOffset(row.GetAttributeValue<DateTime?>(CompletedOnColumn)),
             row.GetAttributeValue<string>(ErrorCodeColumn),
             regarding,
-            ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)));
+            ToOffset(row.GetAttributeValue<DateTime?>(ModifiedOnColumn)),
+            ReadTriggerSource(row));
     }
 
     /// <summary>Same Entra object id: both parse as GUIDs and are equal (case and format insensitive).</summary>
@@ -564,6 +623,24 @@ public sealed class PlaybookRunRecordStore
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown run kind."),
     };
 
+    /// <summary>
+    /// FR-14 (task 030): <c>sprk_triggersource</c>, a local choice on <c>sprk_playbookrun</c> (Spaarke's 100000000+ values,
+    /// <c>scripts/dataverse/Add-PlaybookRunColumns.ps1</c>). Throws for a value outside the enum, as <see cref="RunNamePrefix"/> does for a kind.
+    /// </summary>
+    internal static int ToTriggerSourceOption(PlaybookRunTriggerSource source) => Enum.IsDefined(source)
+        ? (int)source
+        : throw new ArgumentOutOfRangeException(nameof(source), source, "Unknown trigger source.");
+
+    /// <summary>
+    /// FR-14 (task 030, mcp-r2's condition): the trigger source a stored row reads as. A row with no <c>sprk_triggersource</c> (every row
+    /// written before the column, and there is no backfill) or with a value this build does not know reads as
+    /// <see cref="PlaybookRunTriggerSource.Person"/>: before task 030 only a person's runs were recorded.
+    /// </summary>
+    internal static PlaybookRunTriggerSource ReadTriggerSource(Entity row) =>
+        row.GetAttributeValue<OptionSetValue>(TriggerSourceColumn)?.Value is { } value && Enum.IsDefined(typeof(PlaybookRunTriggerSource), value)
+            ? (PlaybookRunTriggerSource)value
+            : PlaybookRunTriggerSource.Person;
+
     /// <summary><c>sprk_playbookrunstatus</c>: 0 Pending, 1 Running, 2 Completed, 3 Failed, 4 Cancelled (read on dev 2026-11-25).</summary>
     internal static int ToRunOption(PlaybookRunState state) => state switch
     {
@@ -662,6 +739,30 @@ public enum PlaybookRunKind
 }
 
 /// <summary>
+/// FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why a run started (<c>sprk_triggersource</c>, a local choice on
+/// <c>sprk_playbookrun</c>; agreed with mcp-r2, the owner of the run columns, 2026-12-08). The numeric values are the choice's option values
+/// (Spaarke's 100000000+ convention, <c>scripts/dataverse/Add-PlaybookRunColumns.ps1</c>). Orthogonal to <see cref="PlaybookRunKind"/>: the
+/// kind says how the run executed, the source says what started it. A stored row without a value reads as <see cref="Person"/>.
+/// </summary>
+public enum PlaybookRunTriggerSource
+{
+    /// <summary>A person started the run (an HTTP route, Copilot, a detached caller run). The only source that sets <c>sprk_triggeredby</c>.</summary>
+    Person = 100000000,
+
+    /// <summary>A schedule started it (<c>PlaybookSchedulerJob</c>'s per-user fan-out). No person is in the run.</summary>
+    Schedule = 100000001,
+
+    /// <summary>The intake pipeline started it (reserved for the runner core, task 063; nothing writes it yet).</summary>
+    Intake = 100000002,
+
+    /// <summary>App-only document analysis started it (the profile-on-upload and Office profile jobs, <c>AppOnlyAnalysisService</c>).</summary>
+    AppOnly = 100000003,
+
+    /// <summary>Any other background job with no person in the run (e.g. the insights-ingest job).</summary>
+    System = 100000004,
+}
+
+/// <summary>
 /// The run-level values written to <c>sprk_playbookrun</c>: the one write request for every run kind.
 /// </summary>
 /// <remarks>
@@ -680,6 +781,12 @@ public sealed record PlaybookRunRecord
 
     public PlaybookRunKind Kind { get; init; } = PlaybookRunKind.Engine;
 
+    /// <summary>
+    /// FR-14 (task 030): why the run started, written on every row (<c>sprk_triggersource</c>). Defaults to
+    /// <see cref="PlaybookRunTriggerSource.Person"/>, the only source whose run has a starter (<see cref="TriggeredBy"/>).
+    /// </summary>
+    public PlaybookRunTriggerSource TriggerSource { get; init; } = PlaybookRunTriggerSource.Person;
+
     public required PlaybookRunState State { get; init; }
 
     public required DateTimeOffset StartedAt { get; init; }
@@ -690,6 +797,7 @@ public sealed record PlaybookRunRecord
 
     public string? ErrorCode { get; init; }
 
+    /// <summary>The person who started the run (<c>sprk_triggeredby</c>, optional since task 030); <c>null</c> when no person did.</summary>
     public Guid? TriggeredBy { get; init; }
 
     public string? CorrelationId { get; init; }
@@ -697,6 +805,12 @@ public sealed record PlaybookRunRecord
     public PlaybookRunRegarding? Regarding { get; init; }
 
     public IReadOnlyList<Guid> DocumentIds { get; init; } = [];
+
+    /// <summary>
+    /// Task 061 (FR-24a): the run's arguments, stored in <c>sprk_inputcontextjson</c> v1 as references and small values only
+    /// (<see cref="DurableWorkflows.RunInputContext"/>); <c>null</c> stores none. Never read back into model-visible text.
+    /// </summary>
+    public RunArguments? Arguments { get; init; }
 
     public string? Summary { get; init; }
 
@@ -760,7 +874,8 @@ public sealed record StoredCodedRun(
     DateTimeOffset? CompletedAt,
     string? ErrorCode,
     PlaybookRunRegarding? Regarding,
-    DateTimeOffset? ModifiedAt = null)
+    DateTimeOffset? ModifiedAt = null,
+    PlaybookRunTriggerSource TriggerSource = PlaybookRunTriggerSource.Person)
 {
     /// <summary>The latest sign of life of the run (#3178): the newest of the row's <c>modifiedon</c>, its start and its completion.</summary>
     public DateTimeOffset? LastActivityAt => StoredRunStaleness.Latest(ModifiedAt, CompletedAt, StartedAt);
@@ -799,6 +914,21 @@ internal static class StoredRunStaleness
         return latest;
     }
 
+    /// <summary>
+    /// FR-14 (task 030, mcp-r2's staleness condition): how long a stored run of <paramref name="source"/> may say Running with no update
+    /// before a read reports it timed out. A person's run: <see cref="PlaybookRunLimits.StaleRunningAfter"/> (60 minutes; every caller run
+    /// is capped at 50). A run no person started has no such cap (a scheduled fan-out, an app-only analysis, a background job), so the
+    /// 60-minute rule would report a legitimate long run as lost: it gets <see cref="UnattendedStaleRunningAfter"/>.
+    /// </summary>
+    public static TimeSpan LimitFor(PlaybookRunTriggerSource source) =>
+        source == PlaybookRunTriggerSource.Person ? PlaybookRunLimits.StaleRunningAfter : UnattendedStaleRunningAfter;
+
+    /// <summary>
+    /// FR-14 (task 030): the staleness limit of a run no person started: 24 hours. No such run has a cap shorter than a day; the scheduler
+    /// starts each playbook at most once a day, so a scheduled run still Running a day later has been overtaken by the next one.
+    /// </summary>
+    public static readonly TimeSpan UnattendedStaleRunningAfter = TimeSpan.FromHours(24);
+
     /// <summary>True when the run is Pending or Running and its <paramref name="lastActivity"/> is more than <paramref name="limit"/> before <paramref name="now"/>.</summary>
     public static bool IsStale(PlaybookRunState state, DateTimeOffset? lastActivity, DateTimeOffset now, TimeSpan limit) =>
         state is PlaybookRunState.Running or PlaybookRunState.Pending && lastActivity is { } last && now - last > limit;
@@ -835,7 +965,8 @@ public sealed record StoredPlaybookRun(
     string? StartedByOid,
     IReadOnlyList<StoredPlaybookNodeRun> Nodes,
     string? ErrorCode = null,
-    DateTimeOffset? ModifiedAt = null)
+    DateTimeOffset? ModifiedAt = null,
+    PlaybookRunTriggerSource TriggerSource = PlaybookRunTriggerSource.Person)
 {
     /// <summary>The error text of a run read as timed out (#3178): fixed and non-sensitive.</summary>
     internal const string TimedOutMessage = "The run did not finish and was marked timed out.";
