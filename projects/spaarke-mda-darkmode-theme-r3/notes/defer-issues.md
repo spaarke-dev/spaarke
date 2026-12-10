@@ -38,3 +38,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 041 (ts8 import on dev, second run).
 - **What**: the pre-flight, plan and read-back GETs in `scripts/lib/Publish-SolutionComponents.ps1` have no timeout; only `PublishXml` is bounded. A 107-table import stopped in the pre-flight for 28 minutes with no CPU and one open connection; it was stopped by hand before anything was imported.
 - **r3 handling**: fixed in scope the two defects that misled the first run (2913bec2ad: fresh token after pac and per publish request; a failure after pac imported always says "IS imported" and prints the `-PublishOnly` resume). The read timeouts are a shared-library change filed as #3837.
+
+## DI-007 — Required-field labels show two asterisks (2026-12-10)
+- **GitHub**: #4053
+- **Found by**: task 046 (Create New Project wizard on dev, Enter Info step).
+- **What**: `Field` with `required` adds Fluent's marker and the label adds a hand-written `' *'`: CreateProjectStep (Project Name), CreateRecordStep `renderLabel` (Matter Name), LookupField `renderLabel` (every required lookup). Pre-existing since 2026-03-19.
+- **r3 handling**: not a theme defect; filed, not fixed here.
