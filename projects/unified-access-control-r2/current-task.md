@@ -9,9 +9,9 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. Don't merge other sessions' PRs. |
-| **Live** | Dev BFF **a1af4ab364 (candidate 75 = 74 + master b1d87f0342 + rules fdb17f31a3)**, started 2026-12-10 11:13:14Z, GATE PASS. Rollback 7fc6201c40 (C:/wtdep74). Live carries the specialist spike and rules-engine commits not on master: every candidate = live + master (+ accepted peer branches). |
+| **Live** | Dev BFF **e9d1161deb (candidate 76 = 75 a1af4ab364 + master b8038a79ca)**, started 2026-12-10 15:23:42Z, GATE PASS. Rollback a1af4ab364 (C:/wtdep75). Live carries the specialist spike and rules-engine commits not on master: every candidate = live + master (+ accepted peer branches). |
 | **#4052** | MERGED dd59a17117 (test-only flake fix). |
-| **Candidate 76** | BUILT C:/wtdep76 e9d1161deb (live a1af4ab364 + master b8038a79ca), ArchTests and units green; awaiting the owner deploy go for this exact SHA. Notify ebilling (SHA + number), consolidation (RoutingConsumerTypeHealthCheck state). |
+| **Next candidate (77)** | live e9d1161deb + master (now has #4040 4ab0c73918, accepted; #4069 and #4010 once merged; IP 035 and 050 if they reach master). Owner build and deploy gos. BEFORE notice: queued post-send attachment jobs get refused once with a bell (task 022). |
 
 ## Gates in flight
 - **IP 035** (`ip-r1/task-035`, C:/wt/ip035, 49da173069..3dbad3fc57): both passes sent. F1 = the edit-marks-local hook refuses every right and party edit; F3 = tests through the real route; plus small Ks. Await one fix range, then re-check that diff. `sprk_localfields` not on DEV yet (owner go in their session).
@@ -31,7 +31,7 @@
 - (closed) Rules SyntheticPortfolio app settings set by the owner (restart 13:51:52Z); smoke test 5/5.
 
 ## Notice list
-- **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, #3933 316c4206, rules-engine d24ab78c.
+- **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, rules-engine d24ab78c.
 - **GATE only:** provisioning-r1 5ce4ec98.
 - **Others:** IP module 0fe0494b, data-onboarding 84944a6a, theme-r3 26cca126, messaging-r4 8e5ba0a4.
 - **Gate:** scratchpad `gate-now.ps1 <start>` + `gate74-extra.ps1 <start>`.
