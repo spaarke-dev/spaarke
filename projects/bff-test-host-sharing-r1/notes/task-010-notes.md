@@ -42,7 +42,7 @@ Branch `claude/test-host-sharing-p1-pilot` (base `a71011d7ea`, Phase 0 merged). 
 1. **New file** `tests/integration/data-mutation/OfficeVersionSave/OfficeVersionSaveNarrowingHost.cs`. Two classes share the same extra registration (the stated narrowing caller), so it is one fixture type rather than two copies nested in each class.
 2. **New fixture type `OfficeVersionSaveSharedHost`** in the base factory file. The first after-run failed all 9 `OfficeVersionSaveRevertTests` with "Class fixture type … may only define a single public constructor". `OfficeVersionSaveTestWebAppFactory` must keep its public `(world)` ctor for unconverted consumers, so the shared ctor became protected and an empty sealed subclass is the fixture.
 3. **`TestAuthHandler` unchanged.** It is in the POML file list, but it already reads per-test identity per request.
-4. **Seed S2 rewritten.** The first version (`&&` → `||` in `WithholdContentDuplicateJobIdentityIfUnauthorizedAsync`) did not compile (CS8604, nullable `userId`). The committed note patch returns the job unredacted instead, which is the same regression: the job names a document the caller may not see.
+4. **Seed S2 rewritten.** The first version (`&&` → `||` in `WithholdContentDuplicateJobIdentityIfUnauthorizedAsync`) did not compile (CS8604, nullable `userId`). The seed used returns the job unredacted instead, which is the same regression: the job names a document the caller may not see.
 5. **Process slip.** The first before-seed run was started with a trailing `&` instead of `run_in_background`. It finished S1, then stopped on the S2 build failure. Its `finally` restored `src/**`, which was verified clean, and no testhost was orphaned. S2–S4 were re-run in the background.
 
 ## 3. Evidence
@@ -70,7 +70,7 @@ Wall for the four classes in one `dotnet test`: 197.7 s → 23.3 s. Every run ha
 
 No LFS-corpus exclusions: no test of these classes fails in any run.
 
-### Must-fire seeds (patches in `notes/task-010/`, never applied in a commit)
+### Must-fire seeds (described in `notes/task-010/README.md`; patches not committed, conversion-procedure §4)
 
 | Seed | Patch | Failing before | Failing after | Lists equal |
 |---|---|---|---|---|
@@ -136,7 +136,7 @@ None. No converted test asserts on start-up.
 
 ## 5. Ratchet entries removed (`tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs`)
 
-These three files each had their reason, citation and row removed, with the blank separator lines kept:
+These three files each had their reason, citation and row removed, with the blank separator lines kept (the first edit also removed one blank line after each entry; restored after review, F4-2):
 - `OfficeAttachmentContentDuplicateTests.cs` (1, "010")
 - `OfficeContentDuplicateJobStatusTests.cs` (1, "010")
 - `OfficeEmailDocumentCommunicationLinkTests.cs` (1, "010")
@@ -170,3 +170,13 @@ One `dotnet test tests/unit/Sprk.Bff.Api.Tests/ --no-build` over every class tha
 ## 9. Formatting
 
 `dotnet format whitespace . --folder --verify-no-changes --include <the 8 changed .cs files>` passed (exit 0), and the files are CRLF as checked out.
+
+## 9. Review (opus adversarial) and fixes
+- F4-1 seed patches were committed → deleted; README describes each seed instead.
+- F4-2 ratchet edit dropped the blank line after each removed entry → restored.
+- K2 `WithWebHostBuilder` on a shared host would rerun CreateHost/ConfigureWebHost and repoint the caches the reset clears → CreateHost
+  now throws when a shared host is built a second time.
+- K4 (accepted, stated in the PR): no two tests in the converted classes share an idempotency key, so the leak check does not prove the
+  distributed-cache reset; the reset is correct by reading.
+- K (deliberate deviation, stated in the PR): `ResettableDistributedCache` instead of CAPABILITY-INDEX row 68's `InMemoryTenantCache.Clear()`,
+  because it keeps the real TenantCache over the same MetricsDistributedCache(MemoryDistributedCache) stack CacheModule builds.

@@ -638,6 +638,14 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
             config.AddInMemoryCollection(dict!);
         });
 
+        // A shared host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance
+        // and repoint the caches the reset clears; vary the configuration with a fixture of its own instead.
+        if (_sharedHost is not null && _hostServices is not null)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
         var host = base.CreateHost(builder);
         _hostServices = host.Services; // shared-host mode clears its IMemoryCache between tests
         return host;
