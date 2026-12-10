@@ -1866,6 +1866,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Communication.Access.DirectThreadAccessService::DirectContentRows"] = new(
                 ["sprk_emailreviewlog"],
                 "Task 198: the content rows of a Direct-team-owned message granted to its participants (table -> its message lookup); a share list, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::IpRegardingEntries"] = new(
+                ["sprk_ipright"],
+                "Task 033: the inbound engine's regarding pair names the IP right beside RegardingFieldMap.All until task 032b adds it there; a regarding write map, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Communication.CommunicationService::RegardingLookupMap"] = new(
                 ["sprk_ipright"],
                 "Task 032: the regarding table -> typed lookup and entity set names the IP right; a regarding write map, not an external-visibility map. The external post refuses Never tables itself (IsNeverAnExternalThreadPostTarget, uac-r2 review F4)."),

@@ -451,6 +451,9 @@ public sealed class AssociationStatusMapper
         // misfiling on weaker participant/structural inference — an alias resolved to one specific record is
         // the strongest explicit signal there is, so it belongs with ExplicitReference/ThreadContinuity.
         kind is RungKind.ExplicitReference or RungKind.ThreadContinuity or RungKind.RecipientAlias
+             // IpOfficeNumber (spaarke-ip-module-r1 task 033, FR-18) is an exact office + number on an existing right: an
+             // explicit identifier like the others here, so it is eligible unconditionally (the same C-1 reasoning as RecipientAlias).
+             or RungKind.IpOfficeNumber
              || (includeRung23 && kind is RungKind.ParticipantCorrelation or RungKind.StructuralDetector);
 
     /// <summary>
@@ -470,7 +473,9 @@ public sealed class AssociationStatusMapper
              or RungKind.ParticipantCorrelation or RungKind.StructuralDetector
              // RecipientAlias (FR-A2) is a hard-deterministic rung-0 signal — written like ExplicitReference
              // when a communication auto-files, so its association is never dropped.
-             or RungKind.RecipientAlias;
+             or RungKind.RecipientAlias
+             // IpOfficeNumber (task 033) is an exact identifier match, written like ExplicitReference.
+             or RungKind.IpOfficeNumber;
 
     /// <summary>Genuine AI rungs (semantic + LLM classify) — these set the provenance "AI involved" flag.</summary>
     private static bool IsAi(RungKind kind) =>

@@ -32,6 +32,45 @@ public class IpNumberNormalizerTests
     public void Normalise_UpperCasesAndTrims(string printed, string expected) =>
         IpNumberNormalizer.Normalise(printed).Should().Be(expected);
 
+    // Task 033 (task 020 notes, office-aware comparison): both printed forms of one office number reach the stored form.
+    [Theory]
+    [InlineData("EP", "EP23123456.7", "EP231234567", "231234567")]      // printed with the office prefix
+    [InlineData("EP", "23123456.7", "231234567", "EP231234567")]        // printed without it
+    [InlineData("ep", " 23 123 456.7 ", "231234567", "EP231234567")]    // the office code is any case
+    [InlineData("WO", "PCT/US2023/050012", "PCTUS2023050012", "WOPCTUS2023050012")]
+    public void NormaliseForOffice_ReturnsThePlainFormAndTheOtherPrintedForm(string office, string printed, string plain, string other)
+    {
+        var forms = IpNumberNormalizer.NormaliseForOffice(office, printed);
+
+        forms[0].Should().Be(plain);
+        forms.Should().Contain(other);
+    }
+
+    [Fact]
+    public void NormaliseForOffice_AWoNumberAlsoGetsItsPctForm_AndUsHasOneForm()
+    {
+        IpNumberNormalizer.NormaliseForOffice("WO", "US2023/050012").Should().Contain("PCTUS2023050012");
+        IpNumberNormalizer.NormaliseForOffice("US", "US 17/123,456").Should().Equal("17123456");
+    }
+
+    [Theory]
+    [InlineData(null, "17/123,456", "17123456")]   // no office: the plain form only
+    [InlineData("EP", null, null)]
+    [InlineData("EP", " / - ", null)]
+    public void NormaliseForOffice_NoOfficeOrNoNumber(string? office, string? printed, string? plainForm)
+    {
+        var forms = IpNumberNormalizer.NormaliseForOffice(office, printed);
+
+        if (plainForm is null)
+        {
+            forms.Should().BeEmpty();
+        }
+        else
+        {
+            forms.Should().Equal(plainForm);
+        }
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
