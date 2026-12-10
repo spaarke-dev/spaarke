@@ -1417,3 +1417,13 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Recorded: K2, a 204 re-send without a record (ADR-002); K3, the wall hook is empty until 031 (tie it with a test or issue); K4, the field-security guard is inert until 046.
   - One combined fix round with pass 2, after slice C commits.
 - **2026-12-10: rules product content owner team and role created on DEV** by rules-engine on the owner's go in their session, before my passes (my hold arrived after). Verified read-only here: root, teamtype 0, non-default, 0 members, role exactly Read Basic on ruleset and storedfile, unique name. Inert until the code is live. Pass 2 started; pass 1 running. The import stays held.
+- **2026-12-10: rules ad658bb682 (Official release root owner): both Opus passes, no F findings.** ACCEPTED subject to one fix commit, which I re-check before candidate 75:
+  - pass 2 K1: Verify checks role assignment;
+  - pass 2 K2: handoff recovery and rollback;
+  - pass 2 K3: a narrowed exemption via a helper;
+  - pass 1 K2: drop the dead scope branch or reword it.
+  - Recorded:
+    - K1: any Admin-uploaded bundle becomes Official, unsigned; closed by task 418 or signing.
+    - K6: membership is checked only at import or Verify; a periodic check is a follow-up for both memberless teams.
+    - The child-unit same-name block and the stale old-owner row are acceptable.
+  - The H7b checklist was sent to provisioning-r1; their embedded-resource config with a byte-identical test is accepted.
