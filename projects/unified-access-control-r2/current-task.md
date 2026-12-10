@@ -10,7 +10,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. Don't merge other sessions' PRs. |
 | **Live** | Dev BFF **a1af4ab364 (candidate 75 = 74 + master b1d87f0342 + rules fdb17f31a3)**, started 2026-12-10 11:13:14Z, GATE PASS. Rollback 7fc6201c40 (C:/wtdep74). Live carries the specialist spike and rules-engine commits not on master: every candidate = live + master (+ accepted peer branches). |
-| **#4052** (mine, test-only) | `fix/org-membership-test-control-timeout` in worktree C:/wtflk; updated from master (7b6c128a27). The owner said "Yes merge" once master is green and checks pass. Master was fixed by #4050 (2acfb2fa73: guard fix + Bcl.Cryptography pin). A background `gh pr checks --watch` (one wait) is running. NEXT: if green (read the Tier 2 annotations), `gh pr merge 4052 --merge`, then remove C:/wtflk via Remove-WorktreeSafe. |
+| **#4052** | MERGED dd59a17117 (test-only flake fix). |
 | **Next candidate (76)** | live a1af4ab364 + master. Master now has #4019 (consolidation, NOT yet access-looked: post-upload index retry and catch-up job, similar documents as caller, party names on the files and records index), #4050, #3665/#3213 docs. Plus #4040 (#4044 fix accepted) if merged. Needs the access look at #4019, then the owner's build and deploy gos. |
 
 ## Gates in flight
