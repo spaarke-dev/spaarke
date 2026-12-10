@@ -124,7 +124,7 @@ uac-r2 re-checked the fix diff and its callers and accepted it. No third adversa
 
 ## Live steps (owner)
 
-- Run `Set-ChildRecordCreatorPersonSchema.ps1 -VerifyOnly` on DEV: `sprk_importbatch` is now in its table list (check only; 011 created the column under the same profile pair).
+- **Done 2026-12-09 (owner: "Yes, run the check"):** `Set-ChildRecordCreatorPersonSchema.ps1 -Verify` on spaarkedev1 (read-only) printed VERIFY PASS with exit 0 and 0 FAIL lines. `sprk_importbatch.sprk_createdbyperson` is a lookup to systemuser with RemoveLink and no Assign or Share cascade, is field-secured, has both profiles granted, and is in SpaarkeMaster. There are 0 batch rows without a person. For information only: 125 older app-created `sprk_processingjob` rows have no person; they predate the stamp, are not this task's, and F3 admits only Full Access holders to them.
 - Deploy the BFF only through uac-r2. The ACME hold still applies.
 - **Done 2026-12-09 (owner: "Approve schema run"):** `Setup-OnboardingBatchSchema.ps1 -IncludeStoredFile -IncludeDecisionRecordLookup` on spaarkedev1. The dry run planned exactly the new column (created 3, changed 2). The live run exited 0 and published. `-VerifyOnly` exited 0 (58 items as planned). SpaarkeMaster 1.3.7.0 was exported from DEV; only the column's attribute, its systemuser relationship and its two FieldPermission rows were copied into source, matching the export. First the script had to tolerate rules-engine-r1's purpose values 100000005 and 100000006: they are allowed when present, never required, and must keep their labels. Any other unknown value still escalates; Pester has must-fire and must-not-fire tests.
 - K3 role change: uac-r2 owns it (its script, run on the owner's go). Not from this project.
