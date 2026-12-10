@@ -59,10 +59,10 @@ public sealed class IntakeSubmitEndpointsContractTests
         /// <summary>Every log entry the host wrote (level, message), so a test can see what was and was not logged.</summary>
         public List<(LogLevel Level, string Message)> Logs { get; } = [];
 
-        public Host(string sessionSpelling = "N", string? owner = Oid, string fileSpelling = "D")
+        public Host(string sessionSpelling = "N", string? owner = Oid, string fileSpelling = "D", string fileName = FileName)
         {
             var uploaded = new[] { FileId, OtherFileId }
-                .Select(id => new ChatSessionFile(id.ToString(fileSpelling), id == FileId ? FileName : "Other.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                .Select(id => new ChatSessionFile(id.ToString(fileSpelling), id == FileId ? fileName : "Other.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     10, string.Empty, DateTimeOffset.UnixEpoch))
                 .ToList();
             var session = new ChatSession(SessionId.ToString(sessionSpelling), TenantOid, null, null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, [], UploadedFiles: uploaded)
@@ -330,6 +330,33 @@ public sealed class IntakeSubmitEndpointsContractTests
         status.Should().Be(HttpStatusCode.BadRequest);
         ShouldBeProblem(body, IntakeSubmitEndpoints.RequestTypeUnsupportedCode);
         host.NothingWasCreated();
+    }
+
+    [Fact]
+    public async Task Post_NdaReviewOfAFileThatIsNotADocx_Is400_NotReviewable_AndCreatesNoRequestAndNoRun()
+    {
+        const string pdf = "Acme NDA.pdf";
+        var host = new Host(fileName: pdf);
+
+        var (status, body, text, _) = await host.PostAsync();
+
+        status.Should().Be(HttpStatusCode.BadRequest);
+        ShouldBeProblem(body, IntakeSubmitEndpoints.NotReviewableCode);
+        body!["errorCode"]!.GetValue<string>().Should().Be("INTAKE_NOT_REVIEWABLE", "the code is a stable part of the contract");
+        text.Should().NotContain(pdf, "a body never carries a file's name");
+        host.NothingWasCreated();
+        host.World.Bed.Dataverse.Writes.Should().NotContain(w => w.Entity == IntakeRunStore.RequestEntity || w.Entity == IntakeRunStore.RunEntity);
+    }
+
+    [Fact]
+    public async Task Post_WithNoRequestType_ForAFileThatIsNotADocx_Is201()
+    {
+        var host = new Host(fileName: "Acme NDA.pdf");
+
+        var (status, _, _, _) = await host.PostAsync(new { sessionId = SessionId, sessionFileId = FileId });
+
+        status.Should().Be(HttpStatusCode.Created, "an untyped request asks for no review: its run triages a file no harness can review");
+        host.World.RunJobsSent.Should().Be(1);
     }
 
     // ── one 404 for every session or file the caller cannot reach ────────────────────────────────────────────────

@@ -292,7 +292,13 @@ public interface IPlaybookRunAi
     /// <param name="http">The caller's own request context (its principal and bearer token are what the run acts with).</param>
     /// <param name="playbookId">The JPS playbook.</param>
     /// <param name="documentIds">The documents; this exact instance is authorized and handed to the run.</param>
-    /// <param name="parameters">The run parameters; this exact instance is authorized and handed to the run.</param>
+    /// <param name="arguments">
+    /// Task 061 (FR-24a, #3659): the run's arguments (<c>null</c> or <see cref="RunArguments.None"/> for none). Their
+    /// <see cref="RunArguments.StringMap"/> instance is what task 007's policy decides on and what the engine substitutes; they are checked
+    /// against the playbook's declared arguments (its Start node's <c>arguments</c>) after the playbook-use check and before any record is
+    /// read, so a mismatch is <see cref="PlaybookRunStartOutcome.Refused"/> with <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>
+    /// and nothing (no analysis, no run, no run record) is created. Values are never logged (ADR-015).
+    /// </param>
     /// <param name="userContext">
     /// What the caller asked the run to focus on, already trimmed and capped by the caller of this method (task 038); <c>null</c> when
     /// there is none. Handed to the engine as <c>PlaybookRunRequest.UserContext</c>, which reaches the AI prompt as a fenced "User focus"
@@ -305,7 +311,7 @@ public interface IPlaybookRunAi
         HttpContext http,
         Guid playbookId,
         Guid[] documentIds,
-        IReadOnlyDictionary<string, string>? parameters,
+        RunArguments? arguments,
         string? userContext,
         CancellationToken cancellationToken);
 
@@ -337,6 +343,11 @@ public interface IPlaybookRunAi
     /// <param name="bindingConsumerCode">The Binding's consumer code (<c>sprk_consumercode</c>).</param>
     /// <param name="hostEntity">The record's table logical name (for example <c>sprk_matter</c>).</param>
     /// <param name="recordId">The record the run acts on and saves to.</param>
+    /// <param name="arguments">
+    /// Task 061 (FR-24a): the run's arguments (<c>null</c> for none), checked against the Binding's Action <c>sprk_inputschema</c> after the
+    /// Binding resolves and before the record's rights are asked; a mismatch is <see cref="PlaybookRunStartOutcome.Refused"/> with
+    /// <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>. The coded workflow receives them as its <c>ArgumentsJson</c>.
+    /// </param>
     /// <param name="cancellationToken">The caller's token (the start, not the run).</param>
     Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
         HttpContext http,
@@ -344,18 +355,22 @@ public interface IPlaybookRunAi
         string bindingConsumerCode,
         string hostEntity,
         Guid recordId,
+        RunArguments? arguments,
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The caller's run <paramref name="runId"/>, or <c>null</c> when it is unknown or another caller's. Task 032c: a coded Binding run no
-    /// longer in this process's table is read from its durable run record (the same owner rule).
+    /// The run <paramref name="runId"/> as the caller may read it, or <c>null</c> when it is unknown or the caller may not read it. Task 032c: a
+    /// coded Binding run no longer in this process's table is read from its durable run record. FR-15 (spaarke-ai-platform-consolidation-r1
+    /// task 031): the run-row read rule of <c>PlaybookRunRecordStore</c> for a STATUS read — the starter (unchanged), an administrator, and,
+    /// for a run no person started, a caller who can open the document or record it worked on. The view is state, counts, timings, reason
+    /// code and failure category only. The results (<see cref="ReadResultsAsCallerAsync"/>) stay the starter's and administrators'.
     /// </summary>
     Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
     /// spaarke-ai-platform-consolidation-r1 task 013 (FR-04, #3658): cancels the caller's run <paramref name="runId"/>, from any BFF instance.
-    /// <c>null</c> (the one uniform not-found) when the run is unknown or another caller's, by <see cref="ReadAsCallerAsync"/>'s owner rule
-    /// (this process's run table, else the durable run record for its starter only).
+    /// <c>null</c> (the one uniform not-found) when the run is unknown or another caller's: the starter only (this process's run table, else
+    /// the durable run record), even for a caller FR-15 lets read the run (an administrator, a document reader).
     /// </summary>
     /// <remarks>
     /// <para><b>Shared, not per instance.</b> A running run gets a stop recorded in the shared cache (ADR-009, keyed by the caller's tenant
@@ -372,8 +387,9 @@ public interface IPlaybookRunAi
     Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Task 037b (D-037-results): the results of the caller's run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
-    /// not-found) when the run is unknown or another caller's (<see cref="ReadAsCallerAsync"/>), when the run's analysis fails the
+    /// Task 037b (D-037-results): the results of the run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
+    /// not-found) when the run is unknown or the caller is neither its starter nor an administrator (FR-15, task 031: a document or record
+    /// reader of a run no person started gets its status from <see cref="ReadAsCallerAsync"/>, never its results), when the run's analysis fails the
     /// analysis-read rule (its document or other anchor is unreadable, or the external narrowing hides it), when the caller's own read of
     /// the analysis row is refused, or, for a run with no analysis, when the caller cannot read the run's first document.
     /// </summary>

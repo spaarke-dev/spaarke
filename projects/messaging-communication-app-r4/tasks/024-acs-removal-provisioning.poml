@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="024" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Remove ACS from provisioning: Bicep module and parameters, readiness entry, H1 tests, resource inventory (FR-16 infra)</title>
+    <phase>3 Transport (ACS retirement)</phase>
+    <gate>after 022; customer-provisioning-orchestration-r1 reviews the PR</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies production .cs (SubscriptionReadinessOptions) and its tests, plus Bicep; depends on the transport chain.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Removal from an owner-confirmed list with a named reviewer; no design judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>022</deps>
+    <tags>bicep, infrastructure, backend, deletion, testing</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Remove ACS from provisioning as listed in notes/acs-transport-assessment.md: the deployAcsMessaging and acs* parameters and the module call in infrastructure/bicep/customer.bicep and the compiled customer.json, the module infrastructure/bicep/modules/acs-communication.bicep, the Microsoft.Communication entry in SubscriptionReadinessOptions and its H1 tests, and the ACS rows in docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md. customer-provisioning-orchestration-r1 reviews.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Bicep, ARM JSON compilation and the provisioning control plane.</role>
+  <goal>No Azure.Communication / Microsoft.Communication reference remains in infrastructure/** or the readiness handler; Bicep compiles; customer.json is regenerated from customer.bicep; provisioning tests pass; the inventory doc no longer lists ACS.</goal>
+
+  <context>
+    <background>spec.md FR-16 (provisioning part); design.md §12.3: provisioning deploys acs-communication.bicep only when deployAcsMessaging is true (default false, no intake key sets it); the only ACS step in provisioning is registering Microsoft.Communication / Microsoft.EventGrid providers (H1). Whether Microsoft.EventGrid stays depends on other Event Grid users — the assessment decides.</background>
+    <relevant-files>
+      <file role="modify">infrastructure/bicep/customer.bicep</file>
+      <file role="modify">infrastructure/bicep/customer.json</file>
+      <file role="modify">infrastructure/bicep/modules/acs-communication.bicep</file>
+      <file role="modify">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SubscriptionReadiness/SubscriptionReadinessOptions.cs</file>
+      <file role="modify">src/server/services/Sprk.Provisioning.ControlPlane.Tests/Handlers/H1SubscriptionReadinessHandlerTests.cs</file>
+      <file role="modify">docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">Native sender in place (no BFF need for an ACS resource).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only the items the assessment lists are removed; acs-communication.bicep is deleted (not archived); Microsoft.EventGrid provider registration is removed only if the assessment shows no other Event Grid user.</constraint>
+    <constraint source=".claude/constraints/provisioning.md">customer.json is regenerated from customer.bicep with the repo's build command (az bicep build or the documented script), never hand-edited; the provisioning stack's other parameters keep their names and defaults.</constraint>
+    <constraint source="ADR-038">H1 tests asserting the Microsoft.Communication entry are removed or updated; a must-not-fire assertion that the readiness list no longer contains Microsoft.Communication is added to the existing H1 test file.</constraint>
+    <constraint source="project">customer-provisioning-orchestration-r1 reviews the PR before merge (CLAUDE.md §4); record the review request in notes.</constraint>
+    <constraint source=".claude/constraints/azure-deployment.md / NFR-08">No Azure deployment, what-if against a live subscription, or resource change in this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </files>
+    <patterns>
+      <pattern name="Bicep compile" location="infrastructure/bicep/customer.bicep">customer.json is the compiled artifact of customer.bicep; regenerate, do not hand-edit.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Remove the ACS parameters and module call from customer.bicep; delete modules/acs-communication.bicep; regenerate customer.json.</step>
+    <step order="2">Remove the Microsoft.Communication readiness entry (and Microsoft.EventGrid only if the assessment says so); update H1 tests with the must-not-fire assertion.</step>
+    <step order="3">Remove ACS rows from the resource inventory doc.</step>
+    <step order="4">Grep infrastructure/** and src/server/services/** for Microsoft.Communication, acs-communication and deployAcsMessaging; zero matches. Run the provisioning test project; all pass. az bicep build succeeds.</step>
+    <step order="5">Request customer-provisioning-orchestration-r1's review; record it in notes.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Document deviations in projects/messaging-communication-app-r4/notes/task-024-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any intake key, handler or environment parameter file still sets deployAcsMessaging or an acs* parameter (contrary to design.md §12.3), STOP and escalate (root CLAUDE.md §6) to customer-provisioning-orchestration-r1 via the main session.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">az bicep build --file infrastructure/bicep/customer.bicep</tool>
+    <tool name="dotnet">dotnet test src/server/services/Sprk.Provisioning.ControlPlane.Tests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">infrastructure/bicep/customer.bicep</output>
+    <output type="code">infrastructure/bicep/customer.json</output>
+    <output type="code">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SubscriptionReadiness/SubscriptionReadinessOptions.cs</output>
+    <output type="test">src/server/services/Sprk.Provisioning.ControlPlane.Tests/Handlers/H1SubscriptionReadinessHandlerTests.cs</output>
+    <output type="docs">docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">customer.bicep has no deployAcsMessaging or acs* parameter and no ACS module call; modules/acs-communication.bicep no longer exists; customer.json is regenerated and matches the build output.</criterion>
+    <criterion testable="true">SubscriptionReadinessOptions has no Microsoft.Communication entry; the H1 test asserts it is absent and all provisioning tests pass.</criterion>
+    <criterion testable="true">Negative: all other customer.bicep parameters keep their names and defaults (diff limited to ACS items).</criterion>
+    <criterion testable="true">Grep of infrastructure/** and src/server/services/** for Microsoft.Communication, acs-communication and deployAcsMessaging returns zero matches.</criterion>
+    <criterion testable="true">The inventory doc lists no ACS resource; the review request to customer-provisioning-orchestration-r1 is recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Not a BFF task (no publish-size gate). Live resource deletion is task 031.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

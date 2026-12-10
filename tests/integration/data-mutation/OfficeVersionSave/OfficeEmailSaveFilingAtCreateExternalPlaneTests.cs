@@ -111,7 +111,9 @@ public sealed class OfficeEmailSaveFilingAtCreateExternalPlaneTests
         host.World.EmailFiling.CommunicationRow(host.CommunicationId)
             .GetAttributeValue<OptionSetValue>("sprk_accesspermission").Value.Should().Be(Restricted);
         var (eml, _) = Export(created, host.CommunicationId, Restricted);
-        (await NarrowAsync(eml)).ReasonFor(Guid.Parse(eml)).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+        // Decision B (uac-r2, 2026-12-09, master 66afbee208): a document hidden because its communication's own Access Permission
+        // reads Restricted says CommunicationRestricted (it hides exactly as CommunicationHidden did).
+        (await NarrowAsync(eml)).ReasonFor(Guid.Parse(eml)).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
     }
 
     private static async Task<CreateDocumentRequest> SavedEmlAsync(EmailFilingSaveHost host)

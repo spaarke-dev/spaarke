@@ -66,6 +66,13 @@ export type { UsePcfThemeResult } from './hooks/usePcfTheme';
 // Note: useSseStream is React 18+ only (uses SprkChat internals) — NOT pcf-safe
 
 // ─── Services (no React dependency) ────────────────────────────────────────
+// BFF public feature flags (messaging-communication-app-r4 FR-11): `usePublicFeatureFlag` uses useState/useEffect
+// only — React 16-safe. A PCF can also deep-import dist/services/publicFeatureFlags.
+export {
+  fetchPublicFeatureFlags,
+  usePublicFeatureFlag,
+  MESSAGE_ATTACHMENTS_FEATURE_FLAG,
+} from './services/publicFeatureFlags';
 export {
   FileUploadService,
   DocumentRecordService,
