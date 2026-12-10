@@ -1131,9 +1131,11 @@ public sealed partial class RecordContainerResolver
         var walkRecordEntity = walk.RecordEntity;
         var walkRecordId = walk.RecordId;
 
-        // spaarke-ip-module-r1 task 032c, uac-r2 condition (a): a right is placed through its family (FR-09: every right belongs to
-        // exactly one family; the stamp always equals it). A right naming no family, or two different ones, has no family to
-        // resolve, so the record is refused as undecidable — never given the right's own business unit's container instead.
+        // spaarke-ip-module-r1 task 032c, uac-r2 condition (a): a right's family is walked for its flag and business unit (FR-09:
+        // every right belongs to exactly one family; the stamp always equals it); an ordinary right then takes its OWN business
+        // unit's container, as a matter's child does. A right naming no family, or two different ones (a stale stamp too: the
+        // restamper does not re-derive a right's own family copy, DEF-15, so a retryable "stale" would never converge), has no
+        // family to check, so the record is refused as undecidable — never given the right's own business unit's container.
         if (string.Equals(rowEntity, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
         {
             var families = rowLinks.FollowedLinks

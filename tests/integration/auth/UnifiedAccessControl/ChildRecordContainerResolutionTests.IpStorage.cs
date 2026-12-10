@@ -78,6 +78,94 @@ public partial class ChildRecordContainerResolutionTests
         ex.Code.Should().Be(RecordContainerResolver.IpSecureFamilyNotSupportedCode);
         IncomingCommunicationProcessor.IsPermanentContainerRefusal(ex).Should().BeTrue(
             "no retry changes the answer until option 2b; a transient code would retry the message forever");
+        // uac-r2 review item 4: the operator is told why, not sent after a container that cannot exist.
+        IncomingCommunicationProcessor.PermanentRefusalRemedy(ex).Should().Contain("option 2b")
+            .And.NotContain("Resolve the secure record's container");
+    }
+
+    [Fact(DisplayName = "Task 032c (uac-r2 review item 4): every other permanent refusal keeps its remedy — resolve the secure record's container")]
+    public void APermanentRefusalOtherThanTheIpCode_KeepsItsRemedy()
+    {
+        var ex = new SdapProblemException(code: "secure_record_container_missing", title: "t", detail: "d", statusCode: 409);
+
+        IncomingCommunicationProcessor.PermanentRefusalRemedy(ex).Should().Contain("Resolve the secure record's container");
+    }
+
+    // ── a SECURE right whose family is ordinary, reached by the walk (uac-r2 review item 5) ─────────────────────────
+
+    [Theory(DisplayName = "Task 032c (uac-r2 review item 5): a To Do or a document under a SECURE right of an ORDINARY family is refused with container_ip_secure_family_not_supported, reached by the walk")]
+    [InlineData("to-do")]
+    [InlineData("document")]
+    public async Task ARecordUnderASecureRightOfAnOrdinaryFamily_IsRefused_IpSecureFamilyNotSupported(string record)
+    {
+        var world = new World()
+            .WithRow("sprk_ipfamily", IpStorageFamilyId, [], isSecure: false)
+            .WithRow("sprk_ipright", IpStorageRightId,
+                [("sprk_familyid", "sprk_ipfamily", IpStorageFamilyId), ("sprk_regardingipfamily", "sprk_ipfamily", IpStorageFamilyId)],
+                isSecure: true)
+            .WithRow("sprk_todo", ChildId,
+                [("sprk_regardingipright", "sprk_ipright", IpStorageRightId), ("sprk_regardingipfamily", "sprk_ipfamily", IpStorageFamilyId)])
+            .WithRow("sprk_document", IpStorageDocumentId, [("sprk_relatedipright", "sprk_ipright", IpStorageRightId)])
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        if (record == "to-do")
+        {
+            var act = () => world.Resolver().ResolveForRecordAsync("sprk_todo", ChildId);
+
+            var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+            ex.Code.Should().Be(RecordContainerResolver.IpSecureFamilyNotSupportedCode);
+            ex.StatusCode.Should().Be(409);
+        }
+        else
+        {
+            var derived = await world.Resolver().DeriveDocumentContainersAsync(IpStorageDocumentId);
+
+            derived.Decided.Should().BeFalse();
+            derived.RefusalCode.Should().Be(RecordContainerResolver.IpSecureFamilyNotSupportedCode, derived.Reason);
+            derived.AllowedContainers.Should().BeEmpty();
+        }
+
+        world.Reads("businessunit").Should().Be(0, "no shared container may be in scope for a record under a secure right");
+    }
+
+    // ── a right in a DIFFERENT business unit from its family (uac-r2 review item 2) ─────────────────────────────────
+
+    private static readonly Guid IpStorageRightUnitId = Guid.Parse("032c0000-0000-0000-0000-0000000000b4");
+    private const string IpStorageRightUnitContainer = "b!ip-storage-right-own-bu-container-0";
+    private static readonly Guid IpStorageDocumentId = Guid.Parse("032c0000-0000-0000-0000-0000000000d4");
+
+    public static TheoryData<string> RecordsOnARightInAnotherUnit() => new() { "right asked directly", "document on the right" };
+
+    [Theory(DisplayName = "Task 032c (uac-r2 review item 2): a right owned in a DIFFERENT business unit from its family resolves ITS OWN unit's container (matter-child parity), after the family is read")]
+    [MemberData(nameof(RecordsOnARightInAnotherUnit))]
+    public async Task ARightInAnotherBusinessUnit_ResolvesItsOwnUnitsContainer(string shape)
+    {
+        var world = new World()
+            .WithRow("sprk_ipfamily", IpStorageFamilyId, [], isSecure: false) // the world's business unit: BusinessUnitContainer
+            .WithRow("sprk_ipright", IpStorageRightId,
+                [("sprk_familyid", "sprk_ipfamily", IpStorageFamilyId), ("sprk_regardingipfamily", "sprk_ipfamily", IpStorageFamilyId)],
+                isSecure: false, businessUnit: IpStorageRightUnitId)
+            .WithRow("sprk_document", IpStorageDocumentId, [("sprk_relatedipright", "sprk_ipright", IpStorageRightId)])
+            .WithBusinessUnit(BusinessUnitContainer)
+            .WithBusinessUnit(IpStorageRightUnitId, IpStorageRightUnitContainer);
+
+        if (shape == "right asked directly")
+        {
+            var decision = await world.Resolver().ResolveForRecordAsync("sprk_ipright", IpStorageRightId);
+
+            decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+            decision.ContainerId.Should().Be(IpStorageRightUnitContainer, "the right's own business unit wins, as a matter child's does");
+        }
+        else
+        {
+            var derived = await world.Resolver().DeriveDocumentContainersAsync(IpStorageDocumentId);
+
+            derived.Decided.Should().BeTrue(derived.Reason);
+            derived.AllowedContainers.Should().Equal(IpStorageRightUnitContainer);
+            derived.Allows(BusinessUnitContainer).Should().BeFalse("the family's unit is not the right's");
+        }
+
+        world.Reads("sprk_ipfamily").Should().Be(1, "the family is still read for its flag and business unit");
     }
 
     // ── a family with no readable business unit (uac-r2 condition (a)) ──────────────────────────────────────────────

@@ -8,8 +8,9 @@ namespace Sprk.Bff.Api.Tests.AccessControl;
 /// spaarke-ip-module-r1 task 030, uac-r2 conditions C1 and C2 (2026-12-09); task 032c (owner decision 2026-12-09, option 1a): a
 /// DOCUMENT's container derivation (<see cref="RecordContainerResolver.DeriveDocumentContainersAsync"/>) over its IP links,
 /// <c>sprk_relatedipfamily</c> and <c>sprk_relatedipright</c> (the document link vocabulary, <c>DocumentLinkFields</c>). Each IP
-/// link resolves like any other link: an ordinary family to its own business unit's container, a right through its family to
-/// its own (the family's, by the ownership rule). Beside a matter the derivation's existing multi-link rule decides, unchanged:
+/// link resolves like any other link: an ordinary family to its own business unit's container; a right, after its family is
+/// read, to its OWN business unit's container (normally the family's, by the ownership rule; its own wins when they differ).
+/// Beside a matter the derivation's existing multi-link rule decides, unchanged:
 /// a secure matter's own container dominates; two ordinary links allow either business-unit container, the matter's first. A
 /// secure family (option 2b, not built), a family with no readable business unit, or a right naming no single family is
 /// <c>Undecided</c> with the refusal named (<c>RefusalCode</c>, C2), whatever else the document is filed under.
