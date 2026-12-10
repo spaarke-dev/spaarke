@@ -1433,3 +1433,5 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - `sprk_pendinginvoicecount` (Integer) and `sprk_totalincurredspend` (Decimal formula, SourceType 3) on sprk_matter and sprk_project.
   - Verified here: not secured; no stray cr140_ column.
   - Task 205 writes only the count, in the same PATCH as sprk_pendingspend. The edge check applies at its candidate.
+- **2026-12-10: rules fix fdb17f31a3 ACCEPTED** (fix-diff re-check). ad658bb682 + fdb17f31a3 are cleared for candidate 75 = live 7fc6201c40 + master (incl. #4037 b1d87f0342 and #4038 4f43ee4ea9) + rules branch at fdb17f31a3. Since live's 1cf9e2560e, the branch's only src/server changes are those two commits plus master merges. The import is held until the candidate is LIVE.
+- **2026-12-10: #4010 merge 7b396deca1** (messaging-r4) resolves a CommunicationService attachment-read conflict with #3999's archive pin. A scoped Opus re-check is running; I asked them not to merge before the result.
