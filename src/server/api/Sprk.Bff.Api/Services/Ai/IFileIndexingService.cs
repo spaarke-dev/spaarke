@@ -302,6 +302,12 @@ public sealed record FileIndexingResult
     };
 
     /// <summary>
+    /// The error of a file whose pointer's container could not be verified for the document that names it (task 166 r1, fail
+    /// closed). The pointer does not change between attempts, so a retrying caller treats this failure as permanent.
+    /// </summary>
+    public const string StorageUnverifiedError = "Document storage could not be verified";
+
+    /// <summary>
     /// Creates a failed result with the specified error message.
     /// </summary>
     /// <param name="error">The error message describing the failure.</param>

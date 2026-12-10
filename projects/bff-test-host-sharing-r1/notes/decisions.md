@@ -24,3 +24,10 @@ Full rationale for decisions that `CLAUDE.md` §3 states in one line. Newest fir
 ## 2026-12-09 — Design approved
 
 Owner: "Approve, start R1". Answers to design §11.1–§11.4 recorded in spec.md "Owner Clarifications".
+
+## 2026-12-10 — Pilot (task 010, PR #4041) approved — owner review gate passed
+
+Owner, in this session: "Approve pilot". The pattern in #4041 (factory shared mode + `SharedHostTest<T>` classes, slots per
+swapped seam, derived fixtures for extra seams) is the template for 011–014 and later phases; 011–014 are unblocked.
+Also on #4041: `OfficeVersionSaveCaptureHost` moved to its own file at word-add-in-r1's request (task 155 derives from it).
+#4041 CI: green apart from the known Dependencies audit (#4006); Tier 2 test shards carry no failure annotations.

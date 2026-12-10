@@ -18,13 +18,21 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 
 public static class FinanceModule
 {
+    /// <summary>
+    /// True when the real <c>IInvoiceAi</c> is bound: the compound AI gate of <c>AnalysisServicesModule</c>
+    /// (<c>Analysis:Enabled</c>, default true, and <c>DocumentIntelligence:Enabled</c>). The invoice attachment classification job
+    /// (ebilling-r1 task 208) is registered only then. Not a new switch: the same two keys, read the same way.
+    /// </summary>
+    internal static bool RegistersInvoiceAttachmentClassification(IConfiguration configuration) =>
+        configuration.GetValue<bool>("DocumentIntelligence:Enabled") && configuration.GetValue<bool>("Analysis:Enabled", true);
+
     public static IServiceCollection AddFinanceModule(this IServiceCollection services, IConfiguration configuration)
     {
         // ============================================================================
         // Finance Intelligence Module Configuration (ADR-013: Extend BFF)
         // ============================================================================
         // Bind FinanceOptions from "Finance" configuration section
-        // Provides: ClassificationConfidenceThreshold, FinanceSummaryCacheTtlMinutes (and the file store settings)
+        // Provides: FinanceSummaryCacheTtlMinutes (and the file store settings)
         // task 061 fail-fast sweep: canonical AddOptions chain with ValidateOnStart. No member is required (all have
         // safe defaults).
         // ebilling-r1 tasks 092 and 124 retired both eBilling SPE container keys (Finance:EbillingOutputContainerId and
@@ -403,23 +411,11 @@ public static class FinanceModule
         services.AddScoped<FinancialCalculationToolHandler>();
         services.AddScoped<IAiToolHandler>(sp => sp.GetRequiredService<FinancialCalculationToolHandler>());
 
-        // ============================================================================
-        // Attachment Classification Job Handler (ADR-013: AI via BFF, ADR-015: no content logging)
-        // ============================================================================
-        // Scoped: classifies email attachments as invoice candidates through IInvoiceAi.ClassifyAsync
-        // (Action INVOICE-CLASSIFY@v1 via its Binding; ebilling-r1 task 042). IInvoiceAi is registered
-        // unconditionally (real or Null facade), so the handler no longer depends on DocumentIntelligence:Enabled for it.
-        // IdempotencyKey: classify-{documentId}-attachment
-        // Writes sprk_classification, sprk_classificationconfidence, sprk_invoicehintsjson
-        // Sets sprk_invoicereviewstatus=ToReview for InvoiceCandidate and Unknown
-        //
-        // Depends on IRecordMatchService which is only registered when
-        // DocumentIntelligence:RecordMatchingEnabled=true (see AnalysisServicesModule.AddRecordMatchingServices).
-        // Register conditionally so IJobHandler enumeration does not throw when record matching is disabled.
-        if (configuration.GetValue<bool>("DocumentIntelligence:RecordMatchingEnabled"))
-        {
-            services.AddScoped<IJobHandler, AttachmentClassificationJobHandler>();
-        }
+        // NOTE (spaarke-ai-platform-consolidation-r1 task 032, #3653): the attachment-classification job (job type
+        // "AttachmentClassification"; its handler, payload type and tests) was retired: nothing ever enqueued it (the producer
+        // search is recorded in that task's notes), and the FinanceOptions threshold only it read went with it. A message of
+        // that job type still on a queue dead-letters as NoHandler. The classify capability itself (IInvoiceAi.ClassifyAsync,
+        // Action INVOICE-CLASSIFY@v1) is untouched.
 
         // NOTE (ebilling-r1 task 197, #2641): the dormant spend snapshot job (its handler, the spend snapshot service and the
         // spend signal evaluation service) was retired: nothing ever enqueued it, and it counted spend without the approve-record
@@ -455,6 +451,27 @@ public static class FinanceModule
         // UNCONDITIONAL (flag rule above): every invoice change queues this job, so a missing handler would dead-letter each message NoHandler.
         // Ebilling:Enabled off = completes with nothing done (ADR-018). Its dependencies (IGenericEntityService, FinanceRollupService) are always registered.
         services.AddScoped<IJobHandler, InvoiceParentRollupJobHandler>();
+
+        // ============================================================================
+        // Invoice Attachment Classification Job Handler (classifies one filed email attachment for the Invoice Review Queue)
+        // ============================================================================
+        // Scoped: reads the sprk_document, its text app-only (IntakeContentTextReader), classifies through IInvoiceAi.ClassifyAsync and
+        // writes the classification columns with one version-conditional PATCH (ebilling-r1 task 208, EB-D-281).
+        // Payload: { DocumentId } only. IdempotencyKey: InvoiceClassification:{documentId}. Producer: intake-pipeline-r1 task 042, which
+        // enqueues only when this job type is in the handler set ServiceBusJobProcessor dispatches from.
+        // CONDITIONAL, deliberately (an exception to the unconditional rule above): registered under exactly the condition under which
+        // AnalysisServicesModule binds the real InvoiceAi instead of NullInvoiceAi (Analysis:Enabled, default true, AND
+        // DocumentIntelligence:Enabled). With the AI off the handler is absent, so intake does not enqueue work that could only skip.
+        // No new config switch: both keys are the AI gate's own. Every dependency is registered under the same gate or unconditionally
+        // (IntakeContentTextReader in JobProcessingModule, IFieldMappingDataverseService, FinanceTelemetry, TimeProvider), so the
+        // IJobHandler enumeration never throws (GateCombinationConstructibilityTests).
+        // The organization base currency the job binds a currency-less document to for its Money total hint (K2): read once, cached per process.
+        services.AddSingleton<OrganizationBaseCurrency>();
+
+        if (RegistersInvoiceAttachmentClassification(configuration))
+        {
+            services.AddScoped<IJobHandler, InvoiceAttachmentClassificationJobHandler>();
+        }
 
         // ============================================================================
         // Finance Rollup Service (denormalized field write-back to Matter/Project)

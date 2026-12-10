@@ -720,9 +720,7 @@ The Azure AI Search index (`sprk-knowledge-shared`) stores:
     "EmbeddingDimensions": 3072
   },
   "Email": {
-    "Enabled": true,
-    "AutoEnqueueAi": true,
-    "AutoIndexToRag": false
+    "Enabled": true
   }
 }
 ```
@@ -732,8 +730,6 @@ The Azure AI Search index (`sprk-knowledge-shared`) stores:
 | Flag | Purpose |
 |------|---------|
 | `Analysis:Enabled` | Master switch for AI features |
-| `Email:AutoEnqueueAi` | Auto-run Document Profile on email documents |
-| `Email:AutoIndexToRag` | Auto-index email documents for search |
 
 ---
 
