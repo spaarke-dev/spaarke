@@ -654,3 +654,7 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   - **K.** The credential stays in the job alone; `-Rollback` between import windows is an owner option.
   - **Ours:** the route (task 035 constraint), the typed IP writer, the updater and the IP role script (task 070 constraint, extending task 021's scripts). Each goes to uac-r2 before any apply, and the owner gives the go for each apply.
   - **ip-module's:** the extraction task (shared cores, the held-numbers snapshot read, the required-link core with staged links, the column allowlist).
+- **2026-12-10, ip-module task 029** (`projects/spaarke-ip-module-r1/tasks/029-ip-rule-cores-shared-library.poml`, 839092cf0f): the shared IP cores. It depends on our `Spaarke.Dataverse/Invariants` types.
+  - **What exists:** only the task 014 seam (`IRecordInvariantRegistry`, `InvariantRow`, `InvariantOperation`, `InvariantWriteContext`, `InvariantRowDecision`), on our branch only.
+  - **What does not exist yet:** the Check/Derive shapes and `IReferenceSnapshot` are task 015 work, not started.
+  - **Proposed, pending the owner:** 015 step 1 defines those shapes and lands them, with the seam types, on master in a small types-only PR. Meanwhile ip-module builds against the contract §2.
