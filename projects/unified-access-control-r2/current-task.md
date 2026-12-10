@@ -11,7 +11,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. |
 | **Live** | Dev BFF **7fc6201c40 (candidate 74 = 73 + master a575733be4)**, started 2026-12-10 04:27:03Z, GATE PASS. Rollback 98b63bd83c (C:/wtdep73). Live carries the specialist spike and rules-engine 1cf9e2560e (not on master): every candidate = live + master. |
 | **#4025** | DONE: merged 18cfb1ac3c; applied on ACME 03:28Z and dev 04:40Z (verify PASS on both). |
-| **#4037** | OPEN (C:/wtmsync, fix/membership-sync-ip-tables): the membership sync JIT pass lists only container-owning securable tables (fixes the failed=2 heartbeat since 12-08). Two Opus passes clean. #3979 CLOSED as superseded (owner). NEXT: CI green (check the Tier 2 annotations), then ask the owner for the merge go. |
+| **#4037** | MERGED b1d87f0342 (closes #3955; #3979 closed as superseded). Goes into candidate 75. |
 | **Candidate 75 (next)** | live 7fc6201c40 + master (incl. #4037 if merged, intake #4038 accepted, #4028 already in) + rules ad658bb682 (only after both passes and the fixes). Needs the owner's build go, then the deploy go. |
 
 ## Gates in flight
