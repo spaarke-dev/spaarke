@@ -198,8 +198,10 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
         (Get-Param $doc 'collapsible').InnerText | Should -Be 'true'
         (Get-Param $doc 'sectionKey').InnerText | Should -Be 'financials'
         $layout = (Get-Param $doc 'layoutJson').InnerText | ConvertFrom-Json
-        @($layout.fields | ForEach-Object { $_.name }) | Should -Be @('sprk_totalspendtodate', 'sprk_monthlyspendcurrent', 'sprk_invoicecount', 'sprk_totalbudget',
-            'sprk_remainingbudget', 'sprk_budgetutilizationpercent', 'sprk_averageinvoiceamount', 'sprk_monthovermonthvelocity', 'sprk_monthlyspendtimeline')
+        @($layout.fields | ForEach-Object { $_.name }) | Should -Be @('sprk_totalspendtodate', 'sprk_pendingspend', 'sprk_monthlyspendcurrent', 'sprk_invoicecount',
+            'sprk_totalbudget', 'sprk_remainingbudget', 'sprk_budgetutilizationpercent', 'sprk_averageinvoiceamount', 'sprk_monthovermonthvelocity',
+            'sprk_monthlyspendtimeline')
+        ($layout.fields | Where-Object { $_.name -eq 'sprk_pendingspend' }).renderer | Should -Be 'currency'
         ($layout.fields | Where-Object { $_.name -eq 'sprk_monthlyspendtimeline' }).renderer | Should -Be 'timeline'
     }
 
