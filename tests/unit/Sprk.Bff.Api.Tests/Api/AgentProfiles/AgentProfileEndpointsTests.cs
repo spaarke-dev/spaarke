@@ -120,6 +120,29 @@ public sealed class AgentProfileEndpointsTests
         editable.Should().Equal("person", "matter");
     }
 
+    [Fact]
+    public async Task MatterView_IsEditableOnlyWithWriteOnTheMatter()
+    {
+        await using var host = await Host.StartAsync();
+        var matterPath = "/api/agent-profile/matter/" + AgentProfileTestData.MatterOne;
+        host.Probe.Rights = AccessRights.Read | AccessRights.Write;
+        await host.SendAsync("PUT", matterPath, AgentProfileTestData.CallerAOid, MatterBody());
+
+        host.Probe.Rights = AccessRights.Read;
+        var readOnly = await Json(await host.SendAsync("GET", matterPath, AgentProfileTestData.CallerAOid));
+        host.Probe.Rights = AccessRights.Read | AccessRights.Write;
+        var writable = await Json(await host.SendAsync("GET", matterPath, AgentProfileTestData.CallerBOid));
+
+        EditableFlags(readOnly).Should().Equal(("firm", false), ("matter", false));
+        readOnly["editable"]!.AsArray().Single(l => l!["layer"]!.GetValue<string>() == "matter")!["editable"]!.GetValue<bool>().Should().BeFalse();
+        readOnly["editable"]!.AsArray().Single(l => l!["layer"]!.GetValue<string>() == "person")!["editable"]!.GetValue<bool>().Should().BeTrue();
+        EditableFlags(writable).Should().Equal(("firm", false), ("matter", true));
+        writable["editable"]!.AsArray().Single(l => l!["layer"]!.GetValue<string>() == "matter")!["editable"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    private static IEnumerable<(string Layer, bool Editable)> EditableFlags(JsonNode view) =>
+        view["layers"]!.AsArray().Select(l => (l!["layer"]!.GetValue<string>(), l["editable"]!.GetValue<bool>()));
+
     // ---- reads --------------------------------------------------------------------------------------------------------------------
 
     [Fact]

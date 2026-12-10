@@ -3779,16 +3779,16 @@ public partial class RouteAuthorizationGuardTests
         Permanent("DELETE /api/memory/user", PermanentBasis.CallerScopedOnly, "167",
             "Erases the caller's own memory subject (MemoryGovernanceEndpoints.cs:304, :316). Takes no id."),
         Permanent("GET /api/agent-profile", PermanentBasis.CallerScopedOnly, "030",
-            "The caller's own profile: the layers are read for the systemuserid the token resolves to (AgentProfileEndpoints.cs:79 -> "
+            "The caller's own profile: the layers are read for the systemuserid the token resolves to (AgentProfileEndpoints.cs:80 -> "
             + "AgentProfileResolver/AgentProfileStore); the route takes no id."),
         Permanent("PUT /api/agent-profile/person", PermanentBasis.CallerScopedOnly, "030",
-            "Writes only the person row of the token's own user (AgentProfileEndpoints.cs:127 -> AgentProfileWriter, which finds the row by "
+            "Writes only the person row of the token's own user (AgentProfileEndpoints.cs:138 -> AgentProfileWriter, which finds the row by "
             + "sprk_owneruser = the resolved systemuserid and re-checks it); the route and body name no user."),
         Permanent("POST /api/agent-profile/person/import", PermanentBasis.CallerScopedOnly, "030",
-            "Imports into the token's own person layer only (AgentProfileEndpoints.cs:177 -> AgentProfileWriter.ImportAsync); the route "
+            "Imports into the token's own person layer only (AgentProfileEndpoints.cs:188 -> AgentProfileWriter.ImportAsync); the route "
             + "and body name no user."),
         Permanent("POST /api/agent-profile/person/rollback", PermanentBasis.OwnerComparison, "030",
-            "Copies a version only when it belongs to the token's own person row (AgentProfileEndpoints.cs:157 -> "
+            "Copies a version only when it belongs to the token's own person row (AgentProfileEndpoints.cs:168 -> "
             + "AgentProfileWriter.RollbackAsync compares the version's profile to the caller's row); another user's version and an unknown "
             + "one are the same VERSION_NOT_FOUND 404."),
         Permanent("GET /api/memory/pins", PermanentBasis.CallerScopedOnly, "167",

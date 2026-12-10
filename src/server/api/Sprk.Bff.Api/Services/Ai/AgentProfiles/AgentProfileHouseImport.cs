@@ -15,6 +15,14 @@ namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 //   Cost of doing nothing: an attorney's existing legal-profile.md cannot be brought into the server profile (FR-26 "imports legal-profile.md").
 //
 // Import is one-way (D-A15): the server profile never writes legal-profile.md back.
+//
+// KNOWN LIMITS of the port (K5; none changes what the compiler accepts, only what this reader can tell the attorney):
+//   - No topic catalogue: a well-formed id with a known practice prefix is stored even when no such topic exists (an unknown id never matches a
+//     review topic, so it is inert, not harmful). The accelerator checks ids against topics.yaml.
+//   - One side for the whole import: the side the caller names is applied to every topic, as the seed lint does; a topic that should differ by side
+//     is imported once per side.
+//   - A repeated topic keeps its FIRST place and its LAST text, so the position order in the stored layer can differ from the accelerator's.
+//   - Unmapped lines are returned to the author who sent them (in the import response, cut and capped), never logged and never stored.
 // =============================================================================
 
 /// <summary>What <see cref="AgentProfileHouseImport.Read"/> found in a <c>legal-profile.md</c>.</summary>
