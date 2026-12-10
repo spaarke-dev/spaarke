@@ -229,7 +229,9 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
     authenticatedFetch,
     bffBaseUrl,
     enabled: authReady && !!regardingContext,
-    paused: modalOpen,
+    // Only while the modal is actually shown: it renders after the first read, so a modal asked for earlier (the
+    // notification deep link, a grid request during auth, a failed first read) must not stop the read it waits for.
+    paused: modalOpen && result !== null,
     onLoading: handlePollIdle,
     onGroups: handlePollIdle,
     onResult: handlePollResult,

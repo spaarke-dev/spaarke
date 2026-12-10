@@ -48,6 +48,17 @@ Counts after: shared `CommunicationTimeline` folder 11 suites / 129 tests pass; 
   built, packed and deployed to dev; the coordinator deploys. Also still open from 034: the dialog-container check for a real
   `navigateTo` dialog (this panel's own modal is covered by `paused`, so it does not depend on it).
 - Class check (Step 9.5 rule 6): `readByRegarding(` has no caller outside the hook and its own module; no other panel-style loop found.
-- Pre-existing `package-lock.json` change in the panel folder (from `npm install`) is left uncommitted.
+- The `package-lock.json` change in the panel folder came from the coordinator's `npm install`; restored, not committed.
 
-rework: none task 035
+
+## Review (adversarial, one pass) and fix — coordinator, 2026-12-10
+
+| # | Class | Finding | Outcome |
+|---|---|---|---|
+| 1 | F1 | `paused = modalOpen` (as the POML said) stops the poll when the modal is asked for before the first read: the notification deep link, a "+ New Message" grid request taken while auth loads, or a failed first read. The modal renders only after a read, so the panel stayed on "Loading conversations…" until reload. | Fixed: `paused = modalOpen && result !== null` (the modal shows exactly when a read exists). Deviation from the POML's literal constraint, same intent: the poll pauses only while the panel's own modal is shown. |
+| 2 | F4 | The panel tests always delivered a read before opening the modal, so they could not catch #1. | Fixed: test "keeps polling when the modal is asked for before the first read (notification deep link), then pauses once it shows". Fails with the old line (1 failed, 8 passed), passes with the fix. Panel jest 5 suites / 36 tests pass. |
+| 3 | K | ts-jest skips type diagnostics for `CommunicationConversationPanelApp.tsx` (its `./generated/ManifestTypes` is gitignored, written at build). Reason verified; no type error hidden (`tsc --noEmit` 0 panel errors). | Known limit: `build:prod` and the nightly PCF build type-check the file. A `pretest: pcf-scripts refreshTypes` would remove the exclusion but changes every test run of this PCF; not taken. |
+| 4 | K | The hook's dialog rule sees a dialog only when focus is in an iframe inside a dialog container (task 034). | Inherited; the live dialog check stays open from 034 and is part of the dev check after the panel deploy. |
+| 5 | K | A throw in `onGroups`/mapping skips `onResult` and is reported as an error. | Same data already fails `buildPreviewModel` in render; now shows the error notice instead. Mapping per poll is cheap at 5–30 s. |
+
+rework: 1 round (F1 #1, F4 #2) task 035

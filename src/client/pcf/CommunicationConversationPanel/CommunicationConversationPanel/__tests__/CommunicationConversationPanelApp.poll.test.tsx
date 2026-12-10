@@ -230,4 +230,20 @@ describe('CommunicationConversationPanelApp polling (task 035)', () => {
     expect(screen.queryByTestId('conversation-modal')).toBeNull();
     expect(lastPoll().paused).toBe(false);
   });
+
+  it('keeps polling when the modal is asked for before the first read (notification deep link), then pauses once it shows', () => {
+    window.history.pushState({}, '', '/?sprk_openconversation=1');
+    try {
+      renderPanel();
+      // The modal was asked for, but it renders only after a read: the poll must not stop the read it waits for.
+      expect(screen.queryByTestId('conversation-modal')).toBeNull();
+      expect(lastPoll().paused).toBe(false);
+
+      act(() => lastPoll().onResult(rawRead()));
+      expect(screen.getByTestId('conversation-modal')).toBeInTheDocument();
+      expect(lastPoll().paused).toBe(true);
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
 });
