@@ -4,7 +4,7 @@
     <title>Invariant registry and extraction with parity tests</title>
     <phase>1 Platform foundation</phase>
     <gate>field-mapping-server-write-path-r1 `RecordCreationService` landed</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>Refactors the BFF write-path owners (bff-api code in `RecordCreation/` and `Services/Dataverse/`) and moves checks into `Spaarke.Dataverse`. Depends on 010 and 014, is flagged high-risk (T1, plan R3), and a missed check means an invariant silently skipped on one path.</rigor-reason>
     <model-tier>opus</model-tier>
