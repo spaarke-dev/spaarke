@@ -3211,10 +3211,6 @@ public class RecordOwnerAssignmentCensusTests
                 "    Task A() => _dataverse.PatchAsync($\"{set}({id:D})\", body, ct);",
                 "}",
             }),
-            ["IpStageChange.cs"] = "spaarke-ip-module-r1 task 023: the caller's own version-conditional PATCH of an IP right's stage, closed "
-                               + "reason, derived status columns (choices) and approver (a user or contact). The stage and closed reason are "
-                               + "lookups to reference rows, not ownership parents, so the PATCH files the right under nothing and decides no owner. "
-                               + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's).",
             ["DataverseSearchDataHandler.cs"] = "IDataverseUserClient _dataverse; _dataverse.PostAsync(x);",
             // Task 147 r1: the client held as a PARAMETER named user (the shared re-file core's shape).
             ["NewParameterRefile.cs"] = SourceScan.CodeText(new[]
