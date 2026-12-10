@@ -407,6 +407,9 @@ public class InvoiceFamilyFieldLockGuardTests
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "ApplyAsync",
             "PATCHes, as the caller, a sprk_ipright or sprk_ipfamily only (IpKeyFieldChange.FieldsByTable), and only their key fields "
             + "(ParseChange refuses any other column): no invoice-family table, so no locked column."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpStageChange), "ApplyAsync",
+            "spaarke-ip-module-r1 task 023: PATCHes, as the caller, a sprk_ipright only, and only its stage, closed reason, derived status and "
+            + "approval columns (ParseChange refuses any other column): no invoice-family table, so no locked column."),
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same change's family move of a sprk_ipright, PATCHed as the caller inside the ONE reparent: no "
             + "invoice-family table, so no locked column."),

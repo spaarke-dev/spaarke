@@ -798,6 +798,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_ipright"] = "sprk_iprights",
             ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
             ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
+            ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
+            ["sprk_ipclosedreason_ref"] = "sprk_ipclosedreason_refs",
         };
 
         /// <summary>
@@ -806,7 +808,7 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// refuses RetrievePrincipalAccess on these (400 0x80040800); appending to one costs the table's AppendTo PRIVILEGE.
         /// </summary>
         private static readonly HashSet<string> OrganizationOwned = new() { "sprk_mattertype_ref", "sprk_recordtype_ref", "sprk_practicearea_ref", "transactioncurrency",
-            "sprk_countryregion_ref", "sprk_ipfilingtype_ref" }; // IP task 021: docs/data-model (organization-owned)
+            "sprk_countryregion_ref", "sprk_ipfilingtype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref" }; // IP task 021: docs/data-model (organization-owned)
 
         /// <summary>
         /// Ontology task 126 (#1399): the tables whose metadata declares BUSINESS ownership — live, spaarkedev1 2026-10-08 and
@@ -847,6 +849,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_familyid", "sprk_ipfamily", "sprk_FamilyId"),
                 ("sprk_officeid", "sprk_countryregion_ref", "sprk_OfficeId"),
                 ("sprk_filingtypeid", "sprk_ipfilingtype_ref", "sprk_FilingTypeId"),
+                // task 023: the stage and closed reason a right is created at (Set-IpRecordSchema.ps1's navigation properties).
+                ("sprk_stageid", "sprk_ipstage_ref", "sprk_StageId"),
+                ("sprk_closedreasonid", "sprk_ipclosedreason_ref", "sprk_ClosedReasonId"),
                 // task 030: the family stamp, bound in the create body (Set-IpRecordSchema.ps1's navigation property).
                 ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
             },

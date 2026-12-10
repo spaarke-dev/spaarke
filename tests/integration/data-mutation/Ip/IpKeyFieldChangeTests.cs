@@ -35,6 +35,9 @@ public class IpKeyFieldChangeTests
     private const long Patent = 100000000;
 
     private readonly ScriptedCaller _caller = new();
+
+    /// <summary>How many children of the right the app-only count finds (the caller's read finds the scripted ones).</summary>
+    private int AppOnlyChildren { get; set; }
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
 
     public IpKeyFieldChangeTests()
@@ -54,14 +57,23 @@ public class IpKeyFieldChangeTests
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
         _caller.Rows[$"sprk_countryregion_refs({Office:D})"] = OfficeRow("TT");
         _caller.Rows[$"sprk_countryregion_refs({OtherOffice:D})"] = OfficeRow("TX");
-        _caller.Rows[$"sprk_ipstage_refs({Stage:D})"] = new Dictionary<string, object?> { ["sprk_lifecycle"] = 659490001 };
+        // Task 023: the status rules read the stage row whole (code, IP type, lifecycle, ST.27): here the patent stage Filed (Pending).
+        _caller.Rows[$"sprk_ipstage_refs({Stage:D})"] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "FILED", ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = 659490001, ["sprk_st27state"] = 659490000, ["sprk_st27stage"] = 659490000,
+        };
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
+        // Task 023: a filing-type or office change reads the rights filed under this one (none here).
+        _caller.Rows["sprk_iprights"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
+        // Task 023: the app-only count of the right's children (more than the caller read means a hidden child): none hidden by default.
+        _appOnly.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(Enumerable.Range(0, AppOnlyChildren).Select(_ => new Entity("sprk_ipright")).ToList()));
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
     }
 
     /// <summary>A filing type valid at the office TT only (a code list), for a patent, with no parent rule.</summary>
-    private static Dictionary<string, object?> FilingTypeRow(string code, string? requiredFacts, string? requiredLinks = null, long ipType = Patent) => new()
+    internal static Dictionary<string, object?> FilingTypeRow(string code, string? requiredFacts, string? requiredLinks = null, long ipType = Patent) => new()
     {
         ["sprk_code"] = code,
         ["sprk_iptype"] = ipType,
@@ -75,7 +87,7 @@ public class IpKeyFieldChangeTests
         ["sprk_identitydiscriminator"] = "UP",
     };
 
-    private static Dictionary<string, object?> OfficeRow(string code) => new()
+    internal static Dictionary<string, object?> OfficeRow(string code) => new()
     {
         ["sprk_st3code"] = code,
         ["sprk_officekind"] = 100000000,
@@ -115,18 +127,18 @@ public class IpKeyFieldChangeTests
     {
         // Task 024 (FR-15, AC 4): the key-field change runs the IP cores on the row as it will be and never the number allocator, so
         // a right's reference number is the number it was created with whatever its filing type or family becomes.
-        _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = FilingTypeRow("TEST-PAT-CON", requiredFacts: null);
+        _caller.Rows[$"sprk_ipfilingtype_refs({NumberTestFilingType:D})"] = FilingTypeRow("TEST-PAT-CON", requiredFacts: null);
 
-        (await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") })).Should().BeOfType<NoContent>();
+        (await Change(new { sprk_filingtypeid = NumberTestFilingType.ToString("D") })).Should().BeOfType<NoContent>();
         var (_, json, _) = _caller.Patches.Should().ContainSingle().Subject;
         using var written = JsonDocument.Parse(json);
 
-        written.RootElement.GetProperty("sprk_FilingTypeId@odata.bind").GetString().Should().Be($"/sprk_ipfilingtype_refs({OtherFilingType:D})");
+        written.RootElement.GetProperty("sprk_FilingTypeId@odata.bind").GetString().Should().Be($"/sprk_ipfilingtype_refs({NumberTestFilingType:D})");
         foreach (var column in new[] { "sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias" })
             written.RootElement.TryGetProperty(column, out _).Should().BeFalse($"{column} is the creation's, never a change's");
     }
 
-    private static readonly Guid OtherFilingType = Guid.Parse("a0240000-0000-4000-8000-0000000000d8");
+    private static readonly Guid NumberTestFilingType = Guid.Parse("a0240000-0000-4000-8000-0000000000d8");
 
     // ── Task 030: a family move moves the right's access ────────────────────────────────────────────────────────────
 
@@ -569,8 +581,161 @@ public class IpKeyFieldChangeTests
         _caller.Patches.Should().BeEmpty();
     }
 
+    // =====================================================================================
+    // Task 023 (DEF-8): the parent and the facts are key fields; a parent's filing type or office is checked on its children
+    // =====================================================================================
+
+    private static readonly Guid ParentRight = Guid.Parse("a0230000-0000-4000-8000-0000000000c1");
+    private static readonly Guid ChildRight = Guid.Parse("a0230000-0000-4000-8000-0000000000c2");
+    private static readonly Guid ChildFilingType = Guid.Parse("a0230000-0000-4000-8000-0000000000c3");
+    private static readonly Guid OtherFilingType = Guid.Parse("a0230000-0000-4000-8000-0000000000c4");
+
+    [Fact]
+    public async Task ApplyAsync_AFact_IsAKeyField_WrittenAsItsChoiceNumber_AndAClearIsANull()
+    {
+        (await Change(new { sprk_entitysize = 100000001 })).Should().BeOfType<NoContent>();
+        using (var written = JsonDocument.Parse(_caller.Patches.Single().Json))
+            written.RootElement.GetProperty("sprk_entitysize").GetInt64().Should().Be(100000001);
+
+        _caller.Patches.Clear();
+        (await Change(new { sprk_entitysize = (long?)null })).Should().BeOfType<NoContent>();
+        using var cleared = JsonDocument.Parse(_caller.Patches.Single().Json);
+        cleared.RootElement.GetProperty("sprk_entitysize").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AParentOnAFilingTypeThatTakesNone_Is400ParentNotAllowed_AndWritesNothing()
+    {
+        _caller.Rows[$"sprk_iprights({ParentRight:D})"] = new Dictionary<string, object?>
+        {
+            ["_sprk_filingtypeid_value"] = FilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+        };
+
+        Problem(await Change(new { sprk_parentrightid = ParentRight.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotAllowed);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AParentTheFilingTypeAllows_IsWrittenAsABind_ThePositiveControl()
+    {
+        var own = FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        own["sprk_parentrule"] = 659490001; // Optional
+        own["sprk_allowedparentcodes"] = "TEST-PAT-UP";
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = own;
+        _caller.Rows[$"sprk_iprights({ParentRight:D})"] = new Dictionary<string, object?>
+        {
+            ["_sprk_filingtypeid_value"] = FilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+        };
+
+        (await Change(new { sprk_parentrightid = ParentRight.ToString("D") })).Should().BeOfType<NoContent>();
+
+        using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
+        written.RootElement.GetProperty("sprk_ParentRightId@odata.bind").GetString().Should().Be($"/sprk_iprights({ParentRight:D})");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AContinuationReParentedToAProvisional_Is400ParentNotAllowed_AndWritesNothing()
+    {
+        // The right's filing type is a continuation: its parents may be non-provisional applications only; the new parent is a provisional.
+        var continuation = FilingTypeRow("TEST-PAT-CON", requiredFacts: null);
+        continuation["sprk_parentrule"] = 659490002; // Required
+        continuation["sprk_allowedparentcodes"] = "TEST-PAT-NP";
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = continuation;
+        _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = FilingTypeRow("TEST-PAT-PROV", requiredFacts: null);
+        _caller.Rows[$"sprk_iprights({ParentRight:D})"] = new Dictionary<string, object?>
+        {
+            ["_sprk_filingtypeid_value"] = OtherFilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+        };
+
+        Problem(await Change(new { sprk_parentrightid = ParentRight.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotAllowed);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    /// <summary>The right is the PARENT of a child whose filing type allows parents of <paramref name="allowedParentCodes"/> only.</summary>
+    private void ScriptChild(string allowedParentCodes)
+    {
+        var child = FilingTypeRow("CHILD-PAT-CON", requiredFacts: null);
+        child["sprk_parentrule"] = 659490001;
+        child["sprk_allowedparentcodes"] = allowedParentCodes;
+        _caller.Rows[$"sprk_ipfilingtype_refs({ChildFilingType:D})"] = child;
+        _caller.Rows[$"sprk_ipfilingtype_refs({OtherFilingType:D})"] = FilingTypeRow("OTHER-PAT-UP", requiredFacts: null);
+        _caller.Rows["sprk_iprights"] = new Dictionary<string, object?>
+        {
+            ["value"] = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["_sprk_filingtypeid_value"] = ChildFilingType.ToString("D"), ["_sprk_officeid_value"] = Office.ToString("D"),
+                },
+            },
+        };
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ChangingAParentsFilingTypeToOneItsChildDoesNotAllow_Is400ParentNotAllowed_AndWritesNothing()
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP");
+
+        Problem(await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.ParentNotAllowed);
+
+        _caller.Patches.Should().BeEmpty();
+        _caller.Reads.Should().Contain(r => r.StartsWith("sprk_iprights?", StringComparison.Ordinal) && r.Contains($"_sprk_parentrightid_value eq {RightId:D}"));
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ChangingAParentsFilingTypeToOneItsChildAllows_IsWritten_ThePositiveControl()
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP,OTHER-PAT-UP");
+
+        (await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") })).Should().BeOfType<NoContent>();
+        _caller.Patches.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ChangingAParentsFilingType_WhenAChildTheCallerCannotReadExists_Is500CheckFailed_AndWritesNothing()
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP,OTHER-PAT-UP");
+        AppOnlyChildren = 2; // the caller read one
+
+        Problem(await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_AChangeThatTouchesNeitherFilingTypeNorOffice_ReadsNoChildren()
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP");
+
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+        _caller.Reads.Should().NotContain(r => r.StartsWith("sprk_iprights?", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheChildrenCannotAllBeRead_Is500CheckFailed_AndWritesNothing()
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP,OTHER-PAT-UP");
+        _caller.Rows["sprk_iprights"]["@odata.nextLink"] = "https://example.invalid/next";
+
+        Problem(await Change(new { sprk_filingtypeid = OtherFilingType.ToString("D") }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ChangingAnyKeyField_OfARightWithAStoredStatus_IsAdmitted_AndNeverWritesTheDerivedStatus()
+    {
+        // The stored lifecycle agrees with the stage (Filed = Pending): the status check passes, and the status is not rewritten.
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = 659490001;
+
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+
+        using var written = JsonDocument.Parse(_caller.Patches.Single().Json);
+        written.RootElement.TryGetProperty("sprk_lifecycle", out _).Should().BeFalse();
+        written.RootElement.TryGetProperty("sprk_st27state", out _).Should().BeFalse();
+    }
+
     /// <summary>The caller's Dataverse: rows by path, entity sets for the IP tables, and every conditional write.</summary>
-    private sealed class ScriptedCaller : IDataverseUserClient
+    internal sealed class ScriptedCaller : IDataverseUserClient
     {
         private static readonly Dictionary<string, string> EntitySets = new()
         {
@@ -579,6 +744,7 @@ public class IpKeyFieldChangeTests
             ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
             ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
             ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
+            ["sprk_ipclosedreason_ref"] = "sprk_ipclosedreason_refs",
         };
 
         public Dictionary<string, Dictionary<string, object?>> Rows { get; } = new();

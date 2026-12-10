@@ -393,7 +393,7 @@ internal static class IpFilingTypeReader
             }
             : null;
 
-    private static bool FlagOf(Entity row, string column) =>
+    internal static bool FlagOf(Entity row, string column) =>
         row.Attributes.TryGetValue(column, out var value)
         && value switch
         {
@@ -402,7 +402,7 @@ internal static class IpFilingTypeReader
             _ => false,
         };
 
-    private static Guid? LookupOf(Entity row, string column)
+    internal static Guid? LookupOf(Entity row, string column)
     {
         foreach (var key in new[] { LookupSelect(column), column })
         {

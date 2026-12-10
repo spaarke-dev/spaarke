@@ -61,31 +61,39 @@ internal static class IpKeyFieldChange
                 new(IpIdentity.InternationalNumberColumn, FieldKind.Text),
                 new(IpFamilyInvariant.FamilyColumn, FieldKind.Lookup, IpFamilyInvariant.FamilyTable, IpFamilyInvariant.FamilyEntitySet,
                     IpFamilyInvariant.FamilyNavigationProperty),
+                // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern): the procedural parent and the fact columns the
+                // classification reads change here, so the classification runs on the row as it will be. Generic updates refuse them.
+                new(IpClassificationRules.ParentColumn, FieldKind.Lookup, IpFamilyInvariant.RightTable, "sprk_iprights", "sprk_ParentRightId"),
+                new("sprk_entitysize", FieldKind.Choice),
+                new("sprk_markform", FieldKind.Choice),
+                new("sprk_kindofmark", FieldKind.Choice),
+                new("sprk_register", FieldKind.Text),
             ],
             [IpFamilyInvariant.FamilyTable] = [new(IpIdentity.IpTypeColumn, FieldKind.Choice)],
         };
 
     /// <summary>
-    /// Task 022: the columns of a right the classification rules read besides its key fields: the stage (Planned or not), the
-    /// procedural parent and the fact columns a filing type may require. Read with the right and merged into the row the checks see;
-    /// never written by this operation (the patch carries only the change and the derived columns). The facts' columns are
-    /// <see cref="IpClassificationRules.FactColumns"/>, so a fact code added there is read here (a test pins the two together).
+    /// The columns of a right the IP checks read besides its key fields, read with the right and merged into the row the checks see;
+    /// never written by this operation (the patch carries only the change and the derived columns): the stage (task 022: Planned or
+    /// not), and for the status rules (task 023, acceptance criterion 10) the closed reason and the stored lifecycle. The fact columns
+    /// and the parent are key fields since task 023 (a test pins <see cref="IpClassificationRules.FactColumns"/> to them).
     /// </summary>
-    internal static readonly IReadOnlyList<(string Column, bool IsLookup, bool IsChoice)> ClassificationContext =
+    internal static readonly IReadOnlyList<(string Column, bool IsLookup, bool IsChoice)> RuleContext =
     [
         (IpClassificationRules.StageColumn, true, false),
-        (IpClassificationRules.ParentColumn, true, false),
-        ("sprk_entitysize", false, true),
-        ("sprk_markform", false, true),
-        ("sprk_kindofmark", false, true),
-        ("sprk_register", false, false),
+        (IpStatusRules.ClosedReasonColumn, true, false),
+        (IpStatusRules.LifecycleColumn, false, true),
     ];
 
     private static readonly IReadOnlyList<KeyField> ContextFields =
     [
-        .. ClassificationContext.Select(c => new KeyField(
+        .. RuleContext.Select(c => new KeyField(
             c.Column, c.IsLookup ? FieldKind.Lookup : c.IsChoice ? FieldKind.Choice : FieldKind.Text)),
     ];
+
+    /// <summary>The key-field columns of <paramref name="table"/>: the columns this operation changes (empty for another table).</summary>
+    internal static IReadOnlyList<string> KeyColumns(string table) =>
+        FieldsByTable.TryGetValue(table ?? string.Empty, out var fields) ? [.. fields.Select(f => f.Column)] : [];
 
     private static readonly IReadOnlyDictionary<string, string> EntitySetByTable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -143,6 +151,10 @@ internal static class IpKeyFieldChange
                                            && Guid.TryParse(value.GetString(), out var id) && id != Guid.Empty:
                     change[column] = id;
                     break;
+                case FieldKind.Choice when value.ValueKind == JsonValueKind.Null && column != IpIdentity.IpTypeColumn:
+                    // Task 023: a fact choice (entity size, mark form, kind of mark) may be cleared; the IP type may not.
+                    change[column] = null;
+                    break;
                 case FieldKind.Choice when value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var option):
                     change[column] = (long)option;
                     break;
@@ -181,58 +193,20 @@ internal static class IpKeyFieldChange
         var path = $"{entitySet}({id:D})";
 
         // ── The stored row, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
-        // The key fields, and for a right the columns the classification rules read besides them (task 022; never written here).
-        // Task 030: the owning team too, as read before the write — whether a moved right WAS isolated (the after-re-file step).
-        var contextFields = entity == IpFamilyInvariant.RightTable ? ContextFields : [];
-        var stored = await user.GetAsync(
-                $"{path}?$select={string.Join(",", fields.Concat(contextFields).Select(SelectName))},versionnumber,{OwningTeamValue}", ct)
-            .ConfigureAwait(false);
-        if (!stored.IsSuccess)
-        {
-            return stored.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
-                ? NotFound(traceId)
-                : CallerFailure(stored, traceId);
-        }
+        var (stored, readFailure) = await ReadStoredAsync(entity, id, user, traceId, ct).ConfigureAwait(false);
+        if (readFailure is not null)
+            return readFailure;
+        var storedRow = stored!.Row;
+        var version = stored.Version;
 
-        if (stored.Body is not { ValueKind: JsonValueKind.Object } storedRow || VersionOf(storedRow) is not { } version)
-            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, "The record could not be read, so nothing was changed.", traceId);
-
-        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in fields.Concat(contextFields))
-            values[field.Column] = StoredValue(storedRow, field);
+        var values = new Dictionary<string, object?>(stored.Values, StringComparer.OrdinalIgnoreCase);
         foreach (var (column, value) in change!)
             values[column] = value;
-        var row = new IpRuleRow(entity, values) { FilingTypeSiblings = IpFilingTypeReader.CallerSiblings(user) };
-
-        // A right's links, as the caller reads them: the required-link check (FR-08) asks for their link-type codes.
-        if (entity == IpFamilyInvariant.RightTable)
+        var row = new IpRuleRow(entity, values)
         {
-            var links = await user.GetAsync(
-                    $"sprk_iprightlinks?$select=_sprk_linktypeid_value&$expand=sprk_LinkTypeId($select=sprk_code)&$filter=_sprk_fromrightid_value eq {id:D}",
-                    ct)
-                .ConfigureAwait(false);
-            if (!links.IsSuccess)
-                return CallerFailure(links, traceId);
-            if (links.Body is not { ValueKind: JsonValueKind.Object } linksBody || !linksBody.TryGetProperty("value", out var linkRows)
-                || linkRows.ValueKind != JsonValueKind.Array)
-            {
-                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                    "The record's links could not be read, so nothing was changed.", traceId);
-            }
-
-            row = row with
-            {
-                LinkTypeCodes =
-                [
-                    .. linkRows.EnumerateArray()
-                        .Select(l => l.TryGetProperty("sprk_LinkTypeId", out var type) && type.ValueKind == JsonValueKind.Object
-                                     && type.TryGetProperty("sprk_code", out var code) && code.ValueKind == JsonValueKind.String
-                            ? code.GetString()
-                            : null)
-                        .OfType<string>(),
-                ],
-            };
-        }
+            FilingTypeSiblings = IpFilingTypeReader.CallerSiblings(user),
+            LinkTypeCodes = stored.LinkTypeCodes,
+        };
 
         // ── The IP checks on the row as it will be (the create's cores, in the create's order) ──────────────────────────
         var derived = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -259,6 +233,11 @@ internal static class IpKeyFieldChange
 
             foreach (var (column, value) in result.AdditionalColumns)
             {
+                // Task 023: the status is derived when the stage is set (create, stage change); this operation checks the stored status
+                // and never writes it, so a key change touches no column it did not change.
+                if (IpStatusRules.DerivedColumns.Contains(column))
+                    continue;
+
                 // This write carries a derived value as text or a clear only (the create's WithColumnsSet takes the same shapes,
                 // plus a pair-type reference no right check adds): any other value fails closed rather than being dropped.
                 if (value is not (null or string))
@@ -273,6 +252,13 @@ internal static class IpKeyFieldChange
             }
         }
 
+        // ── Task 023 (DEF-8): a change to a PARENT's filing type or office is checked on each child that names it ───────
+        if (entity == IpFamilyInvariant.RightTable && ParentFacingChange(change, stored.Values) && await CheckChildrenAsync(
+                id, row, user, entities, read, logger, traceId, ct).ConfigureAwait(false) is { } childRefusal)
+        {
+            return childRefusal;
+        }
+
         // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
         var patch = new JsonObject();
         foreach (var (column, value) in change)
@@ -284,7 +270,7 @@ internal static class IpKeyFieldChange
                     patch[$"{field.Navigation}@odata.bind"] = value is Guid target ? $"/{field.EntitySet}({target:D})" : null;
                     break;
                 case FieldKind.Choice:
-                    patch[column] = (long)value!;
+                    patch[column] = value is long option ? option : null;
                     break;
                 default:
                     patch[column] = (string?)value;
@@ -388,6 +374,182 @@ internal static class IpKeyFieldChange
             entity, id, written.StatusCode, written.ErrorCode, traceId);
         return written.StatusCode == StatusCodes.Status404NotFound ? NotFound(traceId) : CallerFailure(written, traceId);
     }
+
+    /// <summary>A stored row, as read for a change: its JSON, version, the values the checks decide on, and a right's link-type codes.</summary>
+    internal sealed record StoredRow(JsonElement Row, long Version, IReadOnlyDictionary<string, object?> Values, IReadOnlyList<string>? LinkTypeCodes);
+
+    /// <summary>
+    /// The stored <paramref name="entity"/> <paramref name="id"/> AS THE CALLER: its key fields, for a right the columns the IP checks
+    /// read besides them (<see cref="RuleContext"/>; a null stage, closed reason or lifecycle is left out, so "names" is "has a value"),
+    /// the row's version and owning team, and for a right its links (the required-link check asks for their link-type codes). Shared
+    /// by the key-field change and the stage change (<see cref="IpStageChange"/>). The failure is the HTTP answer: a row the caller
+    /// cannot read and a missing row are one 404; a read that did not answer is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// </summary>
+    internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
+        string entity, Guid id, IDataverseUserClient user, string traceId, CancellationToken ct)
+    {
+        var fields = FieldsByTable[entity];
+        var contextFields = entity == IpFamilyInvariant.RightTable ? ContextFields : [];
+        var path = $"{EntitySetByTable[entity]}({id:D})";
+
+        // Task 030: the owning team too, as read before the write — whether a moved right WAS isolated (the after-re-file step).
+        var stored = await user.GetAsync(
+                $"{path}?$select={string.Join(",", fields.Concat(contextFields).Select(SelectName))},versionnumber,{OwningTeamValue}", ct)
+            .ConfigureAwait(false);
+        if (!stored.IsSuccess)
+        {
+            return (null, stored.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
+                ? NotFound(traceId)
+                : CallerFailure(stored, traceId));
+        }
+
+        if (stored.Body is not { ValueKind: JsonValueKind.Object } storedRow || VersionOf(storedRow) is not { } version)
+        {
+            return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The record could not be read, so nothing was changed.", traceId));
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in fields)
+            values[field.Column] = StoredValue(storedRow, field);
+        foreach (var field in contextFields)
+        {
+            if (StoredValue(storedRow, field) is { } value)
+                values[field.Column] = value;
+        }
+
+        if (entity != IpFamilyInvariant.RightTable)
+            return (new StoredRow(storedRow.Clone(), version, values, null), null);
+
+        var links = await user.GetAsync(
+                $"sprk_iprightlinks?$select=_sprk_linktypeid_value&$expand=sprk_LinkTypeId($select=sprk_code)&$filter=_sprk_fromrightid_value eq {id:D}",
+                ct)
+            .ConfigureAwait(false);
+        if (!links.IsSuccess)
+            return (null, CallerFailure(links, traceId));
+        if (links.Body is not { ValueKind: JsonValueKind.Object } linksBody || !linksBody.TryGetProperty("value", out var linkRows)
+            || linkRows.ValueKind != JsonValueKind.Array)
+        {
+            return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The record's links could not be read, so nothing was changed.", traceId));
+        }
+
+        IReadOnlyList<string> linkCodes =
+        [
+            .. linkRows.EnumerateArray()
+                .Select(l => l.TryGetProperty("sprk_LinkTypeId", out var type) && type.ValueKind == JsonValueKind.Object
+                             && type.TryGetProperty("sprk_code", out var code) && code.ValueKind == JsonValueKind.String
+                    ? code.GetString()
+                    : null)
+                .OfType<string>(),
+        ];
+        return (new StoredRow(storedRow.Clone(), version, values, linkCodes), null);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="change"/> alters the filing type or office a CHILD's parent rule reads: one of the two is named with a
+    /// value other than the stored one.
+    /// </summary>
+    private static bool ParentFacingChange(IReadOnlyDictionary<string, object?> change, IReadOnlyDictionary<string, object?> stored) =>
+        new[] { IpIdentity.FilingTypeColumn, IpIdentity.OfficeColumn }
+            .Any(c => change.TryGetValue(c, out var next) && !Equals(next, stored.TryGetValue(c, out var was) ? was : null));
+
+    /// <summary>
+    /// Task 023 (DEF-8): the PARENT rule on each right that names <paramref name="parent"/> as its parent, with the parent as it will
+    /// be (<paramref name="parent"/>'s filing type and office; the check's reader is told them instead of reading the stored ones).
+    /// The first child that fails refuses the change with its code. More children than one page of the caller's read, or a read that
+    /// did not answer, fails closed (<see cref="IpErrorCodes.CheckFailed"/>). The children are read as the caller, so a child the
+    /// caller cannot see is not checked (known limit, as for the links).
+    /// </summary>
+    private static async Task<IResult?> CheckChildrenAsync(
+        Guid parentId, IpRuleRow parent, IDataverseUserClient user, IGenericEntityService entities,
+        InvoiceFamilyCoreRecordGuard.RecordLookup read, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var children = await user.GetAsync(
+                $"sprk_iprights?$select=_sprk_filingtypeid_value,_sprk_officeid_value&$filter=_sprk_parentrightid_value eq {parentId:D}", ct)
+            .ConfigureAwait(false);
+        if (!children.IsSuccess)
+            return CallerFailure(children, traceId);
+        if (children.Body is not { ValueKind: JsonValueKind.Object } body || !body.TryGetProperty("value", out var rows)
+            || rows.ValueKind != JsonValueKind.Array || body.TryGetProperty("@odata.nextLink", out _))
+        {
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The rights filed under this one could not all be read, so nothing was changed.", traceId);
+        }
+
+        // Children the caller cannot see are not checked, and that must not let the change through (fail closed): ask app-only whether
+        // more children exist than the caller read (a count of the right's children, never their content), and refuse when they do.
+        try
+        {
+            var all = new Microsoft.Xrm.Sdk.Query.QueryExpression(IpFamilyInvariant.RightTable)
+            {
+                ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(false),
+                TopCount = rows.GetArrayLength() + 1,
+            };
+            all.Criteria.AddCondition(IpClassificationRules.ParentColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, parentId);
+            var counted = await entities.RetrieveMultipleAsync(all, ct).ConfigureAwait(false);
+            if (counted.Entities.Count > rows.GetArrayLength())
+            {
+                logger.LogWarning("[IP-KEY-CHANGE] {Id}: a child right the caller cannot read names it as parent; nothing was changed (traceId={TraceId})",
+                    parentId, traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "Some rights filed under this one could not be checked, so nothing was changed.", traceId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "[IP-KEY-CHANGE] the children of {Id} could not be counted; nothing was changed (traceId={TraceId})", parentId, traceId);
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
+
+        // The parent as the children's check reads it: its filing type and office as they will be, never the stored ones.
+        InvoiceFamilyCoreRecordGuard.RecordLookup readParentAsWillBe = async (table, recordId, columns, token) =>
+        {
+            if (!string.Equals(table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase) || recordId != parentId)
+                return await read(table, recordId, columns, token).ConfigureAwait(false);
+
+            var entity = new Microsoft.Xrm.Sdk.Entity(table, recordId);
+            entity[IpFilingTypeReader.LookupSelect(IpIdentity.FilingTypeColumn)] = parent.Lookup(IpIdentity.FilingTypeColumn);
+            entity[IpFilingTypeReader.LookupSelect(IpIdentity.OfficeColumn)] = parent.Lookup(IpIdentity.OfficeColumn);
+            return entity;
+        };
+
+        foreach (var child in rows.EnumerateArray())
+        {
+            var values = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+            {
+                [IpIdentity.FilingTypeColumn] = LookupValue(child, IpIdentity.FilingTypeColumn),
+                [IpIdentity.OfficeColumn] = LookupValue(child, IpIdentity.OfficeColumn),
+                [IpClassificationRules.ParentColumn] = parentId,
+            };
+            PreWriteResult result;
+            try
+            {
+                result = await IpClassificationRules.CheckParentAsync(new IpRuleRow(IpFamilyInvariant.RightTable, values), readParentAsWillBe, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "[IP-KEY-CHANGE] a child check of {Id} faulted; nothing was changed (traceId={TraceId})", parentId, traceId);
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "A check could not be completed, so nothing was changed.", traceId);
+            }
+
+            if (result.Refusal is { } refusal)
+            {
+                logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: a child right would no longer satisfy its parent rule, {Code} (traceId={TraceId})",
+                    parentId, refusal.Code ?? "not_found", traceId);
+                return RefusalResult(refusal, traceId);
+            }
+        }
+
+        return null;
+    }
+
+    private static Guid? LookupValue(JsonElement row, string column) =>
+        row.TryGetProperty($"_{column}_value", out var value) && value.ValueKind == JsonValueKind.String
+        && Guid.TryParse(value.GetString(), out var id) && id != Guid.Empty ? id : null;
 
     /// <summary>
     /// Task 030: what a family move needs beyond the caller's client — the ONE reparent (the right's owner follows its family)

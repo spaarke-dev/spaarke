@@ -229,8 +229,22 @@ internal static class IpClassificationRules
     /// and parent it names through <paramref name="read"/>. Reads only what a rule needs, and decides on the cheap rules before it
     /// reads for the later ones.
     /// </summary>
-    internal static async Task<PreWriteResult> CheckAsync(
-        IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct)
+    internal static Task<PreWriteResult> CheckAsync(
+        IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct) =>
+        RunAsync(row, read, parentOnly: false, ct);
+
+    /// <summary>
+    /// Task 023 (DEF-8): only the PARENT rule of <paramref name="row"/> (a right that names its parent): the rule a change to the
+    /// PARENT's filing type or office can break, because it reads them (<see cref="ParentRule"/>). Used by the key-field change on each
+    /// child of the right it changes. It skips the rules that read nothing of the parent (the office, IP type and generic checks, the
+    /// required links and facts), so a child that was already unclassifiable for another reason does not block a change to its parent.
+    /// </summary>
+    internal static Task<PreWriteResult> CheckParentAsync(
+        IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct) =>
+        RunAsync(row, read, parentOnly: true, ct);
+
+    private static async Task<PreWriteResult> RunAsync(
+        IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, bool parentOnly, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(row);
         if (!string.Equals(row.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
@@ -254,12 +268,16 @@ internal static class IpClassificationRules
             office = officeRead.Value;
         }
 
-        if (OfficeAndType(filingType, office, row.Number(IpIdentity.IpTypeColumn)) is { } first)
+        if (!parentOnly && OfficeAndType(filingType, office, row.Number(IpIdentity.IpTypeColumn)) is { } first)
             return Refuse(first);
 
         // ── A generic filing type where the office has its own (one list read, only for a generic type) ──────────────────
         IReadOnlyList<IpFilingType>? siblings = null;
-        if (filingType is { IsGeneric: true, Route: not null, FilingKind: not null })
+        if (parentOnly)
+        {
+            // Task 023: the parent rule only; nothing here reads the parent.
+        }
+        else if (filingType is { IsGeneric: true, Route: not null, FilingKind: not null })
         {
             if (row.FilingTypeSiblings is { } list
                 && await list(filingType.IpType, filingType.Route.Value, filingType.FilingKind.Value, ct).ConfigureAwait(false) is { } found)
@@ -299,6 +317,9 @@ internal static class IpClassificationRules
 
         if (ParentRule(filingType, office, parentId is not null, parent) is { } second)
             return Refuse(second);
+
+        if (parentOnly)
+            return PreWriteResult.Admit;
 
         // ── Links and facts: not asked of a Planned right ────────────────────────────────────────────────────────────
         if (filingType.RequiredLinkTypes.Count == 0 && filingType.RequiredFacts.Count == 0)

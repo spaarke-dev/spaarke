@@ -46,7 +46,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         foreach (var privilege in new[]
                  {
                      "prvCreatesprk_ipright", "prvAppendsprk_ipright", "prvCreatesprk_ipfamily", "prvAppendsprk_ipfamily",
-                     "prvAppendTosprk_countryregion_ref", "prvAppendTosprk_ipfilingtype_ref",
+                     "prvAppendTosprk_countryregion_ref", "prvAppendTosprk_ipfilingtype_ref", "prvAppendTosprk_ipstage_ref", "prvAppendTosprk_ipclosedreason_ref",
                  })
         {
             _scripted.Held.Add(privilege);
@@ -116,6 +116,68 @@ public sealed partial class RecordCreationServicePipelineSeamTests
                 _ => value?.ToString(),
             }
             : null;
+
+    // =====================================================================================
+    // Task 023: the status columns derived from the stage are written by the create
+    // =====================================================================================
+
+    private static readonly Guid IpStageFiled = Guid.Parse("a0230000-0000-4000-8000-0000000000a1");
+    private static readonly Guid IpStageClosed = Guid.Parse("a0230000-0000-4000-8000-0000000000a2");
+    private static readonly Guid IpReasonAbandoned = Guid.Parse("a0230000-0000-4000-8000-0000000000a3");
+
+    private RecordCreationRequest RightRequestAtStage(Guid stage, Guid? reason = null)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["sprk_name"] = "Widget",
+            ["sprk_iptype"] = Patent,
+            ["sprk_applicationnumber"] = "EP 23 123 456.7",
+            ["sprk_OfficeId_bind"] = $"/sprk_countryregion_refs({IpOffice:D})",
+            ["sprk_FilingTypeId_bind"] = $"/sprk_ipfilingtype_refs({IpFilingType:D})",
+            ["sprk_StageId_bind"] = $"/sprk_ipstage_refs({stage:D})",
+        };
+        if (reason is { } r)
+            body["sprk_ClosedReasonId_bind"] = $"/sprk_ipclosedreason_refs({r:D})";
+        return WebApiRequest(IpFamilyInvariant.RightTable, body);
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightAtTheFiledStage_CarriesTheDerivedLifecycleAndSt27Columns_AsChoiceNumbers()
+    {
+        IpWorld();
+        _scripted.RowValues[IpStageFiled] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "FILED", ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = 659490001, ["sprk_st27state"] = 659490000, ["sprk_st27stage"] = 659490000,
+        };
+
+        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageFiled), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (_, _, rightFields) = _creates.Single(c => c.Table == IpFamilyInvariant.RightTable);
+        Text(rightFields, "sprk_lifecycle").Should().Be("659490001");
+        Text(rightFields, "sprk_st27state").Should().Be("659490000");
+        Text(rightFields, "sprk_st27stage").Should().Be("659490000");
+    }
+
+    [Fact]
+    public async Task CreateAsync_ARightClosedForANonRoutineReason_IsRefusedFailClosed_NothingCreated()
+    {
+        IpWorld();
+        _scripted.RowValues[IpStageClosed] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "CLOSED", ["sprk_iptype"] = Patent, ["sprk_lifecycle"] = 659490003, ["sprk_st27state"] = 659490003, ["sprk_st27stage"] = 659490005,
+        };
+        _scripted.RowValues[IpReasonAbandoned] = new Dictionary<string, object?>
+        {
+            ["sprk_code"] = "ABANDONED", ["sprk_nonroutine"] = true, ["sprk_st27state"] = 659490001, ["sprk_continuedinlaterfilings"] = false,
+        };
+
+        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageClosed, IpReasonAbandoned), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeFalse();
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.CheckFailed);
+        _creates.Should().NotContain(c => c.Table == IpFamilyInvariant.RightTable);
+    }
 
     // =====================================================================================
     // E2: a family-less right gets a one-member family first

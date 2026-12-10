@@ -88,14 +88,19 @@ internal static partial class RecordTableRules
             Table = "sprk_ipright",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns([familyStamp, .. rightAccessColumns]),
-            // FR-14: the lifecycle is derived from the stage (task 023), never written directly.
-            WriterOnlyColumns = Columns(["sprk_lifecycle", .. referenceNumber]),
-            MappingProtectedColumns = Columns(["sprk_lifecycle", familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns]),
+            // FR-14 (task 023): the lifecycle and the ST.27 state and stage are derived from the stage, never written directly.
+            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber]),
+            MappingProtectedColumns = Columns([.. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns]),
+            // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
+            // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
+            // change only through the typed key-field change. The create takes them all.
             FixedAfterCreateColumns = Columns(
             [
                 IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn, IpIdentity.FilingTypeColumn,
                 IpIdentity.ApplicationNumberColumn, IpIdentity.InternationalNumberColumn, .. IpIdentity.DerivedColumns,
                 IpFamilyInvariant.FamilyColumn, familyStamp, .. rightAccessColumns,
+                IpClassificationRules.StageColumn, IpStatusRules.ClosedReasonColumn, IpClassificationRules.ParentColumn,
+                .. IpClassificationRules.FactColumns.Values,
             ]),
             // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the allocator.
             PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpReferenceNumberAllocator.Rule],
