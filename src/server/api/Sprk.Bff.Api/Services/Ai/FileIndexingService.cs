@@ -196,7 +196,7 @@ public sealed class FileIndexingService : IFileIndexingService
                 && !await _containerResolver.IsDocumentPointerContainerAllowedAsync(
                     request.DocumentId, request.DriveId, request.ItemId, cancellationToken))
             {
-                return FileIndexingResult.Failed("Document storage could not be verified");
+                return FileIndexingResult.Failed(FileIndexingResult.StorageUnverifiedError);
             }
 
             // Download via app-only authentication

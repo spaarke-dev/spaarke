@@ -2615,6 +2615,106 @@
     },
     {
       "caseId": "GU-153",
+      "family": "list-tasks",
+      "ucId": "UC-H-1",
+      "channel": "text",
+      "utterance": "what are my open tasks?",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.ListTasks constant (added by fix/ai-catalog-boot-drift; the Binding row was already live, spaarkeai-assistant-enhancements-r1 task 050). A surface_launch Binding: dispatch opens the My Tasks workspace grid tab client-side. Dedicated routing and view-vs-create coverage lives in AssistantEnhancementsR1EvalTests.cs (assistant-r1-eval-cases.json) and AssistantEnhancementsR4EvalTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "assistant-chat" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "list-tasks",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-154",
+      "family": "create-todo",
+      "ucId": "UC-H-1",
+      "channel": "text",
+      "utterance": "add a to-do for me to review the indemnity clause by Friday",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.CreateTodo constant (added by fix/ai-catalog-boot-drift; the Binding row was already live, spaarkeai-assistant-enhancements-r1 task 002). A surface_launch Binding: dispatch opens the sprk_todo form client-side, which owns the write. Dedicated routing and to-do-vs-task disambiguation coverage lives in AssistantEnhancementsR1EvalTests.cs (assistant-r1-eval-cases.json); this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "assistant-chat" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "create-todo",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-155",
+      "family": "create-project",
+      "ucId": "UC-B-6",
+      "channel": "text",
+      "utterance": "create a project from this file",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.CreateProject constant (added by fix/ai-catalog-boot-drift; the Binding row was already live, spaarkeai-assistant-enhancements-r1 UAT1). The project analogue of create-matter (UC-B-6): a surface_launch Binding whose drafted proposal pre-seeds the Create Project wizard, which owns the write. Dedicated routing and matter-vs-project coverage lives in AssistantEnhancementsR1EvalTests.cs (assistant-r1-eval-cases.json); this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "assistant-chat" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "create-project",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-156",
+      "family": "compose-make-concise",
+      "ucId": "UC-G-2",
+      "channel": "click",
+      "utterance": "Compose toolbar: Make more concise on a selected clause",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.ComposeMakeConcise constant (added by fix/ai-catalog-boot-drift; the Binding row was already in sprk_playbookconsumer-rows.json, ai-advanced-capabilities-nda-r1). A compose-disposition Click-path Binding that returns a pending track-change on the selection. Dedicated coverage lives in the Compose toolbar tests (ComposeAiToolbar.test.tsx) and ComposeEditActionAnchorContractSeamTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "compose-workspace" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "compose-make-concise",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-157",
+      "family": "compose-rewrite-instruction",
+      "ucId": "UC-G-2",
+      "channel": "click",
+      "utterance": "Compose toolbar: Describe a change on a selected clause, with a free-text instruction",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.ComposeRewriteInstruction constant (added by fix/ai-catalog-boot-drift; the Binding row was already in sprk_playbookconsumer-rows.json, ai-advanced-capabilities-nda-r1). A compose-disposition Click-path Binding that takes the selection plus an instruction slot and returns a pending track-change. Dedicated coverage lives in the Compose toolbar tests (ComposeAiToolbar.test.tsx, ComposeEditor.describeChangeHotkey.test.tsx) and ComposeEditActionAnchorContractSeamTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "compose-workspace" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "compose-rewrite-instruction",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-158",
       "family": "agreement-position-plan",
       "ucId": "UC-D-3",
       "channel": "event",
@@ -2634,12 +2734,12 @@
       }
     },
     {
-      "caseId": "GU-154",
+      "caseId": "GU-159",
       "family": "agreement-redline-summary",
       "ucId": "UC-D-3",
       "channel": "event",
       "utterance": "the contracts redline summary asks for one rating and one short line per substantive change of a counterparty's markup, against the signed-in attorney's compiled positions for one side (specialist-legal-agents-contracts-r2 task 021, FR-18)",
-      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementRedlineSummary constant (added by specialist-legal-agents-contracts-r2 task 021). A Linear AI Consumer, same shape as GU-153 agreement-position-plan: invoked server-side through IAgreementAi.SummarizeRedlineAsync (the agreement-redline-summary Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiRedlineSummarySeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementRedlineSummaryActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementRedlineSummary constant (added by specialist-legal-agents-contracts-r2 task 021). A Linear AI Consumer, same shape as GU-158 agreement-position-plan: invoked server-side through IAgreementAi.SummarizeRedlineAsync (the agreement-redline-summary Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiRedlineSummarySeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementRedlineSummaryActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
       "context": { "surface": "mcp-contract-review" },
       "expected": {
         "outcomeClass": "dispatch",
@@ -2654,12 +2754,12 @@
       }
     },
     {
-      "caseId": "GU-155",
+      "caseId": "GU-160",
       "family": "agreement-key-terms",
       "ucId": "UC-D-3",
       "channel": "event",
       "utterance": "the contracts key-term extraction asks for one cell per requested column (state, value, quote, clause, rating for a topic column) from one agreement's text (specialist-legal-agents-contracts-r2 task 022, FR-19)",
-      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementKeyTerms constant (added by specialist-legal-agents-contracts-r2 task 022). A Linear AI Consumer, same shape as GU-154 agreement-redline-summary: invoked server-side through IAgreementAi.ExtractKeyTermsAsync (the agreement-key-terms Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiKeyTermsSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementKeyTermsActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementKeyTerms constant (added by specialist-legal-agents-contracts-r2 task 022). A Linear AI Consumer, same shape as GU-159 agreement-redline-summary: invoked server-side through IAgreementAi.ExtractKeyTermsAsync (the agreement-key-terms Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiKeyTermsSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementKeyTermsActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
       "context": { "surface": "mcp-contract-review" },
       "expected": {
         "outcomeClass": "dispatch",
@@ -2674,12 +2774,12 @@
       }
     },
     {
-      "caseId": "GU-156",
+      "caseId": "GU-161",
       "family": "agreement-obligations",
       "ucId": "UC-D-3",
       "channel": "event",
       "utterance": "the contracts obligation extraction proposes the obligations and deadlines one agreement's text states, each with a verified quote and a due date only when the agreement states one (specialist-legal-agents-contracts-r2 task 023 part A, FR-20)",
-      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementObligations constant (added by specialist-legal-agents-contracts-r2 task 023 part A). A Linear AI Consumer, same shape as GU-155 agreement-key-terms: invoked server-side through IAgreementAi.ExtractObligationsAsync (the agreement-obligations Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiObligationsSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementObligationsActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.AgreementObligations constant (added by specialist-legal-agents-contracts-r2 task 023 part A). A Linear AI Consumer, same shape as GU-160 agreement-key-terms: invoked server-side through IAgreementAi.ExtractObligationsAsync (the agreement-obligations Action run through IActionRunner), never chat/loop-projected and never Click-dispatched (the Binding carries no tool description, surfaces or chips). Dedicated coverage lives in tests/integration/seam/Intake/AgreementAiObligationsSeamTests.cs, and the Action mirror contract in tests/integration/contract/Catalog/AgreementObligationsActionContractTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
       "context": { "surface": "mcp-contract-review" },
       "expected": {
         "outcomeClass": "dispatch",

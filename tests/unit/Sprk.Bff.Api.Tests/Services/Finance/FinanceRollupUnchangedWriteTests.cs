@@ -181,7 +181,38 @@ public class FinanceRollupUnchangedWriteTests
 
         await Service().RecalculateMatterAsync(MatterId);
 
-        _written.Should().ContainSingle().Which.Should().Equal(new Dictionary<string, object?> { ["sprk_pendingspend"] = 0m });
+        _written.Should().ContainSingle().Which.Should().Equal(
+            new Dictionary<string, object?> { ["sprk_pendingspend"] = 0m, ["sprk_pendinginvoicecount"] = 0 },
+            "task 205: the count of no pending invoice is 0, written with the value");
+    }
+
+    [Fact]
+    public async Task Recalculate_StoredPendingSpendHeld_ButTheStoredCountDiffers_WritesThePendingPatchWithBoth()
+    {
+        // Task 205: the unchanged-value skip covers the count as well as the amount; a stale count alone is a change.
+        await Service().RecalculateMatterAsync(MatterId);
+        _stored = StoredAfter(_written);
+        _stored["sprk_pendinginvoicecount"] = 5;
+        _written.Clear();
+
+        await Service().RecalculateMatterAsync(MatterId);
+
+        _written.Should().ContainSingle().Which.Should().Equal(
+            new Dictionary<string, object?> { ["sprk_pendingspend"] = 0m, ["sprk_pendinginvoicecount"] = 0 });
+    }
+
+    [Fact]
+    public async Task Recalculate_StoredCountEmpty_ButPendingSpendHeld_WritesThePendingPatchWithBoth()
+    {
+        // Task 205: an environment/row that has the value but never got the count (null) is written, not skipped.
+        await Service().RecalculateMatterAsync(MatterId);
+        _stored = StoredAfter(_written);
+        _stored.Attributes.Remove("sprk_pendinginvoicecount");
+        _written.Clear();
+
+        await Service().RecalculateMatterAsync(MatterId);
+
+        _written.Should().ContainSingle().Which.Should().ContainKey("sprk_pendinginvoicecount").WhoseValue.Should().Be(0);
     }
 
     [Fact]

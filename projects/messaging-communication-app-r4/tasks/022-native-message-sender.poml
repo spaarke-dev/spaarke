@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Native Message sender behind ICommunicationChannelSender (FR-15)</title>
+    <phase>3 Transport (ACS retirement)</phase>
+    <gate>after 021 (ADR-046 amendment merged or in the same PR) AND task 004 merged to master</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; replaces a production channel sender (.cs) on the Message send path; high-risk in the Risk Register (thread targeting).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Architectural change to the message transport behind an existing seam; thread targeting without an ACS thread id is the plan's top transport risk.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sequential: edits SendMessageAsync after 004 merges; 023 and 024 depend on it.</parallel-reason>
+    <deps>021, 004</deps>
+    <tags>bff-api, backend, migration, unit-test</tags>
+    <estimated-effort>1-1.5 days</estimated-effort>
+  </metadata>
+
+  <prompt>Replace MessagingChannelSender with a Spaarke-native Message sender behind the existing ICommunicationChannelSender seam: a Message send persists through the existing pipeline (BuildMessageDataverseRecordAsync → create → thread → enrichment → participant index → Direct owner → communication-arrived) with no external transport, extending the "same pipeline, no send" path PostToRecordThreadAsync (CommunicationService.cs:2340) already uses. A send with no ACS configured succeeds.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke communication send pipeline, channel seams (ADR-045) and the amended ADR-046.</role>
+  <goal>Messages send and land in the correct thread with no ACS dependency; 001's characterization tests pass unchanged except the ACS-named ones; attachments (004/005) still work.</goal>
+
+  <context>
+    <background>spec.md FR-15; design.md §12.5; notes/acs-transport-assessment.md (owner-confirmed) gives the thread-targeting replacement for MessagingThreadKeyStrategy and the removal order. Thread rule: request.ThreadId when given, else the record's default thread or the Direct pair thread. ACS code is NOT deleted here (task 023); this task stops calling it for Message sends.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/CommunicationChannelDispatcher.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/NativeMessageChannelSender.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/NativeMessageChannelSenderTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/ICommunicationChannelSender.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/MessagingChannelSender.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Communication/Threads/MessagingThreadKeyStrategy.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceMessageSendCharacterizationTests.cs</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">ADR-046 amendment (merged before or with this PR).</dependency>
+      <dependency task="004" status="pending">Attachment send step merged to master (both edit SendMessageAsync; serialized).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-045">The native sender sits behind the existing ICommunicationChannelSender seam and the existing dispatcher; no new seam, no new endpoint, one send path.</constraint>
+    <constraint source="ADR-046 (as amended by 021)">Every message persists as sprk_communication; enrichment and thread assignment stay best-effort and non-fatal; no native Teams chat capture.</constraint>
+    <constraint source="ADR-010">DI: the native sender replaces MessagingChannelSender's registration one-for-one (net zero registrations); no ACS registration is added or required for a Message send.</constraint>
+    <constraint source="ADR-028">No credential construction site is added.</constraint>
+    <constraint source="project">If the native send is the "same pipeline, no send" step with nothing left for a sender class to do, prefer removing the sender call for Messages over creating NativeMessageChannelSender.cs; record which option was taken and why (the new file is created only if the seam needs an implementation).</constraint>
+    <constraint source="project">Thread targeting follows notes/acs-transport-assessment.md exactly: request.ThreadId, else the record's default thread, else the Direct pair thread.</constraint>
+    <constraint source="NFR-03">No document ids, URLs or SAS links in any payload (unchanged from 004).</constraint>
+    <constraint source="root CLAUDE.md §10 / .claude/constraints/bff-extensions.md">PR Placement Justification (same send pipeline minus a transport; no ADR-052 signal); publish size vs a fresh origin/master build (expected about 0 MB; 60 MB stop); /conflict-check before the PR (CommunicationService.cs shared with word-add-in-r1, field-mapping-r1, uac-r2). uac-r2 reviews the PR (access-related).</constraint>
+    <constraint source="NFR-08">No deploys from this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/service-registration.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/adr/ADR-045-communication-architecture.md</file>
+      <file>.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-024-polymorphic-resolver-pattern.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/communication-service-architecture.md</file>
+      <file>projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </files>
+    <patterns>
+      <pattern name="Same pipeline, no send" location="src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs:2340">PostToRecordThreadAsync writes a message without an external transport; extend this behaviour to internal Message sends.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the assessment's sender section and thread-targeting answer; confirm 004 is on master and rebase onto it.</step>
+    <step order="2">Implement the native send behind the seam (or remove the transport call, per the constraint), replacing MessagingChannelSender's registration.</step>
+    <step order="3">Remove the ACS echo mark and ACS-dependent steps from the Message send path only; leave ACS code in place for task 023.</step>
+    <step order="4">Drop only the "Acs"-named 001 characterization tests; write NativeMessageChannelSenderTests.cs (or the equivalent service tests).</step>
+    <step order="5">Run all BFF unit tests and ArchTests; measure publish size; run /conflict-check.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">If any deviations from plan, document in projects/messaging-communication-app-r4/notes/task-022-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any non-"Acs" characterization test from task 001 must change for the native sender to work, STOP and escalate (root CLAUDE.md §6): that is a behaviour change the spec does not allow.</trigger>
+    <trigger>If the thread-targeting answer in the assessment does not cover a case met in code, STOP and escalate rather than inventing a rule.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row "A message write with no external transport": PostToRecordThreadAsync (CommunicationService.cs:2340); seam ICommunicationChannelSender with MessagingChannelSender; spec.md §11 row "Native Message sender". CAPABILITY-INDEX: cite the communication channel seam row if present.</existing>
+    <extension>Yes: replaces MessagingChannelSender behind the existing seam and extends the existing no-transport path; NativeMessageChannelSender.cs is created only if the seam needs an implementation.</extension>
+    <cost-of-doing-nothing>Messages depend on ACS Chat, which stops on 2028-09-30, and fail today where ACS is not deployed (assessment).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/ ; dotnet test tests/unit/Sprk.Bff.Api.Tests ; dotnet test tests/Spaarke.ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/NativeMessageChannelSenderTests.cs</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-022-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With no Communication:Acs configuration, a Message send succeeds and persists one sprk_communication; no ACS client is constructed (test with ACS options empty).</criterion>
+    <criterion testable="true">Thread targeting: request.ThreadId given → that thread; record with no ThreadId → record default thread; Direct pair → Direct thread (001 tests, unchanged).</criterion>
+    <criterion testable="true">Enrichment, participant index, Direct owner and communication-arrived still run in order (001 call-order test unchanged); an enrichment failure stays non-fatal.</criterion>
+    <criterion testable="true">Attachments: task 004 and 005 tests pass unchanged.</criterion>
+    <criterion testable="true">Only "Acs"-named characterization tests were removed; every other 001 test passes unchanged.</criterion>
+    <criterion testable="true">Negative: an empty Message with no attachments is still refused 400; an unauthorized send is still refused by the filter.</criterion>
+    <criterion testable="true">DI registration count unchanged or lower; no ACS registration is resolved on the Message send path.</criterion>
+    <criterion testable="true">Publish-size delta recorded; /conflict-check recorded; the PR cites the ADR-046 amendment.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>ACS code deletion is task 023; provisioning is 024. The inbound ACS echo path becomes unused after this task and is deleted in 023.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

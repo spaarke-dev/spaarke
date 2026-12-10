@@ -4,7 +4,7 @@
     <title>Re-measure on dev and apply the stop rules</title>
     <phase>4 Deploy, measure, close</phase>
     <gate>after 040</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 4 verification against explicit targets; no code change</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -81,4 +81,7 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-10. Finish 10.5 s / 17.8 s on dev (targets met); send 5.5 s / 8.3 s server; all queued jobs completed on the first attempt. NFR-03 not met: the by-regarding load is CommunicationConversationPanel; owner extended P4 to it (task 035). Results: projects/bff-performance-r1/notes/results-2026-12.md.
+  </notes>
 </task>

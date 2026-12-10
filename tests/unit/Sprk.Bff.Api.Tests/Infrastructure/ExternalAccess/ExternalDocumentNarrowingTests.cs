@@ -138,11 +138,12 @@ public sealed class ExternalDocumentNarrowingTests
     }
 
     [Fact]
-    public async Task LinkedToACommunicationThatDoesNotComeBack_IsHidden()
+    public async Task LinkedToACommunicationThatDoesNotComeBack_IsHiddenAsCommunicationRestricted()
     {
         var doc = Row(Guid.NewGuid(), communication: Guid.NewGuid());
 
-        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+        // Decision B (uac-r2 2026-12-09): a communication row that does not come back is unreadable, so it is a veto.
+        (await Decide(doc)).ReasonFor(doc).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
     }
 
     [Fact]

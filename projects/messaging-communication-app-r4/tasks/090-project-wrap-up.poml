@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Project wrap-up: quality gates, test diet, cleanup, lessons, archive</title>
+    <phase>4 Deploy and UAT (wrap-up)</phase>
+    <gate>after every other task is done</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Project-close task: runs code-review, adr-check and the /test-diet gate over all project code and tests (root CLAUDE.md §7); depends on every task.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting final review and ADR-038 test classification across BFF, shared libraries, PCF and infrastructure changes.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Last task; depends on all others.</parallel-reason>
+    <deps>001, 002, 003, 004, 005, 010, 011, 012, 013, 020, 021, 022, 023, 024, 025, 030, 031</deps>
+    <tags>testing, documentation, devops</tags>
+    <estimated-effort>0.5-1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Close the project: run /code-review and /adr-check on all project code and fix every F-class finding; run /test-diet over the tests this project added or modified; run /repo-cleanup; update README.md and plan.md to Complete; append lessons to notes/lessons-learned.md; verify every task is done; archive with /devops-project-archive.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Project closer responsible for quality gates and documentation.</role>
+  <goal>All quality gates pass with no open F-class finding, tests are reconciled under ADR-038, documentation shows the project Complete, lessons are recorded, and the project is archived.</goal>
+
+  <context>
+    <background>task-create Step 3.7; task-execute Steps 10–11 and the project-close /test-diet gate for 090 tasks (root CLAUDE.md §7). Graduation criteria: README.md. Success criteria: spec.md.</background>
+    <relevant-files>
+      <file role="modify">projects/messaging-communication-app-r4/README.md</file>
+      <file role="modify">projects/messaging-communication-app-r4/plan.md</file>
+      <file role="modify">projects/messaging-communication-app-r4/notes/lessons-learned.md</file>
+      <file role="modify">projects/messaging-communication-app-r4/tasks/TASK-INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="031" status="pending">All other tasks complete (see deps).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="root CLAUDE.md §8.5">Findings are classified F1–F4 / K1–K4 per task-execute Step 9.5; every F-class finding is fixed before archiving; every defect found is fixed in scope or filed with /project-defer-issue-tracking and reported.</constraint>
+    <constraint source="ADR-038">/test-diet classifies every test added or modified by tasks 001–024 as scaffolding (delete) or maintain (keep at a KEEP path); the 001 thread-targeting and call-order characterization tests and the 005 access tests are expected to be maintain-class.</constraint>
+    <constraint source="project">Do not rename or move the project folder; archive with /devops-project-archive (writes .archived).</constraint>
+    <constraint source="project">Lessons go in notes/lessons-learned.md, one per entry with a one-line summary; no central lessons store.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/messaging-communication-app-r4/spec.md</file>
+      <file>projects/messaging-communication-app-r4/README.md</file>
+    </files>
+    <patterns>
+      <pattern name="Project close" location=".claude/skills/task-create/SKILL.md">Step 3.7 wrap-up sequence.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run /code-review and /adr-check on all project code; classify and fix every F-class finding.</step>
+    <step order="2">Run /test-diet for this project; apply its classification.</step>
+    <step order="3">Run /repo-cleanup projects/messaging-communication-app-r4; review and approve removals; archive handoffs.</step>
+    <step order="4">Update README.md (Status Complete, Last Updated, Phase Complete, Progress 100%, Completed Date, all graduation criteria checked, changelog entry) and plan.md (Status Complete; milestones done).</step>
+    <step order="5">Append lessons to notes/lessons-learned.md (corrections and confirmed non-obvious approaches, with why).</step>
+    <step order="6">Verify every task in TASK-INDEX.md is done and run pwsh scripts/check-task-status-drift.ps1; resolve drift from git evidence.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">Run /devops-project-archive.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a graduation criterion cannot be checked (e.g. #3880 never landed or the owner withheld the 031 go), STOP and escalate to the owner rather than marking the project Complete.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">dotnet test (full)</tool>
+    <tool name="npm">jest suites for the changed shared libraries and the PCF</tool>
+    <tool name="terminal">pwsh scripts/check-task-status-drift.ps1</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/messaging-communication-app-r4/README.md</output>
+    <output type="docs">projects/messaging-communication-app-r4/plan.md</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/lessons-learned.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">/code-review and /adr-check have run on all project code with no open F-class finding; every K-class finding is recorded with its class.</criterion>
+    <criterion testable="true">/test-diet has run; scaffolding tests are deleted and maintain tests sit at KEEP paths; the full test suite passes.</criterion>
+    <criterion testable="true">README.md and plan.md show Complete with every graduation criterion checked.</criterion>
+    <criterion testable="true">notes/lessons-learned.md has this project's entries.</criterion>
+    <criterion testable="true">Every TASK-INDEX.md row shows `[done]` (or an owner-approved `[cancelled]`/`[deferred]`); the drift check reports none.</criterion>
+    <criterion testable="true">Negative: the project folder is not renamed or moved; .archived exists after /devops-project-archive.</criterion>
+  </acceptance-criteria>
+
+  <notes>Also confirm #3881 and #3885 are closed or updated, and that ADR-046's amendment is on master.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
