@@ -1273,3 +1273,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Before candidate 73: register `sprk_processingjob` writer-only in RecordTableRules, so generic app-only updates (system-started playbook update nodes) can't reset `modifiedby`.
   - K notes: type 9 not 8; a deleted completed row leaves Undo Pending; the tamper block has no operator surface.
 - **PR #4025 second commit 4b630b712b:** 14 removals declared (gaps PROCESSINGJOB-4025 and APPONLY-AI-4013, pending against 1.3.8.0); -Restore added; -AllowMissing dropped. The script is kept for its all-roles union check. Second Opus pass running.
+- **2026-12-10: PR #4025, second Opus pass: no F findings.**
+  - K2 fixed in 88c83bcac5: the script refuses a root role outside the root business unit. The stale comment was fixed too.
+  - Ks recorded:
+    - restore via Set-FeatureRolePrivileges is root-only;
+    - no Pester harness for the new script's -Restore;
+    - plain `Set-FeatureRolePrivileges.ps1 -Verify` exits 1 on DEV/ACME until both gaps are removed live (use `-Verify -ChangesOnly`);
+    - use ONE tool per environment for the six removals (the new script, for its all-roles union check).
+  - CI not reported yet. Merge needs the owner's go.
