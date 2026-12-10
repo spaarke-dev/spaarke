@@ -60,6 +60,28 @@ internal static class IpPartyRules
     /// <summary>The ownership period's last day; empty while current.</summary>
     internal const string ToDateColumn = "sprk_todate";
 
+    /// <summary>The inventor's order on a link (<c>sprk_sortorder</c>).</summary>
+    internal const string OrderColumn = "sprk_sortorder";
+
+    /// <summary>The inventor a link names.</summary>
+    internal const string InventorColumn = "sprk_inventorid";
+
+    /// <summary>
+    /// Task 035 (DEF-6): the columns of an inventor link the party rules decide on. Fixed after create on the generic update paths;
+    /// <see cref="IpPartyChange"/> changes the ones it takes (not the target: a row is never moved).
+    /// </summary>
+    internal static readonly IReadOnlyList<string> InventorLinkRuleColumns = [FamilyColumn, RightColumn, OrderColumn, ShareColumn];
+
+    /// <summary>Task 035 (DEF-6): the columns of an ownership row the party rules decide on (see <see cref="InventorLinkRuleColumns"/>).</summary>
+    internal static readonly IReadOnlyList<string> OwnershipRuleColumns =
+        [FamilyColumn, RightColumn, OrganizationColumn, ContactColumn, ShareColumn, FromDateColumn, ToDateColumn];
+
+    /// <summary>
+    /// Task 035 (DEF-6): the links already on one right or family, as the caller's reader returns them (<see cref="IpPartyChange.CallerSiblings"/>);
+    /// <c>null</c> when the read failed or was not complete, so the rule that asked fails closed. Exactly one of the two ids is given.
+    /// </summary>
+    internal delegate Task<IReadOnlyList<InventorLink>?> PartySiblings(Guid? familyId, Guid? rightId, CancellationToken ct);
+
     /// <summary>The create path's pre-write rule over <see cref="CheckAsync"/>.</summary>
     internal static readonly PreWriteRule Rule = IpRuleRow.Rule(
         new NamedRule("IpParty", "spaarke-ip-module-r1 task 026: an inventor link or ownership row sits on exactly one right or family, an ownership row names exactly one organisation or contact, a share is within 0 to 100 and an ownership to-date is not before its from-date (FR-13). Inventor order is unique per right or family (a set rule: IpPartyRules.CheckInventorOrders)."),
@@ -79,7 +101,38 @@ internal static class IpPartyRules
         IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return Task.FromResult(PreWriteResult.Of(Refusal(row)));
+        return CheckCoreAsync(row, ct);
+    }
+
+    private static async Task<PreWriteResult> CheckCoreAsync(IpRuleRow row, CancellationToken ct)
+    {
+        if (Refusal(row) is { } refusal)
+            return PreWriteResult.Refuse(refusal);
+
+        // Task 035 (DEF-6): the set rule on a single create or change, over the links the right or family already has. A row with no
+        // reader (onboarding's bulk path, a unit test) leaves the set rule to its caller, as before; a reader that cannot answer
+        // fails closed (never read as "no siblings").
+        if (row.PartySiblings is { } siblings
+            && string.Equals(row.Table, InventorLinkTable, StringComparison.OrdinalIgnoreCase)
+            && row.Number(OrderColumn) is not null)
+        {
+            var family = row.Lookup(FamilyColumn);
+            var right = row.Lookup(RightColumn);
+            var stored = await siblings(family, right, ct).ConfigureAwait(false);
+            if (stored is null)
+            {
+                return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed,
+                    "the inventor links already on this right or family could not be read, so the order could not be checked"));
+            }
+
+            var order = row.Number(OrderColumn)!.Value;
+            var asWritten = new InventorLink(
+                row.SelfId ?? Guid.Empty, row.Lookup(InventorColumn) ?? Guid.Empty, family, right,
+                order is >= int.MinValue and <= int.MaxValue ? (int)order : null);
+            return CheckInventorOrders(stored.Where(l => row.SelfId is null || l.Id != row.SelfId).Append(asWritten));
+        }
+
+        return PreWriteResult.Admit;
     }
 
     private static PreWriteRefusal? Refusal(IpRuleRow row)
