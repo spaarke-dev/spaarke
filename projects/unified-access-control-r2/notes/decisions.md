@@ -1474,3 +1474,16 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Slice C** (70e7f32cea..5cac58521b): no F. StatusIsStored can't be set by a caller; the create refusal is server-only ids; no unnarrowed Decision Record reader.
     - K1/K2/K3 are notes and test-name fixes, plus preferably refusing before the family is created.
   - One fix commit to come; re-check that diff.
+- **2026-12-10: candidate 75 (a1af4ab364) LIVE on dev** on the owner's "Yes deploy" (to the question "Deploy a1af4ab364 to dev?").
+  - Deploy: t0 10:56:46Z; started 11:13:14Z; 44.76 MB; 4 critical files hash-match; health passed.
+  - **GATE PASS:**
+    - 0 5xx and 0 exceptions;
+    - all jobs ran (the census failure is the known accepted dev demo-account reach, every 15 min since 11-23/11-25; see the private handoff notes);
+    - placement heartbeat failed=0;
+    - membership sync jit failed=0, and the new skipped-tables log names sprk_ipfamily and sprk_ipright (#4037 verified live);
+    - AAD 6/0; one 401 (robots);
+    - the sprk_externalrecordaccesses 400 is pre-existing (~15 per 12h since 12-08);
+    - the only boot error is the pre-existing catalog drift.
+  - Rollback 7fc6201c40 (C:/wtdep74).
+  - The rules Official import hold is lifted (owner go in their session).
+- **2026-12-10: PR #4052** (test-only): the OrganizationMembershipReadTests junction-fault control uses the default timeout (a flake ebilling reported). Awaiting CI and the owner's merge go.

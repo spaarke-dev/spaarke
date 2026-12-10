@@ -9,10 +9,10 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. |
-| **Live** | Dev BFF **7fc6201c40 (candidate 74 = 73 + master a575733be4)**, started 2026-12-10 04:27:03Z, GATE PASS. Rollback 98b63bd83c (C:/wtdep73). Live carries the specialist spike and rules-engine 1cf9e2560e (not on master): every candidate = live + master. |
+| **Live** | Dev BFF **a1af4ab364 (candidate 75 = 74 + master b1d87f0342 + rules fdb17f31a3)**, started 2026-12-10 11:13:14Z, GATE PASS. Rollback 7fc6201c40 (C:/wtdep74). Live carries the specialist spike and rules-engine commits not on master: every candidate = live + master. |
 | **#4025** | DONE: merged 18cfb1ac3c; applied on ACME 03:28Z and dev 04:40Z (verify PASS on both). |
 | **#4037** | MERGED b1d87f0342 (closes #3955; #3979 closed as superseded). Goes into candidate 75. |
-| **Candidate 75 (next)** | live 7fc6201c40 + master (incl. #4037 if merged, intake #4038 accepted, #4028 already in) + rules ad658bb682 (only after both passes and the fixes). Needs the owner's build go, then the deploy go. |
+| **Next candidate (76)** | live a1af4ab364 + master (#4019 consolidation needs an access look first) + #4040 (#4044 fix accepted) when merged. Needs the owner build and deploy go. |
 
 ## Gates in flight
 - **Rules ad658bb682 (Official release root owner):** pass 1 (BFF resolver) running; pass 2 (script, role, guards, live DEV state, H7b checklist) running. The DEV team and role already exist (owner go in their session; verified inert and correct). Import held until passes + candidate.
