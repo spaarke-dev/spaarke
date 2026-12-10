@@ -257,6 +257,90 @@ public sealed class DecisionRecordWriterIpCloseTests
         h.Org.Verify(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // ── uac-r2 round 3 F4: nothing else rides on either request (related records are written under the writer's Global grant) ──────
+
+    private static async Task AssertCommitRefusedAndNothingSent(
+        (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) world, IpCloseDecisionRecord record, UpdateRequest update, string mentions)
+    {
+        var ex = (await world.Writer.Invoking(w => w.CommitIpCloseAsync(record, update, default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        ex.Message.Should().Contain(mentions);
+        world.H.Org.Verify(o => o.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        world.H.Created.Should().BeEmpty();
+    }
+
+    private static EntityCollection RelatedRows() => new(new List<Entity> { new("sprk_ipfamily", Guid.NewGuid()) });
+
+    [Fact]
+    public async Task Commit_RefusesRelatedRecordsOnTheRightsUpdate_AndSendsNothing()
+    {
+        var world = World();
+        var record = await world.Writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+        update.Target.RelatedEntities.Add(new Relationship("sprk_ipfamily_sprk_ipright"), RelatedRows());
+
+        await AssertCommitRefusedAndNothingSent(world, record, update, "related");
+    }
+
+    [Fact]
+    public async Task Commit_RefusesRelatedRecordsOnTheDecisionRecordsCreate_AndSendsNothing()
+    {
+        var world = World();
+        var record = await world.Writer.BuildIpCloseDecisionAsync(Close(), default);
+        record.Create.RelatedEntities.Add(new Relationship("sprk_decisionrecord_sprk_ipfamily"), RelatedRows());
+
+        await AssertCommitRefusedAndNothingSent(world, record, RightUpdate(), "related");
+    }
+
+    [Fact]
+    public async Task Commit_RefusesKeyAttributesOnTheRightsUpdate_AndSendsNothing()
+    {
+        var world = World();
+        var record = await world.Writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+        update.Target.KeyAttributes["sprk_name"] = "another right addressed by key"; // the right is addressed by its Id, never by an alternate key
+
+        await AssertCommitRefusedAndNothingSent(world, record, update, "key");
+    }
+
+    [Fact]
+    public async Task Commit_RefusesKeyAttributesOnTheDecisionRecordsCreate_AndSendsNothing()
+    {
+        var world = World();
+        var record = await world.Writer.BuildIpCloseDecisionAsync(Close(), default);
+        record.Create.KeyAttributes["sprk_name"] = "another record addressed by key";
+
+        await AssertCommitRefusedAndNothingSent(world, record, RightUpdate(), "key");
+    }
+
+    [Fact]
+    public async Task Commit_RefusesAnExtraParameterOnTheRightsUpdate_AndSendsNothing()
+    {
+        var world = World();
+        var record = await world.Writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+        update.Parameters["SuppressDuplicateDetection"] = true;
+
+        await AssertCommitRefusedAndNothingSent(world, record, update, "SuppressDuplicateDetection");
+    }
+
+    [Fact]
+    public async Task Commit_AcceptsTheUpdateAsTheStageChangeBuildsIt_WithOnlyTargetAndConcurrencyBehavior()
+    {
+        // must-not-fire: the update the stage route really builds carries exactly these two parameters, no related records, no keys.
+        var (h, writer) = World();
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ExecuteTransactionResponse());
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+
+        update.Parameters.Keys.Should().BeEquivalentTo("Target", "ConcurrencyBehavior");
+        await writer.CommitIpCloseAsync(record, update, default);
+
+        h.Org.Verify(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task Commit_RefusesARecordWhoseCreateIsNotTheDecisionRecordTable()
     {

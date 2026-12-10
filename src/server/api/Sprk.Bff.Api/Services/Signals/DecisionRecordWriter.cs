@@ -2497,6 +2497,16 @@ public sealed class DecisionRecordWriter
                 "An IP close creates only its own Decision Record (the Decision Record table, at the id derived from the right and its version); nothing was written.");
         }
 
+        // uac-r2 round 3 (F4): nothing else rides on either request. Related records on an entity are written by Dataverse as their own rows,
+        // under the writer's grant; a key addresses another row than the Id checked above; an extra request parameter changes what the message does.
+        var carried = IpCloseCarriedExtras(rightUpdate, record.Create);
+        if (carried.Count > 0)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                $"An IP close carries only the right's close columns and its own Decision Record ({string.Join(", ", carried)} is not allowed); nothing was written.");
+        }
+
         try
         {
             await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct).ConfigureAwait(false);
@@ -2524,6 +2534,28 @@ public sealed class DecisionRecordWriter
         }
 
         _logger.LogInformation("Decision Record {RecordId} written with the close of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+    }
+
+    /// <summary>The request parameters an IP close's update may carry: its target and the version condition (what the stage route builds).</summary>
+    private static readonly string[] IpCloseUpdateParameters = ["Target", "ConcurrencyBehavior"];
+
+    /// <summary>uac-r2 round 3 (F4): what <paramref name="rightUpdate"/> or the record's <paramref name="create"/> carries beyond the close: related
+    /// records or alternate keys on either entity (the right is addressed by its Id, the record by its derived Id), and any request parameter other
+    /// than <see cref="IpCloseUpdateParameters"/>. The create REQUEST is built inside <see cref="CommitIpCloseAsync"/> (one <c>newobj</c>, IL-pinned)
+    /// with only its target, so its parameters are not the caller's to set. Names only, never values (ADR-015). Empty when nothing extra rides along.</summary>
+    internal static IReadOnlyList<string> IpCloseCarriedExtras(UpdateRequest rightUpdate, Entity create)
+    {
+        var extras = new List<string>();
+        if (rightUpdate.Target.RelatedEntities.Count > 0)
+            extras.Add("related records on the right");
+        if (create.RelatedEntities.Count > 0)
+            extras.Add("related records on the Decision Record");
+        if (rightUpdate.Target.KeyAttributes.Count > 0)
+            extras.Add("a key on the right");
+        if (create.KeyAttributes.Count > 0)
+            extras.Add("a key on the Decision Record");
+        extras.AddRange(rightUpdate.Parameters.Keys.Where(k => !IpCloseUpdateParameters.Contains(k, StringComparer.Ordinal)).Select(k => $"the parameter {k}"));
+        return extras;
     }
 
     /// <summary>The right's primary key column: allowed on the close's update only when it names the update's own right.</summary>
