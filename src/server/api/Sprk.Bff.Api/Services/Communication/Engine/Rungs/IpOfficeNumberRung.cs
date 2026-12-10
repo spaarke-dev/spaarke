@@ -123,11 +123,15 @@ public sealed class IpOfficeNumberRung : IAssociationRung
             .ToList();
     }
 
-    /// <summary>True when the right or its family is secure; a right without a family counts as secure (it cannot be placed), and a failed read propagates.</summary>
+    /// <summary>
+    /// True unless the right AND its family are explicitly not secure. A flag that comes back absent (a masked column) counts as secure,
+    /// as does a right without a family (it cannot be placed): the storage resolver refuses both (<c>secure_flag_unreadable</c>), and a
+    /// proposal that storage then refuses would lose the mail. A failed read propagates.
+    /// </summary>
     private async Task<bool> IsSecureAsync(Guid rightId, CancellationToken ct)
     {
         var right = await _entities.RetrieveAsync(RightTable, rightId, ["sprk_issecure", "sprk_familyid"], ct).ConfigureAwait(false);
-        if (right.GetAttributeValue<bool?>("sprk_issecure") == true)
+        if (right.GetAttributeValue<bool?>("sprk_issecure") != false)
         {
             return true;
         }
@@ -138,6 +142,6 @@ public sealed class IpOfficeNumberRung : IAssociationRung
         }
 
         var familyRow = await _entities.RetrieveAsync(FamilyTable, family.Id, ["sprk_issecure"], ct).ConfigureAwait(false);
-        return familyRow.GetAttributeValue<bool?>("sprk_issecure") == true;
+        return familyRow.GetAttributeValue<bool?>("sprk_issecure") != false;
     }
 }

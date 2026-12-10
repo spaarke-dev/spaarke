@@ -57,7 +57,12 @@ public static class IpOfficeNumberExtractor
         @"(?<![A-Za-z0-9])(?<num>PCT[ \t]*/[ \t]*[A-Z]{2}[ \t]*\d{2,4}[ \t]*/[ \t]*\d{4,7})(?![\d])",
         Options, Timeout);
 
-    private static readonly Regex InternationalWord = new(@"\b(?:ir|int)\b", Options, Timeout);
+    /// <summary>
+    /// The kind code that follows a printed number (<c>B2</c>, <c>A1</c>, or a letter attached to it), anchored at the end of the number; a bare letter after a space is a word ("A copy"), not a code. A <c>B</c> code is a granted
+    /// patent (a registration number); an <c>A</c> code is a PUBLICATION number, which no right stores, so it is never matched (a cited
+    /// third-party document or a publication notice must not file to the firm's right with the same digits).
+    /// </summary>
+    private static readonly Regex KindCode = new(@"\G(?:[ \t]?(?<k>[AB])[1-9]|(?<k>[AB]))(?![A-Za-z0-9])", Options, Timeout);
 
     private static readonly Regex DateShape = new(
         @"^(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}[/.-]\d{1,2}[/.-]\d{1,2})$",
@@ -144,9 +149,10 @@ public static class IpOfficeNumberExtractor
                 }
 
                 var office = m.Groups["office"].Value == "U.S." ? "US" : m.Groups["office"].Value;
-                if (knownOfficeCodes.Contains(office) && IsNumber(m.Groups["num"].Value))
+                if (knownOfficeCodes.Contains(office) && IsNumber(m.Groups["num"].Value)
+                    && Refine(scan, m.Groups["num"], office, KindOf(m.Groups["label"].Value)) is (true, var kind))
                 {
-                    found.Add((m.Index, new IpOfficeNumberCandidate(office, m.Groups["num"].Value, KindOf(m.Groups["label"].Value))));
+                    found.Add((m.Index, new IpOfficeNumberCandidate(office, m.Groups["num"].Value, kind)));
                 }
             }
 
@@ -154,9 +160,10 @@ public static class IpOfficeNumberExtractor
             {
                 foreach (Match m in LabelledNumber.Matches(scan))
                 {
-                    if (IsNumber(m.Groups["num"].Value))
+                    if (IsNumber(m.Groups["num"].Value)
+                        && Refine(scan, m.Groups["num"], senderOffice, KindOf(m.Groups["label"].Value)) is (true, var kind))
                     {
-                        found.Add((m.Index, new IpOfficeNumberCandidate(senderOffice, m.Groups["num"].Value, KindOf(m.Groups["label"].Value))));
+                        found.Add((m.Index, new IpOfficeNumberCandidate(senderOffice, m.Groups["num"].Value, kind)));
                     }
                 }
             }
@@ -181,6 +188,35 @@ public static class IpOfficeNumberExtractor
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Whether a printed number is kept, and the kind it is matched as. A trailing <c>A</c> kind code (a publication number) drops it; a
+    /// <c>B</c> code makes an unlabelled number a registration; an unlabelled US number printed as <c>NN/NNN,NNN</c> is an application
+    /// (a patent number has no slash). Any other unlabelled number keeps the unnarrowed (null) kind.
+    /// </summary>
+    private static (bool Keep, IpNumberKind? Kind) Refine(string scan, Group number, string office, IpNumberKind? labelled)
+    {
+        var code = KindCode.Match(scan, number.Index + number.Length);
+        if (code.Success)
+        {
+            if (code.Groups["k"].Value == "A")
+            {
+                return (false, null);
+            }
+
+            if (labelled is null)
+            {
+                return (true, IpNumberKind.Registration);
+            }
+        }
+
+        if (labelled is null && office == "US" && number.Value.Contains('/', StringComparison.Ordinal))
+        {
+            return (true, IpNumberKind.Application);
+        }
+
+        return (true, labelled);
     }
 
     private static bool IsNumber(string printed) =>

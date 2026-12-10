@@ -4,7 +4,7 @@
     <title>Inbound office-mail rung: match office + normalised number to a right (FR-18)</title>
     <phase>1 Patents end to end (regarding)</phase>
     <gate>032 and 020 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies IncomingAssociationResolver (.cs) with tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -100,4 +100,6 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+
+  <notes>Completed 2026-12-10, branch ip-r1/task-033. New: IpRightNumberMatcher (the one matcher), IpNumberNormalizer.NormaliseForOffice (office-aware overload on the one normaliser), IpOfficeNumberExtractor, IpOfficeNumberRung (RungKind.IpOfficeNumber, order 1; 0.90 for one right, 1.0 for several so the ladder reports Ambiguous and writes nothing; a secure or unreadable-flag family's right is not proposed). sprk_ipright added to the default CoreWritableEntities; resolver-local IP regarding supplement until 032b (DEF-21). ADR-015 fix: the resolver no longer logs the target's name. Review fixes: cited third-party numbers (B/A kind codes) and an absent secure flag. Open for owners: a matter-thread reply naming two rights now reports Ambiguous (decision in notes), App Settings override of CoreWritableEntities, review-UI label. Details and deferred items: notes/task-033-notes.md. rework: fix-round-1 task 033</notes>
 </task>

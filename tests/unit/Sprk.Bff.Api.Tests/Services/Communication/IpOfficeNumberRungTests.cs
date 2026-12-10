@@ -34,6 +34,8 @@ public class IpOfficeNumberRungTests
     private readonly List<string> _queriedTables = [];
     private readonly HashSet<Guid> _secureFamilies = [];
     private readonly CapturingLogger<IncomingAssociationResolver> _resolverLog = new();
+    private readonly CapturingLogger<IpRightNumberMatcher> _matcherLog = new();
+    private readonly CapturingLogger<IpOfficeNumberRung> _rungLog = new();
 
     private sealed record FakeRight(
         Guid Id, Guid Office, string? App = null, string? Intl = null, string? Reg = null,
@@ -127,8 +129,8 @@ public class IpOfficeNumberRungTests
 
     private IpOfficeNumberRung NewRung()
     {
-        var matcher = new IpRightNumberMatcher(_dv.Object, Mock.Of<ILogger<IpRightNumberMatcher>>());
-        return new IpOfficeNumberRung(matcher, _dv.Object, Mock.Of<ILogger<IpOfficeNumberRung>>());
+        var matcher = new IpRightNumberMatcher(_dv.Object, _matcherLog);
+        return new IpOfficeNumberRung(matcher, _dv.Object, _rungLog);
     }
 
     private static NormalizedMessage Mail(string? body, string? subject = "Notice", string? from = "docketing@example.com") =>
@@ -249,6 +251,70 @@ public class IpOfficeNumberRungTests
     }
 
     [Fact]
+    public async Task ASecureFlagThatComesBackAbsent_IsTreatedAsSecure_NothingIsProposed()
+    {
+        // A masked column reads as absent. The storage resolver refuses it (secure_flag_unreadable), so a proposal would lose the mail.
+        var maskedRight = AddRight(UsOffice, app: "17123456");
+        _dv.Setup(d => d.RetrieveAsync("sprk_ipright", maskedRight.Id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_ipright", maskedRight.Id) { ["sprk_familyid"] = new EntityReference("sprk_ipfamily", FamilyId) });
+        var maskedFamilyRight = AddRight(UsOffice, app: "18200001");
+        var maskedFamily = Guid.NewGuid();
+        _dv.Setup(d => d.RetrieveAsync("sprk_ipfamily", maskedFamily, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_ipfamily", maskedFamily));
+        _dv.Setup(d => d.RetrieveAsync("sprk_ipright", maskedFamilyRight.Id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_ipright", maskedFamilyRight.Id)
+            {
+                ["sprk_issecure"] = false,
+                ["sprk_familyid"] = new EntityReference("sprk_ipfamily", maskedFamily),
+            });
+
+        (await Evaluate(Mail("US 17/123,456"))).Should().BeEmpty();
+        (await Evaluate(Mail("US 18/200,001"))).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("The examiner cited US 12,345,678 B2 against the claims.")]          // a granted patent is a registration number
+    [InlineData("See also US 12,345,678 B1")]
+    [InlineData("Published as US 12345678 A1 last year.")]                            // a publication number is stored by no right
+    [InlineData("Prior art JP 2023-123456 A was cited.")]
+    public async Task ACitedThirdPartyDocument_DoesNotFileToARightWithTheSameDigits(string body)
+    {
+        AddRight(UsOffice, app: "12345678");
+        AddRight(new Guid("00000000-0000-0000-0000-0000000000aa"), app: "2023123456");
+
+        (await Evaluate(Mail(body))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnApplicationNumberPrintedWithItsSlash_AndAWordAfterIt_IsStillMatched()
+    {
+        var us = AddRight(UsOffice, app: "17123456");
+
+        // "A copy" is a word, not an A kind code; the slash is what marks a US application number.
+        (await Evaluate(Mail("Please see US 17/123,456 A copy of the action is attached."))).Should().ContainSingle().Which.Target!.Id.Should().Be(us.Id);
+    }
+
+    [Fact]
+    public async Task AnAmbiguousPair_IsAmbiguous_AtAHighTenantThreshold()
+    {
+        // Each candidate alone is 0.90, below a 0.95 threshold: the pair must still reach it (1.0) or it would read as two weak suggestions.
+        AddRight(EpOffice, app: "EP250001007");
+        AddRight(EpOffice, app: "EP250001007");
+        var resolver = new IncomingAssociationResolver(
+            new IAssociationRung[] { NewRung() },
+            _dv.Object, _dv.Object, AssociationTestSupport.Mapper(threshold: 0.95),
+            Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
+            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
+            _resolverLog);
+
+        await resolver.ResolveAsync(CommunicationId, Mail("EP25000100.7"), new AssociationContext(), CancellationToken.None);
+
+        var fields = WrittenFields();
+        ((OptionSetValue)fields["sprk_associationstatus"]).Value.Should().Be(AssociationStatusCodes.Ambiguous);
+        fields.Should().NotContainKey("sprk_regardingipright");
+    }
+
+    [Fact]
     public async Task WhenTheOfficeListCannotBeRead_NothingIsProposed_AndItIsNotReadAgainForEveryEmail()
     {
         // A BFF deployed ahead of the IP schema (no sprk_st3code column) must not fault, or query, on every inbound email.
@@ -363,7 +429,9 @@ public class IpOfficeNumberRungTests
         await NewResolver().ResolveAsync(CommunicationId, Mail("US 17/123,456"), new AssociationContext(), CancellationToken.None);
 
         _resolverLog.Entries.Should().NotBeEmpty();
-        _resolverLog.Entries.Should().NotContain(e => e.Message.Contains(InventionTitle) || e.Message.Contains("123,456") || e.Message.Contains("17123456"));
+        var all = _resolverLog.Entries.Concat(_matcherLog.Entries).Concat(_rungLog.Entries).ToList();
+        all.Should().NotContain(e => e.Message.Contains(InventionTitle) || e.Message.Contains("123,456") || e.Message.Contains("17123456")
+            || e.Message.Contains("P2026-0001-US01"));
     }
 
     [Fact]
