@@ -4363,7 +4363,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ? new PreparedAttachments([], [])
             : await DownloadAndBuildAttachmentsAsync(
                 sent.Select(a => a.DocumentId).ToArray(), communicationId.ToString(), ct,
-                pinnedVersionIds: sent.Select(a => a.VersionId).ToArray());
+                pinned: sent);
 
     /// <summary>
     /// Task 020 (review fix F4): the attachment copies of a sent email's post-send archive (<c>ArchiveToSpe</c>), on
@@ -4982,7 +4982,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         var job = CommunicationPostSendJobHandler.CreateJob(
             PostSendPayloadFor(
                 communicationId, archive, request, requestedByObjectId, senderSystemUserId,
-                attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId)).ToArray()),
+                attachmentSources?.Select(s => new CommunicationPostSendAttachment(s.DocumentId, s.VersionId, s.ItemId)).ToArray()),
             correlationId);
 
         using var timeout = new CancellationTokenSource(PostSendEnqueueTimeout);
@@ -5249,8 +5249,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>The source document an attachment's bytes were read from: its <c>sprk_document</c> id and the drive its
     /// row points at (already verified by task 166's pointer check on the download). bff-performance-r1 task 020 (review fix,
     /// #archive-pin): <paramref name="VersionId"/> is the file version the bytes are, when the download recorded or was pinned to
-    /// one; null otherwise.</summary>
-    private sealed record OutboundAttachmentSource(string DocumentId, string DriveId, string? VersionId = null);
+    /// one; null otherwise. Issue #4044: <paramref name="ItemId"/> is the drive item the row pointed at when those bytes were read
+    /// (version labels such as "1.0" are not unique across files, so the version alone does not name the file).</summary>
+    private sealed record OutboundAttachmentSource(string DocumentId, string DriveId, string? VersionId = null, string? ItemId = null);
 
     /// <summary>The attachments a send transmits, index-aligned with the source documents they were read from.</summary>
     private sealed record PreparedAttachments(
@@ -5340,15 +5341,16 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// records the file version of each attachment it reads (<see cref="OutboundAttachmentSource.VersionId"/>), so the job archives
     /// exactly those bytes. The version is read before and after the download; when it moved meanwhile, or cannot be read, none is
     /// recorded (the send is never failed for it; the job then raises the archive bell).</param>
-    /// <param name="pinnedVersionIds">Task 020 (review fix): the post-send job reads, index-aligned, exactly these versions
+    /// <param name="pinned">Task 020 (review fix): the post-send job reads, index-aligned, exactly these versions
     /// (<see cref="ReadPinnedVersionAsync"/>). The send already applied the size limit to these bytes, so it is not applied again
-    /// against today's file size.</param>
+    /// against today's file size. Issue #4044: each pin also names the drive item the send read; a document row that points at another
+    /// item now, or a pin that recorded none, is refused (409 <see cref="AttachmentVersionUnavailableCode"/>) before any byte is read.</param>
     private async Task<PreparedAttachments> DownloadAndBuildAttachmentsAsync(
         string[] attachmentDocumentIds,
         string correlationId,
         CancellationToken ct,
         bool recordVersions = false,
-        IReadOnlyList<string?>? pinnedVersionIds = null)
+        IReadOnlyList<CommunicationPostSendAttachment>? pinned = null)
     {
         // Validate count limit
         if (attachmentDocumentIds.Length > MaxAttachmentCount)
@@ -5404,7 +5406,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 throw new SdapProblemException(
                     code: "ATTACHMENT_LOOKUP_FAILED",
                     title: "Attachment Lookup Failed",
-                    detail: $"Failed to load Dataverse record for document '{sprkDocumentId}': {ex.Message}",
+                    detail: $"Failed to load Dataverse record for document '{sprkDocumentId}'.", // the exception text stays in the log (#4044)
                     statusCode: 502,
                     extensions: new Dictionary<string, object>
                     {
@@ -5468,6 +5470,20 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     });
             }
 
+            // Issue #4044: the pin names the file the send read. A row that points at another item now (or a pin that recorded none) is
+            // refused here, after the container and row checks above and before any metadata or byte is read: a version label such as
+            // "1.0" is not unique across files, so the version alone must never choose the file.
+            var recordedItemId = pinned is not null && i < pinned.Count ? pinned[i].DriveItemId : null;
+            if (pinned is not null && !string.Equals(recordedItemId, itemId, StringComparison.Ordinal))
+            {
+                _logger.LogWarning(
+                    "The sent attachment is not read: document {SprkDocumentId} points at item {CurrentItemId}, the send read item {SentItemId} " +
+                    "(a null id: none was recorded) | CorrelationId: {CorrelationId}",
+                    sprkDocumentId, itemId, recordedItemId, correlationId);
+                throw PinUnavailable(
+                    "The file of an attachment is no longer the file that was sent.", sprkDocumentId, correlationId, i);
+            }
+
             // Get file metadata for name and size
             FileHandleDto? metadata;
             try
@@ -5484,7 +5500,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 throw new SdapProblemException(
                     code: "ATTACHMENT_DOWNLOAD_FAILED",
                     title: "Attachment Download Failed",
-                    detail: $"Failed to retrieve metadata for document '{itemId}': {ex.Message}",
+                    detail: $"Failed to retrieve metadata for document '{itemId}'.", // the exception text stays in the log (#4044)
                     statusCode: 502,
                     extensions: new Dictionary<string, object>
                     {
@@ -5511,7 +5527,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             // Track total size and validate before downloading content
             totalSize += metadata.Size ?? 0;
-            if (pinnedVersionIds is null && totalSize > MaxTotalAttachmentSizeBytes)
+            if (pinned is null && totalSize > MaxTotalAttachmentSizeBytes)
             {
                 throw new SdapProblemException(
                     code: "ATTACHMENT_LIMIT_EXCEEDED",
@@ -5529,9 +5545,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             }
 
             // bff-performance-r1 task 020 (review fix, #archive-pin): the post-send job reads exactly the version the send recorded.
-            if (pinnedVersionIds is not null)
+            if (pinned is not null)
             {
-                var pinnedVersionId = i < pinnedVersionIds.Count ? pinnedVersionIds[i] : null;
+                var pinnedVersionId = pinned[i].VersionId; // i < pinned.Count: the item check above refused any other index
                 var pinnedBytes = await ReadPinnedVersionAsync(
                     speFileStore, sprkDocumentId, driveId, itemId, pinnedVersionId, correlationId, i, ct);
                 attachments.Add(new ChannelAttachment
@@ -5563,7 +5579,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 throw new SdapProblemException(
                     code: "ATTACHMENT_DOWNLOAD_FAILED",
                     title: "Attachment Download Failed",
-                    detail: $"Failed to download document '{itemId}': {ex.Message}",
+                    detail: $"Failed to download document '{itemId}'.",
                     statusCode: 502,
                     extensions: new Dictionary<string, object>
                     {
@@ -5614,7 +5630,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ContentType = InferContentType(metadata.Name ?? "attachment"),
                 Content = contentBytes
             });
-            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId, versionId));
+            sources.Add(new OutboundAttachmentSource(sprkDocumentId, driveId, versionId, itemId));
 
             _logger.LogDebug(
                 "Attachment {Index}/{Total} prepared | Name: {Name}, Size: {Size} bytes, CorrelationId: {CorrelationId}",
@@ -5627,6 +5643,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         return new PreparedAttachments(attachments, sources);
     }
+
+    /// <summary>The 409 <see cref="AttachmentVersionUnavailableCode"/> refusal of a pinned post-send read (task 020 review fix, #archive-pin;
+    /// issue #4044): the recorded version cannot be read, or the row no longer points at the file the send read. One shape, so the job
+    /// handles both as a permanent refusal (<see cref="CommunicationPostSendJobHandler"/>: the bell at once, no retries).</summary>
+    private static SdapProblemException PinUnavailable(string detail, string documentId, string correlationId, int index) => new(
+        code: AttachmentVersionUnavailableCode,
+        title: "Attachment version unavailable",
+        detail: detail,
+        statusCode: 409,
+        extensions: new Dictionary<string, object>
+        {
+            ["correlationId"] = correlationId,
+            ["failedDocumentId"] = documentId,
+            ["attachmentIndex"] = index
+        });
 
     /// <summary>Task 020 (review fix, #archive-pin): the file's current version id (app-only, SpeFileStore), or null when it cannot be
     /// read. Never fails the send: an unrecorded version keeps the send's post-send work inline (task 021 review fix, #d021).</summary>
@@ -5658,17 +5689,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         SpeFileStore speFileStore, string documentId, string driveId, string itemId, string? versionId, string correlationId, int index,
         CancellationToken ct)
     {
-        SdapProblemException Unavailable(string why) => new(
-            code: AttachmentVersionUnavailableCode,
-            title: "Attachment version unavailable",
-            detail: $"The version of document '{documentId}' that was sent {why}.",
-            statusCode: 409,
-            extensions: new Dictionary<string, object>
-            {
-                ["correlationId"] = correlationId,
-                ["failedDocumentId"] = documentId,
-                ["attachmentIndex"] = index
-            });
+        SdapProblemException Unavailable(string why) =>
+            PinUnavailable($"The version of document '{documentId}' that was sent {why}.", documentId, correlationId, index);
 
         if (string.IsNullOrWhiteSpace(versionId))
             throw Unavailable("was not recorded");
@@ -5696,7 +5718,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "ATTACHMENT_DOWNLOAD_FAILED",
                 title: "Attachment Download Failed",
-                detail: $"Failed to download the sent version of document '{itemId}': {ex.Message}",
+                detail: $"Failed to download the sent version of document '{itemId}'.", // the exception text stays in the log (#4044)
                 statusCode: 502,
                 extensions: new Dictionary<string, object>
                 {
