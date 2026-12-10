@@ -4,7 +4,7 @@
     <title>IP admin endpoints: filing-type rename/hide/suffix, numbering pattern, audited renumber (FR-04, FR-15, FR-27)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>024 and 016 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds BFF endpoints (.cs) with an authorization filter and tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -103,6 +103,8 @@
     <criterion testable="true">BFF builds; tests pass; publish-size delta recorded.</criterion>
     <criterion testable="true">Role names (owner 2026-12-08): the IP roles are 'Spaarke IP User' and 'Spaarke IP Administrator'; any filter on IP roles reads the names from configuration, never a hard-coded 'IP User'.</criterion>
   </acceptance-criteria>
+
+  <notes>Completed 2026-12-10 on branch ip-r1/task-027. See notes/task-027-notes.md. rework: none task 027</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
