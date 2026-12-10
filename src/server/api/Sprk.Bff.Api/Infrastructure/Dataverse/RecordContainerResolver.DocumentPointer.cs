@@ -670,11 +670,15 @@ public sealed partial class RecordContainerResolver
     /// <para><b>Fail closed.</b> An unreadable row, a link whose resolution throws (an ambiguous or unreadable ancestor,
     /// a secure record with no container) or no derivable container is NOT decided; the strict rule refuses and the
     /// migration reports it.</para>
-    /// <para><b>IP links</b> (spaarke-ip-module-r1 task 030, uac-r2 C1/C2): <c>sprk_relatedipfamily</c> (a root) and
-    /// <c>sprk_relatedipright</c> (an intermediate) are resolved like every other link, and the resolver refuses both
-    /// (<see cref="IpStorageNotDecidedCode"/>: a family itself, and a right through its family). The refusal wins over any other
-    /// link the document carries (a matter beside the family does not decide it): <c>Undecided</c>, its code kept as
-    /// <c>RefusalCode</c>.</para>
+    /// <para><b>IP links</b> (spaarke-ip-module-r1 task 030, uac-r2 C1/C2; task 032c, owner 2026-12-09 option 1a):
+    /// <c>sprk_relatedipfamily</c> (a root) and <c>sprk_relatedipright</c> (an intermediate) are resolved like every other
+    /// link: an ordinary family to its own business unit's container, a right to its own (the family's, by the ownership rule),
+    /// after its family is read. So a document under matter M and family F follows the multi-link rule above unchanged: M
+    /// secure → M's own container (secure dominates); both ordinary → either business-unit container, M's first (the IP links
+    /// are last in <see cref="DocumentLinkFields"/> order). A SECURE family or right refuses
+    /// (<see cref="IpSecureFamilyNotSupportedCode"/>) and so does a family with no readable business unit or a right that names
+    /// no single family (<see cref="AncestorUnresolvedCode"/> 409); the refusal wins over every other link (<c>Undecided</c>,
+    /// its code kept as <c>RefusalCode</c>). No container is ever less restrictive than the most restrictive link's.</para>
     /// </remarks>
     public async Task<DocumentContainerDerivation> DeriveDocumentContainersAsync(Guid documentId, CancellationToken ct = default)
     {
@@ -692,10 +696,10 @@ public sealed partial class RecordContainerResolver
             throw;
         }
         catch (SdapProblemException ex) when (ex.StatusCode == 409
-                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode or IpStorageNotDecidedCode)
+                                              && ex.Code is AncestorAmbiguousCode or AncestorUnresolvedCode or IpSecureFamilyNotSupportedCode)
         {
-            // spaarke-ip-module-r1 task 030 (uac-r2 review C2, 2026-12-09): the IP storage refusal is a verdict too, named by
-            // its code; it still yields Undecided (fail closed).
+            // spaarke-ip-module-r1 task 030 (uac-r2 review C2, 2026-12-09); task 032c: the secure IP family refusal is a verdict
+            // too, named by its code; it still yields Undecided (fail closed).
             // #3390: the resolver REFUSED the record's filing as undecidable data (two secure roots, or a missing row above
             // it) and already logged why. A verdict, not a fault: no exception is logged again, and the code is kept so a
             // caller can report it by name. The 503 form of container_ancestor_unresolved (a failed read) is a fault below.
@@ -1457,8 +1461,9 @@ public sealed record DocumentContainerDerivation(
     /// <summary>
     /// #3390: not decided because the resolver REFUSED the document's filing as undecidable data — the 409 forms of
     /// <c>container_ancestor_ambiguous</c> and <c>container_ancestor_unresolved</c> (two secure roots, or a missing row above
-    /// it) — with that code, and (spaarke-ip-module-r1 task 030, uac-r2 C2) <c>container_ip_storage_not_decided</c>, a filing that
-    /// reaches an IP family. <see langword="null"/> for every other outcome, including a failed read (the 503 form).
+    /// it) — with that code, and (spaarke-ip-module-r1 task 032c, uac-r2 C2) <c>container_ip_secure_family_not_supported</c>, a
+    /// filing that reaches a secure IP family or right. <see langword="null"/> for every other outcome, including a failed read
+    /// (the 503 form).
     /// </summary>
     public string? RefusalCode { get; init; }
 }

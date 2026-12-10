@@ -3187,12 +3187,15 @@ public partial class ChildRecordContainerResolutionTests
             return this;
         }
 
-        public World WithBusinessUnit(string? container)
+        public World WithBusinessUnit(string? container) => WithBusinessUnit(BusinessUnitId, container);
+
+        /// <summary>spaarke-ip-module-r1 task 032c: another business unit, so a row owned there resolves ITS container.</summary>
+        public World WithBusinessUnit(Guid businessUnitId, string? container)
         {
-            var bu = new Entity("businessunit", BusinessUnitId);
+            var bu = new Entity("businessunit", businessUnitId);
             if (container is not null) bu["sprk_containerid"] = container;
 
-            _rows[("businessunit", BusinessUnitId)] = () => bu;
+            _rows[("businessunit", businessUnitId)] = () => bu;
             return this;
         }
 
@@ -3208,12 +3211,14 @@ public partial class ChildRecordContainerResolutionTests
             string? pairId = null,
             Guid? pairType = null,
             bool? isSecure = null,
-            string? container = null)
+            string? container = null,
+            Guid? businessUnit = null)
         {
-            var row = new Entity(entity, id)
-            {
-                ["owningbusinessunit"] = new EntityReference("businessunit", BusinessUnitId)
-            };
+            // spaarke-ip-module-r1 task 032c: businessUnit names the owning business unit (default: the world's one); Guid.Empty
+            // leaves owningbusinessunit ABSENT on the row.
+            var row = new Entity(entity, id);
+            if ((businessUnit ?? BusinessUnitId) is var owningUnit && owningUnit != Guid.Empty)
+                row["owningbusinessunit"] = new EntityReference("businessunit", owningUnit);
             foreach (var (column, target, targetId) in lookups ?? [])
             {
                 row[column] = new EntityReference(target, targetId);
