@@ -440,13 +440,17 @@ async function bootstrap(): Promise<void> {
   // -------------------------------------------------------------------------
   // 1a. Public runtime config bundle (FR-36 close-pattern —
   //     customer-provisioning-orchestration-r1 task 087). Fetches /api/config
-  //     for the per-env feature-flag map BEFORE MSAL init so downstream code
-  //     can read flags without a build-time bake. Non-blocking on error: a
-  //     failure leaves the feature-flag map empty and `getFeatureFlag(name,
-  //     default)` falls back to the caller's default. The endpoint is anonymous
-  //     + short-cached (60s + ETag) — safe to call before auth init.
+  //     for the per-env feature-flag map IN THE BACKGROUND: started here so it
+  //     begins early, but NOT awaited, so page load and sign-in never wait on
+  //     this anonymous round trip (#3894). A `getFeatureFlag(name, default)`
+  //     read before the response arrives (or after a failure) returns the
+  //     caller's default. A future feature that needs the real flag value at
+  //     startup must await the promise `fetchPublicConfig` returns; the store
+  //     keeps no promise of its own. The helper never rejects on a network or
+  //     HTTP failure; the `.catch` below only guards against a bad argument.
+  //     The endpoint is anonymous + short-cached (60s + ETag).
   // -------------------------------------------------------------------------
-  await fetchPublicConfig(config.bffBaseUrl);
+  void fetchPublicConfig(config.bffBaseUrl).catch(() => {});
 
   // -------------------------------------------------------------------------
   // 2. Auth initialization — single MSAL instance via @spaarke/auth

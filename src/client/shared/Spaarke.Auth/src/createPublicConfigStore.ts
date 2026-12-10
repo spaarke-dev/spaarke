@@ -9,7 +9,9 @@
  *
  * Scope:
  *   - `fetchPublicConfig(bffBaseUrl)` fetches `/api/config` once at bootstrap, after `setRuntimeConfig(config)` so the BFF URL is known
- *     (to hit `/api/config` the page needs the BFF origin first), and before MSAL init. A success is cached for the life of the page
+ *     (to hit `/api/config` the page needs the BFF origin first). Pages start it in the background and do NOT await it (#3894), so it
+ *     never delays load or sign-in: a flag read before the response arrives returns the caller's default, and a feature that needs the
+ *     real value at startup must await the promise this returns. A success is cached for the life of the page
  *     (the server's 60s cache + ETag make a per-env flag change take effect on the NEXT page load); a failure is NOT cached, so a later
  *     call tries again.
  *   - `getFeatureFlag(name, defaultValue?)` reads one flag; `getPublicConfig()` the whole bundle.

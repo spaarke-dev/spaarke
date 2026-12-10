@@ -140,6 +140,37 @@ describe('createPublicConfigStore', () => {
     expect(store.getPublicConfig()).toBeNull();
   });
 
+  it('does not block a caller that starts it in the background (#3894): defaults until the response lands, then flags', async () => {
+    let release!: (reply: unknown) => void;
+    (globalThis as any).fetch = jest.fn(() => new Promise(resolve => (release = resolve))); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+
+    // The bootstrap pattern: start it, do not await it, carry on.
+    const pending = store.fetchPublicConfig(BFF);
+
+    expect(store.getPublicConfig()).toBeNull();
+    expect(store.getFeatureFlag('on')).toBe(false);
+    expect(store.getFeatureFlag('on', true)).toBe(true);
+
+    release({ ok: true, status: 200, statusText: 'OK', json: async () => BUNDLE });
+    await expect(pending).resolves.toEqual(BUNDLE);
+
+    expect(store.getFeatureFlag('on')).toBe(true);
+    expect(store.getFeatureFlag('off', true)).toBe(false);
+  });
+
+  it('a fetch that never settles leaves every flag at the caller default', async () => {
+    (globalThis as any).fetch = jest.fn(() => new Promise(() => {})); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+
+    void store.fetchPublicConfig(BFF);
+    await Promise.resolve();
+
+    expect(store.getPublicConfig()).toBeNull();
+    expect(store.getFeatureFlag('on')).toBe(false);
+    expect(store.getFeatureFlag('on', true)).toBe(true);
+  });
+
   it('keeps one cache per store (two pages in one bundle do not share flags)', async () => {
     installFetch({ status: 200, body: BUNDLE });
     const a = createPublicConfigStore({ logLabel: 'PageA' });
