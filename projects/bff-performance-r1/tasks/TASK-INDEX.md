@@ -21,7 +21,8 @@
 | 033 | Overlap steps in every Create wizard Finish sequence | 3 | ✅ [done] | 032 | Group D | opus / high |
 | 034 | Back off the by-regarding poll and pause it under a modal | 3 | ✅ [done] | 021 | Group C | sonnet / high |
 | 040 | Deploy to dev through the uac-r2 gate | 4 | ✅ [done] | 003, 004, 010, 011, 012, 021, 030, 031, 033, 034 | serial | sonnet / high |
-| 041 | Re-measure on dev and apply the stop rules | 4 | 🔲 [open] | 040 | serial | sonnet / high |
+| 035 | Poll the Conversation Panel through the backed-off hook | 4 | 🔲 [open] | 034 | serial | sonnet / high |
+| 041 | Re-measure on dev and apply the stop rules | 4 | ✅ [done] | 040 | serial | sonnet / high |
 | 090 | Project wrap-up | 5 | 🔲 [open] | 041 | serial | sonnet / high |
 
 **First task ready:** 001 (and the rest of Wave 1). 001 is gated on candidate 66 being live on dev; if it is not yet, start with 002, 005, 011, 020, 030.

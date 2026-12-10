@@ -59,7 +59,7 @@ now working, not a change of rule. The still-open #3955 (membership sync on the 
 **Proposed (scope gate, design §2.3):** give the panel the same back-off and pause by having it poll through
 `useRegardingPoll` (reuse, no new hook), then deploy the panel. Saving per open form while idle: 720 → ~120 calls/hour, and none
 while hidden or under a dialog; at ~0.7 s p50 server time that is > 10 server-min/week on dev, above the diminishing-returns
-floor. **Waiting on the owner.**
+floor. **Owner: yes (2026-12-10) → task 035.**
 
 ## Remaining items under the stop rules
 
@@ -67,7 +67,7 @@ floor. **Waiting on the owner.**
 |---|---|---|
 | P1–P3, P5–P9 | done | measured above; P5 decision in `notes/task-005-notes.md` |
 | P4 (`useRegardingPoll`) | done | built and tested; no dev form uses it for `by-regarding` today |
-| P4 extension to `CommunicationConversationPanel` | **owner decision** | scope gate; evidence and saving above |
+| P4 extension to `CommunicationConversationPanel` | **keep — task 035** | owner yes 2026-12-10 (`notes/decisions.md#p4-panel`) |
 | NFR-02 with attachments (8.3 s) | drop | the remaining time is the inline download/attach the send needs before it can send; target met for the spec's shape |
 | NFR-03 7-day route check | keep (090) | re-read one week after the panel decision lands |
 | Test matters MAT-000122/123 (baseline), MAT-000124/125 (re-measure) | delete at 090 | owner OK for the runs; deletion with the wrap-up |
