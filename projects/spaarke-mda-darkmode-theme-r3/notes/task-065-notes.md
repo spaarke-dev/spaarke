@@ -47,3 +47,8 @@ Pre-write-3 check (uac-r2 condition): live `sprk_wizard_commands` and `sprk_/scr
 | 22:10Z | "Go, upload them" | Web resources: sprk_wizard_commands (Deploy-WizardCommandsJs.ps1), sprk_/scripts/secure_child_ribbon.js (Deploy-WebResourceInline.ps1, type 3) |
 
 **Write 3, 22:10Z: DONE.** Both uploaded and published (secure_child display name kept: "Secure-record child New commands"; no ribbon import). Read-back: published content == repo HEAD and == unpublished draft for both; both carry the `__sprkInAppWizardOpener` hand-off.
+| 02:05Z | "Go, upload the pages" | Code pages: 9 wizard pages via Deploy-WebResourceInline.ps1 (type 1) |
+
+**Write 4, ~02:10Z 2026-12-10: DONE.** Pre-check: no master change to the 9 pages or shared UI since the build base (7ec565ee5d); 5 live pages last changed 2026-12-08 22:46Z differ from these builds only by minifier renames (+~95 B = the fd869e1cae lint fix), so nothing on dev was lost. All 9 uploaded one by one with Deploy-WebResourceInline.ps1 (type 1, existing display names kept) and published. Read-back 9/9: published == build and == draft.
+
+All four writes done. Remaining: UI checks in dark mode (creates test records on dev → owner go), uac-r2 secure-child smoke (ids only), verification-phase-6.md, close.
