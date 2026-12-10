@@ -75,7 +75,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 - Communication / email owners: `IncomingAssociationResolver` rung and the `RegardingLookupMap` copies.
 - Field Mapping Framework owners: the purpose key.
 - `spaarke-intake-pipeline-r1`, `spaarkeai-mcp-bff-api-r1/r2`: active BFF projects touching `Services/Communication/**` and `Services/Signals/**`. Check for overlap before PRs there.
-- `spaarke-data-onboarding-r1` (Project #3911): loads through this write path and keeps legacy numbers. Agreed 2026-12-07: every IP record table carries the landing columns + source alternate key (schema tasks 012/013/014/050/060). Onboarding messages us when `sprk_importbatch` exists in dev, after its task 011. Contract OQ-7 (renewal-history import path, no creating Action on import) is settled in onboarding task 070 with the rules engine §8.4; see its `notes/invariant-registry-contract.md` §4.
+- `spaarke-data-onboarding-r1` (Project #3911; session `local_84944a6a-8cc6-4e1e-973c-a39007efb627`): loads through this write path and keeps legacy numbers. Agreed 2026-12-07: every IP record table carries the landing columns + source alternate key (schema tasks 012/013/014/050/060). Onboarding messages us when `sprk_importbatch` exists in dev, after its task 011. Contract OQ-7 (renewal-history import path, no creating Action on import) is settled in onboarding task 070 with the rules engine §8.4; see its `notes/invariant-registry-contract.md` §4.
 
 ## 5. Environment and live actions
 

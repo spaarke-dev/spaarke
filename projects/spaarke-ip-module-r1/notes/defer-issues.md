@@ -230,6 +230,8 @@ Same cause as DEF-4; tracked under [#3954](https://github.com/spaarke-dev/spaark
 
 ## DEF-14 — Storage under a family or right; documents regarding a right
 
+**Update 2026-12-09 (task 032):** options and recommendation in `notes/task-032-storage-proposal.md` (1a: the family's business-unit container now; 2b: a secure family's own container with task 031). Sent to uac-r2 first, then the owner.
+
 **Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
 
 **What**: the family has no `sprk_containerid`, so the record-storage walk (`RecordContainerResolver`) finds no container for a family or right and refuses (fail closed). Documents regarding a right need `DocumentLinkFields` entries (see DEF-2's option (a)). Both are task 032's. Task 030's AC "a document filed on a right inherits the family's access" is therefore not demonstrable yet; events, to-dos, memos, analyses and communications are (IpFamilyStampTests).
@@ -268,3 +270,33 @@ Planned: task 032.
 
 Task 030 indexes a document linked to an IP family or right with no search parent (fail closed). Not a live leak in R1: a family is never secure yet, so a reader of the matter can read the document directly. Open paths: (1) an IP link set after indexing (no re-index; a query-time hold in RetrievalAccessTrim is uac-r2's call); (2) a document under a matter plus an event or communication under a family; (3) communication documents use the communication's parent; (4) scope=documentIds follows Dataverse Read. Also: dev index entries with an IP link keep the matter parent until re-indexed. **uac-r2 ruling on path (1), 2026-12-09:** fix it at the write path (a change to a document's IP links re-runs the index-parent decision), with a scheduled parent re-check as the backstop; no query-time hold in RetrievalAccessTrim in R1; revisit at 031 if walls make secure families possible before the re-index path exists. Evidence: `notes/task-030-fix-notes.md` §"Search (uac-r2 question)".
 
+
+## DEF-18 — Onboarding cannot create an IP right that keeps its legacy number
+
+**Found**: 2026-12-09, task 024. **GitHub Issue**: #4020. **Status**: open.
+
+No create path can name a RIGHT's reference number today: the registry makes it writer-only and system principals are refused for IP tables. The allocator core (`IpReferenceNumberAllocator.PlanAsync` / `WriteAsync`) honours a named number and is unit-tested for an imported right, but the onboarding project must either call the core from its own writer or have a system-principal create path opened. Failure scenario: an import of a right with legacy number `ACME-P2019-0003-US01` either gets a new number or is refused. Owner of the fix: spaarke-data-onboarding-r1 with this project. Evidence: `notes/task-024-notes.md` Deferred.
+
+## DEF-19 — IP rows deleted outside the BFF (Dataverse form, Xrm.WebApi) bypass the link rules
+
+**Found**: 2026-12-09, task 025. **GitHub Issue**: #4021. **Status**: open.
+
+Task 025 makes `DELETE /api/ip/iprightlinks/{id}` the only BFF path that deletes an IP link (it keeps links a filing type requires) and refuses the generic delete. A user with Delete on `sprk_iprightlink` can still delete a required link directly in Dataverse (for example the `MADRID_BASIC` link of a Pending Madrid IR on the link grid), and the right is saved without its required link (FR-08). Fix with the IP security roles (task 046 / 031, same shape as DEF-15): withhold user Delete on `sprk_iprightlink`, and decide how the typed route (which deletes as the caller) then gets the privilege: through the owner team, or app-only after a `RetrievePrincipalAccess` check of the caller. Evidence: `notes/task-025-notes.md` Deferred 1.
+
+## DEF-20 — Shared write paths let a later duplicate lookup binding silently win
+
+**Found**: 2026-12-09, task 025. **GitHub Issue**: #4022. **Status**: open.
+
+Task 025 found that a create body binding the same lookup twice (for example `sprk_parentrightid` to two rights) was decided by whichever binding came last; it now refuses that for IP rights (`ip_second_parent`, `IpRuleRow.ConflictingLookups`). The same "later lookup silently wins" pattern exists in shared write paths that task 025 did not open: `OwnedChildWrite.cs` lines 525, 1593, 2428, 2738, 3024; `RecordCreationService.cs:1171`; `RecordCreationService.Mapping.cs:2082`. Each needs a check whether a conflicting double bind can reach it and, if so, a refusal instead of last-wins. Evidence: `notes/task-025-notes.md` Deferred.
+
+## DEF-21 — Task 032b: IP targets in the communication association vocabulary (inbound, replies, routes)
+
+**Found**: 2026-12-09, task 032. **GitHub Issue**: #4023. **Status**: open.
+
+Task 032 wired IP family and right as BFF regarding targets (both RegardingLookupMap copies, To Do, task, communication association). Not yet: add the two IP entries to `RegardingFieldMap.All` (appended last), exclude them from `ThreadRegardingFields` and thread writes, add `EntitySetName` entries; audit the ~45 `RegardingFieldMap` readers; review by the communication owners and uac-r2. Prerequisite: task 046 puts the task-015 lookups into SpaarkeMaster `sprk_Communication/Entity.xml`. Until then inbound mail is never associated to an IP record (task 033 depends on this), a reply to an IP-filed email does not inherit the IP regarding, the HTTP send and ad-hoc task routes refuse an IP regarding, and an email filed only under an IP record counts as not filed. Also fix with it: `IncomingAssociationResolver.PopulateResolverFieldsAsync` logs the record name (ADR-015). Evidence: `notes/task-032-notes.md` D1, D5.
+
+## DEF-22 — IP UI gaps: Events API record types and the Assigned To default for IP
+
+**Found**: 2026-12-09, task 032. **GitHub Issue**: #4024. **Status**: open.
+
+(1) `EventsCapability` takes an integer `RegardingRecordType` 0-7 (no service request, no IP); adding IP codes is a client contract change for the events UI. (2) `AssignedToDefaults` has no responsible-contact column for a family or right, so a task under a right gets `todo_unassigned` unless the caller names someone. Both belong to the IP UI tasks (040-043). Evidence: `notes/task-032-notes.md` D3, D4.
