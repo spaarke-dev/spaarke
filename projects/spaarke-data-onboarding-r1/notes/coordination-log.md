@@ -647,3 +647,10 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   - **Required-link rule:** stays one pure core; its snapshot holds the right's links. The BFF fills it from Dataverse; our job fills it from Dataverse plus the batch's STAGED links (same Released batch). No bypass.
   - **Rules not affected:** `ip_link_target_incomplete` and status derivation read nothing that loads later.
   - **Next:** ip-module creates the extraction task after uac-r2 rules on ownership and Write.
+- **2026-12-10, uac-r2's final #4043 ruling** (ip-module note §10):
+  - **A. Ownership** through our BFF owner route: accepted, with conditions.
+  - **B. IP lineage** in the route: accepted; secure families are refused.
+  - **C. Write at Global** on `sprk_ipfamily` and `sprk_ipright` only, never on links: accepted, through one two-column updater with an IL guard and refusal tests, scoped to the Released batch. Etag skip OK.
+  - **K.** The credential stays in the job alone; `-Rollback` between import windows is an owner option.
+  - **Ours:** the route (task 035 constraint), the typed IP writer, the updater and the IP role script (task 070 constraint, extending task 021's scripts). Each goes to uac-r2 before any apply, and the owner gives the go for each apply.
+  - **ip-module's:** the extraction task (shared cores, the held-numbers snapshot read, the required-link core with staged links, the column allowlist).

@@ -51,6 +51,7 @@
     <constraint source="ADR-028">Scope: identity. The job reads `systemuser` with its own managed identity (app-only); it never acts as a mapped user and never requests a token for one.</constraint>
     <constraint source="ADR-015">Scope: logs and telemetry. Source user ids and counts only; no names, UPNs or emails (NFR-07).</constraint>
     <constraint source="ADR-038">Scope: tests. Synthetic users and UPNs on a non-routable domain (`example.test`); fakes for the entity service.</constraint>
+    <constraint source="uac-r2 ruling on #4043 §10 A+B, 2026-12-10">Scope: the batch owner-resolution admin route (this task builds it). It calls `ResolveOwnerAsync` UNCHANGED, with no IP branch. The job writes `ownerid` exactly as returned. A refusal, an unknown answer, or a failed or timed-out call is a row refusal, never a fallback (no default team). The route asserts it never answers the migration identity or any system or application user (must-fire test). Any per-batch cache is keyed by the full ownership question and lives only for that batch. The route accepts IP lineage (`sprk_ipfamily`, `sprk_ipright`, `sprk_iprightlink`) and refuses a secure family and any right or link under one. Must-fire tests: a secure-family right, a secure-family link, and an IP table outside the three.</constraint>
   </constraints>
 
   <knowledge>
