@@ -155,7 +155,9 @@ Spaarke.Commands.Wizards = (function () {
     sprk_createinvoicewizard: true,
     sprk_createworkassignmentwizard: true,
     sprk_documentuploadwizard: true,
-    sprk_summarizefileswizard: true
+    sprk_summarizefileswizard: true,
+    // spaarke-ip-module-r1 task 042: the Create IP Right wizard (lists, family and right forms, subgrids).
+    sprk_createiprightwizard: true
   };
 
   /** The form-level host's opener (version 1), or null: none published, another version, or window.top not readable. */
@@ -436,6 +438,50 @@ Spaarke.Commands.Wizards = (function () {
         width: { value: 70, unit: "%" },
         height: { value: 80, unit: "%" }
       });
+    },
+
+    // spaarke-ip-module-r1 task 042 (FR-25, DEF-19): the IP "New" (home grid, form, subgrid) opens the Create IP Right wizard
+    // (sprk_createiprightwizard). The BFF does the write (FR-07), so the platform's blank form is hidden in the ribbon
+    // (infrastructure/dataverse/ribbon/IpRibbons). Standalone = no seed (a type, a family and a matter are asked for).
+    openCreateIpRightStandalone: function () {
+      openWizardWithBff(null, "sprk_createiprightwizard", "", "Create IP Right");
+    },
+
+    // From a form or a subgrid on a form: the wizard starts from the record the button sits on.
+    //   sprk_ipfamily -> that family (the right joins it);  sprk_ipright -> that right's family, and that right as the parent
+    //   (a child right: continuation, divisional, ...);  sprk_matter -> that matter (the right is filed under it).
+    // Any other host (or a form that is not saved yet) opens the wizard with no seed. gridControl, when the button is on a
+    // subgrid, is refreshed after the wizard closes.
+    openCreateIpRightFromForm: function (primaryControl, gridControl) {
+      var data = "";
+      try {
+        var entity = primaryControl && primaryControl.data && primaryControl.data.entity;
+        var type = entity && entity.getEntityName ? entity.getEntityName() : "";
+        var id = entity && entity.getId ? String(entity.getId()).replace(/[{}]/g, "").toLowerCase() : "";
+        var name = entity && entity.getPrimaryAttributeValue ? entity.getPrimaryAttributeValue() || "" : "";
+        if (id) {
+          if (type === "sprk_ipfamily") {
+            data = "familyId=" + encodeURIComponent(id) + "&familyName=" + encodeURIComponent(name);
+          } else if (type === "sprk_matter") {
+            data = "matterId=" + encodeURIComponent(id) + "&matterName=" + encodeURIComponent(name);
+          } else if (type === "sprk_ipright") {
+            var family = primaryControl.getAttribute ? primaryControl.getAttribute("sprk_familyid") : null;
+            var familyValue = family && family.getValue ? family.getValue() : null;
+            var ipType = primaryControl.getAttribute ? primaryControl.getAttribute("sprk_iptype") : null;
+            var ipTypeValue = ipType && ipType.getValue ? ipType.getValue() : null;
+            if (familyValue && familyValue.length && familyValue[0].id) {
+              data = "familyId=" + encodeURIComponent(String(familyValue[0].id).replace(/[{}]/g, "").toLowerCase()) +
+                "&familyName=" + encodeURIComponent(familyValue[0].name || "") +
+                "&parentId=" + encodeURIComponent(id);
+              if (ipTypeValue !== null && ipTypeValue !== undefined) data += "&ipType=" + encodeURIComponent(String(ipTypeValue));
+            }
+          }
+        }
+      } catch (e) {
+        console.warn("[WizardCommands] Could not read the IP form context; opening the wizard with no seed:", e);
+        data = "";
+      }
+      openWizardWithBff(primaryControl, "sprk_createiprightwizard", data, "Create IP Right", undefined, gridControl);
     },
 
     // Owner decision 2026-11-26 (OQ-1): a report card is created only in the context of its parent matter (or project). The form's

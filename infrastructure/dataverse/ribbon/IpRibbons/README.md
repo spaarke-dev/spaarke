@@ -1,0 +1,31 @@
+# IpRibbons - the IP "New" and the subgrid writes (spaarke-ip-module-r1 task 042)
+
+> **Live state**: NOT applied to any environment. `Merge-IpCreateRibbon.ps1` is a pure file transformation and a dry run by default.
+
+## What it does
+
+- **New goes to the wizard** (`sprk_ipright`, `sprk_ipfamily`): the platform New on the home grid, the form (New and Save & New) and
+  the subgrid is hidden, and "New IP Right" opens the Create IP Right wizard (`sprk_createiprightwizard`). The BFF does the write
+  (FR-07): the platform's blank right form cannot save (`sprk_familyid` is required and disabled), and a blank family would be an
+  empty family. On a form or subgrid the launcher (`Spaarke.Commands.Wizards.openCreateIpRightFromForm`) seeds the wizard from the
+  record it sits on: a family form starts on that family, a right form on its family with the right as the parent, a matter form on that matter.
+- **Subgrid Add / Delete are hidden** (`sprk_iprightlink`, `sprk_ipinventorlink`, `sprk_ipinventor`, `sprk_ipownership`; DEF-19 #4021):
+  Add New, Add Existing, New and every Delete write straight to Dataverse and skip the BFF link and party rules. No replacement yet;
+  task 043 builds the wizard that creates links, inventors and owners, and the typed BFF route deletes a link.
+
+## Files
+
+| File | Role |
+|---|---|
+| `ip-create-surfaces.json` | The ONE list of the tables and what each does. Separate from `NativeCreateRibbons/native-create-surfaces.json` (that file is pinned to `RecordTableRules.cs` by a guard). |
+| `Merge-IpCreateRibbon.ps1` | Merges one table into a FRESH export of its `RibbonDiff.xml`. Dry run unless `-Apply`; idempotent; throws if an existing command would be lost. Pester: `tests/scripts/Merge-IpCreateRibbon.Tests.ps1` (Pester 5). |
+| `src/client/webresources/js/sprk_wizard_commands.js` | The launchers `openCreateIpRightStandalone` and `openCreateIpRightFromForm`. |
+
+## Live step (owner OK needed; not run by task 042)
+
+Follow the `ribbon-edit` skill: export a ribbon-only solution of the six tables, unpack, run the merge per table with `-Apply`, pack,
+import, publish. Before the import confirm each `Location` id against `RetrieveEntityRibbon` for the table (the subgrid Delete ids
+`Mscrm.SubGrid.<t>.DeleteMenu` and `Mscrm.HomepageGrid.<t>.DeleteMenu`, and the form `Mscrm.Form.<t>.Delete`, are the least certain). The
+web resources `sprk_wizard_commands` (new launchers) and `sprk_createiprightwizard` (new code page) must be deployed first
+(`scripts/Deploy-WizardCodePages.ps1`, then `sprk_wizard_commands`). After a ribbon import the command bar can stay stale until the
+owner regenerates the ribbon metadata (reference: Dataverse ribbon command cache lag).
