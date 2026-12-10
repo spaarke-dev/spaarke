@@ -1269,3 +1269,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: data-onboarding reports that `sprk_importbatch.sprk_triggerpolicyrequestedby` is live on DEV** (owner OK in their session). Field-secured, audited, `-VerifyOnly` passed; source d2a91514b6.
   - So the DEV edge for the 048 BFF is met.
   - Other environments still need the SpaarkeMaster import plus `-VerifyOnly`; the ACME hold is unchanged. No deploy requested.
+- **2026-12-10: rules-engine F1 fix a89ec50c9a ACCEPTED** (one Opus re-check; no F findings).
+  - Before candidate 73: register `sprk_processingjob` writer-only in RecordTableRules, so generic app-only updates (system-started playbook update nodes) can't reset `modifiedby`.
+  - K notes: type 9 not 8; a deleted completed row leaves Undo Pending; the tamper block has no operator surface.
+- **PR #4025 second commit 4b630b712b:** 14 removals declared (gaps PROCESSINGJOB-4025 and APPONLY-AI-4013, pending against 1.3.8.0); -Restore added; -AllowMissing dropped. The script is kept for its all-roles union check. Second Opus pass running.
