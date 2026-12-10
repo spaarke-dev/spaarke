@@ -3352,7 +3352,7 @@ public class RecordOwnerAssignmentCensusTests
         foreach (var path in SourceScan.ServerSourceFiles().Where(p => !IsRecordCreationServiceFile(p)))
         {
             var name = Path.GetFileName(path);
-            var code = SourceScan.CodeText(File.ReadAllLines(path));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
             files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;
         }
 
@@ -3449,7 +3449,7 @@ public class RecordOwnerAssignmentCensusTests
         var partials = Directory.EnumerateFiles(folder, "RecordTableRules.*.cs")
             .Where(p => Regex.IsMatch(Path.GetFileName(p), @"^RecordTableRules\.[A-Za-z0-9]+\.cs$"))
             .OrderBy(p => p, StringComparer.Ordinal);
-        var source = string.Join("\n", new[] { Path.Combine(folder, "RecordTableRules.cs") }.Concat(partials).Select(File.ReadAllText));
+        var source = string.Join("\n", new[] { Path.Combine(folder, "RecordTableRules.cs") }.Concat(partials).Select(SourceScan.ReadText));
 
         var parsed = RegistryTablesParsedFrom(source);
         var registry = RegistryRules().Select(r => r.Table.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
@@ -3470,7 +3470,7 @@ public class RecordOwnerAssignmentCensusTests
         var folder = Path.Combine(
             SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", "Services", "RecordCreation");
         var declaring = Directory.EnumerateFiles(folder, "*.cs")
-            .Where(f => Regex.IsMatch(SourceScan.CodeText(File.ReadAllLines(f)), @"\bpartial\s+class\s+RecordCreationService\b"))
+            .Where(f => Regex.IsMatch(SourceScan.CodeText(SourceScan.ReadLines(f)), @"\bpartial\s+class\s+RecordCreationService\b"))
             .Select(f => Path.GetFileName(f))
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToList();
@@ -3517,7 +3517,7 @@ public class RecordOwnerAssignmentCensusTests
             SourceScan.RepoRoot, "src", "client", "shared", "Spaarke.UI.Components", "src", "__tests__", "architecture", "noClientRegistryCreate.test.ts");
 
         Assert.True(File.Exists(guard), "the FR-27 client guard is missing: " + guard);
-        var text = File.ReadAllText(guard);
+        var text = SourceScan.ReadText(guard);
         Assert.Contains("RecordCreation/RecordTableRules.cs", text);
         Assert.Contains("bffChildWriteAdapter.ts", text);
     }
@@ -4261,7 +4261,7 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "Task 146 b2: the codified Secure Record Owner role set covers every table the server can hand the Secure team")]
     public void CodifiedSecureOwnerRoleSet_CoversEveryTableTheServerCanHandTheSecureTeam()
     {
-        var missing = MissingFromCodifiedSecureOwnerRoleSet(File.ReadAllText(SecureOwnerRoleConfigPath));
+        var missing = MissingFromCodifiedSecureOwnerRoleSet(SourceScan.ReadText(SecureOwnerRoleConfigPath));
         Assert.True(
             missing.Count == 0,
             "Tables the server can make the Secure Record team own, missing from config/secure-record-owner-role.json — "
@@ -4272,7 +4272,7 @@ public class RecordOwnerAssignmentCensusTests
     [Fact(DisplayName = "UAC 099b r3 F4: negative control — removing the grant table from the role config fails the guard")]
     public void RemovingTheGrantTableFromTheRoleConfig_FailsTheGuard()
     {
-        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(SecureOwnerRoleConfigPath))!;
+        var config = System.Text.Json.Nodes.JsonNode.Parse(SourceScan.ReadText(SecureOwnerRoleConfigPath))!;
         var tables = config["tables"]!.AsArray();
         tables.Remove(tables.Single(t => (string?)t!["logicalName"] == Sprk.Bff.Api.Services.Access.SecureChildReconciler.GrantTable));
 
@@ -4503,7 +4503,7 @@ public class RecordOwnerAssignmentCensusTests
             + "StampedChildTables (and scripts/Set-ChildRecordCreatorPersonSchema.ps1): " + string.Join(", ", missing));
 
         using var config = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", "secure-record-owner-role.json")));
+            SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, "config", "secure-record-owner-role.json")));
         var codifiedChildren = config.RootElement.GetProperty("tables").EnumerateArray()
             .Where(t => t.GetProperty("kind").GetString() == "child")
             .Select(t => t.GetProperty("logicalName").GetString()!)
@@ -4661,7 +4661,7 @@ public class RecordOwnerAssignmentCensusTests
         foreach (var path in SourceScan.ServerSourceFiles())
         {
             var name = Path.GetFileName(path);
-            var code = SourceScan.CodeText(File.ReadAllLines(path));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(path));
             // Same-named files in different folders are concatenated: the census keys on file NAME (as the
             // credential census does), and a duplicate name must not hide one file's sites behind the other's.
             files[name] = files.TryGetValue(name, out var existing) ? existing + "\n" + code : code;

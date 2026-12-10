@@ -379,6 +379,13 @@ public sealed record ThreadResolutionRequest
     public bool RequireOpenDefaultThread { get; init; }
 
     /// <summary>
+    /// bff-performance-r1 task 010 (FR-06): the email send request's, or the post-send job run's, business-unit and team configuration
+    /// cache (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>), read by the owner question of a record thread
+    /// this resolution creates. <see langword="null"/> (every other caller): each question reads, as before.
+    /// </summary>
+    public Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? OwnerLookups { get; init; }
+
+    /// <summary>
     /// Task 054: the provider identity of an INBOUND message's sender (the ACS raw id of a chat message). When the message
     /// joins a Direct thread and its row has no <c>sprk_sentby</c>, it is mapped to a systemuser through the existing identity
     /// map and stamped with the recipient. Null on the send paths (their row carries <c>sprk_sentby</c>) and for email.

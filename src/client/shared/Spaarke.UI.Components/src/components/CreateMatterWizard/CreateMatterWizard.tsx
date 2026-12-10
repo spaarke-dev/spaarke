@@ -209,9 +209,8 @@ export interface ICreateMatterWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * AAD tenant ID. Forwarded to `MatterService` so post-upload RAG indexing
-   * via the SDAP client (`services/sdap`) can route to the correct multi-tenant index.
-   * When omitted, indexing is skipped (files still upload to SPE successfully).
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling.
    * Typically sourced from solution `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;

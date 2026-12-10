@@ -309,6 +309,15 @@ internal static class TestRecordContainerResolver
         /// <summary>#2159 slice 2: a single-row read that faults when this answers an exception for (table, columns).</summary>
         public Func<string, string[], Exception?>? RetrieveFault { get; set; }
 
+        /// <summary>
+        /// bff-performance-r1 task 003: wraps the world's entity service and its SharePoint Embedded item reader as the built resolver
+        /// (and the relocator that shares the entity service) sees them, so a test can count the calls each makes. Unset: unchanged.
+        /// </summary>
+        public Func<IGenericEntityService, IGenericEntityService>? EntitySeam { get; init; }
+
+        /// <summary>See <see cref="EntitySeam"/>: the item reader's wrapper.</summary>
+        public Func<ISpeFileOperations, ISpeFileOperations>? ItemReaderSeam { get; init; }
+
         /// <summary>The entity service the last <see cref="Build"/> created — the relocator shares it (task 166 f1).</summary>
         public IGenericEntityService? EntityService { get; private set; }
 
@@ -586,11 +595,11 @@ internal static class TestRecordContainerResolver
                 .AddInMemoryCollection(Settings)
                 .Build();
 
-            EntityService = entityService.Object;
+            EntityService = EntitySeam?.Invoke(entityService.Object) ?? entityService.Object;
             return new RecordContainerResolver(
-                registry.Object, entityService.Object, NullLogger<RecordContainerResolver>.Instance,
+                registry.Object, EntityService, NullLogger<RecordContainerResolver>.Instance,
                 restampQueue: null, communicationOptions: options,
-                speFiles: NoItemReader ? null : speFiles.Object, configuration: configuration);
+                speFiles: NoItemReader ? null : ItemReaderSeam?.Invoke(speFiles.Object) ?? speFiles.Object, configuration: configuration);
         }
     }
 

@@ -100,6 +100,13 @@ public static class PlaybookRunReasonCodes
     /// <see cref="PlaybookRunResultsState.Unsaved"/>.
     /// </summary>
     public const string SaveFailed = "playbook.run-save-failed";
+
+    /// <summary>
+    /// FR-04 (#3658): the run's starter cancelled it (<see cref="IPlaybookRunAi.CancelAsCallerAsync"/>, or the REST cancel route). It
+    /// stopped between steps: the step in flight finished and its result was dropped. Phase <see cref="PlaybookRunPhase.Cancelled"/>, no
+    /// failure category (a stop the starter asked for is not a failure).
+    /// </summary>
+    public const string Cancelled = "playbook.run-cancelled";
 }
 
 /// <summary>Where a playbook run is.</summary>
@@ -193,6 +200,14 @@ public enum PlaybookRunStartOutcome
 public sealed record PlaybookRunStartResult(
     PlaybookRunStartOutcome Outcome, PlaybookRunAuthorization? Authorization, PlaybookRunView? Run, AnalysisStartResult? Analysis = null);
 
+/// <summary>The answer to a cancel (FR-04): whether a stop was recorded, and the run as its starter read it at the time.</summary>
+/// <param name="Cancelled">
+/// <c>true</c> when the run was running and the stop is recorded; the run ends <see cref="PlaybookRunPhase.Cancelled"/> at its next step
+/// boundary. <c>false</c> when the run had already finished (completed, failed or cancelled): nothing changed.
+/// </param>
+/// <param name="Run">The run as <see cref="IPlaybookRunAi.ReadAsCallerAsync"/> answered it before the cancel.</param>
+public sealed record PlaybookRunCancelResult(bool Cancelled, PlaybookRunView Run);
+
 /// <summary>Whether a run's results can be shown (task 037b; 037-decisions §5).</summary>
 public enum PlaybookRunResultsState
 {
@@ -256,7 +271,8 @@ public sealed record PlaybookRunResults(
 
 /// <summary>
 /// The one seam through which a host other than the REST run routes starts and reads a JPS playbook run (spaarkeai-mcp-bff-api-r2
-/// task 030): today the MCP tools <c>spaarke_run_playbook</c> and <c>spaarke_get_playbook_run</c>.
+/// task 030): today the MCP tools <c>spaarke_run_playbook</c> and <c>spaarke_get_playbook_run</c>. Its cancel
+/// (<see cref="CancelAsCallerAsync"/>, task 013) also backs the REST route <c>POST /api/ai/playbooks/runs/{runId}/cancel</c>.
 /// </summary>
 /// <remarks>
 /// <para><b>Start.</b> Authorizes with task 007's <see cref="PlaybookAuthorizationFilter.AuthorizePlaybookRunAsync"/> inside the caller's
@@ -335,6 +351,25 @@ public interface IPlaybookRunAi
     /// longer in this process's table is read from its durable run record (the same owner rule).
     /// </summary>
     Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// spaarke-ai-platform-consolidation-r1 task 013 (FR-04, #3658): cancels the caller's run <paramref name="runId"/>, from any BFF instance.
+    /// <c>null</c> (the one uniform not-found) when the run is unknown or another caller's, by <see cref="ReadAsCallerAsync"/>'s owner rule
+    /// (this process's run table, else the durable run record for its starter only).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Shared, not per instance.</b> A running run gets a stop recorded in the shared cache (ADR-009, keyed by the caller's tenant
+    /// and the run id, expiring after <see cref="PlaybookRunLimits.StaleRunningAfter"/>). The instance running it reads that between steps,
+    /// wherever the cancel came from: the engine before each batch of nodes and before it reports a run completed; a Binding run after its
+    /// coded workflow and before it saves. The step in flight finishes and its result is dropped; no further step starts; the run ends
+    /// <see cref="PlaybookRunPhase.Cancelled"/> with <see cref="PlaybookRunReasonCodes.Cancelled"/>, its run record says Cancelled, and
+    /// it no longer counts towards the caller's <see cref="PlaybookRunLimits.MaxConcurrentRunsPerCaller"/>.</para>
+    /// <para><b>Already finished.</b> A completed, failed or cancelled run answers <see cref="PlaybookRunCancelResult.Cancelled"/> =
+    /// <c>false</c> and nothing is written. A fault (the run's read or the cache write) throws: the host answers "could not cancel".</para>
+    /// <para><b>Known limit.</b> A run that finishes in the moment after the read answers Running ends as it ended; the recorded stop then
+    /// expires unread.</para>
+    /// </remarks>
+    Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
     /// Task 037b (D-037-results): the results of the caller's run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform

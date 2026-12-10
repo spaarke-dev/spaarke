@@ -173,11 +173,13 @@ public sealed class TaskReadToolsContractTests
     [InlineData("{\"category\":\"all\"}")]
     [InlineData("{\"status\":\"overdue\"}")]
     [InlineData("{\"status\":7}")]
-    [InlineData("{\"priority\":\"high\"}")]
+    [InlineData("{\"priority\":\"highest\"}")]
+    [InlineData("{\"priority\":true}")]
     [InlineData("{\"priority\":1.5}")]
     [InlineData("{\"dueDateFrom\":\"01/12/2026\"}")]
     [InlineData("{\"dueDateTo\":20261201}")]
-    [InlineData("{\"regardingRecordType\":\"matter\"}")]
+    [InlineData("{\"regardingRecordType\":\"court\"}")]
+    [InlineData("{\"regardingRecordType\":\"\"}")]
     [InlineData("{\"regardingRecordId\":42}")]
     [InlineData("{\"pageNumber\":0}")]
     [InlineData("{\"pageSize\":0}")]
@@ -272,10 +274,10 @@ public sealed class TaskReadToolsContractTests
         var arguments = new Dictionary<string, JsonElement>
         {
             ["status"] = Json("Open"),
-            ["priority"] = Json(100000002),
+            ["priority"] = Json("High"),
             ["dueDateFrom"] = Json("2026-11-01"),
             ["dueDateTo"] = Json("2026-12-31"),
-            ["regardingRecordType"] = Json(1),
+            ["regardingRecordType"] = Json("matter"),
             ["regardingRecordId"] = Json("e0250000-0000-4000-8000-0000000000aa"),
             ["pageNumber"] = Json(3),
             ["pageSize"] = Json(20),
@@ -300,6 +302,38 @@ public sealed class TaskReadToolsContractTests
         ListTasksTool.TryReadQuery(new Dictionary<string, JsonElement> { ["status"] = JsonDocument.Parse("null").RootElement.Clone() }, null, out var nulls, out _)
             .Should().BeTrue("a JSON null is the same as leaving the argument out");
         nulls.Status.Should().BeNull();
+    }
+
+    /// <summary>
+    /// Routing eval F6: priority and regardingRecordType are labels in the schema (Copilot Chat left the tool out while they were integer
+    /// codes). Every label maps to its option value, any case; a whole number (the earlier contract) is still read and passed on.
+    /// </summary>
+    [Fact]
+    public void TryReadQuery_TakesEveryPriorityAndRecordTypeLabel_AndStillTakesTheirNumbers()
+    {
+        foreach (var (label, value) in TaskToolSupport.PriorityLabels)
+        {
+            ListTasksTool.TryReadQuery(new Dictionary<string, JsonElement> { ["priority"] = Json(label.ToUpperInvariant()) }, null, out var q, out _)
+                .Should().BeTrue();
+            q.Priority.Should().Be(value);
+        }
+
+        foreach (var (label, value) in TaskToolSupport.RegardingTypeLabels)
+        {
+            ListTasksTool.TryReadQuery(new Dictionary<string, JsonElement> { ["regardingRecordType"] = Json(label) }, null, out var q, out _)
+                .Should().BeTrue();
+            q.RegardingRecordType.Should().Be(value);
+        }
+
+        TaskToolSupport.PriorityLabels.Select(l => l.Label).Should().Equal("low", "normal", "high", "urgent");
+        TaskToolSupport.PriorityLabels.Select(l => l.Value).Should().Equal(Spaarke.Dataverse.EventPriority.All.Select(p => p.Value));
+        TaskToolSupport.RegardingTypeLabels.Select(l => l.Value).Should().Equal(Enumerable.Range(0, 8));
+
+        ListTasksTool.TryReadQuery(
+            new Dictionary<string, JsonElement> { ["priority"] = Json(100000002), ["regardingRecordType"] = Json(1) }, null, out var numbers, out _)
+            .Should().BeTrue();
+        numbers.Priority.Should().Be(100000002);
+        numbers.RegardingRecordType.Should().Be(1);
     }
 
     // ---- faults: fixed text, never the exception, never a transport error ------------------------------------------------------------

@@ -339,6 +339,30 @@ public class KnowledgeDocument
     public string? MatterTypeSourceId { get; set; }
 
     /// <summary>
+    /// Organization names the document profile extracted (<c>sprk_document.sprk_extractorganization</c>), one entry per name, so a
+    /// search can filter documents by counterparty (<c>organizations/any(o: o eq '...')</c>). Null means "not read" (no document row,
+    /// or the read failed): the property is then omitted and the previous chunks' names stay. An empty list means "read: none", and is
+    /// written, so a re-index replaces names a previous profile left.
+    /// </summary>
+    /// <remarks>
+    /// Written by <c>FileIndexingService</c> only. Suppressed from JSON when null, so the session-files, discovery and references
+    /// indexes (which do not declare it) are untouched. Names are index content only: never logged (ADR-015).
+    /// </remarks>
+    [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.StandardLucene, IsFilterable = true, IsFacetable = true)]
+    [JsonPropertyName("organizations")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IList<string>? Organizations { get; set; }
+
+    /// <summary>
+    /// Person names the document profile extracted (<c>sprk_document.sprk_extractpeople</c>), one entry per name. Same contract as
+    /// <see cref="Organizations"/>.
+    /// </summary>
+    [SearchableField(AnalyzerName = LexicalAnalyzerName.Values.StandardLucene, IsFilterable = true, IsFacetable = true)]
+    [JsonPropertyName("people")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IList<string>? People { get; set; }
+
+    /// <summary>
     /// Azure AD group IDs that are authorised to retrieve this document chunk.
     /// Empty collection means the document is public (no privilege restriction).
     /// Filterable string collection — used by privilege-aware retrieval (AIPU2-027).

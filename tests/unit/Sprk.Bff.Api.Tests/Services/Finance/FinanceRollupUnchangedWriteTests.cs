@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Finance;
 using Xunit;
 
@@ -180,7 +181,38 @@ public class FinanceRollupUnchangedWriteTests
 
         await Service().RecalculateMatterAsync(MatterId);
 
-        _written.Should().ContainSingle().Which.Should().Equal(new Dictionary<string, object?> { ["sprk_pendingspend"] = 0m });
+        _written.Should().ContainSingle().Which.Should().Equal(
+            new Dictionary<string, object?> { ["sprk_pendingspend"] = 0m, ["sprk_pendinginvoicecount"] = 0 },
+            "task 205: the count of no pending invoice is 0, written with the value");
+    }
+
+    [Fact]
+    public async Task Recalculate_StoredPendingSpendHeld_ButTheStoredCountDiffers_WritesThePendingPatchWithBoth()
+    {
+        // Task 205: the unchanged-value skip covers the count as well as the amount; a stale count alone is a change.
+        await Service().RecalculateMatterAsync(MatterId);
+        _stored = StoredAfter(_written);
+        _stored["sprk_pendinginvoicecount"] = 5;
+        _written.Clear();
+
+        await Service().RecalculateMatterAsync(MatterId);
+
+        _written.Should().ContainSingle().Which.Should().Equal(
+            new Dictionary<string, object?> { ["sprk_pendingspend"] = 0m, ["sprk_pendinginvoicecount"] = 0 });
+    }
+
+    [Fact]
+    public async Task Recalculate_StoredCountEmpty_ButPendingSpendHeld_WritesThePendingPatchWithBoth()
+    {
+        // Task 205: an environment/row that has the value but never got the count (null) is written, not skipped.
+        await Service().RecalculateMatterAsync(MatterId);
+        _stored = StoredAfter(_written);
+        _stored.Attributes.Remove("sprk_pendinginvoicecount");
+        _written.Clear();
+
+        await Service().RecalculateMatterAsync(MatterId);
+
+        _written.Should().ContainSingle().Which.Should().ContainKey("sprk_pendinginvoicecount").WhoseValue.Should().Be(0);
     }
 
     [Fact]
@@ -192,6 +224,31 @@ public class FinanceRollupUnchangedWriteTests
         await Service().RecalculateMatterAsync(MatterId);
 
         _written.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Recalculate_PendingSpendWriteFails_ReportsItNotUpdated_AndStillWritesTheCountedRollup()
+    {
+        // Task 203 (PR #4004 review): the queued roll-up job retries on this flag instead of completing with a stale Pending Spend.
+        _writer
+            .Setup(w => w.UpdateExistingRecordFieldsAsync("sprk_matter", MatterId,
+                It.Is<Dictionary<string, object?>>(f => f.ContainsKey(FinanceBaseValues.PendingSpendColumn)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException());
+
+        var response = await Service().RecalculateMatterAsync(MatterId);
+
+        response.PendingSpendUpdated.Should().BeFalse();
+        _written.Should().ContainSingle("the counted rollup was written before the Pending Spend write failed");
+    }
+
+    [Fact]
+    public async Task Recalculate_PendingSpendWritten_ReportsItUpdated_AndTheFlagIsNotInTheResponseBody()
+    {
+        var response = await Service().RecalculateMatterAsync(MatterId);
+
+        response.PendingSpendUpdated.Should().BeTrue();
+        System.Text.Json.JsonSerializer.Serialize(response).Should().NotContain(nameof(RecalculateFinanceResponse.PendingSpendUpdated),
+            "the flag is for the queued job only; the recalculate route's response body is unchanged");
     }
 
     [Fact]

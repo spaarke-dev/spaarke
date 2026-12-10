@@ -286,7 +286,7 @@ public sealed class SystemWriteModifiedByPersonTests
             .Returns(Task.CompletedTask);
         var handler = new RagIndexingJobHandler(
             files.Object, idempotency.Object, dataverse.Object, names.Object,
-            TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), NullLogger<RagIndexingJobHandler>.Instance);
+            TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance);
         var payload = new RagIndexingJobPayload
         {
             TenantId = "tenant-abc",

@@ -92,7 +92,7 @@ public class GenericUpdatePathsPreparePairGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var (problem, isPath) = ScanFile(File.ReadAllText(file));
+            var (problem, isPath) = ScanFile(SourceScan.ReadText(file));
             if (problem is not null)
                 problems.Add($"{relative}: {problem}");
             if (isPath)
@@ -108,7 +108,7 @@ public class GenericUpdatePathsPreparePairGuardTests
                 continue;
             }
 
-            if (ScanMember(File.ReadAllText(path), member) is { } problem)
+            if (ScanMember(SourceScan.ReadText(path), member) is { } problem)
                 problems.Add($"{file}: {problem}");
         }
 

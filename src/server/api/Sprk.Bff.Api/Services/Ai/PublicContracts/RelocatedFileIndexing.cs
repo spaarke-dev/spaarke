@@ -16,7 +16,8 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// from the document row, and it deletes no chunks. The Order and Indexes notes below apply to the relocator method
 /// only.</para>
 /// <para><b>Third caller family.</b> <see cref="IndexBffUploadedDocumentAsync"/> serves the BFF app-only uploads (the external upload
-/// routes and the Console intake door, via <c>PostUploadFollowUp</c>): one app-only job for a newly written file, nothing deleted.</para>
+/// routes and the Console intake door, via <c>PostUploadFollowUp</c>) and the document attach route (bff-performance-r1 FR-02, with
+/// the uploader for the final-failure bell): one app-only job for a newly written file, nothing deleted.</para>
 /// <para><b>Order.</b> The old chunks are removed only after the new item's index job is ENQUEUED (durable on Service
 /// Bus). An enqueue that fails or is switched off leaves the old chunks in place and answers pending, so the document is
 /// never made unsearchable by a re-index that will not come; the relocator's repeat call retries both steps (the enqueue
@@ -225,7 +226,9 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
         {
             enqueued = await _enqueuer.EnqueueAppOnlyIfApplicableAsync(
                 new PostUploadIndexingRequest(
-                    TenantId: _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"] ?? "",
+                    TenantId: string.IsNullOrWhiteSpace(request.CallerTenantId)
+                        ? _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"] ?? ""
+                        : request.CallerTenantId,
                     DriveId: request.DriveId,
                     ItemId: request.ItemId,
                     FileName: request.FileName,
@@ -234,7 +237,9 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
                     DocumentId: request.DocumentId,
                     ParentEntity: null,
                     Source: request.Source,
-                    CorrelationId: request.CorrelationId),
+                    CorrelationId: request.CorrelationId,
+                    UploaderObjectId: request.UploaderObjectId,
+                    FirstIndex: request.FirstIndex),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -248,6 +253,8 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
         if (enqueued.FailureReason is { } failure)
         {
             // The production enqueuer reports its own failure as a result rather than throwing: the reason is the detail.
+            // The upload has no repeat call, and none is needed: the document row exists with no sprk_searchindexcompletedon,
+            // which is what UnindexedDocumentCatchUpJob selects (task 043, GitHub #3657), so the refused enqueue is repeated there.
             return RelocatedFileIndexOutcome.Pending(failure);
         }
 

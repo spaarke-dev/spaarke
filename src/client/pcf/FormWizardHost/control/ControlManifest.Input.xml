@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <!-- spaarke-mda-darkmode-theme-r3 task 060 (FR-20; ADR-006 revision 2.4, task 062). One per main form.
+       Mounts the shared InAppWizardHost and publishes the in-app opener on the top window for ribbon scripts and
+       VisualHost; renders nothing until a launch. Skeleton from the spike A host (notes/spikes/spike-a/host). -->
+  <control namespace="Spaarke.Wizards" constructor="FormWizardHost" version="1.0.0"
+           display-name-key="Form Wizard Host"
+           description-key="Opens Spaarke create wizards launched from this form in-app (themed, one header) instead of the platform dialog. Renders nothing until a launch. v1.0.0"
+           control-type="virtual">
+
+    <!-- Bound to any SingleLine.Text column so the control can be placed on a form. The value is never read. -->
+    <property name="boundField" display-name-key="Bound field"
+              description-key="Any SingleLine.Text column on the host table. The value is not used."
+              of-type="SingleLine.Text" usage="bound" required="true" />
+
+    <resources>
+      <code path="index.ts" order="1"/>
+      <!-- Platform-provided libraries (not bundled) per ADR-022 -->
+      <platform-library name="React" version="16.14.0" />
+      <platform-library name="Fluent" version="9.46.2" />
+    </resources>
+
+    <feature-usage>
+      <uses-feature name="WebAPI" required="true" />
+      <uses-feature name="Utility" required="true" />
+      <uses-feature name="Navigation" required="true" />
+    </feature-usage>
+  </control>
+</manifest>

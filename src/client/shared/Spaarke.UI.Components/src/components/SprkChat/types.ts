@@ -1128,10 +1128,10 @@ export interface ISprkChatProps {
    * (chat-routing-redesign-r1 task 117b — FR-50).
    *
    * SprkChat threads this through to `SprkChatMessage` when rendering a structured
-   * playbook_options message. Implementations typically POST to
-   * `/api/ai/playbook-dispatch/execute` with `{ playbookId, sessionAttachmentIds,
-   * originalMessage, sessionId }` so the dispatcher executes the chosen playbook
-   * against the same session context.
+   * playbook_options message. Implementations typically queue a chat turn naming the
+   * chosen playbook (the host's `pendingOutboundMessage` seam), which SprkChat sends
+   * to `/api/ai/chat/sessions/{sessionId}/messages` like any other turn. The old
+   * playbook-dispatch click route was deleted (FR-P2-06).
    *
    * When the prop is omitted the candidate buttons render disabled.
    */

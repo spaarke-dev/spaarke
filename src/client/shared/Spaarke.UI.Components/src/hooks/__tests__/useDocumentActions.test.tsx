@@ -313,19 +313,152 @@ describe('useDocumentActions — emailLink', () => {
 });
 
 describe('useDocumentActions — sendToIndex', () => {
-  test('POSTs analyze per id and treats 202 as success', async () => {
-    mockedFetch
-      .mockResolvedValueOnce(jsonResponse({}, { status: 202 }))
-      .mockResolvedValueOnce(jsonResponse({}, { status: 202 }));
+  const TENANT = '11111111-2222-3333-4444-555555555555';
+  const getTenantId = () => TENANT;
+  const ID_A = 'aaaaaaaa-0000-0000-0000-000000000001';
+  const ID_B = 'bbbbbbbb-0000-0000-0000-000000000002';
+  const indexed = (documentId: string, chunksIndexed = 4) => ({ documentId, success: true, chunksIndexed });
 
+  function sendWith(ids: string[], response: unknown) {
+    mockedFetch.mockResolvedValueOnce(jsonResponse(response));
+    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF, getTenantId }));
+    return {
+      result,
+      run: () =>
+        act(async () => {
+          await result.current.sendToIndex(ids);
+        }),
+    };
+  }
+
+  test('one POST to send-to-index carries every id and the tenant; /analyze is never called', async () => {
+    const { result, run } = sendWith([ID_A, ID_B], { results: [indexed(ID_A), indexed(ID_B)] });
+
+    await run();
+
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockedFetch.mock.calls[0];
+    expect(url).toBe(`${BFF}/api/ai/rag/send-to-index`);
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(init?.body as string)).toEqual({ DocumentIds: [ID_A, ID_B], TenantId: TENANT });
+    expect(mockedFetch.mock.calls.some(([u]) => String(u).includes('/analyze'))).toBe(false);
+    expect(result.current.actionError).toBeNull();
+    expect(result.current.isActing).toBe(false);
+  });
+
+  test('ids are canonicalized to bare lowercase before they are posted (ADR-044)', async () => {
+    const { run } = sendWith(['{AAAAAAAA-0000-0000-0000-000000000001}'], { results: [indexed(ID_A)] });
+
+    await run();
+
+    expect(JSON.parse(mockedFetch.mock.calls[0][1]?.body as string).DocumentIds).toEqual([ID_A]);
+  });
+
+  test('a clean run clears the error left by an earlier failure', async () => {
+    mockedFetch.mockRejectedValueOnce(new ApiError('HTTP 500', 500));
+    mockedFetch.mockResolvedValueOnce(jsonResponse({ results: [indexed(ID_A)] }));
+    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF, getTenantId }));
+
+    await act(async () => {
+      await result.current.sendToIndex([ID_A]);
+    });
+    expect(result.current.actionError).not.toBeNull();
+
+    await act(async () => {
+      await result.current.sendToIndex([ID_A]);
+    });
+    expect(result.current.actionError).toBeNull();
+  });
+
+  test('Success false: the error names the document and carries the server message', async () => {
+    const { result, run } = sendWith([ID_A], {
+      results: [{ documentId: ID_A, success: false, chunksIndexed: 0, errorMessage: 'The document has no file.' }],
+    });
+
+    await run();
+
+    expect(result.current.actionError).toBe('The document was not indexed: The document has no file.');
+    expect(result.current.isActing).toBe(false);
+  });
+
+  test('Success true with ChunksIndexed 0 is a failure, not a success', async () => {
+    const { result, run } = sendWith([ID_A], { results: [indexed(ID_A, 0)] });
+
+    await run();
+
+    expect(result.current.actionError).toBe('The document was not indexed: No searchable content was produced.');
+  });
+
+  test('one of two not indexed: the error counts them', async () => {
+    const { result, run } = sendWith([ID_A, ID_B], {
+      results: [
+        indexed(ID_A),
+        { documentId: ID_B, success: false, chunksIndexed: 0, errorMessage: 'Extraction failed.' },
+      ],
+    });
+
+    await run();
+
+    expect(result.current.actionError).toBe('1 of 2 documents were not indexed: Extraction failed.');
+  });
+
+  test('none of several indexed: the error says all of them', async () => {
+    const { result, run } = sendWith([ID_A, ID_B], {
+      results: [
+        { documentId: ID_A, success: false, chunksIndexed: 0 },
+        { documentId: ID_B, success: false, chunksIndexed: 0 },
+      ],
+    });
+
+    await run();
+
+    expect(result.current.actionError).toBe('All 2 documents were not indexed: No searchable content was produced.');
+  });
+
+  test('a response with no results counts every requested document as not indexed', async () => {
+    const { result, run } = sendWith([ID_A], {});
+
+    await run();
+
+    expect(result.current.actionError).toBe('The document was not indexed: The server did not report a result.');
+  });
+
+  test('a 403 (the caller may write none of them) sets the permission message and isActing returns to false', async () => {
+    mockedFetch.mockRejectedValueOnce(new ApiError('HTTP 403', 403));
+    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF, getTenantId }));
+
+    await act(async () => {
+      await result.current.sendToIndex([ID_A, ID_B]);
+    });
+
+    expect(result.current.actionError).toBe(
+      "Couldn't send 2 documents to the index: You do not have permission to do this with this document."
+    );
+    expect(result.current.isActing).toBe(false);
+  });
+
+  test('no tenant id: nothing is posted and the user is told why', async () => {
     const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF }));
 
     await act(async () => {
-      await result.current.sendToIndex(['a', 'b']);
+      await result.current.sendToIndex([ID_A]);
     });
 
-    expect(mockedFetch).toHaveBeenCalledWith(`${BFF}/api/documents/a/analyze`, { method: 'POST' });
-    expect(mockedFetch).toHaveBeenCalledWith(`${BFF}/api/documents/b/analyze`, { method: 'POST' });
+    expect(mockedFetch).not.toHaveBeenCalled();
+    expect(result.current.actionError).toBe(
+      "Couldn't send the document to the index: Could not determine your tenant. Refresh the page and try again."
+    );
+    expect(result.current.isActing).toBe(false);
+  });
+
+  test('an empty selection posts nothing', async () => {
+    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF, getTenantId }));
+
+    await act(async () => {
+      await result.current.sendToIndex([]);
+    });
+
+    expect(mockedFetch).not.toHaveBeenCalled();
     expect(result.current.actionError).toBeNull();
   });
 });
@@ -421,7 +554,7 @@ describe('useDocumentActions — thrown failures (production fetch shape)', () =
   test('send to index: a thrown 429 asks the user to wait', async () => {
     mockedFetch.mockRejectedValueOnce(new ApiError('HTTP 429', 429));
 
-    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF }));
+    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF, getTenantId: () => 'tenant-1' }));
     await act(async () => {
       await result.current.sendToIndex(['a']);
     });
@@ -429,5 +562,21 @@ describe('useDocumentActions — thrown failures (production fetch shape)', () =
     expect(result.current.actionError).toBe(
       "Couldn't send the document to the index: Too many requests. Wait a moment and try again."
     );
+  });
+
+  test('send to index: an expired sign-in (thrown AuthError) says so and isActing returns to false', async () => {
+    mockedFetch.mockRejectedValueOnce(
+      new AuthError('Authentication failed after all retry attempts', 'auth_exhausted')
+    );
+
+    const { result } = renderHook(() => useDocumentActions({ bffBaseUrl: BFF, getTenantId: () => 'tenant-1' }));
+    await act(async () => {
+      await result.current.sendToIndex(['a', 'b']);
+    });
+
+    expect(result.current.actionError).toBe(
+      "Couldn't send 2 documents to the index: Your sign-in has expired. Refresh the page to sign in again."
+    );
+    expect(result.current.isActing).toBe(false);
   });
 });

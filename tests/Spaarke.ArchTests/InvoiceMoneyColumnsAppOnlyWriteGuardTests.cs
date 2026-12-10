@@ -72,6 +72,7 @@ public sealed class InvoiceMoneyColumnsAppOnlyWriteGuardTests
         typeof(Sprk.Bff.Api.Services.Insights.LiveFacts.InvoiceLiveFactResolver),
         typeof(Sprk.Bff.Api.Services.Jobs.Handlers.InvoiceIndexDocument),
         typeof(Sprk.Bff.Api.Services.Signals.Billing.BillingFactLoader),
+        typeof(Sprk.Bff.Api.Services.Jobs.RecordSyncJob), // consolidation-r1 task 042: reads the invoice's firm (_sprk_vendororg_value, its formatted name) app-only for the records index's organizations; writes nothing to Dataverse
         typeof(RuleSetService), // task 083: GetFirmClauseAsync reads the invoice's firm (sprk_vendororg) app-only; writes nothing
         typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureChangeBanner), // task 113: reads the review invoice's firm (sprk_vendororg) from the row the review already read, to resolve its Procedures app-only; writes nothing
         typeof(Sprk.Bff.Api.Api.ExternalAccess.FirmOutcomeAuthorizationFilter), // task 130b: reads the route invoice's firm (sprk_vendororg) app-only to compare it with the caller's firms; writes nothing

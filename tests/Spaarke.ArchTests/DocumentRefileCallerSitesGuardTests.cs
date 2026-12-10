@@ -116,7 +116,7 @@ public class DocumentRefileCallerSitesGuardTests
 
     private static IReadOnlyList<(string File, IReadOnlyList<string> Lines)> ServerFiles() =>
         SourceScan.ServerSourceFiles()
-            .Select(f => (SourceScan.Relative(f).Replace('\\', '/'), (IReadOnlyList<string>)File.ReadAllLines(f)))
+            .Select(f => (SourceScan.Relative(f).Replace('\\', '/'), (IReadOnlyList<string>)SourceScan.ReadLines(f)))
             .ToList();
 
     [Fact]

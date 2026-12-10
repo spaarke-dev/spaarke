@@ -957,7 +957,7 @@ public sealed class InvoiceLineDecisionService
 
         // ── 2b. Task 152 (FR-43): the approved total and the lines' statuses changed, so the invoice's index document is rebuilt. The change is the
         //    decision id: a retry of the same decision reuses it (one re-index), a new decision has its own. Best effort; never fails the decision. ──
-        await InvoiceIndexingJobHandler.TryEnqueueAsync(
+        await InvoiceChangeJobs.TryEnqueueAsync(
             _jobs, _logger, command.InvoiceId, $"d{command.DecisionId.ToString("N", CultureInfo.InvariantCulture)}").ConfigureAwait(false);
 
         // ── 3. Correction rows: deterministic-id upserts, so a repeat rewrites the same rows. ──

@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Azure;
+using Azure.Core.Pipeline;
 using Azure.Identity;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Models;
@@ -414,6 +416,332 @@ public class RecordSyncJobTests
         doc.RecordName.Should().Be("Jane Doe");
         doc.ReferenceNumbers.Should().BeEmpty("contacts have no reference field");
         doc.Keywords.Should().Be("Jane Doe");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // (i) Task 042 — organizations and people from the record's party lookups (owner decisions 2026-12-09). People are contact rows,
+    //     organizations are sprk_organization rows; the name is the lookup's formatted-value annotation, read from the page's own
+    //     response. The tests map through the job's real catalogue (RecordSyncJob.Entities), not the local copy below.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private const string Fv = "@OData.Community.Display.V1.FormattedValue";
+
+    private static EntityConfig Catalogue(string recordType) => RecordSyncJob.Entities.Single(e => e.EntityLogicalName == recordType);
+
+    private static RecordSearchDocument Map(string recordType, string json) =>
+        RecordSyncJob.MapToSearchDocument(JsonDocument.Parse(json).RootElement, Catalogue(recordType), "tenant-1");
+
+    [Fact]
+    public void MapToSearchDocument_MatterWithLawFirmAndAttorney_FillsBothLists()
+    {
+        var doc = Map("sprk_matter", $$"""
+            {
+                "sprk_matterid": "m-1", "sprk_mattername": "Acme v. Beta", "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_assignedlawfirm1_value": "11111111-0000-4000-8000-000000000001",
+                "_sprk_assignedlawfirm1_value{{Fv}}": "Smith & Jones LLP",
+                "_sprk_assignedattorney1_value": "22222222-0000-4000-8000-000000000001",
+                "_sprk_assignedattorney1_value{{Fv}}": "Jane Doe"
+            }
+            """);
+
+        doc.Organizations.Should().Equal("Smith & Jones LLP");
+        doc.People.Should().Equal("Jane Doe");
+        doc.Id.Should().Be("sprk_matter_m-1");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_MatterWithBillingFirmAndBillingResponsible_BothAreOrganizations_AndNoBillingContactIsRead()
+    {
+        // sprk_billingresponsible targets sprk_organization (SpaarkeMaster relationship XML), so it is an organization; matter and
+        // project have no billing-contact column and sprk_assignedoutsidecounsel is not in the solution files.
+        var doc = Map("sprk_matter", $$"""
+            {
+                "sprk_matterid": "m-2", "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_billingfirm_value": "11111111-0000-4000-8000-000000000002",
+                "_sprk_billingfirm_value{{Fv}}": "Billing Firm LLP",
+                "_sprk_billingresponsible_value": "11111111-0000-4000-8000-000000000003",
+                "_sprk_billingresponsible_value{{Fv}}": "Client Billing Entity",
+                "_sprk_assignedoutsidecounsel_value": "11111111-0000-4000-8000-000000000004",
+                "_sprk_assignedoutsidecounsel_value{{Fv}}": "Outside Counsel PC"
+            }
+            """);
+
+        doc.Organizations.Should().Equal("Billing Firm LLP", "Client Billing Entity");
+        doc.People.Should().BeEmpty();
+        Catalogue("sprk_matter").SelectFields.Should().NotContain("outsidecounsel", "a column missing from the solution would fail the whole page")
+            .And.NotContain("billingcontact");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matterid", "sprk_mattername")]
+    [InlineData("sprk_project", "sprk_projectid", "sprk_projectname")]
+    public void MapToSearchDocument_MatterAndProject_TakeEverySixPeopleAndFourOrganizationsInColumnOrder(string recordType, string idField, string nameField)
+    {
+        var record = new JsonObject { [idField] = "r-1", [nameField] = "Name", ["modifiedon"] = "2026-05-17T09:00:00Z" };
+        var config = Catalogue(recordType);
+        var people = new[]
+        {
+            "assignedattorney1", "assignedattorney2", "assignedparalegal1", "assignedparalegal2", "assignedtointernal", "assignedtoexternal",
+        };
+        var organizations = new[] { "assignedlawfirm1", "assignedlawfirm2", "billingfirm", "billingresponsible" };
+        foreach (var column in people.Concat(organizations))
+        {
+            record[$"_sprk_{column}_value"] = Guid.NewGuid().ToString();
+            record[$"_sprk_{column}_value{Fv}"] = $"Name of {column}";
+        }
+
+        var doc = RecordSyncJob.MapToSearchDocument(JsonDocument.Parse(record.ToJsonString()).RootElement, config);
+
+        doc.People.Should().Equal(people.Select(c => $"Name of {c}"));
+        doc.Organizations.Should().Equal(organizations.Select(c => $"Name of {c}"));
+        config.PersonLookups.Should().Equal(people.Select(c => $"_sprk_{c}_value"));
+        config.OrganizationLookups.Should().Equal(organizations.Select(c => $"_sprk_{c}_value"));
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_project")]
+    public void MapToSearchDocument_MatterOrProjectWithEmptyLookups_HasEmptyListsAndIsStillIndexed(string recordType)
+    {
+        // Dataverse answers an unset lookup as null and sends no annotation for it.
+        var idField = Catalogue(recordType).IdField;
+        var doc = Map(recordType, $$"""
+            {
+                "{{idField}}": "r-3", "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_assignedlawfirm1_value": null, "_sprk_assignedattorney1_value": null, "_sprk_billingfirm_value": null
+            }
+            """);
+
+        doc.Organizations.Should().BeEmpty();
+        doc.People.Should().BeEmpty();
+        doc.Id.Should().Be($"{recordType}_r-3", "a record with no party is still indexed");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_LookupWithoutAFormattedValue_AddsNoName()
+    {
+        // A request that did not ask for annotations (or a lookup row without a name) gives the id only; an id is never indexed as a name.
+        var doc = Map("sprk_matter", """
+            { "sprk_matterid": "m-4", "modifiedon": "2026-05-17T09:00:00Z", "_sprk_assignedlawfirm1_value": "11111111-0000-4000-8000-000000000001", "_sprk_assignedattorney1_value": "22222222-0000-4000-8000-000000000001" }
+            """);
+
+        doc.Organizations.Should().BeEmpty();
+        doc.People.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MapToSearchDocument_SameNameOnTwoLookups_IsKeptOnceIgnoringCase_FirstSpellingWins()
+    {
+        var doc = Map("sprk_matter", $$"""
+            {
+                "sprk_matterid": "m-5", "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_assignedattorney1_value": "22222222-0000-4000-8000-000000000001", "_sprk_assignedattorney1_value{{Fv}}": "Jane Doe",
+                "_sprk_assignedattorney2_value": "22222222-0000-4000-8000-000000000002", "_sprk_assignedattorney2_value{{Fv}}": "jane doe",
+                "_sprk_assignedparalegal1_value": "22222222-0000-4000-8000-000000000003", "_sprk_assignedparalegal1_value{{Fv}}": "  John Roe ",
+                "_sprk_assignedlawfirm1_value": "11111111-0000-4000-8000-000000000001", "_sprk_assignedlawfirm1_value{{Fv}}": "Acme LLP",
+                "_sprk_assignedlawfirm2_value": "11111111-0000-4000-8000-000000000002", "_sprk_assignedlawfirm2_value{{Fv}}": "ACME LLP",
+                "_sprk_billingfirm_value": "11111111-0000-4000-8000-000000000003", "_sprk_billingfirm_value{{Fv}}": "Acme LLP"
+            }
+            """);
+
+        doc.People.Should().Equal("Jane Doe", "John Roe");
+        doc.Organizations.Should().Equal("Acme LLP");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_NameWithAComma_IsNotSplit()
+    {
+        var doc = Map("sprk_invoice", $$"""
+            { "sprk_invoiceid": "i-0", "modifiedon": "2026-05-17T09:00:00Z", "_sprk_vendororg_value": "33333333-0000-4000-8000-000000000001", "_sprk_vendororg_value{{Fv}}": "Acme, Inc." }
+            """);
+
+        doc.Organizations.Should().Equal("Acme, Inc.");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_Invoice_VendorOrgIsAnOrganization_CreatorIsNotAPerson()
+    {
+        var doc = Map("sprk_invoice", $$"""
+            {
+                "sprk_invoiceid": "i-1", "sprk_name": "INV-1", "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_vendororg_value": "33333333-0000-4000-8000-000000000001", "_sprk_vendororg_value{{Fv}}": "Vendor Co",
+                "_sprk_createdbyperson_value": "44444444-0000-4000-8000-000000000001", "_sprk_createdbyperson_value{{Fv}}": "Internal Requester"
+            }
+            """);
+
+        doc.Organizations.Should().Equal("Vendor Co");
+        doc.People.Should().BeEmpty("sprk_createdbyperson is a systemuser, not a person here");
+        Catalogue("sprk_invoice").SelectFields.Should().Contain("_sprk_vendororg_value").And.NotContain("createdbyperson");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_Contact_OwnOrganizationIsAnOrganization_ParentCustomerIsIgnored_PeopleEmpty()
+    {
+        var doc = Map("contact", $$"""
+            {
+                "contactid": "c-1", "fullname": "Jane Doe", "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_organization_value": "11111111-0000-4000-8000-000000000001", "_sprk_organization_value{{Fv}}": "Smith & Jones LLP",
+                "_parentcustomerid_value": "55555555-0000-4000-8000-000000000001", "_parentcustomerid_value{{Fv}}": "Some Account Inc",
+                "_parentcustomerid_value@Microsoft.Dynamics.CRM.lookuplogicalname": "account"
+            }
+            """);
+
+        doc.Organizations.Should().Equal("Smith & Jones LLP");
+        doc.People.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MapToSearchDocument_EntityTypeWithNoPartyLookups_Account_HasEmptyLists_EvenIfTheRecordCarriesLookups()
+    {
+        var config = Catalogue("account");
+        config.PersonLookups.Should().BeNullOrEmpty();
+        config.OrganizationLookups.Should().BeNullOrEmpty();
+
+        var doc = Map("account", $$"""
+            {
+                "accountid": "a-1", "name": "Acme Inc", "modifiedon": "2026-05-17T09:00:00Z",
+                "_primarycontactid_value": "22222222-0000-4000-8000-000000000001", "_primarycontactid_value{{Fv}}": "Jane Doe",
+                "_parentaccountid_value": "55555555-0000-4000-8000-000000000001", "_parentaccountid_value{{Fv}}": "Parent Inc"
+            }
+            """);
+
+        doc.Organizations.Should().BeEmpty();
+        doc.People.Should().BeEmpty();
+        doc.Id.Should().Be("account_a-1");
+        config.SelectFields.Should().Be("accountid,name,description,accountnumber,modifiedon", "accounts keep syncing as before");
+    }
+
+    [Fact]
+    public void Catalogue_EveryPartyLookupIsSelected_OnlyAsUnderscoreValueColumns()
+    {
+        foreach (var entity in RecordSyncJob.Entities)
+        {
+            var selected = entity.SelectFields.Split(',');
+            foreach (var column in (entity.PersonLookups ?? []).Concat(entity.OrganizationLookups ?? []))
+            {
+                column.Should().MatchRegex("^_[a-z0-9_]+_value$", "the Web API selects a lookup by its _<name>_value form (the raw name 400s)");
+                selected.Should().Contain(column, $"{entity.EntityLogicalName} must select every lookup it maps");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SyncEntityAsync_LogsCountsAndIdsOnly_NeverThePartyNames()
+    {
+        // ADR-015: the names are index content, never log content.
+        var logger = new CapturingLogger();
+        var job = new TestableRecordSyncJob(
+            Mock.Of<IDistributedCache>(),
+            Mock.Of<IHttpClientFactory>(),
+            Options.Create(DefaultOptions()),
+            logger);
+        var config = Catalogue("sprk_matter");
+        job.DataverseRecordsToReturn =
+        [
+            JsonDocument.Parse($$"""
+                { "sprk_matterid": "m-9", "sprk_mattername": "Matter Nine", "modifiedon": "2026-05-17T09:00:00Z",
+                  "_sprk_assignedattorney1_value": "22222222-0000-4000-8000-000000000001", "_sprk_assignedattorney1_value{{Fv}}": "Secret Attorney Name",
+                  "_sprk_assignedlawfirm1_value": "11111111-0000-4000-8000-000000000001", "_sprk_assignedlawfirm1_value{{Fv}}": "Secret Firm Name" }
+                """).RootElement.Clone(),
+        ];
+
+        await job.SyncEntityAsync(config, CancellationToken.None);
+
+        logger.Messages.Should().NotBeEmpty();
+        logger.Messages.Should().NotContain(m => m.Contains("Secret Attorney Name") || m.Contains("Secret Firm Name"));
+    }
+
+    private sealed class CapturingLogger : ILogger<RecordSyncJob>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception) + (exception?.ToString() ?? string.Empty));
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // (h) #3655 — MapToSearchDocument is the one records-index mapper (the admin re-sync calls it too)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void MapToSearchDocument_Matter_WritesTenantMatterTypeAndEmptyPrivilegeGroups()
+    {
+        var json = JsonDocument.Parse("""
+            {
+                "sprk_matterid": "abc-123",
+                "sprk_mattername": "Acme Corp Matter",
+                "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_mattertype_value": "3165E000-0000-4000-8000-0000000000A1"
+            }
+            """);
+
+        var doc = RecordSyncJob.MapToSearchDocument(json.RootElement, EntityConfigs[0], "tenant-1");
+
+        var wire = JsonNode.Parse(JsonSerializer.Serialize(doc))!.AsObject();
+        wire["tenantId"]!.GetValue<string>().Should().Be("tenant-1");
+        wire["matterTypeId"]!.GetValue<string>().Should().Be("3165e000-0000-4000-8000-0000000000a1", "the matter type id is written lower-case");
+        wire["privilege_group_ids"]!.AsArray().Should().BeEmpty("a records-index row carries the field, empty, so the privilege filter sees it");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_RecordWithEmptyNameDescriptionAndReference_MapsWithoutThrowing()
+    {
+        // Dataverse answers an empty column as null (or leaves it out of a $select that does not name it).
+        var json = JsonDocument.Parse("""
+            {
+                "sprk_matterid": "abc-123",
+                "sprk_mattername": null,
+                "sprk_matterdescription": "",
+                "modifiedon": "2026-05-17T09:00:00Z"
+            }
+            """);
+
+        var act = () => RecordSyncJob.MapToSearchDocument(json.RootElement, EntityConfigs[0], "tenant-1");
+
+        var doc = act.Should().NotThrow().Subject;
+        doc.Id.Should().Be("sprk_matter_abc-123");
+        doc.RecordName.Should().BeEmpty();
+        doc.RecordDescription.Should().BeEmpty();
+        doc.ReferenceNumbers.Should().BeEmpty();
+        doc.Keywords.Should().BeEmpty();
+        doc.MatterTypeId.Should().BeNull("a record with no matter type leaves the field off the wire");
+    }
+
+    [Fact]
+    public async Task WriteBatchAsync_WhenTheIndexRejectsOneDocument_ReturnsOnlyTheAcceptedCount()
+    {
+        var handler = new IndexResponseHandler(
+            """{"value":[{"key":"a","status":true,"statusCode":201},{"key":"b","status":false,"statusCode":400,"errorMessage":"bad field"}]}""");
+        var client = new SearchClient(
+            new Uri("https://test.search.windows.net"),
+            "spaarke-records-index",
+            new AzureKeyCredential("test-key"),
+            new SearchClientOptions { Transport = new HttpClientTransport(new HttpClient(handler)), Retry = { MaxRetries = 0 } });
+
+        var accepted = await RecordSyncJob.WriteBatchAsync(
+            client,
+            new List<RecordSearchDocument> { new() { Id = "a" }, new() { Id = "b" } },
+            "sprk_matter",
+            Mock.Of<ILogger<RecordSyncJob>>(),
+            CancellationToken.None);
+
+        accepted.Should().Be(1, "the rejected document is logged and not counted");
+        handler.Requests.Should().ContainSingle().Which.Should().Contain("mergeOrUpload");
+    }
+
+    private sealed class IndexResponseHandler(string body) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
     }
 
 
