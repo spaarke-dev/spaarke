@@ -39,8 +39,8 @@
          compared with its root for the six privileges by read-back only: a copy that still shows one the root no longer
          holds is reported DIVERGENT and fails the run. The script never edits a copy and never repairs a diff.
       5. Union check over every role in the environment: who holds a NON-READ privilege on sprk_processingjob (Write, Create,
-         Delete, Append, AppendTo, Assign, Share; a privilege the metadata does not define is listed as not defined and
-         skipped), with each holder's members (human / application users, teams). Read is not checked. The projection keys on
+         Delete, Append, AppendTo, Assign, Share; a privilege the metadata does not define fails the run, never skipped),
+         with each holder's members (human / application users, teams). Read is not checked. The projection keys on
          the ROOT removals and applies them to every copy of that root.
 
     ASSERTIONS (exit 1 if any fails)
@@ -66,6 +66,12 @@
       -Apply           Performs the removals, re-reads, diffs, and runs the union check on the real after state.
       -Verify          Read-only. Inherited-copy read-back and union check on the live state, no plan. Exit 0 / 1 on the
                        assertions.
+      -Restore         The rollback: puts each of the six back on the ROOT copy at its depth before the removal (Basic), where the
+                       root holds none (one AddPrivilegesRole call naming exactly those). Dry run by default; -Restore -Apply
+                       writes, then re-reads every copy and FAILS (exit 1) unless the added set is exactly the planned set at
+                       Basic, nothing was removed and no other depth changed. A root holding one at another depth stops the run
+                       before any write. Never removes. The union check is not run (the rollback puts the privileges back on
+                       purpose, so -Verify fails U3 until the removal is applied again).
 
     EVIDENCE. Every mode writes the run transcript plus the before/after privilege listings to -EvidencePath (default:
     projects/unified-access-control-r2/notes/processing-job-privileges-evidence-<mode>-<utc>.md). Everything from the apply
@@ -80,6 +86,8 @@
     pwsh -File scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1 -WhatIf
     pwsh -File scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1 -Verify
     pwsh -File scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1 -Apply
+    pwsh -File scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1 -Restore          # rollback, dry run
+    pwsh -File scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1 -Restore -Apply   # rollback
 #>
 
 [CmdletBinding(SupportsShouldProcess = $true)]
@@ -87,16 +95,22 @@ param(
     [string]$EnvironmentUrl = 'https://spaarkedev1.crm.dynamics.com',
     [switch]$Apply,
     [switch]$Verify,
+    [switch]$Restore,
     [string]$EvidencePath
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes.' }
+if ($Restore -and $Verify) { throw '-Restore and -Verify are separate modes; -Verify fails U3 while the privileges are back.' }
 
 $BaseUrl = $EnvironmentUrl.TrimEnd('/')
 $Api = "$BaseUrl/api/data/v9.2"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$Mode = if ($Verify) { 'verify' } elseif ($Apply -and -not $WhatIfPreference) { 'apply' } elseif ($WhatIfPreference) { 'whatif' } else { 'dryrun' }
+$Mode = if ($Verify) { 'verify' }
+elseif ($Restore) { if ($Apply -and -not $WhatIfPreference) { 'restore' } else { 'restore-dryrun' } }
+elseif ($Apply -and -not $WhatIfPreference) { 'apply' } elseif ($WhatIfPreference) { 'whatif' } else { 'dryrun' }
+# The modes that write: the removal and the rollback.
+$Writes = $Mode -in @('apply', 'restore')
 $Stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 if (-not $EvidencePath) {
     $EvidencePath = Join-Path $RepoRoot "projects/unified-access-control-r2/notes/processing-job-privileges-evidence-$Mode-$Stamp.md"
@@ -106,13 +120,14 @@ elseif (-not [IO.Path]::IsPathRooted($EvidencePath)) {
 }
 
 # ── The closed list ──────────────────────────────────────────────────────────────────────────────────────────
+# ExpectedDepth: the depth the source role file held each at before the removal; -Restore puts it back at that depth.
 $Removals = @(
-    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvCreatesprk_ProcessingJob' }
-    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvWritesprk_ProcessingJob' }
-    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvDeletesprk_ProcessingJob' }
-    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvSharesprk_ProcessingJob' }
-    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvAppendsprk_ProcessingJob' }
-    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvAppendTosprk_ProcessingJob' }
+    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvCreatesprk_ProcessingJob'; ExpectedDepth = 'Basic' }
+    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvWritesprk_ProcessingJob'; ExpectedDepth = 'Basic' }
+    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvDeletesprk_ProcessingJob'; ExpectedDepth = 'Basic' }
+    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvSharesprk_ProcessingJob'; ExpectedDepth = 'Basic' }
+    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvAppendsprk_ProcessingJob'; ExpectedDepth = 'Basic' }
+    [pscustomobject]@{ Role = 'Spaarke Office Add In User'; Privilege = 'prvAppendTosprk_ProcessingJob'; ExpectedDepth = 'Basic' }
 )
 # Every privilege the union check looks at: the 7 non-Read verbs on the table (the schema-name casing the role files use).
 # Read is not checked: end users keep it.
@@ -180,7 +195,7 @@ function Save-Evidence([object]$Sections) {
     [void]$sb.AppendLine("- Environment: $BaseUrl (org '$script:OrgName')")
     [void]$sb.AppendLine("- Run (UTC): $Stamp")
     [void]$sb.AppendLine("- Operator systemuserid: $script:OperatorId")
-    [void]$sb.AppendLine("- Mode: $Mode$(if ($Mode -ne 'apply' -and $Mode -ne 'verify') { ' - NOTHING WAS CHANGED IN DATAVERSE' })")
+    [void]$sb.AppendLine("- Mode: $Mode$(if (-not $Writes -and $Mode -ne 'verify') { ' - NOTHING WAS CHANGED IN DATAVERSE' })")
     [void]$sb.AppendLine("- Script: scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1")
     [void]$sb.AppendLine()
     [void]$sb.AppendLine('## Run transcript')
@@ -216,7 +231,7 @@ function Write-RunEvidence {
     if ($verifySnap.Count -gt 0) { $sections['READ-BACK: RetrieveRolePrivilegesRole per business-unit copy'] = ConvertTo-EvidenceSnapshot $verifySnap }
     if ($after.Count -gt 0) { $sections['AFTER: RetrieveRolePrivilegesRole per business-unit copy'] = ConvertTo-EvidenceSnapshot $after }
     $sections['PLAN (root roles only)'] = $planned.ToArray()
-    $sections['Removals actually made (RemovePrivilegeRole calls that returned)'] = $removedCalls.ToArray()
+    $sections[$(if ($Restore) { 'Restores actually made (AddPrivilegesRole calls that returned)' } else { 'Removals actually made (RemovePrivilegeRole calls that returned)' })] = $removedCalls.ToArray()
     if ($union.Count -gt 0) { $sections['Union of roles'] = $union }
     Save-Evidence $sections
 }
@@ -226,19 +241,18 @@ $script:OperatorId = (Invoke-DvGet 'WhoAmI').UserId
 Out-Line "Environment : $BaseUrl (org '$script:OrgName')"
 Out-Line "Operator    : systemuserid $script:OperatorId"
 Out-Line ("Mode        : {0}" -f $(switch ($Mode) {
-            'apply' { 'APPLY (writes)' } 'verify' { 'VERIFY (read-only)' } 'whatif' { 'WHATIF (no writes)' } default { 'DRY RUN (no writes; pass -Apply to change roles)' } }))
+            'apply' { 'APPLY (writes)' } 'verify' { 'VERIFY (read-only)' } 'whatif' { 'WHATIF (no writes)' }
+            'restore' { 'RESTORE (writes: puts the six privileges back)' } 'restore-dryrun' { 'RESTORE DRY RUN (no writes; pass -Restore -Apply to put them back)' } default { 'DRY RUN (no writes; pass -Apply to change roles)' } }))
 
 # ── Business units, roles, privileges ────────────────────────────────────────────────────────────────────────
 $buName = @{}
 foreach ($b in (Invoke-DvGet 'businessunits?$select=businessunitid,name').value) { $buName["$($b.businessunitid)".ToLowerInvariant()] = $b.name }
 
 $privCache = @{}
-# Exactly one privilege by name. -AllowMissing returns $null when the metadata defines none (for example Assign or Share on an
-# organization-owned table); more than one always throws.
-function Get-PrivilegeByName([string]$Name, [switch]$AllowMissing) {
+# Exactly one privilege by name; none or more than one throws.
+function Get-PrivilegeByName([string]$Name) {
     if ($privCache.ContainsKey($Name)) { return $privCache[$Name] }
     $p = @((Invoke-DvGet "privileges?`$select=privilegeid,name&`$filter=name eq '$Name'").value)
-    if ($p.Count -eq 0 -and $AllowMissing) { $privCache[$Name] = $null; return $null }
     if ($p.Count -ne 1) { throw "Privilege '$Name': expected exactly one in metadata, found $($p.Count)." }
     $privCache[$Name] = [pscustomobject]@{ Name = $Name; Id = "$($p[0].privilegeid)".ToLowerInvariant() }
     return $privCache[$Name]
@@ -267,14 +281,14 @@ function Get-Snapshot([string]$RoleName) {
     $copies = Get-RoleCopies $RoleName
     @($copies | ForEach-Object {
             $privs = Get-RolePrivilegeList $_.RoleId
-            [pscustomobject]@{ RoleName = $_.RoleName; RoleId = $_.RoleId; RootId = $_.RootId; BuName = $_.BuName; IsRoot = $_.IsRoot; Count = $privs.Count; Privileges = $privs }
+            [pscustomobject]@{ RoleName = $_.RoleName; RoleId = $_.RoleId; RootId = $_.RootId; BuId = $_.BuId; BuName = $_.BuName; IsRoot = $_.IsRoot; Count = $privs.Count; Privileges = $privs }
         })
 }
 
 # ── Step 1-2: BEFORE ─────────────────────────────────────────────────────────────────────────────────────────
 $targetRoles = @($Removals.Role | Select-Object -Unique)
 $before = [ordered]@{}
-$planned = New-Object System.Collections.Generic.List[object]   # one entry per RemovePrivilegeRole call
+$planned = New-Object System.Collections.Generic.List[object]   # one entry per privilege removed (or, with -Restore, put back)
 $alreadyAbsent = New-Object System.Collections.Generic.List[string]
 
 if ($Mode -ne 'verify') {
@@ -296,16 +310,37 @@ if ($Mode -ne 'verify') {
         if ($roots.Count -ne 1) { throw "Role '$($r.Role)': expected exactly one root copy (no parent role), found $($roots.Count)." }
         $c = $roots[0]
         $held = @($c.Privileges | Where-Object Id -eq $pid_)
-        if ($held.Count -eq 1) {
-            $planned.Add([pscustomobject]@{ Role = $r.Role; RoleId = $c.RoleId; BuName = $c.BuName; IsRoot = $true; Privilege = $r.Privilege; PrivilegeId = $pid_; Depth = $held[0].Depth })
+        if ($Restore) {
+            # The rollback puts back only what the root lacks, at ExpectedDepth. A root holding it at another depth stops the run here,
+            # before any write; so does a depth the privilege cannot be held at.
+            if ($held.Count -eq 1) {
+                if ($held[0].Depth -ne $r.ExpectedDepth) { throw "Role '$($r.Role)' root copy holds $($r.Privilege) at $($held[0].Depth); the rollback restores $($r.ExpectedDepth). Nothing was changed." }
+                $alreadyAbsent.Add("$($r.Role) root copy: $($r.Privilege) already held at $($r.ExpectedDepth)")
+                continue
+            }
+            $flag = @{ Basic = 'canbebasic'; Local = 'canbelocal'; Deep = 'canbedeep'; Global = 'canbeglobal' }[$r.ExpectedDepth]
+            if (-not $flag) { throw "$($r.Privilege): ExpectedDepth '$($r.ExpectedDepth)' is not Basic, Local, Deep or Global." }
+            if ((Invoke-DvGet "privileges($pid_)?`$select=$flag").$flag -ne $true) { throw "$($r.Privilege) cannot be held at $($r.ExpectedDepth) ($flag is not true). Nothing was changed." }
+            $planned.Add([pscustomobject]@{ Role = $r.Role; RoleId = $c.RoleId; BuId = $c.BuId; BuName = $c.BuName; IsRoot = $true; Privilege = $r.Privilege; PrivilegeId = $pid_; Depth = $r.ExpectedDepth })
+        }
+        elseif ($held.Count -eq 1) {
+            $planned.Add([pscustomobject]@{ Role = $r.Role; RoleId = $c.RoleId; BuId = $c.BuId; BuName = $c.BuName; IsRoot = $true; Privilege = $r.Privilege; PrivilegeId = $pid_; Depth = $held[0].Depth })
         }
         else { $alreadyAbsent.Add("$($r.Role) root copy: $($r.Privilege) already absent") }
     }
     Out-Line ''
-    Out-Line "PLAN: $($planned.Count) RemovePrivilegeRole call(s), ROOT roles only"
-    foreach ($p in $planned) { Out-Line ("  remove {0,-30} ({1}) from {2} [root copy, BU {3}, id {4}]" -f $p.Privilege, $p.Depth, $p.Role, $p.BuName, $p.RoleId) 'Yellow' }
+    if ($Restore) {
+        Out-Line "PLAN (rollback): $($planned.Count) privilege(s) to put back with AddPrivilegesRole, ROOT roles only"
+        foreach ($p in $planned) { Out-Line ("  restore {0,-30} ({1}) on {2} [root copy, BU {3}, id {4}]" -f $p.Privilege, $p.Depth, $p.Role, $p.BuName, $p.RoleId) 'Yellow' }
+    }
+    else {
+        Out-Line "PLAN: $($planned.Count) RemovePrivilegeRole call(s), ROOT roles only"
+        foreach ($p in $planned) { Out-Line ("  remove {0,-30} ({1}) from {2} [root copy, BU {3}, id {4}]" -f $p.Privilege, $p.Depth, $p.Role, $p.BuName, $p.RoleId) 'Yellow' }
+    }
     foreach ($a in $alreadyAbsent) { Out-Line "  note: $a" }
-    if ($planned.Count -eq 0) { Out-Line '  Nothing to remove: the privileges are already absent on every root (idempotent re-run).' 'Green' }
+    if ($planned.Count -eq 0) {
+        Out-Line $(if ($Restore) { '  Nothing to restore: every root already holds the privileges at their depth (idempotent re-run).' } else { '  Nothing to remove: the privileges are already absent on every root (idempotent re-run).' }) 'Green'
+    }
 }
 
 # ── Step 3: APPLY ────────────────────────────────────────────────────────────────────────────────────────────
@@ -319,7 +354,29 @@ $applyError = $null
 # member reads, the union check) is recorded, the evidence file is still written, and the run exits 1. The exit code is set after
 # the finally; `exit` is never called inside the try.
 try {
-    if ($Mode -ne 'verify') {
+    if ($Restore) {
+        # The rollback: one AddPrivilegesRole call per root role, naming exactly the planned privileges at their ExpectedDepth.
+        Out-Line ''
+        foreach ($g in @($planned | Group-Object RoleId)) {
+            $p0 = $g.Group[0]
+            $target = "ROOT role '$($p0.Role)' (BU '$($p0.BuName)', $($p0.RoleId))"
+            $names = ($g.Group | ForEach-Object { "$($_.Privilege) ($($_.Depth))" }) -join ', '
+            if ($PSCmdlet.ShouldProcess($target, "AddPrivilegesRole $names")) {
+                if ($Mode -ne 'restore') { Out-Line "  dry run: would restore $names on $target"; continue }
+                Invoke-DvPost "roles($($p0.RoleId))/Microsoft.Dynamics.CRM.AddPrivilegesRole" @{
+                    Privileges = @($g.Group | ForEach-Object {
+                            @{ '@odata.type' = 'Microsoft.Dynamics.CRM.RolePrivilege'; Depth = $_.Depth; PrivilegeId = $_.PrivilegeId; BusinessUnitId = $_.BuId }
+                        })
+                }
+                foreach ($p in $g.Group) { $removedCalls.Add($p) }
+                Out-Line "  restored $names on $target at $([DateTime]::UtcNow.ToString('HH:mm:ss'))Z" 'Green'
+            }
+            else {
+                Out-Line "  declined/whatif: would restore $names on $target"
+            }
+        }
+    }
+    elseif ($Mode -ne 'verify') {
         Out-Line ''
         foreach ($p in $planned) {
             $target = "ROOT role '$($p.Role)' (BU '$($p.BuName)', $($p.RoleId))"
@@ -343,7 +400,7 @@ try {
     }
 
     # ── Step 4: AFTER and diff (apply only) ──────────────────────────────────────────────────────────────────
-    if ($Mode -eq 'apply') {
+    if ($Writes) {
         Out-Line ''
         Out-Line 'AFTER: every business-unit copy, diffed against BEFORE'
         foreach ($roleName in $targetRoles) {
@@ -357,9 +414,16 @@ try {
                 $depth = @($aMap.Keys | Where-Object { $bMap.ContainsKey($_) -and $bMap[$_] -ne $aMap[$_] } | Sort-Object)
                 # Expected = everything planned on this copy ROOT: the root was edited by the script, a child follows it.
                 $expected = @($planned | Where-Object RoleId -eq $c.RootId | ForEach-Object { $_.Privilege } | Sort-Object)
-                $ok = (($removed -join ',') -eq ($expected -join ',')) -and $added.Count -eq 0 -and $depth.Count -eq 0 -and $c.Count -eq ($b.Count - $expected.Count)
+                if ($Restore) {
+                    # The rollback: exactly the planned set added, each at its ExpectedDepth; nothing removed, no other depth changed.
+                    $wrongDepth = @($planned | Where-Object RoleId -eq $c.RootId | Where-Object { $aMap.ContainsKey($_.Privilege) -and $aMap[$_.Privilege] -ne $_.Depth } | ForEach-Object { $_.Privilege })
+                    $ok = (($added -join ',') -eq ($expected -join ',')) -and $removed.Count -eq 0 -and $depth.Count -eq 0 -and $wrongDepth.Count -eq 0 -and $c.Count -eq ($b.Count + $expected.Count)
+                }
+                else {
+                    $ok = (($removed -join ',') -eq ($expected -join ',')) -and $added.Count -eq 0 -and $depth.Count -eq 0 -and $c.Count -eq ($b.Count - $expected.Count)
+                }
                 Out-Line ("  {0,-22} {1,-24} {2,-11} count {3} -> {4}; removed=[{5}] added=[{6}] depth-changed=[{7}] {8}" -f $roleName, $c.BuName, $(if ($c.IsRoot) { '(root)' } else { '(inherited)' }), $b.Count, $c.Count, ($removed -join ', '), ($added -join ', '), ($depth -join ', '), $(if ($ok) { 'OK' } elseif ($c.IsRoot) { 'MISMATCH' } else { 'DIVERGENT' })) $(if ($ok) { 'Gray' } else { 'Red' })
-                if (-not $ok) { $failures.Add("$(if ($c.IsRoot) { 'DIFF' } else { 'DIVERGENT' }): $roleName / $($c.BuName): removed=[$($removed -join ', ')] added=[$($added -join ', ')] depth-changed=[$($depth -join ', ')] expected removed=[$($expected -join ', ')]") }
+                if (-not $ok) { $failures.Add("$(if ($c.IsRoot) { 'DIFF' } else { 'DIVERGENT' }): $roleName / $($c.BuName): removed=[$($removed -join ', ')] added=[$($added -join ', ')] depth-changed=[$($depth -join ', ')] expected $(if ($Restore) { 'added' } else { 'removed' })=[$($expected -join ', ')]") }
             }
         }
     }
@@ -388,153 +452,156 @@ try {
         }
     }
     if ($Mode -eq 'verify') { foreach ($roleName in $targetRoles) { $verifySnap[$roleName] = Get-Snapshot $roleName } }
-    Test-InheritedCopies $(if ($Mode -eq 'apply') { $after } elseif ($Mode -eq 'verify') { $verifySnap } else { $before })
+    Test-InheritedCopies $(if ($Writes) { $after } elseif ($Mode -eq 'verify') { $verifySnap } else { $before })
 
     # ── Step 5: union of roles, environment-wide ─────────────────────────────────────────────────────────────
-    Out-Line ''
-    $projection = ($Mode -ne 'apply' -and $Mode -ne 'verify')
-    Out-Line $(if ($projection) { 'UNION OF ROLES, PROJECTED: the live state with the planned removals taken out' } else { 'UNION OF ROLES, LIVE state' })
-
-    $roleInfo = @{}
-    function Get-RoleInfo([string]$RoleId) {
-        if (-not $roleInfo.ContainsKey($RoleId)) {
-            $r = Invoke-DvGet "roles($RoleId)?`$select=roleid,name,_parentrootroleid_value,ismanaged"
-            $root = if ($r._parentrootroleid_value) { "$($r._parentrootroleid_value)".ToLowerInvariant() } else { $RoleId }
-            $roleInfo[$RoleId] = [pscustomobject]@{ RoleId = $RoleId; Name = $r.name; RootId = $root; Managed = [bool]$r.ismanaged }
-        }
-        $roleInfo[$RoleId]
-    }
-    function Get-RoleClass([string]$Name) {
-        if ($PlatformRoles -contains $Name) { 'platform' }
-        elseif ($AdminRoles -contains $Name) { 'admin' }
-        elseif ($Name -like 'Spaarke *') { 'spaarke' }
-        else { 'other' }
-    }
-    # Keyed "<root roleid>|<privilegeid>": a root removal takes the privilege out of every copy of that root.
-    $removedKeys = @{}
-    if ($projection) { foreach ($p in $planned) { $removedKeys["$($p.RoleId)|$($p.PrivilegeId)"] = $true } }
-
-    $memberCache = @{}
-    function Get-RoleMembers([string]$RootId) {
-        if ($memberCache.ContainsKey($RootId)) { return $memberCache[$RootId] }
-        # Identifiers and counts only (systemuserid, teamid, teamtype): no names or UPNs reach the console or the evidence file.
-        $humans = @{}; $disabled = @{}; $apps = @{}; $teams = @{}
-        # The root's own members are read by roleid as well, however its parentrootroleid is set.
-        foreach ($c in @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RootId or roleid eq $RootId").value)) {
-            $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,applicationid,isdisabled),teamroles_association(`$select=teamid,teamtype)"
-            Assert-ExpandComplete $rr @('systemuserroles_association', 'teamroles_association') "role $($c.roleid)"
-            foreach ($u in $rr.systemuserroles_association) {
-                $uid = "$($u.systemuserid)".ToLowerInvariant()
-                if ($u.applicationid) { $apps[$uid] = $true }
-                elseif ($u.isdisabled) { $disabled[$uid] = $true }
-                else { $humans[$uid] = $true }
-            }
-            foreach ($t in $rr.teamroles_association) { $teams["$($t.teamid)".ToLowerInvariant()] = [int]$t.teamtype }
-        }
-        $teamHumans = 0
-        $teamReadFailures = New-Object System.Collections.Generic.List[string]
-        $groupTeams = New-Object System.Collections.Generic.List[string]
-        foreach ($tid in $teams.Keys) {
-            # Entra group teams (teamtype 2 security group, 3 Office group): Dataverse lists only members who have signed in, so
-            # the membership cannot be fully read. Such a team is never counted as zero humans; a non-admin holder fails U1 on it.
-            if ($teams[$tid] -in @(2, 3)) { $groupTeams.Add("group team $tid (teamtype $($teams[$tid])): members not fully listable") }
-            try {
-                $tm = Invoke-DvGet "teams($tid)?`$expand=teammembership_association(`$select=systemuserid,applicationid,isdisabled)"
-                Assert-ExpandComplete $tm @('teammembership_association') "team $tid"
-                # Every non-application member counts, enabled or disabled: the rule is "members are only application users".
-                $teamHumans += @($tm.teammembership_association | Where-Object { -not $_.applicationid }).Count
-            }
-            catch {
-                # Fail closed: a membership that cannot be read is never counted as "no humans". U2 fails on it.
-                $teamReadFailures.Add("team $tid (teamtype $($teams[$tid])): $($_.Exception.Message)")
-            }
-        }
-        $memberCache[$RootId] = [pscustomobject]@{
-            HumanUsers = @($humans.Keys | Sort-Object); DisabledHumans = $disabled.Count; AppUsers = $apps.Count
-            Teams = @($teams.Keys | Sort-Object | ForEach-Object { "$_ (teamtype $($teams[$_]))" }); HumansViaTeams = $teamHumans
-            GroupTeams = @($groupTeams); TeamReadFailures = @($teamReadFailures)
-        }
-        return $memberCache[$RootId]
-    }
-    function Get-Holders([object]$Privilege) {
-        $rows = @((Invoke-DvGet "roleprivilegescollection?`$filter=privilegeid eq $($Privilege.Id)&`$select=roleid,privilegedepthmask").value)
-        $byRoot = @{}
-        foreach ($row in $rows) {
-            $rid = "$($row.roleid)".ToLowerInvariant()
-            $info = Get-RoleInfo $rid
-            if ($removedKeys.ContainsKey("$($info.RootId)|$($Privilege.Id)")) { continue }
-            $depth = $DepthNames[[int]$row.privilegedepthmask]
-            if (-not $byRoot.ContainsKey($info.RootId)) { $byRoot[$info.RootId] = [pscustomobject]@{ RootId = $info.RootId; Name = $info.Name; Class = (Get-RoleClass $info.Name); Managed = $info.Managed; Depth = $depth; Copies = 0 } }
-            $byRoot[$info.RootId].Copies++
-        }
-        @($byRoot.Values | Sort-Object Class, Name)
-    }
-    # A holder whose members are only application users: no human user (enabled or disabled), no human through a team, no
-    # Entra group team (its membership cannot be fully listed) and no unreadable team membership.
-    function Test-AppOnly([object]$Holder) {
-        $m = $Holder.Members
-        $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.HumansViaTeams -eq 0 -and $m.GroupTeams.Count -eq 0 -and $m.TeamReadFailures.Count -eq 0
-    }
-
-    $badHolders = New-Object System.Collections.Generic.List[string]
-    $teamFailHolders = New-Object System.Collections.Generic.List[string]
-    $targetHolders = New-Object System.Collections.Generic.List[string]
-    foreach ($privName in $UnionPrivileges) {
-        $pr = Get-PrivilegeByName $privName -AllowMissing
-        if (-not $pr) {
-            Out-Line ''
-            Out-Line "  $($privName): not defined in metadata (skipped)" 'Gray'
-            $union[$privName] = 'not defined in metadata'
-            continue
-        }
-        $holders = Get-Holders $pr
-        foreach ($h in $holders) { $h | Add-Member -NotePropertyName Members -NotePropertyValue (Get-RoleMembers $h.RootId) }
-        $union[$privName] = $holders
+    $projection = $Mode -in @('dryrun', 'whatif')
+    if ($Restore) {
         Out-Line ''
-        Out-Line "  $($privName): $($holders.Count) role(s)"
-        foreach ($h in $holders) {
-            $m = $h.Members
-            $who = "humans=$($m.HumanUsers.Count) disabled=$($m.DisabledHumans) apps=$($m.AppUsers) teams=$($m.Teams.Count) (non-app members via teams: $($m.HumansViaTeams); group teams: $($m.GroupTeams.Count))"
-            # Only admin roles and $AllowedHolders pass by name. A platform role passes like any other: only with no human member,
-            # directly or through a team (same condition as the reference script's A1).
-            $allowed = ($h.Class -eq 'admin') -or $AllowedHolders.ContainsKey($h.Name) -or (Test-AppOnly $h)
-            Out-Line ("    {0,-34} {1,-9} {2,-7} {3} {4}" -f $h.Name, $h.Class, $h.Depth, $who, $(if ($allowed) { 'OK' } else { 'FAIL' })) $(if ($allowed) { 'Gray' } else { 'Red' })
-            # systemuserid and teamid only: no names or UPNs in the console or the evidence file.
-            foreach ($u in $m.HumanUsers) { Out-Line "        human systemuserid: $u" }
-            if ($m.Teams.Count -gt 0) { Out-Line ("        teams: " + ($m.Teams -join '; ')) }
-            if ($h.Class -ne 'admin') { foreach ($g in $m.GroupTeams) { Out-Line "        $g" 'Red' } }
-            if ($h.Class -ne 'admin' -and $m.AppUsers -eq 0 -and $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.Teams.Count -eq 0) { Out-Line '        note: no members' 'Gray' }
-            foreach ($f in $m.TeamReadFailures) { Out-Line "        TEAM MEMBERSHIP READ FAILED: $f" 'Red' }
-            if (-not $allowed) { $badHolders.Add("$($h.Name) holds $privName ($($h.Depth)); $who") }
-            if ($m.TeamReadFailures.Count -gt 0) { $teamFailHolders.Add("$($h.Name) ($privName)") }
-            if ($targetRoles -contains $h.Name) { $targetHolders.Add("$($h.Name) holds $privName ($($h.Depth))") }
+        Out-Line 'UNION OF ROLES: not checked in restore mode. The rollback puts the six privileges back on purpose, so -Verify fails U3 until the removal is applied again.' 'Yellow'
+    }
+    else {
+        Out-Line ''
+        Out-Line $(if ($projection) { 'UNION OF ROLES, PROJECTED: the live state with the planned removals taken out' } else { 'UNION OF ROLES, LIVE state' })
+
+        $roleInfo = @{}
+        function Get-RoleInfo([string]$RoleId) {
+            if (-not $roleInfo.ContainsKey($RoleId)) {
+                $r = Invoke-DvGet "roles($RoleId)?`$select=roleid,name,_parentrootroleid_value,ismanaged"
+                $root = if ($r._parentrootroleid_value) { "$($r._parentrootroleid_value)".ToLowerInvariant() } else { $RoleId }
+                $roleInfo[$RoleId] = [pscustomobject]@{ RoleId = $RoleId; Name = $r.name; RootId = $root; Managed = [bool]$r.ismanaged }
+            }
+            $roleInfo[$RoleId]
         }
-    }
+        function Get-RoleClass([string]$Name) {
+            if ($PlatformRoles -contains $Name) { 'platform' }
+            elseif ($AdminRoles -contains $Name) { 'admin' }
+            elseif ($Name -like 'Spaarke *') { 'spaarke' }
+            else { 'other' }
+        }
+        # Keyed "<root roleid>|<privilegeid>": a root removal takes the privilege out of every copy of that root.
+        $removedKeys = @{}
+        if ($projection) { foreach ($p in $planned) { $removedKeys["$($p.RoleId)|$($p.PrivilegeId)"] = $true } }
 
-    # Assertions
-    Out-Line ''
-    Out-Line 'ASSERTIONS'
-    function Test-Assert([string]$Id, [string]$Text, [bool]$Pass, [string]$Detail = '') {
-        Out-Line ("  {0} {1,-4} {2}{3}" -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Id, $Text, $(if (-not $Pass -and $Detail) { " -> $Detail" } else { '' })) $(if ($Pass) { 'Green' } else { 'Red' })
-        if (-not $Pass) { $failures.Add("ASSERT $Id : $Text -> $Detail") }
-    }
-    Test-Assert 'U1' 'Every holder of a non-Read privilege on sprk_processingjob is an admin role, an allowed holder, or a role whose members are only application users' ($badHolders.Count -eq 0) ("other holders: [" + ($badHolders -join ' | ') + "]")
-    Test-Assert 'U2' 'Every team membership of every holder was read' ($teamFailHolders.Count -eq 0) ("roles with an unreadable team membership: [" + ($teamFailHolders -join ', ') + "]")
-    Test-Assert 'U3' 'Spaarke Office Add In User holds no non-Read privilege on sprk_processingjob' ($targetHolders.Count -eq 0) ("[" + ($targetHolders -join ' | ') + "]")
-    if ($Mode -eq 'apply' -and $failures.Count -gt 0) { Out-Line ''; Out-Line 'The after-diff, a divergent copy or an assertion failed: STOP, report, and decide whether to restore.' 'Red' }
+        $memberCache = @{}
+        function Get-RoleMembers([string]$RootId) {
+            if ($memberCache.ContainsKey($RootId)) { return $memberCache[$RootId] }
+            # Identifiers and counts only (systemuserid, teamid, teamtype): no names or UPNs reach the console or the evidence file.
+            $humans = @{}; $disabled = @{}; $apps = @{}; $teams = @{}
+            # The root's own members are read by roleid as well, however its parentrootroleid is set.
+            foreach ($c in @((Invoke-DvGet "roles?`$select=roleid&`$filter=_parentrootroleid_value eq $RootId or roleid eq $RootId").value)) {
+                $rr = Invoke-DvGet "roles($($c.roleid))?`$expand=systemuserroles_association(`$select=systemuserid,applicationid,isdisabled),teamroles_association(`$select=teamid,teamtype)"
+                Assert-ExpandComplete $rr @('systemuserroles_association', 'teamroles_association') "role $($c.roleid)"
+                foreach ($u in $rr.systemuserroles_association) {
+                    $uid = "$($u.systemuserid)".ToLowerInvariant()
+                    if ($u.applicationid) { $apps[$uid] = $true }
+                    elseif ($u.isdisabled) { $disabled[$uid] = $true }
+                    else { $humans[$uid] = $true }
+                }
+                foreach ($t in $rr.teamroles_association) { $teams["$($t.teamid)".ToLowerInvariant()] = [int]$t.teamtype }
+            }
+            $teamHumans = 0
+            $teamReadFailures = New-Object System.Collections.Generic.List[string]
+            $groupTeams = New-Object System.Collections.Generic.List[string]
+            foreach ($tid in $teams.Keys) {
+                # Entra group teams (teamtype 2 security group, 3 Office group): Dataverse lists only members who have signed in, so
+                # the membership cannot be fully read. Such a team is never counted as zero humans; a non-admin holder fails U1 on it.
+                if ($teams[$tid] -in @(2, 3)) { $groupTeams.Add("group team $tid (teamtype $($teams[$tid])): members not fully listable") }
+                try {
+                    $tm = Invoke-DvGet "teams($tid)?`$expand=teammembership_association(`$select=systemuserid,applicationid,isdisabled)"
+                    Assert-ExpandComplete $tm @('teammembership_association') "team $tid"
+                    # Every non-application member counts, enabled or disabled: the rule is "members are only application users".
+                    $teamHumans += @($tm.teammembership_association | Where-Object { -not $_.applicationid }).Count
+                }
+                catch {
+                    # Fail closed: a membership that cannot be read is never counted as "no humans". U2 fails on it.
+                    $teamReadFailures.Add("team $tid (teamtype $($teams[$tid])): $($_.Exception.Message)")
+                }
+            }
+            $memberCache[$RootId] = [pscustomobject]@{
+                HumanUsers = @($humans.Keys | Sort-Object); DisabledHumans = $disabled.Count; AppUsers = $apps.Count
+                Teams = @($teams.Keys | Sort-Object | ForEach-Object { "$_ (teamtype $($teams[$_]))" }); HumansViaTeams = $teamHumans
+                GroupTeams = @($groupTeams); TeamReadFailures = @($teamReadFailures)
+            }
+            return $memberCache[$RootId]
+        }
+        function Get-Holders([object]$Privilege) {
+            $rows = @((Invoke-DvGet "roleprivilegescollection?`$filter=privilegeid eq $($Privilege.Id)&`$select=roleid,privilegedepthmask").value)
+            $byRoot = @{}
+            foreach ($row in $rows) {
+                $rid = "$($row.roleid)".ToLowerInvariant()
+                $info = Get-RoleInfo $rid
+                if ($removedKeys.ContainsKey("$($info.RootId)|$($Privilege.Id)")) { continue }
+                $depth = $DepthNames[[int]$row.privilegedepthmask]
+                if (-not $byRoot.ContainsKey($info.RootId)) { $byRoot[$info.RootId] = [pscustomobject]@{ RootId = $info.RootId; Name = $info.Name; Class = (Get-RoleClass $info.Name); Managed = $info.Managed; Depth = $depth; Copies = 0 } }
+                $byRoot[$info.RootId].Copies++
+            }
+            @($byRoot.Values | Sort-Object Class, Name)
+        }
+        # A holder whose members are only application users: no human user (enabled or disabled), no human through a team, no
+        # Entra group team (its membership cannot be fully listed) and no unreadable team membership.
+        function Test-AppOnly([object]$Holder) {
+            $m = $Holder.Members
+            $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.HumansViaTeams -eq 0 -and $m.GroupTeams.Count -eq 0 -and $m.TeamReadFailures.Count -eq 0
+        }
 
+        $badHolders = New-Object System.Collections.Generic.List[string]
+        $teamFailHolders = New-Object System.Collections.Generic.List[string]
+        $targetHolders = New-Object System.Collections.Generic.List[string]
+        foreach ($privName in $UnionPrivileges) {
+            # sprk_processingjob is user-owned, so the metadata defines all seven: a name it does not define throws, and the run fails
+            # (an unknown name is never skipped as "no holders").
+            $pr = Get-PrivilegeByName $privName
+            $holders = Get-Holders $pr
+            foreach ($h in $holders) { $h | Add-Member -NotePropertyName Members -NotePropertyValue (Get-RoleMembers $h.RootId) }
+            $union[$privName] = $holders
+            Out-Line ''
+            Out-Line "  $($privName): $($holders.Count) role(s)"
+            foreach ($h in $holders) {
+                $m = $h.Members
+                $who = "humans=$($m.HumanUsers.Count) disabled=$($m.DisabledHumans) apps=$($m.AppUsers) teams=$($m.Teams.Count) (non-app members via teams: $($m.HumansViaTeams); group teams: $($m.GroupTeams.Count))"
+                # Only admin roles and $AllowedHolders pass by name. A platform role passes like any other: only with no human member,
+                # directly or through a team (same condition as the reference script's A1).
+                $allowed = ($h.Class -eq 'admin') -or $AllowedHolders.ContainsKey($h.Name) -or (Test-AppOnly $h)
+                Out-Line ("    {0,-34} {1,-9} {2,-7} {3} {4}" -f $h.Name, $h.Class, $h.Depth, $who, $(if ($allowed) { 'OK' } else { 'FAIL' })) $(if ($allowed) { 'Gray' } else { 'Red' })
+                # systemuserid and teamid only: no names or UPNs in the console or the evidence file.
+                foreach ($u in $m.HumanUsers) { Out-Line "        human systemuserid: $u" }
+                if ($m.Teams.Count -gt 0) { Out-Line ("        teams: " + ($m.Teams -join '; ')) }
+                if ($h.Class -ne 'admin') { foreach ($g in $m.GroupTeams) { Out-Line "        $g" 'Red' } }
+                if ($h.Class -ne 'admin' -and $m.AppUsers -eq 0 -and $m.HumanUsers.Count -eq 0 -and $m.DisabledHumans -eq 0 -and $m.Teams.Count -eq 0) { Out-Line '        note: no members' 'Gray' }
+                foreach ($f in $m.TeamReadFailures) { Out-Line "        TEAM MEMBERSHIP READ FAILED: $f" 'Red' }
+                if (-not $allowed) { $badHolders.Add("$($h.Name) holds $privName ($($h.Depth)); $who") }
+                if ($m.TeamReadFailures.Count -gt 0) { $teamFailHolders.Add("$($h.Name) ($privName)") }
+                if ($targetRoles -contains $h.Name) { $targetHolders.Add("$($h.Name) holds $privName ($($h.Depth))") }
+            }
+        }
+
+        # Assertions
+        Out-Line ''
+        Out-Line 'ASSERTIONS'
+        function Test-Assert([string]$Id, [string]$Text, [bool]$Pass, [string]$Detail = '') {
+            Out-Line ("  {0} {1,-4} {2}{3}" -f $(if ($Pass) { 'PASS' } else { 'FAIL' }), $Id, $Text, $(if (-not $Pass -and $Detail) { " -> $Detail" } else { '' })) $(if ($Pass) { 'Green' } else { 'Red' })
+            if (-not $Pass) { $failures.Add("ASSERT $Id : $Text -> $Detail") }
+        }
+        Test-Assert 'U1' 'Every holder of a non-Read privilege on sprk_processingjob is an admin role, an allowed holder, or a role whose members are only application users' ($badHolders.Count -eq 0) ("other holders: [" + ($badHolders -join ' | ') + "]")
+        Test-Assert 'U2' 'Every team membership of every holder was read' ($teamFailHolders.Count -eq 0) ("roles with an unreadable team membership: [" + ($teamFailHolders -join ', ') + "]")
+        Test-Assert 'U3' 'Spaarke Office Add In User holds no non-Read privilege on sprk_processingjob' ($targetHolders.Count -eq 0) ("[" + ($targetHolders -join ' | ') + "]")
+        if ($Mode -eq 'apply' -and $failures.Count -gt 0) { Out-Line ''; Out-Line 'The after-diff, a divergent copy or an assertion failed: STOP, report, and decide whether to restore.' 'Red' }
+
+    }
     Out-Line ''
     $verdict = if ($failures.Count -eq 0) { "RESULT: PASS ($Mode)" } else { "RESULT: FAIL ($Mode): $($failures.Count) problem(s)" }
     Out-Line $verdict $(if ($failures.Count -eq 0) { 'Green' } else { 'Red' })
     if ($projection) { Out-Line 'Nothing was changed in Dataverse. The assertions above are PROJECTED; re-run with -Apply, then -Verify, for the live result.' }
+    if ($Mode -eq 'restore-dryrun') { Out-Line 'Nothing was changed in Dataverse. Re-run with -Restore -Apply to put the privileges back.' }
 }
 catch {
     $applyError = $_
-    $msg = "RUN ERROR after $($removedCalls.Count) removal(s): $($_.Exception.Message)"
+    $msg = "RUN ERROR after $($removedCalls.Count) $(if ($Restore) { 'restore' } else { 'removal' })(s): $($_.Exception.Message)"
     Out-Line ''
     Out-Line $msg 'Red'
     $failures.Add($msg)
-    Out-Line ("Removals made before the failure: {0}" -f $(if ($removedCalls.Count) { (($removedCalls | ForEach-Object { "$($_.Role)/$($_.Privilege)" }) -join '; ') } else { 'none' })) 'Yellow'
+    Out-Line ("{0} made before the failure: {1}" -f $(if ($Restore) { 'Restores' } else { 'Removals' }), $(if ($removedCalls.Count) { (($removedCalls | ForEach-Object { "$($_.Role)/$($_.Privilege)" }) -join '; ') } else { 'none' })) 'Yellow'
     Out-Line "RESULT: FAIL ($Mode): $($failures.Count) problem(s). Run -Verify to read the live state." 'Red'
 }
 finally {
