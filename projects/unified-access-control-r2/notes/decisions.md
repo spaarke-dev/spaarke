@@ -1293,3 +1293,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Release-note research: no JwtBearer validation default change for AddMicrosoftIdentityWebApi. GHSA-699m covers web-app sign-in only. The MSAL OBO and client-assertion paths are unchanged (one-time cache miss).
   - messaging-r4 merges it on owner OK; deploy via the next candidate on the owner's go here.
   - Post-deploy gate adds OBO/MI dependency failure rates and 401s.
+- **2026-12-10: rules-engine 1cf9e2560e ACCEPTED:** sprk_processingjob is writer-only in RecordTableRules (generic C/U/D refused), with a must-fire test and an IL writers guard.
+  - Candidate 73 = 72 + 1cf9e2560e, pending the owner's build go.
+  - Merge order with #4025: whoever lands second deletes the 4 "OPEN, NOT RULED" Office entries in FeatureRolePrivilegeGuardTests.
+  - Onboarding told: its type-8 writer must stay typed, and join ProcessingJobWriters at merge.
