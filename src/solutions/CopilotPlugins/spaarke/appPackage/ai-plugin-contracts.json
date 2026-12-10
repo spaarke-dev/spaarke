@@ -32,7 +32,7 @@
       "type": "RemoteMCPServer",
       "spec": {
         "url": "https://${{SPAARKE_BFF_HOST}}/mcp/legal-operations",
-        "x-mcp_tool_description": {
+        "mcp_tool_description": {
           "tools": [
             {
               "name": "spaarke_search_documents",

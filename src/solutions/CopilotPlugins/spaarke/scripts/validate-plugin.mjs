@@ -245,7 +245,7 @@ const isText = (v, max = Infinity) => typeof v === 'string' && v.trim().length >
 
 /**
  * The action (plugin) file of the agent: one RemoteMCPServer runtime on the legal-operations URL, exposing only AGENT_TOOLS. The tools are
- * named in functions (name and description), run_for_functions and the runtime's tool description (spec.x-mcp_tool_description.tools,
+ * named in functions (name and description), run_for_functions and the runtime's tool description (spec.mcp_tool_description.tools,
  * the Microsoft sample's shape), where each tool carries its inputSchema. In SOURCE files (`source`) the OAuth reference id and the URL are
  * exactly the two placeholders; the build fills them and checks the filled values.
  */
@@ -321,7 +321,7 @@ function checkAgentAction(plugin, label, errors, texts, { source = false } = {})
     errors.push(`${label}: run_for_functions does not list ${unlisted.map((n) => `'${n}'`).join(', ')}`);
   }
 
-  // The runtime's tool description: both spellings (the Microsoft sample's x-mcp_tool_description and the pinned mcp_tool_description),
+  // The runtime's tool description: both spellings (the plugin schema v2.4 mcp_tool_description, used here, and the older sample's x-mcp_tool_description),
   // on the spec and on the runtime. Each must hold inline tools: exactly AGENT_TOOLS, each with a description and an inputSchema.
   const described = [];
   for (const [where, holder] of [['spec', runtime.spec], ['runtime', runtime]]) {
@@ -332,7 +332,7 @@ function checkAgentAction(plugin, label, errors, texts, { source = false } = {})
     }
   }
   if (described.length === 0) {
-    errors.push(`${label}: the runtime has no tool description (spec.x-mcp_tool_description.tools with each tool's inputSchema)`);
+    errors.push(`${label}: the runtime has no tool description (spec.mcp_tool_description.tools with each tool's inputSchema)`);
   }
   for (const [where, desc] of described) {
     if (desc?.file !== undefined || !Array.isArray(desc?.tools)) {

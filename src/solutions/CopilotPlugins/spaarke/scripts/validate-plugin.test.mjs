@@ -123,7 +123,7 @@ describe('Spaarke Contracts agent gate', () => {
   const agentOf = (changeAgent, changePlugin) => validatePackage(makePackage({ changeAgent, changePlugin }));
   const realAgent = JSON.parse(readFileSync(path.join(realRoot, 'appPackage', 'declarativeAgent-contracts.json'), 'utf8'));
   const realPlugin = JSON.parse(readFileSync(path.join(realRoot, 'appPackage', 'ai-plugin-contracts.json'), 'utf8'));
-  const SPEC_KEY = 'x-mcp_tool_description';
+  const SPEC_KEY = 'mcp_tool_description';
 
   it('accepts the agent with its one private MCP action on the legal-operations URL and five tools', () => {
     assert.deepEqual(agentOf(), []);
@@ -199,8 +199,8 @@ describe('Spaarke Contracts agent gate', () => {
   });
 
   for (const [where, put] of [
-    ['spec.x-mcp_tool_description', (p, tool) => p.runtimes[0].spec['x-mcp_tool_description'].tools.push(tool)],
-    ['spec.mcp_tool_description', (p, tool) => (p.runtimes[0].spec.mcp_tool_description = { tools: [tool] })],
+    ['spec.mcp_tool_description', (p, tool) => p.runtimes[0].spec.mcp_tool_description.tools.push(tool)],
+    ['spec.x-mcp_tool_description', (p, tool) => (p.runtimes[0].spec['x-mcp_tool_description'] = { tools: [tool] })],
     ['runtime.mcp_tool_description', (p, tool) => (p.runtimes[0].mcp_tool_description = { tools: [tool] })],
     ['runtime.x-mcp_tool_description', (p, tool) => (p.runtimes[0]['x-mcp_tool_description'] = { tools: [tool] })],
   ]) {
@@ -290,7 +290,7 @@ describe('the action file matches the server tools it exposes', () => {
     spaarke_get_agreement_review: path.join(mcp, 'Agreements', 'GetAgreementReviewTool.cs'),
   };
   const realPlugin = JSON.parse(readFileSync(path.join(realRoot, 'appPackage', 'ai-plugin-contracts.json'), 'utf8'));
-  const toolOf = (name) => realPlugin.runtimes[0].spec['x-mcp_tool_description'].tools.find((x) => x.name === name);
+  const toolOf = (name) => realPlugin.runtimes[0].spec.mcp_tool_description.tools.find((x) => x.name === name);
 
   /** The server's description: the string literals after Description =, joined across + (the C# is the source of truth). */
   function serverDescription(source) {
