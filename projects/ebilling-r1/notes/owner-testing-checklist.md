@@ -377,6 +377,11 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
+## AQ. New columns on dev (2026-12-10, created by Claude on your go): DONE, nothing to test yet
+- `sprk_pendinginvoicecount` "Pending Invoice Count" (whole number) on Matter and Project, by `scripts/ebilling/Deploy-EbillingPendingInvoiceCountSchema.ps1`. Empty until the task 205 BFF (PR #4045) is on dev.
+- `sprk_totalincurredspend` "Total Incurred Spend" (formula, decimal, 2 places) on Matter and Project, made in the maker portal inside Spaarke Master: `Decimal('Total Spend to Date') + Decimal('Pending Spend') + Decimal('Accrued Spend')`. Read-back: MAT-000113 shows 48,450.83 (77.25 + 48,373.58, blank accrual counted as 0); PRJ-000046 shows 77.25.
+- [ ] Optional: on a matter, type an Accrued Spend amount (Advanced find or the form once task 206 places it) and check that Total Incurred Spend goes up by that amount.
+
 ## AP. Pending Spend in the Financials section (task 204, PR #4029 merged ba5b671fe1): LIVE on dev 2026-12-10 01:59Z. PASSED (owner saw it 2026-12-10; Claude browser test 04:37Z)
 
 - [x] Open a matter with an In Review invoice (hard-refresh the browser first): the Financials section shows Pending Spend next to Total Spend to Date. (Owner, and Claude on MAT-000113: $48,450.83 = its four In Review invoices.)
