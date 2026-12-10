@@ -23,9 +23,12 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution (2026-12-09)
-Registered: Project #4018 under Epic #425. Wave 0-1 DONE and merged (001 aabd081c45, 002 ac6e5a912c, 004 7f4ec01dc7;
-verified 21 + 25 tests pass; pushed bbc2cf7fb3; sibling worktrees removed). Wave 0-2 RUNNING: 003 and 006 in
-C:/code_files/spaarke-worktrees/ths-p0-{003,006} (branches claude/ths-p0-{id}). Agents do not touch TASK-INDEX/current-task.
-Next: merge both, verify, mark done; then 005 (serial: nightly workflow + host-budget.json), 007 (main session, .claude/),
-008 (Phase 0 PR incl. one adversarial review — 002's gates were a manual pass, so the PR review must cover it).
+## Parallel Execution / active step (checkpoint 2026-12-10)
+Phase 0 tasks 001–007 ✅. Task 008: **PR #4034 OPEN** (https://github.com/spaarke-dev/spaarke/pull/4034), bound to this session, NOT to be merged
+without owner OK. Head d15d605808 (master merged at e5ebecc324).
+- Review: opus adversarial → fix round 1 (410259465e) → sonnet scoped re-check → one more F1 fixed (5fd876846f). Nightly job runs both Pester files.
+- Master drift caught by the ratchet: RouteCallBudgetTests (bff-performance-r1 task 021) → baseline entry (owner task 034) + host-budget row 2.
+- Local: build 0/0; controls 29/29; full ArchTests 3253/3253 (pre-master-merge); guards 105/105 after merge; Pester 5.7.1 30/30.
+NEXT: read PR #4034 CI shard verdicts AND job annotations (Tier 2 advisory can hide failures) → if green mark 008 ✅ (POML + TASK-INDEX),
+drift check (-Project bff-test-host-sharing-r1), /devops-project-sync. After owner merges #4034: task 010 pilot (OWNER REVIEW GATE).
+Task 060 not before 2026-12-16.

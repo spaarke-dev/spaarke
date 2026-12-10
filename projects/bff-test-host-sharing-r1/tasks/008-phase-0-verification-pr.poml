@@ -4,7 +4,7 @@
     <title>Phase 0 verification and PR</title>
     <phase>0 Building blocks and guards</phase>
     <gate>after 001-007 complete</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Verification and PR assembly; no new code</rigor-reason>
     <model-tier>sonnet</model-tier>
