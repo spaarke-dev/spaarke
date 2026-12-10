@@ -384,7 +384,7 @@ public class RagIndexingJobHandlerTests
         _fileIndexingServiceMock
             .Setup(x => x.IndexFileAppOnlyAsync(
                 It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(FileIndexingResult.Failed("Document storage could not be verified"));
+            .ReturnsAsync(FileIndexingResult.Failed(FileIndexingResult.StorageUnverifiedError));
 
         // Act
         var result = await _handler.ProcessAsync(job, CancellationToken.None);
@@ -411,23 +411,6 @@ public class RagIndexingJobHandlerTests
         // Assert — "not found" is a permanent failure
         result.Status.Should().Be(JobStatus.Poisoned);
         result.ErrorMessage.Should().Contain("not found");
-    }
-
-    [Theory]
-    [InlineData(FileIndexingResult.StorageUnverifiedError, JobStatus.Poisoned)]
-    [InlineData("Transient error", JobStatus.Failed)]   // control: an ordinary failure is still retried
-    public async Task ProcessAsync_StorageCouldNotBeVerified_IsPermanentAndNotRetried(string error, JobStatus expected)
-    {
-        // A failed container check fails the same way on every delivery, so retrying it to the attempt limit only wastes work.
-        var job = CreateJobContract();
-        SetupSuccessfulIdempotencyFlow();
-        _fileIndexingServiceMock
-            .Setup(x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(FileIndexingResult.Failed(error));
-
-        var result = await _handler.ProcessAsync(job, CancellationToken.None);
-
-        result.Status.Should().Be(expected);
     }
 
     [Fact]

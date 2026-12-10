@@ -447,14 +447,12 @@ public class RagIndexingJobHandler : IJobHandler
         if (string.IsNullOrEmpty(errorMessage))
             return false;
 
-        // Permanent failures that should not be retried. A failed container check (the file is not in a container its document
-        // may use) fails the same way on every delivery: the pointer does not change between attempts.
-        return errorMessage.Contains(FileIndexingResult.StorageUnverifiedError, StringComparison.Ordinal) ||
-               errorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
+        // Permanent failures that should not be retried
+        return errorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("not supported", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("extraction failed", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("empty", StringComparison.OrdinalIgnoreCase) ||
-               errorMessage.Contains("Document storage could not be verified", StringComparison.OrdinalIgnoreCase);
+               errorMessage.Contains(FileIndexingResult.StorageUnverifiedError, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
