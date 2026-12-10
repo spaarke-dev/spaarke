@@ -56,7 +56,7 @@ public partial class ChildRecordContainerResolutionTests
         return data;
     }
 
-    /// <summary>Task 030: a stamp source rooted at the IP family (task 032c: resolved through the family, option 1a).</summary>
+    /// <summary>Task 030: a stamp source rooted at the IP family (032c: walked like a matter).</summary>
     /// <summary>The tables whose rows hang off an IP family (task 030); an explicit set, so a future sprk_ip* table is not
     /// skipped by name alone.</summary>
     private static readonly HashSet<string> IpFamilyTables = new(StringComparer.OrdinalIgnoreCase)
@@ -168,7 +168,7 @@ public partial class ChildRecordContainerResolutionTests
         var right = await world.Resolver().ResolveForRecordAsync("sprk_ipright", IntermediateId);
         right.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
         right.ContainerId.Should().Be(IpFamilyBusinessUnitContainer);
-        world.Reads("sprk_ipfamily").Should().Be(2, "the right is resolved through its family: the family is read for it");
+        world.Reads("sprk_ipfamily").Should().Be(2, "the right's family is walked (flag and business unit): the family is read for it");
     }
 
     [Fact(DisplayName = "Task 032c (option 1a): an inbound email filed under an ordinary IP family resolves like a matter's — the archive container (the communication pipeline's non-secure default)")]

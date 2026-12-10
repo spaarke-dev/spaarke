@@ -1486,13 +1486,23 @@ public sealed class IncomingCommunicationProcessor
                 "[SECURE-CONTAINER] REFUSING {Operation} for communication {CommunicationId}: {Code}. The "
                 + "content was NOT written to the shared archive container — SPE permissions are "
                 + "additive-only, so anything written there could never be retracted. The communication "
-                + "record itself is captured; only its SPE content is withheld. Resolve the secure record's "
-                + "container, then re-run archival for this communication.",
-                operation, communicationId, ex.Code);
+                + "record itself is captured; only its SPE content is withheld. {Remedy}",
+                operation, communicationId, ex.Code, PermanentRefusalRemedy(ex));
 
             return null;
         }
     }
+
+    /// <summary>
+    /// What the operator can do about a permanent refusal (<see cref="IsPermanentContainerRefusal"/>), for its log line.
+    /// spaarke-ip-module-r1 task 032c (uac-r2 review item 4): a SECURE IP family has no container to resolve until per-family
+    /// containers (option 2b) exist, so its line says that rather than "resolve the secure record's container".
+    /// </summary>
+    internal static string PermanentRefusalRemedy(Infrastructure.Exceptions.SdapProblemException ex)
+        => ex.Code == Infrastructure.Dataverse.RecordContainerResolver.IpSecureFamilyNotSupportedCode
+            ? "Secure IP families are not supported until per-family containers (option 2b) exist; this content cannot be "
+              + "archived while the family is secure."
+            : "Resolve the secure record's container, then re-run archival for this communication.";
 
     /// <summary>
     /// Whether a container refusal is PERMANENT — retrying cannot change the answer — and so becomes a skip

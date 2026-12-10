@@ -1668,6 +1668,37 @@ public class SecureChildOrdinaryParentMoveTests
         result.Success.Should().BeTrue(result.ErrorMessage);
     }
 
+    [Fact(DisplayName = "032c (uac-r2 (b)): a USER-owned document directly under a moved IP family is not re-owned, and its file still moves (handed to the re-file pass)")]
+    public async Task TheJob_MovesTheFileOfAUserOwnedDocumentDirectlyUnderAMovedIpFamily()
+    {
+        var pointer = R.Env();
+        pointer.Rows[(IpFamily, IpFamilyId)] = new Entity(IpFamily, IpFamilyId)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", T.CustomerA1),
+        };
+        var document = R.Doc(T.DocumentId, matter: null, T.CustomerBContainer);
+        document["sprk_relatedipfamily"] = new EntityReference(IpFamily, IpFamilyId);
+        pointer.Rows[("sprk_document", T.DocumentId)] = document;
+        var rig = new T.Rig(pointer);
+
+        _world.Add("businessunit", T.CustomerA, ("sprk_containerid", T.CustomerAContainer));
+        _world.Add(IpFamily, IpFamilyId, ("owningteam", new EntityReference("team", TeamB)), ("sprk_issecure", false));
+        _world.Modified(IpFamily, IpFamilyId, DateTime.UtcNow);
+        Row("sprk_document", T.DocumentId, SomeUser, ("sprk_relatedipfamily", IpFamily, IpFamilyId));
+        _world.Set("sprk_document", T.DocumentId, "sprk_graphdriveid", T.CustomerBContainer);
+        var harness = new JobHarness(_world, _webApi, rig);
+
+        var (result, _) = await harness.RunAsync(ordinaryWrites: "true");
+        var refile = harness.Last.GetProperty("refileRelocations");
+
+        _world.OwnerOf("sprk_document", T.DocumentId).Should().Be(DataversePrincipalRef.User(SecureChildShareWorld.SomeUser),
+            "a user-owned row is reported, not re-owned");
+        R.Ids(refile, "movedDocuments").Should().Equal(T.DocumentId);
+        rig.DriveOf(T.DocumentId).Should().Be(T.CustomerA1Container, "the file follows the family's business-unit container");
+        result.Success.Should().BeTrue(result.ErrorMessage);
+    }
+
     [Fact(DisplayName = "194 F1-a (existing A3): a USER-owned document directly under a moved matter is not re-owned, and its file still moves")]
     public async Task TheJob_MovesTheFileOfAUserOwnedDocumentDirectlyUnderAMovedMatter()
     {
