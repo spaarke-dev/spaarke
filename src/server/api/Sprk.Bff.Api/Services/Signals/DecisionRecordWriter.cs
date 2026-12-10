@@ -2469,7 +2469,9 @@ public sealed class DecisionRecordWriter
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(rightUpdate);
-        if (rightUpdate.Target is not { LogicalName: IpRightTable } || rightUpdate.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches
+        // RequestName is settable on OrganizationRequest: the request must still be an Update (not a Delete/Assign renamed into this type).
+        if (!string.Equals(rightUpdate.RequestName, "Update", StringComparison.Ordinal)
+            || rightUpdate.Target is not { LogicalName: IpRightTable } || rightUpdate.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches
             || string.IsNullOrWhiteSpace(rightUpdate.Target.RowVersion))
         {
             throw new DecisionRecordRefusedException(

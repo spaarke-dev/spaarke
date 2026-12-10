@@ -327,6 +327,18 @@ public sealed class DecisionRecordWriterIpCloseTests
     }
 
     [Fact]
+    public async Task Commit_RefusesARightsUpdateWhoseRequestNameIsNotUpdate_AndSendsNothing()
+    {
+        // RequestName is settable: a Delete renamed into an UpdateRequest object must never reach the transaction.
+        var world = World();
+        var record = await world.Writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+        update.RequestName = "Delete";
+
+        await AssertCommitRefusedAndNothingSent(world, record, update, "version-conditional update");
+    }
+
+    [Fact]
     public async Task Commit_AcceptsTheUpdateAsTheStageChangeBuildsIt_WithOnlyTargetAndConcurrencyBehavior()
     {
         // must-not-fire: the update the stage route really builds carries exactly these two parameters, no related records, no keys.
