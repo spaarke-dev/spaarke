@@ -1450,3 +1450,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Secure families:** refused on import in R1 (a row refusal, no partial family).
   - **Files:** the core-record rule.
   - **Import-only closed rights:** accepted with conditions (a)–(e): migration identity plus landing columns plus a Released batch; the user paths still refuse; a guard; landing columns never from a body; HoldsAsync and the alternate key, a collision refuses.
+- **2026-12-10: #4043 follow-ups.**
+  - Ownership via onboarding's BFF admin route (ResolveOwnerAsync unchanged, fail closed, never a system or app owner) satisfies ruling 2.
+  - The IP tables are added to its lineage with secure refusal plus must-fire tests.
+  - Second-pass Write at Global on ipfamily and ipright (never iprightlink) is ACCEPTED.
+    - One IL-pinned updater (by full signature).
+    - Only firstfilingrightid and parentrightid; refuse RelatedEntities, KeyAttributes other than the landing key, and extra Parameters.
+    - Only the current Released batch, read server-side.
+    - Rollback removes only what -Apply added.
+  - K: the migration credential stays in the job; rollback between imports is an owner option.
