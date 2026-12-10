@@ -642,11 +642,10 @@ public sealed class IntakeRunJobHandler : IJobHandler
         if (request.RequestType is null && requestType is null)
         {
             // Untyped, and no type was inferred: the classification's own code at the threshold of the type its sub-domain maps to (the
-            // global one when none does). A confident agreement no request type maps to is not one the pipeline reviews: not_an_agreement.
-            // Never no_harness: nothing was routed.
+            // global one when none does). A confident agreement no request type maps to has no harness to review it: no_harness.
             var classifiedType = IntakeSubjectClassifier.RequestTypeOfSubDomain(state.Classification?.SubDomain);
             var untypedCode = ClassificationTriage(state, await _classifier.ThresholdAsync(classifiedType, ct).ConfigureAwait(false))
-                ?? IntakeRunCodes.TriageNotAgreement;
+                ?? IntakeRunCodes.TriageNoHarness;
             _logger.LogInformation("Intake request {RequestId}: untyped, no request type inferred ({ReasonCode})", request.RequestId, untypedCode);
             return new IntakeRouteDecision(RequestType: null, state.Classification?.SubDomain, HarnessKey: null, untypedCode);
         }

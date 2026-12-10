@@ -154,8 +154,8 @@ public sealed class IntakeRunSubjectClassifierTests
     [InlineData("not-an-agreement", IntakeRunCodes.TriageNotAgreement)]
     [InlineData("low-confidence", IntakeRunCodes.TriageLowConfidence)]
     [InlineData("unreadable", IntakeRunCodes.TriageUnreadable)]
-    [InlineData("agreement-no-type-maps-to", IntakeRunCodes.TriageNotAgreement)]
-    public async Task ProcessAsync_AnUntypedRequestWhoseTypeCannotBeInferred_IsTriagedWithTheClassificationsCode_NeverNoHarness_AndNoTypeWritten(
+    [InlineData("agreement-no-type-maps-to", IntakeRunCodes.TriageNoHarness)]
+    public async Task ProcessAsync_AnUntypedRequestWhoseTypeCannotBeInferred_IsTriagedWithItsReasonCode_AndNoTypeWritten(
         string answer, string expectedCode)
     {
         var (bed, runId) = await UntypedConsoleRunAsync();
@@ -180,7 +180,7 @@ public sealed class IntakeRunSubjectClassifierTests
         outcome.Status.Should().Be(JobStatus.Completed);
         var state = bed.Run(runId).State;
         state.InferredRequestType.Should().BeNull();
-        state.Route!.TriageCode.Should().Be(expectedCode).And.NotBe(IntakeRunCodes.TriageNoHarness);
+        state.Route!.TriageCode.Should().Be(expectedCode, "no_harness only for a confident agreement of a type with no harness");
         state.Route.RequestType.Should().BeNull();
         state.Route.HarnessKey.Should().BeNull();
         state.AssertedSubjectIds.Should().BeNull("an untyped request asserted no type");
