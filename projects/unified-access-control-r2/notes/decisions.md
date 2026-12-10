@@ -1288,3 +1288,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Follow-up: classify that account type as platform in the scripts.
   - Evidence is kept privately (it contains member ids), not in this repo.
 - **2026-12-10: #4025 commit:** both role-removal scripts now treat the platform support account (accessmode 3) as non-human. The read-only `-Verify` of #4013 on DEV then gave **PASS** on U1, U2 and U3. The U1 limit above is closed.
+- **2026-12-10: #4028 (Identity.Web 4.16.1 / MSAL 4.90.1 / IdentityModel 8.23; closes #4006) gate ACCEPTED.**
+  - The diff is packages only.
+  - Release-note research: no JwtBearer validation default change for AddMicrosoftIdentityWebApi. GHSA-699m covers web-app sign-in only. The MSAL OBO and client-assertion paths are unchanged (one-time cache miss).
+  - messaging-r4 merges it on owner OK; deploy via the next candidate on the owner's go here.
+  - Post-deploy gate adds OBO/MI dependency failure rates and 401s.
