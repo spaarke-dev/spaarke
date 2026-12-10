@@ -285,6 +285,58 @@ public class AgentProfileWriterReviewTests
         queriesAfterWrite.Should().BeGreaterThan(queriesBefore);
     }
 
+    // ---- Task 031 review: first write, rollback and import carry baseVersion ---------------------------------------------------------
+
+    [Fact]
+    public async Task TwoFirstWrites_TheSecondSendingBaseVersionZeroAfterTheFirstCommitted_IsAVersionConflict()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var writer = WriterFor(rig);
+
+        var first = await Put(writer, Person, baseVersion: 0);
+        var second = await Put(writer, Tools("review_contract"), baseVersion: 0);
+
+        first.IsWritten.Should().BeTrue(first.Detail);
+        second.IsWritten.Should().BeFalse();
+        second.RefusalCode.Should().Be(AgentProfileWriteCodes.VersionConflict);
+    }
+
+    [Fact]
+    public async Task ARollbackFromAStaleList_IsAVersionConflict_AndWithoutBaseVersionBehavesAsBefore()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var writer = WriterFor(rig);
+        var v1 = await Put(writer, Person);
+        await Put(writer, Tools("review_contract"), baseVersion: 1); // v2 is now in force; the author's list still says v1
+
+        var stale = await writer.RollbackAsync(Principal(CallerAOid), ProfileLayerKind.Person, null, v1.Written!.VersionId, CancellationToken.None, baseVersion: 1);
+        var current = await writer.RollbackAsync(Principal(CallerAOid), ProfileLayerKind.Person, null, v1.Written!.VersionId, CancellationToken.None, baseVersion: 2);
+
+        stale.RefusalCode.Should().Be(AgentProfileWriteCodes.VersionConflict);
+        current.IsWritten.Should().BeTrue(current.Detail);
+        (await writer.RollbackAsync(Principal(CallerAOid), ProfileLayerKind.Person, null, v1.Written!.VersionId, CancellationToken.None)).IsWritten
+            .Should().BeTrue("no baseVersion keeps today's behaviour");
+    }
+
+    [Fact]
+    public async Task AnImportFromAStaleView_IsAVersionConflict()
+    {
+        var rig = new AgentProfileTestRig();
+        rig.AddFirm();
+        var writer = WriterFor(rig);
+        await Put(writer, Person);
+        await Put(writer, Tools("review_contract"), baseVersion: 1);
+        const string markdown = "## House positions\n\n- nda.term: x y\n";
+
+        var stale = await writer.ImportAsync(Principal(CallerAOid), markdown, "mutual", CancellationToken.None, baseVersion: 1);
+        var current = await writer.ImportAsync(Principal(CallerAOid), markdown, "mutual", CancellationToken.None, baseVersion: 2);
+
+        stale.RefusalCode.Should().Be(AgentProfileWriteCodes.VersionConflict);
+        current.IsWritten.Should().BeTrue(current.Detail);
+    }
+
     // ---- K4: the author's own faulty current version -----------------------------------------------------------------------------------
 
     [Fact]

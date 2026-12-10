@@ -277,8 +277,8 @@ public sealed class AgentProfileWriter
     /// the version in force. Checked against the layers in force now. The old version row is untouched.
     /// </summary>
     public Task<AgentProfileWriteResult> RollbackAsync(
-        ClaimsPrincipal? caller, ProfileLayerKind kind, Guid? matterId, Guid versionId, CancellationToken ct) =>
-        ExecuteAsync(caller, kind, matterId, "rollback", baseVersion: null, async (target, token) =>
+        ClaimsPrincipal? caller, ProfileLayerKind kind, Guid? matterId, Guid versionId, CancellationToken ct, int? baseVersion = null) =>
+        ExecuteAsync(caller, kind, matterId, "rollback", baseVersion, async (target, token) =>
         {
             if (versionId == Guid.Empty || target.Row is null)
             {
@@ -304,7 +304,7 @@ public sealed class AgentProfileWriter
     /// line, merged into the current person layer (a position for the same topic and side is replaced; every other position and the layer's
     /// authority settings stay), as a new version. One-way (D-A15). Validated and ratchet-checked exactly like a put.
     /// </summary>
-    public async Task<AgentProfileWriteResult> ImportAsync(ClaimsPrincipal? caller, string? markdown, string? side, CancellationToken ct)
+    public async Task<AgentProfileWriteResult> ImportAsync(ClaimsPrincipal? caller, string? markdown, string? side, CancellationToken ct, int? baseVersion = null)
     {
         if (side is null || !AgentProfileCompiler.Sides.Contains(side))
         {
@@ -325,7 +325,7 @@ public sealed class AgentProfileWriter
             };
         }
 
-        var result = await ExecuteAsync(caller, ProfileLayerKind.Person, null, "import", baseVersion: null, async (target, token) =>
+        var result = await ExecuteAsync(caller, ProfileLayerKind.Person, null, "import", baseVersion, async (target, token) =>
         {
             var current = new ProfileLayer { Kind = ProfileLayerKind.Person };
             if (target.Row?.ActiveVersionId is { } activeId)
