@@ -1494,3 +1494,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - K2: record-based rollback; without a record it needs -IncludePreExisting.
   - Slice C K2: the reword is accepted (030 makes it atomic).
   - The K4 proof (one real close on DEV) is still owed after deploy.
+- **2026-12-10: owner "Yes merge" for #4052** once #4049 (the #3950 fix) lands and #4052's checks pass.
+  - Master is currently red for two reasons:
+    - the Bcl.Cryptography NU1903 restore failure (#4049 fixes it);
+    - the #4019 task 022 durable-host ArchTest, which flags #3999's CommunicationPostSendJobHandler 5× as a NEW RUNNER, plus 1 STALE baseline entry.
+  - Consolidation and bff-performance were told. #4052 is not merged yet.
