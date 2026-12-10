@@ -1338,3 +1338,8 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: #3999 (bff-performance task 040) access review ACCEPTED** (one Opus pass; no F findings). Identities are unchanged from inline; the server builds payloads from caller-checked ids; the job re-runs container resolution and refusals.
   - Ks: post-send attachment 404 retried before the bell; a RAG storage refusal treated as transient; a possible false bell after an enqueue timeout; to-do attachments now indexed; ArchivedDocumentId/ArchivalWarning null.
   - Candidate 74 = live 98b63bd83c + master a575733be4, pending the owner's build go.
+- **2026-12-10: #4025 MERGED (18cfb1ac3c) on the owner's "Yes, after CI".**
+  - Required checks and Tier 1 green; all 7 Tier 2 unit shards report "All tests passed on first run".
+  - The only failing check, Dependencies audit, is master-wide: new HIGH GHSA-jhxf-6qff-p2jg on transitive Microsoft.Bcl.Cryptography 10.0.2, tracked by quality alert #3950. Not from #4025.
+  - Rules-engine lands second and deletes the 4 OPEN entries.
+  - The dev live role apply still needs the owner's go. ACME steps sent to provisioning-r1.
