@@ -673,9 +673,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// <remarks>
     /// <para>
     /// <b>Reader scope.</b> This service is Scoped and <see cref="_activeRuns"/> is an instance field, so before FR-13 a
-    /// status or detail request could only ever see a run its own request started. The route ledger records the routes as
-    /// caller-scoped (<c>RouteAuthorizationGuardTests.Ledger.cs</c>, <c>CallerScopedOnly</c>): what a caller gets depends on that
-    /// caller only. The durable record is returned by the store's one read decision (FR-15, spaarke-ai-platform-consolidation-r1
+    /// status or detail request could only ever see a run its own request started. The route ledger credits the status, stream
+    /// and detail routes to the handler's decision (<c>RouteAuthorizationGuardTests.Ledger.cs</c>, task 031: the store's
+    /// <c>DecideReadAsync</c>); cancel stays caller-scoped. The durable record is returned by the store's one read decision (FR-15, spaarke-ai-platform-consolidation-r1
     /// task 031; <see cref="PlaybookRuns.PlaybookRunRecordStore.GetOwnedRunAsync(Guid, System.Security.Claims.ClaimsPrincipal, PlaybookRuns.PlaybookRunReadScope, CancellationToken)"/>),
     /// given the request's principal and never its token: the run's starter (unchanged), an administrator, or, for the STATUS read
     /// (<paramref name="scope"/> <see cref="PlaybookRuns.PlaybookRunReadScope.Status"/>) of a run no person started, a caller who can open
