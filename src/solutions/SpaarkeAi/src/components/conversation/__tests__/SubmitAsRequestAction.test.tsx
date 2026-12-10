@@ -110,14 +110,14 @@ describe('SubmitAsRequestAction', () => {
     expect(screen.getByRole('button', { name: /submit as a request/i })).toBeInTheDocument();
   });
 
-  it('shows the dialog with the file name, the request-type Dropdown defaulting to "Let Spaarke classify", and Submit / Cancel', async () => {
+  it('shows the dialog with the file name, the request-type Dropdown defaulting to "NDA review", and Submit / Cancel', async () => {
     const user = userEvent.setup();
     renderAction(fetchMock);
 
     await openDialog(user);
 
     expect(screen.getByTestId('submit-as-request-file')).toHaveTextContent(FILE_NAME);
-    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
+    expect(screen.getByRole('combobox')).toHaveValue('NDA review');
     expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -156,24 +156,34 @@ describe('SubmitAsRequestAction', () => {
     expect(url).toBe('https://bff.test/api/intake/requests');
     expect((init as RequestInit).method).toBe('POST');
     const body = JSON.parse((init as RequestInit).body as string);
-    expect(body).toEqual({ sessionId: session, sessionFileId: FILE_ID });
+    expect(body).toEqual({ sessionId: session, sessionFileId: FILE_ID, requestType: NDA_REQUEST_TYPE });
     expect(JSON.stringify(init)).not.toContain(FILE_NAME);
     expect(keyOf(fetchMock, 0)).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('sends the NDA request type when "NDA review" is chosen', async () => {
+  it('lists "NDA review" first and "Let Spaarke classify" second', async () => {
+    const user = userEvent.setup();
+    renderAction(fetchMock);
+
+    await openDialog(user);
+    fireEvent.click(screen.getByRole('combobox'));
+
+    expect((await screen.findAllByRole('option')).map(o => o.textContent)).toEqual(['NDA review', 'Let Spaarke classify']);
+  });
+
+  it('sends no request type (null: the run classifies) when "Let Spaarke classify" is chosen', async () => {
     const user = userEvent.setup();
     fetchMock.mockResolvedValue(accepted());
     renderAction(fetchMock);
 
     await openDialog(user);
     fireEvent.click(screen.getByRole('combobox'));
-    fireEvent.click(await screen.findByRole('option', { name: 'NDA review' }));
-    expect(screen.getByRole('combobox')).toHaveValue('NDA review');
+    fireEvent.click(await screen.findByRole('option', { name: 'Let Spaarke classify' }));
+    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
     await user.click(submitButton());
     await screen.findByTestId('submit-as-request-success');
 
-    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string).requestType).toBe(NDA_REQUEST_TYPE);
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).not.toHaveProperty('requestType');
   });
 
   it('shows "Request {number} submitted" with a link to the request, and closes the dialog', async () => {

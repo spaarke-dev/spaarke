@@ -3,7 +3,8 @@
  * chat session (spaarke-intake-pipeline-r1 task 022, FR-14; note `notes/022-console-door.md` decision 12).
  *
  * One click opens a confirm dialog ("Submit for legal review": the file's name and a request-type Dropdown,
- * "Let Spaarke classify" by default or "NDA review"); Submit calls `POST /api/intake/requests`
+ * "NDA review" by default, or "Let Spaarke classify", which sends no type and lets the run infer it; owner
+ * decision 2026-12-10); Submit calls `POST /api/intake/requests`
  * (`intakeSubmitService.ts`) and the action then shows the request it created (`MessageBar` intent="success",
  * "Request {number} submitted", with a link to the request) or, per the route's stable `errorCode`, why not.
  *
@@ -63,10 +64,13 @@ import {
   type IntakeSubmitSuccess,
 } from '../../services/intakeSubmitService';
 
-/** The request-type choices: the value is what the Dropdown holds; the type is what the route receives (null = let the run classify). */
+/**
+ * The request-type choices, the default first: the value is what the Dropdown holds; the type is what the route receives (null = let
+ * the run classify and infer the type).
+ */
 const REQUEST_TYPES = [
-  { value: 'classify', label: 'Let Spaarke classify', requestType: null },
   { value: 'nda', label: 'NDA review', requestType: NDA_REQUEST_TYPE },
+  { value: 'classify', label: 'Let Spaarke classify', requestType: null },
 ] as const;
 
 /** What each refusal of the route says (one MessageBar per code). Nothing here names a file or an id. */
@@ -184,7 +188,7 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
   const styles = useStyles();
 
   const [open, setOpen] = React.useState(false);
-  const [choice, setChoice] = React.useState<(typeof REQUEST_TYPES)[number]['value']>('classify');
+  const [choice, setChoice] = React.useState<(typeof REQUEST_TYPES)[number]['value']>('nda');
   const [inFlight, setInFlight] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [submitted, setSubmitted] = React.useState<IntakeSubmitSuccess | null>(null);
