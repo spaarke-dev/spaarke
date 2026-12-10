@@ -377,18 +377,19 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
-## AP. Pending Spend in the Financials section (task 204, PR #4029 merged ba5b671fe1): LIVE on dev 2026-12-10 01:59Z. READY TO TEST
+## AP. Pending Spend in the Financials section (task 204, PR #4029 merged ba5b671fe1): LIVE on dev 2026-12-10 01:59Z. PASSED (owner saw it 2026-12-10; Claude browser test 04:37Z)
 
-- [ ] Open a matter with an In Review invoice (hard-refresh the browser first): the Financials section shows Pending Spend next to Total Spend to Date. If it still shows the old value, click Refresh once.
-- [ ] Approve that invoice; about a minute later Pending Spend goes down and Total Spend to Date goes up by the same amount.
-- [ ] Open a project: the same field shows there.
+- [x] Open a matter with an In Review invoice (hard-refresh the browser first): the Financials section shows Pending Spend next to Total Spend to Date. (Owner, and Claude on MAT-000113: $48,450.83 = its four In Review invoices.)
+- [x] Approve that invoice: Pending Spend goes down and Total Spend to Date goes up by the same amount. (Claude 2026-12-10 04:37Z: INV-0112 $77.25 on MAT-000113; pending 48,450.83 → 48,373.58, total 0 → 77.25, count 0 → 1, at once.)
+- [x] Open a project: the same field shows there. (PRJ-000046, Claude 04:41Z.)
+- Note: with no approved spend the Monthly Spend Timeline is a large blank area with no message (MAT-000113 before the approval). Looked at again in task 206 (stacked timeline).
 
 ## AO. Financials figures follow invoice changes (task 203, PR #4004 merged 9ad51dddfe): LIVE on dev (uac-r2 candidate 71, 5665e73d58, 2026-12-09 22:37Z). READY TO TEST
 
 After the deploy, about one minute after each step, open the Matter (or Project) and look at the Financials section. No Refresh click.
 
-- [ ] Approve an In Review invoice on a matter: Total spend and Invoice count go up by that invoice; Pending spend goes down.
-- [ ] Add an adjustment to an approved invoice: Total spend goes down by the adjustment.
+- [x] Approve an In Review invoice on a matter: Total spend and Invoice count go up by that invoice; Pending spend goes down. (Claude 2026-12-10, in the Console's Invoice Review: MAT-000113 INV-0112 approved 04:37:51Z, figures written at once by the approval; the task 203 job ran again 04:38:47Z, 56 s later. PRJ-000046 INV-123456.7 approved 04:40:24Z; project job 04:41:21Z; Financials showed $77.25, 1 invoice, an October bar.)
+- [ ] Add an adjustment to an approved invoice: Total spend goes down by the adjustment. **(The most useful one left: adjustments have no immediate recalculation, so only the task 203 job updates them.)**
 - [ ] Submit a new invoice to the matter (In Review): Pending spend goes up; Total spend does not change.
 - [ ] Reject or return an In Review invoice: Pending spend goes down.
 - [ ] An old matter whose figures were never calculated still needs Refresh once (or the one-time recalculation, if you approve it).
