@@ -636,7 +636,7 @@ const FindSimilarStepContent: React.FC<IFindSimilarStepContentProps> = ({
     const [isIndexing, setIsIndexing] = React.useState(false);
     const [tenantId, setTenantId] = React.useState<string>("");
     const [indexWarning, setIndexWarning] = React.useState<string | null>(null);
-    // Documents already sent for indexing in this session: the upload indexes them too, so one request each is enough.
+    // Documents already sent for indexing from this step: the server queued indexing at upload too, so one explicit request each is enough.
     const indexAttemptedRef = React.useRef(new Set<string>());
 
     // Resolve tenantId asynchronously from MSAL account on mount

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="040" project="bff-performance-r1">
+  <metadata>
+    <title>Deploy to dev through the uac-r2 gate</title>
+    <phase>4 Deploy, measure, close</phase>
+    <gate>after all code tasks are merged to master</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Deployment phase (phase 4); no code change</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Ordered procedure through existing gates and skills</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Ordered deploy (BFF before client consumers); one at a time</parallel-reason>
+    <deps>003, 004, 010, 011, 012, 021, 030, 031, 033, 034</deps>
+    <tags>deploy, azure, bff-api, devops</tags>
+    <estimated-effort>2-3 hours (mostly waiting on the gate)</estimated-effort>
+  </metadata>
+
+  <prompt>Get this project's merged changes onto dev in the right order: the BFF (P1, P2 BFF, P6, P7, P8 metrics, P9) through the uac-r2 deploy gate, then the shared-library consumers (the Create wizards' code pages and widgets, the record timeline host).</prompt>
+  <role>SPAARKE platform developer. Expert in the Spaarke deploy skills and the uac-r2 deploy gate.</role>
+  <goal>Dev runs a BFF build from a master SHA the owner named in the uac-r2 session that contains this project's BFF changes, and the client consumers carrying the new @spaarke/ui-components are deployed; a deploy record is in notes/deploy-log.md.</goal>
+
+  <context>
+    <background>Project CLAUDE.md §4–5: DEV BFF deploys go only through the uac-r2 session, from a master SHA the owner names there; never run `/bff-deploy` from this project. Order matters: task 030's BFF enqueue must be live before task 031's client stops calling index-file.</background>
+    <relevant-files>
+      <file role="output">projects/bff-performance-r1/notes/deploy-log.md (project notes)</file>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md</file>
+      <file role="canonical-reference">.claude/skills/bff-deploy/SKILL.md (used by the uac-r2 session, not here)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">The BFF deploy is requested in the uac-r2 session (SendMessage to it) with the master SHA the owner names; this task never runs bff-deploy or az webapp deploy itself.</constraint>
+    <constraint source="project">Client consumer deploys run only with the owner's explicit OK in chat, through their deploy skills (code-page-deploy / pcf-deploy with npm run build:prod).</constraint>
+    <constraint source="project">The BFF build that removes the wizards' dependency on inline indexing (030) is live before any client carrying 031 is deployed.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/bff-performance-r1/CLAUDE.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="deploy relay" location="projects/bff-performance-r1/CLAUDE.md">§4 Coordination: the uac-r2 deploy gate.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm every code task is merged to master and list the commits.</step>
+    <step order="2">Ask the owner to name the master SHA for the DEV BFF deploy; send the request to the uac-r2 session with that SHA and the change summary; wait for its confirmation.</step>
+    <step order="3">Verify the deployed BFF version on dev.</step>
+    <step order="4">With the owner's OK, deploy the client consumers of @spaarke/ui-components that host the Create wizards and the record timeline.</step>
+    <step order="5">Record SHAs, times and consumer versions in notes/deploy-log.md.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the uac-r2 gate refuses or defers the deploy, STOP and report to the owner; do not deploy by another route.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">gh, deploy skills</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/bff-performance-r1/notes/deploy-log.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Dev's BFF runs a build from an owner-named master SHA containing this project's BFF changes (confirmed by uac-r2).</criterion>
+    <criterion testable="true">Client consumers hosting the Create wizards and the timeline are deployed with the new shared library, after the BFF.</criterion>
+    <criterion testable="true">notes/deploy-log.md records SHAs, times and versions.</criterion>
+    <criterion testable="true">Negative: no BFF deploy was run from this project directly.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

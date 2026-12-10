@@ -12,7 +12,7 @@
  *   Phase 1: Upload files to SPE via MultiFileUploadService (parallel)
  *   Phase 2: Create sprk_document records via DocumentRecordService (OData)
  *   Phase 3: Document Profile playbook (fire-and-forget, visible in SummaryStep)
- *   Phase 4: RAG indexing (fire-and-forget)
+ *   Indexing: queued by the server when each file is attached (bff-performance-r1, FR-02); the wizard sends no index request
  *
  * State management:
  *   - fileState via useReducer (selected files, validation errors, upload progress)
@@ -34,7 +34,7 @@ import {
 import { MailRegular, CheckmarkCircleRegular } from "@fluentui/react-icons";
 import { ChoiceModal } from "@spaarke/ui-components/components/SprkModal";
 
-import { getAuthProvider, authenticatedFetch, resolveTenantIdSync } from "@spaarke/auth";
+import { getAuthProvider, authenticatedFetch } from "@spaarke/auth";
 
 import { WizardShell } from "@spaarke/ui-components/components/Wizard";
 import type {
@@ -371,15 +371,6 @@ export function DocumentUploadWizardDialog({
         try {
             const dataverseClient = createCodePageDataverseClient();
 
-            // Resolve tenantId for RAG indexing (Phase 4).
-            // resolveTenantIdSync reads from cached JWT tid claim — fast, synchronous.
-            let tenantId = '';
-            try {
-                tenantId = resolveTenantIdSync() || getAuthProvider().getCachedTenantId();
-            } catch {
-                // Auth may not be initialized; tenantId will be empty and Phase 4 will log a warning
-            }
-
             const result = await orchestrateUpload(
                 nativeFiles,
                 {
@@ -392,7 +383,6 @@ export function DocumentUploadWizardDialog({
                         parentRecordId: effectiveParentEntityId,
                         parentDisplayName: effectiveParentEntityName,
                     },
-                    tenantId,
                     onUnauthorized: () => {
                         try {
                             getAuthProvider().clearCache();
@@ -608,8 +598,8 @@ export function DocumentUploadWizardDialog({
                         uploadedFiles={fileStateRef.current.selectedFiles}
                         bffBaseUrl={bffBaseUrl}
                         bffTokenProvider={bffTokenProvider}
-                        // The parent the upload's own index request named (Phase 4), so Find Similar's request names
-                        // the same one and cannot clear it (#3299).
+                        // The parent the upload was filed under, so Find Similar's index request names the same one
+                        // and cannot clear it (#3299).
                         parentContext={{
                             parentEntityName: effectiveParentEntityType,
                             parentRecordId: effectiveParentEntityId,

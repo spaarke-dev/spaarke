@@ -44,7 +44,11 @@ export {
   searchOrganizationsAsLookup,
   searchUsersAsLookup,
 } from '../CreateMatterWizard/matterService';
-import { sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import {
+  attachWizardFilesToEmail,
+  emailAttachesWizardFiles,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IComposedEmail } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 
@@ -67,7 +71,6 @@ const ASSIGNED_TO_NOT_SET_WARNING = 'Assigned To could not be set; the record us
 export class WorkAssignmentService {
   private readonly _dataService: IDataService;
   private readonly _entityService: EntityCreationService;
-  private readonly _tenantId: string;
   private readonly _authenticatedFetch: AuthenticatedFetchFn;
   private readonly _bffBaseUrl: string;
 
@@ -77,12 +80,11 @@ export class WorkAssignmentService {
     bffBaseUrl: string,
     private readonly _containerId?: string,
     /**
-     * AAD tenant ID for post-upload RAG indexing routing. When omitted,
-     * indexing is skipped (files still upload to SPE successfully).
+     * AAD tenant ID. No longer read: the server queues post-upload RAG indexing (bff-performance-r1, FR-02).
+     * Kept so existing hosts keep compiling.
      */
-    tenantId?: string
+    _tenantId?: string
   ) {
-    this._tenantId = tenantId ?? '';
     // UAC-r2 task 147 r1 (owner round 28 item 1): every CHILD create / re-file this service makes (and the file step's
     // documents) goes through the BFF (G5) — the server decides the owner; nothing is created as the user.
     this._dataService = withBffChildWrites(dataService, authenticatedFetch, bffBaseUrl);
@@ -325,6 +327,8 @@ export class WorkAssignmentService {
    *   1. Create sprk_workassignment record
    *   2. Upload files to SPE + create sprk_document records
    *   3. Apply Assign Work data if provided
+   *   4. Send the Finish email when `followOnEmail` is given: alongside step 2, or after the documents when it attaches
+   *      wizard files (bff-performance-r1 FR-03); its warnings come back in `emailWarnings`
    *
    * Returns ICreateWorkAssignmentResult -- never throws.
    */
@@ -333,7 +337,8 @@ export class WorkAssignmentService {
     _linkedDocIds: string[],
     uploadedFiles: IUploadedFile[],
     assignWork?: IAssignWorkState,
-    onUploadProgress?: (progress: IUploadProgress) => void
+    onUploadProgress?: (progress: IUploadProgress) => void,
+    followOnEmail?: { email: IComposedEmail; onResolveShareLink?: (documentId: string) => Promise<string | null> }
   ): Promise<ICreateWorkAssignmentResult> {
     const warnings: string[] = [];
 
@@ -479,91 +484,111 @@ export class WorkAssignmentService {
       };
     }
 
-    // -- Step 2: Upload files to SPE -----------------------------------------
+    // -- Step 2: Upload files to SPE, and the Finish email, OVERLAPPED (bff-performance-r1 FR-03, task 033) ----------
     //
-    // Task 076: keyed on the WORK ASSIGNMENT. `sprk_workassignment` was added to
-    // `EntityAccessFilter.EntitySetByType` by item 7 (`f85796f70`) with its `sprk_document` lookup
-    // column verified present against live Dataverse metadata, so the record-keyed route resolves
-    // rather than denying for this type.
-    let documentIdByFileId: Record<string, string> = {};
-    if (uploadedFiles.length > 0) {
-      const uploadResult = await this._entityService.uploadFilesToSpe(
-        'sprk_workassignment',
-        workAssignmentId,
-        uploadedFiles,
-        onUploadProgress
-      );
-
-      if (!uploadResult.success) {
-        warnings.push(
-          `File upload failed (${uploadResult.failureCount} of ${uploadedFiles.length}). ` +
-            'Files can be added from the work assignment record.'
-        );
-      } else if (uploadResult.uploadedFiles.length > 0) {
-        // Discover nav-prop for sprk_document -> sprk_workassignment lookup
-        try {
-          const docNavProps = await discoverNavProps('sprk_document');
-          // The parent column `sprk_workassignment`, by exact column: sprk_document also has
-          // `sprk_relatedworkassignment`, and the Work Assignment form's Documents list reads the parent column.
-          const waNavProp = findNavProp(docNavProps, 'sprk_workassignment', 'sprk_workassignment');
-          if (!waNavProp) {
-            console.warn('[WorkAssignmentService] No nav-prop found on sprk_document for sprk_workassignment');
-          }
-
-          const createResult = await this._entityService.createDocumentRecords(
-            'sprk_workassignments',
-            workAssignmentId,
-            waNavProp ?? 'sprk_WorkAssignment',
-            uploadResult.uploadedFiles,
-            {
-              // No `containerId` — `sprk_graphdriveid` comes from the server's upload response.
-              parentRecordName: form.name.trim(),
-            }
+    // Once the work assignment exists, the files' chains (upload → document → attach per file) and the email (when the
+    // dialog passed one) run together. An email that attaches wizard files waits for their documents; one without them
+    // does not. The email's warnings come back apart, in `emailWarnings`, so `status` and `warnings` mean what they did.
+    const filesStep = this._fileWizardDocuments(workAssignmentId, form, uploadedFiles, onUploadProgress);
+    const emailStep = followOnEmail
+      ? (emailAttachesWizardFiles(followOnEmail.email, uploadedFiles)
+          ? filesStep.then(files => files.documentIdByFileId)
+          : Promise.resolve({})
+        ).then(documentIdByFileId => {
+          // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+          const withFiles = attachWizardFilesToEmail(followOnEmail.email, uploadedFiles, documentIdByFileId);
+          return this.sendEmail(workAssignmentId, form.name, withFiles.email, followOnEmail.onResolveShareLink).then(
+            emailResult => [
+              ...(withFiles.warning ? [withFiles.warning] : []),
+              ...(!emailResult.success && emailResult.warning ? [emailResult.warning] : []),
+            ]
           );
-          if (createResult.warnings.length > 0) {
-            warnings.push(...createResult.warnings);
-          }
-          documentIdByFileId = createResult.documentIdByClientFileId ?? {};
+        })
+      : Promise.resolve(undefined);
 
-          // Trigger RAG indexing per file (canonical sync OBO path via
-          // SdapApiClient.indexFile in services/sdap). Non-fatal.
-          const indexingWarnings = await this._entityService.indexUploadedFiles(
-            uploadResult.uploadedFiles,
-            this._tenantId,
-            {
-              entityType: 'sprk_workassignment',
-              entityId: workAssignmentId,
-              entityName: form.name.trim(),
-            },
-            documentIdByFileId
-          );
-          if (indexingWarnings.length > 0) {
-            warnings.push(...indexingWarnings);
-          }
-        } catch (err) {
-          console.warn('[WorkAssignmentService] Document record creation failed:', err);
-          warnings.push('Uploaded files saved to storage but document records could not be created.');
-        }
-      }
-
-      if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
-        warnings.push(
-          `${uploadResult.failureCount} file(s) failed to upload: ` +
-            uploadResult.errors.map(e => e.fileName).join(', ')
-        );
-      }
-    }
-    // (Ontology task 046: a former `else if (uploadedFiles.length > 0 && !this._containerId)` branch was unreachable — its
-    // condition is covered by the `if` above, eslint no-dupe-else-if, which blocks a commit of this file — and lost its
-    // meaning when task 076 made the server pick the container. Removed; no behaviour changes.)
+    // Both settle before either result is read, so no request is left running behind the result.
+    await Promise.allSettled([filesStep, emailStep]);
+    const files = await filesStep;
+    const emailWarnings = await emailStep;
+    // The Document Profile requests went out when the last document existed; the create ends after them.
+    await files.documentProfile;
+    warnings.push(...files.warnings);
 
     return {
       status: warnings.length > 0 ? 'partial' : 'success',
       workAssignmentId,
       workAssignmentName: form.name.trim(),
       warnings,
-      documentIdByFileId,
+      documentIdByFileId: files.documentIdByFileId,
+      ...(emailWarnings ? { emailWarnings } : {}),
     };
+  }
+
+  /**
+   * Upload the wizard files against the work assignment and file each as a `sprk_document` under it, one chain per file
+   * (`uploadAndCreateDocuments`); the `sprk_document` → work assignment nav-prop is discovered while the uploads run.
+   * Returns the step's warnings in their old order, the document per wizard file (#3897) and the Document Profile
+   * requests to await.
+   *
+   * Task 076: keyed on the WORK ASSIGNMENT. `sprk_workassignment` was added to `EntityAccessFilter.EntitySetByType` by
+   * item 7 (`f85796f70`) with its `sprk_document` lookup column verified present against live Dataverse metadata, so the
+   * record-keyed route resolves rather than denying for this type.
+   */
+  private async _fileWizardDocuments(
+    workAssignmentId: string,
+    form: ICreateWorkAssignmentFormState,
+    uploadedFiles: IUploadedFile[],
+    onUploadProgress: ((progress: IUploadProgress) => void) | undefined
+  ): Promise<{ warnings: string[]; documentIdByFileId: Record<string, string>; documentProfile: Promise<void> }> {
+    const warnings: string[] = [];
+    if (uploadedFiles.length === 0) {
+      return { warnings, documentIdByFileId: {}, documentProfile: Promise.resolve() };
+    }
+
+    const {
+      upload: uploadResult,
+      documents: createResult,
+      documentProfile,
+    } = await this._entityService.uploadAndCreateDocuments(
+      { entityLogicalName: 'sprk_workassignment', recordId: workAssignmentId },
+      uploadedFiles,
+      {
+        parentEntityName: 'sprk_workassignments',
+        parentEntityId: workAssignmentId,
+        // Discovered during the uploads. The parent column `sprk_workassignment`, by exact column: sprk_document also
+        // has `sprk_relatedworkassignment`, and the Work Assignment form's Documents list reads the parent column.
+        navigationProperty: discoverNavProps('sprk_document').then(docNavProps => {
+          const waNavProp = findNavProp(docNavProps, 'sprk_workassignment', 'sprk_workassignment');
+          if (!waNavProp) {
+            console.warn('[WorkAssignmentService] No nav-prop found on sprk_document for sprk_workassignment');
+          }
+          return waNavProp ?? 'sprk_WorkAssignment';
+        }),
+        // No `containerId` — `sprk_graphdriveid` comes from the server's upload response.
+        options: { parentRecordName: form.name.trim() },
+      },
+      onUploadProgress
+    );
+
+    if (!uploadResult.success) {
+      warnings.push(
+        `File upload failed (${uploadResult.failureCount} of ${uploadedFiles.length}). ` +
+          'Files can be added from the work assignment record.'
+      );
+    } else if (createResult.warnings.length > 0) {
+      warnings.push(...createResult.warnings);
+    }
+    // No indexing call here (bff-performance-r1, FR-02): the server queues indexing when the file is attached.
+
+    if (uploadResult.failureCount > 0 && uploadResult.successCount > 0) {
+      warnings.push(
+        `${uploadResult.failureCount} file(s) failed to upload: ` + uploadResult.errors.map(e => e.fileName).join(', ')
+      );
+    }
+    // (Ontology task 046: a former `else if (uploadedFiles.length > 0 && !this._containerId)` branch was unreachable and
+    // lost its meaning when task 076 made the server pick the container. Removed; no behaviour changes.)
+
+    return { warnings, documentIdByFileId: createResult.documentIdByClientFileId ?? {}, documentProfile };
   }
 
   // -- Create Follow-On Event ------------------------------------------------
