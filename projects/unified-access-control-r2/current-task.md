@@ -22,7 +22,7 @@
 - **Mine, filed:** #2652 (DI-025, hygiene, deferred); #4083 (DI-065, pair-only to-do move keeps owner; known limit).
 
 ## Owner questions open
-- #3973 merge (provisioning P2).
+- (none for #3973: merged 0d7242556a 2026-12-10, no BFF files)
 - Deleting the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402, C:/wtrev-ip32c, C:/wtrev-4019; C:/wtdep70-74 can go.
 
 ## Notice list
