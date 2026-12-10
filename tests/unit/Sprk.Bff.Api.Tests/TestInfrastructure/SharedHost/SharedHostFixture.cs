@@ -21,10 +21,13 @@ namespace Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 /// <para><b>Overlap guard.</b> <see cref="BeginTest"/> throws <see cref="SharedHostOverlapException"/> when the previous
 /// test on this fixture has not ended. xUnit runs the tests of one class or collection one after another, so this fires
 /// only when a fixture is shared across parallel collections, or a test begins without ending — the misuse that would
-/// otherwise leak state between tests silently.</para>
+/// otherwise leak state between tests silently. One way to begin without ending is a test-class constructor that throws
+/// after <c>base(fixture)</c>: xUnit never disposes an instance it could not build. The error therefore names the test
+/// class that began the open test (and its sequence number on this fixture), so the first failure in that class can be
+/// found.</para>
 /// <para><b>Use.</b> A factory composes an instance (<see cref="ISharedHostFixture"/>); a fixture with no host can derive
 /// from this class. Works as an <c>IClassFixture</c> and as an <c>ICollectionFixture</c>. Creates no process-wide or
-/// cross-process resource (NFR-01): the state is two fields of this object.</para>
+/// cross-process resource (NFR-01): the state is a few fields of this object.</para>
 /// </remarks>
 public class SharedHostFixture : ISharedHostFixture
 {
@@ -32,6 +35,8 @@ public class SharedHostFixture : ISharedHostFixture
     private readonly List<Action> _resets = new();
     private readonly string _ownerName;
     private int _inUse;
+    private string? _openedBy;   // who began the test that is open (or the last one)
+    private int _sequence;       // how many tests have begun on this fixture
 
     /// <summary>For a fixture deriving from this class; errors name the derived type.</summary>
     protected SharedHostFixture()
@@ -73,12 +78,17 @@ public class SharedHostFixture : ISharedHostFixture
     /// previous test has not called <see cref="EndTest"/>. If a reset throws, the mark is cleared before the exception
     /// propagates, so the failure is reported once rather than as an overlap in every later test of the class.
     /// </summary>
-    public void BeginTest()
+    /// <param name="owner">Who begins the test (<see cref="SharedHostTest{TFixture}"/> passes its test class); an overlap error
+    /// names the owner of the test that was still open.</param>
+    public void BeginTest(string? owner = null)
     {
         if (Interlocked.CompareExchange(ref _inUse, 1, 0) != 0)
         {
-            throw new SharedHostOverlapException(_ownerName);
+            throw new SharedHostOverlapException(_ownerName, Volatile.Read(ref _openedBy), Volatile.Read(ref _sequence), owner);
         }
+
+        Volatile.Write(ref _openedBy, owner);
+        Interlocked.Increment(ref _sequence);
 
         Action[] resets;
         lock (_gate)
@@ -105,19 +115,26 @@ public class SharedHostFixture : ISharedHostFixture
 }
 
 /// <summary>
-/// Two tests used one shared host at once (bff-test-host-sharing-r1 FR-02). The message names the fixture type.
+/// A test began on a shared host while the previous one had not ended (bff-test-host-sharing-r1 FR-02). The message names
+/// the fixture type and who began the test that was still open.
 /// </summary>
 public sealed class SharedHostOverlapException : InvalidOperationException
 {
-    public SharedHostOverlapException(string fixtureName)
+    public SharedHostOverlapException(string fixtureName, string? openTestOwner, int openTestSequence, string? newTestOwner)
         : base(
-            $"{fixtureName}: BeginTest() was called while the previous test on this shared host has not called EndTest(). " +
-            "Two tests are using one shared host at once: the fixture is shared across parallel collections, or a test " +
-            "class takes it without deriving from SharedHostTest<TFixture>.")
+            $"{fixtureName}: BeginTest() was called{(newTestOwner is null ? "" : $" by {newTestOwner}")} while the previous test on " +
+            $"this shared host (test #{openTestSequence} on this fixture, begun by {openTestOwner ?? "a caller that named no test"}) " +
+            "has not called EndTest(). Two tests are using one shared host at once (the fixture is shared across parallel " +
+            "collections, or a test class takes it without deriving from SharedHostTest<TFixture>), or the previous test's " +
+            "constructor threw after base(fixture) — see the first failure in this class.")
     {
         FixtureName = fixtureName;
+        OpenTestOwner = openTestOwner;
     }
 
     /// <summary>Full name of the fixture type whose host was used twice at once.</summary>
     public string FixtureName { get; }
+
+    /// <summary>Who began the test that was still open (the test class, for <see cref="SharedHostTest{TFixture}"/>), if named.</summary>
+    public string? OpenTestOwner { get; }
 }

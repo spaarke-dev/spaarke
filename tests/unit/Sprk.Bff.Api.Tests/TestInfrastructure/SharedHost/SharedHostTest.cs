@@ -24,7 +24,8 @@ public abstract class SharedHostTest<TFixture> : IDisposable
     protected SharedHostTest(TFixture fixture)
     {
         Fixture = fixture;
-        fixture.SharedHost.BeginTest();
+        // Named, so an overlap error points at this class if its constructor throws after this line (no Dispose follows).
+        fixture.SharedHost.BeginTest(GetType().FullName ?? GetType().Name);
     }
 
     /// <summary>The shared fixture (the class or collection fixture xUnit passed in).</summary>

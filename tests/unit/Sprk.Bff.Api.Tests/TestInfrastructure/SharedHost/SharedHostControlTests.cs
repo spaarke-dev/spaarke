@@ -88,6 +88,24 @@ public sealed class SharedHostControlTests
             .Which.FixtureName.Should().Be(typeof(CountingHostFixture).FullName);
     }
 
+    // Task 008 fix round 1: a test-class constructor that throws after base(fixture) is never disposed, so the fixture stays
+    // in use and every later test of the class throws the overlap error. The error must point at that class and name the
+    // likely cause, not only "parallel collections".
+    [Fact]
+    public void BeginTest_AfterAConstructorThrewAfterBase_NamesThatTestClassAndTheCause()
+    {
+        var fixture = new CountingHostFixture();
+        var broken = () => new ThrowingConstructorTest(fixture);
+        broken.Should().Throw<InvalidDataException>();
+
+        var next = () => new PlainTest(fixture);
+
+        next.Should().Throw<SharedHostOverlapException>()
+            .WithMessage($"*begun by {typeof(ThrowingConstructorTest).FullName}*")
+            .WithMessage("*or the previous test's constructor threw after base(fixture) — see the first failure in this class*")
+            .Which.OpenTestOwner.Should().Be(typeof(ThrowingConstructorTest).FullName);
+    }
+
     [Fact]
     public void BeginTest_WhenEachSequentialTestEnded_NeverThrowsOverlapError()
     {
@@ -202,6 +220,20 @@ public sealed class SharedHostControlTests
         }
 
         protected override void OnTestEnd() => throw new InvalidDataException("clean-up failed");
+    }
+
+    private sealed class ThrowingConstructorTest : SharedHostTest<CountingHostFixture>
+    {
+        public ThrowingConstructorTest(CountingHostFixture fixture)
+            : base(fixture) => throw new InvalidDataException("arrange failed in the constructor");
+    }
+
+    private sealed class PlainTest : SharedHostTest<CountingHostFixture>
+    {
+        public PlainTest(CountingHostFixture fixture)
+            : base(fixture)
+        {
+        }
     }
 }
 
