@@ -157,6 +157,27 @@ internal static class IpFieldOwnership
         return marks;
     }
 
+    /// <summary>
+    /// uac-r2 review F1: whether (<paramref name="column"/>, <paramref name="value"/>) on <paramref name="table"/> is one of the marks
+    /// <see cref="LocalMarksFor"/> computes — and so one the re-file core adds to a user's update AFTER it has refused every column the
+    /// caller named (<c>OwnedChildWrite.WithServerMarks</c>). The CLOSED list of what the server may add that a caller may not set:
+    /// a right's <see cref="LocalFieldsColumn"/> as a non-empty list in the form <see cref="Format"/> writes that fits its column,
+    /// and a party row's <see cref="InheritedFromFamilyColumn"/> set to <c>false</c> (never <c>true</c>: a row that is local does not
+    /// become inherited again by an edit; only a confirmed push does that). Nothing else, on any table. Pure.
+    /// </summary>
+    internal static bool IsServerMark(string? table, string? column, object? value)
+    {
+        var name = column?.Trim().ToLowerInvariant();
+        if (TracksLocalFields(table))
+        {
+            return name == LocalFieldsColumn
+                   && value is string { Length: > 0 and <= LocalFieldsLength } list
+                   && string.Equals(Format(Parse(list)), list, StringComparison.Ordinal);
+        }
+
+        return PartyValueColumnsOf(table) is not null && name == InheritedFromFamilyColumn && value is false;
+    }
+
     // ── The push decision (fields) ────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>

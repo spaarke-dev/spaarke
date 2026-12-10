@@ -800,6 +800,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
             ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
             ["sprk_ipclosedreason_ref"] = "sprk_ipclosedreason_refs",
+            // task 035 (uac-r2 review F3): the party rows an edit marks local, driven through the child-records update.
+            ["sprk_ipinventorlink"] = "sprk_ipinventorlinks",
+            ["sprk_ipownership"] = "sprk_ipownerships",
         };
 
         /// <summary>

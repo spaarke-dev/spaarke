@@ -11,9 +11,12 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 035 (FR-13, FR-20): the edit hook of the child-records update (<see cref="ChildRecordEndpoints.MarkIpEditLocalAsync"/>).
-/// An edit of a right adds the edited columns to its list of local fields in the same write; an edit of an inventor link or ownership
-/// row clears its inherited flag; any other table is left alone; a list that cannot be read, or would not fit, fails closed.
+/// spaarke-ip-module-r1 task 035 (FR-13, FR-20): the edit hook of the child-records update (<see cref="ChildRecordEndpoints.IpEditMarksAsync"/>).
+/// An edit of a right yields its list of local fields with the edited columns added; an edit of an inventor link or ownership row
+/// yields the inherited flag cleared; any other table yields nothing; a list that cannot be read, or would not fit, fails closed.
+/// The marks are returned APART from the caller's item (uac-r2 review F1: the re-file core refuses these columns on the item it is
+/// given); the end-to-end proof that an ordinary edit is answered 204 with the marks in its one PATCH is
+/// <c>SecureChildOwnershipAiToolTests.IpEditMarks</c>, and the core's handling of them is <see cref="IpServerMarksTests"/>.
 /// </summary>
 public class IpLocalEditMarkTests
 {
@@ -21,23 +24,21 @@ public class IpLocalEditMarkTests
 
     private static DataverseWriteItemMapper.MappedItem Item(string json, params string[] columns) => new(json, columns);
 
-    private static JsonElement Body(DataverseWriteItemMapper.MappedItem item) => JsonDocument.Parse(item.JsonBody).RootElement;
-
-    private static Task<(DataverseWriteItemMapper.MappedItem? Item, IResult? Failure)> Mark(
+    private static Task<(IReadOnlyDictionary<string, object?>? Marks, IResult? Failure)> Mark(
         FakeCaller user, string table, string set, DataverseWriteItemMapper.MappedItem item) =>
-        ChildRecordEndpoints.MarkIpEditLocalAsync(user, table, set, RightId, item, CancellationToken.None);
+        ChildRecordEndpoints.IpEditMarksAsync(user, table, set, RightId, item, CancellationToken.None);
 
     [Fact]
-    public async Task ARightsEdit_AddsTheEditedColumnToTheList_InTheSameWrite_ReadingTheListAsTheCaller()
+    public async Task ARightsEdit_YieldsTheEditedColumnOnTheList_ReadingTheListAsTheCaller()
     {
         var user = new FakeCaller { List = null };
+        var edit = Item("""{"sprk_title":"New"}""", "sprk_title");
 
-        var (item, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"New"}""", "sprk_title"));
+        var (marks, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", edit);
 
         failure.Should().BeNull();
-        var body = Body(item!);
-        body.GetProperty("sprk_title").GetString().Should().Be("New", "the edit itself is kept");
-        body.GetProperty("sprk_localfields").GetString().Should().Be("sprk_title");
+        marks.Should().BeEquivalentTo(new Dictionary<string, object?> { ["sprk_localfields"] = "sprk_title" });
+        edit.JsonBody.Should().Be("""{"sprk_title":"New"}""", "the caller's item is only read: the marks are the server's, kept apart from it");
         user.Reads.Should().ContainSingle().Which.Should().Be($"sprk_iprights({RightId:D})?$select=sprk_localfields");
     }
 
@@ -50,19 +51,19 @@ public class IpLocalEditMarkTests
             Lookups = [new DataverseWriteItemMapper.MappedLookup("sprk_applicantid", "account", "accounts", Guid.NewGuid())],
         };
 
-        var (item, _) = await Mark(user, "sprk_ipright", "sprk_iprights", withLookup);
+        var (marks, _) = await Mark(user, "sprk_ipright", "sprk_iprights", withLookup);
 
-        Body(item!).GetProperty("sprk_localfields").GetString().Should().Be("sprk_a,sprk_applicantid,sprk_title");
+        marks!["sprk_localfields"].Should().Be("sprk_a,sprk_applicantid,sprk_title");
     }
 
     [Fact]
-    public async Task ARightsEdit_OfAFieldAlreadyLocal_AddsNothing()
+    public async Task ARightsEdit_OfAFieldAlreadyLocal_YieldsNothing()
     {
         var user = new FakeCaller { List = "sprk_title" };
 
-        var (item, _) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"Again"}""", "sprk_title"));
+        var (marks, _) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"Again"}""", "sprk_title"));
 
-        Body(item!).TryGetProperty("sprk_localfields", out _).Should().BeFalse();
+        marks.Should().BeEmpty();
     }
 
     [Theory]
@@ -72,9 +73,9 @@ public class IpLocalEditMarkTests
     {
         var user = new FakeCaller { ReadStatus = status };
 
-        var (item, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"x"}""", "sprk_title"));
+        var (marks, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"x"}""", "sprk_title"));
 
-        item.Should().BeNull();
+        marks.Should().BeNull();
         failure.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
     }
 
@@ -83,9 +84,9 @@ public class IpLocalEditMarkTests
     {
         var user = new FakeCaller { ReadStatus = 503 };
 
-        var (item, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"x"}""", "sprk_title"));
+        var (marks, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_title":"x"}""", "sprk_title"));
 
-        item.Should().BeNull();
+        marks.Should().BeNull();
         failure.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().BeGreaterThanOrEqualTo(400);
     }
 
@@ -94,23 +95,23 @@ public class IpLocalEditMarkTests
     {
         var user = new FakeCaller { List = string.Join(',', Enumerable.Range(0, 190).Select(i => $"sprk_field_number_{i:D4}")) };
 
-        var (item, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_extra_field_name_x":"x"}""", "sprk_extra_field_name_x"));
+        var (marks, failure) = await Mark(user, "sprk_ipright", "sprk_iprights", Item("""{"sprk_extra_field_name_x":"x"}""", "sprk_extra_field_name_x"));
 
-        item.Should().BeNull();
+        marks.Should().BeNull();
         failure.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
     }
 
     [Theory]
     [InlineData("sprk_ipinventorlink", "sprk_ipinventorlinks", "sprk_asfiledname")]
     [InlineData("sprk_ipownership", "sprk_ipownerships", "sprk_recordedatofficedate")]
-    public async Task APartyRowsEdit_ClearsTheInheritedFlag_WithoutAnyRead(string table, string set, string column)
+    public async Task APartyRowsEdit_YieldsTheInheritedFlagCleared_WithoutAnyRead(string table, string set, string column)
     {
         var user = new FakeCaller();
 
-        var (item, failure) = await Mark(user, table, set, Item($$"""{"{{column}}":"x"}""", column));
+        var (marks, failure) = await Mark(user, table, set, Item($$"""{"{{column}}":"x"}""", column));
 
         failure.Should().BeNull();
-        Body(item!).GetProperty("sprk_inheritedfromfamily").GetBoolean().Should().BeFalse();
+        marks.Should().BeEquivalentTo(new Dictionary<string, object?> { ["sprk_inheritedfromfamily"] = false });
         user.Reads.Should().BeEmpty();
     }
 
@@ -118,15 +119,14 @@ public class IpLocalEditMarkTests
     [InlineData("sprk_iprightlink", "sprk_iprightlinks")]
     [InlineData("sprk_ipfamily", "sprk_ipfamilies")]
     [InlineData("sprk_matter", "sprk_matters")]
-    public async Task AnotherTable_IsLeftAsItWas_AndNothingIsRead(string table, string set)
+    public async Task AnotherTable_YieldsNothing_AndNothingIsRead(string table, string set)
     {
         var user = new FakeCaller();
-        var original = Item("""{"sprk_title":"x"}""", "sprk_title");
 
         IpFieldOwnership.TracksEdits(table).Should().BeFalse("the update path never calls the hook for it");
-        var (item, _) = await Mark(user, table, set, original);
+        var (marks, _) = await Mark(user, table, set, Item("""{"sprk_title":"x"}""", "sprk_title"));
 
-        item.Should().BeSameAs(original);
+        marks.Should().BeEmpty();
         user.Reads.Should().BeEmpty();
     }
 
