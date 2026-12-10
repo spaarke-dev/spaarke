@@ -6,12 +6,12 @@
  *   Phase 1: Upload files to SPE via MultiFileUploadService (parallel)
  *   Phase 2: Create sprk_document records in Dataverse via DocumentRecordService
  *   Phase 3: Kick off Document Profile playbook (background, non-blocking)
- *   Phase 4: Fire-and-forget RAG indexing POST /api/ai/rag/index-file
+ *   Phase 4: (none on the client) RAG indexing is queued by the server when the file is attached to its document
+ *            (bff-performance-r1, FR-02), so this pipeline sends no POST /api/ai/rag/index-file
  *
  * Design decisions:
  *   - Per-file error isolation: one file failure does not abort the batch
  *   - Progress callbacks for per-file status updates
- *   - Phases 3 & 4 are fire-and-forget (don't block wizard completion)
  *   - Chunked upload detection: files > threshold use upload session (future)
  *
  * @see ADR-007  - All SPE operations through BFF API
@@ -45,7 +45,6 @@ import type { EntityConfigResolver } from "@spaarke/ui-components/services/docum
 // was deleted in favour of @spaarke/sdap-client's; on 2026-11-24 (DEF-001) that package was folded
 // back into ui-components (services/sdap), so there is still exactly one, imported from the main barrel.
 import { cleanGuid, SdapApiClient, type ConflictBehaviorOption } from "@spaarke/ui-components";
-import { buildRagIndexFileBody } from "./ragIndexFileBody";
 import { labelWithArticle } from "../entityLabel";
 
 import { authenticatedFetch } from "@spaarke/auth";
@@ -131,8 +130,6 @@ export interface UploadOrchestratorConfig {
     entityConfigResolver: EntityConfigResolver;
     /** Parent context (entity type, ID, container). */
     parentContext: ParentContext;
-    /** Azure AD tenant ID — required for RAG indexing (Phase 4). */
-    tenantId?: string;
     /** Logger implementation. */
     logger?: ILogger;
     /** Callback invoked on 401 to clear token caches. */
@@ -296,8 +293,7 @@ export async function orchestrateUpload(
 
     // Initialize service graph.
     //
-    // Auth is `authenticatedFetch` (ADR-028) — the same function this file already uses for RAG
-    // indexing below — rather than `config.bffTokenProvider`. Both resolve to the same
+    // Auth is `authenticatedFetch` (ADR-028) rather than `config.bffTokenProvider`. Both resolve to the same
     // SpaarkeAuthProvider token; `authenticatedFetch` additionally owns the 401 retry + cache clear
     // that `onUnauthorized` was passed in to trigger, so nothing is lost by not forwarding it here.
     // `bffTokenProvider` / `onUnauthorized` stay on the config: NavMapClient still takes them.
@@ -480,8 +476,8 @@ export async function orchestrateUpload(
         };
 
         // No search index is resolved or sent here (field-mapping-server-write-path-r1, FR-16 / FR-40): the index
-        // follows the content type and the server owns it, so neither the record payload nor the index-file body
-        // carries one. The server also applies the field mapping, the owner and the I-1 stamp.
+        // follows the content type and the server owns it, so the record payload does not
+        // carry one. The server also applies the field mapping, the owner and the I-1 stamp.
         const createResults = await documentRecordService.createDocuments(
             successfulUploads,
             config.parentContext,
@@ -533,44 +529,18 @@ export async function orchestrateUpload(
             }
         }
 
-        // ── Phase 3 & 4: Background tasks (fire-and-forget) ────────────────
-        const successfulCreated = created.filter(({ cr }) => cr.success);
-        const successfulRecords = successfulCreated.map(({ cr }) => cr);
-
-        if (successfulRecords.length > 0) {
-            logger.info("UploadOrchestrator", `Phase 3-4: Kicking off background tasks for ${successfulRecords.length} files`);
-
-            const emitForSuccessful = (phase: FileUploadPhase): void => {
-                for (const { cr, sourceFileName } of successfulCreated) {
-                    onProgress?.({
-                        fileName: sourceFileName,
-                        phase,
-                        uploadPercent: 100,
-                        documentRecordId: cr.recordId,
-                    });
-                }
-            };
-
-            // Update progress to "profiling" for successful records
-            emitForSuccessful("profiling");
-
-            // Fire-and-forget: don't await, don't block wizard
-            void kickOffBackgroundTasks(
-                successfulRecords,
-                config,
-                logger,
-            ).then(() => {
-                // Update progress to "complete" for all successful files
-                emitForSuccessful("complete");
-            }).catch((err) => {
-                // Background task errors are non-critical
-                logger.warn("UploadOrchestrator", "Background tasks encountered errors (non-critical)", err);
-                // Still mark as complete since Phases 1 & 2 succeeded
-                emitForSuccessful("complete");
+        // ── Phase 3 & 4: nothing to run on the client ───────────────────────
+        // Document Profile runs from the Summary step. Indexing is queued by the server when the file is attached to its
+        // document (bff-performance-r1, FR-02), so this wizard sends no `POST /api/ai/rag/index-file`; a final indexing
+        // failure reaches the uploader as a notification, not as a per-file warning here.
+        for (const { cr, sourceFileName } of created) {
+            if (!cr.success) continue;
+            onProgress?.({
+                fileName: sourceFileName,
+                phase: "complete",
+                uploadPercent: 100,
+                documentRecordId: cr.recordId,
             });
-
-            // Immediately mark successful records as complete (don't wait for background)
-            emitForSuccessful("complete");
         }
     }
 
@@ -589,124 +559,6 @@ export async function orchestrateUpload(
     logger.info("UploadOrchestrator", `Pipeline complete: ${successCount}/${files.length} successful`);
 
     return result;
-}
-
-// ---------------------------------------------------------------------------
-// Background tasks (Phase 3 & 4)
-// ---------------------------------------------------------------------------
-
-/**
- * Kick off background tasks for successfully uploaded & recorded files.
- * These are non-blocking and non-critical.
- */
-async function kickOffBackgroundTasks(
-    successfulRecords: CreateResult[],
-    config: UploadOrchestratorConfig,
-    logger: ILogger,
-): Promise<void> {
-    const tasks: Promise<void>[] = [];
-
-    for (const record of successfulRecords) {
-        if (!record.recordId || !record.itemId) continue;
-
-        // Phase 3: Document Profile — REMOVED.
-        // The legacy /api/ai/tools/document-profile/enqueue endpoint no longer exists.
-        // Document Profile now runs through the AI playbook system and is triggered
-        // by the SummaryStep component (useAiSummary hook) during Step 2 rendering.
-        // No fire-and-forget call needed here.
-
-        // Phase 4: RAG indexing (fire-and-forget)
-        // tenantId is required by the BFF /api/ai/rag/index-file endpoint.
-        // Resolve from config or fall back to empty (BFF will reject with 400 if missing).
-        const effectiveTenantId = config.tenantId ?? '';
-        if (!effectiveTenantId) {
-            logger.warn("UploadOrchestrator", `tenantId missing — RAG indexing will fail for ${record.fileName}`);
-        }
-        // 🔴 The `?? config.parentContext.containerId` fallback was DELETED here 2026-09-03 with the
-        // record-keyed cutover. It named the container the CLIENT resolved at wizard-open time,
-        // which under this contract is not where the bytes went — indexing there would read the
-        // wrong drive and 404, or worse, index a same-named file that is not this one. `driveId` is
-        // now always the SERVER's answer, carried through `SpeFileMetadata.driveId`. A file that
-        // somehow arrives without one is SKIPPED with a warning rather than indexed at a guess.
-        if (!record.driveId) {
-            logger.warn(
-                "UploadOrchestrator",
-                `RAG indexing skipped for ${record.fileName}: the upload response carried no driveId.`,
-            );
-            continue;
-        }
-
-        tasks.push(
-            triggerRagIndexing(
-                record.driveId,
-                record.itemId,
-                record.fileName,
-                effectiveTenantId,
-                record.recordId,
-                config.parentContext,
-                config,
-                logger,
-            ).catch((err) => {
-                logger.warn("UploadOrchestrator", `RAG indexing failed for ${record.fileName} (non-critical)`, err);
-            }),
-        );
-    }
-
-    await Promise.allSettled(tasks);
-}
-
-// Phase 3 (triggerDocumentProfile) REMOVED — the legacy endpoint
-// /api/ai/tools/document-profile/enqueue no longer exists on the BFF.
-// Document Profile is now handled by the AI playbook system via
-// SummaryStep → useAiSummary hook during wizard Step 2 rendering.
-
-/**
- * Phase 4: Trigger RAG indexing via BFF API.
- * POST /api/ai/rag/index-file
- *
- * Passes documentId + parentEntity so the indexed chunks are linked back to the Dataverse
- * record. Without these the chunks are orphans — present in the index but disconnected from
- * Dataverse, breaking Open / Related / Graph affordances and the sprk_searchindexed tracking
- * field on the document record.
- */
-async function triggerRagIndexing(
-    driveId: string,
-    itemId: string,
-    fileName: string,
-    tenantId: string,
-    documentId: string | undefined,
-    parentContext: UploadOrchestratorConfig["parentContext"],
-    config: UploadOrchestratorConfig,
-    logger: ILogger,
-): Promise<void> {
-    const body = buildRagIndexFileBody({ driveId, itemId, fileName, tenantId, documentId, parentContext });
-    const shortEntityType = body.parentEntity?.entityType ?? "";
-
-    try {
-        const response = await authenticatedFetch(
-            "/api/ai/rag/index-file",
-            {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            },
-        );
-
-        if (response.ok) {
-            logger.info(
-                "UploadOrchestrator",
-                `RAG indexing triggered for: ${fileName} (documentId=${documentId ?? "none"}, parent=${shortEntityType || "none"})`,
-            );
-        } else {
-            const errorBody = await response.text().catch(() => "");
-            logger.error(
-                "UploadOrchestrator",
-                `RAG indexing returned ${response.status} for: ${fileName} — ${errorBody.substring(0, 300)}`,
-            );
-        }
-    } catch (err) {
-        logger.error("UploadOrchestrator", `RAG indexing trigger failed for: ${fileName}`, err);
-    }
 }
 
 // ---------------------------------------------------------------------------

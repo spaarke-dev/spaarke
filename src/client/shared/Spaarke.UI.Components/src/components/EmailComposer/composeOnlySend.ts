@@ -79,6 +79,17 @@ export function setWizardFileIncluded(email: IComposedEmail, fileId: string, inc
   return { ...email, excludedWizardFileIds: included ? others : [...others, fileId] };
 }
 
+/**
+ * True when the Finish send of `email` would attach at least one of the wizard's files: it has a To (no To, nothing is
+ * sent) and the user kept at least one wizard file in it. Such a send must wait for those files' documents
+ * ({@link attachWizardFilesToEmail}); any other send can start as soon as the record exists (bff-performance-r1 FR-03).
+ *
+ * Package-internal (not in the barrel): the Create wizards' Finish sequences use it to decide when their send may start.
+ */
+export function emailAttachesWizardFiles(email: IComposedEmail, files: readonly IWizardEmailFile[]): boolean {
+  return email.to.length > 0 && files.some(f => isWizardFileIncluded(email, f.id));
+}
+
 /** What {@link attachWizardFilesToEmail} produced. */
 export interface IAttachWizardFilesResult {
   /** The email to send: the composed email plus the chosen wizard files' documents. */

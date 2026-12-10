@@ -216,7 +216,7 @@ RUN automated linting before the manual review:
     - Catches null refs, async issues, naming conventions
     - Config: Directory.Build.props (TreatWarningsAsErrors=true, Nullable enabled)
 
-  Fix common issues: TypeScript -> npx eslint --fix {files};  C# -> dotnet format
+  Fix common issues: TypeScript -> npx eslint --fix {files};  C# -> dotnet format whitespace . --folder --include {files}
 
 FLAG: Critical (lint errors block merge) / Warning (lint warnings)
 ```
