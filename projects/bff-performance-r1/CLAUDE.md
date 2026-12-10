@@ -59,6 +59,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 - 2026-12-07 — The chat tool handlers read metadata under the user's token on purpose; `MetadataService` is app-only and shared (verification §4.8).
 - 2026-12-07 — A message with no thread is not shown by `by-regarding`; that is why the thread step stays inline (verification §4.1).
 - 2026-12-08 — This machine is slow under load: run git, gh and dotnet in the background when they may take > 2 min.
+- 2026-12-10 — A master merge auto-deploys the Console (`deploy-spaarke-ai.yml`) to dev at once, before any BFF deploy. A client change that relies on a new BFF behaviour reaches dev client-first; check the gap (here: 0 documents, `notes/deploy-log.md`).
 
 ## 7. Key documents
 

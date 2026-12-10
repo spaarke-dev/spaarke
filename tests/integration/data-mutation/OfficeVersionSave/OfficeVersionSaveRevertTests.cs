@@ -6,6 +6,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -31,7 +32,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeVersionSaveRevertTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 010: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeVersionSaveRevertTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
 
     // FR-02 (task 014): REAL minimal .docx bytes — a bare PK signature now classifies CORRUPT (OFFICE_021).
@@ -82,10 +91,9 @@ public class OfficeVersionSaveRevertTests
     public async Task VersionSaves_B_A_B_UnderThePanesKeys_WriteThreeVersions()
     {
         // The shipped pane: the third save re-sends the first save's key in the header AND the body.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(PanePost(documentId, B))).StatusCode.Should().Be(HttpStatusCode.Accepted);
         (await client.SendAsync(PanePost(documentId, A))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -107,10 +115,9 @@ public class OfficeVersionSaveRevertTests
     public async Task VersionSaves_B_A_B_WithTheContentKeyInTheBody_AndAFreshHeaderEachTime_WriteThreeVersions()
     {
         // The response cache misses (a different header each time), so this isolates the PERSISTENT job lookup.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(Post(Save(documentId, B, PaneKey(documentId, B)), "attempt-1")))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -130,10 +137,9 @@ public class OfficeVersionSaveRevertTests
     public async Task VersionSaves_B_A_B_WithNoClientKey_WriteThreeVersions()
     {
         // No header and no body key: the server's own content-aware key decides — every client that sends none.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(Post(Save(documentId, B), headerKey: null))).StatusCode.Should().Be(HttpStatusCode.Accepted);
         (await client.SendAsync(Post(Save(documentId, A), headerKey: null))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -151,10 +157,9 @@ public class OfficeVersionSaveRevertTests
     [Fact]
     public async Task TheSameVersionSave_SentTwice_UnderThePanesKeys_WritesOnce_AndTheSecondReturnsTheFirstJob()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         var first = await client.SendAsync(PanePost(documentId, B));
         first.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -169,10 +174,9 @@ public class OfficeVersionSaveRevertTests
     [Fact]
     public async Task TheSameVersionSave_SentTwice_WithNoClientKey_WritesOnce_AndTheSecondIsTheFirstJobsDuplicate()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         var first = await client.SendAsync(Post(Save(documentId, B), headerKey: null));
         first.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -192,10 +196,9 @@ public class OfficeVersionSaveRevertTests
         // The decision's failure direction, pinned: "Duplicate" is answered only when the document is PROVEN to hold
         // these bytes. When that cannot be read, the save is written — at worst one more identical version, never a
         // lost one.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(PanePost(documentId, B))).StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.FailDownloads = true;
@@ -212,11 +215,10 @@ public class OfficeVersionSaveRevertTests
     [Fact]
     public async Task RetryAfterACancelledVersionSave_WithTheSameKey_RunsAgain()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", Initial);
         world.LockedItemIds.Add(itemId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(Post(Save(documentId, B), headerKey: null))).StatusCode.Should().Be((HttpStatusCode)423);
         var jobId = world.JobStatuses.Keys.Should().ContainSingle().Subject;
@@ -236,9 +238,8 @@ public class OfficeVersionSaveRevertTests
     [Fact]
     public async Task EmailSave_ResentWithNoClientKey_IsStillAnsweredDuplicate_AndReadsNoFile()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var request = new SaveRequest
         {
             ContentType = SaveContentType.Email,
@@ -262,9 +263,8 @@ public class OfficeVersionSaveRevertTests
     [Fact]
     public async Task AttachmentSave_ResentUnderTheSameHeader_IsStillReplayedFromTheResponseCache()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var request = new SaveRequest
         {
             ContentType = SaveContentType.Attachment,

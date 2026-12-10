@@ -81,3 +81,11 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
 - The existing `RecordOwnerLookupCache` is reused per email-send request (`ForRequest`) and per post-send job delivery
   (`ForJobRun`, request rule: only found answers kept). Configuration keys only; never read by an access decision. Detail:
   `notes/task-010-notes.md` § uac-r2 review.
+
+## 2026-12-10 — P4 extended to the Conversation Panel {#p4-panel}
+- **Who:** owner ("Yes, extend P4", after the task 041 results). **Binds:** FR-04, NFR-03, NFR-04, task 035.
+- Measured on dev (task 041, `notes/results-2026-12.md` § P4 finding): every `by-regarding` call comes from
+  `CommunicationConversationPanel` (fixed 5 s poll on the Matter, Project, Service Request and Work Assignment forms; also
+  while hidden). The control task 034 changed is on no form. The panel now polls through `useRegardingPoll` (reuse; one
+  optional raw-result option on the hook, no new hook), pauses while its own conversation modal is open, and is deployed to
+  dev with the owner's OK.

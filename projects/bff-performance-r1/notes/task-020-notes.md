@@ -143,3 +143,18 @@ With the fix restored, everything passes.
 
 **Results:** the test project builds with 0 warnings. `CommunicationPostSend|CommunicationService|Archive|RouteCallBudget|SameName|
 SpeUploadPath|SpeFlatUploadPath`: 611/611 pass. ArchTests: 3129/3129 pass.
+
+## Access review (uac-r2, 2026-12-10)
+
+**Fixes**
+
+- Post-send job, archive step: a sent attachment that is gone or has no stored file (`ATTACHMENT_NOT_FOUND`, `ATTACHMENT_MISSING_SPE_REF`) is now a permanent outcome: the job is poisoned on the first delivery and the single archive-failure bell fires at once, with no retries.
+- RAG indexing job: the message "Document storage could not be verified" (file not in a container its record may use) is now a permanent failure (dead-lettered at once) rather than retried for five deliveries.
+
+**Known limits (recorded only, no code change)**
+
+- (a) After the 8-second enqueue timeout at the attach endpoint (`DataverseDocumentsEndpoints.cs`, ~line 1151), the uploader may see a "could not be made searchable" bell even though the job was enqueued and then runs.
+- (b) To-do attachments are now indexed on first attach with no parent record, so record-scoped search does not find them. Result trimming still applies to what a search returns.
+- (c) `archivedDocumentId` and `archivalWarning` in the send response are null on interactive sends now (owner decision); no client reads them.
+
+**Tests and fail-before proof:** `TheJob_ASentAttachmentIsGoneAfterTheSend_BellsAtOnce_WithoutRetries` (two cases, in `CommunicationPostSendTests`) and `ProcessAsync_IndexingFails_StorageNotVerified_ReturnsPoisonedOutcome` (in `RagIndexingJobHandlerTests`). Run against the unfixed source, all three failed with `Expected ... JobStatus.Poisoned, but found JobStatus.Failed`. With the fixes, `CommunicationPostSend|RagIndexing` passes 147/147; the BFF builds with 0 warnings.
