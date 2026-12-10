@@ -30,8 +30,8 @@ Done: Phase 0 #4034, pilot 010 #4041 (owner-approved). Owner said 'Yes, start th
 - 012: PR #4094 — new OfficeVersionSaveOptionalSwapsHost (consolidated single optional-swap fixture). Needs OWNER OK on optional
   override slots (FR-03 deviation) before merge. Overlaps #3987 on OfficeEmailSentDateTests.cs.
 - 011: PR #4095 — stacked on #4094 (merges claude/ths-p1-012); merge #4094 first.
-OPEN OWNER QUESTION: allow optional override slots (unset = host's registered default) only where the old per-test host kept the
-default and every swapping test asserts the swap's effect? On yes: add the rule to notes/conversion-procedure.md (in #4094 or bookkeeping).
+OWNER DECIDED 2026-12-10: optional override slots ALLOWED — rule in conversion-procedure §2 + decisions.md (commit 31a8268472 on #4094).
+CI: #4092 #4093 #4095 green (no hidden shard failures); #4094 re-running after the docs push. Merges wait on the owner or coordinator.
 This worktree is on branch claude/ths-bookkeeping (local commits only): TASK-INDEX 011–014 = PR numbers. After merges: mark ✅,
 POML status completed, push bookkeeping, remove ths-p1-* worktrees via scripts/worktree/Remove-WorktreeSafe.ps1, run
 pwsh scripts/check-task-status-drift.ps1 -Project bff-test-host-sharing-r1. word-add-in-r1 #3987 added the ChildAccessPermission budget row.
