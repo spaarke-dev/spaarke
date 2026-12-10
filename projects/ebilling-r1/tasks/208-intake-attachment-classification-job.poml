@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="208" project="ebilling-r1">
+  <metadata>
+    <title>Finance job classifies email attachments filed from intake mailboxes</title>
+    <status>not-started</status>
+    <phase>follow-up</phase>
+    <tags>bff-api, worker, job, ai, testing</tags>
+    <rigor>FULL</rigor>
+    <rigor-reason>Task tags include 'bff-api'; it adds a new job handler (.cs), a DI registration and an AI facade call</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One new job handler with explicit references to copy (InvoiceParentRollupJobHandler for the job shape, the deleted AttachmentClassificationJobHandler for the threshold and review-status rules); no cross-cutting change</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none (the AI capability INVOICE-CLASSIFY and its Binding are on master)</deps>
+  </metadata>
+  <goal>A finance background job classifies one filed email attachment (a `sprk_document`) as an invoice candidate or not, through `IInvoiceAi.ClassifyAsync`. It writes the columns the "Invoice Review Queue" view on `sprk_document` reads, so the attachments that may be invoices reach human review. Decision EB-D-281 (owner, 2026-12-10). intake-pipeline-r1 task 042 enqueues it; that task ships only after this job is on master.</goal>
+  <context>
+    - The view is SpaarkeMaster `sprk_document` SavedQuery {83643108-a507-f111-8407-7ced8d1dc988} "Invoice Review Queue". It filters on statecode 0, `sprk_invoicereviewstatus` = 100000000 (ToReview) and `sprk_classification` in (100000000 InvoiceCandidate, 100000002 Unknown). It shows classification, confidence, `sprk_invoicevendornamehint`, `sprk_invoicenumberhint`, `sprk_invoicetotalhint` (Money), `sprk_invoicecurrencyhint` and `sprk_mattersuggestedref`.
+    - No BFF code reads the AI columns. `sprk_invoicereviewstatus` is the human decision column: InvoiceReviewService's confirm and reject routes write 100000001 ConfirmedInvoice and 100000002 RejectedNotInvoice, and InvoiceSubmissionService refuses a RejectedNotInvoice document.
+    - Live `sprk_document` columns (dev, 2026-12-10):
+      - `sprk_classification` (Picklist: 100000000 InvoiceCandidate, 100000001 NotInvoice, 100000002 Unknown);
+      - `sprk_classificationconfidence` (Decimal), `sprk_classificationdate` (DateTime), `sprk_classificationsource` (String);
+      - `sprk_invoicevendornamehint`, `sprk_invoicenumberhint`, `sprk_invoicecurrencyhint` (String), `sprk_invoicedatehint` (DateTime), `sprk_invoicetotalhint` (Money);
+      - `sprk_invoicehintsjson` (Memo, not read; do not write);
+      - `sprk_mattersuggestedref` and `sprk_mattersuggestionjson` (not written: matching is out of R1, D-62/D-65).
+    - The old `AttachmentClassificationJobHandler` was deleted in f359ab1972 (#3653). Read it with `git show f359ab1972^:src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/AttachmentClassificationJobHandler.cs` as a reference for the rules only, not for its code:
+      - text failure gives Unknown with confidence 0;
+      - `ApplyConfidenceThreshold`: below the threshold the result is Unknown, so it goes to review (DEF-018, default 0.5, from the deleted `FinanceOptions.ClassificationConfidenceThreshold`);
+      - ToReview is set for InvoiceCandidate and Unknown.
+    - `IDocumentTextSource` needs an HttpContext (OBO), so a job cannot use it. The app-only text path is `AnalysisDocumentLoader.ExtractDocumentTextAsync` (Services/Ai, app-only after uac-r2 task 171). The other app-only path is `ISpeFileStore` download plus `ITextExtractor`.
+    - Producer contract agreed with intake-r1 (2026-12-10):
+      - job type constant `InvoiceAttachmentClassificationJobHandler.JobTypeName`;
+      - payload `{ "DocumentId": "&lt;guid&gt;" }` only;
+      - CorrelationId = the communication id; IdempotencyKey `InvoiceClassification:{documentId}`; subject id = the document id;
+      - intake enqueues only when our job type is in the handler set ServiceBusJobProcessor dispatches from.
+  </context>
+  <constraints>
+    <constraint source="ADR-013 / D-52">The AI call goes only through `IInvoiceAi.ClassifyAsync` (PublicContracts). No direct Action, playbook or model lookup, and no C# output schema. With the Null `IInvoiceAi` the job writes nothing and completes as a skip, logged.</constraint>
+    <constraint source="ADR-004 / ADR-052">The job is an `IJobHandler` registered in `FinanceModule` beside `InvoiceParentRollupJobHandler`, with the payload ids only. The registration condition is the one under which the real (non-Null) `IInvoiceAi` is bound. No new BackgroundService and no new config switch.</constraint>
+    <constraint>Text is read app-only, reusing an existing primitive (AnalysisDocumentLoader or ISpeFileStore + ITextExtractor). No new private download or extract code. A document with no file, an unsupported type or empty text is classified Unknown with confidence 0, so it goes to review.</constraint>
+    <constraint>`sprk_invoicereviewstatus` is set to ToReview only when it is empty, and only for InvoiceCandidate and Unknown. The job never overwrites ConfirmedInvoice or RejectedNotInvoice, and writes nothing to a document that already has a human decision. The write is conditional on the row version read (the InvoiceReviewService conditional-write pattern), so a decision made in between wins.</constraint>
+    <constraint>Idempotent per document. A rerun of the same message (same idempotency key) or a document already classified (`sprk_classificationdate` set) does nothing.</constraint>
+    <constraint>The threshold is the old default of 0.5. It comes from configuration, through the existing options-validation pattern, under a key in the Finance options section. A new key needs the manifest entry `.claude/constraints/bff-extensions.md` requires.</constraint>
+    <constraint>Writes `sprk_classificationsource` = "invoice-classify" and `sprk_classificationdate` = now (UTC). Hints go to the separate hint columns; the Money total needs the row's currency, so if the row has none, leave the total blank rather than fail.</constraint>
+    <constraint source="ADR-015">Logs and telemetry carry ids and the classification name only: no file name, text, hints or reasoning. Use the existing FinanceTelemetry classification metrics.</constraint>
+    <constraint source="root §10/§11">BFF hygiene: placement (Services/Finance), a component justification in the PR, the publish-size delta against a fresh master build, no new package.</constraint>
+  </constraints>
+  <justification>
+    <existing>The deleted AttachmentClassificationJobHandler (#3653) did this with a private download and extract and JSON-only hints. IInvoiceAi.ClassifyAsync and the INVOICE-CLASSIFY Action and Binding remain on master with no caller. AppOnlyDocumentAnalysisJobHandler profiles documents but gives no invoice verdict.</existing>
+    <extension>No. The profile job has no invoice verdict, and gating on its document type is unmeasured. The agreed design (EB-D-281) keeps one ordinary finance job with a single delivery.</extension>
+    <cost-of-doing-nothing>An invoice emailed to an intake mailbox is filed as a plain document and never reaches the Invoice Review Queue, so nobody reviews or submits it.</cost-of-doing-nothing>
+  </justification>
+  <steps mode="directional">
+    <step>Add `InvoiceAttachmentClassificationJobHandler` (Services/Jobs/Handlers, beside InvoiceParentRollupJobHandler) with `JobTypeName = "InvoiceAttachmentClassification"` and a payload record `{ DocumentId }`. Register it in FinanceModule under the real-IInvoiceAi condition.</step>
+    <step>Flow: read the document (version, review status, classification date, file pointer, currency) → skip if decided or already classified → app-only text → ClassifyAsync → apply the threshold → one conditional PATCH.</step>
+    <step>Tests (copy the InvoiceParentRollupJobHandler test style). Cover:
+      - InvoiceCandidate above the threshold writes ToReview and the hints;
+      - NotInvoice above the threshold writes the classification and no review status;
+      - NotInvoice below the threshold becomes Unknown with ToReview;
+      - no text gives Unknown with confidence 0;
+      - an existing human decision means no write;
+      - already classified means no write;
+      - a concurrent decision (version conflict) means no overwrite;
+      - the Null IInvoiceAi means a skip with no write;
+      - a missing or bad payload is a permanent failure;
+      - a transient AI failure is retryable.
+      Add one seeded proof for the "never overwrite a human decision" guard.</step>
+    <step>Build, run the filtered tests, code-review and one adversarial review, then the PR. Tell intake-r1 the master SHA after the merge. The dev deploy goes only through uac-r2.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion>A PDF attachment the model calls InvoiceCandidate at confidence 0.9 gets classification InvoiceCandidate, confidence 0.9, source and date set, the hint columns filled, and review status ToReview, so it appears in the Invoice Review Queue.</criterion>
+    <criterion>A NotInvoice answer at confidence 0.3 is written as Unknown with ToReview. A NotInvoice answer at 0.9 is written as NotInvoice with the review status left empty.</criterion>
+    <criterion>A document whose review status is ConfirmedInvoice or RejectedNotInvoice is not changed in any column.</criterion>
+    <criterion>The same message twice gives one write. A second message for an already classified document gives no write.</criterion>
+    <criterion>With the AI facade off (Null IInvoiceAi) the job completes without a write and is not registered for intake's check.</criterion>
+    <criterion>No log line or telemetry dimension carries file names, document text, hints or reasoning.</criterion>
+    <criterion>Cover the stated contract plus the edge cases named above; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <outputs>
+    <file role="new">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/InvoiceAttachmentClassificationJobHandler.cs</file>
+    <file>src/server/api/Sprk.Bff.Api/Infrastructure/DI/FinanceModule.cs</file>
+    <file>src/server/api/Sprk.Bff.Api/Configuration/FinanceOptions.cs (threshold key, if added)</file>
+    <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Jobs/InvoiceAttachmentClassificationJobHandlerTests.cs</file>
+  </outputs>
+  <escalation>
+    <trigger>If no existing app-only text primitive can be used from Services/Finance without crossing the AI PublicContracts boundary (ADR-013), STOP and escalate rather than writing a new download or extract.</trigger>
+    <trigger>If the real-IInvoiceAi registration condition cannot be expressed without a new config switch, STOP and escalate.</trigger>
+  </escalation>
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>projects/ebilling-r1/notes/decisions-log.md (EB-D-281)</file>
+    </files>
+  </knowledge>
+</task>

@@ -288,6 +288,7 @@ To begin: `work on task 001`. Wave W0-1 (001, 002, 003) and W2-1 (040, 041) have
 | 205 | 🔄 [PR #4045 open (d6a661ee1b): code, review (Opus, F4/F2 fixed), size +4 KB; column on dev 2026-12-10 and in SpaarkeMaster; waits for ontology-r1 review + owner merge go, then dev deploy via uac-r2] | Finance roll-up writes the number of pending invoices (EB-D-280) | FULL | sonnet / high | none | 203, 204 |
 | 206 | 🔲 [open; columns exist on dev since 2026-12-10 (count by script, Total Incurred Spend formula in the maker portal, in SpaarkeMaster on dev); 206 also brings the formula column into SpaarkeMaster source; waits for 205] | Financials section shows pending count, Accrued Spend and Total Incurred Spend; accrual fields editable on the form (EB-D-280) | STANDARD | sonnet / high | none | 204, 205 |
 | 207 | 🔲 [open; after 205, 206] | Monthly Spend Timeline stacks approved, pending and accrued; empty-state message (EB-D-280) | FULL | sonnet / high | none | 205, 206 |
+| 208 | 🔄 [started 2026-12-10 on the owner's go (EB-D-281); intake-r1 task 042 waits for its master SHA] | Finance job classifies email attachments filed from intake mailboxes (IInvoiceAi.ClassifyAsync → Invoice Review Queue columns) | FULL | sonnet / high | none | none |
 
 ## Parallel Execution Plan
 
