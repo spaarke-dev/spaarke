@@ -41,7 +41,11 @@ public sealed record CommunicationPostSendPayload(
 /// <paramref name="VersionId"/> means the send could not tell which version it read; the job then raises the archive bell instead of
 /// archiving bytes that may differ.
 /// </summary>
-public sealed record CommunicationPostSendAttachment(string DocumentId, string? VersionId);
+/// <param name="DriveItemId">Issue #4044: the SharePoint Embedded drive item the document row pointed at when the send read the file.
+/// Version ids are labels ("1.0"), not unique across files, so the job re-reads the recorded version only while the row still points at
+/// this item; otherwise it refuses (409, the same permanent refusal as an unreadable version: the archive bell at once, no retry).
+/// Null (a job queued before this member existed) is an unverifiable pin and is refused the same way: never version-only matching.</param>
+public sealed record CommunicationPostSendAttachment(string DocumentId, string? VersionId, string? DriveItemId = null);
 
 /// <summary>Event ids of <see cref="CommunicationPostSendJobHandler"/>.</summary>
 public static class CommunicationPostSendEvents
