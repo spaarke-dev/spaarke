@@ -56,7 +56,10 @@ public sealed class Issue4063_BriefingTldrAttemptTimeoutTests
 
         // A TimeoutException, not an OperationCanceledException: the render route lets only the CALLER's cancellation
         // through, so this becomes its existing 500 (and the MCP tool's briefing.failed) instead of an aborted request.
-        var failure = await FluentActions.Awaiting(() => narrating.WaitAsync(Safety)).Should().ThrowAsync<TimeoutException>();
+        // The message pins it to the NARRATOR's TimeoutException: WaitAsync's own safety net also throws TimeoutException, so
+        // without it a fix that left the last attempt unbounded would still pass here (after 30 s of wall clock).
+        var failure = await FluentActions.Awaiting(() => narrating.WaitAsync(Safety)).Should().ThrowAsync<TimeoutException>()
+            .WithMessage($"*{TldrActionCode}*{DailyBriefingNarrator.TldrMaxAttempts} attempts*");
         failure.Which.Should().NotBeAssignableTo<OperationCanceledException>();
         harness.Attempts.Should().Be(DailyBriefingNarrator.TldrMaxAttempts);
     }
