@@ -1,0 +1,377 @@
+/**
+ * Task 040 (spaarke-ip-module-r1, FR-24, FR-07): `sprk_ipright_form.js`, the IP Right and IP Family form library.
+ *
+ * Runs the REAL script the way the form does (injected into the jsdom window, as accessPermissionInherited.test.ts does);
+ * only `Xrm.WebApi` and the form context are replaced.
+ *
+ * In scope: sections follow the filing type's list (and follow it again when another right is opened); a section the script
+ * does not own is never touched; the PCT national-phase date shows on PCT national-phase and regional-phase routes only;
+ * the BFF-managed columns are locked (right and family) and an ordinary column is not; no filing type or an unreadable one
+ * falls back to the base sections without throwing; a stale read cannot overwrite the current record; the script makes no
+ * write call (a recorded Xrm.WebApi and a scan of the source); every section name the deploy script builds is a name some
+ * filing-type row lists (criterion 6: the vocabulary is the seed's, never only the form's).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+
+const CLIENT_ROOT = path.resolve(__dirname, '../../../..');
+const REPO_ROOT = path.resolve(CLIENT_ROOT, '../..');
+const SCRIPT = path.join(CLIENT_ROOT, 'webresources/js/sprk_ipright_form.js');
+const SEED = path.join(REPO_ROOT, 'scripts/seed-data/reference/sprk_ipfilingtype_ref.json');
+const DEPLOY = path.join(REPO_ROOT, 'scripts/Deploy-IpMatterManagementUi.ps1');
+
+const NATIONAL = 659490000;
+const PCT_NATIONAL_PHASE = 659490002;
+const REGIONAL_PCT = 659490004;
+const FT_US_CON = 'aaaaaaaa-0000-0000-0000-000000000001';
+const FT_TM = 'aaaaaaaa-0000-0000-0000-000000000002';
+const FT_NP = 'aaaaaaaa-0000-0000-0000-000000000003';
+
+type Win = typeof window & { Spaarke?: any; Xrm?: any };
+const win = window as Win;
+
+function load(retrieveRecord: jest.Mock) {
+  win.Spaarke = undefined; // `var Spaarke` in the script is a non-deletable global
+  const writes = {
+    createRecord: jest.fn(),
+    updateRecord: jest.fn(),
+    deleteRecord: jest.fn(),
+    upsertRecord: jest.fn(),
+    execute: jest.fn(),
+    executeMultiple: jest.fn(),
+    createMultipleRecords: jest.fn(),
+    updateMultipleRecords: jest.fn(),
+    retrieveMultipleRecords: jest.fn(),
+  };
+  win.Xrm = { WebApi: { retrieveRecord, ...writes } };
+  const script = document.createElement('script');
+  script.textContent = fs.readFileSync(SCRIPT, 'utf8');
+  document.head.appendChild(script);
+  const ns = win.Spaarke.IpRight;
+  expect(ns.VERSION).toBe('1.0.0'); // the real script ran
+  ns.resetCache();
+  return { ns, writes };
+}
+
+interface Section { name: string; visible: boolean }
+
+function formWith(options: {
+  sections: string[];
+  filingType?: string | null;
+  columns?: string[];
+}) {
+  const sections: Section[] = options.sections.map((name) => ({ name, visible: true }));
+  const controlsByColumn: Record<string, { disabled: boolean; visible: boolean }[]> = {};
+  const attributes: Record<string, any> = {};
+  const changeHandlers: Record<string, Array<(ctx: any) => void>> = {};
+
+  const columns = new Set(options.columns ?? []);
+  columns.add('sprk_filingtypeid');
+  columns.forEach((column) => {
+    const control = { disabled: false, visible: true, setDisabled(d: boolean) { control.disabled = d; }, setVisible(v: boolean) { control.visible = v; } };
+    controlsByColumn[column] = [control];
+    attributes[column] = {
+      controls: { forEach: (fn: (c: any) => void) => controlsByColumn[column].forEach(fn) },
+      getValue: () => (column === 'sprk_filingtypeid' && options.filingType ? [{ id: `{${options.filingType.toUpperCase()}}`, entityType: 'sprk_ipfilingtype_ref' }] : null),
+      addOnChange: (fn: (ctx: any) => void) => { (changeHandlers[column] ||= []).push(fn); },
+    };
+  });
+
+  const formContext: any = {
+    getAttribute: (name: string) => attributes[name] ?? null,
+    getControl: (name: string) => controlsByColumn[name]?.[0] ?? null,
+    ui: {
+      tabs: {
+        forEach: (fn: (tab: any) => void) =>
+          fn({
+            sections: {
+              forEach: (sfn: (s: any) => void) =>
+                sections.forEach((s) => sfn({ getName: () => s.name, setVisible: (v: boolean) => { s.visible = v; } })),
+            },
+          }),
+      },
+    },
+  };
+  const executionContext = { getFormContext: () => formContext };
+  const visible = (name: string) => sections.find((s) => s.name === name)!.visible;
+  const fireChange = (column: string) => changeHandlers[column].forEach((fn) => fn(executionContext));
+  return { executionContext, formContext, visible, controlsByColumn, fireChange, changeHandlers };
+}
+
+const ALL_SECTIONS = [
+  'sec_core', 'sec_numbers', 'sec_dates', 'sec_parties', 'sec_parent', 'sec_priority',
+  'sec_patentfacts', 'sec_entitysize', 'sec_pctfacts', 'sec_trademarkfacts', 'sec_designfacts',
+];
+
+const rows: Record<string, { sprk_formsections: string; sprk_route: number }> = {
+  [FT_US_CON]: { sprk_formsections: 'Core,Numbers,Dates,Parties,Parent,Priority,PatentFacts', sprk_route: NATIONAL },
+  [FT_TM]: { sprk_formsections: 'Core,Numbers,Dates,Parties,Priority,TrademarkFacts,Classes', sprk_route: NATIONAL },
+  [FT_NP]: { sprk_formsections: 'Core, Numbers ,Dates,Parties,Parent,Priority,PatentFacts', sprk_route: PCT_NATIONAL_PHASE },
+};
+
+function retrieveFromRows() {
+  return jest.fn((table: string, id: string) => {
+    expect(table).toBe('sprk_ipfilingtype_ref');
+    return Promise.resolve(rows[id]);
+  });
+}
+
+describe('sprk_ipright_form.js: sections follow the filing type', () => {
+  it('shows only the sections the filing type lists and hides the rest', async () => {
+    const { ns } = load(retrieveFromRows());
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON });
+    await ns.onLoad(form.executionContext);
+
+    for (const listed of ['sec_core', 'sec_numbers', 'sec_dates', 'sec_parties', 'sec_parent', 'sec_priority', 'sec_patentfacts']) {
+      expect(form.visible(listed)).toBe(true);
+    }
+    for (const hidden of ['sec_entitysize', 'sec_pctfacts', 'sec_trademarkfacts', 'sec_designfacts']) {
+      expect(form.visible(hidden)).toBe(false);
+    }
+  });
+
+  it('a trademark right shows no patent section (FR-24 acceptance)', async () => {
+    const { ns } = load(retrieveFromRows());
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_TM });
+    await ns.onLoad(form.executionContext);
+
+    expect(form.visible('sec_patentfacts')).toBe(false);
+    expect(form.visible('sec_pctfacts')).toBe(false);
+    expect(form.visible('sec_entitysize')).toBe(false);
+    expect(form.visible('sec_parent')).toBe(false); // not listed for this filing type
+    expect(form.visible('sec_trademarkfacts')).toBe(true);
+    expect(form.visible('sec_core')).toBe(true);
+  });
+
+  it('opening a right with a different filing type changes the sections', async () => {
+    const { ns } = load(retrieveFromRows());
+    const first = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON });
+    await ns.onLoad(first.executionContext);
+    expect(first.visible('sec_patentfacts')).toBe(true);
+    expect(first.visible('sec_trademarkfacts')).toBe(false);
+
+    const second = formWith({ sections: ALL_SECTIONS, filingType: FT_TM });
+    await ns.onLoad(second.executionContext);
+    expect(second.visible('sec_patentfacts')).toBe(false);
+    expect(second.visible('sec_trademarkfacts')).toBe(true);
+  });
+
+  it('tolerates spaces and mixed case in the list', async () => {
+    const { ns } = load(retrieveFromRows());
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_NP });
+    await ns.onLoad(form.executionContext);
+    expect(form.visible('sec_numbers')).toBe(true);
+    expect(ns.parseSections(' Core, PatentFacts ,, ')).toEqual(['core', 'patentfacts']);
+    expect(ns.parseSections(null)).toEqual([]);
+  });
+
+  it('never touches a section that is not named sec_<name>', async () => {
+    const { ns } = load(retrieveFromRows());
+    const form = formWith({ sections: [...ALL_SECTIONS, 'tab_general_section_0', 'notes'], filingType: FT_TM });
+    await ns.onLoad(form.executionContext);
+    expect(form.visible('tab_general_section_0')).toBe(true);
+    expect(form.visible('notes')).toBe(true);
+  });
+
+  it('a section listed on the filing type but not on the form is ignored; a form section the type omits is hidden', async () => {
+    const { ns } = load(retrieveFromRows());
+    const form = formWith({ sections: ['sec_core', 'sec_pctfacts'], filingType: FT_TM }); // TM lists Classes, not on this form
+    await ns.onLoad(form.executionContext);
+    expect(form.visible('sec_core')).toBe(true);
+    expect(form.visible('sec_pctfacts')).toBe(false);
+  });
+
+  it('re-applies when the filing type changes on the form', async () => {
+    const retrieve = retrieveFromRows();
+    const { ns } = load(retrieve);
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON });
+    await ns.onLoad(form.executionContext);
+    expect(form.visible('sec_patentfacts')).toBe(true);
+    expect(form.changeHandlers.sprk_filingtypeid).toHaveLength(1);
+
+    // the same form now reports a trademark filing type
+    const attr = form.formContext.getAttribute('sprk_filingtypeid');
+    attr.getValue = () => [{ id: `{${FT_TM.toUpperCase()}}` }];
+    form.fireChange('sprk_filingtypeid');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(form.visible('sec_patentfacts')).toBe(false);
+    expect(form.visible('sec_trademarkfacts')).toBe(true);
+  });
+
+  it('reads a filing type once per page, not once per form load', async () => {
+    const retrieve = retrieveFromRows();
+    const { ns } = load(retrieve);
+    await ns.onLoad(formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON }).executionContext);
+    await ns.onLoad(formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON }).executionContext);
+    expect(retrieve).toHaveBeenCalledTimes(1);
+    expect(retrieve).toHaveBeenCalledWith('sprk_ipfilingtype_ref', FT_US_CON, '?$select=sprk_formsections,sprk_route');
+  });
+
+  it('a slow read for a record the user has left cannot overwrite the current one', async () => {
+    let releaseSlow: (v: any) => void = () => undefined;
+    const retrieve = jest.fn((_t: string, id: string) =>
+      id === FT_US_CON ? new Promise((resolve) => { releaseSlow = resolve; }) : Promise.resolve(rows[id]),
+    );
+    const { ns } = load(retrieve);
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON });
+    const slow = ns.refresh(form.formContext); // pending
+    const attr = form.formContext.getAttribute('sprk_filingtypeid');
+    attr.getValue = () => [{ id: `{${FT_TM.toUpperCase()}}` }];
+    await ns.refresh(form.formContext); // the newer one lands first
+    releaseSlow(rows[FT_US_CON]);
+    await slow;
+    expect(form.visible('sec_trademarkfacts')).toBe(true);
+    expect(form.visible('sec_patentfacts')).toBe(false);
+  });
+});
+
+describe('sprk_ipright_form.js: fallbacks', () => {
+  it('no filing type (a new record) shows the base sections and reads nothing', async () => {
+    const retrieve = retrieveFromRows();
+    const { ns } = load(retrieve);
+    const form = formWith({ sections: ALL_SECTIONS, filingType: null });
+    await ns.onLoad(form.executionContext);
+    expect(retrieve).not.toHaveBeenCalled();
+    for (const shown of ['sec_core', 'sec_numbers', 'sec_dates', 'sec_parties']) { expect(form.visible(shown)).toBe(true); }
+    for (const hidden of ['sec_parent', 'sec_priority', 'sec_patentfacts', 'sec_trademarkfacts']) { expect(form.visible(hidden)).toBe(false); }
+  });
+
+  it('a failed read shows the base sections, warns once and does not throw', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { ns } = load(jest.fn().mockRejectedValue(new Error('no read privilege')));
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON });
+    await expect(ns.onLoad(form.executionContext)).resolves.toBeUndefined();
+    expect(form.visible('sec_core')).toBe(true);
+    expect(form.visible('sec_patentfacts')).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled(); // the UI test requires no console errors
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('a filing type that lists nothing falls back to the base sections instead of hiding everything', async () => {
+    const { ns } = load(jest.fn().mockResolvedValue({ sprk_formsections: null, sprk_route: NATIONAL }));
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON });
+    await ns.onLoad(form.executionContext);
+    expect(form.visible('sec_core')).toBe(true);
+    expect(form.visible('sec_numbers')).toBe(true);
+  });
+});
+
+describe('sprk_ipright_form.js: National Phase Entry Date (contract 1.4.0)', () => {
+  const route = (r: number) => jest.fn().mockResolvedValue({ sprk_formsections: 'Core,Dates', sprk_route: r });
+
+  it.each([[PCT_NATIONAL_PHASE, true], [REGIONAL_PCT, true], [NATIONAL, false], [659490001, false], [659490005, false]])(
+    'route %i shows the date: %s',
+    async (r, expected) => {
+      const { ns } = load(route(r));
+      const form = formWith({ sections: ALL_SECTIONS, filingType: FT_NP, columns: ['sprk_nationalphaseentrydate', 'sprk_allowancedate'] });
+      await ns.onLoad(form.executionContext);
+      expect(form.controlsByColumn.sprk_nationalphaseentrydate[0].visible).toBe(expected);
+      expect(form.controlsByColumn.sprk_allowancedate[0].visible).toBe(true); // never hidden by this script
+    },
+  );
+
+  it('a form without the column does not fail', async () => {
+    const { ns } = load(route(PCT_NATIONAL_PHASE));
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_NP });
+    await expect(ns.onLoad(form.executionContext)).resolves.toBeUndefined();
+  });
+
+  it('the date is hidden when the filing type is unknown', async () => {
+    const { ns } = load(route(PCT_NATIONAL_PHASE));
+    const form = formWith({ sections: ALL_SECTIONS, filingType: null, columns: ['sprk_nationalphaseentrydate'] });
+    await ns.onLoad(form.executionContext);
+    expect(form.controlsByColumn.sprk_nationalphaseentrydate[0].visible).toBe(false);
+  });
+});
+
+describe('sprk_ipright_form.js: BFF-managed columns are read-only', () => {
+  it('locks type, office, filing type, parent, family, reference number, office numbers and lifecycle on the right form', async () => {
+    const { ns } = load(retrieveFromRows());
+    const mustLock = [
+      'sprk_iptype', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_parentrightid', 'sprk_familyid', 'sprk_referencenumber',
+      'sprk_applicationnumber', 'sprk_publicationnumber', 'sprk_registrationnumber', 'sprk_internationalnumber', 'sprk_lifecycle',
+    ];
+    for (const column of mustLock) { expect(ns.RIGHT_READ_ONLY).toContain(column); }
+
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON, columns: [...ns.RIGHT_READ_ONLY, 'sprk_name', 'sprk_filingdate', 'sprk_matterid'] });
+    await ns.onLoad(form.executionContext);
+    for (const column of ns.RIGHT_READ_ONLY) { expect(form.controlsByColumn[column][0].disabled).toBe(true); }
+    for (const editable of ['sprk_name', 'sprk_filingdate', 'sprk_matterid']) { expect(form.controlsByColumn[editable][0].disabled).toBe(false); }
+  });
+
+  it('locks every control bound to a column (a header copy as well as the body one)', async () => {
+    const { ns } = load(retrieveFromRows());
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON, columns: ['sprk_referencenumber'] });
+    const header = { disabled: false, setDisabled(d: boolean) { header.disabled = d; } };
+    form.controlsByColumn.sprk_referencenumber.push(header as any);
+    await ns.onLoad(form.executionContext);
+    expect(form.controlsByColumn.sprk_referencenumber.every((c) => c.disabled)).toBe(true);
+  });
+
+  it('the family form locks the type, reference number, first filing right and the access columns', () => {
+    const { ns } = load(retrieveFromRows());
+    for (const column of ['sprk_iptype', 'sprk_referencenumber', 'sprk_referencenumberalias', 'sprk_firstfilingrightid', 'sprk_issecure', 'sprk_accesspermission']) {
+      expect(ns.FAMILY_READ_ONLY).toContain(column);
+    }
+    const form = formWith({ sections: [], columns: [...ns.FAMILY_READ_ONLY, 'sprk_name', 'sprk_clientid'] });
+    ns.onLoadFamily(form.executionContext);
+    for (const column of ns.FAMILY_READ_ONLY) { expect(form.controlsByColumn[column][0].disabled).toBe(true); }
+    expect(form.controlsByColumn.sprk_name[0].disabled).toBe(false);
+    expect(form.controlsByColumn.sprk_clientid[0].disabled).toBe(false);
+  });
+
+  it('never locks a column the BFF lets a person edit (name, client, matter, dates, agent)', () => {
+    const { ns } = load(retrieveFromRows());
+    for (const column of ['sprk_name', 'sprk_clientid', 'sprk_matterid', 'sprk_filingdate', 'sprk_agentid', 'sprk_languagecode']) {
+      expect(ns.RIGHT_READ_ONLY).not.toContain(column);
+      expect(ns.FAMILY_READ_ONLY).not.toContain(column);
+    }
+  });
+});
+
+describe('sprk_ipright_form.js: no write call (ADR-002, FR-07)', () => {
+  it('only retrieveRecord is called, through onLoad, a filing-type change and the family onLoad', async () => {
+    const retrieve = retrieveFromRows();
+    const { ns, writes } = load(retrieve);
+    const form = formWith({ sections: ALL_SECTIONS, filingType: FT_US_CON, columns: ['sprk_familyid'] });
+    await ns.onLoad(form.executionContext);
+    form.fireChange('sprk_filingtypeid');
+    await new Promise((r) => setTimeout(r, 0));
+    ns.onLoadFamily(formWith({ sections: [], columns: ['sprk_iptype'] }).executionContext);
+
+    expect(retrieve).toHaveBeenCalled();
+    for (const [name, fn] of Object.entries(writes)) { expect([name, fn.mock.calls.length]).toEqual([name, 0]); }
+  });
+
+  it('the source contains no Xrm.WebApi write call and no save call', () => {
+    const source = fs
+      .readFileSync(SCRIPT, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    expect(source).not.toMatch(/\.(createRecord|updateRecord|deleteRecord|upsertRecord|execute|executeMultiple|createMultipleRecords|updateMultipleRecords)\s*\(/);
+    expect(source).not.toMatch(/\.(save|saveAndClose|setValue)\s*\(/);
+    expect(source).not.toMatch(/\bfetch\s*\(|XMLHttpRequest/);
+    expect(source).toMatch(/Xrm\.WebApi\.retrieveRecord/);
+  });
+});
+
+describe('the section vocabulary: forms and filing types agree (task 040 criterion 6)', () => {
+  const seed = JSON.parse(fs.readFileSync(SEED, 'utf8'));
+  const seedRows: Array<{ sprk_code: string; sprk_formsections: string }> = Array.isArray(seed) ? seed : seed.rows ?? Object.values(seed).find(Array.isArray);
+  const vocabulary = new Set(seedRows.flatMap((r) => r.sprk_formsections.split(',').map((s) => s.trim().toLowerCase())));
+
+  it('every filing type lists Core, so a form never opens with nothing shown', () => {
+    expect(seedRows.length).toBeGreaterThan(40);
+    for (const row of seedRows) { expect([row.sprk_code, row.sprk_formsections.toLowerCase().split(',').map((s) => s.trim()).includes('core')]).toEqual([row.sprk_code, true]); }
+  });
+
+  it('every sec_<name> section the deploy script builds is a name some filing-type row lists', () => {
+    const deploy = fs.readFileSync(DEPLOY, 'utf8');
+    const names = [...deploy.matchAll(/'sec_([a-z0-9]+)'/g)].map((m) => m[1]);
+    expect(names.length).toBeGreaterThanOrEqual(8);
+    for (const name of new Set(names)) { expect([name, vocabulary.has(name)]).toEqual([name, true]); }
+  });
+});
