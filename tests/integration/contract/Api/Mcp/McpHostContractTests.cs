@@ -321,7 +321,8 @@ public sealed class McpHostContractTests
     /// <summary>
     /// Routing eval run E (2026-12-08, finding F6): Microsoft 365 Copilot left out of its tool list the only two tools whose input
     /// schema had an "enum" of numbers (the priority of spaarke_list_tasks and spaarke_create_task), so no prompt could reach them.
-    /// An enum here is a list of strings; a closed set of numbers is a minimum and maximum with the labels in the description.
+    /// An enum here is a list of strings. A closed set of codes is a list of string labels the server maps to its codes: run F
+    /// (2026-12-09) showed that an integer minimum/maximum over the option values (100000000–100000003) still left both tools out.
     /// </summary>
     [Fact]
     public void EveryToolSchema_HasOnlyStringEnums_BecauseCopilotDropsAToolWithANumericEnum()
