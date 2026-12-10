@@ -92,3 +92,7 @@ Read as an attacker of the change, with the evidence for each:
 - File the GitHub issues for D1 to D5 (or fold D1 into #3938).
 
 rework: none task 050
+
+## uac-r2 K3 (2026-12-10)
+
+The design-item evidence in `config/secure-record-owner-role.json` misspelled the entity set as `sprk_ipdesignitemes`. The request actually sent was `POST sprk_ipdesignitems` (row 6 above): the response was HTTP 403 `0x80040299` 'Read Privilege Check For Owner failed', a Dataverse privilege refusal that a misspelled path cannot produce (that is a 404). The evidence text is corrected. The probe cannot be re-run to show 403 now, because the Secure Record Owner Read grant was applied in DEV at the owner's go the same day (it would create a row). The post-grant assignment probe is task 051's (uac-r2).
