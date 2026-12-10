@@ -209,6 +209,10 @@ public class DecisionRecordContextImmutabilityTests
 
     private static readonly Regex WriterClientCreate = new(@"\b_writerClient\s*\.\s*CreateAsync\s*\(", RegexOptions.Compiled);
 
+    private const string IpCloseCommit = "CommitIpCloseAsync";
+
+    private static readonly Regex IpCloseCreateRequest = new(@"\bnew\s+(?:Microsoft\.Xrm\.Sdk\.Messages\.)?CreateRequest\b", RegexOptions.Compiled);
+
     [Fact(DisplayName = "Task 042 / D-34: the writer has ONE create site and every entry point reaches it")]
     public void OneCreateSiteReachedByEveryEntryPoint()
     {
@@ -239,8 +243,12 @@ public class DecisionRecordContextImmutabilityTests
             + "    internal async Task<R> WriteRecordProcedureDecisionAsync(P request, Func<Task<Guid>>? deciderContact, CancellationToken ct)\n"
             + "    {\n        return new R();\n    }";
 
+        // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the IP close's ONE CreateRequest, inside CommitIpCloseAsync.
+        const string ipCommit = "    internal async Task CommitIpCloseAsync(IpCloseDecisionRecord record, UpdateRequest rightUpdate, CancellationToken ct)\n"
+            + "    {\n        await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct);\n    }";
+
         static string Writer(string gateBody, string extra = "", string clearedBody = "        return await CreateAsync(review, plan, null, ct);", string billing = billingReaching,
-            string procedure = procedureReaching) => SourceScan.CodeText(new[]
+            string procedure = procedureReaching, string commit = ipCommit) => SourceScan.CodeText(new[]
         {
             "public sealed class DecisionRecordWriter",
             "{",
@@ -262,6 +270,8 @@ public class DecisionRecordContextImmutabilityTests
             billing,
             "",
             procedure,
+            "",
+            commit,
             "",
             "    private async Task<R> CreateAsync(A request, Plan plan, DecisionRecordOwner? o, CancellationToken ct)",
             "    {",
@@ -307,6 +317,17 @@ public class DecisionRecordContextImmutabilityTests
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", procedure: procedureNotReaching)));
         Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
             procedure: procedureReaching.Replace("WriteRecordProcedureDecisionAsync", "WriteProcedureAsync"))));
+
+        // Must fire (uac-r2 review item 1): a second CreateRequest (another member builds its own transaction create), the IP close's create
+        // moved out of CommitIpCloseAsync, or none at all.
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+            "    private async Task Other(Entity e) { await _writerClient.ExecuteTransactionAsync([new CreateRequest { Target = e }], CancellationToken.None); }")));
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+            commit: ipCommit.Replace("CommitIpCloseAsync", "CommitAnythingAsync"))));
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);", commit: "")));
+        // Must fire: odd spacing does not hide a second one (a new spread over two lines, in another member).
+        Assert.NotEmpty(CreateSiteProblems(Writer("        return await CreateAsync(review, plan, null, ct);",
+            commit: ipCommit.Replace("new CreateRequest {", "new   CreateRequest  {") + "\n    private void Two(Entity e) { var c = new\n CreateRequest(); }")));
     }
 
     [Fact(DisplayName = "Issue #2212 / D-34: every public Decision Record write-result member of the writer is a listed entry point")]
@@ -406,6 +427,25 @@ public class DecisionRecordContextImmutabilityTests
             if (name != SharedCreate)
             {
                 problems.Add($"_writerClient.CreateAsync is called from {name} (line {SourceScan.LineOf(code, create.Index)}), not from {SharedCreate}");
+            }
+        }
+
+        // spaarke-ip-module-r1 task 023 c4 (uac-r2 review item 1): the IP close's transaction creates the record through a CreateRequest, a second
+        // create site beside the shared CreateAsync. Exactly one, inside CommitIpCloseAsync (which checks its table and derived id); the IL half
+        // (any newobj CreateRequest in the writer's types, target-typed new included) is IpCloseWriterCallSiteGuardTests.
+        var createRequests = IpCloseCreateRequest.Matches(code).ToList();
+        if (createRequests.Count != 1)
+        {
+            problems.Add($"{createRequests.Count} new CreateRequest sites (expected exactly 1, in {IpCloseCommit})");
+        }
+
+        foreach (var createRequest in createRequests)
+        {
+            var owner = members.LastOrDefault(d => d.Index <= createRequest.Index);
+            var name = owner is null ? "(file)" : NameOf(owner);
+            if (name != IpCloseCommit)
+            {
+                problems.Add($"new CreateRequest in {name} (line {SourceScan.LineOf(code, createRequest.Index)}), not in {IpCloseCommit}");
             }
         }
 
