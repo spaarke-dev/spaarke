@@ -32,3 +32,5 @@ Task 065. Environment: spaarkedev1. Owner go recorded per write in `task-065-not
 Projects 6321b0e9-cb5c-4075-b9a0-92002fe45c6f, b95739fb-65b4-4cbb-bde0-5783c9db4934; analysis 5f066340-51f4-f111-a5ee-000d3a9c9c16; event 178d7168-2097-45aa-abdc-9003040940ae; document ef91ed1b-1cb0-455f-89e4-904123ac2f78 (test-065-memo.pdf, file in the matter container).
 
 Not live-checked: a second launch while a wizard is open ("busy"), unit-tested in task 061.
+
+Owner decision 2026-12-10: keep the five test records on dev (not deleted).

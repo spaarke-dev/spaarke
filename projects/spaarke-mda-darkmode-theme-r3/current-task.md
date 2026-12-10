@@ -7,13 +7,13 @@
 | Field | Value |
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3` (pushed; master merged in at 2ac23fc398). |
-| **Task** | 065 in progress (FULL, prescriptive). Local prep done; NO dev write yet. Owner decisions 2026-12-09: 063 (a) keep navigateTo (closed, 078d2b801b); host on all 12 main forms (decisions.md#form-host-forms). |
+| **Task** | 046 starting (live verification on dev, both themes). 065 ✅ closed 2026-12-10: all four writes live on dev, every UI check PASS (`notes/verification-phase-6.md`); five TEST 065 records kept on dev by owner decision. |
 | **Owner questions** | Fix the 8 out-of-scope theme docs (list in notes/task-051-notes.md)? Remove unused spaarkeLight/spaarkeDark in UIC/theme/brand.ts? Document Upload in-app renderer (not proven by spike A; design decision)? |
-| **Next action** | Write 1 (PCF import) DONE 20:42Z (FormWizardHost 1.0.0 new, VisualHost 1.4.44; first try refused by Dataverse, import-check defect fixed 33c72d66a2). uac-r2 gate: access OK for all 4 writes; upload only sprk_secure_child_ribbon.js via Deploy-WebResourceInline.ps1 (re-check live = pre-061 first); owe uac-r2 a secure-parent create smoke check (ids only). Write 2 (forms) DONE 22:01Z, read-back 13/13. Write 3 (ribbon scripts) DONE 22:10Z, read-back equal to repo. Write 4 (9 code pages) DONE ~02:10Z 12-10, read-back 9/9. ALL FOUR WRITES DONE. UI checks DONE (all pass): notes/verification-phase-6.md. uac-r2 answered (409 intended until #1506; stray state filed as #4036). Waiting on owner: OK to delete 5 test records (ids in the verification note; the secure project has its own container). Then close task 065 (POML, TASK-INDEX, drift, board 32). |
+| **Next action** | Run 046 through task-execute: read tasks/046-*.poml, check which of its criteria depend on 045 held items (rebuild-list section 10), verify the rest live in the browser pane (dark: localStorage spaarke-theme=dark + flags=themeOption%3Ddarkmode; light: spaarke-theme=light, no flag). |
 | **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
 | **Open PR** | none. #3967 merged 2026-12-09 18:30Z (b186641ada); master merged back into this branch. |
 | **Peers** | uac-r2 asked (2026-12-08) to resend a 065 question this session never sent; replied: no open request, 065 not started, will send one request on the owner's go. |
-| **Board** | Project #3375, Tasks Completed 30 / Task Count 36 (064 cancelled). |
+| **Board** | Project #3375, Tasks Completed 32 / Task Count 36 (064 cancelled). |
 
 ## Done recently
 - 041 ✅ closed 2026-12-08 (criteria table at the end of `notes/deploy-041-theme-ribbon.md`). RibbonDiff re-export merged as #3920 (94a9f81cb2); Console + dialog resume merged as #3867 (0845921740). provisioning-r1 builds SpaarkeMaster 1.3.8.0 on the owner's go.
@@ -22,7 +22,6 @@
 ## Open tasks
 - 045 🔄: every batch on dev; waits on owner decisions for held items (rebuild-list section 10: office-addins, external-spa, `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs).
 - 046: live check on dev, both themes (needs 045). Must confirm: comma `flags` separator, `/main.aspx` top path; diff live sitemap against `notes/custom-page-list.md`.
-- Phase 6: 063 (owner decision), 065. Opus for 060–062.
 - 090 wrap-up (test-diet gate).
 
 ## Open owner questions

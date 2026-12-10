@@ -42,7 +42,7 @@
 | 062 | ADR-006 revision 2.4: form-level wizard host (ADR Tensions row 1, FR-23) | 6 Record launches | ✅ [done] | 003 (pass), 060 | main (.claude/) | opus / high |
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | ✅ [done] | 003 | main (owner decision) | sonnet / high |
 | 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🚫 [cancelled] | 001 | Group D | sonnet / high |
-| 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | 🔲 [open] | 060–064 | main (owner go) | sonnet / high |
+| 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | ✅ [done] | 060–064 | main (owner go) | sonnet / high |
 | 090 | Project wrap-up | Wrap-up | 🔲 [open] | all | serial | sonnet / high |
 
 ## Parallel Execution Plan
