@@ -38,6 +38,12 @@ public sealed record AgentProfileResolution
     /// <summary>The layer versions that were compiled, in compile order. Empty when refused.</summary>
     public IReadOnlyList<AgentProfileLayerVersion> Versions { get; init; } = [];
 
+    /// <summary>
+    /// The parsed layer bodies that were compiled, in compile order and index-aligned with <see cref="Versions"/> (task 030: the profile page
+    /// shows each layer and diffs it against the firm's). Empty when refused.
+    /// </summary>
+    public IReadOnlyList<ProfileLayer> Layers { get; init; } = [];
+
     /// <summary>One of <see cref="AgentProfileResolutionCodes"/>; null when resolved.</summary>
     public string? RefusalCode { get; init; }
 
@@ -127,7 +133,17 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
     /// <param name="matterId">The matter the run is about, or null. The caller must already be known to be allowed to read it (FR-11);
     /// the resolver does not check matter access.</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task<AgentProfileResolution> ResolveAsync(ClaimsPrincipal? caller, Guid? matterId, CancellationToken ct)
+    public Task<AgentProfileResolution> ResolveAsync(ClaimsPrincipal? caller, Guid? matterId, CancellationToken ct) =>
+        ResolveCallerAsync(caller, matterId, useCache: true, ct);
+
+    /// <summary>
+    /// <see cref="ResolveAsync"/> that never reads or writes the layer-row cache (task 030: the profile page and the write path read what
+    /// is stored now, not what was cached up to <see cref="ProfileCacheTtl"/> ago). The same refusals; the caller still comes from the token.
+    /// </summary>
+    internal Task<AgentProfileResolution> ResolveUncachedAsync(ClaimsPrincipal? caller, Guid? matterId, CancellationToken ct) =>
+        ResolveCallerAsync(caller, matterId, useCache: false, ct);
+
+    private async Task<AgentProfileResolution> ResolveCallerAsync(ClaimsPrincipal? caller, Guid? matterId, bool useCache, CancellationToken ct)
     {
         // ---- 1. Who. The only input that selects a profile is the token's user. -------------------------------------------
         var identity = await _callers.ResolveAsync(caller, ct).ConfigureAwait(false);
@@ -141,7 +157,7 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
             return Refuse(AgentProfileResolutionCodes.ProfileInvalid, "matter-id-empty");
         }
 
-        return await ResolveForSubjectAsync(systemUserId, matterId, TenantResolution.ResolveTenantId(caller), ct).ConfigureAwait(false);
+        return await ResolveForSubjectAsync(systemUserId, matterId, useCache ? TenantResolution.ResolveTenantId(caller) : null, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -239,6 +255,7 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
             Versions = stored.Layers
                 .Select(l => new AgentProfileLayerVersion(l.Kind, l.ProfileId, l.VersionId, l.VersionNumber))
                 .ToList(),
+            Layers = layers,
         };
     }
 
@@ -324,7 +341,7 @@ public sealed class AgentProfileResolver : IAgentProfileToolAccess
     }
 
     /// <summary>A layer body, or null when it does not parse into a layer (never throws).</summary>
-    private static ProfileLayer? TryParse(string json)
+    internal static ProfileLayer? TryParse(string json)
     {
         try
         {

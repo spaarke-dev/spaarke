@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
@@ -186,10 +187,58 @@ internal sealed class ProfileDataverse
         var mock = new Mock<IDataverseService>();
         mock.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => Run(query));
+        mock.Setup(d => d.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) => Transact(requests));
         Service = mock.Object;
     }
 
     public IDataverseService Service { get; }
+
+    /// <summary>Every transaction run, in order (task 030: the writer's creates and updates).</summary>
+    public List<IReadOnlyList<OrganizationRequest>> Transactions { get; } = [];
+
+    /// <summary>When set, the next transaction throws it before applying anything (an all-or-nothing failure).</summary>
+    public Exception? TransactionFault { get; set; }
+
+    /// <summary>Applies a transaction all-or-nothing: creates add the row (statecode 0 when absent), updates set the attributes.</summary>
+    private Task Transact(IReadOnlyList<OrganizationRequest> requests)
+    {
+        Transactions.Add(requests);
+        if (TransactionFault is { } fault)
+        {
+            TransactionFault = null;
+            throw fault;
+        }
+
+        foreach (var request in requests)
+        {
+            switch (request)
+            {
+                case CreateRequest create:
+                    var row = new Entity(create.Target.LogicalName, create.Target.Id);
+                    row.Attributes.AddRange(create.Target.Attributes);
+                    if (!row.Contains("statecode"))
+                    {
+                        row["statecode"] = new OptionSetValue(0);
+                    }
+
+                    _rows.Add(row);
+                    break;
+                case UpdateRequest update:
+                    var existing = _rows.Single(r => r.LogicalName == update.Target.LogicalName && r.Id == update.Target.Id);
+                    foreach (var attribute in update.Target.Attributes)
+                    {
+                        existing[attribute.Key] = attribute.Value;
+                    }
+
+                    break;
+                default:
+                    throw new NotSupportedException($"The in-memory Dataverse does not apply {request.GetType().Name}.");
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 
     /// <summary>How many queries were run.</summary>
     public int Queries => Volatile.Read(ref _queries);
