@@ -1,7 +1,8 @@
 // spaarke-ip-module-r1 task 032 fix (uac-r2 review K): a playbook's Create Task node writes app-only, so the record a task is
 // FILED under is checked for the person the run acts for: Dataverse's rights for the acting user (RetrievePrincipalAccess asked
-// app-only, Principal = that user) must include AppendTo and Read, or nothing is written. A run with no acting person keeps
-// today's behaviour, except that it never files a task under an IP record (the IP family or right).
+// app-only, Principal = that user) must include AppendTo and Read, or nothing is written. A person's run whose user is
+// unresolved is refused (uac-r2 review F1). A system run with no acting person keeps today's behaviour, except that it never
+// files a task under an IP record (the IP family or right).
 
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
@@ -58,7 +59,8 @@ public class CreateTaskNodeExecutorRegardingAccessTests
         Mock.Of<ILogger<CreateTaskNodeExecutor>>(),
         new ServiceCollection().AddSingleton(_probe.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>());
 
-    private static NodeExecutionContext Context(string regardingType, Guid regarding, Guid? actingUser)
+    private static NodeExecutionContext Context(
+        string regardingType, Guid regarding, Guid? actingUser, PlaybookRunStartedBy startedBy = PlaybookRunStartedBy.Person)
     {
         var actionId = Guid.NewGuid();
         return new NodeExecutionContext
@@ -66,6 +68,7 @@ public class CreateTaskNodeExecutorRegardingAccessTests
             RunId = Guid.NewGuid(),
             PlaybookId = Guid.NewGuid(),
             UserId = actingUser,
+            StartedBy = startedBy,
             Node = new PlaybookNodeDto
             {
                 Id = Guid.NewGuid(),
@@ -141,10 +144,10 @@ public class CreateTaskNodeExecutorRegardingAccessTests
     }
 
     [Fact]
-    public async Task NoActingPerson_AMatter_IsCreatedAsBefore_WithNoRightsAsked()
+    public async Task ASystemRunWithNoActingPerson_AMatter_IsCreatedAsBefore_WithNoRightsAsked()
     {
         var result = await Executor(CoreAncestorResolverFixtures.Inert()).ExecuteAsync(
-            Context("sprk_matter", Matter, actingUser: null), CancellationToken.None);
+            Context("sprk_matter", Matter, actingUser: null, PlaybookRunStartedBy.System), CancellationToken.None);
 
         result.Success.Should().BeTrue();
         _created.Should().ContainSingle();
@@ -154,12 +157,34 @@ public class CreateTaskNodeExecutorRegardingAccessTests
     [Theory]
     [InlineData("sprk_ipright")]
     [InlineData("sprk_ipfamily")]
-    public async Task NoActingPerson_AnIpRegarding_IsRefused_AndNothingIsWritten(string table)
+    public async Task ASystemRunWithNoActingPerson_AnIpRegarding_IsRefused_AndNothingIsWritten(string table)
     {
-        var result = await Executor(RightsOfTheFamily()).ExecuteAsync(Context(table, Right, actingUser: null), CancellationToken.None);
+        var result = await Executor(RightsOfTheFamily()).ExecuteAsync(
+            Context(table, Right, actingUser: null, PlaybookRunStartedBy.System), CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain(CreateTaskNodeExecutor.IpRegardingNeedsAPersonCode);
+        _created.Should().BeEmpty();
+        _probe.VerifyNoOtherCalls();
+    }
+
+    // uac-r2 review F1: an HTTP run is a person's run, and its UserId stays null when the caller's systemuserid cannot be
+    // resolved (PlaybookOrchestrationService). That run is not a background run: it is refused as unverified, nothing is
+    // written and no rights are asked app-only — the gate UpdateRecordNodeExecutor uses (PlaybookRunWriteIdentity.TryResolve).
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_ipright")]
+    public async Task APersonsRunWhoseUserIsUnresolved_IsRefusedUnverified_AndNothingIsWritten(string table)
+    {
+        var regarding = table == "sprk_matter" ? Matter : Right;
+        var ancestors = table == "sprk_matter" ? CoreAncestorResolverFixtures.Inert() : RightsOfTheFamily();
+
+        var result = await Executor(ancestors).ExecuteAsync(
+            Context(table, regarding, actingUser: null, PlaybookRunStartedBy.Person), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(NodeErrorCodes.ValidationFailed);
+        result.ErrorMessage.Should().Contain(CreateTaskNodeExecutor.RegardingAccessUnverifiedCode);
         _created.Should().BeEmpty();
         _probe.VerifyNoOtherCalls();
     }

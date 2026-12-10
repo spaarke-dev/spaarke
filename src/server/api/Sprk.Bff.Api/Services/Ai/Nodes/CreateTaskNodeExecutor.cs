@@ -135,12 +135,18 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
     /// spaarke-ip-module-r1 task 032 fix (uac-r2 review K): why a task may not be filed under <paramref name="regardingType"/>
     /// <paramref name="regardingId"/> for this run, or <c>null</c> when it may. With an acting user: Dataverse's rights for that
     /// user on the record (<c>RetrievePrincipalAccess</c> asked app-only, Principal = the user) must include AppendTo and Read; an
-    /// answer that cannot be had refuses (fail closed). With none (a background run): only an IP regarding target is refused.
+    /// answer that cannot be had refuses (fail closed). A person's run whose user is unknown is refused as unverified (uac-r2
+    /// review F1; <see cref="PlaybookRunWriteIdentity.TryResolve"/>, as <see cref="UpdateRecordNodeExecutor"/> gates). With no
+    /// acting person in a system run (a background run): only an IP regarding target is refused.
     /// Codes and ids only, never a record name (ADR-015).
     /// </summary>
     private async Task<string?> RegardingAccessRefusalAsync(
-        Guid? actingUserId, string regardingType, Guid regardingId, CancellationToken ct)
+        NodeExecutionContext context, string regardingType, Guid regardingId, CancellationToken ct)
     {
+        var actingUserId = context.UserId;
+        if (!PlaybookRunWriteIdentity.TryResolve(context.StartedBy, actingUserId, out _))
+            return $"{RegardingAccessUnverifiedCode}: the person who started this run could not be resolved, so nothing was written.";
+
         if (actingUserId is not { } person || person == Guid.Empty)
         {
             return TaskActionCore.IsIpRegardingTarget(regardingType)
@@ -303,12 +309,13 @@ public sealed class CreateTaskNodeExecutor : INodeExecutor
 
             // spaarke-ip-module-r1 task 032 fix (uac-r2 review K): the create is app-only, so the record a task is FILED under is
             // checked for the person the run acts for, before anything is read or written about it: Dataverse's rights for the
-            // acting user must include AppendTo (filing under it) and Read. A run with no acting person keeps today's behaviour,
-            // except that it never files under an IP record (the IP family or right): nobody would have been asked.
+            // acting user must include AppendTo (filing under it) and Read. A person's run whose user is unknown is refused (the
+            // gate UpdateRecordNodeExecutor uses, PlaybookRunWriteIdentity.TryResolve); a system run with no acting person keeps
+            // today's behaviour, except that it never files under an IP record (the IP family or right): nobody would be asked.
             if (regardingObjectId is { } regardingId && TaskActionCore.FilesRegarding(config.RegardingObjectType))
             {
                 var accessRefusal = await RegardingAccessRefusalAsync(
-                    context.UserId, config.RegardingObjectType!, regardingId, cancellationToken).ConfigureAwait(false);
+                    context, config.RegardingObjectType!, regardingId, cancellationToken).ConfigureAwait(false);
                 if (accessRefusal is not null)
                 {
                     _logger.LogError(
