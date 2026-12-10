@@ -106,20 +106,35 @@ public static class RuleDomains
     /// one engine domain (spaarke-rules-engine-r1 task 302): the rules engine's release-manifest and settings readers pass
     /// <see cref="PolicyDomainDocketing"/>. The shape of <see cref="AddBillingFilter"/>: equality, a top-level condition (an <c>Or</c>
     /// sibling cannot bypass it), and an EMPTY domain never matches (empty is Ontology). Not for Ontology readers, which keep
-    /// <see cref="AddOntologyPolicyAllowlist"/> (empty counts there).</summary>
+    /// <see cref="AddOntologyPolicyAllowlist"/> (empty counts there): passing <see cref="PolicyDomainOntology"/> throws
+    /// <see cref="ArgumentOutOfRangeException"/>, because equality on Ontology would silently drop the empty-domain policies.</summary>
     public static void AddDomainFilter(QueryExpression query, int domain)
     {
         ArgumentNullException.ThrowIfNull(query);
+        RefuseOntologyDomain(domain);
         query.Criteria.AddCondition(PolicyDomainColumn, ConditionOperator.Equal, domain);
     }
 
     /// <summary>True only when the row's <c>sprk_domain</c> is exactly <paramref name="domain"/>: the per-row re-check of
     /// <see cref="AddDomainFilter"/>. An empty value, any other value, or a value of the wrong type is not that domain's row (fail
-    /// closed), so a reader whose query lost its filter still cannot act on another domain's row.</summary>
+    /// closed), so a reader whose query lost its filter still cannot act on another domain's row. Not for Ontology readers (use
+    /// <see cref="IsOntologyPolicy"/>): passing <see cref="PolicyDomainOntology"/> throws <see cref="ArgumentOutOfRangeException"/>.</summary>
     public static bool IsDomainRow(Entity row, int domain)
     {
         ArgumentNullException.ThrowIfNull(row);
+        RefuseOntologyDomain(domain);
         return row.Attributes.TryGetValue(PolicyDomainColumn, out var value) && value is OptionSetValue optionSet && optionSet.Value == domain;
+    }
+
+    // Equality on Ontology would treat an empty domain (which reads as Ontology) as another domain's row: an Ontology reader that
+    // used the engine-domain helpers would silently lose every policy without a domain (ontology-r1 review of task 302).
+    private static void RefuseOntologyDomain(int domain)
+    {
+        if (domain == PolicyDomainOntology)
+        {
+            throw new ArgumentOutOfRangeException(nameof(domain), domain,
+                "Ontology readers use AddOntologyPolicyAllowlist / IsOntologyPolicy, where an empty domain counts as Ontology.");
+        }
     }
 
     /// <summary>True when the row's <c>sprk_domain</c> is empty or Ontology. Any other value, or a value of the wrong

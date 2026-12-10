@@ -92,6 +92,24 @@ public sealed class DocketingReaderIsolationSeamTests
         RuleDomains.IsDomainRow(Row("sprk_ruleset", Docketing), Docketing).Should().BeFalse("a raw int, not an OptionSetValue, is not trusted");
     }
 
+    [Fact]
+    public void TheEngineDomainHelpers_RefuseTheOntologyDomain_WhoseEmptyValueEqualityWouldDrop()
+    {
+        // Must fire: equality on Ontology would skip every empty-domain (= Ontology) policy, so the helpers refuse it outright.
+        var query = new QueryExpression("sprk_policy");
+        FluentActions.Invoking(() => RuleDomains.AddDomainFilter(query, RuleDomains.PolicyDomainOntology))
+            .Should().Throw<ArgumentOutOfRangeException>();
+        query.Criteria.Conditions.Should().BeEmpty();
+        FluentActions.Invoking(() => RuleDomains.IsDomainRow(Row("sprk_policy", null), RuleDomains.PolicyDomainOntology))
+            .Should().Throw<ArgumentOutOfRangeException>();
+
+        // Must not fire: Billing and Docketing still filter by equality.
+        FluentActions.Invoking(() => RuleDomains.AddDomainFilter(new QueryExpression("sprk_ruleset"), RuleDomains.PolicyDomainBilling))
+            .Should().NotThrow();
+        RuleDomains.IsDomainRow(Row("sprk_ruleset", new OptionSetValue(RuleDomains.PolicyDomainBilling)), RuleDomains.PolicyDomainBilling)
+            .Should().BeTrue();
+    }
+
     // ── The DocketingSettings rule type is never authorable or evaluable through the Ontology or Billing validation ────────────────
 
     [Theory]
