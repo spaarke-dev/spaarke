@@ -261,6 +261,51 @@ class LegalHoldPlaybookTests(unittest.TestCase):
         with self.assertRaises(playbook_parse.FormatError):  # a contract playbook needs a Side
             playbook_parse.parse(read(path), {i: set() for i in ids})
 
+    def test_every_topic_has_model_language(self):
+        """RC1 build: lh.subject-scope and lh.contact had none, so the build warned (and a release would fail)."""
+        import gates
+        with open(os.path.join(LH_DIR, "topics.yaml"), encoding="utf-8") as f:
+            ids = [t["id"] for t in yaml.safe_load(f)["topics"]]
+        path = os.path.join(LH_DIR, "positions", "Spaarke Legal Hold Notice – Employee Custodians v1.0.md")
+        pb = playbook_parse.parse(read(path), {i: set() for i in ids}, require_side=False)
+        self.assertEqual(gates.model_language_gaps(pb), [])
+        self.assertEqual(gates.model_language_gate(pb, "release", "lh")[0], "ok")
+        # must-fire: the same playbook without one topic's model language is a gap again
+        cut = re.sub(r"(## topic: lh\.contact\n(?:(?!Model language:).*\n)*)Model language: .*\n", r"\1", read(path))
+        self.assertEqual(gates.model_language_gaps(
+            playbook_parse.parse(cut, {i: set() for i in ids}, require_side=False)), ["lh.contact"])
+
+
+class TestKitFolderTests(unittest.TestCase):
+    """RC1 build: the test zip carried only b01 of the 16-NDA batch (P5) and no one-way NDA (P4)."""
+
+    def setUp(self):
+        import build_package as bp
+        self.bp = bp
+        self.tmp = tempfile.mkdtemp()
+        self.src = os.path.join(self.tmp, "src")
+        os.makedirs(self.src)
+        for name in ("b01 - A.docx", "b02 - B.pdf", "notes.txt"):
+            open(os.path.join(self.src, name), "wb").close()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp)
+
+    def test_the_folders_and_counts_the_test_zip_needs(self):
+        self.assertEqual(self.bp.TEST_FOLDERS, {"NDA batch": 16, "One-way NDAs": 2})
+
+    def test_copies_every_agreement_and_nothing_else(self):
+        dest = os.path.join(self.tmp, "out", "NDA batch")
+        self.assertEqual(self.bp.copy_kit_folder(self.src, dest, 2), ["b01 - A.docx", "b02 - B.pdf"])
+        self.assertEqual(sorted(os.listdir(dest)), ["b01 - A.docx", "b02 - B.pdf"])
+
+    def test_fails_on_a_wrong_count_or_a_missing_folder(self):
+        for src, count in ((self.src, 16), (os.path.join(self.tmp, "absent"), 2)):
+            with self.assertRaises(self.bp.GateFailure) as cm:
+                self.bp.copy_kit_folder(src, os.path.join(self.tmp, "out", str(count)), count)
+            self.assertIn(f"expected {count}", str(cm.exception))
+
 
 class MethodInsidePlaybookTests(unittest.TestCase):
     """G-5 (gap #36): the non-contract Word playbook starts with the review method; the contract one never does."""

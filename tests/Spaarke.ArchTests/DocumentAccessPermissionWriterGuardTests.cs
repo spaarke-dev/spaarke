@@ -133,7 +133,7 @@ public class DocumentAccessPermissionWriterGuardTests
     public void OnlyTheApprovedWritersWriteADocumentsAccessPermission()
     {
         var sites = SourceScan.ServerSourceFiles()
-            .SelectMany(f => WritesIn(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f)))
+            .SelectMany(f => WritesIn(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f)))
             .ToList();
 
         // Non-vacuity: the approved writers are seen writing (every other listed member is held by the STALE check).
@@ -168,7 +168,7 @@ public class DocumentAccessPermissionWriterGuardTests
     public void EveryConstantHoldingTheColumnIsMatchedByTheScan()
     {
         var found = SourceScan.ServerSourceFiles()
-            .SelectMany(f => AliasesIn(File.ReadAllLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
+            .SelectMany(f => AliasesIn(SourceScan.ReadLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
             .ToList();
 
         Assert.NotEmpty(found);

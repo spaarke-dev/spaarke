@@ -49,7 +49,7 @@ public class PlaybookUseMemoCallerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var calls = DecisionCalls(File.ReadAllText(file));
+            var calls = DecisionCalls(SourceScan.ReadText(file));
             if (calls == 0)
                 continue;
 

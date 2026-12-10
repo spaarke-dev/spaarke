@@ -111,7 +111,6 @@ const CONFIG = {
     dataverseClient: {},
     entityConfigResolver: () => undefined,
     parentContext: { parentEntityName: "sprk_matter", parentRecordId: "rec-1", parentDisplayName: "CMRCL-1" },
-    tenantId: "tenant-1",
     logger: { info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined },
 } as unknown as Parameters<typeof orchestrateUpload>[1];
 
@@ -205,14 +204,6 @@ describe('orchestrateUpload — the document create carries no value the server 
         fetchMock.mockClear();
     });
 
-    /** The orchestrator's background index-file call (fire-and-forget) has started once the pipeline returns. */
-    const indexFileBodies = async (): Promise<Record<string, unknown>[]> => {
-        await new Promise((resolve) => setImmediate(resolve));
-        return fetchMock.mock.calls
-            .filter(([url]) => url === '/api/ai/rag/index-file')
-            .map(([, init]) => JSON.parse((init as { body: string }).body) as Record<string, unknown>);
-    };
-
     it('hands createDocuments only the uploaded files, the filing parent and the form: no search index, no mapped value', async () => {
         await run(['a.docx'], { uploads: [{ source: 'a.docx', stored: 'a.docx' }] });
 
@@ -249,15 +240,20 @@ describe('orchestrateUpload — the document create carries no value the server 
         expect(seen.withBffChildCreatesArgs[0][3]).toBeUndefined();
     });
 
-    it('sends no searchIndexName in the rag/index-file body (the server ignores it, FR-40)', async () => {
-        await run(['a.docx'], { uploads: [{ source: 'a.docx', stored: 'a.docx' }] });
+    it('sends no rag/index-file request: the server queues indexing when the file is attached (bff-performance-r1, FR-02)', async () => {
+        const { result, progress } = await run(['a.docx', 'b.docx'], {
+            uploads: [
+                { source: 'a.docx', stored: 'a.docx' },
+                { source: 'b.docx', stored: 'b.docx' },
+            ],
+        });
+        await new Promise((resolve) => setImmediate(resolve));
 
-        const bodies = await indexFileBodies();
-        expect(bodies).toHaveLength(1);
-        expect(Object.keys(bodies[0]).sort()).toEqual(
-            ['documentId', 'driveId', 'fileName', 'itemId', 'parentEntity', 'tenantId'].sort(),
-        );
-        expect(bodies[0]).not.toHaveProperty('searchIndexName');
+        expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('index-file'))).toHaveLength(0);
+        // The files still finish, and no per-file indexing warning is added to their results.
+        expect(result.successCount).toBe(2);
+        expect(result.fileResults.every((r) => !('warnings' in r))).toBe(true);
+        expect(progress.filter((p) => p.phase === 'complete').map((p) => p.fileName)).toEqual(['a.docx', 'b.docx']);
     });
 });
 

@@ -3,7 +3,7 @@
 > **Purpose**: Developer guide for the complete CI/CD pipeline — from local commits through automated testing, pull request workflow, and deployment to staging/production.
 >
 > **Last Updated**: 2026-10-14
-> **Last Reviewed**: 2026-10-14
+> **Last Reviewed**: 2026-12-09
 > **Reviewed By**: ci-cd-unit-test-remediation-r1 task 077 — `sdap-ci.yml` retired; "How CI problems are surfaced" added (earlier: customer-provisioning-orchestration-r1, plan gap G24)
 > **Status**: Current
 
@@ -585,7 +585,7 @@ Spec budget: p95 ≤ 3 min (NFR-01). `eval-gate`, `tenant-isolation`, and `compo
 | `format` | `dotnet format whitespace --verify-no-changes` over the whole solution: an advisory backstop; changed C# files are checked blocking by Tier 1 `format-changed-cs` |
 | `lint` | Prettier (`src/client/**/*.{ts,tsx}`) + ESLint (`src/client/pcf`) |
 | `full-unit-tests` | The repo's one full-suite run, as six parallel shards (`full-unit-tests-shard`: `api-office`, `api-insights-integration`, `office-version-save`, `api-ai-finance-external`, `api-seam`, `rest`; `rest` is the complement of the others, so every test runs exactly once). Each shard runs `dotnet test` over the whole `Spaarke.sln` with its namespace filter, so every test project in the solution (Bff.Api.Tests, ControlPlane.Tests, Core.Tests, Scheduling.Tests, Bff.Api.IntegrationTests, Spe.Integration.Tests, ...) runs in some shard. The job runs when the Router's `dotnet_tests` filter matches (see the Router section). Each shard is two-pass (all tests, then retry only pass-1 failures); the `full-unit-tests` job aggregates the shard verdicts, and a shard with no verdict counts as a failure. Debug only (`FR-B07`); 40-min timeout per shard as a runaway guard (expected ~18 min) |
-| `adr-compliance` | The full NetArchTest suite again (non-blocking copy of Tier 1's `arch-tests`) |
+| `adr-compliance` | The full NetArchTest suite, advisory. **Not run by the Router since 2026-12-09**: Tier 1's `arch-tests` runs the same suite blocking, so the Tier 2 report row points there. Kept for a caller that sets `run-adr-compliance: 'true'` |
 | `markdown-link-validator` | `scripts/validate-markdown-links.ps1` (short-circuits with a notice if the script is absent) |
 | `last-reviewed-stamp` | Verifies touched `.claude/skills/*/SKILL.md`, `.claude/constraints/*.md`, `docs/standards/*.md`, `docs/architecture/*.md`, `docs/procedures/*.md` carry a `Last Reviewed` stamp ≤ 365 days old |
 | `plugin-size` | Builds `power-platform/plugins/Spaarke.Plugins` Release and checks it is < 1 MB (ADR-002) |
@@ -949,7 +949,7 @@ gh run rerun {previous-run-id}
 | Failure | Where | Cause | Fix |
 |---------|-------|-------|-----|
 | `compile` (Tier 1) | `ci-tier1-blocking.yml` | Code error anywhere in the solution (whole-solution build, not just the BFF csproj) | Fix locally, push update |
-| `arch-tests` / `adr-compliance` | Tier 1 (blocking) / Tier 2 (advisory) | Architecture violation | Run `/adr-check`, fix violations |
+| `arch-tests` | Tier 1 (blocking) | Architecture violation | Run `/adr-check`, fix violations |
 | `changed-surface-smoke` / `auth-smoke` | Tier 1 | Integration regression in the changed BFF surface | Check the uploaded TRX artifact; fix locally |
 | `eval-gate` | Tier 1 | A `Category=GoldenUtteranceEval` test regressed | Run `dotnet test ... --filter "Category=GoldenUtteranceEval"` locally |
 | `tenant-isolation` | Tier 1 | An I1–I5 invariant broke (treat as a security incident, not a flake) | Run `dotnet test ... --filter "FullyQualifiedName~Spaarke.ArchTests.TenantIsolation"` locally |
@@ -1007,8 +1007,8 @@ ADR violations appear in two places (Tier 1 `arch-tests` also blocks the merge o
 # View the Tier 1 full ArchTests run
 gh run view {run-id} --log --job="Arch Tests (full suite, blocking)"
 
-# Download the Tier 2 (advisory) ADR results artifact
-gh run download {run-id} --name tier2-adr-results
+# Download the Tier 1 full ArchTests results artifact
+gh run download {run-id} --name tier1-arch-full-results
 
 ```
 
@@ -1126,7 +1126,7 @@ This CI/CD workflow integrates with the [Testing and Code Quality Procedures](te
 | dotnet format | Pre-commit hook | Tier 1 `format-changed-cs` (blocking, changed files) + Tier 2 `format` job (advisory, whole solution) | — |
 | Tests (compile + smoke) | During implementation | Tier 1 `compile` / `changed-surface-smoke` / `auth-smoke` | `nightly-health.yml` `full-integration` |
 | Full unit-test suite | — | Tier 2 `full-unit-tests` (advisory) | — |
-| ADR Tests | Step 9.5: `/adr-check` | Tier 1 `arch-tests` (blocking) + Tier 2 `adr-compliance` (advisory copy) | `adr-audit.yml` (weekly) |
+| ADR Tests | Step 9.5: `/adr-check` | Tier 1 `arch-tests` (blocking, the one full run per PR) | `adr-audit.yml` (weekly) |
 | Eval gate / tenant isolation / Compose fidelity | — | Tier 1 (blocking) | — |
 | Coverage | — | — | `nightly-health.yml` `coverage-observation` (**observation only — never a gate, per ADR-038**) |
 | Dependency / vulnerability audit | — | — | `nightly-health.yml` `vuln-scan` + `dep-audit` + `trivy-fs` |

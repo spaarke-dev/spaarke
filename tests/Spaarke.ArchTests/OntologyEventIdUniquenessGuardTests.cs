@@ -257,7 +257,7 @@ public sealed class OntologyEventIdUniquenessGuardTests
     }
 
     private static IEnumerable<(string File, string Source)> ServerFiles() =>
-        SourceScan.ServerSourceFiles().Select(f => (SourceScan.Relative(f), File.ReadAllText(f)));
+        SourceScan.ServerSourceFiles().Select(f => (SourceScan.Relative(f), SourceScan.ReadText(f)));
 
     private static IEnumerable<(string File, string Source)> SignalFiles()
     {
@@ -266,6 +266,6 @@ public sealed class OntologyEventIdUniquenessGuardTests
             .EnumerateFiles(SignalsDir, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                         && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Select(f => (SourceScan.Relative(f), File.ReadAllText(f)));
+            .Select(f => (SourceScan.Relative(f), SourceScan.ReadText(f)));
     }
 }

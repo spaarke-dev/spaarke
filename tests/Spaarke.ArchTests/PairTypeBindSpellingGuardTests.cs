@@ -52,7 +52,7 @@ public class PairTypeBindSpellingGuardTests
             var relative = SourceScan.Relative(file).Replace('\\', '/');
             if (IsExempt(relative))
                 continue;
-            problems.AddRange(Scan(File.ReadAllText(file)).Select(p => $"{relative}: {p}"));
+            problems.AddRange(Scan(SourceScan.ReadText(file)).Select(p => $"{relative}: {p}"));
         }
 
         Assert.True(problems.Count == 0,

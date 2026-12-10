@@ -134,7 +134,7 @@ Judge cohesion, not line count. A large, cohesive, single-responsibility file is
 |---|---|
 | Build the BFF | `dotnet build src/server/api/Sprk.Bff.Api/` |
 | Run tests | `dotnet test` |
-| Format C# | `dotnet format` |
+| Format C# | `dotnet format whitespace . --folder --include <files>` (what CI checks; a hook refuses workspace mode — FAILURE-MODES G-26) |
 | PCF production build | `npm run build:prod` (not `npm run build` — FAILURE-MODES AP-1) |
 | Node install in `src/solutions/*` | `npm install --legacy-peer-deps --no-audit --no-fund` (not `npm ci`; most lock files are stale) |
 
