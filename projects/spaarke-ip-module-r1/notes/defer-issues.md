@@ -277,6 +277,8 @@ Task 030 indexes a document linked to an IP family or right with no search paren
 
 No create path can name a RIGHT's reference number today: the registry makes it writer-only and system principals are refused for IP tables. The allocator core (`IpReferenceNumberAllocator.PlanAsync` / `WriteAsync`) honours a named number and is unit-tested for an imported right, but the onboarding project must either call the core from its own writer or have a system-principal create path opened. Failure scenario: an import of a right with legacy number `ACME-P2019-0003-US01` either gets a new number or is refused. Owner of the fix: spaarke-data-onboarding-r1 with this project. Evidence: `notes/task-024-notes.md` Deferred.
 
+**Agreed with data-onboarding-r1 (2026-12-09, their task 070, option 1):** onboarding's own BFF writer calls `IpReferenceNumberAllocator.PlanAsync` / `WriteAsync` with the legacy number named; no system-principal path is opened. Contract this project keeps: Plan, Write and `HoldsAsync` stay callable from a BFF service and usable separately (plan without writing); a held named number is a typed refusal `ip_number_collision`, never an exception. Links: created only after both ends exist, through the link rules; onboarding never deletes links.
+
 ## DEF-19 — IP rows deleted outside the BFF (Dataverse form, Xrm.WebApi) bypass the link rules
 
 **Found**: 2026-12-09, task 025. **GitHub Issue**: #4021. **Status**: open.
