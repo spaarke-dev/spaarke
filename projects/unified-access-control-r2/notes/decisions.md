@@ -1459,3 +1459,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - Only the current Released batch, read server-side.
     - Rollback removes only what -Apply added.
   - K: the migration credential stays in the job; rollback between imports is an owner option.
+- **2026-12-10: candidate 75 built: C:/wtdep75 = a1af4ab364** = live 7fc6201c40 + master b1d87f0342 (#4025, #4034, #4038, #4037; NOT #4019, which landed after the owner's go and isn't access-checked) + rules fdb17f31a3.
+  - Edge: no new sprk_ columns; `ProductContent:OwnerTeamName` defaults to the DEV team name (no app setting needed).
+  - Release build: 0 warnings.
+  - ArchTests 3297/3298. The one failure is test-only: master's new host-sharing ratchet (#4034) flags the live-only specialist spike test; specialist told.
+  - Focused unit tests 1145/1145; the rules owner tests 23/23.
+  - Awaiting the owner's deploy go for the exact SHA.
