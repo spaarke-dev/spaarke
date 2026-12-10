@@ -7,6 +7,7 @@
     spaarkeai-mcp-bff-api-r2 task 005 (FR-13) and the owner's run-record decision (D-run-record-decided, 2026-11-25).
     spaarke-ai-platform-consolidation-r1 task 030 (FR-14, #3660; schema agreed with mcp-r2 2026-12-08): sprk_triggersource, and
     sprk_triggeredby made optional, so every run kind (System, scheduled and app-only included) can write its row.
+    Task 062 (FR-24a, FR-15; name agreed with mcp-r2 2026-12-08): sprk_onbehalfofuser, the server-set person a run acts on behalf of.
     PlaybookRunRecordStore (the one writer for every run kind) writes these tables on the run's own execution path; the
     columns below are the ones the existing tables lack (projects/spaarkeai-mcp-bff-api-r2/notes/005-schema.md).
 
@@ -22,6 +23,8 @@
         sprk_parentrunid          Lookup        -> sprk_playbookrun       (parent run of a nested run)
         sprk_triggersource        Choice        Person 100000000 / Schedule 100000001 / Intake 100000002 / AppOnly 100000003 /
                                                 System 100000004 (default Person); why the run started (FR-14, task 030)
+        sprk_onbehalfofuser       Lookup        -> systemuser             (the person the run acts on behalf of; set by the server only, from a
+                                                verified source, never by a request; grants no token or data access; FR-24a, task 062)
         sprk_playbookid           (existing)    lookup made OPTIONAL: RequiredLevel ApplicationRequired -> None
         sprk_triggeredby          (existing)    lookup made OPTIONAL: RequiredLevel ApplicationRequired -> None (a run no person
                                                 started has no starter; FR-14, task 030)
@@ -277,6 +280,7 @@ $Lookups = @(
     @{ Entity = "sprk_playbookrun"; Target = "sprk_analysisaction"; Name = "sprk_analysisactionid"; Display = "Action"; Description = "The Action a prompted or coded run executed. Empty for an engine run." }
     @{ Entity = "sprk_playbookrun"; Target = "sprk_playbookconsumer"; Name = "sprk_playbookconsumerid"; Display = "Binding"; Description = "The Binding (sprk_playbookconsumer row) the run was routed through, when it had one." }
     @{ Entity = "sprk_playbookrun"; Target = "sprk_playbookrun"; Name = "sprk_parentrunid"; Display = "Parent Run"; Description = "The run that started this run (a nested run); empty for a top-level run." }
+    @{ Entity = "sprk_playbookrun"; Target = "systemuser"; Name = "sprk_onbehalfofuser"; Display = "On Behalf Of User"; Description = "The person the run acts on behalf of. Set by the server from a verified source only (never a request); grants no token or data access; that person reads the run row like its starter (FR-24a, FR-15)." }
     @{ Entity = "sprk_playbooknoderun"; Target = "sprk_analysisaction"; Name = "sprk_analysisactionid"; Display = "Action"; Description = "The Action this row stands for when the run has no playbook node (a prompted or coded run)." }
 )
 

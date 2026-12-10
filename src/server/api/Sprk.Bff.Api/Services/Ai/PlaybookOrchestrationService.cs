@@ -872,6 +872,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // scheduler's per-user notification run), never its starter, so its row has no sprk_triggeredby and no owner read returns it.
             TriggerSource = context.TriggerSource,
             TriggeredBy = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
+            // FR-24a (task 062): a person's run acts on behalf of that person (the same verified user). The scheduler's and intake's
+            // on-behalf-of users come from their own server-side producers (tasks 064 and 063); no request field feeds this.
+            OnBehalfOf = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
             // The same correlation id the run's failure event carries (BuildRunFailedEvent): the request's trace id,
             // captured at start; the run id for an app-only run.
             CorrelationId = context.CorrelationId ?? context.RunId.ToString("D"),
