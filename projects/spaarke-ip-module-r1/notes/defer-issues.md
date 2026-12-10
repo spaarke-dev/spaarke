@@ -257,6 +257,8 @@ Planned: task 032.
 
 **Owner of the next step**: the task that ships the IP forms (lock `sprk_familyid` on the right's form, as the regarding-filing columns are locked), and a reconciliation pass that re-derives CoreCopy columns (uac-r2 agreement).
 
+**Release-notes companion (uac-r2, 2026-12-09, task 032c):** a right (like a matter's To Do or event) stores files in its OWN business unit's container; a right reassigned to another business unit directly in Dataverse is not re-aligned (the moves pass scans roots only). Shared known limit with matter children; ship it in the release notes with this item.
+
 ## DEF-16 — Deploy steps for the family as a core record
 
 **Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
