@@ -46,7 +46,12 @@ module.exports = {
   },
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   transform: {
-    '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.json' }],
+    // The App imports `./generated/ManifestTypes` (gitignored, written by pcf-scripts at build time), so its type check
+    // is skipped here; `npm run build:prod` type-checks it.
+    '^.+\\.tsx?$': [
+      'ts-jest',
+      { tsconfig: 'tsconfig.json', diagnostics: { exclude: ['**/CommunicationConversationPanelApp.tsx'] } },
+    ],
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
 };

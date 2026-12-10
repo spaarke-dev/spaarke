@@ -4,7 +4,7 @@
     <title>Deploy to dev through the uac-r2 gate</title>
     <phase>4 Deploy, measure, close</phase>
     <gate>after all code tasks are merged to master</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment phase (phase 4); no code change</rigor-reason>
     <model-tier>sonnet</model-tier>

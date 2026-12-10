@@ -451,7 +451,8 @@ public class RagIndexingJobHandler : IJobHandler
         return errorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("not supported", StringComparison.OrdinalIgnoreCase) ||
                errorMessage.Contains("extraction failed", StringComparison.OrdinalIgnoreCase) ||
-               errorMessage.Contains("empty", StringComparison.OrdinalIgnoreCase);
+               errorMessage.Contains("empty", StringComparison.OrdinalIgnoreCase) ||
+               errorMessage.Contains("Document storage could not be verified", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
