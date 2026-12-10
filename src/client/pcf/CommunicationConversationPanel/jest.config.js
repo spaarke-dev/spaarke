@@ -40,13 +40,32 @@ module.exports = {
     // (task 070 / FR-08) exercises the actual Fluent Dialog envelope.
     '^@spaarke/ui-components/dist/pcf-safe$':
       '<rootDir>/CommunicationConversationPanel/__tests__/pcfSafeShim.ts',
+    // Task 012: the ESM-only deep dist imports ConversationModal uses for message attachments, and `@spaarke/auth`
+    // (imported by the shared attachment hooks), map to inert shims; the attachments test overrides each. One shim
+    // file per specifier: jest keys `jest.mock` by the resolved path, so a shared file would make the mocks collide.
+    '^@spaarke/ui-components/dist/components/FilePreview/RichFilePreviewDialog$':
+      '<rootDir>/CommunicationConversationPanel/__tests__/richFilePreviewDialogShim.ts',
+    '^@spaarke/ui-components/dist/components/EmailComposer$':
+      '<rootDir>/CommunicationConversationPanel/__tests__/emailComposerShim.ts',
+    '^@spaarke/ui-components/dist/utils/openInDesktopApp$':
+      '<rootDir>/CommunicationConversationPanel/__tests__/openInDesktopAppShim.ts',
+    '^@spaarke/auth$': '<rootDir>/CommunicationConversationPanel/__tests__/authShim.ts',
+    // Task 012: the deep dist import of the BFF public feature-flag reader maps to its REAL source (React-only, no
+    // other imports), so the attachments test exercises the actual `/api/config` read against a stubbed `fetch`.
+    '^@spaarke/ui-components/dist/services/publicFeatureFlags$':
+      '<rootDir>/../../shared/Spaarke.UI.Components/src/services/publicFeatureFlags.ts',
     // #2908: the deep dist import of the open-request launcher maps to its REAL source (plain DOM, no React).
     '^@spaarke/ui-components/dist/utils/conversationPanelLaunch$':
       '<rootDir>/../../shared/Spaarke.UI.Components/src/utils/conversationPanelLaunch.ts',
   },
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   transform: {
-    '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.json' }],
+    // The App imports `./generated/ManifestTypes` (gitignored, written by pcf-scripts at build time), so its type check
+    // is skipped here; `npm run build:prod` type-checks it.
+    '^.+\\.tsx?$': [
+      'ts-jest',
+      { tsconfig: 'tsconfig.json', diagnostics: { exclude: ['**/CommunicationConversationPanelApp.tsx'] } },
+    ],
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
 };

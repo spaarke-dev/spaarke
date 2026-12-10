@@ -277,6 +277,43 @@ describe('useRegardingPoll', () => {
     expect(onLoading.mock.invocationCallOrder[0]).toBeLessThan(onGroups.mock.invocationCallOrder[0]);
   });
 
+  it('delivers the raw read to onResult (after onGroups) on each successful poll, and not on a failed one', async () => {
+    const raw = { entityType: 'sprk_matter', recordId: 'r1', threads: [], threadCount: 0, messageCount: 7 };
+    const authenticatedFetch = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(raw))
+      .mockRejectedValueOnce(new Error('network down'));
+    const onGroups = jest.fn();
+    const onResult = jest.fn();
+    const onError = jest.fn();
+
+    renderHook(() =>
+      useRegardingPoll({
+        entityType: 'sprk_matter',
+        id: 'r1',
+        authenticatedFetch: authenticatedFetch as unknown as UseRegardingPollOptions['authenticatedFetch'],
+        onLoading: jest.fn(),
+        onGroups,
+        onResult,
+        onError,
+      })
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onResult).toHaveBeenCalledTimes(1);
+    expect(onResult).toHaveBeenCalledWith(raw);
+    expect(onGroups.mock.invocationCallOrder[0]).toBeLessThan(onResult.mock.invocationCallOrder[0]);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onResult).toHaveBeenCalledTimes(1);
+  });
+
   it('default cadence is ~5000ms and every tick is a FULL re-fetch (no `since` param — the endpoint has no incremental mode)', async () => {
     const { authenticatedFetch } = setup();
     await act(async () => {

@@ -32,7 +32,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var graph = new ParentEmailGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, graph);
+        var factory = Host(world, store, graph);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentWithItsEmail(parentEmailId: RfcId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -52,7 +52,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var graph = new UnreadableMailboxGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph(), graphFactory: graph.Factory);
+        var factory = Host(world, store, new ParentEmailGraph(), graphFactory: graph.Factory);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentWithItsEmail(parentEmailId: ItemId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -71,7 +71,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var communicationId = store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = AttachmentWithItsEmail(parentEmailId: RfcId);
@@ -94,7 +94,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var store = new CommunicationStore();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var request = AttachmentWithItsEmail(parentEmailId: RfcId) is var r
             ? r with { Email = r.Email! with { InternetMessageId = "<another-email-143@mail.example.com>", ExchangeItemId = null } }
             : null!;
@@ -114,7 +114,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var store = new CommunicationStore();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = AttachmentWithItsEmail(parentEmailId: RfcId) with { TargetEntity = null };
