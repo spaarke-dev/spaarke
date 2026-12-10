@@ -15,10 +15,10 @@
 - Scores so far: get_matter_summary 7/8 ✅ (run E); list_tasks 7/8 ✅, create_task 8/8 ✅ (run F, after the F6 fix #4017). Run D: list_playbooks 7/8, get_matter_finance 2/2, get_portfolio 1/1.
 - **Package 1.2.0** (PR #4026, 65d9873b9a: `spaarke-briefing`, `spaarke-tasks`, wider `spaarke-email` trigger). The owner's first upload (~01:10Z) did not land; the second (~02:55Z) did. Copilot served it by 04:02Z (still v1.1.0 at 03:21Z). Consolidation marked row C3 live (PR #4033). R7 answered by the owner 2026-12-10: installed for All users ("dev environment and nobody else is using it"); consolidation told to record it in C3.
 - **Run G** 04:02–04:10Z, candidate 73 (98b63bd83c): P1 ✅ list_tasks; get_briefing **3/4** (B1, B2, B4 ✅; B3 → M365); compose_email **1/4** (T2 ✅; T1, T3, T4 → Outlook drafts). Table: `notes/routing-eval-summary.md` "Run G".
-- **Open owner decision:** accept compose_email on unnamed prompts (and B3) as a known limit (named prompts route 4/4, run C), or try something else.
+- **"From Spaarke" wording** (owner idea, 2026-12-10): T1/T3/T4 re-run with "send it from Spaarke" on candidate 74 → compose_email **3/3**. Recorded as a known limit for email prompts without Spaarke, with "from Spaarke" as the user guidance (`routing-eval-summary.md`). Optional follow-up not started: filing sent Outlook mail to the matter by the subject's matter number.
 - Owner clean-up: six Outlook drafts (run E T1, T3, T4; run G T1, T3, T4), none sent.
 - Skill-picker check: type `/spaarke-` in the message box, click "Agents & Skills", read `[role=option]`; clear the box afterwards. Row method: `notes/routing-eval-D.md`; javascript_tool waits stay under 45 s (18 × 2 s).
-- **Next:** owner decision on the email gap → close 041; then A4 (task 043 E2E), F5 (briefing timeout), 090 wrap-up.
+- **Next:** close task 041 through task-execute (status, TASK-INDEX); then A4 (task 043 E2E), F5 (briefing timeout), 090 wrap-up. User guide text "send it from Spaarke" belongs in the 090 docs pass.
 - Consolidation-r1 PR #3944 (tasks 010–013) includes the cancel-as-starter change that I agreed to. DEF-001 #3941 is deferred to the owner (conditions: isError AuthUnavailable, no run row, contract test, same rule on REST).
 
 ## Task 041 history: run D done and scored (A5)
