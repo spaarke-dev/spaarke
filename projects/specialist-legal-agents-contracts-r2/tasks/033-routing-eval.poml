@@ -4,7 +4,7 @@
     <title>Routing eval: three hard rules plus the call rate</title>
     <phase>4 Page and agent</phase>
     <gate>after 032</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new eval script; no product code</rigor-reason>
     <model-tier>sonnet</model-tier>
