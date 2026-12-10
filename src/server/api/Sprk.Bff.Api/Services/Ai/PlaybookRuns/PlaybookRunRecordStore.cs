@@ -117,7 +117,8 @@ public sealed class PlaybookRunRecordStore
         {
             [NameColumn] = Truncate($"{RunNamePrefix(run.Kind)} {run.RunId:D}", NameMaxLength),
             [RunKindColumn] = new OptionSetValue((int)run.Kind),
-            [InputContextColumn] = JsonSerializer.Serialize(new InputContext(run.DocumentIds), InputContextJson),
+            // Task 061: sprk_inputcontextjson v1 (RunInputContext). Its documentIds member is the v0 one, so this file's v0 reader reads it.
+            [InputContextColumn] = DurableWorkflows.RunInputContext.Serialize(run.DocumentIds, run.Arguments),
         };
 
         // sprk_playbookid is optional since the run-record decision: a prompted or coded run has no playbook.
@@ -697,6 +698,12 @@ public sealed record PlaybookRunRecord
     public PlaybookRunRegarding? Regarding { get; init; }
 
     public IReadOnlyList<Guid> DocumentIds { get; init; } = [];
+
+    /// <summary>
+    /// Task 061 (FR-24a): the run's arguments, stored in <c>sprk_inputcontextjson</c> v1 as references and small values only
+    /// (<see cref="DurableWorkflows.RunInputContext"/>); <c>null</c> stores none. Never read back into model-visible text.
+    /// </summary>
+    public RunArguments? Arguments { get; init; }
 
     public string? Summary { get; init; }
 

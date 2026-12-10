@@ -168,13 +168,15 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         HttpContext http,
         Guid playbookId,
         Guid[] documentIds,
-        IReadOnlyDictionary<string, string>? parameters,
+        RunArguments? arguments,
         string? userContext,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(documentIds);
         Prune();
+        // Task 061: the caller's own map instance is what 007's method decides on and what the engine substitutes.
+        var parameters = arguments?.StringMap;
 
         // Condition 5: at most MaxConcurrentRunsPerCaller runs per caller in this process, checked before anything else. Starts still
         // in flight (authorizing, pre-warming, waiting for the accept) hold a reservation, taken atomically with the count, so starts
@@ -247,6 +249,9 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             return new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, authorization, null);
         }
 
+        // Task 061: the arguments 007's method validated against the playbook's declaration (typed when declared), for the run record.
+        var validatedArguments = authorization.ArgumentCheck?.Arguments;
+
         // Condition 1: capture what the run acts with while the request is alive (principal, bearer header, trace id).
         var bearer = http.Request.Headers.Authorization.ToString();
         var callerOid = CallerResolution.ResolveObjectId(http.User);
@@ -300,6 +305,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     PlaybookId = playbookId,
                     DocumentIds = documentIds,         // the exact instance authorized above
                     Parameters = parameters,           // the exact instance authorized above
+                    Arguments = validatedArguments,    // task 061: the same arguments, as validated (the run record's v1 input context)
                     UserContext = userContext,         // the caller's focus text (task 038): in memory with the request only; never logged here
                     RunUserId = runUserId,             // 007's resolved caller, never Parameters["userId"]
                     StartedBy = PlaybookRunStartedBy.Person,
@@ -398,6 +404,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         string bindingConsumerCode,
         string hostEntity,
         Guid recordId,
+        RunArguments? arguments,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -431,6 +438,16 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             || workflows.GetWorkflow(binding.WorkflowClass) is null)
         {
             return NotStarted(http, PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.PlaybookUnavailable);
+        }
+
+        // Task 061 (FR-24a): the arguments against the Binding's declared input schema, before the record's rights are asked.
+        var argumentCheck = RunArgumentValidator.Validate(
+            DurableWorkflows.RunArgumentDeclarations.FromActionInputSchema(binding.InputSchemaJson, out _), arguments);
+        if (!argumentCheck.IsValid)
+        {
+            _logger.LogInformation("Detached playbook run not started - Outcome: {Outcome}, Argument: {Argument}, Problem: {Problem}, CorrelationId: {CorrelationId}",
+                nameof(PlaybookRunAuthorizationOutcome.ArgumentsInvalid), argumentCheck.ArgumentName, argumentCheck.Problem, http.TraceIdentifier);
+            return new PlaybookRunStartResult(PlaybookRunStartOutcome.Refused, PlaybookRunAuthorization.ArgumentsInvalid(argumentCheck), null);
         }
 
         if (!await CallerCanReadAndWriteAsync(http, hostEntity, recordId, cancellationToken).ConfigureAwait(false))
@@ -485,7 +502,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
             Guid? startedRunId = null;
             try
             {
-                var result = await StartBindingReservedAsync(http, binding, hostEntity, recordId, subject, callerOid, cancellationToken)
+                var result = await StartBindingReservedAsync(http, binding, hostEntity, recordId, subject, callerOid, argumentCheck.Arguments!, cancellationToken)
                     .ConfigureAwait(false);
                 startedRunId = result.Outcome == PlaybookRunStartOutcome.Started ? result.Run?.RunId : null;
                 return result;
@@ -546,6 +563,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         Guid recordId,
         SubjectKey subject,
         string callerOid,
+        RunArguments arguments,
         CancellationToken cancellationToken)
     {
         // Condition 1: capture what the run acts with while the request is alive (principal, bearer header, trace id, tenant).
@@ -581,7 +599,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
         _runs[run.RunId] = run;
 
         var launch = new Launch(null, http.User, bearer, http.TraceIdentifier, callerOid, _time, _lifetime.ApplicationStopping);
-        var target = new BindingTarget(binding, hostEntity, recordId, runUserId, tenantId);
+        var target = new BindingTarget(binding, hostEntity, recordId, runUserId, tenantId, arguments);
 
         // Condition 4: no ExecutionContext flow, so the detached flow's accessor write never touches this request's holder.
         using (ExecutionContext.SuppressFlow())
@@ -645,7 +663,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     .ExecuteAsync(
                         new CodedWorkflowContext
                         {
-                            ArgumentsJson = "{}",
+                            ArgumentsJson = target.Arguments.ToArgumentsJson(), // task 061: "{}" when the run takes none
                             UserId = null,
                             HostRecord = SessionDispatchOrchestrator.ToCodedHostRecord(host),
                         },
@@ -790,6 +808,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     Regarding = new PlaybookRunRegarding(target.HostEntity, target.RecordId),
                     ActionId = target.Binding.ActionId,
                     BindingId = target.Binding.BindingId,
+                    Arguments = target.Arguments, // task 061: sprk_inputcontextjson v1
                 },
                 bound.Token).ConfigureAwait(false);
         }
@@ -1209,7 +1228,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
     /// Task 032c: what a Binding run acts with, fixed inside the request at its start: the exact Binding row authorized, the record, the
     /// caller's Dataverse user (the run record's <c>sprk_triggeredby</c>) and the caller's tenant (the run session's).
     /// </summary>
-    private sealed record BindingTarget(Binding Binding, string HostEntity, Guid RecordId, Guid SystemUserId, string TenantId);
+    private sealed record BindingTarget(Binding Binding, string HostEntity, Guid RecordId, Guid SystemUserId, string TenantId, RunArguments Arguments);
 
     /// <summary>What one start hands its detached flow, and the three ways the run can be stopped.</summary>
     private sealed class Launch : IDisposable

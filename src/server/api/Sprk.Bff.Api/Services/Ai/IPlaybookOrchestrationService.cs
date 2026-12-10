@@ -133,6 +133,13 @@ public record PlaybookRunRequest
     public IReadOnlyDictionary<string, string>? Parameters { get; init; }
 
     /// <summary>
+    /// Task 061 (FR-24a): the run's arguments as the start validated them (typed when the playbook declares them). The engine still
+    /// substitutes <see cref="Parameters"/>; this is what the run record stores in <c>sprk_inputcontextjson</c> v1. <c>null</c> when the
+    /// entry did not validate them (the record then stores <see cref="Parameters"/> typed by the global allow-list).
+    /// </summary>
+    public PublicContracts.RunArguments? Arguments { get; init; }
+
+    /// <summary>
     /// Pre-loaded document context with extracted text.
     /// When provided, PlaybookOrchestrationService sets this on PlaybookRunContext.Document
     /// so all nodes share the same extracted text without re-downloading from SPE.

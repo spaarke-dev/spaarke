@@ -120,6 +120,9 @@ public class PlaybookRunContext
     /// </summary>
     public Guid? UserId { get; init; }
 
+    /// <summary>Task 061: the run's validated arguments (<see cref="PlaybookRunRequest.Arguments"/>), for the run record only.</summary>
+    public PublicContracts.RunArguments? Arguments { get; init; }
+
     /// <summary>
     /// The Entra object id (<c>oid</c>) of the HTTP caller who started this run, recorded by
     /// <see cref="PlaybookOrchestrationService.ExecuteAsync"/>; <c>null</c> for an app-only (scheduler) run.

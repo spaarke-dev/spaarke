@@ -292,7 +292,13 @@ public interface IPlaybookRunAi
     /// <param name="http">The caller's own request context (its principal and bearer token are what the run acts with).</param>
     /// <param name="playbookId">The JPS playbook.</param>
     /// <param name="documentIds">The documents; this exact instance is authorized and handed to the run.</param>
-    /// <param name="parameters">The run parameters; this exact instance is authorized and handed to the run.</param>
+    /// <param name="arguments">
+    /// Task 061 (FR-24a, #3659): the run's arguments (<c>null</c> or <see cref="RunArguments.None"/> for none). Their
+    /// <see cref="RunArguments.StringMap"/> instance is what task 007's policy decides on and what the engine substitutes; they are checked
+    /// against the playbook's declared arguments (its Start node's <c>arguments</c>) after the playbook-use check and before any record is
+    /// read, so a mismatch is <see cref="PlaybookRunStartOutcome.Refused"/> with <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>
+    /// and nothing (no analysis, no run, no run record) is created. Values are never logged (ADR-015).
+    /// </param>
     /// <param name="userContext">
     /// What the caller asked the run to focus on, already trimmed and capped by the caller of this method (task 038); <c>null</c> when
     /// there is none. Handed to the engine as <c>PlaybookRunRequest.UserContext</c>, which reaches the AI prompt as a fenced "User focus"
@@ -305,7 +311,7 @@ public interface IPlaybookRunAi
         HttpContext http,
         Guid playbookId,
         Guid[] documentIds,
-        IReadOnlyDictionary<string, string>? parameters,
+        RunArguments? arguments,
         string? userContext,
         CancellationToken cancellationToken);
 
@@ -337,6 +343,11 @@ public interface IPlaybookRunAi
     /// <param name="bindingConsumerCode">The Binding's consumer code (<c>sprk_consumercode</c>).</param>
     /// <param name="hostEntity">The record's table logical name (for example <c>sprk_matter</c>).</param>
     /// <param name="recordId">The record the run acts on and saves to.</param>
+    /// <param name="arguments">
+    /// Task 061 (FR-24a): the run's arguments (<c>null</c> for none), checked against the Binding's Action <c>sprk_inputschema</c> after the
+    /// Binding resolves and before the record's rights are asked; a mismatch is <see cref="PlaybookRunStartOutcome.Refused"/> with
+    /// <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>. The coded workflow receives them as its <c>ArgumentsJson</c>.
+    /// </param>
     /// <param name="cancellationToken">The caller's token (the start, not the run).</param>
     Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
         HttpContext http,
@@ -344,6 +355,7 @@ public interface IPlaybookRunAi
         string bindingConsumerCode,
         string hostEntity,
         Guid recordId,
+        RunArguments? arguments,
         CancellationToken cancellationToken);
 
     /// <summary>

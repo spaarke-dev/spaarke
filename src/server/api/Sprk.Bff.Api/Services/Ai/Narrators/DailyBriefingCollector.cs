@@ -59,6 +59,7 @@ using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Communication;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Narrators;
 
@@ -121,6 +122,7 @@ public sealed record HighPriorityCollection(HighPriorityItemDto[] Items, string[
 /// read of a returned row" structural rather than a convention.
 /// </para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): runs inside the request; no fan-out, no timer.
 public class DailyBriefingCollector : ICodedWorkflow
 {
     // sprk_event type id for Task: the shared EventTypeRef definition (#2809).
