@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using System.Security.Claims;
@@ -126,6 +128,81 @@ public sealed record VisualizationAuthorization
 }
 
 /// <summary>
+/// What a similar-documents access decision answered (spaarke-ai-platform-consolidation-r1 task 040, FR-18). One value per
+/// distinct answer of <c>GET /api/ai/visualization/related/{documentId}</c>'s filter and handler.
+/// </summary>
+/// <remarks><see cref="UserContextRequired"/> is the zero value, so <c>default</c> is never <see cref="Allowed"/>.</remarks>
+public enum VisualizationAccessOutcome
+{
+    /// <summary>No request context, no authenticated identity or no request services. Nothing was read (REST cannot reach it: the route requires authentication).</summary>
+    UserContextRequired = 0,
+
+    /// <summary>No Entra <c>oid</c> (REST: 401).</summary>
+    MissingCallerIdentity = 1,
+
+    /// <summary>No bearer token, so access cannot be evaluated as the caller (REST: 401).</summary>
+    MissingCallerToken = 2,
+
+    /// <summary>The source document id is empty (REST: 400).</summary>
+    InvalidDocumentId = 3,
+
+    /// <summary>The caller may not read the source document, or it does not exist (REST: 403).</summary>
+    DocumentAccessDenied = 4,
+
+    /// <summary>The source-document check threw (REST: 500 "Authorization check failed").</summary>
+    AccessCheckFailed = 5,
+
+    /// <summary>No <c>tid</c> claim, checked after the source document is authorized (REST: the handler's 401).</summary>
+    MissingTenantIdentity = 6,
+
+    /// <summary>Allowed. On the search phase, <see cref="VisualizationAccess.Response"/> holds the rows the caller may see.</summary>
+    Allowed = 7,
+}
+
+/// <summary>
+/// The answer of a similar-documents access decision: an outcome, the <c>detail</c> text REST sends for a refusal, and, when
+/// allowed, the graph trimmed to the documents the caller may read. It carries no <see cref="IResult"/>, so a non-HTTP host
+/// renders it in its own error shape (ADR-019).
+/// </summary>
+public sealed record VisualizationAccess
+{
+    private VisualizationAccess(VisualizationAccessOutcome outcome, string? detail)
+    {
+        Outcome = outcome;
+        Detail = detail;
+    }
+
+    /// <summary>No request context or no signed-in caller (ADR-028 A10). Nothing was read.</summary>
+    public static readonly VisualizationAccess UserContextRequired = new(VisualizationAccessOutcome.UserContextRequired, null);
+
+    /// <summary>No tenant claim on the caller's token: the handler's 401.</summary>
+    internal static readonly VisualizationAccess MissingTenantIdentity = new(
+        VisualizationAccessOutcome.MissingTenantIdentity,
+        "Tenant identity ('tid' claim) not found in authentication token.");
+
+    public VisualizationAccessOutcome Outcome { get; }
+
+    /// <summary>On a refusal, the <c>detail</c> text REST sends for the same input; <c>null</c> otherwise.</summary>
+    public string? Detail { get; }
+
+    /// <summary>When the search phase is allowed: the graph with every neighbour the caller cannot read removed, and recomputed counts.</summary>
+    public DocumentGraphResponse? Response { get; private init; }
+
+    public bool IsAllowed => Outcome == VisualizationAccessOutcome.Allowed;
+
+    /// <summary>The request phase's decision, for the REST filter to publish on <see cref="HttpContext.Items"/>.</summary>
+    internal VisualizationAuthorization? Authorization { get; private init; }
+
+    internal static VisualizationAccess Refused(VisualizationAccessOutcome outcome, string detail) => new(outcome, detail);
+
+    internal static VisualizationAccess RequestAllowed(VisualizationAuthorization authorization) =>
+        new(VisualizationAccessOutcome.Allowed, null) { Authorization = authorization };
+
+    internal static VisualizationAccess RowsAllowed(DocumentGraphResponse response) =>
+        new(VisualizationAccessOutcome.Allowed, null) { Response = response };
+}
+
+/// <summary>
 /// Authorization filter for document visualization endpoints.
 /// Validates user has read access to the source document before returning related documents.
 /// </summary>
@@ -181,6 +258,135 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
         EndpointFilterDelegate next)
     {
         var httpContext = context.HttpContext;
+
+        // Reads the route's id and asks DecideRequestAsync (the ONE owner of the request-level decision, which
+        // GetRelatedDocumentsAsCallerAsync also runs); maps its answer to this route's responses. It checks nothing itself.
+        var documentId = _subject == VisualizationAuthorizationSubject.SourceDocument
+            ? ExtractDocumentId(context)
+            : Guid.Empty;
+
+        var decision = await DecideRequestAsync(httpContext, documentId, httpContext.RequestAborted);
+        if (decision is not { Outcome: VisualizationAccessOutcome.Allowed, Authorization: { } authorization })
+        {
+            return ToProblem(decision);
+        }
+
+        // Publish the decision so the endpoint enforces it per row (its forcing function refuses without it).
+        httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] = authorization;
+
+        if (_subject == VisualizationAuthorizationSubject.UploadedContent)
+        {
+            return await next(context);
+        }
+
+        try
+        {
+            return await next(context);
+        }
+        catch (Exception ex)
+        {
+            // Kept from before task 040: on the document route the handler ran inside this filter's try, so an exception that
+            // escapes the handler still gets this response rather than the global handler's.
+            _logger?.LogError(ex,
+                "[VISUALIZATION-AUTH] Authorization check failed with exception: DocumentId={DocumentId}, UserId={UserId}",
+                documentId,
+                CallerResolution.ResolveObjectId(httpContext.User));
+
+            return ToProblem(VisualizationAccess.Refused(VisualizationAccessOutcome.AccessCheckFailed, AccessCheckFailedDetail));
+        }
+    }
+
+    /// <summary>
+    /// Documents similar to <paramref name="documentId"/>, as the caller of <paramref name="httpContext"/>: THE rule of
+    /// <c>GET /api/ai/visualization/related/{documentId}</c> for a host that is not that route (NDA review, intake precedent search;
+    /// spaarke-ai-platform-consolidation-r1 task 040, FR-18). The request-level decision this route's filter makes
+    /// (<see cref="DecideRequestAsync"/>: caller <c>oid</c>, bearer token, Read on the source document as the caller), then the
+    /// result-level enforcement its handler applies (<see cref="VisualizationEndpoints.FindAndAuthorizeRelatedAsync"/>: tenant from
+    /// the token, the options, the per-neighbour Read check, hub and edge trimming, count recomputation, <c>PARTIAL_RESULTS</c>,
+    /// <c>countOnly</c>), with the same Dataverse questions in the same order. <paramref name="findRelated"/> runs the similarity
+    /// search itself (source id, options, cancellation); it is called at most once, and only after the source document is
+    /// authorized.
+    /// <para>Fails closed (ADR-028 A10): a null context, a principal with no authenticated identity or no request services is
+    /// <see cref="VisualizationAccess.UserContextRequired"/> before any Dataverse or search call. Never falls back to app-only: a
+    /// principal without a bearer token is <see cref="VisualizationAccessOutcome.MissingCallerToken"/>. A missing
+    /// <see cref="IAiAuthorizationService"/> registration throws, as the route's own resolution does. An exception from
+    /// <paramref name="findRelated"/> (for example <see cref="KeyNotFoundException"/> when the source has no embedding) reaches the
+    /// host, which maps it as the route's handler does.</para>
+    /// <para>Route-only, not included: an id the caller UPLOADED for comparison (GitHub #3405). Here every id is a stored
+    /// <c>sprk_document</c>, so an upload id takes the document check and is refused.</para>
+    /// <para>Pass the request's own context (<c>IHttpContextAccessor.HttpContext</c>) only: the principal and the bearer token in its
+    /// <c>Authorization</c> header are read separately and must come from the same validated token. No token is passed by the
+    /// caller, and none is logged. Nothing is written to <see cref="HttpContext.Items"/>.</para>
+    /// </summary>
+    public static async Task<VisualizationAccess> GetRelatedDocumentsAsCallerAsync(
+        HttpContext? httpContext,
+        Guid documentId,
+        VisualizationQueryParameters? query,
+        Func<Guid, VisualizationOptions, CancellationToken, Task<DocumentGraphResponse>> findRelated,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(findRelated);
+
+        if (httpContext?.User is not { } user
+            || !user.Identities.Any(i => i.IsAuthenticated)
+            || httpContext.RequestServices is not { } services)
+        {
+            return VisualizationAccess.UserContextRequired;
+        }
+
+        var logger = services.GetService<ILogger<VisualizationAuthorizationFilter>>();
+        var authorizationService = services.GetRequiredService<IAiAuthorizationService>();
+
+        // No IVisualizationService: held uploads stay route-only, so every id is checked as a stored document.
+        var filter = new VisualizationAuthorizationFilter(
+            authorizationService, logger, VisualizationAuthorizationSubject.SourceDocument, visualizationService: null);
+
+        var decision = await filter.DecideRequestAsync(httpContext, documentId, cancellationToken);
+        if (!decision.IsAllowed)
+        {
+            return decision;
+        }
+
+        return await VisualizationEndpoints.FindAndAuthorizeRelatedAsync(
+            httpContext,
+            documentId,
+            query ?? new VisualizationQueryParameters(),
+            findRelated,
+            authorizationService,
+            (ILogger?)logger ?? NullLogger.Instance,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// <see cref="GetRelatedDocumentsAsCallerAsync(HttpContext?, Guid, VisualizationQueryParameters?, Func{Guid, VisualizationOptions, CancellationToken, Task{DocumentGraphResponse}}, CancellationToken)"/>
+    /// over <see cref="IVisualizationService.GetRelatedDocumentsAsync"/>, the search the route's own handler uses for a stored
+    /// document. The service is resolved from <c>httpContext.RequestServices</c> only inside the search delegate, which runs once and
+    /// only after the source document is authorized: a null context, no authenticated identity or any refusal resolves nothing.
+    /// </summary>
+    public static Task<VisualizationAccess> GetRelatedDocumentsAsCallerAsync(
+        HttpContext? httpContext,
+        Guid documentId,
+        VisualizationQueryParameters? query,
+        CancellationToken cancellationToken) =>
+        GetRelatedDocumentsAsCallerAsync(
+            httpContext,
+            documentId,
+            query,
+            (sourceId, options, ct) =>
+                httpContext!.RequestServices.GetRequiredService<IVisualizationService>().GetRelatedDocumentsAsync(sourceId, options, ct), // Allowed implies a non-null context.
+            cancellationToken);
+
+    private const string AccessCheckFailedDetail = "Authorization check failed";
+
+    /// <summary>
+    /// The request-level decision: the ONE implementation, behind both this filter and
+    /// <see cref="GetRelatedDocumentsAsCallerAsync(HttpContext?, Guid, VisualizationQueryParameters?, Func{Guid, VisualizationOptions, CancellationToken, Task{DocumentGraphResponse}}, CancellationToken)"/>.
+    /// In order: the caller's <c>oid</c>, the bearer token, then (uploaded content: nothing stored to check) the source id, the
+    /// caller's own held upload (only when this instance has an <see cref="IVisualizationService"/>), and Read on the source
+    /// document as the caller.
+    /// </summary>
+    private async Task<VisualizationAccess> DecideRequestAsync(HttpContext httpContext, Guid documentId, CancellationToken ct)
+    {
         var user = httpContext.User;
 
         // Extract Azure AD Object ID from claims.
@@ -191,11 +397,7 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
         if (string.IsNullOrEmpty(userId))
         {
             _logger?.LogWarning("[VISUALIZATION-AUTH] Authorization failed: User identity not found in claims");
-            return Results.Problem(
-                statusCode: 401,
-                title: "Unauthorized",
-                detail: "User identity not found",
-                type: "https://tools.ietf.org/html/rfc7235#section-3.1");
+            return VisualizationAccess.Refused(VisualizationAccessOutcome.MissingCallerIdentity, "User identity not found");
         }
 
         // The caller's bearer token, checked HERE rather than left to fail downstream. Access is
@@ -208,11 +410,9 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
                 "[VISUALIZATION-AUTH] Authorization failed for caller {UserId}: no bearer token, so access "
                 + "cannot be evaluated as the caller. Refusing rather than evaluating app-only.", userId);
 
-            return Results.Problem(
-                statusCode: 401,
-                title: "Unauthorized",
-                detail: "A caller bearer token is required to evaluate access.",
-                type: "https://tools.ietf.org/html/rfc7235#section-3.1");
+            return VisualizationAccess.Refused(
+                VisualizationAccessOutcome.MissingCallerToken,
+                "A caller bearer token is required to evaluate access.");
         }
 
         if (_subject == VisualizationAuthorizationSubject.UploadedContent)
@@ -220,25 +420,19 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
             // Nothing stored exists yet to authorize against — see AddVisualizationContentAuthorizationFilter.
             // The obligation is published all the same, so this route's handler is bound by the same
             // fail-closed check as the document-keyed one and the two cannot drift.
-            PublishRowObligation(httpContext);
-
             _logger?.LogInformation(
                 "[VISUALIZATION-AUTH] Content upload authorized for caller {UserId}; any rows served from "
                 + "the resulting similarity surface will be authorized per row.", userId);
 
-            return await next(context);
+            return VisualizationAccess.RequestAllowed(RowObligation());
         }
 
-        // Extract documentId from route parameter
-        var documentId = ExtractDocumentId(context);
         if (documentId == Guid.Empty)
         {
             _logger?.LogWarning("[VISUALIZATION-AUTH] Authorization failed: Invalid or missing documentId in route");
-            return Results.Problem(
-                statusCode: 400,
-                title: "Bad Request",
-                detail: "Document identifier not found or invalid in request",
-                type: "https://tools.ietf.org/html/rfc7231#section-6.5.1");
+            return VisualizationAccess.Refused(
+                VisualizationAccessOutcome.InvalidDocumentId,
+                "Document identifier not found or invalid in request");
         }
 
         try
@@ -248,17 +442,16 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
             // uploads. Every other id (another user's upload, an expired one, one never issued, or a stored document) takes the
             // same document check below and gets the same answer. The rows the comparison returns are still authorized one by one
             // by the handler.
-            if (await IsCallersHeldUploadAsync(user, documentId, userId, httpContext.RequestAborted))
+            if (await IsCallersHeldUploadAsync(user, documentId, userId, ct))
             {
-                PublishRowObligation(httpContext, uploadId: documentId);
-                return await next(context);
+                return VisualizationAccess.RequestAllowed(RowObligation(uploadId: documentId));
             }
 
             var result = await _authorizationService.AuthorizeAsync(
                 user,
                 [documentId],
                 httpContext,
-                httpContext.RequestAborted);
+                ct);
 
             if (!result.Success)
             {
@@ -268,11 +461,9 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
                     userId,
                     result.Reason);
 
-                return Results.Problem(
-                    statusCode: 403,
-                    title: "Forbidden",
-                    detail: result.Reason ?? "Access denied to document",
-                    type: "https://tools.ietf.org/html/rfc7231#section-6.5.3");
+                return VisualizationAccess.Refused(
+                    VisualizationAccessOutcome.DocumentAccessDenied,
+                    result.Reason ?? "Access denied to document");
             }
 
             _logger?.LogDebug(
@@ -282,9 +473,7 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
 
             // Read on the SOURCE says nothing about the neighbours the similarity search will return.
             // Publishing the obligation is what makes that gap the handler's problem instead of nobody's.
-            PublishRowObligation(httpContext);
-
-            return await next(context);
+            return VisualizationAccess.RequestAllowed(RowObligation());
         }
         catch (Exception ex)
         {
@@ -293,13 +482,38 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
                 documentId,
                 userId);
 
-            return Results.Problem(
-                statusCode: 500,
-                title: "Internal Server Error",
-                detail: "Authorization check failed",
-                type: "https://tools.ietf.org/html/rfc7231#section-6.6.1");
+            return VisualizationAccess.Refused(VisualizationAccessOutcome.AccessCheckFailed, AccessCheckFailedDetail);
         }
     }
+
+    /// <summary>
+    /// Maps a request-level refusal to the response this route has always sent for it (status, title, <c>detail</c>, type).
+    /// </summary>
+    private static IResult ToProblem(VisualizationAccess decision) => decision.Outcome switch
+    {
+        VisualizationAccessOutcome.MissingCallerIdentity or VisualizationAccessOutcome.MissingCallerToken => Results.Problem(
+            statusCode: 401,
+            title: "Unauthorized",
+            detail: decision.Detail,
+            type: "https://tools.ietf.org/html/rfc7235#section-3.1"),
+        VisualizationAccessOutcome.InvalidDocumentId => Results.Problem(
+            statusCode: 400,
+            title: "Bad Request",
+            detail: decision.Detail,
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.1"),
+        VisualizationAccessOutcome.DocumentAccessDenied => Results.Problem(
+            statusCode: 403,
+            title: "Forbidden",
+            detail: decision.Detail,
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.3"),
+
+        // AccessCheckFailed, and fail closed for any outcome the filter does not produce.
+        _ => Results.Problem(
+            statusCode: 500,
+            title: "Internal Server Error",
+            detail: AccessCheckFailedDetail,
+            type: "https://tools.ietf.org/html/rfc7231#section-6.6.1"),
+    };
 
     /// <summary>
     /// True when <paramref name="id"/> is an upload the caller made and it is still held (GitHub #3405).
@@ -331,15 +545,14 @@ public class VisualizationAuthorizationFilter : IEndpointFilter
     }
 
     /// <summary>
-    /// Publishes the per-row obligation the endpoint's fail-closed check asserts on.
+    /// The per-row obligation the endpoint's fail-closed check asserts on; the filter publishes it, the shared method passes it on.
     /// </summary>
-    private void PublishRowObligation(HttpContext httpContext, Guid? uploadId = null) =>
-        httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] = new VisualizationAuthorization
-        {
-            RequiresPerRowDocumentAuthorization = true,
-            Subject = _subject,
-            UploadId = uploadId
-        };
+    private VisualizationAuthorization RowObligation(Guid? uploadId = null) => new()
+    {
+        RequiresPerRowDocumentAuthorization = true,
+        Subject = _subject,
+        UploadId = uploadId
+    };
 
     /// <summary>
     /// Extract documentId from route parameter or endpoint arguments.

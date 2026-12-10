@@ -121,66 +121,33 @@ public static class VisualizationEndpoints
             });
         }
 
-        // Tenant comes from the caller's token, never from the request (task 059). Before that task
-        // this handler read `?tenantId=` and nothing else — no claim was consulted at all — so any
-        // authenticated user could read any tenant's document-relationship graph by editing the URL.
-        // The DocumentRelationshipViewer PCF still sends the parameter; it is now simply ignored,
-        // which is why the property was deleted from VisualizationQueryParameters rather than left
-        // readable.
-        var tenantId = TenantResolution.ResolveTenantId(httpContext.User);
-        if (string.IsNullOrWhiteSpace(tenantId))
-        {
-            return Results.Problem(
-                statusCode: 401,
-                title: "Unauthorized",
-                detail: "Tenant identity ('tid' claim) not found in authentication token.");
-        }
-
-        // `countOnly` is honoured in the RESPONSE, never in the QUERY. The service's count-only fast path
-        // returns a bare `TotalResults` and no nodes — and a count of rows nobody authorized is the same
-        // disclosure as the rows, one bit at a time: on a matter the caller is denied, it answers "how
-        // many documents resemble this one in a matter you cannot open". There is nothing to trim if
-        // nothing is materialised, so the fast path is not taken and the count is computed from the
-        // PERMITTED rows. The saving it existed for is real but not ours to spend here; the latency cost
-        // is recorded in notes/032-authorization-hardening.md.
-        var countOnly = query.CountOnly ?? false;
-
-        // Build visualization options from query parameters
-        var options = new VisualizationOptions
-        {
-            TenantId = tenantId,
-            Threshold = query.Threshold ?? 0.65f,
-            Limit = Math.Clamp(query.Limit ?? 25, 1, 50),
-            Depth = Math.Clamp(query.Depth ?? 1, 1, 3),
-            IncludeKeywords = query.IncludeKeywords ?? true,
-            DocumentTypes = query.DocumentTypes?.ToList(),
-            IncludeParentEntity = query.IncludeParentEntity ?? true,
-            RelationshipTypeFilter = query.RelationshipTypes?.ToList(),
-            CountOnly = false
-        };
-
+        // Tenant comes from the caller's token, never from the request (task 059): checked first in
+        // FindAndAuthorizeRelatedAsync, before the search runs, and answered below with the 401 this handler has always sent.
         try
         {
-            logger.LogInformation(
-                "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
-                documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
-
             // GitHub #3405: the filter recognised this id as the caller's own upload, so compare against the upload's held
-            // embedding. Any other id is a stored document. The rows are authorized below either way.
+            // embedding. Any other id is a stored document. The rows are authorized either way, by the same result phase the
+            // shared method (VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync) runs.
             var uploadId = (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)?.UploadId;
             var callerObjectId = CallerResolution.ResolveObjectId(httpContext.User);
-            var response = uploadId == documentId && !string.IsNullOrWhiteSpace(callerObjectId)
-                ? await visualizationService.GetRelatedToUploadAsync(documentId, callerObjectId, options, cancellationToken)
-                : await visualizationService.GetRelatedDocumentsAsync(documentId, options, cancellationToken);
 
-            response = await AuthorizeRowsAsync(
-                response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
+            var access = await FindAndAuthorizeRelatedAsync(
+                httpContext,
+                documentId,
+                query,
+                (sourceId, options, ct) => uploadId == sourceId && !string.IsNullOrWhiteSpace(callerObjectId)
+                    ? visualizationService.GetRelatedToUploadAsync(sourceId, callerObjectId, options, ct)
+                    : visualizationService.GetRelatedDocumentsAsync(sourceId, options, ct),
+                authorizationService,
+                logger,
+                cancellationToken);
 
-            logger.LogInformation(
-                "[VISUALIZATION] Found related documents: DocumentId={DocumentId}, NodeCount={NodeCount}, EdgeCount={EdgeCount}, Latency={Latency}ms",
-                documentId, response.Nodes.Count, response.Edges.Count, response.Metadata.SearchLatencyMs);
+            if (access.Outcome == VisualizationAccessOutcome.MissingTenantIdentity)
+            {
+                return Results.Problem(statusCode: 401, title: "Unauthorized", detail: access.Detail);
+            }
 
-            return Results.Ok(countOnly ? ToCountOnly(response) : response);
+            return Results.Ok(access.Response);
         }
         catch (FeatureDisabledException ex)
         {
@@ -432,6 +399,79 @@ public static class VisualizationEndpoints
             statusCode: 500,
             title: "Internal Server Error",
             detail: "Authorization context not available.");
+    }
+
+    /// <summary>
+    /// The result phase of <c>GET /related/{documentId}</c>: the ONE implementation, behind both this route's handler and
+    /// <see cref="VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync(HttpContext?, Guid, VisualizationQueryParameters?, Func{Guid, VisualizationOptions, CancellationToken, Task{DocumentGraphResponse}}, CancellationToken)"/>
+    /// (spaarke-ai-platform-consolidation-r1 task 040). In order: the tenant from the caller's token, the options, the search
+    /// (<paramref name="findRelated"/>, called once), the per-neighbour Read check (<see cref="AuthorizeRowsAsync"/>), and the
+    /// <c>countOnly</c> projection of the trimmed graph.
+    /// </summary>
+    /// <remarks>
+    /// Assumes the source document was authorized by the request phase (<c>VisualizationAuthorizationFilter.DecideRequestAsync</c>):
+    /// the route's handler reaches it only past its forcing function, and the shared method only after its own request decision.
+    /// Exceptions from <paramref name="findRelated"/> propagate; the handler maps them to its responses.
+    /// </remarks>
+    /// <returns><see cref="VisualizationAccess.MissingTenantIdentity"/>, or an allowed answer carrying the trimmed graph.</returns>
+    internal static async Task<VisualizationAccess> FindAndAuthorizeRelatedAsync(
+        HttpContext httpContext,
+        Guid documentId,
+        VisualizationQueryParameters query,
+        Func<Guid, VisualizationOptions, CancellationToken, Task<DocumentGraphResponse>> findRelated,
+        IAiAuthorizationService authorizationService,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        // Tenant comes from the caller's token, never from the request (task 059). Before that task
+        // this handler read `?tenantId=` and nothing else — no claim was consulted at all — so any
+        // authenticated user could read any tenant's document-relationship graph by editing the URL.
+        // The DocumentRelationshipViewer PCF still sends the parameter; it is now simply ignored,
+        // which is why the property was deleted from VisualizationQueryParameters rather than left
+        // readable.
+        var tenantId = TenantResolution.ResolveTenantId(httpContext.User);
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            return VisualizationAccess.MissingTenantIdentity;
+        }
+
+        // `countOnly` is honoured in the RESPONSE, never in the QUERY. The service's count-only fast path
+        // returns a bare `TotalResults` and no nodes — and a count of rows nobody authorized is the same
+        // disclosure as the rows, one bit at a time: on a matter the caller is denied, it answers "how
+        // many documents resemble this one in a matter you cannot open". There is nothing to trim if
+        // nothing is materialised, so the fast path is not taken and the count is computed from the
+        // PERMITTED rows. The saving it existed for is real but not ours to spend here; the latency cost
+        // is recorded in notes/032-authorization-hardening.md.
+        var countOnly = query.CountOnly ?? false;
+
+        // Build visualization options from query parameters
+        var options = new VisualizationOptions
+        {
+            TenantId = tenantId,
+            Threshold = query.Threshold ?? 0.65f,
+            Limit = Math.Clamp(query.Limit ?? 25, 1, 50),
+            Depth = Math.Clamp(query.Depth ?? 1, 1, 3),
+            IncludeKeywords = query.IncludeKeywords ?? true,
+            DocumentTypes = query.DocumentTypes?.ToList(),
+            IncludeParentEntity = query.IncludeParentEntity ?? true,
+            RelationshipTypeFilter = query.RelationshipTypes?.ToList(),
+            CountOnly = false
+        };
+
+        logger.LogInformation(
+            "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
+            documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
+
+        var response = await findRelated(documentId, options, cancellationToken);
+
+        response = await AuthorizeRowsAsync(
+            response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
+
+        logger.LogInformation(
+            "[VISUALIZATION] Found related documents: DocumentId={DocumentId}, NodeCount={NodeCount}, EdgeCount={EdgeCount}, Latency={Latency}ms",
+            documentId, response.Nodes.Count, response.Edges.Count, response.Metadata.SearchLatencyMs);
+
+        return VisualizationAccess.RowsAllowed(countOnly ? ToCountOnly(response) : response);
     }
 
     /// <summary>

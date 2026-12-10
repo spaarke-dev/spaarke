@@ -269,7 +269,7 @@ public class PlaybookRunIdentityTests
     private static readonly IReadOnlyDictionary<string, string> SystemEntries = new Dictionary<string, string>
     {
         ["Services/Ai/PlaybookSchedulerJob.cs"] = "scheduled notification runs",
-        ["Services/Ai/AppOnlyAnalysisService.cs"] = "Service Bus document-profile / email-analysis jobs (routed playbook)",
+        ["Services/Ai/AppOnlyAnalysisService.cs"] = "Service Bus document-profile jobs (routed playbook)",
         ["Services/Ai/Insights/InsightsOrchestrator.cs"] = "Service Bus insights-ingest job (routed universal-ingest)",
     };
 

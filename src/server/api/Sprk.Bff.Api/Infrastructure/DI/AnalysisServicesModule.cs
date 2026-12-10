@@ -154,6 +154,17 @@ public static class AnalysisServicesModule
             Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob.DefaultCronSchedule,
             enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName).GetValue("Enabled", true));
 
+        // GitHub #3657 (consolidation-r1 task 043, FR-21) — queues an indexing job, through the same enqueuer, for each document that
+        // has a file and no search-index completion stamp after the grace period (an upload whose index attempt and retry both failed).
+        // Same shape: UNCONDITIONAL, skips the run when AI search is absent; hourly; OFF by default (task 044 turns it on per
+        // environment), kill switch UnindexedDocumentCatchUp:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions.SectionName).GetValue("Enabled", false));
+
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
         // TRULY UNCONDITIONAL like the enqueuer it wraps: the relocator serves the unconditionally mapped
