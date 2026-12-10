@@ -11,7 +11,7 @@ one sent.
 | Item (#4044) | Before | After |
 |---|---|---|
 | 1. Exception text in a pinned-path 502 detail | `ReadPinnedVersionAsync` put `ex.Message` in the detail; so did the row lookup and the metadata read the pinned job runs | None of the three details carries exception text; the exception stays in the structured log (`LogError(ex, ...)`) |
-| 2. Pin checked by version label only | The job re-read the recorded version id (e.g. "1.0") from whatever drive item the row points at when it runs | The payload records the drive item per attachment (`CommunicationPostSendAttachment.DriveItemId`, optional trailing member, default null). At job time, after the container and row checks and before any metadata or byte read, the row's item id must equal the recorded one; otherwise 409 `ATTACHMENT_VERSION_UNAVAILABLE`, the unreadable-pin refusal (the handler already maps a 409 as permanent: poisoned, bell at once, no retries). A pin with no item id (a job queued before this deploy) takes the same refusal: never version-only matching |
+| 2. Pin checked by version label only | The job re-read the recorded version id (e.g. "1.0") from whatever drive item the row points at when it runs | The payload records the drive item per attachment (`CommunicationPostSendAttachment.DriveItemId`, optional trailing member, default null). At job time, after the container and row checks and before any byte read (the tests prove no version or byte read happens; the metadata read is not observable in the harness), the row's item id must equal the recorded one; otherwise 409 `ATTACHMENT_VERSION_UNAVAILABLE`, the unreadable-pin refusal (the handler already maps a 409 as permanent: poisoned, bell at once, no retries). A pin with no item id (a job queued before this deploy) takes the same refusal: never version-only matching |
 | 3. No unit test | The pin was covered only by the integration tests | Tests below |
 
 Files: `CommunicationService.cs` (record member, send records the item it read, payload built with it, the item check, one shared
@@ -100,4 +100,16 @@ send response; same class as #3903. No GitHub issue was filed from this session 
 - Step 9.6 portfolio sync (`/devops-project-sync`) and GitHub filing were skipped: they write to GitHub.
 - `current-task.md` was not rewritten (it is the coordinator's state file; the coordinator edited it while this ran).
 
-rework: none task 022
+
+## Review (adversarial, one pass) and fix — coordinator, 2026-12-10
+
+| # | Class | Finding | Outcome |
+|---|---|---|---|
+| 1 | F1 | The send's own (unpinned) attachment download, in the loop this task edited, still put exception text in its 502 detail (`CommunicationService.cs:5582`). | Fixed: fixed detail text; the log keeps the exception. Test `SendAsync_TheAttachmentDownloadFaults_TheDetailCarriesNoExceptionText_AndTheLogKeepsIt` fails with the old line and passes now. The other sites listed above were added to #3903 (ISS-004). |
+| 2 | K1 | On a redelivery after a partial run, one repointed attachment stops the remaining copies, including unchanged ones; the job reports Success with a warning and no bell. | Known limit: copies were already all-or-nothing and best-effort when a version could not be read (same as the inline rule); this adds one more trigger. Per-attachment refusal would be a behaviour change: owner's call, not taken. |
+| 3 | K2 | Only the item id is compared, not the drive id. | Known limit (recorded above): item ids are unique across drives in practice; the container check runs on the current pointer; a relocated document gets the bell. |
+| 4 | K | Deploy windows: jobs with attachments queued before this deploy are refused (one bell each, as briefed); while old and new instances overlap, an old instance still matches by version only. | Goes in the deploy note. |
+| 5 | F4 | Notes claimed the item check runs before any metadata read; the harness cannot observe the metadata read. | Note corrected (it is proven before any version or byte read). |
+| 6 | nit | The pinned branch's source record omits the item id (unused); an old payload with a null version gets the "no longer the file that was sent" detail. | No action. |
+
+rework: 1 round (F1 #1, F4 #5) task 022

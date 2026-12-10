@@ -112,11 +112,11 @@ Register the meter (make the name constant accessible, as the other telemetry cl
 
 **Description**
 
-Pre-existing and outside this project's scope. Several details and warnings in `CommunicationService.cs` put the exception message into the response or send result: `ArchiveExistingAsync`'s not-configured detail, the send's "Unexpected error" details, the interactive attachment download detail, and the attachment-record and archival warnings. This is the same class as #3903 (messaging-communication-app-r4), so the sites were added there rather than filed as a new issue.
+Pre-existing and outside this project's scope. Several details and warnings in `CommunicationService.cs` put the exception message into the response or send result: `ArchiveExistingAsync`'s not-configured detail, the send's "Unexpected error" details, and the attachment-record and archival warnings. This is the same class as #3903 (messaging-communication-app-r4), so the sites were added there rather than filed as a new issue.
 
 **Entry-points**
 
-- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` (lines as of 6edc0baee4: 461, 1189, 3061, 3469, 5582, 2842, 2950, 3247, 3357)
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` (lines as of 6edc0baee4: 461, 1189, 3061, 3469, 2842, 2950, 3247, 3357; :5582 was fixed in task 022's review round)
 
 **Suggested fix** (if known)
 

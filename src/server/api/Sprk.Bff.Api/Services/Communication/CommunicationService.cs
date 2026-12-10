@@ -5579,7 +5579,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 throw new SdapProblemException(
                     code: "ATTACHMENT_DOWNLOAD_FAILED",
                     title: "Attachment Download Failed",
-                    detail: $"Failed to download document '{itemId}': {ex.Message}",
+                    detail: $"Failed to download document '{itemId}'.",
                     statusCode: 502,
                     extensions: new Dictionary<string, object>
                     {

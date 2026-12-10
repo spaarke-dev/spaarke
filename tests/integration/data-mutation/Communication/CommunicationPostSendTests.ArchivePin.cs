@@ -220,4 +220,23 @@ public partial class CommunicationPostSendTests
         var fault = h.Log.Exceptions.Skip(loggedBefore).Should().ContainSingle("the log keeps the exception").Subject;
         refused.Detail.Should().NotBeNullOrEmpty().And.NotContain(fault.Message);
     }
+
+    [Fact]
+    public async Task SendAsync_TheAttachmentDownloadFaults_TheDetailCarriesNoExceptionText_AndTheLogKeepsIt()
+    {
+        // Review fix: the send's own (unpinned) download, in the same loop as the pinned read, keeps the fault in the log only.
+        const string faultText = "GRAPH-DOWNLOAD-FAULT-TEXT";
+        var request = WithAttachments(AssignTaskShape(defer: false), archiveToSpe: true);
+        var h = Build();
+        h.Spe.Setup(s => s.DownloadFileAsync(SourceDrive, SourceDocuments[0].ItemId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException(faultText));
+
+        var send = () => h.Sut.SendAsync(request, UserContext());
+
+        var refused = (await send.Should().ThrowAsync<SdapProblemException>()).Which;
+        refused.StatusCode.Should().Be(502);
+        refused.Code.Should().Be("ATTACHMENT_DOWNLOAD_FAILED");
+        refused.Detail.Should().NotBeNullOrEmpty().And.NotContain(faultText);
+        h.Log.Exceptions.Should().Contain(e => e.Message == faultText, "the log keeps the exception");
+    }
 }
