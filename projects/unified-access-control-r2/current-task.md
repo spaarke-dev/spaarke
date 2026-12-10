@@ -10,7 +10,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work. |
 | **Live** | Dev BFF **7fc6201c40 (candidate 74 = 73 + master a575733be4)**, started 2026-12-10 04:27:03Z, GATE PASS. Rollback 98b63bd83c (C:/wtdep73). Live carries the specialist spike and rules-engine 1cf9e2560e (not on master): every candidate = live + master. |
-| **#4025** | MERGED 18cfb1ac3c; APPLIED on ACME 03:28Z (provisioning-r1). NEXT: owner go for the dev live apply: `scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1` (dry run, -Apply, -Verify) from a master checkout; then tell rules-engine and onboarding. Rules-engine deletes the 4 OPEN entries at its next master merge. |
+| **#4025** | MERGED 18cfb1ac3c; APPLIED on ACME 03:28Z and dev 04:40Z (verify PASS both). Done. |
 | **#4013** | APPLIED on dev (00:56Z) and on ACME (provisioning-r1, 01:59Z). The dev -Verify fully PASSES with #4025's accessmode-3 script change. |
 | **Candidate 74 (next)** | live 98b63bd83c + master a575733be4: #3999 bff-performance, #4028 Identity.Web 4.16.1 (gate accepted), #4026, #4029, #4027, #4031 (+ #4025 if merged first). The #3999 access review (Opus) is RUNNING. Then the owner's build go, then the deploy go. The gate adds CommunicationPostSend/RagIndexing success and dead-letter counts, 401s, and OBO/MI dependency failures. |
 

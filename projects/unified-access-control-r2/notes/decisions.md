@@ -1383,3 +1383,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **Pre-existing, found in the gate:** SpeContainerMembershipSync's JIT pass has faulted on sprk_ipfamily/sprk_ipright (no sprk_containerid) at every run since 2026-12-08 17:05Z (failed=2 per heartbeat). The #3980 fix covered the resolver, not this pass.
   - Fix ba84e69b3b on fix/membership-sync-ip-tables (C:/wtmsync): use GetSecurableContainerOwnersAsync, plus tests. Two Opus passes running.
   - Also seen: TodoGenerationService logs a missing-attribute exception once a day at 02:00 (3 in 3 days); not yet triaged.
+- **2026-12-10: #4025 APPLIED on dev** on the owner's "Yes apply", with scripts/Remove-ProcessingJobEndUserWritePrivileges.ps1 from a master checkout.
+  - Dry run PASS, then -Apply at 04:40:09–13Z: 6 privileges off the root Spaarke Office Add In User; 544 → 538 on root and all 7 BU copies; nothing added, no depth change.
+  - -Verify PASS (U1–U3). Plain Set-FeatureRolePrivileges -Verify PASS on dev, with no removals pending; the PROCESSINGJOB-4025 and APPONLY-AI-4013 gaps are now live on dev and ACME.
+  - Evidence in the private folder (not committed). Rules-engine, onboarding and provisioning told.
