@@ -130,7 +130,7 @@ describe('usePcfTheme — PCF safety (ADR-022, ADR-012)', () => {
   });
 });
 
-/** All CSS rule text Griffel has inserted into the test document. */
+/** All CSS rule text inserted into the test document (the color-scheme class rules live in one injected style element). */
 function insertedCss(): string {
   return Array.from(document.styleSheets)
     .flatMap(sheet => Array.from(sheet.cssRules).map(rule => rule.cssText))
@@ -138,8 +138,8 @@ function insertedCss(): string {
 }
 
 /**
- * Griffel returns a sequence hash (`___…`) plus atomic classes. The portal node re-merges its classes, so its
- * sequence hash differs from the provider's; the atomic classes are what carry the rule. Select on those.
+ * A selector for the provider's class list. The color-scheme class is static (`sprk-color-scheme-*`); Fluent's own
+ * Griffel classes include a sequence hash (`___…`) that differs on the portal node, so those are skipped.
  */
 function selectorFor(classNames: string): string {
   return (
@@ -152,7 +152,7 @@ function selectorFor(classNames: string): string {
   );
 }
 
-/** True when one of the atomic classes has an inserted rule that sets `color-scheme: <scheme>`. */
+/** True when one of the classes has an inserted rule that sets `color-scheme: <scheme>`. */
 function setsColorScheme(classNames: string, scheme: 'dark' | 'light'): boolean {
   const css = insertedCss();
   return classNames

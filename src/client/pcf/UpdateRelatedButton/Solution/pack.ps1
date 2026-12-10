@@ -10,7 +10,7 @@
 param([switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 
-$version = "1.0.3"
+$version = "1.0.4"
 $solutionName = "UpdateRelatedButtonSolution"
 $controlName = "sprk_Spaarke.Controls.UpdateRelatedButton"
 
@@ -28,7 +28,7 @@ if ((Get-Content -LiteralPath $manifestPath -Raw) -notmatch ('<control [^>]*vers
 if ((Get-Content -LiteralPath $solutionXmlPath -Raw) -notmatch ('<Version>' + [regex]::Escape($version) + '</Version>')) {
     $problems += "solution.xml does not declare <Version>$version</Version>"
 }
-# CONTROL_VERSION in UpdateRelatedButtonApp.tsx is the quoted string '1.0.3'; the minifier keeps it as a
+# CONTROL_VERSION in UpdateRelatedButtonApp.tsx is the quoted string '1.0.4'; the minifier keeps it as a
 # string literal. A bare substring would pass on a longer number such as 11.0.3.
 if (-not (Select-String -LiteralPath $bundlePath -Pattern ('["'']' + [regex]::Escape($version) + '["'']') -Quiet)) {
     $problems += "bundle.js does not contain the CONTROL_VERSION literal '$version' (stale build). Run scripts/Invoke-PcfBuildProd.ps1 -PcfPath src/client/pcf/UpdateRelatedButton and copy out/controls/* to Solution/Controls/$controlName/"

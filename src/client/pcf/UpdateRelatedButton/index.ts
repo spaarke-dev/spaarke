@@ -13,7 +13,7 @@ import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import { FluentProvider } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference } from '@spaarke/ui-components';
+import { PcfThemeHost } from '@spaarke/ui-components/dist/utils/pcfThemeHost';
 import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { UpdateRelatedButtonApp, IUpdateRelatedButtonAppProps } from './UpdateRelatedButtonApp';
 
@@ -21,6 +21,8 @@ export class UpdateRelatedButton implements ComponentFramework.StandardControl<I
   private container: HTMLDivElement;
   private notifyOutputChanged: () => void;
   private context: ComponentFramework.Context<IInputs>;
+  /** Current theme; follows same-tab and cross-tab theme changes and re-renders (FR-06, task 046 review). */
+  private themeHost: PcfThemeHost;
 
   constructor() {
     // Empty constructor
@@ -35,6 +37,7 @@ export class UpdateRelatedButton implements ComponentFramework.StandardControl<I
     this.container = container;
     this.notifyOutputChanged = notifyOutputChanged;
     this.context = context;
+    this.themeHost = new PcfThemeHost(context, () => this.renderControl());
 
     this.renderControl();
   }
@@ -45,7 +48,7 @@ export class UpdateRelatedButton implements ComponentFramework.StandardControl<I
   }
 
   private renderControl(): void {
-    const theme = resolveThemeWithUserPreference(this.context);
+    const theme = this.themeHost.refresh(this.context);
 
     const props: IUpdateRelatedButtonAppProps = {
       buttonLabel: this.context.parameters.buttonLabel?.raw || 'Update Related Records',
@@ -61,7 +64,7 @@ export class UpdateRelatedButton implements ComponentFramework.StandardControl<I
     ReactDOM.render(
       React.createElement(
         FluentProvider,
-        { theme, className: getColorSchemeClassName(), style: { height: '100%', width: '100%' } },
+        { theme, className: getColorSchemeClassName(this.themeHost.isDark), style: { height: '100%', width: '100%' } },
         React.createElement(UpdateRelatedButtonApp, props)
       ),
       this.container
@@ -83,6 +86,7 @@ export class UpdateRelatedButton implements ComponentFramework.StandardControl<I
 
   public destroy(): void {
     // React 16 API per ADR-022 - use unmountComponentAtNode, NOT root.unmount()
+    this.themeHost?.dispose();
     ReactDOM.unmountComponentAtNode(this.container);
   }
 }

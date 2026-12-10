@@ -190,3 +190,15 @@ Matter form, Spaarke Dark, 2026-12-10: Spaarke providers that compute `color-sch
 Each confirmed from Dataverse (solution version equals the ZIP, newest importjob progress 100). Build: commit 11b6c78312, all 18 `build:prod` PASS, no bundled React.
 
 **Live recheck (Matter form, 2026-12-10).** Dark: every Spaarke provider carries `sprk-color-scheme-dark` and computes `dark` — header (`sprk_matternumber`), FormWizardHost, TrackingFieldTrio, Monitor, the three VisualHost charts. The two providers without the class: the Power Apps application shell (Microsoft's, outside any Spaarke host) and the held CommunicationConversationPanel on `sprk_mattername` (root `dark` by its inline style). Light: the same providers carry `sprk-color-scheme-light` and compute `light`. In-app wizard: see SC-3.
+
+**Review (one adversarial pass on 1c0d82b623 + f63b5f7a5c, 2026-12-10).** Fixed in scope:
+- F1: RelatedDocumentCount's theme-wiring suite failed (`Cannot use import statement outside a module`): the new deep `dist/utils/themeStorage` import had no Jest mapper. Added the SemanticSearchControl mapper; both wiring tests now assert the provider's `className` for the stored choice (light and dark).
+- F4 (pre-existing, FR-06 "updates on a theme change"): ScopeConfigEditor and UpdateRelatedButton had no theme listener, so a switch in another tab did not reach them; `_cleanupThemeListener` was never set. Both now use `PcfThemeHost` (init / refresh / dispose) and take the class from the resolved theme. Redeployed: ScopeConfigEditor 1.3.4, UpdateRelatedButton 1.0.4.
+- Dead file `ScopeConfigEditor/components/ScopeEditorShell.tsx` (imported nowhere) deleted.
+- F2 doc drift: the `themeStorage.ts` exports table gains the two new exports; usePcfTheme test comments no longer describe Griffel atomic classes; spec FR-24 lists the ninth guard; pattern header bumped.
+
+Known limits recorded, not fixed:
+- K2: RecordHeader, RecordSection, VisualHost, RelatedDocumentCount and SemanticSearchControl take the class from the stored choice while the theme can be `teamsHighContrastTheme` (Teams high-contrast token). Then the provider says `color-scheme: light` with a high-contrast theme; under OS forced-colors the browser overrides the scheme. Before this change these hosts set no scheme.
+- K1: guard rule 9 does not see an aliased or namespaced `FluentProvider`, a `const P = FluentProvider`, `jsx()`/`h()`, or a class cached in `init`; no PCF uses any of these today. It reports `mergeClasses(…, colorSchemeClassName)` (safe direction).
+- K1: rule 9 scans `src/client/pcf/**` only. Providers inside shared components (UIC DataGrid header and menus, `SprkSidePaneHost`, `PdfHighlightViewer`, AI widgets' `InsightSummaryCard`) are not scanned; no PCF imports any of them today.
+- K2: the class rules are injected into the global `document` once per id; a provider with another `targetDocument` would get the class without the rule (none exists). Changing the rule text later needs a new style id.

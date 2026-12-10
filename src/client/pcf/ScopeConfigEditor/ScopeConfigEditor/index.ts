@@ -19,8 +19,8 @@
 
 import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
-import { FluentProvider, Theme, webLightTheme } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference } from '@spaarke/ui-components';
+import { FluentProvider } from '@fluentui/react-components';
+import { PcfThemeHost } from '@spaarke/ui-components/dist/utils/pcfThemeHost';
 import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { ScopeConfigEditorApp } from './components/ScopeConfigEditorApp';
 import { getApiBaseUrl } from '../../shared/utils/environmentVariables';
@@ -32,8 +32,8 @@ import { getApiBaseUrl } from '../../shared/utils/environmentVariables';
 export class ScopeConfigEditor implements ComponentFramework.ReactControl<IInputs, IOutputs> {
   private _notifyOutputChanged: () => void;
   private _context: ComponentFramework.Context<IInputs>;
-  private _theme: Theme = webLightTheme;
-  private _cleanupThemeListener?: () => void;
+  /** Current theme; follows same-tab and cross-tab theme changes and re-renders (FR-06, task 046 review). */
+  private _themeHost?: PcfThemeHost;
 
   // Output state
   private _updatedValue: string | undefined;
@@ -58,8 +58,8 @@ export class ScopeConfigEditor implements ComponentFramework.ReactControl<IInput
     this._notifyOutputChanged = notifyOutputChanged;
     this._context = context;
 
-    // Resolve initial theme
-    this._theme = resolveThemeWithUserPreference(context);
+    // Resolve the initial theme and follow live theme changes (same tab and other tabs).
+    this._themeHost = new PcfThemeHost(context, () => this._notifyOutputChanged?.());
 
     // Theme is resolved by shared resolveThemeWithUserPreference() which checks
     // localStorage, PCF context, and navbar — OS prefers-color-scheme is NOT consulted (ADR-021).
@@ -75,7 +75,8 @@ export class ScopeConfigEditor implements ComponentFramework.ReactControl<IInput
    */
   public updateView(context: ComponentFramework.Context<IInputs>): React.ReactElement {
     this._context = context;
-    this._theme = resolveThemeWithUserPreference(context);
+    this._themeHost ??= new PcfThemeHost(context, () => this._notifyOutputChanged?.());
+    const theme = this._themeHost.refresh(context);
 
     const fieldValue = context.parameters.fieldValue?.raw ?? '';
 
@@ -103,7 +104,7 @@ export class ScopeConfigEditor implements ComponentFramework.ReactControl<IInput
     // the PCF container — without this, it collapses to content width on new-record forms.
     return React.createElement(
       FluentProvider,
-      { theme: this._theme, className: getColorSchemeClassName(), style: { width: '100%' } },
+      { theme, className: getColorSchemeClassName(this._themeHost.isDark), style: { width: '100%' } },
       appElement
     );
   }
@@ -121,7 +122,7 @@ export class ScopeConfigEditor implements ComponentFramework.ReactControl<IInput
    * Cleanup when the control is removed from the DOM.
    */
   public destroy(): void {
-    this._cleanupThemeListener?.();
+    this._themeHost?.dispose();
   }
 
   // ─────────────────────────────────────────────────────────────────────────

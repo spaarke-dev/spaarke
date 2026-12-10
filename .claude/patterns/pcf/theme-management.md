@@ -1,7 +1,7 @@
 # Theme Management Pattern
 
-> **Last Reviewed**: 2026-12-08
-> **Reviewed By**: spaarke-mda-darkmode-theme-r3 (task 051)
+> **Last Reviewed**: 2026-12-10
+> **Reviewed By**: spaarke-mda-darkmode-theme-r3 (task 051; task 046 D-046)
 > **Status**: Verified
 
 > **Rules**: [`.claude/constraints/theme-consistency.md`](../../constraints/theme-consistency.md) is the single theme rule statement (Light/Dark only, the one resolution rule, sync, placement). This file holds how-to code only; if it seems to disagree, the constraint wins.

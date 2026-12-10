@@ -1,4 +1,4 @@
-$version = "1.3.3"
+$version = "1.3.4"
 $solutionName = "ScopeConfigEditorSolution"
 $controlName = "sprk_Sprk.ScopeConfigEditor"
 
