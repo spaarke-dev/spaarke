@@ -31,4 +31,26 @@ Range reviewed: `4daeab5de8..70e7f32cea` on `ip-r1/task-023b` (slices A and B). 
 - Only the writer creates Decision Records.
 - The readers run as the caller or never see IP records, and the external plane can't reach them. The slice C readers audit is still owed.
 
-## Pass 1 (close path, conditions 1-7): pending
+## Pass 1 (slice B close path), received 2026-12-10: conditions 1-6 hold in code
+
+The probe fails closed: null, partial, faulted, unwired and no-token answers are all 403 before any write. Existing checks run first and `RequireAuthorization()` is kept. The body is limited to the allowed set, and reference ids are read as the caller from fixed tables. The update uses the fixed columns and the server-read version, and the transaction runs update then create. Attribution comes from WhoAmI.
+
+### Fix now
+5. **F3: the call-site guard has more holes.** `IpCloseWriterCallSiteGuardTests.cs:152` exempts `DecisionRecordWriter.cs` from the IP-table check. So `_writerClient.UpdateIfRowVersionMatchesAsync(IpRightTable, ...)` inside the writer, or a table passed as a variable, opens a second Global-Write path on `sprk_ipright` while the guard stays green. A method group `records.CommitIpCloseAsync` with no parenthesis also slips past.
+   - Fix: the IL scan (item 2) must also cover every writer-client `Update*Async` and `AssignAsync` whose table isn't a known non-IP constant, in every holder including `DecisionRecordWriter`, plus delegate references.
+6. **F3: a vacuous assertion.** `IpStageChangeNonRoutineCloseTests.cs:190` uses `GetAttributeValue<EntityReference>("sprk_createdbyperson")?.Id.Should()...`, which skips when the column is absent.
+   - Fix: assert `NotBeNull()` first, so condition 6's second column is proven.
+
+### Also fix (cheap)
+7. **K1: a stray Decision Record at the deterministic id blocks the close.** A record created by an admin gives `IpCloseAlreadyRecorded` and a 409 "reload and try again" forever (`IpStageChange.cs:396`), because the version never moves.
+   - Fix: a distinct code, 500, saying an existing record blocks the close.
+8. **K3: the walls hook can be left empty.** `NonRoutineCloseWallHook` (:463) is empty until task 031.
+   - Fix: add a must-fire placeholder test (for example, one that fails once 031's wall rules exist and the hook is still empty), or file a tracked issue so 031 can't land without filling it. Prefer the test.
+
+### Record (no fix)
+- **K2:** a re-sent close returns 204 even when a direct Dataverse close left no Decision Record (:362). This is the general ADR-002 limit.
+- **K4:** `IpStageChangeFieldSecurityGuardTests.cs:46` returns early while `Entity.xml` isn't in source. It becomes live with task 046 (#3954). Low risk: a secured column would make the writer's update fail closed.
+- **D-129 decider contact:** tracked by slice C.
+
+## Next
+After slice C commits: one fix agent covers items 1-8 in `C:\wt\ip023b`, then send the combined fix range to uac-r2 (re-check of the fix diff only), then merge 023b.
