@@ -2316,6 +2316,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     public const int MaxThreadPostBodyLength = 10_000;
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): <c>true</c> for a regarding type <see cref="PostToRecordThreadAsync"/>
+    /// never files a post under: a secure root no external grant can name (<c>SecureChildLineage.IsNonGrantRoot</c>, the IP family)
+    /// or a table an external caller never reads (<c>SecureChildLineage.NeverExternalTables</c>, the IP right and its children).
+    /// </summary>
+    internal static bool IsNeverAnExternalThreadPostTarget(string regardingEntityType) =>
+        Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(regardingEntityType)
+        || Sprk.Bff.Api.Services.Access.SecureChildLineage.NeverExternalTables.Contains(regardingEntityType);
+
+    /// <summary>
     /// Posts a message to a record's thread AS the resolved external-plane caller (FR-11): ONE <c>sprk_communication</c>
     /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no ACS, no OBO.
     /// The caller (the external route) has already decided the record is in the author's accessible set with Create.
@@ -2353,8 +2362,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         var correlationId = Guid.NewGuid().ToString("D");
 
+        // spaarke-ip-module-r1 task 032 fix (uac-r2 review F4): this is the app-only EXTERNAL-plane post, so a record no external
+        // grant can name is refused HERE, not only by the route's fixed root list: the IP family (SecureChildLineage.NonGrantRoots)
+        // and every table an external caller never reads (NeverExternalTables: the IP right and its children among them). Since
+        // task 032 RegardingLookupMap lists the IP family and right for the internal writers; it is no external allow-list.
         if (string.IsNullOrWhiteSpace(regardingEntityType)
             || !RegardingLookupMap.ContainsKey(regardingEntityType)
+            || IsNeverAnExternalThreadPostTarget(regardingEntityType)
             || regardingId == Guid.Empty)
         {
             throw new SdapProblemException(
