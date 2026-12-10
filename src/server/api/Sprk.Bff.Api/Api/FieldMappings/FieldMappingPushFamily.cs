@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Models.FieldMapping;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using FamilyKind = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges.FamilyKind;
 
 namespace Sprk.Bff.Api.Api.FieldMappings;
@@ -95,6 +96,8 @@ internal static class FieldMappingPushFamily
             pushPayload[change.Key] = change.Wire;
 
         var changes = new List<PushPreviewChange>();
+        var confirmItems = new List<PushConfirmItem>();
+        var tracksLocal = IpFieldOwnership.TracksLocalFields(input.TargetEntity);
         var notWritten = new List<PushFieldMappingsError>();
         var skippedNoWrite = 0;
 
@@ -163,6 +166,7 @@ internal static class FieldMappingPushFamily
                             childPayload[change.Key] = change.Wire;
                     }
 
+                    var localValues = new List<FieldMappingPushLocalFields.PreviewValue>();
                     foreach (var change in childPlanned)
                     {
                         var column = change.Rule.TargetField;
@@ -170,6 +174,15 @@ internal static class FieldMappingPushFamily
                         var (from, same) = isLookup
                             ? CurrentLookup(row, column, change.LookupId)
                             : Current(row, column, change.Wire);
+
+                        // Task 035: what the local-field decision needs of this value (the apply computes the same token).
+                        if (tracksLocal)
+                        {
+                            localValues.Add(new FieldMappingPushLocalFields.PreviewValue(
+                                column.ToLowerInvariant(), from, change.To, same,
+                                FieldMappingPushLocalFields.TokenFor(child.Id, column, row, isLookup, change.Wire)));
+                        }
+
                         if (same)
                             continue;
 
@@ -184,9 +197,14 @@ internal static class FieldMappingPushFamily
                         });
                     }
 
+                    // Task 035 (FR-13, FR-20): a field edited on the right is not listed as a change; it is a Confirm item.
+                    var childConfirm = tracksLocal
+                        ? FieldMappingPushLocalFields.SplitPreview(child.Id, child.Name, row, localValues, childChanges)
+                        : [];
+
                     // Task 022 fix round 4 (the mapping-source rule): the same question the apply asks before it writes. A child
                     // the apply would not write is not listed with values; it is returned with its code instead.
-                    if (childChanges.Count > 0
+                    if (childChanges.Count + childConfirm.Count > 0
                         && await input.SourceGate.RefusalForChildAsync(input.TargetEntity, child.Id, childPayload, ct).ConfigureAwait(false) is { } refusal)
                     {
                         notWritten.Add(new PushFieldMappingsError
@@ -201,6 +219,7 @@ internal static class FieldMappingPushFamily
                     // Task 080: listed only for a child the apply would write (as the apply reports it).
                     emailDocumentSkips.AddRange(childSkips);
                     changes.AddRange(childChanges);
+                    confirmItems.AddRange(childConfirm);
                 }
             }
         }
@@ -215,6 +234,7 @@ internal static class FieldMappingPushFamily
             SkippedCount = 0,
             Preview = true,
             Changes = changes.ToArray(),
+            ConfirmItems = tracksLocal ? confirmItems.ToArray() : null,
             Errors = notWritten.ToArray(),
             SkippedNoWriteCount = skippedNoWrite,
             Truncated = input.Truncated,
@@ -298,14 +318,14 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>The id in a bind value <c>/{entitySet}({id})</c>.</summary>
-    private static Guid? LookupIdOf(string? bindValue)
+    internal static Guid? LookupIdOf(string? bindValue)
     {
         var open = bindValue?.LastIndexOf('(') ?? -1;
         var close = bindValue?.LastIndexOf(')') ?? -1;
         return open >= 0 && close > open && Guid.TryParse(bindValue![(open + 1)..close], out var id) ? id : null;
     }
 
-    private static string TextOf(object? wire) => wire switch
+    internal static string TextOf(object? wire) => wire switch
     {
         null => string.Empty,
         bool flag => flag ? "true" : "false",
@@ -327,6 +347,8 @@ internal static class FieldMappingPushFamily
         var idColumn = $"{targetEntity}id";
         var columns = FieldMappingPushLookups.SourceSelectColumns(planned.Select(p => p.Rule.TargetField), attributes)
             .Append(idColumn)
+            // Task 035: a right's list of local fields rides along on the same read (as the caller).
+            .Concat(IpFieldOwnership.TracksLocalFields(targetEntity) ? [IpFieldOwnership.LocalFieldsColumn] : [])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var result = new Dictionary<Guid, Dictionary<string, JsonElement>>();
@@ -346,7 +368,7 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>What a lookup column holds now (its display name, else its id), and whether it already names the new record.</summary>
-    private static (string? From, bool Same) CurrentLookup(Dictionary<string, JsonElement>? row, string column, Guid? newId)
+    internal static (string? From, bool Same) CurrentLookup(Dictionary<string, JsonElement>? row, string column, Guid? newId)
     {
         var property = FieldMappingPushLookups.LookupValueProperty(column);
         string? raw = null;
@@ -364,7 +386,7 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>What a plain column holds now (its formatted text, else its value), and whether it already equals what a rule would write.</summary>
-    private static (string? From, bool Same) Current(Dictionary<string, JsonElement>? row, string column, object? wire)
+    internal static (string? From, bool Same) Current(Dictionary<string, JsonElement>? row, string column, object? wire)
     {
         JsonElement? value = row is not null && row.TryGetValue(column, out var found) && found.ValueKind != JsonValueKind.Null ? found : null;
         string? label = row is not null

@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.FieldMapping;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 using RecordFamilyCaller = Sprk.Bff.Api.Services.Dataverse.RecordFamilyCaller;
 using RecordFamilyEdges = Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges;
 using RecordFamilyMember = Sprk.Bff.Api.Services.Dataverse.RecordFamilyMember;
@@ -889,6 +890,7 @@ public static class FieldMappingEndpoints
             // Step 4: For each child, apply mapping rules and update
             var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
             var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            var confirmList = new List<PushConfirmItem>();
             var (updatedCount, failedCount, skippedCount, errors, fieldResults) = await ApplyMappingsToChildRecordsAsync(
                 sourceGate,
                 dataverseService,
@@ -911,7 +913,10 @@ public static class FieldMappingEndpoints
                 emailDocumentSkippedColumns: emailDocumentSkips,
                 // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
                 writableAmong: (ids, token) => CallerWritableAmongAsync(
-                    probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token));
+                    probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token),
+                // Task 035: the local fields the person confirmed, and where the ones kept are reported.
+                confirmedOverwrites: request.ConfirmedOverwrites,
+                confirmItems: confirmList);
 
             // Task 080: each column a rule did not write on at least one email-document child is named once (the column only).
             sourceRuleWarnings = [.. sourceRuleWarnings, .. emailDocumentSkips.Select(EmailDocumentMappingTargets.SkipWarning)];
@@ -947,6 +952,7 @@ public static class FieldMappingEndpoints
                 Warnings = sourceRuleWarnings,
                 SkippedRuleCount = skippedRuleCount,
                 OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
+                ConfirmItems = IpFieldOwnership.TracksLocalFields(request.TargetEntity) ? [.. confirmList] : null,
             });
         }
         catch (Exception ex)
@@ -1565,7 +1571,9 @@ public static class FieldMappingEndpoints
         CallerRecordAccessProbe? lockedWriteProbe = null,
         ISet<string>? writtenTargets = null,
         ISet<string>? emailDocumentSkippedColumns = null,
-        Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null)
+        Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
+        IReadOnlyCollection<PushConfirmedOverwrite>? confirmedOverwrites = null,
+        IList<PushConfirmItem>? confirmItems = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -1745,6 +1753,46 @@ public static class FieldMappingEndpoints
                              .ToList())
                 {
                     updatePayload.Remove(key);
+                }
+
+                // Task 035 (FR-13, FR-20): on a table that tracks local fields (a right) a field edited on the record itself is NOT
+                // overwritten: it stays, and the push returns a Confirm item with the old and new value. A field the person confirmed is
+                // written in this same write and becomes inherited (the list is rewritten with it). Every other table: untouched.
+                if (updatePayload.Count > 0 && IpFieldOwnership.TracksLocalFields(targetEntity))
+                {
+                    var localGate = await FieldMappingPushLocalFields.GateAsync(
+                        callerQuery, appOnlyEntities, targetEntity, childRecordId, updatePayload, confirmedOverwrites,
+                        callerSystemUserId, ct, logger);
+                    if (localGate.Failure is { } unreadable)
+                    {
+                        failed++;
+                        errors.Add(new PushFieldMappingsError { RecordId = childRecordId, Error = unreadable });
+                        continue;
+                    }
+
+                    foreach (var kept in localGate.DroppedKeys)
+                    {
+                        updatePayload.Remove(kept);
+                        var keptColumn = FieldMappingPushLocalFields.ColumnOfKey(kept);
+                        for (var i = 0; i < recordFieldResults.Count; i++)
+                        {
+                            if (string.Equals(recordFieldResults[i].TargetField, keptColumn, StringComparison.OrdinalIgnoreCase)
+                                && recordFieldResults[i].Status == FieldMappingStatus.Mapped)
+                            {
+                                recordFieldResults[i] = recordFieldResults[i] with
+                                {
+                                    Status = FieldMappingStatus.Skipped,
+                                    ErrorMessage = FieldMappingPushLocalFields.KeptLocalMessage,
+                                    RecordId = childRecordId,
+                                };
+                            }
+                        }
+                    }
+
+                    if (updatePayload.Count > 0 && localGate.ListChanged)
+                        updatePayload[IpFieldOwnership.LocalFieldsColumn] = localGate.NewList;
+                    foreach (var item in localGate.Confirm)
+                        confirmItems?.Add(item);
                 }
 
                 if (updatePayload.Count > 0)

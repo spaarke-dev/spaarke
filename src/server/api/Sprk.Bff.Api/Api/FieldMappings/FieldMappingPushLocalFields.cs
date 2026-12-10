@@ -1,0 +1,206 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.FieldMappings.Dtos;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
+
+namespace Sprk.Bff.Api.Api.FieldMappings;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 035 (FR-13, FR-20): how a family push treats the fields of a right that were edited on the right itself
+/// (local). The decision is <see cref="IpFieldOwnership.DecidePush"/>, the one owner; this class is the push's side of it: it reads the
+/// right's list and current values AS THE CALLER, builds the candidates from the payload the push would write, and turns the decision
+/// into the columns to drop from that payload, the Confirm items to return and the list to write with it.
+/// </summary>
+/// <remarks>
+/// <para><b>Never silent.</b> A local field is kept unless the person confirmed it: the confirmation names the record, the column and
+/// the <see cref="PushConfirmItem.Token"/> of the item they were shown, which hashes the old and the new value, so a value that changed
+/// since the preview is asked about again. A confirmed field is written in the same PATCH that removes it from the list, so a right never
+/// holds the family's value while still marked local.</para>
+/// <para><b>Additive.</b> Only a table that tracks local fields (<see cref="IpFieldOwnership.TracksLocalFields"/>, the right) is touched;
+/// every other consumer of the push (matter, project, event, document) runs exactly as before, and the new request and response members
+/// are optional.</para>
+/// <para><b>As the caller (ADR-002; wave rule).</b> The reads go through the caller's impersonated query and the write stays the push's own
+/// write as the caller; nothing here writes. The list column is the server's: <c>sprk_localfields</c> is writer-only, so no mapping rule
+/// reaches it and only this class adds it to a payload. Ids and column names only are logged, never a value (ADR-015).</para>
+/// </remarks>
+internal static class FieldMappingPushLocalFields
+{
+    /// <summary>The fixed text of a child whose list of local fields could not be read. Names no record and no value.</summary>
+    internal const string UnreadableMessage = "Not written: the record could not be checked for fields edited on it, so it was left unchanged.";
+
+    /// <summary>The fixed text on a result for a field kept because it was edited on the record.</summary>
+    internal const string KeptLocalMessage = "Kept: this field was edited on this record; confirm to overwrite it with the family's value.";
+
+    private const string BindSuffix = "@odata.bind";
+
+    /// <summary>The column a payload key writes: a bind key without its suffix, lower case.</summary>
+    internal static string ColumnOfKey(string key) =>
+        (key.EndsWith(BindSuffix, StringComparison.Ordinal) ? key[..^BindSuffix.Length] : key).ToLowerInvariant();
+
+    internal static bool IsBind(string key) => key.EndsWith(BindSuffix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The confirmation token of one value: it binds record, column, the value the field holds now and the value the push would write
+    /// (as the same two texts the preview and the apply both compute). Opaque to the client.
+    /// </summary>
+    internal static string TokenFor(Guid recordId, string column, Dictionary<string, JsonElement>? row, bool isLookup, object? wire)
+    {
+        var current = string.Empty;
+        if (row is not null
+            && row.TryGetValue(isLookup ? FieldMappingPushLookups.LookupValueProperty(column) : column, out var value)
+            && value.ValueKind != JsonValueKind.Null)
+        {
+            current = value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.GetRawText();
+        }
+
+        var next = isLookup
+            ? FieldMappingPushFamily.LookupIdOf(wire as string)?.ToString("D") ?? string.Empty
+            : FieldMappingPushFamily.TextOf(wire);
+        var text = $"{recordId:D}\n{column.ToLowerInvariant()}\n{current}\n{next}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..24];
+    }
+
+    /// <summary>The right's stored list from a row read as the caller; <c>null</c> when it holds none.</summary>
+    internal static string? StoredList(Dictionary<string, JsonElement>? row) =>
+        row is not null && row.TryGetValue(IpFieldOwnership.LocalFieldsColumn, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    // ── The preview: the same decision, nothing written ──────────────────────────────────────────────────────────────
+
+    /// <summary>One value the preview computed for a child: the column, what it holds, what the family would write, and its token.</summary>
+    internal sealed record PreviewValue(string Column, string? Old, string? New, bool Same, string Token);
+
+    /// <summary>
+    /// Splits one child's would-be changes into the ones a push writes and the Confirm items (<see cref="IpFieldOwnership.DecidePush"/>
+    /// with nothing confirmed). <paramref name="changes"/> is edited in place: a local field's change is removed from it.
+    /// </summary>
+    internal static List<PushConfirmItem> SplitPreview(
+        Guid recordId, string? name, Dictionary<string, JsonElement>? row, IReadOnlyList<PreviewValue> values, List<PushPreviewChange> changes)
+    {
+        var decision = IpFieldOwnership.DecidePush(
+            StoredList(row), null, values.Select(v => new IpFieldOwnership.Candidate(v.Column, v.Old, v.New, v.Same)));
+        var kept = decision.Confirm.Select(c => c.Column).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        changes.RemoveAll(c => kept.Contains(c.Column));
+        return
+        [
+            .. decision.Confirm.Select(c => new PushConfirmItem
+            {
+                RecordId = recordId,
+                Name = name,
+                Column = c.Column,
+                Old = c.Old,
+                New = c.New,
+                Token = values.First(v => string.Equals(v.Column, c.Column, StringComparison.OrdinalIgnoreCase)).Token,
+            }),
+        ];
+    }
+
+    // ── The apply ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>What the apply does about local fields for one child.</summary>
+    /// <param name="Failure">Not <c>null</c>: the child could not be checked and is not written (fail closed); the fixed text.</param>
+    /// <param name="DroppedKeys">Payload keys not to write: local fields the person did not confirm.</param>
+    /// <param name="Confirm">The Confirm items for what was kept.</param>
+    /// <param name="ListChanged">A confirmed field becomes inherited: the list is written in the same PATCH.</param>
+    /// <param name="NewList">The list to write when <paramref name="ListChanged"/>; <c>null</c> clears it.</param>
+    internal sealed record Gate(
+        string? Failure, IReadOnlyList<string> DroppedKeys, IReadOnlyList<PushConfirmItem> Confirm, bool ListChanged, string? NewList)
+    {
+        internal static Gate Failed { get; } = new(UnreadableMessage, [], [], false, null);
+    }
+
+    /// <summary>
+    /// Decides one child's payload: reads the child's list and the current value of every column in <paramref name="payload"/> as the
+    /// caller, then asks <see cref="IpFieldOwnership.DecidePush"/>. With no reader, an unreadable child or a failed read the answer is
+    /// <see cref="Gate.Failed"/>: the child is not written (a push never overwrites what it could not check).
+    /// </summary>
+    internal static async Task<Gate> GateAsync(
+        IImpersonatedCommunicationQuery? query,
+        IGenericEntityService? entities,
+        string targetEntity,
+        Guid childId,
+        IReadOnlyDictionary<string, object?> payload,
+        IReadOnlyCollection<PushConfirmedOverwrite>? confirmed,
+        Guid callerSystemUserId,
+        CancellationToken ct,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
+    {
+        if (query is null || entities is null)
+            return Gate.Failed;
+
+        Dictionary<string, JsonElement>? row;
+        try
+        {
+            var idColumn = $"{targetEntity}id";
+            var set = await entities.GetEntitySetNameAsync(targetEntity, ct).ConfigureAwait(false);
+            var columns = new List<string> { idColumn, IpFieldOwnership.LocalFieldsColumn };
+            if (RecordFamilyReader.NameColumnOf(targetEntity) is { } nameColumn)
+                columns.Add(nameColumn);
+            columns.AddRange(payload.Keys.Select(k =>
+                IsBind(k) ? FieldMappingPushLookups.LookupValueProperty(ColumnOfKey(k)) : ColumnOfKey(k)));
+
+            var rows = await query.QueryAsync(
+                set,
+                $"$select={string.Join(',', columns.Distinct(StringComparer.OrdinalIgnoreCase))}&$filter={idColumn} eq {childId:D}&$top=1",
+                callerSystemUserId, ct).ConfigureAwait(false);
+            row = rows.FirstOrDefault(r => r.TryGetValue(idColumn, out var id)
+                                           && id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var rowId) && rowId == childId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex, "Field-mapping push: the local-field check of {Table} {RecordId} could not read the record", targetEntity, childId);
+            return Gate.Failed;
+        }
+
+        if (row is null)
+            return Gate.Failed;
+
+        var candidates = new List<IpFieldOwnership.Candidate>();
+        var keyOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        var tokenOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, wire) in payload)
+        {
+            var column = ColumnOfKey(key);
+            var isLookup = IsBind(key);
+            var (from, same) = isLookup
+                ? FieldMappingPushFamily.CurrentLookup(row, column, FieldMappingPushFamily.LookupIdOf(wire as string))
+                : FieldMappingPushFamily.Current(row, column, wire);
+            var next = isLookup ? FieldMappingPushFamily.LookupIdOf(wire as string)?.ToString("D") : FieldMappingPushFamily.TextOf(wire);
+            candidates.Add(new IpFieldOwnership.Candidate(column, from, next, same));
+            keyOf[column] = key;
+            tokenOf[column] = TokenFor(childId, column, row, isLookup, wire);
+        }
+
+        // Only a confirmation that echoes the token of what is there NOW counts: a changed value is asked about again.
+        var confirmedColumns = (confirmed ?? [])
+            .Where(c => c.RecordId == childId
+                        && tokenOf.TryGetValue(c.Column.Trim().ToLowerInvariant(), out var token)
+                        && string.Equals(token, c.Token, StringComparison.Ordinal))
+            .Select(c => c.Column.Trim().ToLowerInvariant())
+            .ToList();
+
+        var decision = IpFieldOwnership.DecidePush(StoredList(row), confirmedColumns, candidates);
+        var written = decision.Write.Select(c => c.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        var name = RecordFamilyReader.NameColumnOf(targetEntity) is { } nc
+                   && row.TryGetValue(nc, out var n) && n.ValueKind == JsonValueKind.String
+            ? n.GetString()
+            : null;
+
+        return new Gate(
+            null,
+            [.. keyOf.Where(k => !written.Contains(k.Key)).Select(k => k.Value)],
+            [
+                .. decision.Confirm.Select(c => new PushConfirmItem
+                {
+                    RecordId = childId, Name = name, Column = c.Column, Old = c.Old, New = c.New, Token = tokenOf[c.Column],
+                }),
+            ],
+            decision.ListChanged,
+            decision.NewList);
+    }
+}
