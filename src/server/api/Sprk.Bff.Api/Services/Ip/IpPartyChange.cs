@@ -32,6 +32,19 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// that class's problem and refusal helpers. <i>Cost of doing nothing:</i> a party row's order, share or period can be written to a
 /// value the rules refuse (two inventors with one order, a share over 100, an ownership ending before it starts) and the effective
 /// inventors and current owners (task 026) read it wrongly.</para>
+/// <para><b>Known limits of the order check (uac-r2 review of task 035, decided: documented, not closed here).</b>
+/// (1) <i>Concurrent changes.</i> The order rule reads the right's other links, then this row is written conditionally on THIS
+/// row's version only. Two changes to two different rows of one right (or a change racing a create), checked at the same moment,
+/// can each pass against the other's old state and both land, leaving two links with one order. The version check cannot see the
+/// other row, and Dataverse holds no uniqueness constraint on the order. A re-read after the write was considered and not built:
+/// it can only report the duplicate after it has landed (it cannot undo it; a compensating write is a second, equally racy write
+/// that can lose a user's edit), and it does not close the window for the other writer. A uniqueness constraint in Dataverse would
+/// close it; that is a schema decision for the owner. The effect is bounded: two inventors share an order until one is changed
+/// (the rule refuses the next change that meets it); no value is lost. (2) <i>Partial visibility.</i> The siblings are read as the caller
+/// (<see cref="CallerSiblings"/>), so a link the caller's Read does not reach is not in the check, and an order held only by such
+/// a link passes. Reading them as the application would answer (through a refusal) about rows the caller may not see, which the
+/// module never does (ADR-002, owner's E1 pattern). A right's links follow the right's access, so a caller who may change a
+/// link normally reads its siblings. The create path's sibling reader has both limits too (<see cref="IpRuleRow.PartySiblings"/>).</para>
 /// <para>ADR-010: a static class; no DI registration. ADR-015: ids and codes are logged, never a value.</para>
 /// </remarks>
 internal static class IpPartyChange
@@ -249,7 +262,8 @@ internal static class IpPartyChange
     /// <summary>
     /// <see cref="IpPartyRules.PartySiblings"/> as the caller (<paramref name="user"/>'s own client): one query of the inventor links
     /// whose right (or family) is the one given. A failed, malformed or paged answer (more rows than one page) is <c>null</c>, so the
-    /// rule that asked fails closed. A link the caller cannot read is not seen (the caller's own reading, as every IP read here).
+    /// rule that asked fails closed. A link the caller cannot read is not seen (the caller's own reading, as every IP read here): a
+    /// known limit of the order check, as is the race between two checks at the same moment (see the class remarks).
     /// </summary>
     internal static IpPartyRules.PartySiblings CallerSiblings(IDataverseUserClient user)
     {

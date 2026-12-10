@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// <remarks>
 /// <para><b>Never silent.</b> A local field is kept unless the person confirmed it: the confirmation names the record, the column and
 /// the <see cref="PushConfirmItem.Token"/> of the item they were shown, which hashes the old and the new value, so a value that changed
-/// since the preview is asked about again. A confirmed field is written in the same PATCH that removes it from the list, so a right never
+/// since the preview is asked about again (a stale-confirm guard, not an authorization: see <see cref="TokenFor"/>). A confirmed field is written in the same PATCH that removes it from the list, so a right never
 /// holds the family's value while still marked local.</para>
 /// <para><b>Additive.</b> Only a table that tracks local fields (<see cref="IpFieldOwnership.TracksLocalFields"/>, the right) is touched;
 /// every other consumer of the push (matter, project, event, document) runs exactly as before, and the new request and response members
@@ -47,6 +47,15 @@ internal static class FieldMappingPushLocalFields
     /// The confirmation token of one value: it binds record, column, the value the field holds now and the value the push would write
     /// (as the same two texts the preview and the apply both compute). Opaque to the client.
     /// </summary>
+    /// <remarks>
+    /// <b>What the token is, and is not (uac-r2 review of task 035).</b> It is an UNKEYED hash (SHA-256, no secret) of the record, the
+    /// column and the old and new values, so anyone who knows those four can compute it; it is not a signature and not a credential.
+    /// It grants nothing: a confirmed overwrite is written as the CALLER (the push's own write), so Dataverse still checks the caller's
+    /// Write on the record and the column, and the person could write the value without a token. Its one job is to be a STALE-CONFIRM
+    /// guard: a confirmation counts only while the field still holds the old value shown and the family still gives the new value
+    /// shown, so a value that changed since the preview is asked about again. Do not rely on it for authorization, and do not add a
+    /// secret to it: nothing here is a trust boundary.
+    /// </remarks>
     internal static string TokenFor(Guid recordId, string column, Dictionary<string, JsonElement>? row, bool isLookup, object? wire)
     {
         var current = string.Empty;

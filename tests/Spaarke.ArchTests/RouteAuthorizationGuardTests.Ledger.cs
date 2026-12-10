@@ -2824,12 +2824,13 @@ public partial class RouteAuthorizationGuardTests
             + "written) until the Decision Record path is decided."),
         new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/party", "ChangePartyAsync", "IDataverseUserClient",
             new[] { "IpPartyChange.ApplyAsync" },
-            "spaarke-ip-module-r1 task 035 (DEF-6; owner E1 typed change): the shape is refused before any I/O (IpPartyChange.cs:82 ParseChange: the order, share, "
+            "spaarke-ip-module-r1 task 035 (DEF-6; owner E1 typed change): the shape is refused before any I/O (IpPartyChange.cs:95 ParseChange: the order, share, "
             + "owner and period columns of an inventor link or ownership row only; the right and the family are refused by name); the stored row is read AS THE "
-            + "CALLER through IDataverseUserClient (IpPartyChange.cs:162; a 403 or 404 is the one 404); the party rules run on the row as it will be, reading the "
-            + "right's other inventor links as the caller (IpPartyChange.cs:189 IpPartyRules.CheckAsync, :254 CallerSiblings; an unreadable or paged list is a refusal, "
-            + "never an empty one); the one write is the caller's own PATCH through IDataverseUserClient (IpPartyChange.cs:228), conditional on the version read, "
-            + "so Dataverse decides Write on the row and Read on the owner it binds."),
+            + "CALLER through IDataverseUserClient (IpPartyChange.cs:175; a 403 or 404 is the one 404); the party rules run on the row as it will be, reading the "
+            + "right's other inventor links as the caller (IpPartyChange.cs:202 IpPartyRules.CheckAsync, :268 CallerSiblings; an unreadable or paged list is a refusal, "
+            + "never an empty one; a link the caller cannot read is not in the order check, a known limit); the one write is the caller's own PATCH through "
+            + "IDataverseUserClient (IpPartyChange.cs:241), conditional on the version read, so Dataverse decides Write and Append on the row and AppendTo on the "
+            + "organisation or contact it binds (the owner is bound as the caller, so AppendTo is checked on it, not Read, as on create)."),
         new HandlerDecision("POST /api/v1/child-records/{table}", "CreateAsync", "IDataverseUserClient", Array.Empty<string>(),
             "Task 147 r1 (G5): every check is asked AS THE CALLER through IDataverseUserClient — WhoAmI first (a caller it "
             + "cannot name is the single 403, ontology task 046; ChildRecordEndpoints.RefusalResult, reached from ChildRecordEndpoints.cs:205 CreateAsync), the payload mapped with the "

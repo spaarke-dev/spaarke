@@ -138,7 +138,11 @@ public record PushConfirmItem
     /// <summary>What the family would write, as text; null when it would be cleared.</summary>
     public string? New { get; init; }
 
-    /// <summary>Opaque. Echo it back with the confirmation: it binds the confirmation to exactly these old and new values.</summary>
+    /// <summary>
+    /// Opaque. Echo it back with the confirmation: it binds the confirmation to exactly these old and new values. A stale-confirm
+    /// guard only (an unkeyed hash of record, column, old and new value): it is not a credential and grants nothing, since the
+    /// overwrite is written as the caller and Dataverse checks their Write.
+    /// </summary>
     public string Token { get; init; } = string.Empty;
 }
 
