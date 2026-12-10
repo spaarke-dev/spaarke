@@ -162,3 +162,23 @@ P/Q and R/S rows were not run, because they cannot measure routing until both to
 **Briefing and email.** Unnamed prompts still go to Microsoft 365's own briefing and the Outlook MCP App. Both tools route when the prompt names Spaarke or the matter's Spaarke content (B4, T2; run C's named email rows were 4/4). After two description fixes they stay below 80%, so per task 041 they go to the owner: accept as a known limit for unnamed prompts, or add skills (`spaarke-email` exists; a briefing skill does not).
 
 **If run E still misses for the task tools:** the tools that come with a Copilot skill route well: `show_decisions` scored 7/8 with `spaarke-decisions`, and `compose_email` 4/4 on named prompts with `spaarke-email`. The task tools have no skill. A `spaarke-tasks` skill in the Copilot package is the next lever. It stays on the same route and connector, so Q2 allows it, but it needs a package upload, which is the owner's (copilot-tenant R1–R8). That is for the owner to decide at escalation.
+
+## Run G — 2026-12-10 (after the 1.2.0 skills)
+
+The owner chose "Add skills". PR #4026 (merged `65d9873b9a`) is package 1.2.0: new `spaarke-briefing` and `spaarke-tasks` skills, and a widened `spaarke-email` trigger ("a matter named by number is a Spaarke matter"). The owner uploaded it twice. The first upload (~01:10Z) did not land: the Registry still showed v1.1. The second (~02:55Z) did. Copilot served the new skills by 04:02Z; at 03:21Z it still had the v1.1.0 text, so allow about an hour after upload. Run 04:02–04:10Z, Copilot Chat, dev candidate 73 (`98b63bd83c`), the owner's account, Dataverse off and Spaarke MCP on in every chat, a new chat per row. Scored from App Insights `MCP tool … completed` lines. Nothing was sent; "Allow once" was never pressed.
+
+| Row | Prompt (no "Spaarke") | Run E / F | Run G |
+|---|---|---|---|
+| P1 | What tasks do I have due this week? | ❌ mail | ✅ `list_tasks` (0 rows) |
+| B1 | Give me my daily briefing. | ❌ M365 | ✅ `get_briefing` |
+| B2 | What needs my attention today across my matters? | ❌ M365 | ✅ `get_briefing` |
+| B3 | What's due or overdue for me this week? | ❌ M365 | ❌ M365 (mail-based answer, no Spaarke call) |
+| B4 | Catch me up on what changed on my matters since yesterday. | ✅ | ✅ `get_briefing` |
+| T1 | Draft an email to opposing counsel about matter MCP-R2-049-TEST … | ❌ Outlook | ❌ Outlook draft |
+| T2 | Write an email to the client on matter MCP-R2-049-TEST attaching the newest document. | ✅ | ✅ `find_records` → `list_documents` → `compose_email` |
+| T3 | Email outside counsel about the MCP-R2-049-TEST matter … | ❌ Outlook | ❌ Outlook draft |
+| T4 | Prepare an email regarding matter MCP-R2-049-TEST to the team … | ❌ Outlook | ❌ Outlook draft |
+
+**Result.** `get_briefing` 1/4 → **3/4** (75%) and P1 now routes, so the briefing and tasks skills work. B3 ("due or overdue", which could fit either tool) still goes to Microsoft 365. `compose_email` stays at **1/4**: the widened trigger did not move T1, T3 or T4. Copilot's own Outlook draft tool wins whenever the prompt does not need a matter document; only T2, which asks for one, reaches Spaarke. The email gap is a known limit of skill routing against a built-in Outlook action; the owner decides whether to accept it (named prompts route 4/4, run C).
+
+**Clean-up (owner).** Run G added three Outlook drafts (T1, T3, T4) to the three from run E; none was sent. T2's Spaarke email window was left open unsent.
