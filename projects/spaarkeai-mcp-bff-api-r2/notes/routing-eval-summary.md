@@ -186,3 +186,18 @@ The owner chose "Add skills". PR #4026 (merged `65d9873b9a`) is package 1.2.0: n
 **"From Spaarke" wording (2026-12-10, candidate 74 `7fc6201c40`).** The owner proposed training users to say "send from Spaarke". The three run G misses, re-run with that wording at 04:31–04:34Z (new chat each, Dataverse off, nothing sent), all routed: T1s, T3s and T4s each logged `spaarke_find_records` then `spaarke_compose_email` (outcome ok) and opened the Spaarke email window. **3/3.**
 
 **Decision (task 041 close-out).** `compose_email` on email prompts that name neither Spaarke nor a matter document is a **known limit**: Copilot's own Outlook draft action wins (run G 1/4 after two description fixes and a skill). Email prompts that say "from Spaarke" route 3/3 here and 4/4 in run C. User guidance: ask Copilot to "send it from Spaarke" (or "draft a Spaarke email") for matter email. Optional follow-up, not started: check whether Spaarke's email capture files a sent Outlook email to the matter by the matter number in its subject, which would make a miss harmless. B3 ("due or overdue") going to Microsoft 365 is accepted the same way; "in Spaarke" routes it.
+
+## Run H — 2026-12-10 (the four tools not re-run since run C)
+
+05:06–05:37Z, Copilot Chat, dev candidate 74 (`7fc6201c40`), package 1.2.0, the owner's account, Dataverse off and Spaarke MCP on in every chat (checked per chat), a new chat per row. Rows C1–C8, E1–E8, K1–K8, M1–M8 from `routing-eval-C.md`. "Allow once" was never pressed: a consent prompt for the expected write tool counts as a pick, so no run or analysis was started and the L and N follow-ups have nothing to read (not run). Read tools scored from App Insights `MCP tool … completed` lines; write tools from the consent prompt on the page (a refused consent logs no call).
+
+| Tool | Run C | Run H | Target met | Rows |
+|---|---|---|---|---|
+| `get_portfolio` | 6/8 | **8/8** | ✅ | C1–C8 each logged `get_portfolio` (C3, a run C miss to Dataverse, now routes) |
+| `search_documents` | 4/8 | 4/8 | ❌ known limit | E5–E8 (say Spaarke) ✅. E1–E4 (don't) → Microsoft 365 OneDrive/SharePoint search, as in run C |
+| `run_playbook` | 4/8 | **5/8** | ❌ (63%) | K2, K4, K6, K7, K8 → `spaarke_run_playbook` consent prompt (after find_records, list_playbooks, list_documents). K1 ("contract review playbook"), K3 ("NDA review playbook") and K5 ("a Spaarke playbook") listed the matter and the playbooks, then asked which playbook to run: no consent prompt |
+| `start_analysis` | 5/8 | **7/8** | ✅ (88%) | M1, M3–M8 → `spaarke_start_analysis` consent prompt. M2 ("Analyse the .eml document") analysed the email inline |
+
+**Reading.** `get_portfolio` and `start_analysis` now pass. `search_documents` misses only unnamed prompts, the same Microsoft 365 pattern the owner accepted for email ("from Spaarke" / "in Spaarke" wording). `run_playbook`'s three misses are not wrong routing: each prompt names no specific JPS playbook, so Copilot found the matter, listed the playbooks and asked the person to choose before starting a run. K1 and K3 name a "contract review" or "NDA review" playbook, which under D-209 is a legal playbook document, not a JPS playbook.
+
+Runs A and B (≈10 and ≈15 tools) were never run separately; runs C–H cover every model-visible tool.
