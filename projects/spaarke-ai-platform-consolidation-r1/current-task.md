@@ -31,3 +31,15 @@
 - Tell mcp-r2 before changing `spaarke_run_playbook` arguments or `sprk_playbookrun` columns. Agree `Services/Intake/**` changes with intake-pipeline-r1.
 - Never open accelerator `answer-key/` folders or real NDAs.
 - Each node-engine caller move needs a parity test first.
+
+## Checkpoint 2026-12-08 (owner restarting the machine)
+Last commit: 446013817e. Nothing pushed; PR #3944 open, ready, waiting for the owner's merge go given in the main session (a relayed go is not accepted).
+
+Done since Wave 1 (local commits): 020, 021, 022, 025, 032, 040, 041, 060.
+Waiting on the owner: #3944 merge; 042's five lookup choices (notes/task-042-notes.md; recommended picks stand).
+
+Interrupted mid-task (agents stopped for the restart; their edits are UNCOMMITTED and untested on disk, so resume by re-launching the task with "continue from the uncommitted files and your notes"):
+- 033 (delete both email settings; owner said delete regardless): EmailProcessingOptions.cs, appsettings.template.json, six docs (sdap-document-processing-architecture.md, sprk_document-search-index-lifecycle.md, AI-DEPLOYMENT-GUIDE.md, COMMUNICATION-DEPLOYMENT-GUIDE.md, CONFIGURATION-MATRIX.md, rag-indexing-configuration.md), notes/task-033-notes.md. Left: link validation, BFF build and tests, in-repo ArchTests, commit.
+- 043 (index retry plus catch-up sweep, including the owner's profile-after-index rule): PostUploadIndexingEnqueuer.cs, AnalysisServicesModule.cs, RelocatedFileIndexing.cs, ProfilePartyNames.cs, new Services/Ai/Jobs/UnindexedDocumentCatchUpJob.cs, new tests Issue3657_PostUploadIndexRetryTests.cs and Issue3657_UnindexedDocumentCatchUpTests.cs, notes/task-043-notes.md. It stopped while updating its tests.
+- Leftover build folders C:\code_files\art033 and art043 can be deleted.
+Stat-only (empty diff, ignore): NodeEngineCallerRatchetTests.cs, VisualizationAuthorizationSharedMethodTests.cs, Issue3655_RecordsIndexOneWriterTests.cs.
