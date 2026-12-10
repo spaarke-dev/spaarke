@@ -1488,3 +1488,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The rules Official import hold is lifted (owner go in their session).
 - **2026-12-10: PR #4052** (test-only): the OrganizationMembershipReadTests junction-fault control uses the default timeout (a flake ebilling reported). Awaiting CI and the owner's merge go.
 - **2026-12-10: rules Official release 2027.Q1-full-draft imported on DEV** (11:18:21Z, owner go in rules-engine's session, after the candidate 75 GATE PASS). Verified read-only here: the ruleset and the bundle storedfile are owned by the Spaarke Product Content Owners team; the team has 0 members. The re-post returns alreadyApplied. No rules.evaluate enqueue yet; the smoke test is a separate owner OK.
+- **2026-12-10: IP 023 round 3** (29757160ec..df88bba4df) ACCEPTED on a diff-only re-check, so 023b may merge into the IP work branch.
+  - F4: refuse RequestName other than Update, related records or keys on either entity, and extra Parameters, before sending.
+  - F3: the guard is keyed by signature, with a declared-once rule across nested types and proven probes.
+  - K2: record-based rollback; without a record it needs -IncludePreExisting.
+  - Slice C K2: the reword is accepted (030 makes it atomic).
+  - The K4 proof (one real close on DEV) is still owed after deploy.
