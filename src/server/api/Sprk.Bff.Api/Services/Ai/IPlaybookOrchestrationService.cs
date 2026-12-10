@@ -777,6 +777,15 @@ public record PlaybookRunStatus
     public string? FailureCode { get; init; }
 
     /// <summary>
+    /// FR-15 (spaarke-ai-platform-consolidation-r1 task 031): why the run-row read rule returned the durable record to THIS request's caller
+    /// (<see cref="PlaybookRuns.PlaybookRunReadGrant.None"/> for a run this request holds in memory). A reader that checks the starter itself
+    /// (the detached runner's read) accepts a non-starter on this value only, never on a status the engine did not decide that way. Internal,
+    /// so never part of a response body.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal PlaybookRuns.PlaybookRunReadGrant ReadGrant { get; init; }
+
+    /// <summary>
     /// spaarkeai-mcp-bff-api-r2 #3615: why a failed run failed, as one word of <see cref="PublicContracts.PlaybookFailureCategories"/>
     /// (<c>configuration</c>, <c>transient</c>, <c>access</c>, <c>input</c>, <c>unknown</c>). Purely additive: <c>null</c>, so absent from
     /// the body, unless the run failed. Never exception text (NFR-07).

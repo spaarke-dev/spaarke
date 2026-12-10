@@ -51,6 +51,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.PlaybookRuns;
 public sealed class PlaybookRunEveryKindTests
 {
     private const string CallerOid = "0a5e0030-0000-4000-8000-000000000030";
+
+    /// <summary>Task 031: the store's owner reads take the request's principal (the run-row read rule, FR-15), not an oid string.</summary>
+    private static readonly ClaimsPrincipal Caller = new(new ClaimsIdentity([new Claim("oid", CallerOid)], "Test"));
     private const string TraceId = "trace-task-030";
 
     private const int EngineKind = (int)PlaybookRunKind.Engine;
@@ -365,9 +368,9 @@ public sealed class PlaybookRunEveryKindTests
         await store.WriteRunAsync(SystemRecord(engineRun) with { PlaybookId = _playbookId }, CancellationToken.None);
         await store.WriteRunAsync(SystemRecord(codedRun) with { Kind = PlaybookRunKind.Coded, BindingId = Guid.NewGuid() }, CancellationToken.None);
 
-        (await store.GetOwnedRunAsync(engineRun, CallerOid, CancellationToken.None)).Should().BeNull();
-        (await store.GetOwnedRunLinkAsync(engineRun, CallerOid, CancellationToken.None)).Should().BeNull();
-        (await store.GetOwnedCodedRunAsync(codedRun, CallerOid, CancellationToken.None)).Should().BeNull();
+        (await store.GetOwnedRunAsync(engineRun, Caller, CancellationToken.None)).Should().BeNull();
+        (await store.GetOwnedRunLinkAsync(engineRun, Caller, CancellationToken.None)).Should().BeNull();
+        (await store.GetOwnedCodedRunAsync(codedRun, Caller, CancellationToken.None)).Should().BeNull();
         (await Engine(_records, systemRunsOn: true).GetRunStatusAsync(engineRun, CancellationToken.None)).Should().BeNull(
             "the REST status read answers it as an unknown run");
     }
@@ -385,7 +388,7 @@ public sealed class PlaybookRunEveryKindTests
         });
         var store = new PlaybookRunRecordStore(_records);
 
-        (await store.GetOwnedRunAsync(legacy, CallerOid, CancellationToken.None))!.TriggerSource.Should().Be(PlaybookRunTriggerSource.Person);
+        (await store.GetOwnedRunAsync(legacy, Caller, CancellationToken.None))!.TriggerSource.Should().Be(PlaybookRunTriggerSource.Person);
         PlaybookRunRecordStore.ReadTriggerSource(new Entity(PlaybookRunRecordStore.RunEntity)).Should().Be(PlaybookRunTriggerSource.Person);
         PlaybookRunRecordStore.ReadTriggerSource(new Entity(PlaybookRunRecordStore.RunEntity) { [PlaybookRunRecordStore.TriggerSourceColumn] = new OptionSetValue(42) })
             .Should().Be(PlaybookRunTriggerSource.Person);
