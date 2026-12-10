@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -157,8 +157,11 @@
 
     <!-- Microsoft Identity (CRITICAL - must be 3.x or higher) -->
     <!-- Identity.Web 3.8.2+ fixes CVE-2025-32016; requires Identity.Client >= 4.70.0 -->
-    <PackageReference Include="Microsoft.Identity.Client" Version="4.87.0" />
-    <PackageReference Include="Microsoft.Identity.Web" Version="4.14.2" />
+    <!-- Identity.Web 4.16.1 fixes GHSA-699m-v2jh-245p (#4006; nothing in 4.0.0-4.15.0 is patched).
+         Its Certificateless package needs Identity.Client >= 4.90.1, so the direct MSAL pin moves with it (here and in
+         Spaarke.Dataverse). -->
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.90.1" />
+    <PackageReference Include="Microsoft.Identity.Web" Version="4.16.1" />
     <!-- Certificateless supplies ManagedIdentityClientAssertion (ADR-028 A4 / auth-v4 task 020).
          It already resolved TRANSITIVELY via Microsoft.Identity.Web, so this reference costs no
          publish size — it is declared because we now use the type DIRECTLY, and a direct dependency
@@ -166,8 +169,8 @@
          float it and break the build for a non-obvious reason. Version pinned in lockstep with the
          other Identity.Web packages. BFF ONLY — Spaarke.Dataverse declares the contract and must
          gain no package reference (LayerDependencyTests FR-14). -->
-    <PackageReference Include="Microsoft.Identity.Web.Certificateless" Version="4.14.2" />
-    <PackageReference Include="Microsoft.Identity.Web.MicrosoftGraph" Version="4.14.2" />
+    <PackageReference Include="Microsoft.Identity.Web.Certificateless" Version="4.16.1" />
+    <PackageReference Include="Microsoft.Identity.Web.MicrosoftGraph" Version="4.16.1" />
     <!-- MimeKit 4.15.1: fixes CVE-2026-30227 (CRLF injection in SMTP envelope address) -->
     <PackageReference Include="MimeKit" Version="4.17.0" />
     <PackageReference Include="MsgReader" Version="6.1.0" />

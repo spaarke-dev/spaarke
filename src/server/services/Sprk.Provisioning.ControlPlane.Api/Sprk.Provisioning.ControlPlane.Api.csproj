@@ -65,7 +65,7 @@
          Version pinned to BFF's Microsoft.Identity.Web 4.14.2 line to keep
          a single auth stack version across services. Api-side ONLY — the
          Worker host has no auth surface. -->
-    <PackageReference Include="Microsoft.Identity.Web" Version="4.14.2" />
+    <PackageReference Include="Microsoft.Identity.Web" Version="4.16.1" />
     <!-- GHSA-846f-f764-76mx (HIGH, published 2026-10-13): Microsoft.Identity.Web 4.14.2 brings
          System.Security.Cryptography.Pkcs 10.0.10 transitively (<= 10.0.12 is vulnerable). Pin the patched
          10.0.13; the pin also flows to the Tests and LoadTests projects that reference this one. -->
