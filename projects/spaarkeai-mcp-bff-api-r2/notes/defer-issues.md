@@ -492,3 +492,11 @@ GitHub issues: D-024-1 #3208, D-024-2 #3209 (filed by the main session).
 - **Found:** 2026-12-06, sizing the owner-requested daily cap. The dev workspace was capped by hand (4 GB/day); `infrastructure/bicep/modules/monitoring.bicep` sets retention but no `dailyQuotaGb`, so every other environment is uncapped.
 - **Owner:** customer-provisioning-orchestration-r1 (its stacks). Not edited here.
 - **Status:** filed as #3833 (https://github.com/spaarke-dev/spaarke/issues/3833).
+
+## F5 — A stalled TL;DR model call uses up the whole Daily Briefing render → #4063
+- **Found:** routing run D, B2 (2026-12-08 05:29Z): `spaarke_get_briefing` answered `briefing.timeout` at 27.0 s. Reviewed 2026-12-10.
+- **Evidence (App Insights, dev, 2026-12-02..10):** 20 calls, 19 ok (p50 4.3 s, max 17.5 s), 1 timeout. In the timeout, collect took 15.5 s (first Dataverse query 8.5 s cold) and the single TL;DR call to gpt-4o-mini hung 11.5 s until the budget cut it. That call took 0.8–1.9 s in all 19 other calls.
+- **Cause:** `DailyBriefingNarrator.CallLlmStructuredAsync` had no limit of its own, so a stalled answer waited for the SDK network timeout (minutes).
+- **Fix (in scope):** each TL;DR attempt is limited to 6 s and tried once more; both stalled → `TimeoutException` → the route's existing 500 / the tool's `briefing.failed`. Caller cancellation unchanged. Regression: `tests/integration/regression/Issue4063_BriefingTldrAttemptTimeoutTests.cs`. Branch `fix/mcp-r2-briefing-tldr-attempt-timeout`.
+- **Known limit (not fixed):** the cold first Dataverse query after idle (4–10 s) is why first briefings take 13–17 s. Dataverse-side.
+- **Status:** filed as #4063 (https://github.com/spaarke-dev/spaarke/issues/4063).

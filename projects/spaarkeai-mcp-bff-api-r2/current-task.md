@@ -13,9 +13,9 @@
 
 ## Active: task 043 Dev E2E (in-progress, started 2026-12-10 ~11:40Z)
 - Task file: `tasks/043-dev-e2e-chat-cowork.poml`. Rigor STANDARD (testing tag: Step 9.5 runs if any code changes). Account: owner's (test user password not enterable; same deviation as routing runs). Dev candidate 75 `a1af4ab364` (GATE PASS 11:13Z).
-- Done (14:10Z): `notes/e2e-dev.md` written; all 4 widgets PASS in Chat and Cowork, dark and light, except Chat-light compose screenshot (grey capture; re-take). Keyboard checked for briefing, search, compose. **Next:** re-take Chat-light compose; ask owner the 2 questions; then F5.
+- Done (14:12Z): `notes/e2e-dev.md` written; all 4 widgets PASS in Chat and Cowork, dark and light; keyboard checked for briefing, search, compose. Pane reset to desktop. **Open:** owner's 2 questions (Allow once for write tools on MCP-R2-049-TEST; kill switch live vs ADR-032 tests), then close 043.
 - Owner questions to batch: press "Allow once" for write tools on MCP-R2-049-TEST in Chat; kill switch live (App Service setting) or covered by ADR-032 tests.
-- After 043: owner asked to review and fix F5 (briefing timeout).
+- F5 in progress (#4063): cause = TL;DR model call stalled 11.5 s + cold Dataverse 8.5 s. Fix in worktree `C:\wtf5`, branch `fix/mcp-r2-briefing-tldr-attempt-timeout` (from master dd59a17117): `DailyBriefingNarrator` 6 s per attempt + 1 retry, TimeoutException after both; regression `tests/integration/regression/Issue4063_BriefingTldrAttemptTimeoutTests.cs`. Next: build + tests, publish-size delta, PR, then dev deploy via uac-r2 with owner go.
 
 ## Task 041: CLOSED 2026-12-10 (owner "Yes record and close 041"; D-041-close)
 - Scores so far: get_matter_summary 7/8 ✅ (run E); list_tasks 7/8 ✅, create_task 8/8 ✅ (run F, after the F6 fix #4017). Run D: list_playbooks 7/8, get_matter_finance 2/2, get_portfolio 1/1.
