@@ -326,6 +326,14 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
         => Session(target).ListRoleCopiesAsync(rootRoleId, cancellationToken);
 
     /// <inheritdoc/>
+    public Task<SecureSetupTableMetadata?> GetTableMetadataAsync(SecureRecordSetupTarget target, string logicalName, CancellationToken cancellationToken)
+        => Session(target).GetTableMetadataAsync(logicalName, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupPrivilegeDefinition>> FindPrivilegesByNameAsync(SecureRecordSetupTarget target, IReadOnlyCollection<string> names, CancellationToken cancellationToken)
+        => Session(target).FindPrivilegesByNameAsync(names, cancellationToken);
+
+    /// <inheritdoc/>
     public Task RemoveTeamMembersAsync(SecureRecordSetupTarget target, Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken cancellationToken)
         => Session(target).RemoveTeamMembersAsync(teamId, userIds, cancellationToken);
 }
@@ -709,6 +717,53 @@ internal sealed class SecureRecordSetupWebApi
                 "&$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value",
                 "Reading the role's copies", ct).ConfigureAwait(false))
             .Select(Role).ToArray();
+
+    /// <summary>
+    /// H7b External Collaborators: the same two reads scripts/Set-ExternalCollaboratorRole.ps1 makes — the table row by a
+    /// LogicalName filter (none = no such table) for its OwnershipType, then its Privileges with their type and depths.
+    /// </summary>
+    internal async Task<SecureSetupTableMetadata?> GetTableMetadataAsync(string logicalName, CancellationToken ct)
+    {
+        var rows = await GetValuesAsync(
+                $"EntityDefinitions?$select=LogicalName,OwnershipType&$filter=LogicalName eq '{Literal(logicalName)}'",
+                $"Reading table {logicalName}", ct).ConfigureAwait(false);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+        using var response = await SendAsync(HttpMethod.Get, $"EntityDefinitions(LogicalName='{Literal(logicalName)}')/Privileges", null, ct)
+            .ConfigureAwait(false);
+        EnsureSuccess(response, $"Reading {logicalName}'s privileges");
+        using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
+        var privileges = Values(document.RootElement)
+            .Select(p => new SecureSetupPrivilegeDefinition(Id(p, "PrivilegeId"), Text(p, "Name") ?? string.Empty,
+                Text(p, "PrivilegeType") ?? string.Empty, Bool(p, "CanBeBasic"), Bool(p, "CanBeLocal"), Bool(p, "CanBeDeep"),
+                Bool(p, "CanBeGlobal")))
+            .ToArray();
+        // An ownership value that is not a string is kept as empty, so it never reads as OrganizationOwned (fail closed).
+        return new SecureSetupTableMetadata(logicalName, Text(rows[0], "OwnershipType") ?? string.Empty, privileges);
+    }
+
+    /// <summary>H7b External Collaborators: <c>privileges</c> by exact name, with the <c>In</c> filter the script uses.</summary>
+    internal async Task<IReadOnlyList<SecureSetupPrivilegeDefinition>> FindPrivilegesByNameAsync(IReadOnlyCollection<string> names, CancellationToken ct)
+    {
+        if (names.Count == 0)
+        {
+            return [];
+        }
+        var list = string.Join(",", names.Select(n => $"'{Literal(n)}'"));
+        return (await GetAllValuesAsync(
+                "privileges?$select=privilegeid,name,canbebasic,canbelocal,canbedeep,canbeglobal" +
+                $"&$filter=Microsoft.Dynamics.CRM.In(PropertyName='name',PropertyValues=[{list}])",
+                "Reading privileges by name", ct).ConfigureAwait(false))
+            .Select(p => new SecureSetupPrivilegeDefinition(Id(p, "privilegeid"), Text(p, "name") ?? string.Empty, string.Empty,
+                Bool(p, "canbebasic"), Bool(p, "canbelocal"), Bool(p, "canbedeep"), Bool(p, "canbeglobal")))
+            .ToArray();
+    }
+
+    /// <summary>A boolean column; anything but JSON true reads as false (a depth is never assumed grantable).</summary>
+    private static bool Bool(JsonElement e, string property)
+        => e.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.True;
 
     // ------------------------------------------------------------ writes
 

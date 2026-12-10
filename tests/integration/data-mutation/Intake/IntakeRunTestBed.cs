@@ -67,7 +67,7 @@ internal sealed class IntakeRunTestBed
     public int ClassifyCalls;
     public int TextReads;
 
-    public IntakeRunTestBed(int requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
+    public IntakeRunTestBed(int? requestType = 100000000, double confidence = 0.93, int? intakeStage = IntakeRequestStages.Submitted)
     {
         Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Callback((JobContract job, CancellationToken _) => { lock (Enqueued) { Enqueued.Add(job); } })
@@ -79,9 +79,14 @@ internal sealed class IntakeRunTestBed
 
         var request = new Entity(IntakeRunStore.RequestEntity, RequestId)
         {
-            [IntakeRunStore.RequestType] = new OptionSetValue(requestType),
             [IntakeRunStore.RequestChannel] = new OptionSetValue(IntakeChannels.FrontDoor),
         };
+        if (requestType is { } type)
+        {
+            // Null: an untyped request ("Let Spaarke classify"), whose sprk_requesttype is empty.
+            request[IntakeRunStore.RequestType] = new OptionSetValue(type);
+        }
+
         if (intakeStage is { } stage)
         {
             request[IntakeRunStore.RequestIntakeStage] = new OptionSetValue(stage);
@@ -446,6 +451,12 @@ internal sealed class InMemoryDataverse
     public Func<IntakeRunState, IReadOnlyDictionary<string, object>, Exception?>? RunWriteHook { get; set; }
 
     /// <summary>
+    /// Runs before every conditional update (any table) is compared and applied, with its table and id: a test can change the row here (a
+    /// concurrent writer), so the caller's version is stale and the update answers <see cref="DBConcurrencyException"/> as Dataverse does.
+    /// </summary>
+    public Action<string, Guid>? BeforeConditionalUpdate { get; set; }
+
+    /// <summary>
     /// The calling identity the platform stamps as <c>createdby</c> on every create that does not carry one (task 015: the NDA harness
     /// checks who created a row it finds at one of its ids). Null (the default) stamps nothing, as before.
     /// </summary>
@@ -547,6 +558,7 @@ internal sealed class InMemoryDataverse
         Mock.Setup(s => s.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
             {
+                BeforeConditionalUpdate?.Invoke(table, id);
                 Apply(table, id, version, fields);
                 return Task.CompletedTask;
             });

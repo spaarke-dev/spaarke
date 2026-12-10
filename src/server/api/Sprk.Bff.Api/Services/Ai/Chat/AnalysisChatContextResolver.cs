@@ -13,10 +13,10 @@ namespace Sprk.Bff.Api.Services.Ai.Chat;
 /// Resolution steps (R2-020 — replaces the stub from R1):
 ///   1. Check Redis cache (ADR-009 — cache key: <c>chat-context:{tenantId}:{analysisId}</c>).
 ///   2. On cache miss: query Dataverse for the <c>sprk_analysisoutput</c> record,
-///      the related <c>sprk_analysisplaybook</c>, active scopes, and entity record.
+///      the related <c>sprk_analysisplaybook</c>, and entity record.
 ///   3. Map <c>sprk_playbookcapabilities</c> integers to <see cref="InlineActionInfo"/>
 ///      using the static <see cref="CapabilityToActionMap"/> dictionary.
-///   4. Resolve commands via <see cref="DynamicCommandResolver"/> and scope search guidance.
+///   4. Resolve commands via <see cref="DynamicCommandResolver"/>.
 ///   5. Build <see cref="AnalysisChatContextResponse"/> and store in Redis with a
 ///      30-minute absolute TTL before returning.
 ///
@@ -234,9 +234,8 @@ public class AnalysisChatContextResolver
     ///   Step 1: Query <c>sprk_analysisoutput</c> → get playbook lookup + source file + container
     ///   Step 2: Query <c>sprk_analysisplaybook</c> → get capabilities, name, description
     ///   Step 3: Query entity/matter record for entity-specific context
-    ///   Step 4: Query active scopes for capabilities, search guidance, and metadata
-    ///   Step 5: Resolve dynamic command catalog via DynamicCommandResolver
-    ///   Step 6: Assemble the full AnalysisChatContextResponse
+    ///   Step 4: Resolve dynamic command catalog via DynamicCommandResolver
+    ///   Step 5: Assemble the full AnalysisChatContextResponse
     /// </summary>
     private async Task<AnalysisChatContextResponse?> ResolveFromDataverseAsync(
         string analysisId,
@@ -392,26 +391,7 @@ public class AnalysisChatContextResolver
             }
 
             // =================================================================
-            // Step 4: Query active scopes for capabilities, search guidance, metadata
-            // =================================================================
-            string? searchGuidance = null;
-            AnalysisScopeMetadata? scopeMetadata = null;
-
-            try
-            {
-                var scopeResult = await QueryActiveScopesAsync(ct);
-                searchGuidance = scopeResult.SearchGuidance;
-                scopeMetadata = scopeResult.Metadata;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex,
-                    "Failed to query active scopes for analysis {AnalysisId}; continuing without scope data",
-                    analysisId);
-            }
-
-            // =================================================================
-            // Step 5: Resolve dynamic command catalog
+            // Step 4: Resolve dynamic command catalog
             // =================================================================
             IReadOnlyList<CommandEntry>? commands = null;
 
@@ -437,7 +417,7 @@ public class AnalysisChatContextResolver
             }
 
             // =================================================================
-            // Step 6: Assemble the full response
+            // Step 5: Assemble the full response
             // =================================================================
             var analysisContext = new AnalysisContextInfo(
                 AnalysisId: analysisId,
@@ -456,14 +436,12 @@ public class AnalysisChatContextResolver
                 InlineActions: inlineActions,
                 KnowledgeSources: [],
                 AnalysisContext: analysisContext,
-                Commands: commands,
-                SearchGuidance: searchGuidance,
-                ScopeMetadata: scopeMetadata);
+                Commands: commands);
 
             _logger.LogInformation(
-                "Analysis context resolved for {AnalysisId}: playbook={PlaybookName}, actions={ActionCount}, commands={CommandCount}, hasSearchGuidance={HasSearchGuidance}",
+                "Analysis context resolved for {AnalysisId}: playbook={PlaybookName}, actions={ActionCount}, commands={CommandCount}",
                 analysisId, playbookName, inlineActions.Count,
-                commands?.Count ?? 0, searchGuidance is not null);
+                commands?.Count ?? 0);
 
             return response;
         }
@@ -582,81 +560,6 @@ public class AnalysisChatContextResolver
             "invoice" => "sprk_invoice",
             _ => entityType
         };
-    }
-
-    // =========================================================================
-    // Private: Scope Queries
-    // =========================================================================
-
-    /// <summary>
-    /// Queries active <c>sprk_scope</c> records for search guidance and metadata.
-    ///
-    /// Returns the first non-empty <c>sprk_searchguidance</c> value found and
-    /// the metadata from the first active scope. Only active scopes (statecode = 0)
-    /// are included.
-    /// </summary>
-    private async Task<(string? SearchGuidance, AnalysisScopeMetadata? Metadata)> QueryActiveScopesAsync(
-        CancellationToken ct)
-    {
-        var query = new QueryExpression("sprk_scope")
-        {
-            ColumnSet = new ColumnSet(
-                "sprk_name",
-                "sprk_description",
-                "sprk_searchguidance",
-                "sprk_focusarea",
-                "sprk_capabilities"),
-            Criteria = new FilterExpression
-            {
-                Conditions =
-                {
-                    new ConditionExpression("statecode", ConditionOperator.Equal, 0) // Active only
-                }
-            }
-        };
-
-        var results = await _entityService.RetrieveMultipleAsync(query, ct);
-
-        string? searchGuidance = null;
-        AnalysisScopeMetadata? metadata = null;
-
-        foreach (var entity in results.Entities)
-        {
-            var scopeName = entity.GetAttributeValue<string>("sprk_name");
-            var scopeDescription = entity.GetAttributeValue<string>("sprk_description");
-            var scopeGuidance = entity.GetAttributeValue<string>("sprk_searchguidance");
-            var scopeFocusArea = entity.GetAttributeValue<string>("sprk_focusarea");
-
-            // Take the first non-empty search guidance
-            if (searchGuidance is null && !string.IsNullOrWhiteSpace(scopeGuidance))
-            {
-                searchGuidance = scopeGuidance;
-            }
-
-            // Take the first scope as primary metadata
-            if (metadata is null && !string.IsNullOrWhiteSpace(scopeName))
-            {
-                metadata = new AnalysisScopeMetadata(
-                    ScopeId: entity.Id.ToString(),
-                    ScopeName: scopeName,
-                    Description: scopeDescription,
-                    FocusArea: scopeFocusArea);
-            }
-
-            // If we have both, no need to continue iterating
-            if (searchGuidance is not null && metadata is not null)
-            {
-                break;
-            }
-        }
-
-        _logger.LogDebug(
-            "Queried {ScopeCount} active scopes: hasSearchGuidance={HasGuidance}, hasMetadata={HasMetadata}",
-            results.Entities.Count,
-            searchGuidance is not null,
-            metadata is not null);
-
-        return (searchGuidance, metadata);
     }
 
     // =========================================================================

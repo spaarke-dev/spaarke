@@ -1419,6 +1419,10 @@ public class ExternalDocumentNarrowingGuardTests
             "values built here), only while the request has no intake stage.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MakeCurrentRunAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): the sprk_currentrun lookup (to a run), built here.",
+        // Owner decision 2026-12-10: the request type an untyped request's run inferred, only while the request's type is empty.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteInferredRequestTypeAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the one sprk_requesttype option (a literal key, value from the run's token map), " +
+            "only while the request has no type, conditioned on the row version.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",

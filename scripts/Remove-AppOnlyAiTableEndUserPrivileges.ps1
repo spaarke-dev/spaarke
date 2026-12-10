@@ -1,10 +1,10 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    uac-r2: align app-only AI table privileges with app-only access. Removes, from the ROOT copy of Spaarke Basic User and
-    Spaarke Core User, exactly eight Read privileges on sprk_playbookrun, sprk_playbooknoderun, sprk_AIChatMessage and
-    sprk_AIChatSummary, verifies every inherited business-unit copy by read-back, then checks the union of roles. Dry run by
-    default; -WhatIf is supported.
+    uac-r2: align app-only AI table privileges with app-only access. Removes, from the ROOT copy of Spaarke Basic User,
+    Spaarke Core User and (where the environment has it) Spaarke Internal Contact User (Workforce), exactly twelve Read
+    privileges on sprk_playbookrun, sprk_playbooknoderun, sprk_AIChatMessage and sprk_AIChatSummary, verifies every inherited
+    business-unit copy by read-back, then checks the union of roles. Dry run by default; -WhatIf is supported.
 
 .DESCRIPTION
     WHY. These tables are written and read only by the app, so end users need no privilege on them.
@@ -18,15 +18,27 @@
     sprk_AIChatContextMap is a configuration table and is out of scope. The source-controlled role files carry the same change;
     tests/Spaarke.ArchTests/AppOnlyAiTableRoleGuardTests.cs keeps them that way.
 
-    THE EIGHT REMOVALS (closed list; nothing else is ever removed or added):
-      Spaarke Basic User   prvReadsprk_playbooknoderun   (Global)
-      Spaarke Basic User   prvReadsprk_playbookrun       (Global)
-      Spaarke Basic User   prvReadsprk_AIChatMessage     (Deep)
-      Spaarke Basic User   prvReadsprk_AIChatSummary     (Deep)
-      Spaarke Core User    prvReadsprk_playbooknoderun   (Global)
-      Spaarke Core User    prvReadsprk_playbookrun       (Global)
-      Spaarke Core User    prvReadsprk_AIChatMessage     (Deep)
-      Spaarke Core User    prvReadsprk_AIChatSummary     (Deep)
+    ENVIRONMENT-ONLY ROLE (uac-r2 review F1 of spaarke-ai-platform-consolidation-r1 task 031, 2026-12-10). On DEV the role
+    Spaarke Internal Contact User (Workforce) holds Read (Global) on the four tables. It is not in the solution (excluded from
+    SpaarkeMaster; scripts/ebilling/Grant-EbillingWorkforceSubmissionPrivileges.ps1 maintains it on dev), so
+    AppOnlyAiTableRoleGuardTests cannot see it. It is selected BY NAME exactly as the two solution roles are: every
+    business-unit copy is read, only the root copy is edited, every copy is read back, and U3 covers it. An environment that
+    has no role of that name is noted ("does not exist in this environment") and nothing is removed or verified for it; the
+    two solution roles are always required.
+
+    THE TWELVE REMOVALS (closed list; nothing else is ever removed or added):
+      Spaarke Basic User                         prvReadsprk_playbooknoderun   (Global)
+      Spaarke Basic User                         prvReadsprk_playbookrun       (Global)
+      Spaarke Basic User                         prvReadsprk_AIChatMessage     (Deep)
+      Spaarke Basic User                         prvReadsprk_AIChatSummary     (Deep)
+      Spaarke Core User                          prvReadsprk_playbooknoderun   (Global)
+      Spaarke Core User                          prvReadsprk_playbookrun       (Global)
+      Spaarke Core User                          prvReadsprk_AIChatMessage     (Deep)
+      Spaarke Core User                          prvReadsprk_AIChatSummary     (Deep)
+      Spaarke Internal Contact User (Workforce)  prvReadsprk_playbooknoderun   (Global; environment-only role)
+      Spaarke Internal Contact User (Workforce)  prvReadsprk_playbookrun       (Global; environment-only role)
+      Spaarke Internal Contact User (Workforce)  prvReadsprk_AIChatMessage     (Global; environment-only role)
+      Spaarke Internal Contact User (Workforce)  prvReadsprk_AIChatSummary     (Global; environment-only role)
 
     METHOD (same as scripts/Remove-ConsoleSignalWriteAndDecisionRecordCreate.ps1; SpaarkeMaster is never imported in full)
       1. Enumerate EVERY business-unit copy of each role. Only the ROOT copy (no parent role) is edited. Child copies are
@@ -34,12 +46,12 @@
          (scripts/provisioning/Grant-ControlPlaneIdentity.ps1:451), and RetrieveRolePrivilegesRole on a child reports the
          root's set. The roleprivileges rows for these privileges exist only on the root copies.
       2. RetrieveRolePrivilegesRole on every copy BEFORE: count and the exact privileges.
-      3. RemovePrivilegeRole on the ROOT copy only: up to 8 calls (one per root role and privilege). A root that does not hold
+      3. RemovePrivilegeRole on the ROOT copy only: up to 12 calls (one per root role and privilege). A root that does not hold
          the privilege is skipped (this is what makes a re-run a no-op).
       4. RetrieveRolePrivilegesRole on every copy AFTER; diff. The run FAILS (exit 1) unless the removed set is exactly the
          planned set (on every copy, children included), nothing was added, and no depth changed. Every inherited copy is also
-         compared with its root for the eight privileges by read-back only: a copy that still shows one the root no longer
-         holds is reported DIVERGENT and fails the run. The script never edits a copy and never repairs a diff.
+         compared with its root for that role's listed privileges by read-back only: a copy that still shows one the root no
+         longer holds is reported DIVERGENT and fails the run. The script never edits a copy and never repairs a diff.
       5. Union check over every role in the environment: who holds ANY privilege on the four tables (Read, Write, Create,
          Delete, Append, AppendTo, Assign, Share; a privilege the metadata does not define, such as Assign or Share on an
          organization-owned table, is listed as not defined and skipped), with each holder's members (human / application
@@ -58,7 +70,10 @@
             set (review fix K).
       U2  Every team membership of every holder was read. A team-membership read that fails fails the run (a membership that
           cannot be read is never counted as zero humans).
-      U3  Neither Spaarke Basic User nor Spaarke Core User holds any privilege on the four tables.
+      U3  None of the listed roles (Spaarke Basic User, Spaarke Core User and, when present, Spaarke Internal Contact User
+          (Workforce)) holds any privilege on the four tables. With -Verify, U3 (the roles' privilege rows) and the
+          inherited-copy read-back (every business-unit copy, DIVERGENT on a mismatch) together are the live check that none
+          of the twelve remains on any copy: either failing fails the run.
 
     MODES
       (default)        Dry run. Reads everything, prints the plan and the PROJECTED union (the live union with the planned
@@ -116,7 +131,15 @@ $Removals = @(
     [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_playbookrun' }
     [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_AIChatMessage' }
     [pscustomobject]@{ Role = 'Spaarke Core User'; Privilege = 'prvReadsprk_AIChatSummary' }
+    # uac-r2 review F1 (consolidation task 031): an environment-only role, not in the solution (see .DESCRIPTION).
+    [pscustomobject]@{ Role = 'Spaarke Internal Contact User (Workforce)'; Privilege = 'prvReadsprk_playbooknoderun' }
+    [pscustomobject]@{ Role = 'Spaarke Internal Contact User (Workforce)'; Privilege = 'prvReadsprk_playbookrun' }
+    [pscustomobject]@{ Role = 'Spaarke Internal Contact User (Workforce)'; Privilege = 'prvReadsprk_AIChatMessage' }
+    [pscustomobject]@{ Role = 'Spaarke Internal Contact User (Workforce)'; Privilege = 'prvReadsprk_AIChatSummary' }
 )
+# Roles on the closed list that are not in the solution: an environment without one is noted and nothing is removed or verified
+# for it. Every other listed role must exist (Get-RoleCopies throws).
+$EnvironmentOnlyRoles = @('Spaarke Internal Contact User (Workforce)')
 # Every privilege the union check looks at: 8 verbs x 4 tables (the schema-name casing the role files and the metadata use).
 $Tables = @('sprk_playbookrun', 'sprk_playbooknoderun', 'sprk_AIChatMessage', 'sprk_AIChatSummary')
 $Verbs = @('Read', 'Write', 'Create', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share')
@@ -242,9 +265,10 @@ function Get-PrivilegeByName([string]$Name, [switch]$AllowMissing) {
     $privCache[$Name] = [pscustomobject]@{ Name = $Name; Id = "$($p[0].privilegeid)".ToLowerInvariant() }
     return $privCache[$Name]
 }
-function Get-RoleCopies([string]$RoleName) {
+function Get-RoleCopies([string]$RoleName, [switch]$AllowMissing) {
     $n = $RoleName -replace "'", "''"
     $rows = @((Invoke-DvGet "roles?`$select=roleid,name,_businessunitid_value,_parentroleid_value,_parentrootroleid_value&`$filter=name eq '$n'").value)
+    if ($rows.Count -eq 0 -and $AllowMissing) { return @() }
     if ($rows.Count -eq 0) { throw "No role named '$RoleName' in this environment." }
     @($rows | ForEach-Object {
             $bu = "$($_._businessunitid_value)".ToLowerInvariant()
@@ -272,6 +296,15 @@ function Get-Snapshot([string]$RoleName) {
 
 # ── Step 1-2: BEFORE ─────────────────────────────────────────────────────────────────────────────────────────
 $targetRoles = @($Removals.Role | Select-Object -Unique)
+# An environment-only role this environment does not have leaves the closed list for this run (every mode, -Verify included): it
+# has nothing to remove and nothing to verify. Present, it is handled exactly as the solution roles.
+foreach ($roleName in @($targetRoles | Where-Object { $EnvironmentOnlyRoles -contains $_ })) {
+    if (@(Get-RoleCopies $roleName -AllowMissing).Count -eq 0) {
+        Out-Line "NOTE: environment-only role '$roleName' does not exist in this environment; nothing to remove or verify for it." 'Yellow'
+        $targetRoles = @($targetRoles | Where-Object { $_ -ne $roleName })
+        $Removals = @($Removals | Where-Object Role -ne $roleName)
+    }
+}
 $before = [ordered]@{}
 $planned = New-Object System.Collections.Generic.List[object]   # one entry per RemovePrivilegeRole call
 $alreadyAbsent = New-Object System.Collections.Generic.List[string]
@@ -519,7 +552,7 @@ try {
     }
     Test-Assert 'U1' 'Every holder of a privilege on the four app-only AI tables is a platform role, an admin role, or a role whose members are only application users' ($badHolders.Count -eq 0) ("other holders: [" + ($badHolders -join ' | ') + "]")
     Test-Assert 'U2' 'Every team membership of every holder was read' ($teamFailHolders.Count -eq 0) ("roles with an unreadable team membership: [" + ($teamFailHolders -join ', ') + "]")
-    Test-Assert 'U3' 'Spaarke Basic User and Spaarke Core User hold no privilege on the four tables' ($targetHolders.Count -eq 0) ("[" + ($targetHolders -join ' | ') + "]")
+    Test-Assert 'U3' "None of the listed roles ($($targetRoles -join ', ')) holds a privilege on the four tables" ($targetHolders.Count -eq 0) ("[" + ($targetHolders -join ' | ') + "]")
     if ($Mode -eq 'apply' -and $failures.Count -gt 0) { Out-Line ''; Out-Line 'The after-diff, a divergent copy or an assertion failed: STOP, report, and decide whether to restore.' 'Red' }
 
     Out-Line ''

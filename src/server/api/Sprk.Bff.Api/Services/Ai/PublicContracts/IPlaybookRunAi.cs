@@ -359,15 +359,18 @@ public interface IPlaybookRunAi
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The caller's run <paramref name="runId"/>, or <c>null</c> when it is unknown or another caller's. Task 032c: a coded Binding run no
-    /// longer in this process's table is read from its durable run record (the same owner rule).
+    /// The run <paramref name="runId"/> as the caller may read it, or <c>null</c> when it is unknown or the caller may not read it. Task 032c: a
+    /// coded Binding run no longer in this process's table is read from its durable run record. FR-15 (spaarke-ai-platform-consolidation-r1
+    /// task 031): the run-row read rule of <c>PlaybookRunRecordStore</c> for a STATUS read — the starter (unchanged), an administrator, and,
+    /// for a run no person started, a caller who can open the document or record it worked on. The view is state, counts, timings, reason
+    /// code and failure category only. The results (<see cref="ReadResultsAsCallerAsync"/>) stay the starter's and administrators'.
     /// </summary>
     Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
     /// spaarke-ai-platform-consolidation-r1 task 013 (FR-04, #3658): cancels the caller's run <paramref name="runId"/>, from any BFF instance.
-    /// <c>null</c> (the one uniform not-found) when the run is unknown or another caller's, by <see cref="ReadAsCallerAsync"/>'s owner rule
-    /// (this process's run table, else the durable run record for its starter only).
+    /// <c>null</c> (the one uniform not-found) when the run is unknown or another caller's: the starter only (this process's run table, else
+    /// the durable run record), even for a caller FR-15 lets read the run (an administrator, a document reader).
     /// </summary>
     /// <remarks>
     /// <para><b>Shared, not per instance.</b> A running run gets a stop recorded in the shared cache (ADR-009, keyed by the caller's tenant
@@ -384,8 +387,9 @@ public interface IPlaybookRunAi
     Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Task 037b (D-037-results): the results of the caller's run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
-    /// not-found) when the run is unknown or another caller's (<see cref="ReadAsCallerAsync"/>), when the run's analysis fails the
+    /// Task 037b (D-037-results): the results of the run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
+    /// not-found) when the run is unknown or the caller is neither its starter nor an administrator (FR-15, task 031: a document or record
+    /// reader of a run no person started gets its status from <see cref="ReadAsCallerAsync"/>, never its results), when the run's analysis fails the
     /// analysis-read rule (its document or other anchor is unreadable, or the external narrowing hides it), when the caller's own read of
     /// the analysis row is refused, or, for a run with no analysis, when the caller cannot read the run's first document.
     /// </summary>

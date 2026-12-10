@@ -286,6 +286,30 @@ public static class HandlerRunInputs
                 // T259 (ISS-010): every guest is placed in the customer's business unit (H10), never the root.
                 RunInput.Output(nameof(InterStepState.CustomerBusinessUnitId)),
             ],
+            [HandlerIds.H11b] =
+            [
+                // The stamp's own directory (a Model 1 stamp's tenantId) — refused as a customer directory; also the tenant
+                // the Worker signs in to for Graph and Dataverse.
+                Tenant,
+                // The customer directories (T255, validated at POST /api/runs; H4b writes them as the BFF's
+                // WorkforceIdentity__CustomerTenantIds__N) — a guest whose home directory is listed is never flagged.
+                RunInput.Intake(IntakeParameterCatalog.CustomerWorkforceTenantIds),
+                // Optional: guests a person confirmed are customer staff (the script's -InternalUserIds) — never flagged,
+                // never reviewed as unresolved (CustomerStaffSystemUsersRule, validated at POST /api/runs).
+                RunInput.Intake(IntakeParameterCatalog.CustomerStaffSystemUserIds, required: false),
+                // The environment H5 adopted, where H11 made each guest a systemuser.
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // H11's own guest list — every one must have a systemuser, never only the #EXT# rows found.
+                RunInput.Output(nameof(InterStepState.ProvisionedUsers)),
+                // P2-C: the stamp BFF whose external-access switches H11b writes (proven-fresh stamp) or reads (re-run gate).
+                Subscription,
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                // P2-C: set on a run against a provisioned stamp — never proven fresh, so no switch is written.
+                RunInput.Intake("provisionedOn", required: false),
+                // P2-C: either key marks a run against an existing stamp (as in H2a and POST /api/runs) — never fresh.
+                RunInput.Intake(IntakeParameterCatalog.UpgradeOfProvisionedOn, required: false),
+            ],
             [HandlerIds.H12a] =
             [
                 Tenant,
