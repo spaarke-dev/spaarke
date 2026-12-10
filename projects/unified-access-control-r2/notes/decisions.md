@@ -1324,3 +1324,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   7. Must-fire, rollback and retry tests.
   - Schema `sprk_decisionrecord` IP regarding/family columns accepted in principle (owner OK needed): reader paths narrow by family; pins changed to assert the new rule. Signal only if needed in R1.
   - Two adversarial passes when built.
+- **2026-12-10: IP 032 fixes re-checked:** F4 and F3 ACCEPTED.
+  - **F1 in the K fix:** a Person playbook run with an unresolved user skips the caller-rights check (CreateTaskNodeExecutor:144). Must gate on PlaybookRunWriteIdentity.TryResolve.
+  - **K (pre-existing, cross-project, to file):** system playbook runs create tasks app-only on non-IP regardings with no check; ActionSeam.CreateTaskAsync has no check (its regarding is the record the communication is already filed under).
