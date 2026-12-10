@@ -325,9 +325,10 @@ public sealed class PlaybookRunReadAccessTests
         var runId = world.SeedSystemRun(PlaybookRunState.Completed, documents: [RunReadAccessWorld.DocumentB]);
 
         world.Request(RunReadAccessWorld.ReaderOid);
-        var started = DateTimeOffset.UtcNow;
+        // A null answer (the unknown-run refusal) is itself the proof that the 3 s check budget fired before the 5 s store
+        // bound: the store bound ends a read as a fault (it throws), never as null. No wall-clock assertion: on a loaded
+        // test host the elapsed time overshoots both budgets without either changing order.
         (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None)).Should().BeNull();
-        (DateTimeOffset.UtcNow - started).Should().BeLessThan(TimeSpan.FromSeconds(5), "the 5 s store bound must not fire first");
     }
 
     [Theory(DisplayName = "031 fault (uac-r2 review): an access check that THROWS, the document check (IAiAuthorizationService) or the record check (AuthorizationService), is a refusal: the unknown-run answer on REST and MCP, and the error's text reaches neither the answer nor the store's log")]
