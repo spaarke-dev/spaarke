@@ -20,6 +20,7 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-24 | IP import from the onboarding job: numbering, historic non-routine closes, migration identity (corrects DEF-18) | [#4043](https://github.com/spaarke-dev/spaarke/issues/4043) | OPEN: design note with uac-r2 + owner before onboarding 070 |
 | DEF-23 | Playbook System runs create tasks app-only under any regarding record (uac-r2, task 032 review; predates IP) | [#4032](https://github.com/spaarke-dev/spaarke/issues/4032) | OPEN: playbook owners |
 
 ## DEF-1 — `sprk_importbatchid` on the family and the right
@@ -286,6 +287,8 @@ No create path can name a RIGHT's reference number today: the registry makes it 
 
 **Agreed with data-onboarding-r1 (2026-12-09, their task 070, option 1):** onboarding's own BFF writer calls `IpReferenceNumberAllocator.PlanAsync` / `WriteAsync` with the legacy number named; no system-principal path is opened. Contract this project keeps: Plan, Write and `HoldsAsync` stay callable from a BFF service and usable separately (plan without writing); a held named number is a typed refusal `ip_number_collision`, never an exception. Links: created only after both ends exist, through the link rules; onboarding never deletes links.
 
+**CORRECTED 2026-12-10 (onboarding):** the agreement above does not work. The onboarding load runs in its Container Apps job through `IBulkRecordWriter`, not in the BFF, app-only under the migration identity, so it can't call an `internal` BFF class. REOPENED; the replacement design is DEF-24 (#4043).
+
 ## DEF-19 — IP rows deleted outside the BFF (Dataverse form, Xrm.WebApi) bypass the link rules
 
 **Found**: 2026-12-09, task 025. **GitHub Issue**: #4021. **Status**: open.
@@ -315,3 +318,9 @@ Task 032 wired IP family and right as BFF regarding targets (both RegardingLooku
 **Found**: 2026-12-09, uac-r2 review of task 032. **GitHub Issue**: #4032. **Status**: open (cross-project; predates IP).
 
 A System run (no acting user) creates a task app-only under the template's regarding record, matters included, and the id can come from upstream node output. IP targets are refused (`task_regarding_ip_needs_a_person`); every other target is unchanged. Owner of the next step: playbook / action-engine owners. Evidence: `CreateTaskNodeExecutor.cs` ~:144, `notes/task-032-notes.md`.
+
+## DEF-24 — IP import from the onboarding job (legacy numbers, historic non-routine closes, migration identity)
+
+**Found**: 2026-12-10, onboarding correction of DEF-18. **GitHub Issue**: #4043. **Status**: open, design needed before onboarding task 070.
+
+The onboarding load is a Container Apps job writing in bulk through `IBulkRecordWriter` (`Spaarke.Dataverse`), app-only under the migration identity, with no user. It can't call the BFF-internal allocator or the per-person stage route. Proposed: move numbering Plan/HoldsAsync and the close-plus-Decision-Record composition into `Spaarke.Dataverse` as the one owner, called by both the BFF and the job; historic closes name the batch approver, source Migration, written in the same transaction. Decisions needed: owner (Decision Record per close or per batch); uac-r2 (migration identity on IP tables; a Decision Record creator other than the ontology writer). Failure scenario if dropped: imported rights get new numbers, or historic abandoned rights can't be loaded at all.
