@@ -4,7 +4,7 @@
     <title>Template and capability index in .claude files</title>
     <phase>0 Building blocks and guards</phase>
     <gate>after 006 completes; MAIN SESSION ONLY</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Documentation in .claude/ with explicit constraints; no code</rigor-reason>
     <model-tier>sonnet</model-tier>
