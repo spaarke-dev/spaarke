@@ -81,6 +81,11 @@ export interface UseRegardingPollOptions {
   pollIntervalMs?: number;
   onLoading: () => void;
   onGroups: (groups: RegardingThreadGroup[]) => void;
+  /**
+   * Called with the raw read on every successful poll, right after `onGroups`. For a host that renders from the
+   * unmapped read (the Conversation Panel's bounded preview). Optional; without it behaviour is unchanged.
+   */
+  onResult?: (result: IRegardingReadResultDto) => void;
   onError?: (error: unknown) => void;
   /** Set false to suspend polling entirely (e.g. missing entityType/id). Default true. */
   enabled?: boolean;
@@ -127,14 +132,15 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
     pollIntervalMs = 5000,
     onLoading,
     onGroups,
+    onResult,
     onError,
     enabled = true,
     paused = false,
   } = options;
 
   // Latest callbacks, so a host passing unstable callbacks cannot restart the schedule (and its backoff) each render.
-  const handlersRef = React.useRef({ onLoading, onGroups, onError });
-  handlersRef.current = { onLoading, onGroups, onError };
+  const handlersRef = React.useRef({ onLoading, onGroups, onResult, onError });
+  handlersRef.current = { onLoading, onGroups, onResult, onError };
 
   const runRef = React.useRef<() => void>(() => undefined);
   const userActionRef = React.useRef<() => void>(() => undefined);
@@ -195,6 +201,7 @@ export function useRegardingPoll(options: UseRegardingPollOptions): UseRegarding
           unchangedPolls = 0;
         }
         handlersRef.current.onGroups(mapRegardingReadResultToGroups(result));
+        handlersRef.current.onResult?.(result);
       } catch (err) {
         if (cancelled) return;
         unchangedPolls += 1; // a failing endpoint backs off too

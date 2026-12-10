@@ -41,7 +41,11 @@ public sealed record CommunicationPostSendPayload(
 /// <paramref name="VersionId"/> means the send could not tell which version it read; the job then raises the archive bell instead of
 /// archiving bytes that may differ.
 /// </summary>
-public sealed record CommunicationPostSendAttachment(string DocumentId, string? VersionId);
+/// <param name="DriveItemId">Issue #4044: the SharePoint Embedded drive item the document row pointed at when the send read the file.
+/// Version ids are labels ("1.0"), not unique across files, so the job re-reads the recorded version only while the row still points at
+/// this item; otherwise it refuses (409, the same permanent refusal as an unreadable version: the archive bell at once, no retry).
+/// Null (a job queued before this member existed) is an unverifiable pin and is refused the same way: never version-only matching.</param>
+public sealed record CommunicationPostSendAttachment(string DocumentId, string? VersionId, string? DriveItemId = null);
 
 /// <summary>Event ids of <see cref="CommunicationPostSendJobHandler"/>.</summary>
 public static class CommunicationPostSendEvents
@@ -87,7 +91,9 @@ public static class CommunicationPostSendEvents
 /// the participant indexer is idempotent per (role, address); communication-arrived runs once per <c>:arrived</c> marker (known limit:
 /// a crash between the emit and the mark can repeat one outbox row; the bell inside is deduplicated per thread).</para>
 /// <para><b>Outcomes.</b> Success: done, or the row is gone (nothing to fix). Poisoned: an unreadable payload, and an archive fault no
-/// retry can fix (the owner refusal 409, <c>ARCHIVE_NOT_CONFIGURED</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
+/// retry can fix (a 409 refusal other than <c>archive_in_progress</c>: the owner refusal, a sent attachment whose recorded version or
+/// drive item can no longer be read or verified; and <c>ARCHIVE_NOT_CONFIGURED</c>, <c>ATTACHMENT_NOT_FOUND</c>,
+/// <c>ATTACHMENT_MISSING_SPE_REF</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
 /// <see cref="JobContract.MaxDeliveryCount"/>) then dead-lettered: a refused lock, a failed row read, any other archive fault. A
 /// non-final archive failure skips enrichment for that delivery (RAG indexing needs the document); the participant index and arrived
 /// still run. On the final delivery, or when poisoned, enrichment runs without a document (the inline behaviour after a failed archive)
@@ -331,7 +337,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;
             }
-            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code == "ARCHIVE_NOT_CONFIGURED")
+            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code is "ARCHIVE_NOT_CONFIGURED" or "ATTACHMENT_NOT_FOUND" or "ATTACHMENT_MISSING_SPE_REF")
             {
                 LogArchiveFailedFinal(job, id, ex.GetType().Name, ex.Code);
                 archiveFailure = JobOutcome.Poisoned(job.JobId, JobType, $"{ex.GetType().Name} {ex.Code}", job.Attempt, stopwatch.Elapsed);
