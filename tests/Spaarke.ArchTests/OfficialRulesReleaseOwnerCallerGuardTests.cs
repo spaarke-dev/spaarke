@@ -8,15 +8,19 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 Q-700-1 (owner 2026-12-10, uac-r2 condition 3): the Official rules release owner — the product content
-/// owner team in the ROOT business unit — is asked for by the release importer ONLY, for Official scope only, and only for its two
-/// row kinds. Every other question about a hard-deny row keeps the restricted-content rule, so an answer in the root still refuses.
+/// owner team in the ROOT business unit — is asked for by the release importer ONLY, and only for its two row kinds. Every other
+/// question about a hard-deny row keeps the restricted-content rule, so an answer in the root still refuses. NOT checked here or
+/// anywhere: that the bundle was authored by Spaarke (the importer gives every imported release this owner; task-210 known limit K1),
+/// and the <c>officialRulesRelease: true</c> literal passed to the private <c>StageCreateFlipAsync</c> (K3, accepted).
 /// Pinned here by compiled call site:
 /// <list type="bullet">
 /// <item><see cref="RecordOwnershipContext.ForOfficialRulesRelease"/> (the only setter of <c>OfficialRulesRelease</c>, which is
-/// <c>private init</c>) is called by <c>ReleaseImporter.OwnerQuestionOf</c> (the release row; Official scope decided there) and
+/// <c>private init</c>) is called by <c>ReleaseImporter.OwnerQuestionOf</c> (the release row; it takes no scope) and
 /// <c>StoredFileService.OfficialRulesReleaseQuestionOf</c> (the bundle file's question) and nothing else.</item>
 /// <item><see cref="StoredFileService.CreateOfficialRulesReleaseFileAsync"/> is called by <c>ReleaseImporter.StoreFileAsync</c>
-/// and nothing else; it alone passes <c>officialRulesRelease: true</c> to <c>StageCreateFlipAsync</c>, the one caller of <c>OfficialRulesReleaseQuestionOf</c>.</item>
+/// and nothing else; it alone passes <c>officialRulesRelease: true</c> to <c>StageCreateFlipAsync</c>, which reaches
+/// <c>OfficialRulesReleaseQuestionOf</c> only through <c>AskOfficialRulesReleaseOwnerAsync</c>, the one method that asks the resolver
+/// the Official question (review K3; <see cref="HardDenyOwnershipQuestionGuardTests"/> accepts the Official builder for that method alone).</item>
 /// <item><c>ReleaseImporter.OwnerQuestionOf</c> is called by <c>ReleaseImporter.CreateRowAsync</c> only, and
 /// <see cref="ProductContentOwnerTeam.IdentifyAsync"/> (internal) by the resolver's <c>OfficialRulesReleaseOwnerAsync</c> only, which
 /// only <c>ResolveOwnerOnlyAsync</c> reaches, behind the <c>OfficialRulesRelease</c> flag (adversarial review F2: no route to the
@@ -29,11 +33,15 @@ public class OfficialRulesReleaseOwnerCallerGuardTests
 {
     private const string QuestionOf = "OfficialRulesReleaseQuestionOf";
 
+    /// <summary>The one method that puts the Official question to the resolver; <c>StageCreateFlipAsync</c> is its only caller.</summary>
+    internal const string AskOfficial = "AskOfficialRulesReleaseOwnerAsync";
+
     private static readonly IReadOnlyList<(Type Target, string TargetMethod, Type Caller, string CallerMethod)> AllowList = new[]
     {
         (typeof(RecordOwnershipContext), nameof(RecordOwnershipContext.ForOfficialRulesRelease), typeof(ReleaseImporter), nameof(ReleaseImporter.OwnerQuestionOf)),
         (typeof(RecordOwnershipContext), nameof(RecordOwnershipContext.ForOfficialRulesRelease), typeof(StoredFileService), QuestionOf),
-        (typeof(StoredFileService), QuestionOf, typeof(StoredFileService), "StageCreateFlipAsync"),
+        (typeof(StoredFileService), QuestionOf, typeof(StoredFileService), AskOfficial),
+        (typeof(StoredFileService), AskOfficial, typeof(StoredFileService), "StageCreateFlipAsync"),
         (typeof(StoredFileService), nameof(StoredFileService.CreateOfficialRulesReleaseFileAsync), typeof(ReleaseImporter), "StoreFileAsync"),
         (typeof(ReleaseImporter), nameof(ReleaseImporter.OwnerQuestionOf), typeof(ReleaseImporter), "CreateRowAsync"),
         (typeof(ProductContentOwnerTeam), nameof(ProductContentOwnerTeam.IdentifyAsync), typeof(RecordOwnershipResolver), OwnerAnswer),

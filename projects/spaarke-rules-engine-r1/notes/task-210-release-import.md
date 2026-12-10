@@ -110,6 +110,16 @@ ISS-038 reader census (no write), `AccessTableReaderScanTests` (`sprk_rulesimula
 - **Two simultaneous imports of one release** may answer one of them 500 `file_refused` (the file flip lost a race) or 202; the next post converges (files in order are not rewritten).
 - **`LoadCurrentAsync` makes one Dataverse query per call**, and the cache holds one entry per tenant, so alternating settings versions rebuild each time (the build does not use the settings version yet: task 301/418).
 - **`ContainerNotFound` tolerance covers all four containers.** A missing old container is a warning and a successful reconcile; the blob pass deletes only blobs that have no row, so nothing is deleted on that account.
+- **Q-700-1 review K1 (OPEN): every bundle posted to `POST /api/rules/releases` becomes Official.**
+  - The route needs only the Admin or SystemAdmin app role (`RulesStoreEndpoints.cs:23`), and the bundle is unsigned.
+  - So an environment admin can upload self-written rules that become root-owned "product content".
+  - No one sees more (hard-deny tables, a memberless team, app-only reads), but it breaks "the root holds only Spaarke data".
+  - It closes when task 418's docketing-admin marker or bundle signing lands.
+  - `ReleaseImporter.OwnerQuestionOf` takes no scope for this reason: every row the importer writes is Official, and nothing checks authorship.
+- **Q-700-1 review K3: the `officialRulesRelease: true` literal is not IL-pinned.** `StoredFileService.CreateOfficialRulesReleaseFileAsync` passes it to the private `StageCreateFlipAsync`; the guards pin the callers of the Official question and of the Official helper (`AskOfficialRulesReleaseOwnerAsync`), not that bool. Accepted.
+- **Q-700-1 review K4: a same-name team in a child unit blocks imports.** By design (it fails closed: `TEAM PLACE` drift, `record_owner_product_content_team_unresolved`). Accepted.
+- **Q-700-1 review K5: a pre-existing release row keeps its old owner.** The importer asks the owner question when it writes a row; it never re-owns one. A row from before the team existed is stale, not a leak. DEV has none.
+- **Q-700-1 review K6: a member added to the team later can read release rows until the next import or `-Verify` notices.** This is the same limit as the customer restricted-content team (the BFF identifies the team at ask time, and `-Verify` is run on demand). Follow-up: a periodic membership check for both teams.
 
 ## Verification
 
@@ -123,7 +133,7 @@ See the report in the task's final message: BFF build 0 warnings; `dotnet test t
 - `RecordOwnershipContext.ForOfficialRulesRelease(table)` is the only setter of the `private init` flag `OfficialRulesRelease`.
 - `RecordOwnershipResolver.OfficialRulesReleaseOwnerAsync` answers that question with `ProductContentOwnerTeam.IdentifyAsync`. The team must be: the one root business unit; exactly one non-default Owner team with the name; none of that name in any other unit; no member of any kind.
 - Anything else refuses with `record_owner_product_content_team_unresolved`, and so does a question that gained a parent, a caller or another rule. There is no fallback to the root default team, the administrator or the application user.
-- The callers are `ReleaseImporter.OwnerQuestionOf` (Official scope only; any other scope keeps `RuleSetService.ContentOwnerContext`) and `StoredFileService.CreateOfficialRulesReleaseFileAsync`. That method refuses any spec other than a non-Firm-visible, sourceless `RulesReleaseBundle` under a rule set, and only `ReleaseImporter.StoreFileAsync` calls it. `OfficialRulesReleaseOwnerCallerGuardTests` (IL) pins those call sites.
+- The callers are `ReleaseImporter.OwnerQuestionOf` (it takes no scope: every release row the importer writes is Official; review K1) and `StoredFileService.CreateOfficialRulesReleaseFileAsync`, whose file question is put to the resolver by `AskOfficialRulesReleaseOwnerAsync` alone (review K3; `HardDenyOwnershipQuestionGuardTests` accepts the Official builder for that method and `ReleaseImporter.CreateRowAsync` only). That method refuses any spec other than a non-Firm-visible, sourceless `RulesReleaseBundle` under a rule set, and only `ReleaseImporter.StoreFileAsync` calls it. `OfficialRulesReleaseOwnerCallerGuardTests` (IL) pins those call sites.
 - Every other hard-deny question, including ebilling's `RuleSetService` and an ordinary `sprk_storedfile` or `sprk_ruleset` row answered at the root, still refuses with `AnswerIsRootBusinessUnit`. `OfficialRulesReleaseOwnerTests` has the must-not-fire controls.
 
 **Readers (uac-r2 condition 5): confirmed, no user path depends on business-unit depth.**
@@ -133,4 +143,4 @@ See the report in the task's final message: BFF build 0 warnings; `dotnet test t
 - No user role is changed. Holding Read on the rule set grants nothing through a BFF route. A System Administrator's own org-wide Read in the maker is unaffected.
 - Not reached by the reconciler. `SecureChildLineage` files `sprk_ruleset` only under matter, project and work assignment, and `sprk_storedfile` only under invoice, and a release row has none of these.
 
-**Live prerequisite.** Every environment needs the team. On DEV it does not exist yet (read-only check 2026-12-09: root "Spaarke" 06fbf21c-1872-f011-b4cb-7c1e52671ad0 has no team of that name). The creation script is `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1`: `-PlanOnly`, then `-Apply` (owner go), then `-Verify`. Provisioning: `handoff-provisioning-product-content-team.md`.
+**Live prerequisite.** Every environment needs the team. On DEV it exists and `-Verify` passes (read-only run 2026-12-10, including the role-assignment check: no user holds the role or a copy; this team alone holds it). The creation script is `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1`: `-PlanOnly`, then `-Apply` (owner go), then `-Verify`. Provisioning: `handoff-provisioning-product-content-team.md`.

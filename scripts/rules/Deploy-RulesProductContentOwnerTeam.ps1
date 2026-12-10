@@ -35,13 +35,17 @@
       -Verify    Read-only. Exit 0 when there is no gap; exit 1 naming each gap: the team or role missing; a team of that name
                  in another unit or more than one; the team not an Owner team or a default team; ANY member; any role on the
                  team other than the root role; the root role not on the team; a declared privilege missing or at another
-                 depth; ANY privilege outside the file.
+                 depth; ANY privilege outside the file; ANY user holding the root role or a business-unit copy of it (copies are the
+                 roles whose parentrootroleid is the root role); any team other than this one holding the root role or a copy.
+                 It prints what it read (copies, users, teams) and reads systemuserroles_association and teamroles_association of
+                 the root role and of every copy.
 
     WHAT -APPLY REFUSES (exit 2, ESCALATION, nothing written; each is an owner decision this script never settles): a member on
     the team (it never removes a member of a team that was already there); the team's name found in a business unit other than
     the root, or more than one team of that name; a team that is not an Owner team or is a default team; another role on the
-    team; more than one role of that name in the root; and ANY privilege on the role outside the file (it never takes a
-    privilege off a role that was already there).
+    team; more than one role of that name in the root; ANY privilege on the role outside the file (it never takes a
+    privilege off a role that was already there); and a user, or a team other than this one, holding the root role or a copy of
+    it (it never removes an assignment). The read-back after -Apply checks the same.
 
     TWO PLATFORM BEHAVIOURS, handled only for what THIS run creates or changes (the same as scripts/Set-CustomerOwnerTeams.ps1):
       - Creating a team adds the caller as a member. Right after the create, before any other step, the script reads the
@@ -207,7 +211,7 @@ try {
 
     # -- The current state --
     function Get-State {
-        $s = [ordered]@{ AllTeams = @(); Team = $null; Members = @(); TeamRoles = @(); Roles = @(); Role = $null; Held = @() }
+        $s = [ordered]@{ AllTeams = @(); Team = $null; Members = @(); TeamRoles = @(); Roles = @(); Role = $null; Held = @(); Copies = @(); RoleUsers = @(); RoleTeams = @() }
         # Every team of this name, wherever it is: one in the root is the team; any other is drift.
         $s.AllTeams = @(Get-DvAll "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$(Q $Cfg.teamName)'")
         if ($s.AllTeams.Count -eq 1 -and [string]$s.AllTeams[0]._businessunitid_value -eq $rootId) {
@@ -220,6 +224,24 @@ try {
         if ($s.Roles.Count -eq 1) {
             $s.Role = $s.Roles[0]
             $s.Held = @((Invoke-DvGet "RetrieveRolePrivilegesRole(RoleId=@p)?@p=$($s.Role.roleid)").RolePrivileges)
+            # Who holds the root role or ANY business-unit copy of it (a copy names the root role as its parentrootroleid): no user, and
+            # no team but this one. A privilege check on the role is not enough: an administrator who assigns the role to a user, or to
+            # another team, gives that principal Read on the release rows. Every read fails closed.
+            $rootRoleId = [string]$s.Role.roleid
+            $s.Copies = @(Get-DvAll "roles?`$select=roleid,name,_businessunitid_value&`$filter=_parentrootroleid_value eq $rootRoleId" | Where-Object { [string]$_.roleid -ne $rootRoleId })
+            $users = [System.Collections.Generic.List[object]]::new()
+            $teams = [System.Collections.Generic.List[object]]::new()
+            foreach ($r in @(@($s.Role) + $s.Copies)) {
+                $which = if ([string]$r.roleid -eq $rootRoleId) { 'the root role' } else { "a copy in business unit $($r._businessunitid_value)" }
+                foreach ($u in @(Get-DvAll "roles($($r.roleid))/systemuserroles_association?`$select=systemuserid,fullname")) {
+                    $users.Add([pscustomobject]@{ RoleId = [string]$r.roleid; Which = $which; UserId = [string]$u.systemuserid; Name = [string]$u.fullname })
+                }
+                foreach ($t in @(Get-DvAll "roles($($r.roleid))/teamroles_association?`$select=teamid,name")) {
+                    $teams.Add([pscustomobject]@{ RoleId = [string]$r.roleid; Which = $which; TeamId = [string]$t.teamid; Name = [string]$t.name })
+                }
+            }
+            $s.RoleUsers = $users.ToArray()
+            $s.RoleTeams = $teams.ToArray()
         }
         return [pscustomobject]$s
     }
@@ -248,6 +270,12 @@ try {
             if ($s.Team -and -not @($s.TeamRoles | Where-Object { [string]$_.roleid -eq [string]$s.Role.roleid })) {
                 $r.Add("ROLE NOT ASSIGNED: the root role '$($Cfg.roleName)' is not associated to '$($Cfg.teamName)'.")
             }
+            foreach ($u in @($s.RoleUsers)) {
+                $r.Add("ROLE HELD BY USER: $($u.Name) ($($u.UserId)) holds $($u.Which) '$($Cfg.roleName)' ($($u.RoleId)); no user may hold it.")
+            }
+            foreach ($t in @($s.RoleTeams | Where-Object { -not ($s.Team -and $_.TeamId -eq [string]$s.Team.teamid) })) {
+                $r.Add("ROLE HELD BY OTHER TEAM: team '$($t.Name)' ($($t.TeamId)) holds $($t.Which) '$($Cfg.roleName)' ($($t.RoleId)); only '$($Cfg.teamName)' may hold it.")
+            }
             $heldById = @{}
             foreach ($h in $s.Held) { $heldById[$h.PrivilegeId.ToString().ToLowerInvariant()] = $h }
             foreach ($w in $Wanted) {
@@ -271,6 +299,7 @@ try {
         if ($s.Role) {
             Write-Host "Role       : $($s.Role.name) ($($s.Role.roleid)) privileges=$($s.Held.Count)"
             foreach ($h in @($s.Held | Sort-Object PrivilegeName)) { Write-Host "Privilege  : $($h.PrivilegeName) at $($h.Depth)" }
+            Write-Host "Assignments : root role and $(@($s.Copies).Count) business-unit copy(ies): users=$(@($s.RoleUsers).Count), teams=$(@($s.RoleTeams | ForEach-Object TeamId | Select-Object -Unique).Count) (expected: users=0, teams=1, '$($Cfg.teamName)')"
         }
         else { Write-Host "Role       : (none named '$($Cfg.roleName)' in the root business unit; $($s.Roles.Count) found)" }
     }
@@ -387,7 +416,7 @@ try {
     }
 
     # Owner decisions, never changed here: -Apply refuses before it writes anything.
-    $ownerOnly = @($drift | Where-Object { $_ -match '^(TEAM PLACE|TEAM DUPLICATE|TEAM TYPE|TEAM DEFAULT|TEAM MEMBERS|TEAM ROLE|ROLE DUPLICATE|PRIVILEGE OUTSIDE THE FILE):' })
+    $ownerOnly = @($drift | Where-Object { $_ -match '^(TEAM PLACE|TEAM DUPLICATE|TEAM TYPE|TEAM DEFAULT|TEAM MEMBERS|TEAM ROLE|ROLE DUPLICATE|ROLE HELD BY USER|ROLE HELD BY OTHER TEAM|PRIVILEGE OUTSIDE THE FILE):' })
     Write-Host ''
     if ($ownerOnly.Count -gt 0) {
         Write-Host "OWNER DECISION NEEDED: -Apply never changes these; it refuses while they stand:" -ForegroundColor Red

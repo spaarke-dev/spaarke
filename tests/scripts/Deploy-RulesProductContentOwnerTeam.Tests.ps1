@@ -35,6 +35,8 @@ BeforeAll {
         $g.Members = @{}     # teamid -> list of @{ systemuserid; fullname }
         $g.TeamRoles = @{}   # teamid -> list of @{ roleid; name }
         $g.RolePrivs = @{}   # roleid -> list of @{ PrivilegeId; PrivilegeName; Depth }
+        $g.RoleUsers = @{}   # roleid -> list of @{ systemuserid; fullname } (users holding the role directly)
+        $g.AfterAssociate = $null   # a scriptblock run after the team-role association is written (simulates drift appearing mid-run)
         $g.Meta = @{}        # logical name -> list of metadata privileges (a Read and a Create)
         foreach ($t in @($script:Cfg.tables)) {
             $g.Meta[$t.logicalName] = @(
@@ -66,11 +68,13 @@ BeforeAll {
         $g.TeamRoles[$id] = [System.Collections.Generic.List[object]]::new()
         return $id
     }
-    function Add-Role([string]$UnitId, [string]$Name = $script:Cfg.roleName) {
+    # $ParentRootRoleId: a child unit's copy of a root role names the root role (parentrootroleid); a root role names none.
+    function Add-Role([string]$UnitId, [string]$Name = $script:Cfg.roleName, [string]$ParentRootRoleId = $null) {
         $g = $global:PCO
         $id = [guid]::NewGuid().ToString()
-        $g.Roles.Add([pscustomobject]@{ roleid = $id; name = $Name; _businessunitid_value = $UnitId })
+        $g.Roles.Add([pscustomobject]@{ roleid = $id; name = $Name; _businessunitid_value = $UnitId; _parentrootroleid_value = $ParentRootRoleId })
         $g.RolePrivs[$id] = [System.Collections.Generic.List[object]]::new()
+        $g.RoleUsers[$id] = [System.Collections.Generic.List[object]]::new()
         return $id
     }
 
@@ -116,8 +120,18 @@ BeforeAll {
             }
             if ($rel -match '^teams\(([^)]+)\)/teammembership_association') { return Select-Page @($g.Members[$Matches[1]]) $u }
             if ($rel -match '^teams\(([^)]+)\)/teamroles_association') { return Select-Page @($g.TeamRoles[$Matches[1]]) $u }
+            if ($rel -match '^roles\?' -and $rel -match '_parentrootroleid_value eq ([0-9a-f-]{36})') {
+                $parent = $Matches[1]
+                return Select-Page @($g.Roles | Where-Object { $_._parentrootroleid_value -eq $parent }) $u
+            }
+            if ($rel -match '^roles\(([^)]+)\)/systemuserroles_association') { return Select-Page @($g.RoleUsers[$Matches[1]]) $u }
+            if ($rel -match '^roles\(([^)]+)\)/teamroles_association') {
+                $rid = $Matches[1]
+                $holders = @($g.Teams | Where-Object { $tid = $_.teamid; @($g.TeamRoles[$tid] | Where-Object { $_.roleid -eq $rid }).Count -gt 0 } | ForEach-Object { [pscustomobject]@{ teamid = $_.teamid; name = $_.name } })
+                return Select-Page $holders $u
+            }
             if ($rel -match '^roles\?') {
-                $name = if ($rel -match "name eq '((?:[^']|'')*)'") { $Matches[1] -replace "''", "'" } else { throw "Test: unexpected roles read $rel" }
+                $name =if ($rel -match "name eq '((?:[^']|'')*)'") { $Matches[1] -replace "''", "'" } else { throw "Test: unexpected roles read $rel" }
                 $rows = @($g.Roles | Where-Object { $_.name -eq $name })
                 if ($rel -match '_businessunitid_value eq ([0-9a-f-]{36})') { $bu = $Matches[1]; $rows = @($rows | Where-Object { $_._businessunitid_value -eq $bu }) }
                 return Select-Page $rows $u
@@ -172,6 +186,7 @@ BeforeAll {
             $rid = ([regex]::Match($payload.'@odata.id', 'roles\(([^)]+)\)')).Groups[1].Value
             $role = @($g.Roles | Where-Object { $_.roleid -eq $rid })[0]
             $g.TeamRoles[$tid].Add([pscustomobject]@{ roleid = $rid; name = $role.name })
+            if ($g.AfterAssociate) { & $g.AfterAssociate $rid }
             return $null
         }
         throw "Test: unexpected write $rel"
@@ -483,6 +498,121 @@ Describe 'Deploy-RulesProductContentOwnerTeam.ps1 (in-memory Dataverse, no netwo
             $r.Exit | Should -Be 1
             $r.Out | Should -Match 'FAILED \(fail closed'
             $r.Out | Should -Not -Match 'VERIFY PASS'
+        }
+    }
+
+    # review K1 (uac-r2 pass 2): who holds the root role and every business-unit copy of it. Zero users across all copies; this team is
+    # the only team holding any copy. Both -Verify and the read-back after -Apply read it.
+    Describe 'role assignments: no user and no other team holds the root role or a business-unit copy' {
+        It 'MUST NOT FIRE: a clean setup with an unassigned copy in a child unit passes, prints what it read, and writes nothing' {
+            $x = Use-CleanSetup
+            $null = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'VERIFY PASS'
+            $r.Out | Should -Match 'Assignments : root role and 1 business-unit copy\(ies\): users=0, teams=1'
+            $global:PCO.Writes.Count | Should -Be 0
+        }
+        It 'MUST FIRE: a user holds the root role' {
+            $x = Use-CleanSetup
+            $global:PCO.RoleUsers[$x.RoleId].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'an admin' })
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'ROLE HELD BY USER.*an admin.*the root role'
+            $r.Out | Should -Not -Match 'VERIFY PASS'
+        }
+        It 'MUST FIRE: a user holds a business-unit copy of the role' {
+            $x = Use-CleanSetup
+            $copy = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
+            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'a unit user' })
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'ROLE HELD BY USER.*a unit user.*a copy in business unit'
+        }
+        It 'MUST FIRE: a second team holds a business-unit copy of the role' {
+            $x = Use-CleanSetup
+            $copy = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
+            $other = Add-Team $global:PCO.ChildId 'Some Other Team'
+            $global:PCO.TeamRoles[$other].Add([pscustomobject]@{ roleid = $copy; name = $script:Cfg.roleName })
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match "ROLE HELD BY OTHER TEAM.*Some Other Team"
+        }
+        It 'MUST FIRE: a second team holds the root role itself' {
+            $x = Use-CleanSetup
+            $other = Add-Team $global:PCO.RootId 'Some Other Team'
+            $global:PCO.TeamRoles[$other].Add([pscustomobject]@{ roleid = $x.RoleId; name = $script:Cfg.roleName })
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'ROLE HELD BY OTHER TEAM.*Some Other Team.*the root role'
+        }
+        It 'MUST FIRE: -Apply refuses (exit 2, no write) while a user holds the role, and does not remove the user' {
+            $x = Use-CleanSetup
+            $global:PCO.RolePrivs[$x.RoleId].RemoveAt(0)
+            $global:PCO.RoleUsers[$x.RoleId].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'an admin' })
+            $r = Invoke-Script @{ Apply = $true }
+            $r.Exit | Should -Be 2
+            $r.Out | Should -Match 'ROLE HELD BY USER'
+            $global:PCO.Writes.Count | Should -Be 0
+            @($global:PCO.RoleUsers[$x.RoleId]).Count | Should -Be 1
+        }
+        It 'MUST FIRE: the read-back after -Apply catches a user who gains the role during the run' {
+            $global:PCO.AfterAssociate = { param($rid) $global:PCO.RoleUsers[$rid].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'a late admin' }) }
+            $r = Invoke-Script @{ Apply = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'ROLE HELD BY USER.*a late admin'
+            $r.Out | Should -Match 'Read-back still shows'
+        }
+        It 'fails closed when an assignment read fails' {
+            $null = Use-CleanSetup
+            $global:PCO.FailGet = 'systemuserroles_association'
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'FAILED \(fail closed'
+            $r.Out | Should -Not -Match 'VERIFY PASS'
+        }
+        It 'reads every copy and every page: a user on a later page of a copy is still seen' {
+            $x = Use-CleanSetup
+            $global:PCO.PageSize = 1
+            $null = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
+            $copy = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
+            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'first' })
+            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'second' })
+            $r = Invoke-Script @{ Verify = $true }
+            $r.Exit | Should -Be 1
+            $r.Out | Should -Match 'ROLE HELD BY USER.*second'
+        }
+    }
+
+    # review K2 (uac-r2 pass 2): a run stopped after the role was created but before the injected-privilege strip. The role is put on
+    # the team LAST, so the role is on nobody (no exposure); every later run refuses (exit 2) until an administrator takes the
+    # injected privileges off by hand. The hand-off note's recovery steps are exactly this sequence.
+    Describe 'interrupted run: role created, injected privileges not yet stripped (recovery documented in the hand-off note)' {
+        It 'the stranded state is refused by -Apply (exit 2, no write) and failed by -Verify, with the injected privileges named; recovery by hand then -Apply completes' {
+            $g = $global:PCO
+            $teamId = Add-Team $g.RootId
+            $roleId = Add-Role $g.RootId
+            foreach ($n in $g.Inject) { $g.RolePrivs[$roleId].Add([pscustomobject]@{ PrivilegeId = $g.InjectIds[$n]; PrivilegeName = $n; Depth = 'Global' }) }
+            foreach ($t in @($script:Cfg.tables)) { $g.RolePrivs[$roleId].Add((New-Held (Get-ReadPriv $t.logicalName) 'Basic')) }
+            # Stopped before the association: the role is on no team and no user.
+            $g.TeamRoles[$teamId].Count | Should -Be 0
+
+            $verify = Invoke-Script @{ Verify = $true }
+            $verify.Exit | Should -Be 1
+            foreach ($n in $g.Inject) { $verify.Out | Should -Match "PRIVILEGE OUTSIDE THE FILE.*$n" }
+            $verify.Out | Should -Match 'ROLE NOT ASSIGNED'
+
+            $apply = Invoke-Script @{ Apply = $true }
+            $apply.Exit | Should -Be 2
+            $apply.Out | Should -Match 'ESCALATION'
+            $g.Writes.Count | Should -Be 0
+
+            # The administrator's hand recovery: take the listed privileges off the role.
+            foreach ($n in $g.Inject) { foreach ($e in @($g.RolePrivs[$roleId] | Where-Object { $_.PrivilegeName -eq $n })) { [void]$g.RolePrivs[$roleId].Remove($e) } }
+            $done = Invoke-Script @{ Apply = $true }
+            $done.Exit | Should -Be 0 -Because $done.Out
+            $g.TeamRoles[$teamId].Count | Should -Be 1
+            (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
         }
     }
 

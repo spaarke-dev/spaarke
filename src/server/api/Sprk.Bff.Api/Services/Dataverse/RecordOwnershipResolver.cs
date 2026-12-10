@@ -1156,8 +1156,9 @@ public sealed record RecordOwnershipContext
     /// </summary>
     /// <remarks>
     /// The ONLY way to set <see cref="OfficialRulesRelease"/> (its setter is private to this type, so a <c>with</c> elsewhere cannot).
-    /// Two callers, pinned by <c>OfficialRulesReleaseOwnerCallerGuardTests</c>: <c>ReleaseImporter</c> (the release row, Official
-    /// scope only) and <c>StoredFileService.CreateOfficialRulesReleaseFileAsync</c> (the bundle file), which only the importer calls.
+    /// Two callers, pinned by <c>OfficialRulesReleaseOwnerCallerGuardTests</c>: <c>ReleaseImporter</c> (the release row; every row it
+    /// writes is Official, and nothing checks who authored the bundle: task-210 known limit K1) and
+    /// <c>StoredFileService.CreateOfficialRulesReleaseFileAsync</c> (the bundle file), which only the importer calls.
     /// The question names no parent and no caller; the resolver refuses one that has gained either.
     /// </remarks>
     /// <param name="table"><c>sprk_ruleset</c> or <c>sprk_storedfile</c> (<see cref="RecordOwnershipResolver.ProductContentTables"/>).</param>

@@ -558,6 +558,12 @@ public sealed class StoredFileService
     private Task<RecordOwnerResolution> AskOwnerAsync(StoredFileRowSpec spec, RecordRequester? requester, Guid? creatorPersonId, CancellationToken ct) =>
         _owners.ResolveOwnerAsync(OwnerQuestionOf(spec, requester, creatorPersonId), ct);
 
+    /// <summary>Q-700-1 review K3: the ONE place the Official rules release question is built and put to the resolver. Its own method so
+    /// <c>HardDenyOwnershipQuestionGuardTests</c> can accept the Official builder for this method alone: <see cref="StageCreateFlipAsync"/>
+    /// asks only through this and <see cref="AskOwnerAsync"/>, so a direct resolver ask added there with another question is seen.</summary>
+    private Task<RecordOwnerResolution> AskOfficialRulesReleaseOwnerAsync(RecordRequester? requester, CancellationToken ct) =>
+        _owners.ResolveOwnerAsync(OfficialRulesReleaseQuestionOf(requester), ct);
+
     private async Task<StoredFileCreateResult> StageCreateFlipAsync(
         StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, bool officialRulesRelease, CancellationToken ct)
     {
@@ -577,7 +583,7 @@ public sealed class StoredFileService
         // the acting user's business unit decides, through the same restricted-content exit; no acting user refuses.
         // Q-700-1: an Official rules release file (CreateOfficialRulesReleaseFileAsync only) asks the release question instead.
         var owner = officialRulesRelease
-            ? await _owners.ResolveOwnerAsync(OfficialRulesReleaseQuestionOf(requester), ct).ConfigureAwait(false)
+            ? await AskOfficialRulesReleaseOwnerAsync(requester, ct).ConfigureAwait(false)
             : await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false);
         if (owner.IsRefused)
         {

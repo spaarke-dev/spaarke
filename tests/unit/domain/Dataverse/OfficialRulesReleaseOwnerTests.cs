@@ -195,22 +195,18 @@ public class OfficialRulesReleaseOwnerTests
         resolution.OwningTeamId.Should().NotBe(ProductTeam);
     }
 
-    [Fact(DisplayName = "Q-700-1: the importer asks the Official question only for Official scope; any other scope takes the customer path")]
-    public async Task TheImportersQuestion_IsOfficialOnlyForOfficialScope()
+    [Fact(DisplayName = "Q-700-1: the importer's release row question is always the Official one (it takes no scope: every imported release is Official); the rule set's own question still refuses in the root")]
+    public async Task TheImportersQuestion_IsAlwaysTheOfficialOne()
     {
-        var official = ReleaseImporter.OwnerQuestionOf(ReleaseManifestRow.ScopeOfficial, FakeDirectory.CallerOid);
+        var official = ReleaseImporter.OwnerQuestionOf(FakeDirectory.CallerOid);
         official.OfficialRulesRelease.Should().BeTrue();
         official.ChildEntityLogicalName.Should().Be("sprk_ruleset");
         official.CallerObjectId.Should().BeNull("the caller's business unit decides nothing for product content");
         official.RequestedBy!.ObjectId.Should().Be(FakeDirectory.CallerOid, "the approving administrator is recorded (sprk_createdbyperson) and decides nothing");
+        (await AskAsync(World(), official)).OwningTeamId.Should().Be(ProductTeam);
 
-        var other = ReleaseImporter.OwnerQuestionOf(ReleaseManifestRow.ScopeOfficial + 1, CustomerUserOid);
-        other.OfficialRulesRelease.Should().BeFalse();
-        other.ChildEntityLogicalName.Should().Be("sprk_ruleset");
-        other.CallerObjectId.Should().Be(CustomerUserOid, "a non-Official release keeps the hard-deny row's own question (RuleSetService.ContentOwnerContext)");
-        (await AskAsync(World(), other)).OwningTeamId.Should().Be(CustomerContentTeam);
-
-        var rootCaller = await AskAsync(World(), ReleaseImporter.OwnerQuestionOf(ReleaseManifestRow.ScopeOfficial + 1, FakeDirectory.CallerOid));
+        // The rule set's own (ebilling) question is not the importer's and keeps the restricted-content rule: a root-homed caller refuses.
+        var rootCaller = await AskAsync(World(), RuleSetService.ContentOwnerContext("sprk_ruleset", FakeDirectory.CallerOid));
         rootCaller.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
     }
 }

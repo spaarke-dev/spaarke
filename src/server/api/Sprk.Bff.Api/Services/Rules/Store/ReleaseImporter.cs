@@ -388,24 +388,24 @@ public sealed class ReleaseImporter
     }
 
     /// <summary>
-    /// Q-700-1 (owner 2026-12-10, uac-r2 conditions): the owner question of a release row of <paramref name="scope"/>. An OFFICIAL
-    /// release is Spaarke product content: the product content owner team in the root
-    /// (<see cref="RecordOwnershipContext.ForOfficialRulesRelease"/>). Any other scope keeps the hard-deny row's own question
-    /// (<see cref="RuleSetService.ContentOwnerContext"/>: the caller's customer restricted-content team, which refuses in the root).
+    /// Q-700-1 (owner 2026-12-10, uac-r2 conditions): the owner question of a release row. Every release this importer writes is
+    /// written with scope Official (<see cref="CreateRowAsync"/>), and an Official release is Spaarke product content: the product
+    /// content owner team in the root (<see cref="RecordOwnershipContext.ForOfficialRulesRelease"/>). There is no scope parameter and no
+    /// check that the bundle was authored by Spaarke: the route's gate is the Admin app role, and the bundle is unsigned (task-210
+    /// known limit K1). <paramref name="callerObjectId"/> is recorded as the approving person; it decides nothing about the owner.
     /// The ONE call site of the Official route for a rule set (<c>OfficialRulesReleaseOwnerCallerGuardTests</c>).
     /// </summary>
-    internal static RecordOwnershipContext OwnerQuestionOf(int scope, Guid? callerObjectId) =>
-        scope == ReleaseManifestRow.ScopeOfficial
-            ? RecordOwnershipContext.ForOfficialRulesRelease("sprk_ruleset") with { RequestedBy = RecordRequester.Of(objectId: callerObjectId) }
-            : RuleSetService.ContentOwnerContext("sprk_ruleset", callerObjectId);
+    internal static RecordOwnershipContext OwnerQuestionOf(Guid? callerObjectId) =>
+        RecordOwnershipContext.ForOfficialRulesRelease("sprk_ruleset") with { RequestedBy = RecordRequester.Of(objectId: callerObjectId) };
 
     /// <summary>Writes the release row, Draft. Null when it is written (or another request wrote the same one); otherwise the refusal.</summary>
     private async Task<ReleaseImportResult?> CreateRowAsync(
         Guid ruleSetId, ReleaseManifest manifest, DateTime? effectiveFrom, ReleaseImportRequest request, CancellationToken ct)
     {
-        // Q-700-1 (owner 2026-12-10): an Official release is Spaarke product content, owned by the product content owner team in the
-        // root business unit (OwnerQuestionOf); the caller's business unit decides nothing.
-        var owner = await _owners.ResolveOwnerAsync(OwnerQuestionOf(ReleaseManifestRow.ScopeOfficial, request.CallerObjectId), ct).ConfigureAwait(false);
+        // Q-700-1 (owner 2026-12-10): every release written here is scope Official, so it is treated as Spaarke product content, owned
+        // by the product content owner team in the root business unit (OwnerQuestionOf); the caller's business unit decides nothing.
+        // Nothing checks who authored the bundle (known limit K1, task-210 notes).
+        var owner = await _owners.ResolveOwnerAsync(OwnerQuestionOf(request.CallerObjectId), ct).ConfigureAwait(false);
         if (!owner.IsOwned)
         {
             _logger.LogWarning("Rules release {RuleSetId}: no owner resolved ({OwnerCode}); nothing was written", ruleSetId, owner.RefusalCode);
