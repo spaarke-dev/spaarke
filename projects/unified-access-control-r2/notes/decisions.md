@@ -1307,3 +1307,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Evidence kept out of git (it contains member ids).
 - **2026-12-10: IP 032 storage, owner decision (relayed by ip-module and recorded at their 61ea357470):** 1a now (an ordinary family uses its business-unit container); 2b is the target for secure families (designed with uac-r2 alongside 031). uac-r2 conditions (a)–(d) carry into the follow-up task 032c, which comes to uac-r2 for review.
 - **IP 032 fixes eece5e03eb..5461d6c75b** (F4 thread-post refusal, F3 per-member exemptions, K playbook-task caller rights via the app-only principal-access probe) are in re-check (one Opus pass).
+- **2026-12-10 02:22Z: candidate 73 (98b63bd83c) DEPLOYED to dev on the owner's go ("Yes, deploy 98b63bd83c").**
+  - Package 44.75 MB; 4 critical files hash-verified; health passed; started 02:22:18Z.
+  - **Gate PASS:** 0 5xx, no exceptions; reconcile, filing-alignment and placement jobs ok; heartbeats ok.
+  - The RoutingConsumerTypeHealthCheck catalog-drift warning predates this deploy (every boot since 12-07); consolidation notified.
+  - SyntheticPortfolio settings NOT set (owner step).
+  - Rollback: 0830dc898e (C:/wtdep72).
+  - LIVE/GATE notices sent.
