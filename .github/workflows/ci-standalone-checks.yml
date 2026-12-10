@@ -673,9 +673,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          # tests/fixtures/check-quote-parity: the quote-check cases shared with the BFF's C# port
           sparse-checkout: |
             src/accelerators
             scripts/quality
+            tests/fixtures/check-quote-parity
 
       - name: Pull the accelerator LFS files
         shell: bash
