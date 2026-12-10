@@ -1332,3 +1332,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The Decision Record IP columns were applied on DEV with the owner's OK in their session (f5f8d3ce29). The Signal columns also exist on DEV but are unused in R1; keep or remove is the owner's question.
   - 032 F1 fix pending.
   - The system-run task cross-project K was filed as #4032 (DEF-23).
+- **2026-12-10: IP 023 identity.** Option 1 accepted: a narrow grant to the ontology writer identity. Write and AppendTo on sprk_ipright, AppendTo on the stage and closed-reason reference tables; nothing else.
+  - Option 2 rejected: sprk_decisionrecord is writer-only (only the writer creates ledger rows).
+  - Conditions: declare it in role source and expectations, plus a guard; a single call site (IL guard); the server-built column set; a live change per environment with owner OK.
