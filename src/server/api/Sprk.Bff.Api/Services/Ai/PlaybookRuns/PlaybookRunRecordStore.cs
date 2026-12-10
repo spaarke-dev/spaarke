@@ -841,6 +841,160 @@ public sealed class PlaybookRunRecordStore
     }
 
     /// <summary>
+    /// Task 022 part B: records a key-term run's table as <c>sprk_playbooknoderun</c> rows, the way <see cref="RecordRedlineSummaryAsync"/> records a redline summary: one
+    /// <c>cell:{documentId:N}@{columnId}</c> row per cell (<see cref="KeyTermCellRowName"/>; the bounded cell in <c>sprk_outputjson</c>, <c>Sequence</c> 1..N agreement by agreement,
+    /// each agreement's cells in column order), then ONE closing row <c>cell:end@{N}</c> holding the columns in order, the agreements and the Action version, and the commit: a table
+    /// is read back only when the closing row exists and its N equals the number of cell rows and every agreement has a cell for every column, so a write that faulted part way is
+    /// invisible until a retry finishes it. No column is added and nothing is written through <c>UpdateIfUnchangedAsync</c>.
+    /// </summary>
+    /// <remarks>
+    /// Idempotent and Running-only, exactly as <see cref="RecordRedlineSummaryAsync"/>: every row id derives from the run, the agreement and the column (a repeated or concurrent
+    /// delivery creates one row per cell and the first answer stays); the run is read once before the first create and a run that is not Running (cancelled, ended, stale, gone) gets
+    /// nothing and <see langword="false"/>. A table over the store's bounds (<see cref="KeyTermCellRowName.MaxAgreements"/>, <see cref="KeyTermCellRowName.MaxColumns"/>, the facade's
+    /// <see cref="AgreementKeyTermsLimits"/>), with a value outside a closed set, or that is not a full agreements x columns grid, is an <see cref="ArgumentException"/> and nothing is
+    /// written. Throws on a store fault so the caller retries; a row written before the fault stays. ADR-015: nothing here is logged.
+    /// <para><b>The WHOLE table, in ONE call.</b> The closing row counts every cell of the run and names all its columns and agreements, and the first closing row written stays. A writer that
+    /// calls this once per agreement is wrong: its second call describes a different shape from the closing row the first one wrote, and is answered <see langword="false"/>. A caller
+    /// with several agreements gathers all their cells first.</para>
+    /// </remarks>
+    /// <returns>
+    /// <see langword="true"/> when the table is recorded (or already was); <see langword="false"/> when the run was not Running, or when a closing row already exists that describes a
+    /// different shape (columns, agreements or count) from this table: nothing is written then, and the stored table is the one that closing row describes.
+    /// </returns>
+    public async Task<bool> RecordKeyTermCellsAsync(Guid runId, StoredKeyTermCells table, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A key-term table needs its run.", nameof(runId));
+        }
+
+        var ordered = KeyTermCellRowName.Validate(table);
+        var rows = ordered.Select((cell, index) => (Cell: cell, Name: KeyTermCellRowName.Build(cell.DocumentId, cell.Cell.ColumnId), Content: KeyTermCellRowName.SerializeCell(cell.Cell), Sequence: index + 1)).ToList();
+        var closingName = KeyTermCellRowName.BuildEnd(rows.Count);
+        var closing = KeyTermCellRowName.SerializeEnd(table);
+
+        // Nothing is created for a run that is not Running (a cancel that landed during the model call, an end by another delivery, a stale run).
+        if (EffectiveRunState(await ReadRunRowAsync(runId, cancellationToken).ConfigureAwait(false), at) != PlaybookRunState.Running)
+        {
+            return false;
+        }
+
+        var existing = await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+
+        // A closing row that already exists decides the shape of the run's table; a request of another shape is not "recorded" (it would be answered true and then never be read).
+        if (existing is { HasEnd: true, End: { } stored, Agreements: { } storedAgreements }
+            && (existing.EndCount != rows.Count
+                || !stored.Columns.SequenceEqual(table.Columns)
+                || !storedAgreements.SequenceEqual(table.Agreements)))
+        {
+            return false;
+        }
+
+        var recorded = existing.Cells.Select(c => (c.DocumentId, c.Cell.ColumnId)).ToHashSet();
+        foreach (var (cell, name, content, sequence) in rows)
+        {
+            if (recorded.Contains((cell.DocumentId, cell.Cell.ColumnId)))
+            {
+                continue;
+            }
+
+            var entity = RedlineRow(runId, KeyTermCellRowName.RowId(runId, cell.DocumentId, cell.Cell.ColumnId), name, sequence, at);
+            entity[OutputJsonColumn] = content;
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false)).Cells.Any(c => c.DocumentId == cell.DocumentId && string.Equals(c.Cell.ColumnId, cell.Cell.ColumnId, StringComparison.Ordinal)))
+                .ConfigureAwait(false);
+        }
+
+        // The closing row last: it is what makes the table readable, so it is written only once every cell row is.
+        if (!existing.HasEnd)
+        {
+            var entity = RedlineRow(runId, KeyTermCellRowName.EndRowId(runId), closingName, rows.Count + 1, at);
+            entity[OutputJsonColumn] = closing;
+            await CreateRedlineRowAsync(entity, runId, cancellationToken, async () =>
+                (await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false)).HasEnd)
+                .ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the run's key-term table is committed: its closing row exists, counts exactly the cell rows stored and every agreement has a cell for every column (the same test the
+    /// read uses). A run is completed only after this reads true, so a Completed key-term run always has a readable table.
+    /// </summary>
+    public async Task<bool> IsKeyTermCellsCommittedAsync(Guid runId, CancellationToken cancellationToken) =>
+        (await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false)).IsCommitted;
+
+    /// <summary>
+    /// The key-term rows of a run: its cell rows and its closing row, parsed (a row whose name or content is not what <see cref="KeyTermCellRowName"/> writes is ignored). One entry per
+    /// agreement and column (the row created first wins; a row id breaks a tie). The table is <see cref="KeyTermRows.IsCommitted"/> only when the closing row exists, counts exactly the
+    /// cells stored and the cells are the full agreements x columns grid the closing row names.
+    /// </summary>
+    private async Task<KeyTermRows> ReadKeyTermRowsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var query = new QueryExpression(NodeRunEntity) { ColumnSet = new ColumnSet(NameColumn, SequenceColumn, CreatedOnColumn, OutputJsonColumn) };
+        query.Criteria.AddCondition(NodeRunRunColumn, ConditionOperator.Equal, runId);
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.BeginsWith, KeyTermCellRowName.Prefix);
+        query.AddOrder(SequenceColumn, OrderType.Ascending);
+        var rows = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+        var cells = new List<(int Sequence, DateTime CreatedOn, Guid Id, StoredKeyTermCell Cell)>();
+        (DateTime CreatedOn, Guid Id, int Count, StoredKeyTermCells Content, IReadOnlyList<Guid> Agreements)? end = null;
+        foreach (var row in rows?.Entities ?? Enumerable.Empty<Entity>())
+        {
+            var name = row.GetAttributeValue<string>(NameColumn);
+            var created = row.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MaxValue;
+            var content = row.GetAttributeValue<string>(OutputJsonColumn);
+            if (KeyTermCellRowName.TryParseEnd(name, out var count))
+            {
+                if (KeyTermCellRowName.TryReadEnd(content, out var endContent, out var agreements)
+                    && (end is null || (created, row.Id).CompareTo((end.Value.CreatedOn, end.Value.Id)) < 0))
+                {
+                    end = (created, row.Id, count, endContent, agreements);
+                }
+            }
+            else if (KeyTermCellRowName.TryParse(name, out var documentId, out var columnId) && KeyTermCellRowName.TryReadCell(content, columnId, out var cell))
+            {
+                cells.Add((row.GetAttributeValue<int?>(SequenceColumn) ?? 0, created, row.Id, new StoredKeyTermCell(documentId, cell)));
+            }
+        }
+
+        var distinct = cells
+            .OrderBy(c => c.CreatedOn).ThenBy(c => c.Id)
+            .DistinctBy(c => (c.Cell.DocumentId, c.Cell.Cell.ColumnId))
+            .OrderBy(c => c.Sequence)
+            .Select(c => c.Cell)
+            .ToList();
+        return new KeyTermRows(distinct, end is { } e ? e.Count : null, end?.Content, end?.Agreements);
+    }
+
+    /// <summary>The committed key-term table of a run, or <see langword="null"/> when none is (no closing row, one that counts other than the cell rows, or a grid with a cell missing). Agreement by agreement, columns in the closing row's order.</summary>
+    private async Task<StoredKeyTermCells?> ReadKeyTermCellsAsync(Guid runId, CancellationToken cancellationToken)
+    {
+        var rows = await ReadKeyTermRowsAsync(runId, cancellationToken).ConfigureAwait(false);
+        if (!rows.IsCommitted || rows.End is not { } end || rows.Agreements is not { } agreements)
+        {
+            return null;
+        }
+
+        var ordered = agreements
+            .SelectMany(document => end.Columns.Select(column => rows.Cells.First(c => c.DocumentId == document && string.Equals(c.Cell.ColumnId, column.ColumnId, StringComparison.Ordinal))))
+            .ToList();
+        return end with { Cells = ordered };
+    }
+
+    /// <summary>The rows of a key-term table: the cells, and the closing row's count, content and agreements (its <c>Cells</c> empty: the cells are the rows').</summary>
+    private sealed record KeyTermRows(IReadOnlyList<StoredKeyTermCell> Cells, int? EndCount, StoredKeyTermCells? End, IReadOnlyList<Guid>? Agreements)
+    {
+        public bool HasEnd => EndCount is not null;
+
+        public bool IsCommitted =>
+            EndCount is { } count && End is { } end && Agreements is { } agreements
+            && count == Cells.Count && count == agreements.Count * end.Columns.Count
+            && agreements.All(document => end.Columns.All(column => Cells.Any(c => c.DocumentId == document && string.Equals(c.Cell.ColumnId, column.ColumnId, StringComparison.Ordinal))));
+    }
+
+    /// <summary>
     /// A general contract review for the caller who started it (the same owner rule as <see cref="GetOwnedReviewRunAsync"/>, inside the
     /// query), or <see langword="null"/> when there is no such row, it is not a review run, it is another caller's, or its state is not one
     /// this code knows. The state is the one a read reports (a Running run past <see cref="PlaybookRunLimits.StaleRunningAfter"/> is Failed
@@ -874,14 +1028,19 @@ public sealed class PlaybookRunRecordStore
         var input = ReadInputContext(row.GetAttributeValue<string>(InputContextColumn));
         // A redline summary run (task 021) has no position outcomes: its Completed read carries the committed redline summary instead.
         var isRedline = string.Equals(input?.ReviewOperation, Sprk.Bff.Api.Services.Intake.Engine.ContractEngineOperations.Markup, StringComparison.Ordinal);
-        var outcomes = state == PlaybookRunState.Completed && !isRedline
+        // A key-term run (task 022 part B) has no position outcomes either: its Completed read carries the committed key-term table.
+        var isKeyTerms = string.Equals(input?.ReviewOperation, KeyTermCellRowName.RunOperation, StringComparison.Ordinal);
+        var outcomes = state == PlaybookRunState.Completed && !isRedline && !isKeyTerms
             ? await ReadPositionOutcomeRowsAsync(runId, cancellationToken).ConfigureAwait(false)
             : [];
         var redline = state == PlaybookRunState.Completed && isRedline
             ? await ReadRedlineSummaryAsync(runId, cancellationToken).ConfigureAwait(false)
             : null;
+        var keyTerms = state == PlaybookRunState.Completed && isKeyTerms
+            ? await ReadKeyTermCellsAsync(runId, cancellationToken).ConfigureAwait(false)
+            : null;
         return new StoredReviewRunDetail(
-            run, state, state == PlaybookRunState.Failed ? code : null, input?.ReviewType, input?.ReviewSide, outcomes, input?.ReviewOperation, redline);
+            run, state, state == PlaybookRunState.Failed ? code : null, input?.ReviewType, input?.ReviewSide, outcomes, input?.ReviewOperation, redline, keyTerms);
     }
 
     private async Task<Entity?> ReadRunRowAsync(Guid runId, CancellationToken cancellationToken)
@@ -1736,7 +1895,8 @@ public sealed record StoredReviewRunDetail(
     string? ReviewSide,
     IReadOnlyList<StoredPositionOutcome> Outcomes,
     string? ReviewOperation = null,
-    StoredRedlineSummary? Redline = null);
+    StoredRedlineSummary? Redline = null,
+    StoredKeyTermCells? KeyTerms = null);
 
 /// <summary>One recorded change of a redline summary: the change's id, its clause (null when it has none), the position topic (null when no position covers it), a rating code and one line.</summary>
 public sealed record StoredRedlineItem(string ChangeId, string? Clause, string? Topic, string Rating, string Summary);

@@ -102,5 +102,6 @@ public static class EngineNodeRunName
         !hasPlaybookNode && name is not null
         && (name.StartsWith(Prefix, StringComparison.Ordinal)
             || name.StartsWith(PositionOutcomeRowName.Prefix, StringComparison.Ordinal)
-            || name.StartsWith(RedlineChangeRowName.Prefix, StringComparison.Ordinal));
+            || name.StartsWith(RedlineChangeRowName.Prefix, StringComparison.Ordinal)
+            || name.StartsWith(KeyTermCellRowName.Prefix, StringComparison.Ordinal));
 }

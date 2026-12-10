@@ -295,6 +295,8 @@ public sealed class ContractReviewService : IContractReviewAi
         var detail = await _store.GetOwnedReviewRunDetailAsync(runId, callerOid, _time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
 
         // A run that names no type and side is another function's run (a library grid): neither a general contract review nor a redline summary.
+        // The same holds for a key-term run (task 022 part B): it must be issued with a review type and side (and review id and route code), or its starter cannot read it.
+        // A compare run's side is its caller's side (see KeyTermCellRowName.RunOperation).
         if (detail is null || string.IsNullOrEmpty(detail.ReviewType) || string.IsNullOrEmpty(detail.ReviewSide)
             || string.IsNullOrEmpty(detail.Run.ReviewRef) || string.IsNullOrEmpty(detail.Run.RouteCode))
         {
@@ -303,7 +305,8 @@ public sealed class ContractReviewService : IContractReviewAi
 
         // The run's own record says which function it is (a redline run recorded the markup operation); anything else the record names is not a run this reads.
         var redline = string.Equals(detail.ReviewOperation, ContractEngineOperations.Markup, StringComparison.Ordinal);
-        if (detail.ReviewOperation is not null && !redline)
+        var keyTerms = string.Equals(detail.ReviewOperation, KeyTermCellRowName.RunOperation, StringComparison.Ordinal);
+        if (detail.ReviewOperation is not null && !redline && !keyTerms)
         {
             return null;
         }
@@ -326,7 +329,15 @@ public sealed class ContractReviewService : IContractReviewAi
             },
             FailureCode = detail.State == PlaybookRunState.Failed ? detail.ErrorCode : null,
             Outcomes = detail.Outcomes.Select(o => new ContractReviewPositionOutcome(o.TopicId, o.Outcome)).ToList(),
-            Function = redline ? ContractReviewFunction.RedlineSummary : ContractReviewFunction.PositionsReview,
+            Function = redline ? ContractReviewFunction.RedlineSummary : keyTerms ? ContractReviewFunction.KeyTerms : ContractReviewFunction.PositionsReview,
+            KeyTerms = keyTerms && detail.State == PlaybookRunState.Completed && detail.KeyTerms is { } table
+                ? new ContractKeyTermsView
+                {
+                    Columns = table.Columns.Select(c => new ContractKeyTermColumn(c.ColumnId, c.Label, c.Type)).ToList(),
+                    Cells = table.Cells.Select(c => new ContractKeyTermCell(c.DocumentId, c.Cell)).ToList(),
+                    ActionVersion = table.ActionVersion,
+                }
+                : null,
             Redline = redline && detail.State == PlaybookRunState.Completed && detail.Redline is { } stored
                 ? new ContractRedlineView
                 {

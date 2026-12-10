@@ -139,6 +139,30 @@ public enum ContractReviewFunction
 
     /// <summary>A redline summary of a counterparty's markup: <see cref="ContractReviewView.Redline"/> carries the result.</summary>
     RedlineSummary,
+
+    /// <summary>A key-term table (task 022 part B): <see cref="ContractReviewView.KeyTerms"/> carries the result.</summary>
+    KeyTerms,
+}
+
+/// <summary>One column of a stored key-term table: its id, heading and type (<see cref="AgreementKeyTermTypes"/>).</summary>
+public sealed record ContractKeyTermColumn(string ColumnId, string Label, string Type);
+
+/// <summary>One cell of a stored key-term table: the agreement (document) it belongs to and the cell the facade returned for it.</summary>
+public sealed record ContractKeyTermCell(Guid DocumentId, AgreementKeyTermCell Cell);
+
+/// <summary>
+/// The result of a Completed key-term run (specialist-legal-agents-contracts-r2 task 022 part B): the run's columns in order and, for each agreement, one cell per column
+/// (agreement by agreement, each agreement's cells in column order). The cells' values, quotes and notes are model-written and bounded
+/// (<see cref="AgreementKeyTermsLimits"/>); a quote the facade did not verify says so in <see cref="AgreementKeyTermCell.QuoteCheck"/> and is untrusted text.
+/// </summary>
+public sealed record ContractKeyTermsView
+{
+    public IReadOnlyList<ContractKeyTermColumn> Columns { get; init; } = [];
+
+    public IReadOnlyList<ContractKeyTermCell> Cells { get; init; } = [];
+
+    /// <summary>The Action that wrote the cells (<see cref="AgreementKeyTermsAction.Version"/>); null when it was not recorded.</summary>
+    public string? ActionVersion { get; init; }
 }
 
 /// <summary>One summarised change of a redline summary: the change's id and clause, the position topic (null when none covers it), a rating code and one short line.</summary>
@@ -196,6 +220,9 @@ public sealed record ContractReviewView
 
     /// <summary>The redline summary of a Completed redline run; null for every other state and for a positions review.</summary>
     public ContractRedlineView? Redline { get; init; }
+
+    /// <summary>The key-term table of a Completed key-term run; null for every other state and function.</summary>
+    public ContractKeyTermsView? KeyTerms { get; init; }
 }
 
 /// <summary>
