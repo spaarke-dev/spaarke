@@ -566,6 +566,12 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // filing or confirm step, and its children take the .eml row's own communication (see below).
             var namedEmailAdd = false;
 
+            // Task 155h: a key-matched re-save's 155 decision when its .eml is filed like a Resolved communication (Governing set);
+            // null otherwise. It places the add and names the record the response reports (EmailFiledTo); the children still copy
+            // the .eml row's own filing (task 155e F3).
+            EmailSaveFiling? resaveFiling = null;
+            Guid? resaveCommunicationId = null;
+
             // Task 141: an add-attachments save that NAMES the saved email (Email.SavedDocumentId). It needs no earlier job under
             // this key (the first save may be another user's, or left none, or the pane may not resend the key's target), so it is
             // never answered with a key-matched job. The route's filter has already required "write" on that exact document
@@ -620,7 +626,42 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         return denied;
                     }
 
-                    var plan = await PlanEmailAttachmentAddAsync(request, candidate, existingJob, idempotencyKey, cancellationToken);
+                    var resaveFaulted = false;
+
+                    // Task 155h: an .eml whose communication C is a Resolved email was filed like C (task 155b-2), not to the pick.
+                    // The add runs the first save's ONE decision over the .eml row's own C (read app-only, after the rights check
+                    // above; never the request's Message-ID): a refusal is this save's answer, as for a first save; Filed places
+                    // the add by C's filing and C's container; kept on the pick (D3, F1) adds as before. No C: as before. A read
+                    // that faults: the duplicate answer, as the planner's own faults are.
+                    try
+                    {
+                        resaveCommunicationId = await _attachmentAddPlanner.CommunicationOfEmlAsync(candidate.Id, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(
+                            ex,
+                            "Email re-save: could not read the communication of .eml document {DocumentId}; answering as a duplicate",
+                            candidate.Id);
+                        resaveFaulted = true;
+                    }
+
+                    if (resaveCommunicationId is { } resaveCommunication)
+                    {
+                        var decided = await DecideEmailSaveFilingAsync(
+                            request, resaveCommunication, reconciledToExisting: true, userId, httpContext, cancellationToken);
+                        if (decided.Refusal is { } resaveRefusal)
+                        {
+                            return resaveRefusal;
+                        }
+
+                        resaveFiling = decided.Governing is not null ? decided : null;
+                    }
+
+                    var plan = resaveFaulted
+                        ? null
+                        : await PlanEmailAttachmentAddAsync(
+                            request, candidate, existingJob, idempotencyKey, cancellationToken, resaveFiling?.AtCreate?.Targets);
 
                     // Names the selection asked for that the stored .eml does not hold are reported on either answer (an add or
                     // the duplicate one); a plan with no name to add is only that report.
@@ -634,8 +675,26 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     // A fresh save derives its container from the record (or the caller's business unit) now, refusing
                     // what it cannot place. The add runs the same derivation, with the same refusals; if the record's
                     // documents now belong elsewhere than the .eml (e.g. the record became secure), nothing is added
-                    // there: the answer is the duplicate one, as before this task.
-                    var (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                    // there: the answer is the duplicate one, as before this task. Task 155h: an .eml filed like its Resolved
+                    // communication takes the Filed path's own derivation (the governing record's container, F2, C2), whose
+                    // refusal is this save's answer.
+                    string currentContainer;
+                    if (resaveFiling is not null)
+                    {
+                        var (filedContainerId, containerRefusal) = await ResolveFiledContainerAsync(
+                            request, resaveFiling, resaveCommunicationId, userId, cancellationToken);
+                        if (containerRefusal is not null)
+                        {
+                            return containerRefusal;
+                        }
+
+                        currentContainer = filedContainerId!;
+                    }
+                    else
+                    {
+                        (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                    }
+
                     if (!string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal))
                     {
                         _logger.LogWarning(
@@ -1002,82 +1061,16 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             {
                 derivedContainerId = attachmentAdd.DriveId;
             }
-            else if (emailSaveFiling is { Governing: { } governingRecord } filedLike)
+            else if (emailSaveFiling is { Governing: not null } filedLike)
             {
-                var filedRequest = request with
+                var (filedContainerId, containerRefusal) = await ResolveFiledContainerAsync(
+                    request, filedLike, emailCommunicationId, userId, cancellationToken);
+                if (containerRefusal is not null)
                 {
-                    TargetEntity = new SaveEntityReference
-                    {
-                        EntityType = governingRecord.LogicalName,
-                        EntityId = governingRecord.Id,
-                    },
-                };
-
-                bool containerIsSecure;
-                if (!filedLike.GoverningIsFirstFiled)
-                {
-                    (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
-                }
-                else
-                {
-                    try
-                    {
-                        (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                    {
-                        // Only "cannot be determined" is final: the resolver's FailClosed (InvalidOperationException) or a 4xx
-                        // answer. A read fault — a 5xx answer, or any other fault (a timeout included) — is transient: the
-                        // user may retry (uac-r2's rule). Ids only: the refusal names no record of C's filing (M5).
-                        var retryable = ex switch
-                        {
-                            SdapProblemException problem => problem.StatusCode >= 500,
-                            InvalidOperationException => false,
-                            _ => true,
-                        };
-                        _logger.LogWarning(ex,
-                            "Email document save refused: no container could be determined for record {RecordId} of communication "
-                            + "{CommunicationId}'s filing (retryable: {Retryable}); nothing was saved.",
-                            governingRecord.Id, emailCommunicationId, retryable);
-                        return new SaveResponse
-                        {
-                            Success = false,
-                            Error = new SaveError
-                            {
-                                Code = OfficeErrorCodes.DataverseError,
-                                Message = retryable
-                                    ? "This email is already filed in Spaarke, and where to store this item with it could not be "
-                                      + "read just now, so it was not saved. Try again."
-                                    : "This email is already filed in Spaarke, and where to store this item with it could not "
-                                      + "be determined, so it was not saved.",
-                                Retryable = retryable,
-                            },
-                        };
-                    }
+                    return containerRefusal;
                 }
 
-                // Task 155f C2 (uac-r2's condition, option b; the whole Filed path): the .eml keeps the container of the record
-                // it is placed with, but a SECURE owner (the plan's, a Secure Record owner team) is never placed in a container
-                // that is not a secure record's own: SPE permissions are additive-only, so that cannot be undone. Refused here,
-                // before any write; ids only, the refusal names no record of C's filing (M5).
-                if (filedLike.FiledOwner is { IsSecureOwner: true } && !containerIsSecure)
-                {
-                    _logger.LogWarning(
-                        "Email save refused: the .eml of communication {CommunicationId} has a secure owner, and the container of "
-                        + "record {RecordId} of its filing is not a secure record's own; nothing was saved.",
-                        emailCommunicationId, governingRecord.Id);
-                    return new SaveResponse
-                    {
-                        Success = false,
-                        Error = new SaveError
-                        {
-                            Code = OfficeErrorCodes.DataverseError,
-                            Message = "This email is already filed in Spaarke, and where to store this item with it could not "
-                                      + "be determined, so it was not saved.",
-                            Retryable = false,
-                        },
-                    };
-                }
+                derivedContainerId = filedContainerId!;
             }
             else
             {
@@ -1247,6 +1240,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
                     // The job landed on the saved email (recorded above): a later re-save finds this job under the same
                     // key, with the same result as the first save's, and the pane completes on the .eml document.
+                    // Task 155h: an add under an .eml filed like its Resolved communication names that record, as the first save
+                    // does (EmailFiledToAsync: omitted when it is the pick or its name cannot be read).
                     return new SaveResponse
                     {
                         Success = true,
@@ -1255,6 +1250,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         StatusUrl = $"/api/office/jobs/{jobId}",
                         StreamUrl = $"/api/office/jobs/{jobId}/stream",
                         EmailFiling = emailFiling,
+                        EmailFiledTo = resaveFiling is null
+                            ? null
+                            : await EmailFiledToAsync(request, resaveFiling, cancellationToken),
                         AttachmentsAdded = attachmentAdd.AttachmentNames,
                         AttachmentsNotStored = attachmentsNotStored,
                         AttachmentsNotSaveable = attachmentsNotSaveable
@@ -2176,6 +2174,103 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     }
 
     /// <summary>
+    /// Task 155b-2 / 155e F2 / 155f C2: the container of an email document filed like its Resolved communication — the container
+    /// of the record it is placed with (<see cref="EmailSaveFiling.Governing"/>: C's governing record, else the first record of its
+    /// filing) — or the refusal, before any write. The ONE derivation for the Filed path: the create (task 155b-2, 155g) and the
+    /// key-matched attachments add of such an <c>.eml</c> (task 155h), which compares it with the <c>.eml</c>'s drive.
+    /// <list type="bullet">
+    /// <item>F2: for a first-filed record, a container that cannot be determined refuses: OFFICE_014, not retryable for the
+    /// resolver's FailClosed or a 4xx, retryable for a 5xx or any other fault. For C's governing record the resolver's exceptions
+    /// propagate, as for any record save.</item>
+    /// <item>C2: a secure owner (the plan's) with a container that is not a secure record's own refuses: OFFICE_014, not
+    /// retryable.</item>
+    /// </list>
+    /// Ids only: no refusal names a record of C's filing (M5).
+    /// </summary>
+    private async Task<(string? ContainerId, SaveResponse? Refusal)> ResolveFiledContainerAsync(
+        SaveRequest request, EmailSaveFiling filedLike, Guid? communicationId, string userId, CancellationToken cancellationToken)
+    {
+        var governingRecord = filedLike.Governing!;
+        var filedRequest = request with
+        {
+            TargetEntity = new SaveEntityReference
+            {
+                EntityType = governingRecord.LogicalName,
+                EntityId = governingRecord.Id,
+            },
+        };
+
+        string containerId;
+        bool containerIsSecure;
+        if (!filedLike.GoverningIsFirstFiled)
+        {
+            (containerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
+        }
+        else
+        {
+            try
+            {
+                (containerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // Only "cannot be determined" is final: the resolver's FailClosed (InvalidOperationException) or a 4xx
+                // answer. A read fault — a 5xx answer, or any other fault (a timeout included) — is transient: the
+                // user may retry (uac-r2's rule). Ids only: the refusal names no record of C's filing (M5).
+                var retryable = ex switch
+                {
+                    SdapProblemException problem => problem.StatusCode >= 500,
+                    InvalidOperationException => false,
+                    _ => true,
+                };
+                _logger.LogWarning(ex,
+                    "Email document save refused: no container could be determined for record {RecordId} of communication "
+                    + "{CommunicationId}'s filing (retryable: {Retryable}); nothing was saved.",
+                    governingRecord.Id, communicationId, retryable);
+                return (null, new SaveResponse
+                {
+                    Success = false,
+                    Error = new SaveError
+                    {
+                        Code = OfficeErrorCodes.DataverseError,
+                        Message = retryable
+                            ? "This email is already filed in Spaarke, and where to store this item with it could not be "
+                              + "read just now, so it was not saved. Try again."
+                            : "This email is already filed in Spaarke, and where to store this item with it could not "
+                              + "be determined, so it was not saved.",
+                        Retryable = retryable,
+                    },
+                });
+            }
+        }
+
+        // Task 155f C2 (uac-r2's condition, option b; the whole Filed path): the .eml keeps the container of the record
+        // it is placed with, but a SECURE owner (the plan's, a Secure Record owner team) is never placed in a container
+        // that is not a secure record's own: SPE permissions are additive-only, so that cannot be undone. Refused here,
+        // before any write; ids only, the refusal names no record of C's filing (M5).
+        if (filedLike.FiledOwner is { IsSecureOwner: true } && !containerIsSecure)
+        {
+            _logger.LogWarning(
+                "Email save refused: the .eml of communication {CommunicationId} has a secure owner, and the container of "
+                + "record {RecordId} of its filing is not a secure record's own; nothing was saved.",
+                communicationId, governingRecord.Id);
+            return (null, new SaveResponse
+            {
+                Success = false,
+                Error = new SaveError
+                {
+                    Code = OfficeErrorCodes.DataverseError,
+                    Message = "This email is already filed in Spaarke, and where to store this item with it could not "
+                              + "be determined, so it was not saved.",
+                    Retryable = false,
+                },
+            });
+        }
+
+        return (containerId, null);
+    }
+
+    /// <summary>
     /// Task 155b-2 (M5, review F1): the entity set the caller's rights on a record of C's filing are asked of.
     /// <see cref="Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet"/> first, so every table in that map resolves
     /// exactly as the filter resolves it; then the live-verified <see cref="RegardingNameFields.EntitySetName"/>, which holds the
@@ -2494,7 +2589,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         EmailAttachmentAddCandidate candidate,
         JobStatusResponse existingJob,
         string idempotencyKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?>? filedAs = null)
     {
         try
         {
@@ -2513,7 +2609,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 DocumentAssociationMap.ToLogicalName(request.TargetEntity?.EntityType),
                 request.TargetEntity?.EntityId ?? Guid.Empty,
                 cancellationToken,
-                EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email!));
+                EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email!),
+                // Task 155h: an .eml filed like its Resolved communication is placed by that filing, not by the pick.
+                filedAs);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
