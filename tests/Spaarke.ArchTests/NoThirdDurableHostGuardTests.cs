@@ -213,18 +213,36 @@ public sealed class NoThirdDurableHostGuardTests
             typeof(Fixtures.RetryingJobHandler).FullName!,
             typeof(Fixtures.ChainingJobHandler).FullName!,
             typeof(Fixtures.FollowUpJobHandler).FullName!,
+            typeof(Fixtures.InstrumentedChainingJobHandler).FullName!,
+            typeof(Fixtures.InstrumentedFollowUpJobHandler).FullName!,
         };
 
         Assert.DoesNotContain(found, c => c.Participants.Any(silent.Contains));
 
-        // Only the planted runners read as runners: nothing else in the fixture set does.
+        // Only the planted runners (and the stateful control, which fails closed by design) read as runners.
         var planted = new[]
         {
             typeof(Fixtures.PlantedRunnerJobHandler).FullName,
             typeof(Fixtures.StoreOwnedRunnerJobHandler).FullName,
             typeof(Fixtures.IndirectRunnerJobHandler).FullName,
+            typeof(Fixtures.StatefulFollowUpJobHandler).FullName,
         };
         Assert.All(found, c => Assert.Contains(c.Runner, planted));
+    }
+
+    [Fact(DisplayName = "Task 022 control: an instrumentation-only collaborator is not a run store, but one that also keeps state still is")]
+    public void FindContinuations_InstrumentationOnlyCollaborator_IsNotAStore_StatefulOneStillIs()
+    {
+        var found = FixtureContinuations();
+
+        Assert.True(IsInstrumentationOnly(typeof(Fixtures.PlantedTelemetry)));
+        Assert.False(IsInstrumentationOnly(typeof(Fixtures.StatefulTelemetry)));
+        Assert.DoesNotContain(found, c => c.Runner == typeof(Fixtures.InstrumentedFollowUpJobHandler).FullName);
+
+        // Must fire: the same chaining shape touching a stateful lookalike is still reported (fail closed).
+        Assert.Contains(found, c => c.Runner == typeof(Fixtures.StatefulFollowUpJobHandler).FullName
+                                    && c.Delivery == typeof(Fixtures.StatefulChainingJobHandler).FullName
+                                    && c.Store == typeof(Fixtures.StatefulTelemetry).FullName);
     }
 
     [Fact(DisplayName = "Task 022 must-not-fire: a store that queues a retry of its own write from a delivery that does not hold it is not reported")]
@@ -323,7 +341,7 @@ public sealed class NoThirdDurableHostGuardTests
         var handlers = JobHandlers(typeof(NoThirdDurableHostGuardTests).Assembly)
             .Where(t => t.DeclaringType == typeof(Fixtures))
             .ToList();
-        Assert.Equal(9, handlers.Count); // the fixture set below; a scan that found none would make every control vacuous
+        Assert.Equal(13, handlers.Count); // the fixture set below; a scan that found none would make every control vacuous
 
         return FindContinuations(handlers, handlers.Select(h => (h, (MethodBase)ProcessAsyncOf(h))));
     }
@@ -370,13 +388,47 @@ public sealed class NoThirdDurableHostGuardTests
         return found.Distinct().ToList();
     }
 
-    /// <summary>A type's possible run stores: its constructor dependencies declared in its own assembly, except the job submitter.</summary>
+    /// <summary>
+    /// A type's possible run stores: its constructor dependencies declared in its own assembly, except the job submitter and
+    /// instrumentation-only types (<see cref="IsInstrumentationOnly"/>).
+    /// </summary>
     private static IEnumerable<Type> RunStoreCandidates(Type type) =>
         type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .SelectMany(c => c.GetParameters())
             .Select(p => p.ParameterType)
-            .Where(t => t.Assembly == type.Assembly && !typeof(JobSubmissionService).IsAssignableFrom(t))
+            .Where(t => t.Assembly == type.Assembly && !typeof(JobSubmissionService).IsAssignableFrom(t) && !IsInstrumentationOnly(t))
             .Distinct();
+
+    /// <summary>
+    /// Whether <paramref name="type"/> is a concrete class whose every instance field (its own and its base types') is a metrics
+    /// instrument (<c>System.Diagnostics.Metrics</c>: <c>Meter</c>, <c>Counter&lt;T&gt;</c>, <c>Histogram&lt;T&gt;</c>, ...), an
+    /// <see cref="System.Diagnostics.ActivitySource"/> or a logger, with at least one such field. A type like that records counts and
+    /// timings; it cannot hold a run's step state, so it is never a run store. Without this, an ordinary follow-up enqueued from a
+    /// method that also bumps a counter on the follow-up handler's telemetry (the post-send job: <c>CommunicationService</c> →
+    /// <c>CommunicationPostSendJobHandler</c>, which takes <c>CommunicationTelemetry</c>) reads as a continuation. Decided from the
+    /// fields, not the name: a "telemetry" type that gains any other field becomes a store candidate again, and an interface or
+    /// abstract dependency stays one (fail closed).
+    /// </summary>
+    internal static bool IsInstrumentationOnly(Type type)
+    {
+        if (!type.IsClass || type.IsAbstract)
+        {
+            return false;
+        }
+
+        var fields = new List<FieldInfo>();
+        for (var t = type; t is not null && t != typeof(object); t = t.BaseType)
+        {
+            fields.AddRange(t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
+        }
+
+        return fields.Count > 0 && fields.All(f => IsInstrument(f.FieldType));
+
+        static bool IsInstrument(Type t) =>
+            t.Namespace == "System.Diagnostics.Metrics"
+            || t == typeof(System.Diagnostics.ActivitySource)
+            || (t.IsInterface && t.FullName is { } name && name.StartsWith("Microsoft.Extensions.Logging.ILogger", StringComparison.Ordinal));
+    }
 
     /// <summary>
     /// Whether <paramref name="method"/> is a member of <paramref name="store"/>: an instance member declared on it, on a type
@@ -748,6 +800,94 @@ public sealed class NoThirdDurableHostGuardTests
             public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
             {
                 await store.WriteAsync(job.SubjectId, ct);
+                return JobOutcome.Success(job.JobId, JobType, TimeSpan.Zero);
+            }
+        }
+
+        /// <summary>Instrumentation only: a meter and counters, no other state (the <c>CommunicationTelemetry</c> shape).</summary>
+        internal sealed class PlantedTelemetry : IDisposable
+        {
+            private readonly System.Diagnostics.Metrics.Meter _meter = new("Spaarke.ArchTests.PlantedTelemetry");
+            private readonly System.Diagnostics.Metrics.Counter<long> _queued;
+
+            public PlantedTelemetry() => _queued = _meter.CreateCounter<long>("planted.queued");
+
+            public void RecordQueued() => _queued.Add(1);
+
+            public void Dispose() => _meter.Dispose();
+        }
+
+        /// <summary>Looks like telemetry, but keeps per-subject state beside its counter: a store candidate.</summary>
+        internal sealed class StatefulTelemetry
+        {
+            private readonly System.Diagnostics.Metrics.Counter<long> _queued =
+                new System.Diagnostics.Metrics.Meter("Spaarke.ArchTests.StatefulTelemetry").CreateCounter<long>("stateful.queued");
+            private readonly Dictionary<string, int> _stepBySubject = new(StringComparer.Ordinal);
+
+            public void RecordQueued(string subjectId)
+            {
+                _queued.Add(1);
+                _stepBySubject[subjectId] = _stepBySubject.TryGetValue(subjectId, out var step) ? step + 1 : 1;
+            }
+        }
+
+        /// <summary>A follow-up handler that also takes the instrumentation-only telemetry.</summary>
+        internal sealed class InstrumentedFollowUpJobHandler(FollowUpStore store, PlantedTelemetry telemetry) : IJobHandler
+        {
+            public const string JobTypeName = "PlantedInstrumentedFollowUp";
+
+            public string JobType => JobTypeName;
+
+            public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+            {
+                telemetry.RecordQueued();
+                await store.WriteAsync(job.SubjectId, ct);
+                return JobOutcome.Success(job.JobId, JobType, TimeSpan.Zero);
+            }
+        }
+
+        /// <summary>
+        /// MUST NOT FIRE: the post-send shape. A step enqueues an ordinary follow-up and bumps a counter on the follow-up handler's
+        /// telemetry, which holds no state.
+        /// </summary>
+        internal sealed class InstrumentedChainingJobHandler(PlantedTelemetry telemetry, JobSubmissionService jobs) : IJobHandler
+        {
+            public string JobType => "PlantedInstrumentedChaining";
+
+            public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+            {
+                await jobs.SubmitJobAsync(new JobContract { JobType = InstrumentedFollowUpJobHandler.JobTypeName, SubjectId = job.SubjectId }, ct);
+                telemetry.RecordQueued();
+                return JobOutcome.Success(job.JobId, JobType, TimeSpan.Zero);
+            }
+        }
+
+        /// <summary>A follow-up handler whose "telemetry" keeps state.</summary>
+        internal sealed class StatefulFollowUpJobHandler(StatefulTelemetry telemetry) : IJobHandler
+        {
+            public const string JobTypeName = "PlantedStatefulFollowUp";
+
+            public string JobType => JobTypeName;
+
+            public Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+            {
+                telemetry.RecordQueued(job.SubjectId);
+                return Task.FromResult(JobOutcome.Success(job.JobId, JobType, TimeSpan.Zero));
+            }
+        }
+
+        /// <summary>
+        /// MUST FIRE (control for the instrumentation rule): the same shape, but the collaborator it touches keeps state, so the
+        /// guard still reports it.
+        /// </summary>
+        internal sealed class StatefulChainingJobHandler(StatefulTelemetry telemetry, JobSubmissionService jobs) : IJobHandler
+        {
+            public string JobType => "PlantedStatefulChaining";
+
+            public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+            {
+                await jobs.SubmitJobAsync(new JobContract { JobType = StatefulFollowUpJobHandler.JobTypeName, SubjectId = job.SubjectId }, ct);
+                telemetry.RecordQueued(job.SubjectId);
                 return JobOutcome.Success(job.JobId, JobType, TimeSpan.Zero);
             }
         }

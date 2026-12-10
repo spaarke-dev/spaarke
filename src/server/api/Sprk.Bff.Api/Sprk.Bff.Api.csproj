@@ -171,6 +171,11 @@
          gain no package reference (LayerDependencyTests FR-14). -->
     <PackageReference Include="Microsoft.Identity.Web.Certificateless" Version="4.16.1" />
     <PackageReference Include="Microsoft.Identity.Web.MicrosoftGraph" Version="4.16.1" />
+    <!-- GHSA-jhxf-6qff-p2jg (HIGH, CVE-2026-128145, published 2026-12-10; #3950): Microsoft.IdentityModel.Tokens 8.23.0
+         brings Microsoft.Bcl.Cryptography 10.0.2 transitively (<= 10.0.15 is vulnerable). Pin the patched 10.0.16; the
+         pin also flows to the test projects that reference this one. Drop it once IdentityModel brings >= 10.0.16 itself.
+         The same advisory covers the .NET runtime (<= 10.0.15): the host must run 10.0.16 or later. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- MimeKit 4.15.1: fixes CVE-2026-30227 (CRLF injection in SMTP envelope address) -->
     <PackageReference Include="MimeKit" Version="4.17.0" />
     <PackageReference Include="MsgReader" Version="6.1.0" />
