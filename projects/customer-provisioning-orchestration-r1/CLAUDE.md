@@ -215,6 +215,7 @@ Rationale: `notes/decisions.md`. The owner's D1–D29 are in plan §2.
 
 **Shell (2026-10-09)**
 - Windows `bash` on PATH can be the WSL stub in `%LOCALAPPDATA%\Microsoft\WindowsApps` (not only System32): "no installed distributions". Resolve Git for Windows' bash from `(Get-Command git).Source` → `..\..\bin\bash.exe` (the skill's Step 0.5b does).
+- `az monitor app-insights query` searches only the last hour unless you pass `--offset` (e.g. `--offset 90d`); an `ago(3d)` filter in the query does not widen it. On 2026-11-28 this produced a false "no faults in 3 days".
 - A PowerShell command containing `"..."` with `$(...)` or `)` inside `-replace`/expressions can fail to parse as a whole (nothing runs). Check `git status` after such a command before assuming a commit happened.
 
 **Exchange RBAC (2026-10-20, T186 L62)**

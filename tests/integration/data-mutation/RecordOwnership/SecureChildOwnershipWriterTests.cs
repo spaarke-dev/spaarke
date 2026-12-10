@@ -59,14 +59,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// <remarks>
 /// <para>Families: outbound send (<see cref="CommunicationService"/> — owner decided BEFORE the send, verifier item 10);
 /// inbound email (<see cref="IncomingCommunicationProcessor"/>'s filing step — the FR-26 stamps reach the resolver and an
-/// undeterminable filing HOLDS, item 4); upload capture (<see cref="EmailUploadCaptureService"/>, item 4); spend signals
-/// (<see cref="SignalEvaluationService"/>); generated to-dos (<see cref="TodoGenerationService"/>); and the analysis
-/// create route (<c>POST /api/ai/analysis/create</c>).</para>
+/// undeterminable filing HOLDS, item 4); upload capture (<see cref="EmailUploadCaptureService"/>, item 4); generated to-dos
+/// (<see cref="TodoGenerationService"/>); and the analysis create route (<c>POST /api/ai/analysis/create</c>). (The spend
+/// signal and spend snapshot writers were retired in ebilling-r1 task 197.)</para>
 /// <para>Not driven end to end here, each for a stated reason (task note §8): the inbound attachment / .eml writes (they
 /// sit behind the Graph message fetch, whose SDK request builders cannot be doubled — InboundPipelineTests skips the same
-/// path); <see cref="SpendSnapshotService"/> and <c>DocumentCheckoutService</c> (they write through an unwrapped
-/// <c>ServiceClient</c> / a raw <see cref="HttpClient"/>, whose only offline doubles are the transport mocks ADR-038 B1
-/// rules out). Their owner writes are pinned per SITE by <c>RecordOwnerAssignmentCensusTests</c>.</para>
+/// path); <c>DocumentCheckoutService</c> (it writes through a raw <see cref="HttpClient"/>, whose only offline double is
+/// a transport mock ADR-038 B1 rules out). Their owner writes are pinned per SITE by <c>RecordOwnerAssignmentCensusTests</c>.</para>
 /// </remarks>
 [Trait("status", "new")]
 public class SecureChildOwnershipWriterTests
@@ -172,7 +171,7 @@ public class SecureChildOwnershipWriterTests
             World().Resolver(), CoreAncestorResolverFixtures.WithAncestors(("sprk_regardingmatter", SecureMatter)),
             FiledTo("sprk_regardinginvoice", "sprk_invoice", OrdinaryInvoice));
 
-        var (_, owner, _) = await processor.ResolveInboundFilingAsync(Envelope(), account: null, "graph-1", CancellationToken.None);
+        var (_, owner, _, _) = await processor.ResolveInboundFilingAsync(Envelope(), account: null, "graph-1", CancellationToken.None);
 
         owner.OwningTeamId.Should().Be(Directory.SecureNamedTeam);
     }
@@ -193,7 +192,7 @@ public class SecureChildOwnershipWriterTests
             World().Resolver(), CoreAncestorResolverFixtures.WithAncestors(("sprk_regardingmatter", SecureMatter)),
             FiledTo("sprk_regardinginvoice", "sprk_invoice", OrdinaryInvoice), communications.Object);
 
-        var (_, owner, filing) = await processor.ResolveInboundFilingAsync(Envelope(), account: null, "graph-4", CancellationToken.None);
+        var (_, owner, filing, _) = await processor.ResolveInboundFilingAsync(Envelope(), account: null, "graph-4", CancellationToken.None);
         await processor.CreateCommunicationRecordAsync(
             new Microsoft.Graph.Models.Message { Subject = "Invoice 1042", InternetMessageId = "<m-146@vendor.example>" },
             "intake@contoso.com", "graph-4", owner, filing, CancellationToken.None);
@@ -305,54 +304,6 @@ public class SecureChildOwnershipWriterTests
 
         id.Should().BeNull("this best-effort writer's refusal is a skipped capture");
         created.Should().BeEmpty();
-    }
-
-    // =====================================================================================
-    // Spend signals — SignalEvaluationService
-    // =====================================================================================
-
-    [Fact]
-    public async Task SignalEvaluation_ForASecureMatter_UpsertsSignalsOwnedByTheNamedTeam()
-    {
-        // 194b R4-2: the signal is asked over its matter AND its snapshot, which the snapshot service owned like its matter.
-        var snapshot = Guid.NewGuid();
-        var (service, upserts) = SignalEvaluation(World()
-            .WithRecord("sprk_spendsnapshot", snapshot, Directory.SecureBu, owningTeam: Directory.SecureNamedTeam,
-                extra: new() { ["sprk_matter"] = new EntityReference("sprk_matter", SecureMatter) })
-            .Resolver(), SecureMatter, snapshot);
-
-        var count = await service.EvaluateAsync(SecureMatter, CancellationToken.None);
-
-        count.Should().BeGreaterThan(0);
-        upserts.Should().NotBeEmpty().And.OnlyContain(f =>
-            (string)f["ownerid@odata.bind"]! == $"/teams({Directory.SecureNamedTeam})");
-    }
-
-    [Fact]
-    public async Task SignalEvaluation_ForAnOrdinaryMatter_UpsertsSignalsOwnedByThatMattersTeam()
-    {
-        var snapshot = Guid.NewGuid();
-        var (service, upserts) = SignalEvaluation(World()
-            .WithRecord("sprk_spendsnapshot", snapshot, Directory.ChildBu, owningTeam: Directory.ChildTeam,
-                extra: new() { ["sprk_matter"] = new EntityReference("sprk_matter", OrdinaryMatter) })
-            .Resolver(), OrdinaryMatter, snapshot);
-
-        await service.EvaluateAsync(OrdinaryMatter, CancellationToken.None);
-
-        upserts.Should().NotBeEmpty().And.OnlyContain(f =>
-            (string)f["ownerid@odata.bind"]! == $"/teams({Directory.ChildTeam})");
-    }
-
-    [Fact]
-    public async Task SignalEvaluation_ForAMissingMatter_IsSkipped_AndUpsertsNothing()
-    {
-        var missing = Guid.NewGuid();
-        var (service, upserts) = SignalEvaluation(World().Resolver(), missing);
-
-        var count = await service.EvaluateAsync(missing, CancellationToken.None);
-
-        count.Should().Be(0);
-        upserts.Should().BeEmpty("a background writer's refusal is a skipped row, never an app-owned one");
     }
 
     // =====================================================================================
@@ -893,35 +844,6 @@ public class SecureChildOwnershipWriterTests
             IsBodyHtml = false,
         },
     };
-
-    private static (SignalEvaluationService Service, List<Dictionary<string, object?>> Upserts) SignalEvaluation(
-        IRecordOwnershipResolver ownership, Guid matterId, Guid? snapshot = null)
-    {
-        var snapshotId = snapshot ?? Guid.NewGuid();
-        var upserts = new List<Dictionary<string, object?>>();
-        var fields = new Mock<IFieldMappingDataverseService>(MockBehavior.Loose);
-        fields.Setup(f => f.QueryChildRecordIdsAsync("sprk_spendsnapshot", "sprk_matter", matterId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { snapshotId });
-        fields.Setup(f => f.RetrieveRecordFieldsAsync("sprk_spendsnapshot", snapshotId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Dictionary<string, object?>
-            {
-                ["sprk_periodtype"] = 100000003, // ToDate
-                ["sprk_periodkey"] = "2026-todate",
-                ["sprk_bucketkey"] = "total",
-                ["sprk_invoicedamount"] = 150m,
-                ["sprk_budgetamount"] = 100m, // budget exceeded → a signal
-                ["sprk_velocitypct"] = null,
-            });
-        fields.Setup(f => f.UpdateRecordFieldsAsync(
-                "sprk_spendsignal", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()))
-            .Callback<string, Guid, Dictionary<string, object?>, CancellationToken, Guid?>((_, _, f, _, _) => upserts.Add(f))
-            .Returns(Task.CompletedTask);
-
-        var service = new SignalEvaluationService(
-            fields.Object, ownership, Options.Create(new FinanceOptions()), new FinanceTelemetry(),
-            NullLogger<SignalEvaluationService>.Instance);
-        return (service, upserts);
-    }
 
     private static (TodoGenerationService Service, List<DataverseEntity> Created) TodoGeneration(IRecordOwnershipResolver ownership)
     {

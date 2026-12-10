@@ -15,6 +15,7 @@ import { Badge, Button, makeStyles, MessageBar, MessageBarBody, Text, tokens } f
 import { SparkleRegular } from '@fluentui/react-icons';
 import { LinearRunProgressList } from '../LinearRunProgress';
 import type { LinearRunEvent } from '../../hooks/useLinearRunProgress';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { ISummarizeResult } from './summarizeTypes';
 import type { SummarizeStatus } from './summarizeTypes';
 
@@ -49,6 +50,7 @@ const useStyles = makeStyles({
     overflowY: 'auto',
     maxHeight: '100%',
     paddingRight: tokens.spacingHorizontalS,
+    ...thinScrollbarStyle,
   },
   loadingContainer: {
     display: 'flex',

@@ -575,135 +575,6 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         }
     }
 
-    /// <summary>
-    /// The Web API body the deleted <c>CreateEventAsync</c> POSTed to <c>sprk_events</c>. No production caller since
-    /// field-mapping-server-write-path-r1 task 031 (POST /api/v1/events creates through RecordCreationService, and its
-    /// payload is <c>EventEndpoints.BuildCreatePayload</c>); kept only because five BFF unit-test files still pin its
-    /// shapes (date-only, status, regarding write set, Assigned To). Follow-up: re-point them at
-    /// <c>EventEndpoints.BuildCreatePayload</c> and delete this builder with <c>AddRegardingWriteSet</c>.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The request carries no <see cref="CreateEventRequest.OwningTeamId"/>
-    /// (unified-access-control-r2 task 146): no payload without an owner is ever built.</exception>
-    internal static Dictionary<string, object?> BuildCreateEventPayload(CreateEventRequest request)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-
-        // unified-access-control-r2 task 146: the owner is resolved upstream (the regarding record's team; the named
-        // Secure team for a secure one) and its absence REFUSES — never an app-owned event in the root business unit.
-        if (request.OwningTeamId is not { } owningTeamId || owningTeamId == Guid.Empty)
-        {
-            throw new InvalidOperationException(
-                "CreateEventAsync requires CreateEventRequest.OwningTeamId (resolved by IRecordOwnershipResolver); "
-                + "refusing to create an app-owned sprk_event (task 146).");
-        }
-
-        var payload = new Dictionary<string, object?>
-        {
-            ["sprk_eventname"] = request.Name,
-            ["sprk_description"] = request.Description,
-            // Live sprk_event option set (task 159, notes §0.2 (e)): Open = 659490001, statecode 0 (Active). The old
-            // value 3 is not a statuscode of this table.
-            ["statuscode"] = EventStatusCode.Open,
-            ["statecode"] = EventStatusCode.GetStateCode(EventStatusCode.Open),
-            ["sprk_source"] = 0, // User
-            ["ownerid@odata.bind"] = $"/teams({owningTeamId})", // task 146 — resolved upstream; the builder refuses without it
-        };
-
-        // Task 146 c1-r1 (owner round 13 item 9): the person who asked — createdby is the application user here.
-        RecordCreatorPersonColumn.BindIfKnown(payload, request.CreatedByPersonId);
-
-        if (request.EventTypeId.HasValue)
-            payload["sprk_EventType_Ref@odata.bind"] = $"/sprk_eventtype_refs({request.EventTypeId.Value})"; // R5 002: nav prop sprk_EventType_Ref + correct collection sprk_eventtype_refs (metadata-verified; sprk_eventtypes does not exist)
-
-        if (request.BaseDate.HasValue)
-            payload["sprk_basedate"] = DataverseDateOnly.Format(request.BaseDate.Value);
-
-        if (request.DueDate.HasValue)
-            payload["sprk_duedate"] = DataverseDateOnly.Format(request.DueDate.Value);
-
-        if (request.Priority.HasValue)
-            payload["sprk_priority"] = request.Priority.Value;
-
-        // unified-access-control-r2 task 152 (owner S1): the person the event is FOR. PascalCase navigation property,
-        // the same bind the client event wizard uses (CreateEventWizard eventService).
-        if (request.AssignedToContactId is { } assignedTo && assignedTo != Guid.Empty)
-            payload["sprk_AssignedTo@odata.bind"] = $"/contacts({assignedTo:D})";
-
-        if (request.RegardingRecordType.HasValue)
-            AddRegardingWriteSet(payload, request);
-
-        return payload;
-    }
-
-    /// <summary><c>sprk_event.sprk_regardingrecordname</c> length (live metadata, 2026-10-03).</summary>
-    internal const int EventRegardingRecordNameMaxLength = 1000;
-
-    /// <summary><c>sprk_event.sprk_regardingrecordnumber</c> length (live metadata, 2026-10-03).</summary>
-    internal const int EventRegardingRecordNumberMaxLength = 100;
-
-    /// <summary>
-    /// Shapes the ADR-024 regarding write set into the create body, in this order: (i) the target's own typed lookup
-    /// by its live NAVIGATION property and its live entity SET; (ii) the record-type lookup to its
-    /// <c>sprk_recordtype_ref</c> row, left out when the environment has none; (iii) the denormalized id, name, url
-    /// and number; (iv) the FR-26 core-ancestor stamps.
-    /// </summary>
-    /// <remarks>
-    /// <b>Only shapes.</b> Every value is resolved by the BFF (task 159 LAYERING note). A missing entity set is a
-    /// programming error and throws — this method never derives a set name (no "logical name + s") and never
-    /// writes <c>sprk_regardingrecordtype</c> as a number or any <c>_x_value</c> key.
-    /// </remarks>
-    private static void AddRegardingWriteSet(Dictionary<string, object?> payload, CreateEventRequest request)
-    {
-        var regardingType = request.RegardingRecordType!.Value;
-        var lookup = RegardingRecordType.GetLookupFieldName(regardingType)
-            ?? throw new ArgumentOutOfRangeException(nameof(request), regardingType, "Unknown regarding record type.");
-        var navigation = RegardingRecordType.GetEventNavigationProperty(lookup)
-            ?? throw new InvalidOperationException($"No sprk_event navigation property is known for '{lookup}'.");
-
-        if (request.RegardingRecordId is not { } targetId || targetId == Guid.Empty)
-            throw new ArgumentException("A regarding write needs the regarding record id.", nameof(request));
-        if (string.IsNullOrWhiteSpace(request.RegardingEntitySetName))
-            throw new ArgumentException(
-                "A regarding write needs the target's entity set, resolved from live metadata by the caller.",
-                nameof(request));
-
-        // (i) the target's own typed lookup
-        payload[$"{navigation}@odata.bind"] =
-            $"/{DataverseIdentifier.RequireTableName(request.RegardingEntitySetName, nameof(request))}({targetId:D})";
-
-        // (ii) the record type, as a lookup to the environment's sprk_recordtype_ref row
-        if (request.RegardingRecordTypeRefId is { } refId && refId != Guid.Empty)
-            payload[$"{RegardingRecordType.EventRecordTypeNavigationProperty}@odata.bind"] =
-                $"/{RegardingRecordType.RecordTypeRefEntitySet}({refId:D})";
-
-        // (iii) the denormalized resolver fields
-        payload["sprk_regardingrecordid"] = targetId.ToString("D");
-        payload["sprk_regardingrecordname"] = Truncate(request.RegardingRecordName, EventRegardingRecordNameMaxLength);
-        payload["sprk_regardingrecordurl"] = request.RegardingRecordUrl;
-        if (!string.IsNullOrEmpty(request.RegardingRecordNumber))
-            payload["sprk_regardingrecordnumber"] = Truncate(request.RegardingRecordNumber, EventRegardingRecordNumberMaxLength);
-
-        // (iv) the core-ancestor stamps (the target's own lookup is never among them — DeriveForHostAsync skips it)
-        foreach (var stamp in request.RegardingCoreStamps ?? [])
-        {
-            var stampNavigation = RegardingRecordType.GetEventNavigationProperty(stamp.LookupAttribute)
-                ?? throw new InvalidOperationException(
-                    $"No sprk_event navigation property is known for core stamp '{stamp.LookupAttribute}'.");
-            if (string.IsNullOrWhiteSpace(stamp.EntitySetName) || stamp.RecordId == Guid.Empty)
-                throw new ArgumentException($"Core stamp '{stamp.LookupAttribute}' has no entity set or id.", nameof(request));
-
-            payload[$"{stampNavigation}@odata.bind"] =
-                $"/{DataverseIdentifier.RequireTableName(stamp.EntitySetName, nameof(request))}({stamp.RecordId:D})";
-        }
-
-        // (v) unified-access-control-r2 task 173 (owner round 81): the Access Permission inherited from the parents.
-        if (request.AccessPermission is { } accessPermission)
-            payload["sprk_accesspermission"] = accessPermission;
-    }
-
-    private static string? Truncate(string? value, int maxLength) =>
-        value is { Length: > 0 } && value.Length > maxLength ? value[..maxLength] : value;
-
     // ── sprk_event status: the live option set and its statecode pairing have ONE home, EventStatusCode (Models.cs) ──
     // (task 097 and unified-access-control-r2 task 159 fixed the same values independently; merged into one.)
 
@@ -720,23 +591,12 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <summary>
-    /// The PATCH body for a status change. The statecode the live statuscode belongs to (task 159); an unknown value
-    /// throws (task 097). <c>sprk_completeddate</c> is Date Only (task 098): invariant <c>yyyy-MM-dd</c>, the only shape
-    /// the Web API accepts. Internal for tests.
+    /// The PATCH body for a status change, built by the one owner of the status triple (<see cref="EventStateColumns.Status"/>,
+    /// #3933): the statecode the live statuscode belongs to (task 159); an unknown value throws (task 097);
+    /// <c>sprk_completeddate</c> is Date Only (task 098). Internal for tests.
     /// </summary>
-    internal static Dictionary<string, object?> BuildUpdateEventStatusPayload(int statusCode, DateOnly? completedDate)
-    {
-        var payload = new Dictionary<string, object?>
-        {
-            ["statuscode"] = statusCode,
-            ["statecode"] = EventStatusCode.GetStateCode(statusCode),
-        };
-
-        if (completedDate.HasValue)
-            payload["sprk_completeddate"] = DataverseDateOnly.Format(completedDate.Value);
-
-        return payload;
-    }
+    internal static Dictionary<string, object?> BuildUpdateEventStatusPayload(int statusCode, DateOnly? completedDate) =>
+        EventStateColumns.Status(statusCode, completedDate);
 
     /// <summary><c>sprk_eventlog.sprk_eventlogname</c> length (live metadata).</summary>
     internal const int EventLogNameMaxLength = 850;
@@ -2540,12 +2400,20 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         };
     }
 
+    /// <summary>
+    /// One Web API value as the CLR value <see cref="RetrieveRecordFieldsAsync"/> returns: a string, a bool, null, a whole JSON
+    /// number as a <see cref="long"/> (a choice, a whole number, a BigInt, or a money/decimal value written without a fraction),
+    /// any other number as a <see cref="double"/>, anything else as its raw JSON text. DI-189 (#3432): the <c>(object)</c> cast is
+    /// load-bearing — without it the conditional is typed <see cref="double"/> and every number is boxed as a double, so a
+    /// consumer matching <see cref="long"/> reads nothing. Consumers match both numeric shapes (ArchTest
+    /// <c>RecordReadNumericMatchGuardTests</c>).
+    /// </summary>
     private static object? ConvertJsonElementToObject(JsonElement element)
     {
         return element.ValueKind switch
         {
             JsonValueKind.String => element.GetString(),
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.Number => element.TryGetInt64(out var l) ? (object)l : element.GetDouble(),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
             JsonValueKind.Null => null,

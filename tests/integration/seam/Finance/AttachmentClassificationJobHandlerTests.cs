@@ -204,9 +204,9 @@ public sealed class AttachmentClassificationJobHandlerTests
 
     // ── Fixture ──────────────────────────────────────────────────────────────────────────────────
 
-    private sealed class Harness
+    internal sealed class Harness
     {
-        public Harness(string fileText, string modelOutput, IInvoiceAi? invoiceAi = null)
+        public Harness(string fileText, string modelOutput, IInvoiceAi? invoiceAi = null, decimal? confidenceThreshold = null)
         {
             Routing.Setup(r => r.ResolveActionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ActionId);
@@ -226,7 +226,6 @@ public sealed class AttachmentClassificationJobHandlerTests
                 .ReturnsAsync(modelOutput);
 
             var ai = invoiceAi ?? new InvoiceAi(
-                new Mock<IPlaybookService>(MockBehavior.Strict).Object,
                 new Mock<IOpenAiClient>(MockBehavior.Strict).Object,
                 new ActionResolver(Routing.Object, Catalog.Object, NullLogger<ActionResolver>.Instance),
                 new ActionRunner(Model.Object, new PromptSchemaRenderer(NullLogger<PromptSchemaRenderer>.Instance), NullLogger<ActionRunner>.Instance),
@@ -287,7 +286,10 @@ public sealed class AttachmentClassificationJobHandlerTests
                 RecordMatch.Object,
                 new FinanceTelemetry(),
                 NullLogger<AttachmentClassificationJobHandler>.Instance,
-                containerResolver);
+                containerResolver,
+                Options.Create(confidenceThreshold is { } threshold
+                    ? new FinanceOptions { ClassificationConfidenceThreshold = threshold }
+                    : new FinanceOptions()));
         }
 
         /// <summary>The Binding table (sprk_playbookconsumer) boundary.</summary>

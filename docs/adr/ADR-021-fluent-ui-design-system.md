@@ -4,7 +4,7 @@
 |-------|-------|
 | Status | **Accepted** (Revised) |
 | Date | 2025-12-22 |
-| Updated | 2026-02-23 (v1.3 — React 19 for Code Pages) |
+| Updated | 2026-12-08 (v1.4 — stock Fluent themes, stored-choice theme samples) |
 | Authors | Spaarke Engineering |
 
 ---
@@ -13,7 +13,7 @@
 
 **AI-Optimized Versions** (load these for efficient context):
 - [ADR-021 Concise](../../.claude/adr/ADR-021-fluent-design-system.md) - ~120 lines, decision + constraints
-- [PCF V9 Packaging Guide](../guides/PCF-V9-PACKAGING.md) - Bundle optimization and platform libraries
+- [PCF V9 Packaging Guide](../guides/PCF-DEPLOYMENT-GUIDE.md) - Bundle optimization and platform libraries
 - [ADR-012 Shared Components](./ADR-012-shared-component-library.md) - Component library implementation
 
 **When to load this full ADR**: Icon standards, typography details, ribbon customization patterns, dark mode implementation
@@ -156,9 +156,9 @@ All UI must support three theme modes:
 
 | Mode | Theme Object | When Active |
 |------|--------------|-------------|
-| Light | `webLightTheme` / `spaarkeLight` | Default in most environments |
-| Dark | `webDarkTheme` / `spaarkeDark` | User preference or org policy |
-| High Contrast | `teamsHighContrastTheme` | Accessibility requirement |
+| Light | `webLightTheme` (stock Fluent) | Default: no stored choice, or the user chose Light |
+| Dark | `webDarkTheme` (stock Fluent) | The user chose Dark (the stored Spaarke choice) |
+| High Contrast | `teamsHighContrastTheme` | Existing use only (platform high-contrast context, Office add-ins); not offered by the theme switch |
 
 **Implementation Pattern:**
 
@@ -290,7 +290,7 @@ PCF controls must externalize React and Fluent to reduce bundle size and ensure 
 - Use React 18.x APIs (`createRoot`, `hydrateRoot`, concurrent features) — platform provides React 16/17 only
 - Import from `react-dom/client` (React 18 entry point)
 
-See [PCF V9 Packaging Guide](../guides/PCF-V9-PACKAGING.md) for detailed instructions.
+See [PCF V9 Packaging Guide](../guides/PCF-DEPLOYMENT-GUIDE.md) for detailed instructions.
 
 ---
 
@@ -314,14 +314,14 @@ React Code Pages are standalone HTML web resources (not form-bound PCF controls)
 **index.tsx entry point:**
 ```typescript
 import { createRoot } from "react-dom/client";  // React 19 ✅
-import { FluentProvider, webLightTheme, webDarkTheme } from "@fluentui/react-components";
+import { FluentProvider } from "@fluentui/react-components";
+import { resolveCodePageTheme } from "@spaarke/ui-components";
 import { App } from "./App";
 
 const params = new URLSearchParams(window.location.search);
-const isDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
 
 createRoot(document.getElementById("root")!).render(
-  <FluentProvider theme={isDark ? webDarkTheme : webLightTheme}>
+  <FluentProvider theme={resolveCodePageTheme()}>
     <App params={params} />
   </FluentProvider>
 );
@@ -407,56 +407,27 @@ See [Ribbon Workbench Guide](../guides/RIBBON-WORKBENCH-HOW-TO-ADD-BUTTON.md) fo
 
 ## Spaarke Theme Definitions
 
-### Custom Theme Objects
+### App Themes
 
-```typescript
-// src/client/shared/Spaarke.UI.Components/src/theme/spaarkeLight.ts
-import { createLightTheme, BrandVariants } from "@fluentui/react-components";
+The app themes are Fluent's stock `webLightTheme` and `webDarkTheme` (revision 1.4). There is no Spaarke brand palette theme: `src/client/shared/Spaarke.UI.Components/src/theme/brand.ts` holds a brand ramp (`spaarkeBrand`, with `spaarkeLight` / `spaarkeDark` built from it), but no surface uses it as its theme.
 
-const spaarkeBrand: BrandVariants = {
-  10: "#020305",
-  20: "#111723",
-  30: "#16253D",
-  40: "#1B3250",
-  50: "#1F4064",
-  60: "#234E79",
-  70: "#265D8F",
-  80: "#2A6CA5",  // Primary brand color
-  90: "#3A7DB5",
-  100: "#4F8EC4",
-  110: "#659FD2",
-  120: "#7DB0DF",
-  130: "#96C1EA",
-  140: "#B1D2F3",
-  150: "#CDE3FA",
-  160: "#E9F4FF",
-};
-
-export const spaarkeLight = createLightTheme(spaarkeBrand);
-```
-
-```typescript
-// src/client/shared/Spaarke.UI.Components/src/theme/spaarkeDark.ts
-import { createDarkTheme } from "@fluentui/react-components";
-import { spaarkeBrand } from "./brand";
-
-export const spaarkeDark = createDarkTheme(spaarkeBrand);
-```
+Which of the two themes a surface shows comes from the user's stored Spaarke choice only (Light or Dark), never from the operating system, the platform navbar or the URL. The rules are stated once in `.claude/constraints/theme-consistency.md`.
 
 ### Theme Usage
 
 ```typescript
 import { FluentProvider } from "@fluentui/react-components";
-import { spaarkeLight, spaarkeDark } from "@spaarke/ui-components/theme";
+import { useTheme } from "@spaarke/ui-components";
 
-// Detect platform theme preference
-const isDarkMode = window.matchMedia("(prefers-color-scheme: dark)").matches;
-const theme = isDarkMode ? spaarkeDark : spaarkeLight;
+// webLightTheme or webDarkTheme, from the stored choice; follows a change live
+const { theme } = useTheme();
 
 <FluentProvider theme={theme}>
   <App />
 </FluentProvider>
 ```
+
+PCF React hosts use `usePcfTheme(context)` from `@spaarke/ui-components/dist/pcf-safe` the same way.
 
 ---
 
@@ -582,4 +553,6 @@ When creating or modifying UI code:
 | 2025-12-22 | 1.0 | Initial ADR creation - consolidated UI/UX standards | Spaarke Engineering |
 | 2026-01-20 | 1.1 | Aligned React version with ADR-022: React 16.14.0 APIs required (not React 18). Updated package.json examples, compliance checklist, and red flags. | Spaarke Engineering |
 | 2026-02-23 | 1.2 | Revised for two-tier architecture (ADR-006 revision): split React version rules by surface. PCF: React 16/17 platform-provided. React Code Pages: React 18 bundled. Added Code Page packaging section. Updated decision table and code review checklist to distinguish PCF vs Code Page rules. Red flags table updated — `react@^18.x in dependencies` is a red flag for PCF but correct for Code Pages. | Spaarke Engineering |
+| 2026-02-23 | 1.3 | React 19 for Code Pages (recorded in the header until 1.4). | Spaarke Engineering |
+| 2026-12-08 | 1.4 | Themes (spaarke-mda-darkmode-theme-r3, FR-23, D4; owner-approved amendment): the theme table lists stock Fluent `webLightTheme` / `webDarkTheme`, with high contrast as existing use only. The Code Page packaging sample and "Spaarke Theme Definitions" no longer read OS `prefers-color-scheme` or use the brand themes; they resolve the stored Spaarke choice through `@spaarke/ui-components`. Rules: `.claude/constraints/theme-consistency.md`. | Spaarke Engineering |
 

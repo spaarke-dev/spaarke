@@ -62,6 +62,9 @@ param openAiLocation string = 'westus3'
 @description('Azure region for the Azure AI Content Safety account (task 246). It must offer BOTH Prompt Shields and Groundedness Detection; per the Microsoft region table (2026-09-18) the US regions with both are westus, eastus, eastus2 and canadaeast. westus2 (the stamp default location) has no Groundedness Detection, so this does NOT follow `location`: default westus, the nearest such region to westus2 (keeps the Prompt Shield call inside its deadline). Split-region like openAiLocation.')
 param contentSafetyLocation string = 'westus'
 
+@description('Azure region for the Azure Content Understanding account and its model deployments (eBilling; #1915). Content Understanding runs in a subset of regions and westus2 (the stamp default location) is NOT one of them, so this does NOT follow `location`: default westus, the nearest GA region to westus2 (the dev resource is there too). Used only when deployEbilling is true. Split-region like contentSafetyLocation.')
+param contentUnderstandingLocation string = 'westus'
+
 // --- Storage Account options ---
 
 @description('SKU for the customer Storage Account')
@@ -138,6 +141,28 @@ param redisSkuName string = 'Balanced_B0'
 @allowed(['Enabled', 'Disabled'])
 param redisHighAvailability string = 'Enabled'
 
+// --- Intake engine (spaarke-intake-pipeline-r1 task 002, FR-01) ---
+
+@description('Deploy the intake engine: a Container Apps environment + event-triggered Job (KEDA Service Bus) running as its own least-privileged identity, the stamp-private `intake-staging` blob container with a 7-day lifecycle delete rule, and the `intake-engine-requests` and `intake-engine-completions` queues. Default false: existing stamps are unchanged until provisioning opts in (customer-provisioning-orchestration-r1 owes the call).')
+param deployIntakeEngine bool = false
+
+@description('Engine image pinned by digest ({loginServer}/sprk-intake-engine@sha256:{digest}, from provisioning-artifacts/intake-engine/latest.json). Empty = deploy the engine infrastructure and identity WITHOUT the Job, because Job creation validates the image pull and the identity\'s AcrPull on the platform ACR is granted by provisioning after this deployment. Deploy again with the image to create or upgrade the Job.')
+param intakeEngineImage string = ''
+
+@description('Login server of the platform ACR that holds the engine image (platform-controlplane.bicep output acrLoginServer). The decided registry for dev and Model 1 stamps. When set, intakeEngineRegistryName is ignored and provisioning grants AcrPull on the platform ACR to output intakeEngineIdentityObjectId.')
+param intakeEngineRegistryLoginServer string = ''
+
+@description('Name of an EXISTING Azure Container Registry in the stamp resource group (only when intakeEngineRegistryLoginServer is empty, e.g. a Model 2 stamp with an imported image). Never created here.')
+param intakeEngineRegistryName string = ''
+
+@description('Grant the intake engine identity AcrPull on intakeEngineRegistryName. Set false when the registry is elsewhere and the grant is made there (controlplane-acr.bicep).')
+param intakeEngineGrantAcrPull bool = true
+
+// --- eBilling (customer-provisioning-orchestration-r1; closes #2232 and #1915 / ebilling-r1 DEF-001) ---
+
+@description('Deploy the eBilling resources: a separate file-store storage account wired through modules/ebilling-file-store.bicep (custom least-privilege role granted to the stamp UAMI per container; Defender malware scanning on prod stamps) and an Azure Content Understanding account with its model deployments. Default false: a stamp without eBilling is unchanged. Sent by H2a from intake `ebillingEnabled` (Model 1 only; POST /api/runs refuses it for Model 2).')
+param deployEbilling bool = false
+
 // --- Tags ---
 
 // task 249 (D19, 2026-10-02): `createdDate: utcNow(...)` was dropped from the default. A `utcNow()`
@@ -212,6 +237,14 @@ var docIntelligenceName = 'sprk-${customerId}-${environmentName}-docintel'
 // Azure AI Content Safety: sprk-{customer}-{env}-contentsafety (task 246; also the custom subdomain).
 var contentSafetyName = 'sprk-${customerId}-${environmentName}-contentsafety'
 
+// eBilling file-store account (deployEbilling only): sprk{customer}{env}bill — a SEPARATE account from the stamp's
+// main one, so its custom file-store role, soft delete and Defender scanning never touch the main account's containers.
+// Lowercase, no hyphens, max 24 chars (sprk + 8 + 'staging' + 'bill' = 23).
+var ebillingStorageAccountName = take(toLower(replace('${baseName}bill', '-', '')), 24)
+
+// Azure Content Understanding (deployEbilling only): sprk-{customer}-{env}-cu (also the custom subdomain).
+var contentUnderstandingName = 'sprk-${customerId}-${environmentName}-cu'
+
 // Azure Managed Redis: sprk-{customer}-{env}-redis (task 128b naming; Managed Redis since task 242).
 var redisCacheName = 'sprk-${customerId}-${environmentName}-redis'
 
@@ -256,6 +289,37 @@ module uami 'modules/uami.bicep' = {
   name: 'uami-${baseName}'
   params: {
     name: 'mi-spaarke-${customerId}-${environmentName}'
+    location: location
+    tags: tags
+  }
+}
+
+// Ontology writer identity (task 266 / #2605, ontology FR-21). The BFF's SignalWriter and DecisionRecordWriter
+// authenticate ONLY as this identity (Ontology__Writer__ManagedIdentityClientId, written by H4b from this module's
+// clientId); without it they fail closed and no Signal or Decision Record is ever written on the stamp. It is a
+// SEPARATE, least-privileged identity, never the stamp UAMI above (which is System Administrator in Dataverse):
+// it holds no Azure role and no Graph role (H13 T3), and in Dataverse only what H7b S24 grants. Attached to the
+// BFF site and its staging slot next to the stamp UAMI; keyVaultReferenceIdentity stays the stamp UAMI.
+module uamiOntologyWriter 'modules/uami.bicep' = {
+  scope: rg
+  name: 'uami-ontology-writer-${baseName}'
+  params: {
+    name: 'mi-spaarke-${customerId}-${environmentName}-ontology-writer'
+    location: location
+    tags: tags
+  }
+}
+
+// Intake engine Job identity (spaarke-intake-pipeline-r1). A SEPARATE, least-privileged identity, never the stamp
+// UAMI above: the Job parses untrusted .docx from any intake sender, so a parser exploit must not inherit the BFF's
+// Dataverse, Graph, Key Vault or namespace-wide Service Bus rights. It holds only what intake-engine-job.bicep and
+// intake-staging-storage.bicep grant (its two queues, the staging container, AcrPull); no Graph role, no Dataverse
+// application user. Not attached to the BFF. Deployed only with the engine.
+module uamiIntakeEngine 'modules/uami.bicep' = if (deployIntakeEngine) {
+  scope: rg
+  name: 'uami-intake-engine-${baseName}'
+  params: {
+    name: 'mi-spaarke-${customerId}-${environmentName}-intake-engine'
     location: location
     tags: tags
   }
@@ -487,6 +551,61 @@ module contentSafety 'modules/content-safety.bicep' = {
 }
 
 // ============================================================================
+// eBILLING (deployEbilling; closes #2232 per-stamp file store and #1915 / DEF-001 Content Understanding)
+//
+// File store: a NEW storage account (keyless, no containers of its own) and modules/ebilling-file-store.bicep over it
+// — the eBilling containers, the custom role (Storage Blob Data Contributor + blobs/tags/read, assignable only in this
+// RG) granted to the stamp UAMI once per container, blob soft delete 30 days, and Defender on-upload malware scanning on
+// production stamps (EB-D-164: production must scan; dev/staging may not — H4b then writes
+// Finance__FileStore__MalwareScanningEnabled=false so the BFF does not wait for a verdict that never comes).
+// The storage module is passed the same soft-delete retention the file-store module writes on the same blob service.
+//
+// Content Understanding: modules/content-understanding.bicep (AIServices, keyless, gpt-5.2 + text-embedding-3-large).
+// The stamp UAMI gets Content Understanding Reader; the L2 identity (Model 1 only) gets Contributor for H4b, which
+// sets the model defaults and creates the analyzers over the data plane after this deployment.
+// ============================================================================
+
+var ebillingBlobSoftDeleteRetentionDays = 30
+
+module ebillingStorage 'modules/storage-account.bicep' = if (deployEbilling) {
+  scope: rg
+  name: 'ebillingStorage-${baseName}'
+  params: {
+    storageAccountName: ebillingStorageAccountName
+    location: location
+    sku: storageSku
+    containers: []
+    enableTestDocumentLifecycle: false
+    disableSharedKeyAccess: true
+    blobSoftDeleteRetentionDays: ebillingBlobSoftDeleteRetentionDays
+    tags: tags
+  }
+}
+
+module ebillingFileStore 'modules/ebilling-file-store.bicep' = if (deployEbilling) {
+  scope: rg
+  name: 'ebillingFileStore-${baseName}'
+  params: {
+    storageAccountName: ebillingStorage!.outputs.storageAccountName
+    principalId: uami.outputs.principalId
+    enableMalwareScanning: environmentName == 'prod'
+    blobSoftDeleteRetentionDays: ebillingBlobSoftDeleteRetentionDays
+  }
+}
+
+module contentUnderstanding 'modules/content-understanding.bicep' = if (deployEbilling) {
+  scope: rg
+  name: 'contentUnderstanding-${baseName}'
+  params: {
+    contentUnderstandingName: contentUnderstandingName
+    location: contentUnderstandingLocation
+    userAssignedIdentityPrincipalId: uami.outputs.principalId
+    controlPlaneUamiPrincipalId: controlPlaneUamiPrincipalId
+    tags: tags
+  }
+}
+
+// ============================================================================
 // REDIS CACHE — Azure Managed Redis, Microsoft Entra only (task 242, owner D12/D13)
 // Balanced_B0 with high availability by default; one database ('default', port 10000,
 // OSSCluster, AllKeysLRU) with access keys DISABLED. The stamp UAMI is the only identity
@@ -615,6 +734,7 @@ module bffApi 'modules/app-service.bicep' = {
     appServicePlanId: appServicePlan.outputs.planId
     location: location
     userAssignedIdentityResourceId: uami.outputs.id
+    additionalUserAssignedIdentityResourceIds: [uamiOntologyWriter.outputs.id]
     // G-8 Batch 1 defect #14: this invocation previously passed ZERO appSettings
     // — the Model 2 BFF booted with no config and no AZURE_CLIENT_ID UAMI pin,
     // so DefaultAzureCredential could not resolve the UAMI and the H9 health
@@ -706,6 +826,7 @@ module bffApiSlot 'modules/app-service-slot.bicep' = {
     location: location
     appServicePlanId: appServicePlan.outputs.planId
     userAssignedIdentityResourceId: uami.outputs.id
+    additionalUserAssignedIdentityResourceIds: [uamiOntologyWriter.outputs.id]
     tags: tags
   }
 }
@@ -770,6 +891,52 @@ module bffRuntimeRbac 'modules/bff-runtime-rbac.bicep' = {
 //   (bff-runtime-rbac.bicep is comprehensive by design per the coordination
 //   instruction in the A37 dispatch). A36's block deleted here; A36 role
 //   coverage preserved unchanged.
+
+// ============================================================================
+// INTAKE ENGINE (spaarke-intake-pipeline-r1 task 002, FR-01; ADR-052, ADR-004 A2)
+// The NDA redline engines run as an event-triggered Container Apps Job. The Job runs as its own identity
+// (uamiIntakeEngine above, never the stamp UAMI), is triggered by a KEDA Service Bus scaler on
+// `intake-engine-requests`, reads and writes the stamp-private `intake-staging` container (7-day lifecycle)
+// and sends its completion Job Contract to `intake-engine-completions` (both queues created by the module
+// with maxDeliveryCount 5). It has no send right on any BFF queue. The BFF (stamp UAMI) dispatches to the
+// request queue and consumes the completion queue. Gated on deployIntakeEngine (default false): nothing here
+// deploys until it is true.
+// ============================================================================
+
+module intakeStagingStorage 'modules/intake-staging-storage.bicep' = if (deployIntakeEngine) {
+  scope: rg
+  name: 'intake-staging-${baseName}'
+  params: {
+    storageAccountName: storage.outputs.storageAccountName
+    jobPrincipalId: uamiIntakeEngine!.outputs.principalId
+    bffPrincipalId: uami.outputs.principalId
+  }
+}
+
+module intakeEngineJob 'modules/intake-engine-job.bicep' = if (deployIntakeEngine) {
+  scope: rg
+  name: 'intake-engine-${baseName}'
+  params: {
+    environmentName: 'sprk-${customerId}-${environmentName}-cae'
+    jobName: 'sprk-${customerId}-${environmentName}-intake-job'
+    location: location
+    logAnalyticsWorkspaceId: monitoring.outputs.logAnalyticsId
+    serviceBusNamespaceName: serviceBus.outputs.serviceBusName
+    identityResourceId: uamiIntakeEngine!.outputs.id
+    identityPrincipalId: uamiIntakeEngine!.outputs.principalId
+    identityClientId: uamiIntakeEngine!.outputs.clientId
+    bffPrincipalId: uami.outputs.principalId
+    registryLoginServer: intakeEngineRegistryLoginServer
+    registryName: intakeEngineRegistryName
+    grantAcrPull: intakeEngineGrantAcrPull
+    image: intakeEngineImage
+    stagingStorageAccountName: storage.outputs.storageAccountName
+    stagingContainerName: intakeStagingStorage!.outputs.containerName
+    // Same source and value the BFF gets as its APPLICATIONINSIGHTS_CONNECTION_STRING app setting.
+    appInsightsConnectionString: monitoring.outputs.connectionString
+    tags: tags
+  }
+}
 
 // ============================================================================
 // KEY VAULT SECRETS (canonical secret catalog) — Phase C — customer-provisioning-
@@ -885,6 +1052,14 @@ output docIntelligenceName string = docIntelligence.outputs.docIntelligenceName
 output contentSafetyEndpoint string = contentSafety.outputs.contentSafetyEndpoint
 output contentSafetyName string = contentSafety.outputs.contentSafetyName
 
+// --- eBilling (deployEbilling) — always declared, empty when off. ArmDeploymentRunner.MapOutputs reads them into
+// BicepDeployOutputs -> InterStepState (H4b's Finance__FileStore__BlobEndpoint / ContentUnderstanding__Endpoint and
+// H4b's Content Understanding data-plane step). No key output: both resources are keyless. ---
+output ebillingDeployed bool = deployEbilling
+output ebillingFileStoreBlobEndpoint string = ebillingFileStore.?outputs.blobEndpoint ?? ''
+output contentUnderstandingEndpoint string = contentUnderstanding.?outputs.contentUnderstandingEndpoint ?? ''
+output contentUnderstandingName string = contentUnderstanding.?outputs.contentUnderstandingName ?? ''
+
 // --- Monitoring: App Insights + Log Analytics (task 128b / Phase C). Raw
 // `connectionString`/`instrumentationKey` are intentionally NOT echoed here —
 // flows through a future kv-secrets wiring task instead (task 129 territory). ---
@@ -927,7 +1102,23 @@ output userAssignedIdentityResourceId string = uami.outputs.id
 output userAssignedIdentityObjectId string = uami.outputs.principalId
 output userAssignedIdentityClientId string = uami.outputs.clientId
 
+// Ontology writer UAMI (task 266 / #2605). H2a captures the client id; H4b writes it to both slots.
+output ontologyWriterIdentityResourceId string = uamiOntologyWriter.outputs.id
+output ontologyWriterIdentityObjectId string = uamiOntologyWriter.outputs.principalId
+output ontologyWriterIdentityClientId string = uamiOntologyWriter.outputs.clientId
+
 // --- App Service (BFF) — task 127 / Phase C. Output names are LOAD-BEARING: ArmDeploymentRunner.MapOutputs
 // (task 123) reads these exact names to populate BicepDeployOutputs.AppServiceName / AppServiceStagingSlotName. ---
 output appServiceName string = bffApi.outputs.appServiceName
 output appServiceStagingSlotName string = bffApiSlot.outputs.slotName
+
+// --- Intake engine (task 002). Empty strings when deployIntakeEngine is false. ---
+output intakeEngineDeployed bool = deployIntakeEngine
+output intakeEngineJobName string = intakeEngineJob.?outputs.jobName ?? ''
+output intakeEngineEnvironmentName string = intakeEngineJob.?outputs.environmentName ?? ''
+output intakeEngineRequestQueueName string = intakeEngineJob.?outputs.requestQueueName ?? ''
+output intakeEngineCompletionQueueName string = intakeEngineJob.?outputs.completionQueueName ?? ''
+// The platform-registry AcrPull grant (intakeEngineGrantAcrPull=false) is made on this principal.
+output intakeEngineIdentityObjectId string = uamiIntakeEngine.?outputs.principalId ?? ''
+output intakeEngineIdentityClientId string = uamiIntakeEngine.?outputs.clientId ?? ''
+output intakeStagingContainerName string = intakeStagingStorage.?outputs.containerName ?? ''

@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Intake;
 
 namespace Sprk.Bff.Api.Services.Signals.Actions;
 
@@ -51,6 +52,17 @@ public enum DecisionActionStatus
     Failed,
 }
 
+/// <summary>Ontology task 191 (D-223): what is known about a message a <see cref="DecisionActionStatus.Failed"/> step did not finish
+/// sending. Only the budget inquiry reports it (its service request landed before the send).</summary>
+public enum DecisionSendFailure
+{
+    /// <summary>The message provably did not go out: sending it once more cannot deliver it twice.</summary>
+    NotSent,
+
+    /// <summary>The message may have gone out (a 5xx, a 408, a timeout, a cancellation or a transport fault after it left).</summary>
+    Unknown,
+}
+
 /// <summary>A record an executor wrote.</summary>
 public sealed record DecisionRecordRef(string Entity, Guid Id);
 
@@ -69,30 +81,50 @@ public sealed record DecisionCoreRecord(string Entity, Guid Id, Guid? RecordType
 /// <param name="Core">The core record the Signal groups under; null for a no-core Do item (D-35).</param>
 /// <param name="MatterId">The Signal's grouping matter; null when it has none.</param>
 /// <param name="Parameters">The wizard's answers, keyed by the catalog's parameter codes.</param>
+/// <param name="Landed">Ontology task 191 (D-223): on a resume, the records an earlier attempt of THIS step confirmed (the budget
+/// inquiry's service request, from the route's stored step); null on a first attempt. Never from the request body.</param>
+/// <param name="ReviewId">spaarke-intake-pipeline-r1 task 016 review: the review id the commit route is carrying out (the same id on a
+/// retry of the same review, a new one for a new review), so an executor whose write can land and still time out can tell a retry of
+/// ITS OWN step from a second decision. <see cref="Guid.Empty"/> when the caller is not the commit route. Identity only: the route's
+/// semantics are unchanged.</param>
 public sealed record DecisionActionRequest(
     HttpContext Http,
     Guid SignalId,
     DecisionRecordRef? Subject,
     DecisionCoreRecord? Core,
     Guid? MatterId,
-    IReadOnlyDictionary<string, string?> Parameters)
+    IReadOnlyDictionary<string, string?> Parameters,
+    IReadOnlyList<DecisionRecordRef>? Landed = null,
+    Guid ReviewId = default)
 {
     public string? Param(string code) =>
         Parameters.TryGetValue(code, out var value) && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
 }
 
 /// <summary>An executor's answer.</summary>
+/// <param name="SendFailure">Ontology task 191 (D-223): set only on a <see cref="DecisionActionStatus.Failed"/> step whose message did
+/// not finish sending: whether it provably did not go out, or may have.</param>
 public sealed record DecisionActionOutcome(
     string Code,
     DecisionActionStatus Status,
     IReadOnlyList<DecisionRecordRef> Written,
     string? ReasonCode = null,
     string? Detail = null,
-    IReadOnlyList<DecisionRecordRef>? PossiblyWrittenRecords = null)
+    IReadOnlyList<DecisionRecordRef>? PossiblyWrittenRecords = null,
+    string? Warning = null,
+    DecisionSendFailure? SendFailure = null)
 {
+    /// <summary>DI-195 (#3617): further commit warnings of a finished step, after <see cref="Warning"/> (which stays the first). Server-side
+    /// only: the step's JSON still carries the one <see cref="Warning"/>; the commit result's flat <c>warnings</c> list carries them all.</summary>
+    internal IReadOnlyList<string>? AlsoWarnings { get; init; }
+
     /// <summary>Records whose write got no clear answer (5xx, timeout, transport failure): they MAY have changed. Empty unless
     /// <see cref="DecisionActionStatus.Failed"/>.</summary>
     public IReadOnlyList<DecisionRecordRef> PossiblyWritten => PossiblyWrittenRecords ?? [];
+
+    /// <summary>Task 240: the exception behind a refusal that could not be answered (<see cref="DecisionExec.CheckFault"/>), carried to the
+    /// commit route for its log only. Never mapped to a result: its text can carry record content.</summary>
+    internal Exception? Fault { get; init; }
 
     public static DecisionActionOutcome Done(string code, params DecisionRecordRef[] written) =>
         new(code, DecisionActionStatus.Done, written);
@@ -125,6 +157,10 @@ public static class DecisionActionReasons
 
     /// <summary>The revision was written by the writer but the signed-in user could not write the budget amount (D-55).</summary>
     public const string BudgetAmountNotWritten = "decision.action.budget_amount_not_written";
+
+    /// <summary>spaarke-intake-pipeline-r1 task 017 (ADR-032): the action's kill switch is off (the intake run's harness switch). The commit
+    /// route answers 503 and writes nothing.</summary>
+    public const string Disabled = "decision.action.disabled";
 }
 
 /// <summary>One decision action's executor. Its <see cref="Code"/> is a catalog code.</summary>
@@ -196,11 +232,25 @@ internal static class DecisionExec
     internal const string TodoSet = "sprk_todos";
     internal const string WorkAssignmentSet = "sprk_workassignments";
     internal const string ContactSet = "contacts";
-    internal const string EventTypeRefSet = "sprk_eventtype_refs";
+    internal const string EventTypeRefSet = EventTypeRef.EntitySet;
 
-    /// <summary>The Task row of <c>sprk_eventtype_ref</c> (task 159, D-178): reference data shared across environments, verified on
-    /// spaarkedev1 2026-10-22. The ONE copy inside Signals (the AI nodes and the workspace carry their own private ones).</summary>
-    internal const string TaskEventTypeId = "124f5fc9-98ff-f011-8406-7c1e525abd8b";
+    /// <summary>Task 240: what a step answers when its own check could not be run (a read faulted or timed out). Step-scoped: when an
+    /// earlier step already landed, this text is also the stored failure's detail, so it never says "nothing was done".</summary>
+    internal const string CheckFaultDetail = "This action could not be checked right now, so it was not carried out.";
+
+    /// <summary>
+    /// Task 240: an executor's own pre-write check threw (a read timed out or faulted). Nothing was written by this step, so it is a
+    /// refusal that could not be answered (<see cref="DecisionCommitReasons.StepFailed"/>, which the commit route answers 503 like a
+    /// faulted route preflight), not a Failed step that "may have been applied". The exception rides to the route for its log.
+    /// Use ONLY around the check phase of an executor, never around a write.
+    /// </summary>
+    internal static DecisionActionOutcome CheckFault(string code, Exception ex) =>
+        DecisionActionOutcome.Refused(code, DecisionCommitReasons.StepFailed, CheckFaultDetail) with { Fault = ex };
+
+    /// <summary>The Task row of <c>sprk_eventtype_ref</c> (task 159, D-178). Since spaarke-SPA-external-access-platform-r4 task
+    /// 008 (uac-r2 review B) this is <see cref="EventTypeRef.TaskId"/>, the ONE definition Signals and the external event create
+    /// and lists share; no second literal.</summary>
+    internal const string TaskEventTypeId = EventTypeRef.TaskId;
 
     /// <summary>The longest name a row takes from the first line of a free-text description (<c>sprk_name</c> / <c>sprk_eventname</c>).</summary>
     private const int NameMaxLength = 200;
@@ -236,6 +286,11 @@ internal static class DecisionExec
     {
         try
         {
+            // ISS-010 C: inside a decision commit's access window, a kept answer (or the probe's, kept when known); null denies.
+            if (DecisionAccessWindow.Of(http) is { } window)
+                return await window.CallerRightsAsync(probe, http, entitySet, id, ct).ConfigureAwait(false) is { } known
+                    && OperationAccessPolicy.HasRequiredRights(known, operation);
+
             var rights = await probe.GetCallerRightsAsync(TokenHelper.ExtractBearerTokenOrNull(http), entitySet, id, ct).ConfigureAwait(false);
             return OperationAccessPolicy.HasRequiredRights(rights, operation);
         }
@@ -251,6 +306,10 @@ internal static class DecisionExec
     {
         try
         {
+            // ISS-010 C: inside a decision commit's access window, a kept Held/NotHeld (or the probe's answer); Faulted is a no.
+            if (DecisionAccessWindow.Of(http) is { } window)
+                return await window.CallerPrivilegeAsync(probe, http, privilege, ct).ConfigureAwait(false) == CallerPrivilegeAnswer.Held;
+
             return await probe.CallerHoldsPrivilegeAsync(TokenHelper.ExtractBearerTokenOrNull(http), privilege, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -326,7 +385,9 @@ internal static class DecisionExec
 /// The shape every executor but <c>approve-variance</c>, <c>revise-budget</c> and the messages shares: <see cref="PreflightAsync"/>
 /// holds ALL the refusals (no write), <see cref="WriteAsync"/> only writes, and <see cref="ExecuteAsync"/> is the two in order.
 /// An exception during the write (a timeout, a fault) is reported as <see cref="DecisionActionStatus.Failed"/> naming
-/// <see cref="PossiblyWritten"/>, never thrown: the commit route needs to say what might have landed.
+/// <see cref="PossiblyWritten"/>, never thrown: the commit route needs to say what might have landed. An exception in the
+/// re-run of the preflight is before any write, so it is reported as a refusal that could not be checked
+/// (<see cref="DecisionCommitReasons.StepFailed"/>, answered 503 like a faulted route preflight), naming nothing as written.
 /// </summary>
 public abstract class DecisionExecutorBase : IDecisionActionExecutor
 {
@@ -342,7 +403,19 @@ public abstract class DecisionExecutorBase : IDecisionActionExecutor
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        if (await PreflightAsync(request, ct).ConfigureAwait(false) is { } refusal)
+        DecisionActionOutcome? refusal;
+        try
+        {
+            refusal = await PreflightAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: no write has happened yet, so nothing "may have been applied": the check could not be answered, and the
+            // route answers it as it answers a faulted preflight (503, nothing written, the review id free).
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
+        if (refusal is not null)
         {
             return refusal;
         }
@@ -421,7 +494,18 @@ public sealed class ReviseBudgetExecutor : IDecisionActionExecutor
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        var (refusal, plan) = await PlanAsync(request, ct).ConfigureAwait(false);
+        DecisionActionOutcome? refusal;
+        Plan? plan;
+        try
+        {
+            (refusal, plan) = await PlanAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: the plan is the check phase (reads only); a fault here is before any write.
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
         if (refusal is not null || plan is null)
             return refusal ?? DecisionActionOutcome.Refused(Code, DecisionActionReasons.InvalidParameter, "The revision could not be planned.");
 
@@ -709,9 +793,10 @@ public sealed class CreateBudgetExecutor : ChildCreateExecutorBase
         {
             set = await Entities.GetEntitySetNameAsync(core.Entity, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed, "The matter could not be resolved; nothing was created.");
+            // Task 240: a read before the create: nothing was written, so a check that could not be run, not a failed write.
+            return DecisionExec.CheckFault(Code, ex);
         }
 
         payload["sprk_matter@odata.bind"] = $"/{set}({core.Id:D})";
@@ -732,6 +817,123 @@ public sealed class ApproveVarianceExecutor : IDecisionActionExecutor
 
     public Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct) =>
         Task.FromResult(DecisionActionOutcome.Done(Code));
+}
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 017: <c>approve-intake</c> and <c>reject-intake</c>, thin adapters over
+/// <see cref="IntakeApprovalService"/> (which owns the checks and the transitions). The preflight runs the service's whole chain
+/// (record, team, the caller's own contact and claim, the harness switch, the state) and writes nothing; the execute runs it again
+/// (a claim or a membership can change in between) and then transitions. The subject must be the intake request
+/// (<c>sprk_servicerequest</c>).
+/// </summary>
+/// <remarks>Mapping: a failed record check or team, contact or claim check is <see cref="DecisionActionReasons.NotAuthorized"/>
+/// (the commit route has already proven the caller reads the Signal and its core); the switch off is
+/// <see cref="DecisionActionReasons.Disabled"/>; any state refusal (not waiting, decided the other way, not claimed, a race) is
+/// <see cref="DecisionActionReasons.InvalidState"/>.</remarks>
+public abstract class IntakeApprovalExecutorBase : DecisionExecutorBase
+{
+    private readonly IntakeApprovalService _approvals;
+
+    protected IntakeApprovalExecutorBase(IntakeApprovalService approvals) =>
+        _approvals = approvals ?? throw new ArgumentNullException(nameof(approvals));
+
+    protected abstract IntakeApprovalAction Action { get; }
+
+    protected abstract Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct);
+
+    public override async Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct)
+    {
+        if (request.Subject is not { Entity: IntakeRunStore.RequestEntity } subject || subject.Id == Guid.Empty)
+        {
+            return Refuse(DecisionActionReasons.SubjectUnsupported, "This action applies to an intake request only.");
+        }
+
+        // The review id lets complete-triage tell a retry of its own step whose write landed from a second completion (task 016 review).
+        var check = await _approvals.CheckAsync(request.Http, subject.Id, Action, request.ReviewId, ct).ConfigureAwait(false);
+        if (check.Outcome == IntakeApprovalOutcome.Unavailable)
+        {
+            // A read could not be answered: the commit route turns a preflight that throws into 503 StepFailed, nothing written (a
+            // refusal would be a 4xx that tells the caller not to retry). The message is fixed text, no record content.
+            throw new IntakeApprovalUnavailableException();
+        }
+
+        return check.IsDone ? null : Map(check, subject);
+    }
+
+    protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
+    {
+        var subject = request.Subject!;
+        var result = await TransitionAsync(_approvals, request, subject.Id, ct).ConfigureAwait(false);
+        // The subject is the step's landed write: the commit route's follow-ups key complete-triage's re-evaluation on it (task 016 review).
+        return result.IsDone ? DecisionActionOutcome.Done(Code, subject) : Map(result, subject);
+    }
+
+    private DecisionActionOutcome Map(IntakeApprovalResult result, DecisionRecordRef subject) => result.Outcome switch
+    {
+        IntakeApprovalOutcome.NotFound or IntakeApprovalOutcome.Forbidden =>
+            Refuse(DecisionActionReasons.NotAuthorized, "You cannot decide this request."),
+        IntakeApprovalOutcome.Disabled => Refuse(DecisionActionReasons.Disabled, result.Detail ?? "Approval is switched off right now."),
+        // Task 240: the service's own re-check (or its read of the approved versions) faulted before it wrote anything: not a write
+        // fault. A refusal that could not be answered, like a faulted preflight (503, the review id free); the service logged the fault.
+        IntakeApprovalOutcome.Unavailable when result.NothingWritten => Refuse(DecisionCommitReasons.StepFailed, DecisionExec.CheckFaultDetail),
+        // At write time a fault (a timeout included) may have landed after the commit: the request is named as possibly written, and a
+        // retry of the review re-reads and finds the decision recorded, or records it.
+        IntakeApprovalOutcome.Unavailable => DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed,
+            (result.Detail ?? "The decision could not be saved.") + " It may have been applied.", possiblyWritten: [subject]),
+        _ => Refuse(DecisionActionReasons.InvalidState, result.Detail ?? "The request is not waiting for approval."),
+    };
+}
+
+/// <summary>The intake approval preflight could not be answered (a read faulted after authorization); fixed text only.</summary>
+public sealed class IntakeApprovalUnavailableException : Exception
+{
+    public IntakeApprovalUnavailableException()
+        : base("The intake request could not be read right now; nothing was done.")
+    {
+    }
+}
+
+/// <summary><c>approve-intake</c>: records the output versions, moves the run to Approved and continues it (the door's Return).</summary>
+public sealed class ApproveIntakeExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.ApproveIntakeCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.Approve;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.ApproveAsync(request.Http, requestId, ct);
+}
+
+/// <summary><c>reject-intake</c>: ends the run (Cancelled, never Failed) and moves the request back to In review. The reason is the
+/// Decision Record's; this executor never reads or logs it.</summary>
+public sealed class RejectIntakeExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.RejectIntakeCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.Reject;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.RejectAsync(request.Http, requestId, ct);
+}
+
+/// <summary>
+/// spaarke-intake-pipeline-r1 task 016: <c>complete-triage</c>, the intake triage Work Item's action. The same checks as approve (the record as
+/// the caller, the request's owning team, the caller's own existing claim), run at preflight and again at execute; the preflight also checks the
+/// stage is Needs triage, so a second completion (the item is still listed until its re-evaluation closes it) is a clean 422, never an
+/// execute-time failure. The write moves the request to In review, conditional on the row version the checks read, and stamps the review
+/// id on the run. It ONLY writes (task 016 review finding 2): the re-evaluation that closes the item ConditionCleared is queued by the
+/// commit route's follow-ups AFTER the record and the Signal's link (<see cref="DecisionCommitFollowUps"/>), never before them (the catalog's
+/// <c>ResolvesSignal</c> is false: the commit route leaves the Signal Acknowledged). A retry of the SAME review whose write landed (a
+/// timeout after the commit) is Done with nothing written again; a second completion is still a clean preflight refusal.
+/// </summary>
+public sealed class CompleteTriageExecutor(IntakeApprovalService approvals) : IntakeApprovalExecutorBase(approvals)
+{
+    public override string Code => DecisionActionCatalog.CompleteTriageCode;
+
+    protected override IntakeApprovalAction Action => IntakeApprovalAction.CompleteTriage;
+
+    protected override Task<IntakeApprovalResult> TransitionAsync(IntakeApprovalService approvals, DecisionActionRequest request, Guid requestId, CancellationToken ct) =>
+        approvals.CompleteTriageAsync(request.Http, requestId, request.ReviewId, ct);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -960,7 +1162,17 @@ public sealed class RecordTheResponseExecutor : DoLaneExecutor
     {
         var outcome = OutcomeValues[request.Param("response")!];
         var subject = request.Subject!;
-        var today = await Cores.TodayForCallerAsync(request.Http, ct).ConfigureAwait(false);
+        DateOnly today;
+        try
+        {
+            today = await Cores.TodayForCallerAsync(request.Http, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: a read of the caller's time zone, before the PATCH: nothing is written, so a check that could not be run.
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
         var patch = await Dataverse.PatchAsync(
             $"{DecisionExec.WorkAssignmentSet}({subject.Id:D})",
             JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -1008,7 +1220,18 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
 
     public async Task<DecisionActionOutcome> ExecuteAsync(DecisionActionRequest request, CancellationToken ct)
     {
-        var (refusal, send) = await PrepareAsync(request, ct).ConfigureAwait(false);
+        DecisionActionOutcome? refusal;
+        SendCommunicationRequest? send;
+        try
+        {
+            (refusal, send) = await PrepareAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: the preparation is the check phase (reads only, before the send); a fault here sent nothing.
+            return DecisionExec.CheckFault(Code, ex);
+        }
+
         if (refusal is not null || send is null)
             return refusal ?? DecisionActionOutcome.Refused(Code, DecisionActionReasons.InvalidParameter, "The message could not be prepared.");
 
@@ -1087,6 +1310,8 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
             Body = body,
             BodyFormat = BodyFormat.PlainText,
             Associations = associations,
+            // ISS-010 part E (#3184, ontology-r1 Q1): the post-send work runs in the CommunicationPostSend job.
+            DeferPostSend = true,
         });
     }
 
@@ -1117,8 +1342,10 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
             : null;
 }
 
-/// <summary>An outside firm's contact as the caller reads it: the contact, its name and an email address.</summary>
-public sealed record OutsideFirmContact(Guid ContactId, string? Name, string Email);
+/// <summary>An outside firm's contact as the caller reads it: the contact, its name and an email address. <paramref name="FirmId"/> and
+/// <paramref name="FirmName"/> are set only when the contact was found through its firm (<see cref="OutsideFirmContactResolver.FirmPrimaryContactAsync"/>),
+/// and the name only when the firm's primary name is readable and not blank.</summary>
+public sealed record OutsideFirmContact(Guid ContactId, string? Name, string Email, Guid? FirmId = null, string? FirmName = null);
 
 /// <summary>
 /// The outside-firm contact resolver <c>send-reminder</c> uses (a firm's primary contact 1, then 2, with an email address), shared with
@@ -1134,14 +1361,20 @@ internal static class OutsideFirmContactResolver
     internal static async Task<OutsideFirmContact?> FirmPrimaryContactAsync(IDataverseUserClient user, Guid firmId, CancellationToken ct)
     {
         var firm = await user.GetAsync(
-            $"sprk_organizations({firmId:D})?$select=_sprk_primarycontact1_value,_sprk_primarycontact2_value", ct).ConfigureAwait(false);
+            $"sprk_organizations({firmId:D})?$select=sprk_organizationname,_sprk_primarycontact1_value,_sprk_primarycontact2_value", ct).ConfigureAwait(false);
         if (!firm.IsSuccess)
             return null;
+
+        var firmName = firm.Body is { ValueKind: JsonValueKind.Object } row
+            && row.TryGetProperty("sprk_organizationname", out var nameValue) && nameValue.ValueKind == JsonValueKind.String
+            && nameValue.GetString()?.Trim() is { Length: > 0 } trimmed
+                ? trimmed
+                : null;
 
         foreach (var column in new[] { "_sprk_primarycontact1_value", "_sprk_primarycontact2_value" })
         {
             if (ReadGuid(firm.Body, column) is { } contact && await ContactAsync(user, contact, ct).ConfigureAwait(false) is { } found)
-                return found;
+                return found with { FirmId = firmId, FirmName = firmName };
         }
 
         return null;
@@ -1260,7 +1493,7 @@ public abstract class ChildCreateExecutorBase : DecisionExecutorBase
 
     /// <summary>Files the new row under the Signal's core record: the typed <c>sprk_regarding{type}</c> lookup and the ADR-024 pair,
     /// as a To Do, event or work assignment carries them. A table whose filing lookup is named differently overrides this (a budget
-    /// is filed through <c>sprk_matter</c>). Returns a failure outcome when the core's entity set cannot be resolved, else null.</summary>
+    /// is filed through <c>sprk_matter</c>). Returns a check-fault outcome (task 240) when the core's entity set cannot be resolved, else null.</summary>
     protected virtual async Task<DecisionActionOutcome?> FileUnderAsync(DecisionCoreRecord core, IDictionary<string, object?> payload, CancellationToken ct)
     {
         // The typed lookup is named sprk_regarding{type}, for every core type, on To Dos and events alike.
@@ -1270,31 +1503,44 @@ public abstract class ChildCreateExecutorBase : DecisionExecutorBase
         {
             set = await Entities.GetEntitySetNameAsync(core.Entity, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return DecisionActionOutcome.Failed(Code, DecisionActionReasons.WriteFailed, "The record this is filed under could not be resolved; nothing was created.");
+            // Task 240: a read before the create: nothing was written, so a check that could not be run, not a failed write.
+            return DecisionExec.CheckFault(Code, ex);
         }
 
         payload[$"sprk_regarding{suffix}@odata.bind"] = $"/{set}({core.Id:D})";
         payload["sprk_regardingrecordid"] = core.Id.ToString("D");
         if (core.Name is { } name) payload["sprk_regardingrecordname"] = name;
-        if (core.RecordTypeRefId is { } typeRef) payload["sprk_regardingrecordtype@odata.bind"] = $"/sprk_recordtype_refs({typeRef:D})";
+        if (core.RecordTypeRefId is { } typeRef) payload[$"{OwnedChildWrite.RegardingRecordTypeNavigationPropertyOf(Table)}@odata.bind"] = $"/sprk_recordtype_refs({typeRef:D})";
         return null;
     }
 
     protected IGenericEntityService Entities => _entities;
 
-    protected override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
+    /// <remarks>Sealed (ISS-010 C): the decision commit's access window serves this step only because all its asks come before
+    /// its ONE write (<c>CreateChildAsync</c>), so no subclass may add a second write.</remarks>
+    protected sealed override async Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct)
     {
         var payload = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (BuildColumns(request, payload) is { } refusal)
-            return refusal;
+        try
+        {
+            if (BuildColumns(request, payload) is { } refusal)
+                return refusal;
 
-        if (await ExtendColumnsAsync(request, payload, ct).ConfigureAwait(false) is { } extended)
-            return extended;
+            if (await ExtendColumnsAsync(request, payload, ct).ConfigureAwait(false) is { } extended)
+                return extended;
 
-        if (request.Core is { } core && await FileUnderAsync(core, payload, ct).ConfigureAwait(false) is { } failed)
-            return failed;
+            if (request.Core is { } core && await FileUnderAsync(core, payload, ct).ConfigureAwait(false) is { } failed)
+                return failed;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: everything above only reads (the columns' live option sets, the entity set): nothing is written until the
+            // create below, so a fault here is a check that could not be run, not "may have been applied". The create itself is
+            // outside this try (the base's write catch still covers it).
+            return DecisionExec.CheckFault(Code, ex);
+        }
 
         var reply = await _cores.CreateChildAsync(request.Http, Table, DecisionExec.Json(payload), ct).ConfigureAwait(false);
         if (!reply.IsSuccess)
@@ -1499,6 +1745,10 @@ public sealed class AssignTaskExecutor : ChildCreateExecutorBase
 /// and AppendTo as the caller, the secure-matter decision; no write). Outcomes: Sent is Done (the service request and the
 /// communication); NotConfirmed, Invalid and Refused are Refused; CreateFailed is Failed with nothing written; SendFailed is
 /// Failed with the service request written.
+/// <para>Ontology task 191 (D-223): SendFailed (the email provably did not go out) carries <see cref="DecisionSendFailure.NotSent"/>
+/// and SendOutcomeUnknown (it may have) <see cref="DecisionSendFailure.Unknown"/>, both with the service request written. A resume
+/// hands the stored service request back in <see cref="DecisionActionRequest.Landed"/>, and the inquiry then only SENDS
+/// (<see cref="BudgetInquiryExecutor.SendOnlyAsync"/>): no second service request.</para>
 /// </summary>
 public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
 {
@@ -1528,8 +1778,25 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         var (inquiry, refusal) = Map(request);
         if (refusal is not null || inquiry is null)
             return refusal ?? DecisionActionOutcome.Refused(Code, DecisionActionReasons.InvalidParameter, "The inquiry could not be prepared.");
-        return ToOutcome(await _inquiry.ExecuteAsync(inquiry, ct).ConfigureAwait(false), _logger);
+
+        // D-223: a resume of an inquiry whose service request already landed SENDS ONLY, with that row; it never creates a second.
+        if (LandedServiceRequest(request) is { } landed)
+            return ToOutcome(await _inquiry.SendOnlyAsync(inquiry, landed, ct).ConfigureAwait(false), _logger);
+
+        try
+        {
+            return ToOutcome(await _inquiry.ExecuteAsync(inquiry, ct).ConfigureAwait(false), _logger);
+        }
+        catch (InquiryCheckFaultException ex)
+        {
+            // Task 240: only the inquiry's read of the matter's record type, before the service request is created, throws this.
+            return DecisionExec.CheckFault(Code, ex.InnerException ?? ex);
+        }
     }
+
+    /// <summary>D-223: the service request an earlier attempt of this step created, from the route's stored step; null otherwise.</summary>
+    internal static Guid? LandedServiceRequest(DecisionActionRequest request) =>
+        request.Landed?.FirstOrDefault(r => string.Equals(r.Entity, BudgetInquiryExecutor.Table, StringComparison.OrdinalIgnoreCase) && r.Id != Guid.Empty)?.Id;
 
     /// <summary>The inquiry request for a decision action. <c>Confirmed</c> is true because the commit route runs an executor only
     /// for a review the wizard's Confirm step confirmed (D-52); the route refuses an unconfirmed review before any executor runs.</summary>
@@ -1550,6 +1817,19 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         if (to.Any(address => !OutsideFirmContactResolver.Address.IsMatch(address)))
             return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.RecipientUnresolved,
                 "A recipient is not a valid email address. Check the To field."));
+        // Task 190 (D-222): Cc and Bcc are optional and validated exactly as To, before the preflight and before any write. An address
+        // already in To is not repeated in Cc or Bcc, and one in Cc is not repeated in Bcc, so a recipient gets one copy.
+        var cc = SplitRecipients(request.Param("cc"));
+        if (cc.Any(address => !OutsideFirmContactResolver.Address.IsMatch(address)))
+            return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.RecipientUnresolved,
+                "A recipient is not a valid email address. Check the Cc field."));
+        var bcc = SplitRecipients(request.Param("bcc"));
+        if (bcc.Any(address => !OutsideFirmContactResolver.Address.IsMatch(address)))
+            return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.RecipientUnresolved,
+                "A recipient is not a valid email address. Check the Bcc field."));
+        cc = cc.Where(a => !to.Contains(a, StringComparer.OrdinalIgnoreCase)).ToList();
+        bcc = bcc.Where(a => !to.Contains(a, StringComparer.OrdinalIgnoreCase) && !cc.Contains(a, StringComparer.OrdinalIgnoreCase)).ToList();
+
         if (request.Param("subject") is not { } subject)
             return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Give the inquiry a subject."));
         if (request.Param("body") is not { } body)
@@ -1559,12 +1839,19 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         if (request.Param("outsideFirm") is { } firmText)
         {
             if (!DecisionExec.TryGuid(firmText, out var firmId))
-                return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Pick the outside firm the inquiry is to."));
+                return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Pick the addressee firm the inquiry is to."));
             firm = firmId;
         }
 
-        return (new BudgetInquiryRequest(matterId, to, subject, body, Confirmed: true, firm), null);
+        return (new BudgetInquiryRequest(matterId, to, subject, body, Confirmed: true, firm, cc.Count > 0 ? cc : null, bcc.Count > 0 ? bcc : null), null);
     }
+
+    /// <summary>The distinct (any case) addresses of a recipient field, split on the composer's separators.</summary>
+    private static List<string> SplitRecipients(string? text) =>
+        (text ?? string.Empty)
+            .Split(RecipientSeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     /// <summary>070's outcome as a decision-action outcome (the mapping the #1512/#1515 reviews fixed).</summary>
     /// <remarks>uac-r2 K4 on #1665: 070's <see cref="BudgetInquiryResult.Error"/> can carry Dataverse's own error text (a client
@@ -1581,7 +1868,17 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                 var written = new List<DecisionRecordRef>();
                 if (result.ServiceRequestId is { } request) written.Add(new DecisionRecordRef(BudgetInquiryExecutor.Table, request));
                 if (result.CommunicationId is { } communication) written.Add(new DecisionRecordRef("sprk_communication", communication));
-                return DecisionActionOutcome.Done(code, [.. written]);
+                // D-216: a sent inquiry whose .eml was not archived is still Done (the email is out), with a commit warning.
+                var done = DecisionActionOutcome.Done(code, [.. written]);
+                // DI-195 (#3617): every warning that applies, in this order; the first stays the step's Warning (so a step with only the
+                // archival warning is exactly what it was), the rest ride as AlsoWarnings into the commit result's warnings list.
+                var warnings = new List<string>(3);
+                if (!string.IsNullOrWhiteSpace(result.ArchivalWarning)) warnings.Add(BudgetInquiryExecutor.EmailNotArchivedWarning);
+                if (result.RepliesNotTracked) warnings.Add(BudgetInquiryExecutor.RepliesNotTrackedWarning);
+                if (result.ReplyRoutingNotChecked) warnings.Add(BudgetInquiryExecutor.ReplyRoutingNotCheckedWarning);
+                return warnings.Count == 0
+                    ? done
+                    : done with { Warning = warnings[0], AlsoWarnings = warnings.Count > 1 ? warnings.Skip(1).ToList() : null };
             case BudgetInquiryOutcome.NotConfirmed or BudgetInquiryOutcome.Invalid:
                 return DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter,
                     Fixed("The inquiry is not complete; nothing was created or sent.", DecisionActionReasons.InvalidParameter));
@@ -1591,10 +1888,28 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
             case BudgetInquiryOutcome.SendFailed:
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
                     Fixed("The service request was created but the email was not sent.", DecisionActionReasons.WriteFailed),
-                    written: result.ServiceRequestId is { } created ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, created)] : null);
-            default:
+                    written: result.ServiceRequestId is { } created ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, created)] : null)
+                    with
+                { SendFailure = DecisionSendFailure.NotSent };
+            case BudgetInquiryOutcome.SendOutcomeUnknown:
+                // D-223: the email MAY have gone out. The person chooses (send again, or record without sending); never automatic.
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
-                    Fixed("The inquiry could not be created; nothing was sent.", DecisionActionReasons.WriteFailed));
+                    Fixed("The service request was created; the email may have been sent.", DecisionActionReasons.WriteFailed),
+                    written: result.ServiceRequestId is { } maybe ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, maybe)] : null)
+                    with
+                { SendFailure = DecisionSendFailure.Unknown };
+            case BudgetInquiryOutcome.CreateFailed:
+                // DI-183 (#3356): the create was refused before anything was written (the service's check or owner decision faulted), so
+                // it is a check that could not be run, answered as every executor answers one: Refused(step_failed), nothing written,
+                // the review id free (task 240).
+                return DecisionExec.CheckFault(code, new InvalidOperationException("The inquiry's create was refused before anything was written."));
+            default:
+                // CreateOutcomeUnknown, and any outcome added later and not mapped above: the create may have landed, so say so, never
+                // "not created". Named by the id the create was sent with. Failed with no SendFailure, so the route does not resume it
+                // (a retry could create a second row).
+                return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
+                    Fixed("The service request may have been created; check before trying again. Nothing was sent.", DecisionActionReasons.WriteFailed),
+                    possiblyWritten: result.ServiceRequestId is { } unknown ? [new DecisionRecordRef(BudgetInquiryExecutor.Table, unknown)] : null);
         }
 
         static string Fixed(string message, string reasonCode) => $"{message} ({reasonCode})";

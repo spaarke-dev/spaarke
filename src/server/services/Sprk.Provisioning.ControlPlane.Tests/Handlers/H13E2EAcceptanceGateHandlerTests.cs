@@ -68,6 +68,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers;
+using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Registry;
@@ -89,6 +90,8 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     private const string AppServiceName = "sprk-bff-acme";
     private const string KeyVaultName = "sprk-acme-prod-kv";
     private const string CustomerBusinessUnitId = "a1b2c3d4-0000-4000-8000-0000000000aa";   // H10 output (task 265)
+    private const string OntologyWriterClientId = "5a5a5a5a-0000-4000-8000-0000000000cc";   // H2a output (task 266)
+    private const string OntologyWriterObjectId = "9a9a9a9a-0000-4000-8000-0000000000ee";
     private const string EnvironmentId = "b0000000-0000-0000-0000-000000000001";
 
     // ---------- AC-1 happy path ----------
@@ -270,6 +273,8 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         trapRequest.KeyVaultName.Should().Be(KeyVaultName, "the trap probes check the CUSTOMER vault (H2a output)");
         trapRequest.ContainerTypeId.Should().Be("ct-from-intake", "T6 selects the SPE owning-app credential by container type (task 245b)");
         trapRequest.CustomerBusinessUnitId.Should().Be(CustomerBusinessUnitId, "T7 compares both slots' ExternalAccess__CustomerBusinessUnitId with H10's unit (task 265)");
+        trapRequest.OntologyWriterClientId.Should().Be(OntologyWriterClientId, "T7 compares both slots' Ontology__Writer__ManagedIdentityClientId with H2a's writer (task 266)");
+        trapRequest.OntologyWriterObjectId.Should().Be(OntologyWriterObjectId, "T3 checks the writer holds no Graph app role (task 266)");
         seams.Invariants.LastRequest!.ContainerTypeId.Should().Be("ct-from-intake", "I4 compares the BFF's container type with the run's (task 227c)");
         seams.Invariants.LastRequest.SpeContainerId.Should().Be(run.InterStepState.SpeContainerId ?? string.Empty,
             "I4 compares the BFF's container settings with H8's container (task 227c)");
@@ -294,6 +299,22 @@ public sealed class H13E2EAcceptanceGateHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>("T7 owns the verdict on a missing unit, not an H13 pre-check");
         seams.Traps.LastRequest!.CustomerBusinessUnitId.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AC2k_NoOntologyWriterInInterStepState_PassesEmptyToT7AndT3_NotAnH13Rejection()
+    {
+        var run = BuildRun();
+        run.InterStepState.OntologyWriterClientId = null;
+        run.InterStepState.OntologyWriterObjectId = null;
+        var repo = new FakeRepository(run, etag: "etag-2k");
+        var handler = BuildHandler(repo, out var seams);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>("T7 and T3 own the verdict on a missing writer, not an H13 pre-check");
+        seams.Traps.LastRequest!.OntologyWriterClientId.Should().BeEmpty();
+        seams.Traps.LastRequest.OntologyWriterObjectId.Should().BeEmpty();
     }
 
     private static void ClearInterStepStateValue(ProvisioningRun run, string property)
@@ -324,6 +345,37 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         failure.Diagnostic.Should().Contain("SC #5").And.Contain("2 failing check");
         repo.LastWrittenRun!.Status.Should().Be(RunStatus.Quarantined);
         seams.Registry.CallCount.Should().Be(0, "registry PATCH never runs on failure");
+    }
+
+    // ---------- ISS-035: a later success clears the earlier failure ----------
+
+    [Fact]
+    public async Task ISS035_FailedThenResumedAndSucceeded_ClearsItsMarkerAndLeavesFailedHandlers()
+    {
+        // First pass: extended validation fails -> the failure marker is written and (as the dispatcher's outcome
+        // applier does) H13 is recorded in FailedHandlers.
+        var repo = new FakeRepository(BuildRun(), etag: "etag-iss035");
+        var handler = BuildHandler(repo, out _,
+            configureSeams: s => s.Validator = FakeValidator.Failure(new[] { "bff-healthz" }, "500 from /healthz"));
+        var failed = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+        failed.Should().BeOfType<HandlerResult.Failure>();
+        var run = repo.LastWrittenRun!;
+        run.MarkPhaseFailed("H13", RunStatus.Failed, "[h13-extended-validation-failed] 500");
+        var markerKey = run.GateStates.Single(g => g.Value.Status == GateState.Pending && g.Value.FailureOfHandler == "H13").Key;
+
+        // Second pass (operator fixed it and resumed): everything is green now.
+        var resumedRepo = new FakeRepository(run, etag: "etag-iss035-2");
+        var resumed = BuildHandler(resumedRepo, out _);
+        var result = await resumed.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        var final = resumedRepo.LastWrittenRun!;
+        final.Status.Should().Be(RunStatus.Completed);
+        final.FailedHandlers.Should().NotContain("H13", "H13 succeeded, so it is no longer a failed handler");
+        final.GateStates[markerKey].Status.Should().Be(GateState.Cleared);
+        final.GateStates[markerKey].VerifierHandler.Should().Be("system:handler-succeeded");
+        final.GateStates[markerKey].VerifiedAt.Should().NotBeNull();
+        final.GateStates.Values.Should().NotContain(g => g.Status == GateState.Pending, "nothing is owed on a Completed run");
     }
 
     // ---------- AC-4 extended validate script infra fault ----------
@@ -1038,6 +1090,412 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.CustomerMailboxInconclusive);
     }
 
+    // ---------- AC-40..43 (ISS-050, #3379): the ontology worklist row gates Ready ----------
+
+    [Fact]
+    public async Task AC40_WorklistPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-40");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        gridRows.RequestsFor(WorklistGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.WorklistConfigurationVerified].Status.Should().Be(GateState.Verified);
+    }
+
+    [Fact]
+    public async Task AC41_WorklistFailed_Quarantines_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[WorklistGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("the worklist row is ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-41");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationFailed);
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-WorklistGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Resume H12b", "a resume never runs a completed H12b again");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC42_WorklistInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[WorklistGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-42");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC43_WorklistCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-43");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(WorklistGridConfiguration.FixedRowId));
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    // One fake for both fixed grid-configuration rows (7d worklist, 7g external record Documents): the outcome is chosen by the
+    // row id of the definition the handler passes, so a test can fail one row while the other passes.
+    private sealed class FakeGridRowVerifier : IGridConfigurationRowVerifier
+    {
+        public Dictionary<Guid, GridConfigurationRowOutcome> Outcomes { get; } = new();
+        public List<(Guid RowId, GridConfigurationRowRequest Request)> Calls { get; } = new();
+
+        public IEnumerable<GridConfigurationRowRequest> RequestsFor(Guid rowId) => Calls.Where(c => c.RowId == rowId).Select(c => c.Request);
+
+        public Task<GridConfigurationRowOutcome> VerifyAsync(
+            GridConfigurationRowRequest request, Func<FixedGridConfigurationDefinition> definition, CancellationToken cancellationToken)
+        {
+            var rowId = definition().RowId;
+            Calls.Add((rowId, request));
+            return Task.FromResult(Outcomes.TryGetValue(rowId, out var outcome) ? outcome : new GridConfigurationRowOutcome.Passed("ok"));
+        }
+    }
+
+    // Throws for one row only (the other passes), so each row's catch is proven separately.
+    private sealed class ThrowingGridRowVerifier(Guid throwsForRow) : IGridConfigurationRowVerifier
+    {
+        public Task<GridConfigurationRowOutcome> VerifyAsync(
+            GridConfigurationRowRequest request, Func<FixedGridConfigurationDefinition> definition, CancellationToken cancellationToken)
+            => definition().RowId == throwsForRow
+                ? throw new InvalidOperationException("boom")
+                : Task.FromResult<GridConfigurationRowOutcome>(new GridConfigurationRowOutcome.Passed("ok"));
+    }
+
+    // ---------- AC-44..47 (#2429): the customer owner teams (H7c) gate Ready ----------
+
+    [Fact]
+    public async Task AC44_OwnerTeamsPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-44");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.OwnerTeams = _ownerTeamsVerifier);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        _ownerTeamsVerifier.Requests.Should().ContainSingle().Which.Should().Be(new CustomerOwnerTeamsVerificationRequest(
+            TenantId, DataverseUrl, "bff-appreg-id", CustomerBusinessUnitId));
+        repo.LastWrittenRun!.GateStates[H13Gates.CustomerOwnerTeamsVerified].Status.Should().Be(GateState.Verified);
+    }
+
+    [Fact]
+    public async Task AC45_OwnerTeamsFailed_Quarantines_AndNeverReachesReady()
+    {
+        _ownerTeamsVerifier.Outcome = new CustomerOwnerTeamsVerificationOutcome.Failed(
+            new[] { "TEAM MEMBERS: 'Spaarke Restricted Content Owners' has 1 member(s); it must have none." });
+        var repo = new FakeRepository(BuildRun(), etag: "etag-45");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.OwnerTeams = _ownerTeamsVerifier);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.CustomerOwnerTeamsFailed);
+        failure.Diagnostic.Should().Contain("TEAM MEMBERS");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC46_OwnerTeamsInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        _ownerTeamsVerifier.Outcome = new CustomerOwnerTeamsVerificationOutcome.Inconclusive("Dataverse 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-46");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.OwnerTeams = _ownerTeamsVerifier);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.CustomerOwnerTeamsInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC47_OwnerTeamsCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-47");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.OwnerTeams = new ThrowingOwnerTeamsVerifier());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.CustomerOwnerTeamsInconclusive);
+    }
+
+    private readonly FakeOwnerTeamsVerifier _ownerTeamsVerifier = new();
+
+    private sealed class FakeOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
+    {
+        public CustomerOwnerTeamsVerificationOutcome Outcome { get; set; } = new CustomerOwnerTeamsVerificationOutcome.Passed("ok");
+        public List<CustomerOwnerTeamsVerificationRequest> Requests { get; } = new();
+
+        public Task<CustomerOwnerTeamsVerificationOutcome> VerifyAsync(CustomerOwnerTeamsVerificationRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Outcome);
+        }
+    }
+
+    private sealed class ThrowingOwnerTeamsVerifier : ICustomerOwnerTeamsVerifier
+    {
+        public Task<CustomerOwnerTeamsVerificationOutcome> VerifyAsync(CustomerOwnerTeamsVerificationRequest request, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("boom");
+    }
+
+    // ---------- AC-48..51 (#2300): the ontology policies H12b seeded gate Ready ----------
+
+    [Fact]
+    public async Task AC48_PoliciesPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var policies = new FakePolicyVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-48");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.Policies = policies);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        policies.Requests.Should().ContainSingle().Which.Should().Be(new PolicyConfigurationRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        repo.LastWrittenRun!.GateStates[H13Gates.PolicyConfigurationVerified].Status.Should().Be(GateState.Verified);
+    }
+
+    [Fact]
+    public async Task AC49_PoliciesFailed_Quarantines_NamesTheFindingAndItsRemedy_AndNeverReachesReady()
+    {
+        var policies = new FakePolicyVerifier
+        {
+            Outcome = new PolicyConfigurationOutcome.Failed("1 finding(s): policy DO-TASK-OVERDUE is ABSENT", PolicyFindingKinds.Absent),
+        };
+        var repo = new FakeRepository(BuildRun(), etag: "etag-49");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = policies);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationFailed);
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain(H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.Absent))
+            .And.Contain("clear the quarantine and resume");
+        failure.Diagnostic.Should().NotContain("resume H12b", "a resume never runs a completed H12b again")
+            .And.NotContain("Resume H12b");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void AC49a_PolicyRemedy_AbsentRows_NamesAllThreeScripts_AndThatTheyCreateDisabledPolicies()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.Absent);
+
+        remedy.Should().Contain("Apply-DoLanePolicies.ps1 -CustomerBusinessUnit").And.Contain("-DefinitionPath config/know-promotion.policies.json")
+            .And.Contain("Apply-IntakeApprovalPolicy.ps1 -CustomerBusinessUnit").And.Contain("-Verify -RequireRows")
+            .And.Contain("create policies DISABLED").And.Contain("enable each policy the scripts created");
+        remedy.Should().NotContain("rule domain", "an absent row is not a collision").And.NotContain("-Verify first");
+    }
+
+    [Fact]
+    public void AC49b_PolicyRemedy_Drift_RunsTheScriptsWithVerifyFirst()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.Drift);
+
+        remedy.Should().Contain("-Verify first").And.Contain("Apply-DoLanePolicies.ps1").And.Contain("new version entry");
+        remedy.Should().Contain("administrator settles", "the scripts refuse a pointer that is neither the definition's nor an administrator's publish");
+        remedy.Should().NotContain("DISABLED", "nothing is created for a drift").And.NotContain("rule domain");
+    }
+
+    [Fact]
+    public void AC49c_PolicyRemedy_DomainCollision_IsAnAdministratorsCall_AndSaysNotToRunTheScripts()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.DomainCollision);
+
+        remedy.Should().Contain("another rule domain").And.Contain("administrator must resolve").And.Contain("do NOT run the policy scripts");
+        remedy.Should().NotContain("Apply-DoLanePolicies.ps1", "the scripts are not the remedy for a collision");
+    }
+
+    [Fact]
+    public void AC49d_PolicyRemedy_MixedKinds_PutsTheCollisionFirst_AndKeepsEachRemedy()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.DomainCollision | PolicyFindingKinds.Absent | PolicyFindingKinds.Drift);
+
+        remedy.IndexOf("do NOT run the policy scripts", StringComparison.Ordinal).Should().BeLessThan(remedy.IndexOf("ABSENT", StringComparison.Ordinal));
+        remedy.Should().Contain("create policies DISABLED").And.Contain("-Verify first");
+    }
+
+    [Fact]
+    public void AC49e_PolicyRemedy_MissingOptionLabel_PointsAtTheSolution_NotTheScripts()
+    {
+        var remedy = H13E2EAcceptanceGateHandler.PolicyRemedy(PolicyFindingKinds.MissingOptionLabel);
+
+        remedy.Should().Contain("option label").And.Contain("solution");
+        remedy.Should().NotContain("Apply-DoLanePolicies.ps1");
+    }
+
+    [Fact]
+    public async Task AC50_PoliciesInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var policies = new FakePolicyVerifier { Outcome = new PolicyConfigurationOutcome.Inconclusive("GET returned 503") };
+        var repo = new FakeRepository(BuildRun(), etag: "etag-50");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = policies);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC51_PolicyCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-51");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.Policies = new ThrowingPolicyVerifier());
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.PolicyConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    // ---------- AC-52..57 (#3426, D-51): the external record Documents row (step 7g) gates Ready ----------
+
+    [Fact]
+    public async Task AC52_ExternalDocumentsPassed_IsCalledWithTheRunsCoordinates_AndItsGateIsVerified()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        var repo = new FakeRepository(BuildRun(), etag: "etag-52");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        gridRows.RequestsFor(ExternalRecordDocumentsGridConfiguration.FixedRowId).Should().ContainSingle()
+            .Which.Should().Be(new GridConfigurationRowRequest(CustomerId, RunId, TenantId, DataverseUrl));
+        gridRows.Calls.Select(c => c.RowId).Should().BeEquivalentTo(
+            new[] { WorklistGridConfiguration.FixedRowId, ExternalRecordDocumentsGridConfiguration.FixedRowId }, "7d and 7g each run once");
+        var gates = repo.LastWrittenRun!.GateStates;
+        gates[H13Gates.ExternalRecordDocumentsConfigurationVerified].Status.Should().Be(GateState.Verified);
+        H13Gates.ExternalRecordDocumentsConfigurationVerified.Should().Be("h13-external-record-documents-configuration");
+    }
+
+    [Fact]
+    public async Task AC53_ExternalDocumentsFailed_Quarantines_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] =
+            new GridConfigurationRowOutcome.Failed("the external record documents row is ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-53");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+        failure.RejectionCode.Should().Be("h13-external-record-documents-configuration-failed");
+        failure.Diagnostic.Should().Contain("ABSENT").And.Contain("Apply-ExternalRecordDocumentsGridConfiguration.ps1");
+        failure.Diagnostic.Should().NotContain("Apply-WorklistGridConfiguration.ps1", "the remedy names this row's script");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC54_ExternalDocumentsInconclusive_IsResumable_AndNeverReachesReady()
+    {
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Inconclusive("GET returned 503");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-54");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationInconclusive);
+        failure.RejectionCode.Should().Be("h13-external-record-documents-configuration-inconclusive");
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC55_ExternalDocumentsCheckThrows_IsResumable_NotAnEscape()
+    {
+        var repo = new FakeRepository(BuildRun(), etag: "etag-55");
+        var handler = BuildHandler(repo, out var seams, configureSeams: s => s.GridRows = new ThrowingGridRowVerifier(ExternalRecordDocumentsGridConfiguration.FixedRowId));
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationInconclusive);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AC56_WorklistPassesButDocumentsFail_StillQuarantines_WithTheDocumentsCode()
+    {
+        // The two rows are independent: a healthy worklist does not mask a missing Documents row, and the worklist's own code is not used.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("INACTIVE");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-56");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.ExternalRecordDocumentsConfigurationFailed);
+    }
+
+    [Fact]
+    public async Task AC57_WorklistFailsAndDocumentsFail_ReportsTheWorklistFirst()
+    {
+        // Precedence (a4) before (a7): the worklist's quarantine code wins when both rows fail; fixing it surfaces the Documents row on the resume.
+        var gridRows = new FakeGridRowVerifier();
+        gridRows.Outcomes[WorklistGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        gridRows.Outcomes[ExternalRecordDocumentsGridConfiguration.FixedRowId] = new GridConfigurationRowOutcome.Failed("ABSENT");
+        var repo = new FakeRepository(BuildRun(), etag: "etag-57");
+        var handler = BuildHandler(repo, out _, configureSeams: s => s.GridRows = gridRows);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode.Should().Be(H13Rejections.WorklistConfigurationFailed);
+    }
+
+    private sealed class FakePolicyVerifier : IPolicyConfigurationVerifier
+    {
+        public PolicyConfigurationOutcome Outcome { get; set; } = new PolicyConfigurationOutcome.Passed("ok");
+        public List<PolicyConfigurationRequest> Requests { get; } = new();
+
+        public Task<PolicyConfigurationOutcome> VerifyAsync(PolicyConfigurationRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Outcome);
+        }
+    }
+
+    private sealed class ThrowingPolicyVerifier : IPolicyConfigurationVerifier
+    {
+        public Task<PolicyConfigurationOutcome> VerifyAsync(PolicyConfigurationRequest request, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("boom");
+    }
+
     private readonly FakeMailboxVerifier _mailboxVerifier = new();
 
     private sealed class FakeMailboxVerifier : ICustomerMailboxVerifier
@@ -1069,6 +1527,9 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         public ICostEnvelopeChecker Cost { get; set; } = FakeCostChecker.WithinBudget();
         public IRegistrySetupStatusUpdater Registry { get; set; } = FakeRegistryUpdater.Success();
         public ICustomerMailboxVerifier Mailbox { get; set; } = new FakeMailboxVerifier();   // task 263 — Passed by default
+        public IGridConfigurationRowVerifier GridRows { get; set; } = new FakeGridRowVerifier();   // ISS-050 worklist + #3426 external record Documents — Passed by default
+        public ICustomerOwnerTeamsVerifier OwnerTeams { get; set; } = new FakeOwnerTeamsVerifier();   // #2429 — Passed by default
+        public IPolicyConfigurationVerifier Policies { get; set; } = new FakePolicyVerifier();   // #2300 — Passed by default
 
         public FakeValidator ValidatorFake => (FakeValidator)Validator;
         public FakeTrapVerifier TrapsFake => (FakeTrapVerifier)Traps;
@@ -1124,7 +1585,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         return new H13E2EAcceptanceGateHandler(
             repo, seams.Validator, seams.Traps, seams.Invariants, seams.Keyless,
             seams.Cost, seams.Registry,
-            registryClient, seams.Mailbox, Options.Create(options),
+            registryClient, seams.Mailbox, seams.GridRows, seams.OwnerTeams, seams.Policies, Options.Create(options),
             NullLogger<H13E2EAcceptanceGateHandler>.Instance);
     }
 
@@ -1162,6 +1623,9 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         run.InterStepState.KeyVaultName = KeyVaultName;
         // H10 output (task 265) — T7 reads both slots' ExternalAccess__CustomerBusinessUnitId against it.
         run.InterStepState.CustomerBusinessUnitId = CustomerBusinessUnitId;
+        // H2a outputs (task 266) — T7 reads the writer setting against the client id, T3 the writer's Graph roles.
+        run.InterStepState.OntologyWriterClientId = OntologyWriterClientId;
+        run.InterStepState.OntologyWriterObjectId = OntologyWriterObjectId;
         return run;
     }
 

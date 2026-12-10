@@ -742,6 +742,10 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
         root.TryGetProperty("suggestedActions", out var actions).Should().BeTrue("suggestedActions must be present");
         root.TryGetProperty("confidence", out var confidence).Should().BeTrue("confidence must be present");
         root.TryGetProperty("generatedAt", out _).Should().BeTrue("generatedAt must be present");
+        // #3835: a canned template answer is still a 200, so the body must say whether it is one.
+        root.TryGetProperty("isFallback", out var isFallback).Should().BeTrue("isFallback must be present");
+        isFallback.ValueKind.Should().BeOneOf(new[] { JsonValueKind.True, JsonValueKind.False },
+            "isFallback is a boolean the client uses to refuse to show canned text as a real summary");
 
         analysis.GetString().Should().NotBeNullOrWhiteSpace("analysis text must be non-empty");
         actions.GetArrayLength().Should().BeGreaterThan(0, "at least one suggested action must be returned");

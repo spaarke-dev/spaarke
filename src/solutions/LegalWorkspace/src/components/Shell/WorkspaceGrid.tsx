@@ -22,7 +22,6 @@ import {
 import { buildWorkspaceConfig } from "../../workspaceConfig";
 import { buildDynamicWorkspaceConfig } from "../../workspace/buildDynamicWorkspaceConfig";
 import { SECTION_REGISTRY } from "../../sectionRegistry";
-import { WorkspaceHeader } from "../WorkspaceHeader";
 import type { WorkspaceLayoutSummary } from "../WorkspaceHeader";
 import type { IWebApi } from "../../types/xrm";
 import { getBffBaseUrl } from "../../config/runtimeConfig";
@@ -205,9 +204,7 @@ export const WorkspaceGrid: React.FC<IWorkspaceGridProps> = ({
     layouts: workspaceLayouts,
     activeLayout,
     activeLayoutJson,
-    isLoading: isLayoutsLoading,
     status: layoutStatus,
-    error: layoutError,
     setActiveLayoutById,
     refetch: refetchLayouts,
   } = useWorkspaceLayouts({ initialWorkspaceId, embedded });
@@ -473,26 +470,13 @@ export const WorkspaceGrid: React.FC<IWorkspaceGridProps> = ({
     // reading, now read where it can be trusted. The guard additionally made the button silently do
     // NOTHING for any user whose BU had no container, with only a console line to show for it.
 
-    // Detect theme
-    let theme = "light";
-    try {
-      const bodyBg = window.getComputedStyle(document.body).backgroundColor;
-      const rgbMatch = bodyBg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-      if (rgbMatch) {
-        const luminance =
-          0.299 * parseInt(rgbMatch[1]) +
-          0.587 * parseInt(rgbMatch[2]) +
-          0.114 * parseInt(rgbMatch[3]);
-        if (luminance < 128) theme = "dark";
-      }
-    } catch { /* ignore */ }
-
+    // No theme parameter: the wizard reads the stored Spaarke choice itself
+    // (useWizardPageBootstrap, spaarke-mda-darkmode-theme-r3 task 030).
     const dataString =
       "parentEntityType=sprk_document" +
       "&parentEntityId=" +
       "&parentEntityName=" +
       // `&containerId=` REMOVED 2026-09-03 (task 076) — the wizard does not read it.
-      "&theme=" + theme +
       "&bffBaseUrl=" + encodeURIComponent(getBffBaseUrl());
 
     // The shared primitive never rejects (cancel / dialog errors resolve as `cancelled`).

@@ -54,8 +54,14 @@ import { makeStaticStyles, tokens } from "@fluentui/react-components";
  */
 export const useThinScrollbars = makeStaticStyles({
   // ── CSS standard (Firefox, Chromium 121+) ──
+  // Hidden until hover (ADR-051 A1, matching `thinScrollbarStyle` in @spaarke/ui-components): the
+  // thumb is transparent at rest and shows while its scroller is hovered or holds focus. Only the
+  // colour changes, so the 8px width stays reserved and content never shifts.
   "*": {
     scrollbarWidth: "thin",
+    scrollbarColor: "transparent transparent",
+  },
+  "*:hover, *:focus-within": {
     scrollbarColor: `${tokens.colorNeutralStroke1} transparent`,
   },
 
@@ -68,10 +74,13 @@ export const useThinScrollbars = makeStaticStyles({
     background: "transparent",
   },
   "::-webkit-scrollbar-thumb": {
-    backgroundColor: tokens.colorNeutralStroke1,
+    backgroundColor: "transparent",
     borderRadius: "4px",
   },
-  "::-webkit-scrollbar-thumb:hover": {
+  "*:hover::-webkit-scrollbar-thumb, *:focus-within::-webkit-scrollbar-thumb": {
+    backgroundColor: tokens.colorNeutralStroke1,
+  },
+  "*:hover::-webkit-scrollbar-thumb:hover": {
     backgroundColor: tokens.colorNeutralStroke1Hover,
   },
   // Suppresses the stepper arrows and the square where the two bars meet — both are classic

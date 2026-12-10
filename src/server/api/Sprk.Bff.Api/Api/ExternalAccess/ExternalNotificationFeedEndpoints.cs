@@ -84,6 +84,7 @@ public static class ExternalNotificationFeedEndpoints
         ExternalMessageEndpoints.Roots.Values.ToDictionary(r => r.EntityLogicalName, r => r.Segment, StringComparer.OrdinalIgnoreCase);
 
     private const string ServiceRequestEntity = "sprk_servicerequest";
+    private const string EbillingInvoiceEntity = "sprk_invoice";
 
     /// <summary>
     /// Registers the feed routes on the shared external collaboration group. The group's policy and
@@ -133,6 +134,7 @@ public static class ExternalNotificationFeedEndpoints
         ITenantCache cache,
         IDataversePrivilegeChecker privileges,
         [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
+        [Microsoft.AspNetCore.Mvc.FromServices] EbillingFeedSource? ebilling,
         ILogger<Program> logger,
         CancellationToken ct)
     {
@@ -149,7 +151,8 @@ public static class ExternalNotificationFeedEndpoints
         var now = (httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System).GetUtcNow();
         return await GetFeedCoreAsync(
             principal, MembershipEndpoints.ExtractTenantId(httpContext.User), registry, dataService, threadReadService,
-            cache, now, logger, ct, table => WorkforceRoleCeilingGate.CanRead(ceiling, table), hideInvoices).ConfigureAwait(false);
+            cache, now, logger, ct, table => WorkforceRoleCeilingGate.CanRead(ceiling, table), hideInvoices, ebilling, privileges)
+            .ConfigureAwait(false);
     }
 
     private static Task<IResult> MarkSeenAsync(
@@ -253,6 +256,13 @@ public static class ExternalNotificationFeedEndpoints
     /// is not read — grants on its records are dropped, its records are not asked for messages, a refused
     /// <c>sprk_servicerequest</c> is not queried, and a refused <c>sprk_communication</c> skips the message read. Null
     /// (every caller the ceiling does not apply to) reads every table.</para>
+    /// <para>#3154 part 5a: <paramref name="canReadTable"/> never applies to a systemuser, so the rights a licensed user holds
+    /// ONLY through its A9-linked WorkforceHome contact's grants are bound per section instead, as that contact's own feed is:
+    /// the records whose messages are read come from the principal bound to <see cref="WorkforceRoleCeilingGate.ReadMessagesOn"/>
+    /// of their table (<paramref name="privileges"/>, <see cref="WorkforceRoleCeilingGate.PrincipalForRouteAsync"/>), so a
+    /// linked-only record drops out where the role cannot Read its table or <c>sprk_communication</c>. No checker given binds
+    /// all of it away (fail closed). A caller without a linked term is unchanged and no role is read for it. #3154 part 5b: the
+    /// secure-root check on those messages decides on the same binding (per root type), never on the unbound principal.</para>
     /// </summary>
     internal static async Task<IResult> GetFeedCoreAsync(
         CallerPrincipal principal,
@@ -265,9 +275,17 @@ public static class ExternalNotificationFeedEndpoints
         ILogger logger,
         CancellationToken ct,
         Func<string, bool>? canReadTable = null,
-        ExternalInvoiceHiding? hideInvoices = null)
+        ExternalInvoiceHiding? hideInvoices = null,
+        EbillingFeedSource? ebilling = null,
+        IDataversePrivilegeChecker? privileges = null)
     {
         canReadTable ??= static _ => true;
+
+        // #3154 part 5a: the principal a section decides on — the linked term bound to that section's read set.
+        async Task<CallerPrincipal> BoundTo(IReadOnlyList<WorkforceCeilingRequirement> required) =>
+            !principal.HoldsLinkedContactTerm ? principal
+            : privileges is null ? principal.WithoutLinkedContactOnlyRights()
+            : await WorkforceRoleCeilingGate.PrincipalForRouteAsync(principal, privileges, required, ct).ConfigureAwait(false);
 
         if (RefuseWhenContactUnreadable(principal, logger, "Feed") is { } refused)
         {
@@ -304,45 +322,48 @@ public static class ExternalNotificationFeedEndpoints
                     ExternalNotificationDto.KindGrant, g.GrantId, EntityFor(g.RootType), g.RootId, g.EventOn, null)));
             }
 
-            // (b) The accessible records whose messages the feed reports.
+            // (b) The accessible records whose messages the feed reports. #3154 part 5a: each root table's ids from the principal
+            //     bound to that table's message read set (the linked term only; everyone else is unchanged).
+            var boundProject = await BoundTo(WorkforceRoleCeilingGate.ReadMessagesOn("sprk_project")).ConfigureAwait(false);
+            var boundMatter = await BoundTo(WorkforceRoleCeilingGate.ReadMessagesOn("sprk_matter")).ConfigureAwait(false);
+            var boundWorkAssignment = await BoundTo(WorkforceRoleCeilingGate.ReadMessagesOn("sprk_workassignment")).ConfigureAwait(false);
             var records = new List<(string EntityType, Guid RecordId)>();
             if (canReadTable("sprk_project"))
-                records.AddRange(principal.GetAccessibleProjectIds().Select(id => ("sprk_project", id)));
+                records.AddRange(boundProject.GetAccessibleProjectIds().Select(id => ("sprk_project", id)));
             if (canReadTable("sprk_matter"))
-                records.AddRange(principal.GetAccessibleMatterIds().Select(id => ("sprk_matter", id)));
+                records.AddRange(boundMatter.GetAccessibleMatterIds().Select(id => ("sprk_matter", id)));
             if (canReadTable("sprk_workassignment"))
-                records.AddRange(principal.GetAccessibleWorkAssignmentIds().Select(id => ("sprk_workassignment", id)));
+                records.AddRange(boundWorkAssignment.GetAccessibleWorkAssignmentIds().Select(id => ("sprk_workassignment", id)));
+
+            // #3154 part 5b: the messages section's principal for the secure-root check below — the linked term kept on a root type
+            // only where that table's message read set kept it above, so a message also filed to a SECURE root read only through
+            // the linked contact is withheld where that contact's own feed could not read the root (the user's own roots unchanged).
+            var keptRootTypes = new HashSet<ExternalGrantRootType>();
+            if (ReferenceEquals(boundProject, principal)) keptRootTypes.Add(ExternalGrantRootType.Project);
+            if (ReferenceEquals(boundMatter, principal)) keptRootTypes.Add(ExternalGrantRootType.Matter);
+            if (ReferenceEquals(boundWorkAssignment, principal)) keptRootTypes.Add(ExternalGrantRootType.WorkAssignment);
+            var messagesPrincipal = keptRootTypes.Count == 3
+                ? principal
+                : principal.WithoutLinkedContactOnlyRights(keptRootTypes, keepRecordTabs: false);
 
             var serviceRequestNames = new Dictionary<Guid, string?>();
             var serviceRequests = canReadTable(ServiceRequestEntity) ? registry.FindByEntity(ServiceRequestEntity) : null;
             if (serviceRequests is not null)
             {
-                var requesterIds = serviceRequests.EffectiveDimensions
-                    .SelectMany(d => d.AccessibleIds(principal))
-                    .Where(id => id != Guid.Empty)
-                    .ToHashSet();
-                if (requesterIds.Count > 0)
+                // The module's own predicate decides, as on the grid and the thread read — not the query (D-57 review F2: the one
+                // helper the module documents fetch shares). ebilling-r1 task 130-0b F3b fix round 1 (F2): a request follows the child
+                // rule on the feed as on its routes. One linked to an invoice the caller may not see is not reported (no title, no
+                // message items, no sender names); a decision that could not be made hides every linked request and the feed says
+                // truncated.
+                var own = await ExternalModuleDataEndpoints.AdmittedOwnServiceRequestsAsync(
+                        principal, serviceRequests, dataService.GetServiceRequestsRequestedByAsync, hideInvoices, logger,
+                        "notification feed service requests", ct)
+                    .ConfigureAwait(false);
+                truncated |= own.Truncated;
+                foreach (var request in own.Visible)
                 {
-                    var own = await dataService.GetServiceRequestsRequestedByAsync(requesterIds, ct).ConfigureAwait(false);
-                    truncated |= own.Truncated;
-
-                    // The module's own predicate decides, as on the grid and the thread read — not the query.
-                    var rows = own.Requests.Select(r => (IReadOnlyDictionary<string, object?>)new Dictionary<string, object?>(
-                        StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["@logicalName"] = ServiceRequestEntity,
-                        ["sprk_requestedby"] = r.RequestedBy,
-                        ["sprk_servicerequestid"] = r.Id,
-                    }).ToList();
-                    var admitted = serviceRequests.ScopeRows(principal, rows)
-                        .Select(r => r.TryGetValue("sprk_servicerequestid", out var v) && v is Guid g ? g : Guid.Empty)
-                        .Where(g => g != Guid.Empty)
-                        .ToHashSet();
-                    foreach (var request in own.Requests.Where(r => admitted.Contains(r.Id)))
-                    {
-                        records.Add((ServiceRequestEntity, request.Id));
-                        serviceRequestNames[request.Id] = request.Name;
-                    }
+                    records.Add((ServiceRequestEntity, request.Id));
+                    serviceRequestNames[request.Id] = request.Name;
                 }
             }
 
@@ -351,19 +372,24 @@ public static class ExternalNotificationFeedEndpoints
             // A ceiling without Read on sprk_communication reads no message at all.
             if (canReadTable(WorkforceRoleCeilingGate.CommunicationTable))
             {
+                // ebilling-r1 task 130-0 fix round 2 (F2): a message withheld because its invoice could not be decided makes the
+                // feed Truncated (unreadCount stays a count of the items returned).
+                var invoiceFault = new System.Runtime.CompilerServices.StrongBox<bool>();
                 var recent = await threadReadService
                     .ReadRecentForRecordsAppOnlyAsync(
                         records, cutoff, principal.SystemUserId, MaxItems,
                         // A message also filed to a SECURE root the caller cannot read is not reported (ExternalMultiRootRule,
                         // owner decision 2026-10-12, option B); the secure flags are read once for the whole feed.
                         ExternalMessageEndpoints.SecureRootsFilter(
-                            principal, dataService.GetNonSecureRootsAsync, logger, dataService.GetLiveParentRootsAsync,
+                            messagesPrincipal, dataService.GetNonSecureRootsAsync, logger, dataService.GetLiveParentRootsAsync,
                             authorizedParent: null,
                             // ebilling-r1 task 098: a message regarding an invoice (a') hides is not reported (fail closed).
-                            hideInvoices: hideInvoices),
+                            hideInvoices: hideInvoices, invoiceFault: invoiceFault,
+                            // F3b fix round 1: and the invoices of the rows a message is filed under (its thread, its event ...).
+                            readInvoiceAncestors: dataService.ReadAncestorLinksOfRowsAsync),
                         ct)
                     .ConfigureAwait(false);
-                truncated |= recent.Truncated;
+                truncated |= recent.Truncated || invoiceFault.Value;
                 foreach (var m in recent.Messages)
                 {
                     if (ExternalMessageEndpoints.IsAuthoredBy(m.Message, principal) || m.Message.CreatedOn is not { } createdOn)
@@ -375,6 +401,17 @@ public static class ExternalNotificationFeedEndpoints
                         ExternalNotificationDto.KindMessage, m.Message.MessageId, m.EntityType, m.RecordId, createdOn,
                         m.Message.SentByName));
                 }
+            }
+
+            // (c) eBilling (ebilling-r1 task 132, FR-39): the caller's firms' invoices that were rejected, returned or approved with an adjustment,
+            //     each re-checked by the outcome route's own invoice rule (fail closed, per invoice). Reported in the existing "message" item shape with a
+            //     fixed sender label, so the SPA's contract is unchanged. A ceiling that cannot Read sprk_invoice reads none; no source registered means none.
+            if (ebilling is not null && canReadTable(EbillingInvoiceEntity))
+            {
+                var billing = await ebilling.ReadAsync(principal, cutoff, ct).ConfigureAwait(false);
+                truncated |= billing.Truncated;
+                items.AddRange(billing.Items.Select(b => new FeedItem(
+                    ExternalNotificationDto.KindMessage, b.InvoiceId, EbillingInvoiceEntity, b.InvoiceId, b.OccurredOn, EbillingFeedSource.SenderLabel)));
             }
 
             // Titles. A complete read that does not return a record means the record is gone: its item is dropped.

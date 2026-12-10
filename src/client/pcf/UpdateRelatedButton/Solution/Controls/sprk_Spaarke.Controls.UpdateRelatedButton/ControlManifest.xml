@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <manifest>
-  <control namespace="Spaarke.Controls" constructor="UpdateRelatedButton" version="1.0.0" display-name-key="Update Related Button" description-key="Triggers update of related records based on configured field mappings" control-type="standard" api-version="1.3.18">
+  <control namespace="Spaarke.Controls" constructor="UpdateRelatedButton" version="1.0.2" display-name-key="Update Related Button" description-key="Triggers update of related records based on configured field mappings" control-type="standard" api-version="1.3.18">
     <external-service-usage enabled="false"/>
     <property name="buttonLabel" display-name-key="Button Label" description-key="Text displayed on the update button" of-type="SingleLine.Text" usage="bound" required="true"/>
     <property name="sourceEntityId" display-name-key="Source Entity ID" description-key="GUID of the source record" of-type="SingleLine.Text" usage="bound" required="true"/>

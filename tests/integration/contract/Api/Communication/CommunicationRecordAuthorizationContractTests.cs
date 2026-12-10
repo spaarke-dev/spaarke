@@ -240,6 +240,8 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     [InlineData("non-existent")]
     [InlineData("regarding names another record")]
     [InlineData("no Write")]
+    [InlineData("regarding column not returned")]
+    [InlineData("regarding column explicit null")]
     public async Task ConfirmAffinity_EveryDeny_IsTheZeroSignalsNoOp_AndAffinityIsNeverWritten(string reason)
     {
         var id = Guid.NewGuid();
@@ -261,6 +263,20 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
                 VisibleCommunication(id, regardingMatter: target);
                 AppOnlyCommunication(id, from: "client@outside.com");
                 _host.Probe.Grant(CommunicationSet, id, AccessRights.Read);
+                break;
+            case "regarding column not returned":
+                // Fix round 3e: a column the read did not return is unreadable, never "filed to the target".
+                _host.Query.Visible(CommunicationSet, id, JsonSerializer.Serialize(new Dictionary<string, object?>
+                {
+                    ["sprk_communicationid"] = id.ToString(),
+                }));
+                AppOnlyCommunication(id, from: "client@outside.com");
+                _host.Probe.Grant(CommunicationSet, id, AccessRights.Read | AccessRights.Write);
+                break;
+            case "regarding column explicit null":
+                VisibleCommunication(id); // every selected regarding lookup comes back as an explicit null: not filed to the target
+                AppOnlyCommunication(id, from: "client@outside.com");
+                _host.Probe.Grant(CommunicationSet, id, AccessRights.Read | AccessRights.Write);
                 break;
         }
 
@@ -346,7 +362,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     }
 
     // =============================================================================================
-    // POST /{communicationId}/create-task — visibility, AppendTo, Create (+ Assign) on sprk_event
+    // POST /{communicationId}/create-task — visibility, Read + AppendTo (#3317), Create (+ Assign) on sprk_event
     // =============================================================================================
 
     [Fact]
@@ -369,6 +385,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
 
     [Theory]
     [InlineData("no AppendTo")]
+    [InlineData("no Read (#3317)")]
     [InlineData("non-existent regarding")]
     [InlineData("type with no entity set")]
     [InlineData("no Create privilege")]
@@ -385,7 +402,8 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             case "no AppendTo": _host.Probe.Grant(MatterSet, matter, AccessRights.Read); break;
             case "non-existent regarding": body = AdHocBody(Guid.NewGuid()); break;
             case "type with no entity set": body = AdHocBody(matter, regardingEntity: "sprk_recordtype_ref"); break;
-            case "no Create privilege": _host.Probe.Reset(); _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo); break;
+            case "no Read (#3317)": _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo); break;
+            case "no Create privilege": _host.Probe.Reset(); _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo); break;
             case "assigned to someone else without Assign": body = AdHocBody(matter, assignedTo: Guid.NewGuid()); break;
         }
 
@@ -410,6 +428,25 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         var unknown = await _host.SendAsync(Request(HttpMethod.Post, $"/api/communications/{id}/create-task", AdHocBody(Guid.NewGuid())));
 
         (await NormalizedBodyAsync(unknown)).Should().Be(await NormalizedBodyAsync(denied));
+    }
+
+    // #3317 (the owner's D-3181 rule extended): the create copies the regarding record's name onto the task app-only, so a caller who
+    // may attach to the record but not read it is refused, with the answer a record that does not exist gets, and nothing is created.
+    [Fact]
+    public async Task CreateAdHocTask_AppendToWithoutRead_Is403_ByteIdenticalToANonExistentRegarding_AndNothingIsCreated()
+    {
+        var id = Guid.NewGuid();
+        VisibleCommunication(id);
+        var matter = Guid.NewGuid();
+        GrantTaskRights(matter);
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo); // denied: no Read
+
+        var denied = await _host.SendAsync(Request(HttpMethod.Post, $"/api/communications/{id}/create-task", AdHocBody(matter)));
+        var unknown = await _host.SendAsync(Request(HttpMethod.Post, $"/api/communications/{id}/create-task", AdHocBody(Guid.NewGuid())));
+
+        denied.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await NormalizedBodyAsync(unknown)).Should().Be(await NormalizedBodyAsync(denied));
+        AssertNoCreate("sprk_event");
     }
 
     // Task 066 F2-A: an old client still sends the retired `status` (deprecated 0-7 vocabulary, whose 1 and 2 are valid
@@ -537,6 +574,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
 
     [Theory]
     [InlineData("no AppendTo on the target")]
+    [InlineData("no Read on the target (#3317)")]
     [InlineData("no Create privilege")]
     [InlineData("assigned to someone else without Assign")]
     public async Task ProposalCreateTaskApply_VisibleButMissingARight_Is403_AndNothingIsCreated(string missing)
@@ -551,7 +589,8 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         switch (missing)
         {
             case "no AppendTo on the target": _host.Probe.Grant(MatterSet, matter, AccessRights.Read); break;
-            case "no Create privilege": _host.Probe.Reset(); _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo); break;
+            case "no Read on the target (#3317)": _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo); break;
+            case "no Create privilege": _host.Probe.Reset(); _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo); break;
             case "assigned to someone else without Assign": body = new { assignedTo = Guid.NewGuid() }; break;
         }
 
@@ -852,9 +891,16 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
     // regarding record (CommunicationService.ApplyTargetThreadAsync), so the route asks AppendTo on THAT record, read as
     // the caller, in the priority order the send uses.
 
+    private static IEnumerable<string> ThreadRegardingColumns() => RegardingFieldMap.All
+        .Where(x => x.RegardingField != "sprk_regardingreportcard")
+        .Select(x => $"_{x.RegardingField}_value");
+
     private void VisibleThreadAnchoredTo(Guid thread, params (string Column, Guid RecordId)[] regarding)
     {
         var columns = new Dictionary<string, object?> { ["sprk_communicationthreadid"] = thread.ToString() };
+        // Fix round 3e: a Web API row lists an unset lookup as an explicit null, so the double returns every selected regarding column.
+        foreach (var column in ThreadRegardingColumns())
+            columns[column] = null;
         foreach (var (column, recordId) in regarding)
         {
             columns[$"_{column}_value"] = recordId.ToString();
@@ -911,6 +957,86 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
         AssertNothingSent();
+    }
+
+    // ── Fix round 3e: a regarding column the read did not return is UNKNOWN, so the send is refused (never "no regarding") ─────
+
+    [Fact]
+    public async Task Send_IntoAThreadWhoseRegardingColumnWasNotReturned_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var columns = new Dictionary<string, object?> { ["sprk_communicationthreadid"] = thread.ToString() };
+        foreach (var column in ThreadRegardingColumns().Where(c => c != "_sprk_regardingmatter_value"))
+            columns[column] = null; // every column but one is returned as an explicit null
+        _host.Query.Visible(ThreadSet, thread, JsonSerializer.Serialize(columns));
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    [Fact]
+    public async Task Send_IntoAThread_ReadsEveryRegardingColumn()
+    {
+        var thread = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread);
+
+        await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send", SendBody(type: "Message", threadId: thread)));
+
+        var read = _host.Query.Calls.Where(c => c.Set == ThreadSet && (c.OData ?? string.Empty).Contains("_sprk_regarding")).ToList();
+        read.Should().ContainSingle("the thread's anchor is read once, by one select");
+        read[0].OData.Should().NotBeNull();
+        var select = read[0].OData!.Split("$select=")[1].Split('&')[0].Split(',');
+        select.Should().Contain(ThreadRegardingColumns());
+    }
+
+    [Fact]
+    public async Task Send_InheritingFromACommunicationWhoseRegardingColumnWasNotReturned_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread);
+        var columns = new Dictionary<string, object?>
+        {
+            ["sprk_communicationid"] = source.ToString(),
+            ["sprk_isinternalonly"] = false,
+            ["sprk_privilegeclassification"] = 100000000,
+        };
+        // The source is filed to a matter the caller may not attach to; the column naming it is the one the read did not return.
+        foreach (var (_, field) in RegardingFieldMap.All.Where(x => x.RegardingField != "sprk_regardingmatter"))
+            columns[$"_{field}_value"] = null;
+        _host.Query.Visible(CommunicationSet, source, JsonSerializer.Serialize(columns));
+        AppOnlyCommunication(source);
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, inheritFrom: source)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    [Fact]
+    public async Task Send_InheritingFromACommunication_ReadsEveryRegardingColumn()
+    {
+        var thread = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread);
+        VisibleCommunication(source);
+        AppOnlyCommunication(source);
+
+        await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, inheritFrom: source)));
+
+        var read = _host.Query.Calls.Where(c => c.Set == CommunicationSet && (c.OData ?? string.Empty).Contains("_sprk_regarding")).ToList();
+        read.Should().NotBeEmpty();
+        var select = read[0].OData!.Split("$select=")[1].Split('&')[0].Split(',');
+        select.Should().Contain(RegardingFieldMap.All.Select(x => $"_{x.RegardingField}_value"));
     }
 
     [Fact]
@@ -1037,7 +1163,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         var thread = Guid.NewGuid();
         var source = Guid.NewGuid();
         var matter = Guid.NewGuid();
-        _host.Query.Visible(ThreadSet, thread);
+        VisibleThreadAnchoredTo(thread);
         VisibleCommunication(source, regardingMatter: matter);
         AppOnlyCommunication(source);
         _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
@@ -1145,7 +1271,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         // The handler's own answer for a template that does not exist (readable to the caller, gone for the app).
         _host.Query.Visible("templates", template);
         _host.Templates
-            .Setup(t => t.FetchAndRenderAsync(template, It.IsAny<Dictionary<string, object?>>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(t => t.FetchAndRenderAsync(template, It.IsAny<Dictionary<string, object?>>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(EmailTemplateResult.Fail($"Email template not found: {template}"));
         var absent = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/template/render", new { templateId = template }));
 
@@ -1163,8 +1289,8 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.Probe.Grant(MatterSet, matter, AccessRights.Read);
         Dictionary<string, object?>? variables = null;
         _host.Templates
-            .Setup(t => t.FetchAndRenderAsync(template, It.IsAny<Dictionary<string, object?>>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<Guid, Dictionary<string, object?>, string, string, CancellationToken>((_, vars, _, _, _) => variables = vars)
+            .Setup(t => t.FetchAndRenderAsync(template, It.IsAny<Dictionary<string, object?>>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, Dictionary<string, object?>, string?, string, string, CancellationToken>((_, vars, _, _, _, _) => variables = vars)
             .ReturnsAsync(EmailTemplateResult.Ok("Re: Acme v Widgets", "<p>body</p>", isHtml: true));
 
         var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/template/render",
@@ -1210,7 +1336,7 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         var template = Guid.NewGuid();
         _host.Query.Visible("templates", template);
         _host.Templates
-            .Setup(t => t.FetchAndRenderAsync(template, It.IsAny<Dictionary<string, object?>>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Setup(t => t.FetchAndRenderAsync(template, It.IsAny<Dictionary<string, object?>>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(EmailTemplateResult.Ok("Subject", "<p>Body</p>", isHtml: true));
 
         var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/template/render", new { templateId = template }));
@@ -1614,6 +1740,9 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
             ["sprk_isinternalonly"] = internalOnly,
             ["sprk_privilegeclassification"] = 100000000,
         };
+        // Fix round 3e: every selected regarding lookup is returned, an unset one as an explicit null.
+        foreach (var (_, field) in RegardingFieldMap.All)
+            columns[$"_{field}_value"] = null;
         if (regardingMatter is { } matter)
         {
             columns["_sprk_regardingmatter_value"] = matter.ToString();

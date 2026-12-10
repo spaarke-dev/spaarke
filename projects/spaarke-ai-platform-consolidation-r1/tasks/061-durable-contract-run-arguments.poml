@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="061" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Host-neutral durable-workflow contract and run arguments</title>
+    <phase>6 Durable</phase>
+    <gate>after 013; tell mcp-r2 first</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and api; new contract types and a changed facade signature.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New abstraction that two hosts and three projects build on; changes a facade mcp-r2's tool consumes.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shares IPlaybookRunAi.cs and DetachedPlaybookRunner.cs with 013 and 030</parallel-reason>
+    <deps>013</deps>
+    <tags>bff-api, ai, api</tags>
+  </metadata>
+
+  <prompt>Write the host-neutral durable-workflow contract from IIntakeHarness, and give runs one typed argument shape: declared per workflow, validated at start (#3659), passed through IPlaybookRunAi.StartAsCallerAsync, stored versioned in sprk_inputcontextjson. Each workflow declares its host; a guard fails a BFF-hosted workflow declaring fan-out or a durable timer.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF run lifecycle, public facades (ADR-013) and architecture tests.</role>
+  <goal>Contract types exist; StartAsCallerAsync takes typed arguments and refuses a mismatch before any step; sprk_inputcontextjson is versioned and v0 rows read; the FR-26 guard is in tests/Spaarke.ArchTests.</goal>
+
+  <context>
+    <background>FR-24, FR-24a, FR-26 (the test), #3659; design §5.6 conditions 1 and 4; notes/decisions.md#reuse. Contract: named steps, declared arguments (name, type, required), waits (external job, a person's decision), cancel, per-step results as references, declared host (BffRunner or DurableTask). Authoring shape stays ICodedWorkflow. Today StartAsCallerAsync takes an untyped string map (IPlaybookRunAi.cs:288-294; DetachedPlaybookRunner.cs:150, :285) and sprk_inputcontextjson holds document ids only (PlaybookRunRecordStore.cs:120, :536). "On behalf of" is not an argument (column: 062). Intake moves onto the contract in 063; this task does not touch Services/Intake/**.</background>
+    <relevant-files>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/IIntakeHarness.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunContracts.cs (IntakeAwaitingStep :192)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/ICodedWorkflow.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/DurableWorkflowContract.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/RunArguments.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Playbooks/RunPlaybookTool.cs (:230)</file>
+      <file role="new">tests/Spaarke.ArchTests/DurableWorkflowRoutingGuardTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/RunArgumentsStartValidationSeamTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/NavPropDiscoveryRatchetTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="013" status="pending">Cancel member on IPlaybookRunAi</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-013">Scope: run start. Arguments travel only through StartAsCallerAsync and the Binding start beside it; no second run-start API.</constraint>
+    <constraint source="ADR-015">Scope: sprk_inputcontextjson and logs. References and small values only; argument values are not logged.</constraint>
+    <constraint source="ADR-052">Scope: the contract. No fan-out, durable timer or new wait kind for BffRunner workflows; no Durable Task package in Sprk.Bff.Api.</constraint>
+    <constraint source="project">Scope: "on behalf of". Never caller-supplied; refused as an argument at declaration and at start (FR-24a). Rows without a version read as v0; no backfill.</constraint>
+    <constraint source="project">Scope: coordination (CLAUDE.md §4). Tell mcp-r2 before the spaarke_run_playbook argument and sprk_inputcontextjson changes; record its agreement in the PR. No Services/Intake/** change.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: spaarke_run_playbook (mcp-r2 agreed 2026-12-08). The model-visible input schema stays backward compatible: playbookId, documentIds, parameters, instructions and idempotencyKey keep working; the description stays at or under 1,024 characters and any change is told to mcp-r2 (routing-eval run D).</constraint>
+    <constraint source="project">Scope: validation errors. A typed-argument failure returns an isError result through McpToolResults with a REST-equal reasonCode (playbook.arguments.invalid) and a one-line, model-safe message naming only the missing or invalid argument; the run is not started.</constraint>
+    <constraint source="project">Scope: idempotency. RunPlaybookTool fingerprints the normalised arguments (FingerprintOf), so a retry with the same arguments replays and does not start a second run.</constraint>
+    <constraint source="project">Scope: stored arguments. v1 sprk_inputcontextjson holds references and small values only; argument values never appear in get_playbook_run or get_playbook_run_results model-visible text; a v0 row reads as before; the conformance host (tests/integration/Mcp.Conformance.Host) stays green. Send mcp-r2 the PR number when it opens.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Public facade" location=".claude/patterns/ai/public-contracts-facade.md">Run start only through PublicContracts</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Send mcp-r2 the argument shape and the sprk_inputcontextjson v1 layout; wait for agreement.</step>
+    <step order="2">Write the contract types in Services/Ai/DurableWorkflows from IIntakeHarness.</step>
+    <step order="3">Replace the string map on StartAsCallerAsync with typed arguments validated before any step; update DetachedPlaybookRunner and RunPlaybookTool.</step>
+    <step order="4">Version sprk_inputcontextjson (v1 = arguments + document ids); keep the v0 read.</step>
+    <step order="5">Write DurableWorkflowRoutingGuardTests (with a planted control) and the seam tests.</step>
+    <step order="6">Run tests: tests/Spaarke.ArchTests and the BFF test project.</step>
+    <step order="7">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If mcp-r2 has not agreed the change, STOP; do not open the PR.</trigger>
+    <trigger>If the contract cannot express NDA intake's steps and waits without a Services/Intake/** change, STOP and escalate with the gap.</trigger>
+    <trigger>If the rules engine host needs the contract outside Sprk.Bff.Api, STOP and ask the owner before adding a project.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md rows 1 and 5 (extend intake's harness; owner 2026-12-07: extend the run-start parameters and sprk_inputcontextjson). CAPABILITY-INDEX rows 34, 36, 51. Nothing declares a workflow's host or arguments today.</existing>
+    <extension>Run start and sprk_inputcontextjson are extended in place. The contract types are new: IIntakeHarness is intake-specific (persist hook, request stage) and intake-r1's.</extension>
+    <cost-of-doing-nothing>#3659: a run missing an argument starts and fails mid-run; Bindings take no arguments; no workflow declares a host, so FR-26 cannot be checked.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/DurableWorkflowContract.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/RunArguments.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/DurableWorkflowRoutingGuardTests.cs</output>
+    <output type="test">tests/integration/seam/Ai/RunArgumentsStartValidationSeamTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A start with a missing required, undeclared or wrongly typed argument is refused before any step, with a stable outcome code.</criterion>
+    <criterion testable="true">Negative: a caller-supplied "on behalf of" argument is refused and never becomes the run's identity.</criterion>
+    <criterion testable="true">A v0 row still reads; a new row stores versioned arguments as references only.</criterion>
+    <criterion testable="true">The same argument document starts an in-request run (the runner half is 063's).</criterion>
+    <criterion testable="true">DurableWorkflowRoutingGuardTests fails planted BffRunner workflows declaring fan-out and a durable timer, passes on master; seeding proof in notes. Every registered workflow declares a host.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">An invalid typed argument over MCP returns isError with reasonCode playbook.arguments.invalid, and no run row or job is created.</criterion>
+    <criterion testable="true">Two spaarke_run_playbook calls with the same idempotencyKey and equivalent arguments start one run.</criterion>
+    <criterion testable="true">A v0 sprk_inputcontextjson row reads as before.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-24, FR-24a, FR-26; design §5.6. File names may change in review with intake-r1; keep them under Services/Ai/DurableWorkflows.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

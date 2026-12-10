@@ -42,12 +42,13 @@ public class SearchIndexDropGuardTests
             "Writes a sprk_communication draft; that table is not search-indexed.",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/InvoiceFamilyCoreRecordGuard.cs"] =
             "Every caller drops first (FieldMappingEndpoints push, UpdateRecordActionCore, DataverseUpdateHandler).",
+        ["src/server/api/Sprk.Bff.Api/Services/Dataverse/InvoiceFamilyLockedWrite.cs"] =
+            "#2799: splits a body its caller has already dropped the index from (the three above, ChildRecordEndpoints, " +
+            "DataverseUpdateRecordHandler, OwnedChildWrite's re-file); it adds no column.",
         ["src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs"] =
             "Writes server-computed roll-up columns on the parent; a fixed column set.",
         ["src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceTotalsService.cs"] =
             "Writes server-computed adjustment amounts on invoice lines (not a search-indexed table); a fixed column set.",
-        ["src/server/api/Sprk.Bff.Api/Services/Finance/SignalEvaluationService.cs"] =
-            "Writes the server-decided owner of a Signal's record; a fixed column set.",
         ["src/server/api/Sprk.Bff.Api/Services/ScorecardCalculatorService.cs"] =
             "Writes server-computed scorecard grades; a fixed column set.",
         ["src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs"] =
@@ -81,7 +82,7 @@ public class SearchIndexDropGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var (writes, drops) = Classify(File.ReadAllText(file));
+            var (writes, drops) = Classify(SourceScan.ReadText(file));
             if (!writes)
                 continue;
 
@@ -217,7 +218,7 @@ public class SearchIndexDropGuardTests
         var tables = RecordTableRules.All.Where(r => r.SearchIndexed).Select(r => r.Table).ToList();
         Assert.True(tables.Count >= 6, "non-vacuity: the registry marks at least matter, project, document, work assignment, event and invoice");
 
-        var xml = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, SearchIndexRelationshipsXml.Replace('/', Path.DirectorySeparatorChar)));
+        var xml = SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, SearchIndexRelationshipsXml.Replace('/', Path.DirectorySeparatorChar)));
         var problems = NavigationPropertyProblems(xml, tables);
 
         Assert.True(problems.Count == 0,

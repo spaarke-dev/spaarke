@@ -36,6 +36,7 @@ import {
   type TableRowId,
   type TableColumnSizingOptions,
 } from '@fluentui/react-components';
+import { dataGridCellStyle, dataGridHeaderCellStyle } from '@spaarke/ui-components/components/DataGrid/cellStyles';
 import type { IDatasetColumn } from '../hooks/useSearchViewDefinitions';
 import type { IDatasetRecord } from '../adapters/searchResultAdapter';
 import type { SearchDomain } from '../types';
@@ -55,6 +56,11 @@ export interface SearchResultsGridProps {
   isLoadingMore: boolean;
   /** Whether more results are available. */
   hasMore: boolean;
+  /**
+   * True when loading stopped after several pages in a row brought nothing the user can open, while the search may
+   * have more (#3422). The grid says the list is incomplete instead of presenting it as all there is.
+   */
+  searchStoppedEarly?: boolean;
   /** Active search domain tab (used for empty-state messaging). */
   activeDomain: SearchDomain;
   /** Column definitions from useSearchViewDefinitions (IDatasetColumn shape). */
@@ -106,10 +112,11 @@ function renderByDataType(value: unknown, dataType: string): string {
     case 'Currency': {
       const num = typeof value === 'number' ? value : Number(value);
       if (isNaN(num)) return String(value);
+      // A search result carries no ISO currency code, so the amount is the plain number (locale grouping, two decimals)
+      // with no symbol: never a guessed currency (#3046; the shared DataGrid's rule for a row with no code).
       return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
         minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
       }).format(num);
     }
     case 'StringArray': {
@@ -185,38 +192,11 @@ const useStyles = makeStyles({
     height: '1px',
     width: '100%',
   },
-  // Cell + header styles aligned with the @spaarke/ui-components DataGrid
-  // framework (see src/client/shared/Spaarke.UI.Components/src/components/
-  // DataGrid/DataGrid.tsx — `cell` + `headerCell` styles). Same Segoe UI 14px
-  // family + token sizes + Power Apps OOB row heights, so the SemanticSearch
-  // grid renders identically to InvoicesPage / EventsPage / KPI grids.
-  // Task 035 UAT alignment pass (2026-06-04).
-  cell: {
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-    minHeight: '38px',
-    paddingTop: tokens.spacingVerticalXS,
-    paddingBottom: tokens.spacingVerticalXS,
-    paddingLeft: tokens.spacingHorizontalM,
-    paddingRight: tokens.spacingHorizontalM,
-    fontFamily: "'Segoe UI', 'Segoe UI Web', Arial, sans-serif",
-    fontSize: tokens.fontSizeBase300,
-    fontWeight: tokens.fontWeightRegular,
-    color: tokens.colorNeutralForeground1,
-  },
-  headerCell: {
-    minHeight: '41px',
-    paddingTop: tokens.spacingVerticalS,
-    paddingBottom: tokens.spacingVerticalS,
-    paddingLeft: tokens.spacingHorizontalM,
-    paddingRight: tokens.spacingHorizontalM,
-    fontFamily: "'Segoe UI', 'Segoe UI Web', Arial, sans-serif",
-    fontSize: tokens.fontSizeBase300,
-    fontWeight: tokens.fontWeightSemibold,
-    backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground1,
-  },
+  // Cell + header styles come from the @spaarke/ui-components DataGrid framework itself, so this
+  // grid renders like InvoicesPage / EventsPage / KPI grids and cannot drift from them (#2866;
+  // the hand-copied header had kept an older Background2 / Foreground1 header).
+  cell: dataGridCellStyle,
+  headerCell: dataGridHeaderCellStyle,
 });
 
 // Stable identity for "no hidden columns" — keeps useMemo deps stable when
@@ -233,6 +213,7 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = ({
   isLoading,
   isLoadingMore,
   hasMore,
+  searchStoppedEarly = false,
   activeDomain,
   columns,
   onLoadMore,
@@ -368,9 +349,13 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = ({
       <div className={styles.root}>
         <div className={styles.emptyState}>
           <Text size={400} weight="semibold">
-            No results found
+            {searchStoppedEarly ? 'No results you can open yet' : 'No results found'}
           </Text>
-          <Text size={200}>Try adjusting your search query or filters for {activeDomain}</Text>
+          <Text size={200}>
+            {searchStoppedEarly
+              ? `None of the results searched so far are ones you can open. Refine your search query or filters for ${activeDomain}.`
+              : `Try adjusting your search query or filters for ${activeDomain}`}
+          </Text>
         </div>
       </div>
     );
@@ -440,6 +425,13 @@ export const SearchResultsGrid: React.FC<SearchResultsGridProps> = ({
         {isLoadingMore && (
           <div className={styles.loadMoreContainer}>
             <Spinner size="small" label="Loading more results..." />
+          </div>
+        )}
+
+        {/* #3422: loading stopped while the search may have more */}
+        {searchStoppedEarly && !isLoadingMore && (
+          <div className={styles.loadMoreContainer}>
+            <Text size={200}>More results may exist. Refine your search query or filters to see them.</Text>
           </div>
         )}
 

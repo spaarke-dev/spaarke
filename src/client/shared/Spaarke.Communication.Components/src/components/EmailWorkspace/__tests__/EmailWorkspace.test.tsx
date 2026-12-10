@@ -438,6 +438,261 @@ describe('Save to SharePoint: attachments the archive refused (PR #2248)', () =>
     // The record re-read after a successful archive is the last thing the handler does.
     await waitFor(() => expect(screen.getByTestId('email-reading-header')).toBeInTheDocument());
     expect(screen.queryByTestId('archive-refused-notice')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('archive-failure-notice')).not.toBeInTheDocument();
+  });
+});
+
+describe('Save to SharePoint: a refused save is shown, not only logged (ISS-010 part E run 3)', () => {
+  const IN_PROGRESS = {
+    type: 'https://spaarke.com/errors/archive_in_progress',
+    title: 'Archive in progress',
+    detail: 'This email is being saved to SharePoint already. Try again shortly.',
+    status: 409,
+    extensions: { code: 'archive_in_progress' },
+  };
+
+  /** An authenticatedFetch whose archive POST fails as `failure` (a thrown ApiError, as `@spaarke/auth` does, or a non-ok answer). */
+  function fetchFailing(
+    failure: { thrown: true; status: number; problem: unknown } | { thrown: false; status: number; problem: unknown }
+  ): jest.Mock {
+    return jest.fn().mockImplementation(async (url: string) => {
+      if (!String(url).endsWith('/archive'))
+        return { ok: true, status: 200, text: async () => '<p>rendered</p>' } as unknown as Response;
+      if (failure.thrown)
+        throw Object.assign(new Error(`HTTP ${failure.status}`), {
+          name: 'ApiError',
+          status: failure.status,
+          problemDetails: failure.problem,
+        });
+      return { ok: false, status: failure.status, json: async () => failure.problem } as unknown as Response;
+    });
+  }
+
+  async function saveToSharePoint(authenticatedFetch: jest.Mock): Promise<HTMLElement> {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    renderWorkspace({ hideList: true, initialSelectedId: COMMUNICATION_ID, authenticatedFetch });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save to SharePoint' }));
+    return screen.findByTestId('archive-failure-notice');
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([true, false])(
+    'a 409 archive_in_progress says the email is already being saved, not "failed" (thrown: %s)',
+    async thrown => {
+      const notice = await saveToSharePoint(fetchFailing({ thrown, status: 409, problem: IN_PROGRESS }));
+
+      expect(notice).toHaveTextContent('This email is being saved to SharePoint already. Try again shortly.');
+      expect(notice).not.toHaveTextContent(/failed/i);
+    }
+  );
+
+  it('any other refusal shows the server detail as a failure', async () => {
+    const notice = await saveToSharePoint(
+      fetchFailing({ thrown: true, status: 403, problem: { detail: 'You cannot add documents to this email.' } })
+    );
+
+    expect(notice).toHaveTextContent('Save to SharePoint failed (403): You cannot add documents to this email.');
+  });
+});
+
+describe("The confirmed chip's remove uses the host's CURRENT fetch (task 158 part 3d)", () => {
+  /** A fetch that answers the filing PATCH (204, and the status-only one 200) and every other call as the rendered body. */
+  function fetchAnsweringTheFiling(): jest.Mock {
+    return jest.fn().mockImplementation(async (url: string, init?: RequestInit) =>
+      String(url).includes('/filing')
+        ? ({
+            ok: true,
+            status: String(init?.body ?? '').includes('sprk_associationstatus') ? 200 : 204,
+            json: async () => ({ documentsLeftBehind: 0 }),
+            text: async () => '',
+          } as unknown as Response)
+        : ({ ok: true, status: 200, text: async () => '<p>rendered</p>' } as unknown as Response)
+    );
+  }
+
+  const filingCalls = (fetchFn: jest.Mock): unknown[][] =>
+    fetchFn.mock.calls.filter(([url]) => String(url).includes(`/communications/${COMMUNICATION_ID}/filing`));
+
+  it('a re-render with a new authenticatedFetch sends the remove through the new one, never the old one', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const dataService = makeDataService();
+    // Resolved → the confirmed chip (with its remove) is in the "Related to" header.
+    (dataService.retrieveRecord as jest.Mock).mockResolvedValue({ ...FULL_RECORD, sprk_associationstatus: 100000000 });
+    const props = baseProps({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService });
+    const oldFetch = fetchAnsweringTheFiling();
+    const newFetch = fetchAnsweringTheFiling();
+
+    const { rerender } = render(
+      <FluentProvider theme={webLightTheme}>
+        <EmailWorkspace {...props} authenticatedFetch={oldFetch} />
+      </FluentProvider>
+    );
+    await screen.findByTestId('association-confirmed');
+
+    // The host swaps its fetch (a re-authenticated client, a new runtime config).
+    rerender(
+      <FluentProvider theme={webLightTheme}>
+        <EmailWorkspace {...props} authenticatedFetch={newFetch} />
+      </FluentProvider>
+    );
+    fireEvent.click(within(await screen.findByTestId('association-confirmed')).getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(filingCalls(newFetch).length).toBeGreaterThan(0));
+    expect(filingCalls(oldFetch)).toHaveLength(0);
+    jest.restoreAllMocks();
+  });
+});
+
+describe("The confirmed chip's remove shows what it came to (task 158 fix round 3, item 1)", () => {
+  /** A fetch whose filing clear and status reset answer as each test says; every other call is the rendered body. */
+  function filingFetch(answers: {
+    clear: { status: number; body?: unknown };
+    reset: Array<{ status: number; body?: unknown }>;
+  }): jest.Mock {
+    const resets = [...answers.reset];
+    return jest.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/filing')) {
+        return { ok: true, status: 200, text: async () => '<p>rendered</p>' } as unknown as Response;
+      }
+      const isReset = String(init?.body ?? '').includes('sprk_associationstatus');
+      const answer = isReset ? (resets.shift() ?? { status: 200, body: {} }) : answers.clear;
+      const body =
+        answer.body ?? (answer.status >= 400 ? { title: 'Forbidden', detail: 'You cannot change this email.' } : {});
+      return {
+        ok: answer.status >= 200 && answer.status < 300,
+        status: answer.status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+        headers: new Headers({ 'content-type': 'application/json' }),
+      } as unknown as Response;
+    });
+  }
+
+  const resetCalls = (fetchFn: jest.Mock): unknown[][] =>
+    fetchFn.mock.calls.filter(
+      ([url, init]) =>
+        String(url).includes('/filing') && String((init as RequestInit)?.body ?? '').includes('sprk_associationstatus')
+    );
+
+  async function removeThroughTheChip(fetchFn: jest.Mock): Promise<{ dataService: IDataService }> {
+    const dataService = makeDataService();
+    (dataService.retrieveRecord as jest.Mock).mockResolvedValue({ ...FULL_RECORD, sprk_associationstatus: 100000000 });
+    renderWorkspace({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService, authenticatedFetch: fetchFn });
+    fireEvent.click(within(await screen.findByTestId('association-confirmed')).getByRole('button', { name: 'Remove' }));
+    return { dataService };
+  }
+
+  it('a refused remove is shown as an error, with no retry', async () => {
+    const fetchFn = filingFetch({ clear: { status: 403 }, reset: [] });
+
+    await removeThroughTheChip(fetchFn);
+
+    const notice = await screen.findByTestId('association-remove-notice');
+    expect(notice.textContent ?? '').not.toBe('');
+    expect(screen.queryByTestId('association-remove-status-reset-retry')).toBeNull();
+    expect(resetCalls(fetchFn)).toHaveLength(0);
+  });
+
+  it('a cleared filing whose status reset fails says so and offers a Retry that resets only the status', async () => {
+    const fetchFn = filingFetch({
+      clear: { status: 200, body: { documentsLeftBehind: 0 } },
+      reset: [{ status: 403 }, { status: 200, body: {} }],
+    });
+
+    await removeThroughTheChip(fetchFn);
+
+    const notice = await screen.findByTestId('association-remove-notice');
+    expect(notice).toHaveTextContent('The filing was cleared, but the review status was not reset');
+    const clearsBefore =
+      fetchFn.mock.calls.filter(([url]) => String(url).includes('/filing')).length - resetCalls(fetchFn).length;
+    fireEvent.click(screen.getByTestId('association-remove-status-reset-retry'));
+
+    await waitFor(() => expect(resetCalls(fetchFn)).toHaveLength(2));
+    const [, init] = resetCalls(fetchFn)[1] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ sprk_associationstatus: null });
+    const clearsAfter =
+      fetchFn.mock.calls.filter(([url]) => String(url).includes('/filing')).length - resetCalls(fetchFn).length;
+    expect(clearsAfter).toBe(clearsBefore);
+    await waitFor(() => expect(screen.queryByTestId('association-remove-notice')).toBeNull());
+  });
+
+  it('a successful remove shows the documents the clear left behind', async () => {
+    const fetchFn = filingFetch({
+      clear: { status: 200, body: { documentsLeftBehind: 2 } },
+      reset: [{ status: 200, body: {} }],
+    });
+
+    await removeThroughTheChip(fetchFn);
+
+    expect(await screen.findByTestId('association-remove-notice')).toHaveTextContent(
+      'Undone. 2 documents from this email stayed where they were, because you cannot change them.'
+    );
+  });
+});
+
+describe('Submit Invoice entry points (ebilling-r1 task 118)', () => {
+  const DOC_ID = 'dddddddd-0000-0000-0000-000000000001';
+
+  /** Attachment rows for the reading pane and the flow: one flagged PDF. */
+  function dataServiceWithPdf(): IDataService {
+    const ds = makeDataService();
+    (ds.retrieveMultipleRecords as jest.Mock).mockImplementation(async (entity: string) => {
+      if (entity === 'sprk_communicationattachment') {
+        return {
+          entities: [
+            {
+              sprk_communicationattachmentid: 'aaaaaaaa-0000-0000-0000-000000000001',
+              sprk_name: 'invoice-2026.pdf',
+              sprk_attachmenttype: 100000000,
+              _sprk_document_value: DOC_ID,
+            },
+          ],
+        };
+      }
+      if (entity === 'sprk_document') {
+        // sprk_documenttype 100000001 = Invoice (the profile's flag).
+        return {
+          entities: [
+            { sprk_documentid: DOC_ID, sprk_hasfile: true, sprk_graphitemid: 'item-1', sprk_documenttype: 100000001 },
+          ],
+        };
+      }
+      return { entities: [] };
+    });
+    return ds;
+  }
+
+  it('the toolbar says "Submit Invoice" (no "Link Invoice") and opens the flow dialog; no sprk_invoice is created from the UI', async () => {
+    const dataService = dataServiceWithPdf();
+    renderWorkspace({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService });
+
+    expect(screen.queryByRole('button', { name: 'Link Invoice' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit Invoice' }));
+
+    // The shared flow mounts inside the modal (jsdom marks the surface aria-hidden: query by test id).
+    expect(await screen.findByTestId('submit-invoice-flow')).toBeInTheDocument();
+    // The flow's marking list names the PDF (a text span; the reading pane lists it as a link button).
+    await waitFor(() =>
+      expect(screen.getAllByText('invoice-2026.pdf', { selector: 'span' }).length).toBeGreaterThanOrEqual(1)
+    );
+    expect(dataService.createRecord).not.toHaveBeenCalledWith('sprk_invoice', expect.anything());
+  });
+
+  it('a flagged attachment shows the Invoice badge and "Submit as invoice" opens the flow with that PDF marked Invoice', async () => {
+    renderWorkspace({ hideList: true, initialSelectedId: COMMUNICATION_ID, dataService: dataServiceWithPdf() });
+
+    expect(await screen.findByTestId('attachment-invoice-badge')).toBeInTheDocument();
+    fireEvent.click(await screen.findByTestId('attachment-submit-as-invoice'));
+
+    await screen.findByTestId('submit-invoice-flow');
+    await waitFor(() => {
+      const group = screen.getAllByRole('radiogroup', { name: 'invoice-2026.pdf', hidden: true });
+      const invoice = group[group.length - 1].querySelector(
+        'input[type="radio"][value="invoice"]'
+      ) as HTMLInputElement | null;
+      expect(invoice?.checked).toBe(true);
+    });
   });
 });
 

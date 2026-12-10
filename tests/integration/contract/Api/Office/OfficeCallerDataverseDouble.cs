@@ -22,9 +22,6 @@ public static class OfficeQuickCreateWorld
     /// <summary>OfficeQuickCreateFieldsContractTests <c>CallerId</c>.</summary>
     public static readonly Guid FieldsCaller = Guid.Parse("7d0e8a41-3b5c-4f2e-9a10-5c2b7e4f1100");
 
-    /// <summary>Issue1079_InvoiceQuickCreateNameTests <c>CallerSystemUserId</c>.</summary>
-    public static readonly Guid Issue1079Caller = Guid.Parse("7d0e8a41-3b5c-4f2e-9a10-5c2b7e4f1079");
-
     // ── Business units and their default team ──
     /// <summary>OfficeQuickCreateContractTests / OfficeQuickCreateProjectContractTests <c>BusinessUnitId</c>.</summary>
     public static readonly Guid ContractBusinessUnit = Guid.Parse("cb15f587-baa0-f111-aaac-000d3a99d1d7");
@@ -520,6 +517,9 @@ public sealed partial class OfficeCallerDataverseDouble : IDataverseUserClient
             ["sprk_createdbyperson"] = ("Lookup", true),
             ["sprk_client"] = ("Lookup", true),
             ["sprk_ai_search_index"] = ("Lookup", true),
+            // A mapping SOURCE column the suites' matter rules read (task 064c: a source column the catalog does not answer
+            // counts as field-secured, so the double answers it as the live catalog does).
+            ["sprk_primarycontact"] = ("Lookup", true),
             ["ownerid"] = ("Owner", true),
         };
         Columns["sprk_project"] = new(StringComparer.Ordinal)
@@ -535,6 +535,12 @@ public sealed partial class OfficeCallerDataverseDouble : IDataverseUserClient
             ["sprk_regardingrecordid"] = ("String", true),
             ["sprk_issecure"] = ("Boolean", true),
             ["sprk_projecttype_ref"] = ("Lookup", true),
+            // Mapping SOURCE columns the suites' project rules read (task 064c: a source column the catalog does not answer
+            // counts as field-secured, so the double answers them as the live catalog does). sprk_notonsource is a column the
+            // source row holds no value in.
+            ["sprk_mattertype"] = ("Lookup", true),
+            ["sprk_notonsource"] = ("String", true),
+            ["sprk_feearrangement"] = ("String", true),
             ["sprk_assignedtointernal"] = ("Lookup", true),
             ["sprk_createdbyperson"] = ("Lookup", true),
             ["sprk_regardingrecordtype"] = ("Lookup", true),
@@ -556,7 +562,6 @@ public sealed partial class OfficeCallerDataverseDouble : IDataverseUserClient
         User(OfficeQuickCreateWorld.ContractCaller, OfficeQuickCreateWorld.ContractBusinessUnit);
         User(OfficeQuickCreateWorld.FieldsCaller, OfficeQuickCreateWorld.FieldsBusinessUnit);
         User(OfficeQuickCreateWorld.FieldSecurityCaller, businessUnit: null);
-        User(OfficeQuickCreateWorld.Issue1079Caller, businessUnit: null);
         WithRow("businessunit", OfficeQuickCreateWorld.ContractBusinessUnit,
             new() { ["businessunitid"] = OfficeQuickCreateWorld.ContractBusinessUnit });
         WithRow("businessunit", OfficeQuickCreateWorld.FieldsBusinessUnit,

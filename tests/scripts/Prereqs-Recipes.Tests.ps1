@@ -189,8 +189,8 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
             $r.Exit | Should Be 1
             $r.Output | Should Match 'Microsoft.Cache'
         }
-        It 'exits 1 for each of EventGrid, SignalRService, Communication and OperationalInsights when it alone is not registered' {
-            foreach ($ns in 'Microsoft.EventGrid', 'Microsoft.SignalRService', 'Microsoft.Communication', 'Microsoft.OperationalInsights') {
+        It 'exits 1 for each of EventGrid, SignalRService, Communication, OperationalInsights and Security when it alone is not registered' {
+            foreach ($ns in 'Microsoft.EventGrid', 'Microsoft.SignalRService', 'Microsoft.Communication', 'Microsoft.OperationalInsights', 'Microsoft.Security') {
                 Set-Rules $script:Dir az @(@("namespace $ns ", '0', 'NotRegistered\n'), @('provider show', '0', 'Registered\n'))
                 $r = Invoke-Recipe 'PRQ-S-03' $script:Common $script:Dir
                 $r.Exit | Should Be 1
@@ -353,6 +353,90 @@ Describe 'prereqs.yaml recipes honour the exit-code contract' {
         It 'exits 0 when every pin is GenerallyAvailable or Legacy' {
             Set-Rules $script:Dir az @(@("model.name=='gpt-4o' ", '0', 'Legacy\r\nLegacy\r\n'), @("gpt-4.1-mini", '0', 'Legacy\n'), @("text-embedding-3-large", '0', 'GenerallyAvailable\n'))
             (Invoke-Recipe 'PRQ-C-02' $script:Common $script:Dir).Exit | Should Be 0
+        }
+    }
+
+    Context 'PRQ-C-03 global resource-name availability (ISS-030: checkNameAvailability reports the stamp''s OWN resources unavailable, so an upgrade run failed)' {
+        $rgPath = 'resourceGroups/rg-spaarke-acme-prod/providers'
+        $ownIds = @(
+            "$rgPath/Microsoft.ServiceBus/namespaces/spaarke-acme-prod-sbus?api-version=2022-10-01-preview"
+            "$rgPath/Microsoft.Storage/storageAccounts/sprkacmeprodsa?api-version=2023-01-01"
+            "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-openai?api-version=2024-10-01"
+            "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-docintel?api-version=2024-10-01"
+            "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-contentsafety?api-version=2024-10-01"
+            "$rgPath/Microsoft.Storage/storageAccounts/sprkacmeprodbill?api-version=2023-01-01"
+            "$rgPath/Microsoft.CognitiveServices/accounts/sprk-acme-prod-cu?api-version=2024-10-01"
+        )
+        # Every name reported by the check APIs: $true = available, $false = unavailable (the state of an existing stamp).
+        function Set-C03Rules {
+            param([string]$Dir, [bool]$Available, [hashtable]$OwnershipStatus = @{})
+            Set-Rules $Dir az @(, @('get-access-token', '0', 'tok\n'))
+            $nameBody = if ($Available) { '{"nameAvailable": true}' } else { '{"nameAvailable": false, "reason": "AlreadyExists", "message": "name taken"}' }
+            $domBody = if ($Available) { '{"isSubdomainAvailable": true}' } else { '{"isSubdomainAvailable": false, "reason": "SubdomainAlreadyExists"}' }
+            $rules = @(
+                , @('providers/Microsoft.ServiceBus/checkNameAvailability', '0', $nameBody)
+                , @('providers/Microsoft.Storage/checkNameAvailability', '0', $nameBody)
+                , @('providers/Microsoft.CognitiveServices/checkDomainAvailability', '0', $domBody)
+            )
+            # Ownership GETs: matched by resource ID substring; default 200. $OwnershipStatus maps an ID fragment to a status line.
+            foreach ($id in $ownIds) {
+                $status = '200'
+                foreach ($k in $OwnershipStatus.Keys) { if ($id -like "*$k*") { $status = $OwnershipStatus[$k] } }
+                $rules += , @($id, '0', "HTTP/2 $status\r\ncontent-type: application/json\r\n\r\n{}")
+            }
+            Set-Rules $Dir curl $rules
+        }
+
+        It 'exits 0 and makes no ownership read when every name is available (first deploy)' {
+            Set-C03Rules $script:Dir $true
+            $r = Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir
+            $r.Exit | Should Be 0
+            $r.Output | Should Match 'ok'
+            (Get-Content (Join-Path $script:Dir 'calls.log') -Raw) | Should Not Match 'resourceGroups'
+        }
+        It 'exits 0 and prints OWNED for each name when all are unavailable but exist in the stamp resource group (upgrade run)' {
+            Set-C03Rules $script:Dir $false
+            $r = Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir
+            $r.Exit | Should Be 0
+            foreach ($label in 'spaarke-acme-prod-sbus', 'sprkacmeprodsa', 'sprk-acme-prod-openai', 'sprk-acme-prod-docintel', 'sprk-acme-prod-contentsafety', 'sprkacmeprodbill', 'sprk-acme-prod-cu') {
+                $r.Output | Should Match "OWNED .*$label"
+            }
+            $r.Output | Should Not Match 'UNAVAILABLE'
+        }
+        It 'reads each unavailable name at its expected resource ID with the bicep api-versions' {
+            Set-C03Rules $script:Dir $false
+            Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir | Out-Null
+            $calls = Get-Content (Join-Path $script:Dir 'calls.log') -Raw
+            foreach ($id in $ownIds) { $calls | Should Match ([regex]::Escape("subscriptions/44444444-4444-4444-4444-444444444444/$id")) }
+        }
+        It 'passes curl no /dev/null path (ISS-044: under MSYS_NO_PATHCONV the native curl.exe cannot open it and exits 23)' {
+            Set-C03Rules $script:Dir $false
+            Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir | Out-Null
+            (Get-Content (Join-Path $script:Dir 'calls.log') -Raw) | Should Not Match '/dev/null'
+        }
+        It 'exits 1 naming the Service Bus namespace when it is unavailable and absent from the stamp resource group (404)' {
+            Set-C03Rules $script:Dir $false @{ 'namespaces/spaarke-acme-prod-sbus' = '404' }
+            $r = Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir
+            $r.Exit | Should Be 1
+            $r.Output | Should Match 'UNAVAILABLE Service Bus namespace spaarke-acme-prod-sbus'
+            $r.Output | Should Match 'OWNED Storage account sprkacmeprodsa'
+        }
+        It 'exits 1 when a Cognitive Services subdomain is held elsewhere (404)' {
+            Set-C03Rules $script:Dir $false @{ 'accounts/sprk-acme-prod-docintel' = '404' }
+            $r = Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir
+            $r.Exit | Should Be 1
+            $r.Output | Should Match 'UNAVAILABLE Cognitive Services subdomain sprk-acme-prod-docintel'
+        }
+        It 'exits 1 and prints the status when the ownership read returns anything but 200 or 404' {
+            Set-C03Rules $script:Dir $false @{ 'storageAccounts/sprkacmeprodsa' = '403' }
+            $r = Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir
+            $r.Exit | Should Be 1
+            $r.Output | Should Match "Storage account sprkacmeprodsa.*HTTP '403'"
+        }
+        It 'exits 1 when the check API itself cannot be reached' {
+            Set-Rules $script:Dir curl @(, @('nothing-matches-this', '0', ''))
+            Set-Rules $script:Dir az @(, @('get-access-token', '0', 'tok\n'))
+            (Invoke-Recipe 'PRQ-C-03' $script:Common $script:Dir).Exit | Should Be 1
         }
     }
 
@@ -681,7 +765,15 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
     }
     It 'PRQ-S-03 lists the namespaces customer.bicep and the modules it composes deploy' {
         $bicep = Get-Content -Raw $script:CustomerBicep
-        $files = @($script:CustomerBicep) + @([regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'") | ForEach-Object { Join-Path (Split-Path $script:CustomerBicep) "modules/$($_.Groups['f'].Value)" })
+        # The intake engine (intake-engine-job.bicep: Microsoft.App, plus an `existing` Microsoft.ContainerRegistry reference) is gated on
+        # `deployIntakeEngine`, default false, and no provisioning code sends that parameter, so no provisioned stamp deploys it yet
+        # (controlplane-acr.bicep is not composed by customer.bicep at all: the platform ACR lives in the platform subscription).
+        # The source scan below is the control: the moment L2 starts sending deployIntakeEngine, this exclusion is stale and the test fails -
+        # then add Microsoft.App (and Microsoft.ContainerRegistry for a stamp-local registry) to PRQ-S-03 and H1's list.
+        $coreSrc = Join-Path $repoRoot 'src/server/services/Sprk.Provisioning.ControlPlane.Core'
+        @(Get-ChildItem $coreSrc -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '[\\/](obj|bin)[\\/]' } | Select-String -SimpleMatch 'deployIntakeEngine').Count | Should Be 0
+        $composed = [regex]::Matches($bicep, "(?m)^module \w+ 'modules/(?<f>[\w-]+\.bicep)'(?<rest>[^\r\n]*)") | Where-Object { $_.Groups['rest'].Value -notmatch 'if \(deployIntakeEngine\)' }
+        $files = @($script:CustomerBicep) + @($composed | ForEach-Object { Join-Path (Split-Path $script:CustomerBicep) "modules/$($_.Groups['f'].Value)" })
         $files.Count | Should BeGreaterThan 10
         $deployed = $files | ForEach-Object { [regex]::Matches((Get-Content -Raw $_), "'(Microsoft\.[A-Za-z]+)/") | ForEach-Object { $_.Groups[1].Value } } |
             Where-Object { $_ -notin 'Microsoft.Authorization', 'Microsoft.Resources' } | Sort-Object -Unique
@@ -697,7 +789,10 @@ Describe 'prereqs.yaml mirrors the code that owns its constants' {
         (($h1 | Where-Object { $_ -ne 'Microsoft.ManagedServices' } | Sort-Object -Unique) -join ',') | Should Be ($recipe -join ',')
     }
 
-    $dep = [regex]::Matches((Get-Content -Raw $script:Catalog), 'new PinnedDeployment\("(?<n>[^"]+)",\s*"(?<m>[^"]+)",\s*"(?<v>[^"]+)",\s*"(?<s>[^"]+)",\s*(?<c>\d+),\s*"(?<q>[^"]+)"')
+    # Only the OpenAI `Deployments = new[] { ... };` block: ContentUnderstandingDeployments (DataZoneStandard, region westus) has its own
+    # quota and region, and PRQ-C-01 / PRQ-C-02 check the OpenAI region (westus3) only.
+    $openAiBlock = [regex]::Match((Get-Content -Raw $script:Catalog), '(?s)\bDeployments\s*=\s*new\[\]\s*\{(?<b>.*?)\n\s*\};').Groups['b'].Value
+    $dep = [regex]::Matches($openAiBlock, 'new PinnedDeployment\("(?<n>[^"]+)",\s*"(?<m>[^"]+)",\s*"(?<v>[^"]+)",\s*"(?<s>[^"]+)",\s*(?<c>\d+),\s*"(?<q>[^"]+)"')
     It 'parses the PinnedModelCatalog deployments' { $dep.Count | Should BeGreaterThan 0 }
     It 'PRQ-C-01 requests exactly the quota name:TPM pairs PinnedModelCatalog.RequestedTpmByQuotaName computes' {
         $sum = @{}
@@ -735,6 +830,8 @@ Describe 'validate.ps1 (the recipe lints)' {
       cli: |
         az ad sp list --display-name "{env}" | Select-String "$undefinedVar"
         echo x | grep -iF y
+        curl -sS -o /dev/null https://example.invalid
+        az account show > /dev/null 2>/dev/null &>/dev/null < /dev/null
       expect: n/a
     remediation: none
 
@@ -751,6 +848,9 @@ Describe 'validate.ps1 (the recipe lints)' {
             $out | Should Match "PRQ-X-99: recipe runs under bash -c but uses the PowerShell cmdlet 'Select-String'"
             # T262: lint e was inert (its code sat on one comment line joined by literal \n) until 2026-10-09.
             $out | Should Match "PRQ-X-99: recipe uses 'grep' with both -i and -F"
+            # ISS-044: fires for the curl argument (one message per recipe). The must-not-fire control is 'passes on the committed
+            # manifest' above: PRQ-E-15 / PRQ-C-13 use /dev/null only in bash redirects.
+            ([regex]::Matches($out, 'PRQ-X-99: recipe passes /dev/null as a command argument')).Count | Should Be 1
         }
         finally { Remove-Item $bad -ErrorAction SilentlyContinue }
     }

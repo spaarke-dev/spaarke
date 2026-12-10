@@ -31,7 +31,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// the Graph item read behind the REAL <see cref="RecordContainerResolver"/> (task 166's pointer world). The communication
 /// is already archived, so only the attachment step runs.
 /// </remarks>
-public class CommunicationServiceArchiveAttachmentItemTests
+public partial class CommunicationServiceArchiveAttachmentItemTests
 {
     private const string ArchiveContainer = "drive-archive";
     private const string AttachmentEntity = "sprk_communicationattachment";
@@ -552,6 +552,7 @@ public class CommunicationServiceArchiveAttachmentItemTests
         Exception? boundLookupFault = null,
         Action? onCreate = null,
         Func<Exception?>? updateFault = null,
+        Func<Guid, Entity>? communicationRecord = null,
         params Entity[] rows)
     {
         var communicationId = Guid.NewGuid();
@@ -581,7 +582,8 @@ public class CommunicationServiceArchiveAttachmentItemTests
         var entityService = new Mock<IGenericEntityService>();
         entityService
             .Setup(s => s.RetrieveAsync("sprk_communication", communicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new Entity("sprk_communication", communicationId));
+            // Task 158 round 4a: the record the on-demand archive reads (its status, type and filing), when a test gives one.
+            .ReturnsAsync(communicationRecord?.Invoke(communicationId) ?? new Entity("sprk_communication", communicationId));
         entityService
             .Setup(s => s.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == AttachmentEntity), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(rows.ToList()));
@@ -684,7 +686,11 @@ public class CommunicationServiceArchiveAttachmentItemTests
 
         return new Harness
         {
-            Sut = sut, CommunicationId = communicationId, Created = created, Updates = updates, Jobs = jobs,
+            Sut = sut,
+            CommunicationId = communicationId,
+            Created = created,
+            Updates = updates,
+            Jobs = jobs,
             CommunicationReads = () => communicationReads,
             BoundLookups = () => boundLookups,
         };

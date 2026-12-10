@@ -59,7 +59,9 @@ public sealed class SystemUserIdentityResolverDisabledFilterTests
             .ReturnsAsync(new EntityCollection(new List<Entity> { answer }));
 
         var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
-        return (new SystemUserIdentityResolver(dataverse.Object, cache, NullLogger<SystemUserIdentityResolver>.Instance), queries);
+        return (new SystemUserIdentityResolver(dataverse.Object, cache, NullLogger<SystemUserIdentityResolver>.Instance,
+            new Sprk.Bff.Api.Infrastructure.Cache.TenantCache(cache, NullLogger<Sprk.Bff.Api.Infrastructure.Cache.TenantCache>.Instance),
+            Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>()), queries); // #3732 review K3: both required
     }
 
     private static IEnumerable<(string Attribute, object Value)> Conditions(QueryExpression query)

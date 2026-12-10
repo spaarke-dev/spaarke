@@ -112,7 +112,42 @@ public sealed class OntologyAdminRulesService
         [100000003] = "Finish or reschedule",
         [100000004] = "Coming due",
         [100000005] = "Chase a response",
+        // spaarke-intake-pipeline-r1 task 019: pinned to the solution source and to SignalReadService.WorkTypeKeys by tests.
+        [100000006] = "Review intake requests",
     };
+
+    /// <summary>
+    /// Work types reserved for named policies (issue #3451): work type option value -> the policy codes allowed to use it. The authoring
+    /// catalog does not offer a reserved work type and the save refuses it for any other code, so an unrelated rule cannot be authored
+    /// into the intake group. <see cref="WorkTypeLabels"/> still lists every work type, so the rules read view shows a reserved one.
+    /// A future reserved work type is one more entry.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<int, ReservedWorkType> ReservedWorkTypePolicyCodes = new Dictionary<int, ReservedWorkType>
+    {
+        // Review intake requests: the two seeded intake policies (config/intake-approval.policies.json).
+        [100000006] = new(
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "POL-INTAKE-APPROVAL", "POL-INTAKE-TRIAGE" },
+            "the intake policies"),
+    };
+
+    /// <summary>A reserved work type: the policy codes allowed to use it, and how the refusal names them.</summary>
+    internal sealed record ReservedWorkType(IReadOnlySet<string> AllowedPolicyCodes, string ReservedFor);
+
+    /// <summary>
+    /// The refusal message when <paramref name="workType"/> is reserved and <paramref name="policyCode"/> (trimmed, compared without
+    /// regard to case) is not one of the policies allowed to use it; null when the pair is allowed.
+    /// </summary>
+    internal static string? ReservedWorkTypeRefusal(int workType, string? policyCode)
+    {
+        if (!ReservedWorkTypePolicyCodes.TryGetValue(workType, out var reserved)
+            || (policyCode is not null && reserved.AllowedPolicyCodes.Contains(policyCode.Trim())))
+        {
+            return null;
+        }
+
+        var label = WorkTypeLabels.TryGetValue(workType, out var name) ? name : "This work type";
+        return $"{label} is reserved for {reserved.ReservedFor}.";
+    }
 
     private readonly IDataverseUserClient _user;
     private readonly PolicyActionRateService _rates;
@@ -233,7 +268,7 @@ public sealed class OntologyAdminRulesService
         var wording = inForce is { } w
             ? new RuleWordingView(Str(w, "sprk_shortheadline"), Str(w, "sprk_messagetemplate"), Str(w, "sprk_proposedaction"))
             : new RuleWordingView(null, null, null);
-        var plan = ResolvePlan(inForce is { } p ? Str(p, "sprk_decisionplan") : null, lane);
+        var plan = ResolvePlan(inForce is { } p ? Str(p, "sprk_decisionplan") : null, lane, inForceId);
 
         var scope = new RuleScopeView(Str(policy, "sprk_tenant"), matterId, matterName, Int(policy, "sprk_priority"));
         var noise = new RuleNoiseView(
@@ -720,7 +755,9 @@ public sealed class OntologyAdminRulesService
         }
     }
 
-    private static RulePlanView ResolvePlan(string? planJson, int? lane)
+    /// <summary>The stored plan as the page shows it. A refused plan is logged and counted here (<see cref="DecisionPlanService.RecordRefusal"/>,
+    /// #3034), once per page load, because the static <c>Resolve</c> records nothing; a rule with no version in force has no plan to refuse.</summary>
+    private RulePlanView ResolvePlan(string? planJson, int? lane, Guid? policyVersionId)
     {
         if (lane is not { } l || !Enum.IsDefined(typeof(DecisionLane), l))
         {
@@ -728,9 +765,15 @@ public sealed class OntologyAdminRulesService
         }
 
         var resolution = DecisionPlanService.Resolve(planJson, (DecisionLane)l);
+        if (policyVersionId is { } versionId)
+        {
+            DecisionPlanService.RecordRefusal(_logger, versionId, resolution);
+        }
+
         if (resolution.Plan is not { } plan)
         {
-            return new RulePlanView([], [], [], $"The stored plan does not resolve against the action catalog ({resolution.RefusalReason}).");
+            // The reason is logged and counted above (RecordRefusal); the admin reads a sentence, not the internal code.
+            return new RulePlanView([], [], [], "The stored plan can't be used with the actions this rule's lane offers. Edit the rule and choose its actions again.");
         }
 
         return new RulePlanView(

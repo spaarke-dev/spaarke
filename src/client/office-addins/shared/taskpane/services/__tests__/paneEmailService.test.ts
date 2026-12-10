@@ -47,7 +47,7 @@ describe('subject + body', () => {
   it('body = a short line + the related RECORD link (escaped), never a sharing link', () => {
     const body = buildPaneEmailBody({ documentId: DOC }, MATTER, ORG);
     expect(body).toContain('<p>Please see the attached document.</p>');
-    expect(body).toContain(`${ORG}/main.aspx?etn=sprk_matter&amp;id=${REC}&amp;pagetype=entityrecord&amp;navbar=off`);
+    expect(body).toContain(`${ORG}/main.aspx?etn=sprk_matter&amp;id=${REC}&amp;pagetype=entityrecord`);
     expect(body).toContain('Matter: Smith v. Jones');
     expect(body).not.toMatch(/sharepoint|share-link/i);
   });
@@ -81,7 +81,7 @@ describe('attachment + association', () => {
         entityType: 'sprk_matter',
         entityId: REC,
         entityName: 'Smith v. Jones',
-        entityUrl: `${ORG}/main.aspx?etn=sprk_matter&id=${REC}&pagetype=entityrecord&navbar=off`,
+        entityUrl: `${ORG}/main.aspx?etn=sprk_matter&id=${REC}&pagetype=entityrecord`,
       },
     ]);
   });
@@ -198,6 +198,32 @@ describe('createPaneAuthenticatedFetch', () => {
       expect(observer.onSentWithoutRecord).toHaveBeenCalledTimes(1);
     }
   );
+
+  // Ontology task 189 (word-add-in-r1 review): the same fetch now lists/renders templates and drafts with AI. The send
+  // observers speak about the email, so a failure on any other route must not raise them — it just rejects.
+  it.each([
+    'https://bff.test/api/communications/templates',
+    'https://bff.test/api/communications/template/render',
+    'https://bff.test/api/communications/draft',
+  ])('no response on a non-send route (%s) rejects WITHOUT onTransportError', async url => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const f = createPaneAuthenticatedFetch({ getAccessToken: async () => 'tok', observer });
+
+    await expect(f(url, { method: 'GET' })).rejects.toThrow('Failed to fetch');
+    expect(observer.onTransportError).not.toHaveBeenCalled();
+    expect(observer.onNotSent).not.toHaveBeenCalled();
+  });
+
+  it('no token on a non-send route rejects WITHOUT onNotSent, and makes no request', async () => {
+    const f = createPaneAuthenticatedFetch({ getAccessToken: async () => null, observer });
+
+    await expect(f('https://bff.test/api/communications/templates', { method: 'GET' })).rejects.toThrow(
+      'You are not signed in to Spaarke.'
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(observer.onNotSent).not.toHaveBeenCalled();
+    expect(observer.onTransportError).not.toHaveBeenCalled();
+  });
 
   it('a 2xx from another route is not taken for a send', async () => {
     fetchMock.mockResolvedValue(fakeResponse(200, {}));

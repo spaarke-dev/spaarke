@@ -40,7 +40,7 @@ namespace Sprk.Bff.Api.Tests.Api.FieldMappings;
 /// (records the entity set, query string and impersonated user) and <see cref="IGenericEntityService"/> (the entity-set
 /// lookup). No HTTP handler is mocked (ADR-038).</para>
 /// </remarks>
-public class FieldMappingPushAuthorizationContractTests
+public partial class FieldMappingPushAuthorizationContractTests
 {
     private static readonly Guid MatterId = Guid.Parse("16616616-1111-4000-8000-000000000166");
     private static readonly Guid CallerSystemUserId = Guid.Parse("16616616-2222-4000-8000-000000000166");
@@ -177,8 +177,8 @@ public class FieldMappingPushAuthorizationContractTests
             if (path.EndsWith("EntityDefinitions(LogicalName='sprk_matter')/Attributes", StringComparison.Ordinal))
             {
                 return Rows(
-                    new { LogicalName = "sprk_matterid", AttributeType = "Uniqueidentifier", IsValidODataAttribute = true },
-                    new { LogicalName = "sprk_clientreference", AttributeType = "String", IsValidODataAttribute = true });
+                    new { LogicalName = "sprk_matterid", AttributeType = "Uniqueidentifier", IsValidODataAttribute = true, IsSecured = false },
+                    new { LogicalName = "sprk_clientreference", AttributeType = "String", IsValidODataAttribute = true, IsSecured = false });
             }
 
             if (path.EndsWith("EntityDefinitions(LogicalName='sprk_event')/ManyToOneRelationships", StringComparison.Ordinal))
@@ -218,11 +218,17 @@ public class FieldMappingPushAuthorizationContractTests
         {
             "/api/data/v9.2/EntityDefinitions(LogicalName='sprk_matter')/Attributes",
             "/api/data/v9.2/sprk_matters",
+            "/api/data/v9.2/sprk_matters",
             "/api/data/v9.2/EntityDefinitions(LogicalName='sprk_event')/ManyToOneRelationships",
             "/api/data/v9.2/sprk_events",
         });
-        dataverse.Requests.Should().OnlyContain(r => r.CallerId == CallerSystemUserId.ToString(),
-            "every read on the push, metadata included, impersonates the caller");
+        // Task 067: sprk_regardingmatter is a listed Filing edge, so after the caller's own read of the source the same one row is
+        // read app-only for exactly its mapped column; every other read, metadata included, impersonates the caller.
+        var appOnly = dataverse.Requests.Should().ContainSingle(r => r.CallerId == null).Subject;
+        Uri.UnescapeDataString(appOnly.Uri.Query).Should()
+            .Be($"?$select=sprk_clientreference,sprk_matterid&$filter=sprk_matterid eq {MatterId:D}&$top=1");
+        dataverse.Requests.Where(r => r != appOnly).Should().OnlyContain(r => r.CallerId == CallerSystemUserId.ToString(),
+            "every other read on the push, metadata included, impersonates the caller");
         host.FieldMappings.Verify(f => f.UpdateExistingRecordFieldsAsync(
             "sprk_event", ChildA, It.IsAny<Dictionary<string, object?>>(), CallerSystemUserId, It.IsAny<CancellationToken>()), Times.Once);
         host.FieldMappings.Verify(f => f.UpdateExistingRecordFieldsAsync(
@@ -263,12 +269,14 @@ public class FieldMappingPushAuthorizationContractTests
             "a rule field that is not a logical name is never interpolated into the caller's query");
     }
 
+    /// <summary>Task 067 C2 (must not fire): through a lookup that is not a listed Filing edge, the source is read only as the
+    /// caller.</summary>
     [Fact]
-    public async Task Push_ReadsTheSourceFieldsAsTheCaller_NeverAppOnly()
+    public async Task Push_ThroughALookupThatIsNotAFilingEdge_ReadsTheSourceFieldsAsTheCaller_NeverAppOnly()
     {
         await using var host = await PushHost.StartAsync();
         host.Probe.Rights = AccessRights.Read;
-        host.ArrangeHappyPathData();
+        host.ArrangeHappyPathData(lookupsToSource: [NonFilingLookup]);
 
         var response = await host.SendAsync(Authenticated(PushBody()));
 
@@ -281,16 +289,18 @@ public class FieldMappingPushAuthorizationContractTests
         host.FieldMappings.Verify(f => f.RetrieveRecordFieldsAsync(
             It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never,
             "no app-only source read remains on this route");
+        host.AppOnly.Reads.Should().BeEmpty("task 067: only a Filing-edge push reads the source's mapped columns app-only");
     }
 
-    // A column under field-level security that the caller cannot read comes back NULL from an impersonated read. The
-    // push must not copy it into children the caller CAN read (the app-only read used to return its real value).
+    // A column under field-level security that the caller cannot read comes back NULL from an impersonated read. Through a
+    // lookup that is not a Filing edge, the push must not copy it into children the caller CAN read (task 067 C2).
     [Fact]
-    public async Task Push_ASourceColumnTheCallerCannotReadUnderFieldSecurity_IsNeverCopiedIntoAChild()
+    public async Task Push_ThroughALookupThatIsNotAFilingEdge_ASourceColumnTheCallerCannotRead_IsNeverCopiedIntoAChild()
     {
         await using var host = await PushHost.StartAsync();
         host.Probe.Rights = AccessRights.Read;
-        host.ArrangeHappyPathData(sourceValue: null);
+        host.ArrangeHappyPathData(sourceValue: null, lookupsToSource: [NonFilingLookup]);
+        host.AppOnly.ExtraColumns["sprk_clientreference"] = JsonSerializer.SerializeToElement("REF-SECURED");
 
         var response = await host.SendAsync(Authenticated(PushBody()));
 
@@ -300,7 +310,8 @@ public class FieldMappingPushAuthorizationContractTests
             Times.Never, "a value the caller cannot read is never written anywhere");
         var json = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         json["skippedCount"]!.GetValue<int>().Should().Be(2);
-        (await response.Content.ReadAsStringAsync()).Should().NotContain("REF-166");
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("REF-166").And.NotContain("REF-SECURED");
+        host.AppOnly.Reads.Should().BeEmpty();
     }
 
     [Fact]
@@ -318,6 +329,7 @@ public class FieldMappingPushAuthorizationContractTests
         host.FieldMappings.Verify(f => f.UpdateExistingRecordFieldsAsync(
             It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
             Times.Never);
+        host.AppOnly.Reads.Should().BeEmpty("task 067 (C1): a source the caller's own read does not return is never read app-only");
     }
 
     // =========================================================================================
@@ -337,10 +349,12 @@ public class FieldMappingPushAuthorizationContractTests
             "the live 'Matter to Invoice (Attorney Matrix)' profile works: sprk_invoice names its matter in sprk_matter");
         host.MetadataQueries.Should().Equal(new[]
         {
-            ("EntityDefinitions(LogicalName='sprk_matter')/Attributes",
-             (string?)"$select=LogicalName,AttributeType,IsValidODataAttribute", CallerSystemUserId),
+            // Task 065: the parent lookup is resolved first (it decides the field-secured-source rule); sprk_invoice.sprk_matter
+            // is a Filing edge, so the source catalog is read without IsSecured.
             ("EntityDefinitions(LogicalName='sprk_invoice')/ManyToOneRelationships",
              (string?)"$select=ReferencingAttribute,ReferencedEntity,ReferencingEntityNavigationPropertyName", CallerSystemUserId),
+            ("EntityDefinitions(LogicalName='sprk_matter')/Attributes",
+             (string?)"$select=LogicalName,AttributeType,IsValidODataAttribute", CallerSystemUserId),
         }, "the metadata is read through the same impersonated seam, as the caller; with no lookup rule the source's "
            + "relationships are not read");
         host.ChildQueries.Should().ContainSingle().Which.Should().Be(
@@ -432,6 +446,7 @@ public class FieldMappingPushAuthorizationContractTests
     [InlineData("sprk_signal")]
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
+    [InlineData("sprk_invoicecorrection")]
     public async Task Push_ToATableOnlyItsWriterChanges_Is400_AndNothingIsAsked(string targetEntity)
     {
         await using var host = await PushHost.StartAsync();
@@ -510,11 +525,53 @@ public class FieldMappingPushAuthorizationContractTests
     }
 
     [Fact]
-    public async Task Push_ALookupRule_ReadsTheValueProperty_AndWritesTheTargetsNavigationPropertyBind_MatterToInvoice()
+    public async Task Push_ALookupRule_ReadsTheValueProperty_AndWritesTheTargetsNavigationPropertyBind()
     {
         await using var host = await PushHost.StartAsync();
-        // Task 040 fix round 1: sprk_invoice.sprk_assignedtoattorney1 is an Assigned-To column of the registry, so the attorney
-        // rule is pushed only on a request that opts in, which needs Write on the source.
+        // Task 032b-1: this ran Matter to Invoice until the invoice's attorney columns became display copies, which a push never
+        // writes (Push_ADisplayCopyRule_IsNeverWritten_MatterToInvoice). The lookup-bind proof is unchanged on the event target,
+        // where sprk_assignedtoattorney1 is plain data; the host gives every target the same schema-cased navigation property.
+        // The request still opts in (with Write on the source), as before.
+        host.Probe.Rights = AccessRights.Read | AccessRights.Write;
+        host.ArrangeHappyPathData(
+            rules:
+            [
+                PushHost.Rule("sprk_assignedattorney1", 1, "sprk_assignedtoattorney1", 1),
+                PushHost.Rule("sprk_clientreference", 0, "sprk_clientreference", 0),
+            ],
+            extraSourceColumns: AttorneyColumns(AttorneyId));
+
+        var response = await host.SendAsync(Authenticated(
+            new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_event", includeAssignedTo = true }));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "a lookup rule's push 500ed here (first seen on the live Matter to Invoice profile)");
+        host.SourceReads.Should().ContainSingle().Which.Should().Be(
+            ("sprk_matters", (string?)$"$select=_sprk_assignedattorney1_value,sprk_clientreference,sprk_matterid&$filter=sprk_matterid eq {MatterId:D}&$top=1",
+             CallerSystemUserId),
+            "still read AS THE CALLER (field-level security), now with the lookup's Web API property");
+        host.MetadataQueries.Should().Contain(
+            ("EntityDefinitions(LogicalName='sprk_matter')/ManyToOneRelationships",
+             (string?)FieldMappingPushLookups.RelationshipMetadataQuery, CallerSystemUserId),
+            "the referenced table of the source lookup comes from its relationship metadata, read as the caller");
+        host.Writes.Should().HaveCount(2);
+        host.UpdateOnlyWrites.Should().HaveCount(2).And.OnlyContain(w => w.Table == "sprk_event" && w.ImpersonatedAs == CallerSystemUserId,
+            "a child is pushed update-only (a deleted child is never re-created) and still AS THE CALLER");
+        host.Writes.Should().AllSatisfy(w => w.Payload.Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["sprk_AssignedToAttorney1@odata.bind"] = $"/contacts({AttorneyId:D})",
+            ["sprk_clientreference"] = "REF-166",
+        }, "a lookup binds through the target's navigation property; the text rule is unchanged"));
+    }
+
+    /// <summary>
+    /// Task 032b-1 (U3 (c)): the invoice's attorney and paralegal columns are display copies. A push never writes one — not at
+    /// Manual Refresh, not when the request opts in to the Assigned-To rules — and the response counts it as a skipped rule. The
+    /// plain rule of the same profile is still written.
+    /// </summary>
+    [Fact]
+    public async Task Push_ADisplayCopyRule_IsNeverWritten_MatterToInvoice()
+    {
+        await using var host = await PushHost.StartAsync();
         host.Probe.Rights = AccessRights.Read | AccessRights.Write;
         host.ArrangeHappyPathData(
             targetEntity: "sprk_invoice", targetSet: "sprk_invoices", lookupsToSource: ["sprk_matter"],
@@ -528,23 +585,12 @@ public class FieldMappingPushAuthorizationContractTests
         var response = await host.SendAsync(Authenticated(
             new { sourceEntity = "sprk_matter", sourceRecordId = MatterId, targetEntity = "sprk_invoice", includeAssignedTo = true }));
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK, "the live Matter to Invoice (Attorney Matrix) push 500ed here");
-        host.SourceReads.Should().ContainSingle().Which.Should().Be(
-            ("sprk_matters", (string?)$"$select=_sprk_assignedattorney1_value,sprk_clientreference,sprk_matterid&$filter=sprk_matterid eq {MatterId:D}&$top=1",
-             CallerSystemUserId),
-            "still read AS THE CALLER (field-level security), now with the lookup's Web API property");
-        host.MetadataQueries.Should().Contain(
-            ("EntityDefinitions(LogicalName='sprk_matter')/ManyToOneRelationships",
-             (string?)FieldMappingPushLookups.RelationshipMetadataQuery, CallerSystemUserId),
-            "the referenced table of the source lookup comes from its relationship metadata, read as the caller");
-        host.Writes.Should().HaveCount(2);
-        host.UpdateOnlyWrites.Should().HaveCount(2).And.OnlyContain(w => w.Table == "sprk_invoice" && w.ImpersonatedAs == CallerSystemUserId,
-            "an invoice is pushed update-only (a deleted child is never re-created) and still AS THE CALLER");
-        host.Writes.Should().AllSatisfy(w => w.Payload.Should().BeEquivalentTo(new Dictionary<string, object?>
-        {
-            ["sprk_AssignedToAttorney1@odata.bind"] = $"/contacts({AttorneyId:D})",
-            ["sprk_clientreference"] = "REF-166",
-        }, "a lookup binds through the target's navigation property; the text rule is unchanged"));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        host.UpdateOnlyWrites.Should().HaveCount(2).And.OnlyContain(w => w.Table == "sprk_invoice" && w.ImpersonatedAs == CallerSystemUserId);
+        host.Writes.Should().AllSatisfy(w => w.Payload.Should().BeEquivalentTo(
+            new Dictionary<string, object?> { ["sprk_clientreference"] = "REF-166" },
+            "the display copy is written by the create only; a push never re-maps it"));
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["skippedRuleCount"]!.GetValue<int>().Should().Be(1);
     }
 
     [Fact]
@@ -715,6 +761,9 @@ public class FieldMappingPushAuthorizationContractTests
 
         public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Loose);
 
+        /// <summary>Task 067: the app-only read of a Filing-edge push's one source row.</summary>
+        public AppOnlySourceRead AppOnly { get; }
+
         /// <summary>#2253 fix round 3 (F1): when set, the impersonated seam is the REAL
         /// <see cref="DataverseImpersonatedCommunicationQuery"/> over the REAL <see cref="DataverseWebApiService"/>,
         /// and this handler stands in for Dataverse, so a URL guard on that path is exercised, not mocked away.</summary>
@@ -724,6 +773,7 @@ public class FieldMappingPushAuthorizationContractTests
         {
             Probe = new SeamProbe(ProbedSources);
             _dataverse = dataverse;
+            AppOnly = new AppOnlySourceRead(this);
         }
 
         /// <param name="dataverse">A stand-in for Dataverse behind the REAL impersonated seam (#2253 fix round 3).</param>
@@ -765,6 +815,7 @@ public class FieldMappingPushAuthorizationContractTests
             // one, so the children the caller's query found exist here too (no core lookups stored).
             Entities.Setup(e => e.RetrieveAsync(targetEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Microsoft.Xrm.Sdk.Entity(table, id));
+            ArrangeSourceGateRead("sprk_matter");
             FieldMappings
                 .Setup(f => f.UpdateExistingRecordFieldsAsync(
                     It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
@@ -837,14 +888,17 @@ public class FieldMappingPushAuthorizationContractTests
             };
 
             // The SOURCE's attribute catalog (live shape, 2026-10-06): a lookup's `...name` shadow is not a Web API property.
-            var sourceAttributes = new List<Dictionary<string, JsonElement>>
-            {
-                Attribute("sprk_matterid", "Uniqueidentifier"),
-                Attribute("sprk_clientreference", "String"),
-                Attribute("sprk_assignedattorney1", "Lookup"),
-                Attribute("sprk_assignedattorney1name", "String", validOData: false),
-                Attribute("sprk_client", "Customer"),
-            };
+            // DI-051: each column's IsSecured as SourceColumnSecurity states it (absent: explicitly not secured).
+            bool? SecurityOf(string column) => SourceColumnSecurity.TryGetValue(column, out var state) ? state : false;
+            List<Dictionary<string, JsonElement>> SourceAttributes() =>
+            [
+                Attribute("sprk_matterid", "Uniqueidentifier", secured: SecurityOf("sprk_matterid")),
+                Attribute("sprk_clientreference", "String", secured: SecurityOf("sprk_clientreference")),
+                Attribute("sprk_assignedattorney1", "Lookup", secured: SecurityOf("sprk_assignedattorney1")),
+                Attribute("sprk_assignedattorney1name", "String", validOData: false, secured: SecurityOf("sprk_assignedattorney1name")),
+                Attribute("sprk_client", "Customer", secured: SecurityOf("sprk_client")),
+                .. ExtraSourceAttributes.Select(column => Attribute(column, "String", secured: SecurityOf(column))),
+            ];
 
             Impersonated
                 .Setup(q => q.QueryAsync(
@@ -855,12 +909,40 @@ public class FieldMappingPushAuthorizationContractTests
                     MetadataQueries.Add((path, query, caller));
                     return path switch
                     {
-                        "EntityDefinitions(LogicalName='sprk_matter')/Attributes" => sourceAttributes,
+                        "EntityDefinitions(LogicalName='sprk_matter')/Attributes" => SourceAttributes(),
                         "EntityDefinitions(LogicalName='sprk_matter')/ManyToOneRelationships" => sourceRelationships,
                         _ => targetRelationships,
                     };
                 });
         }
+
+        /// <summary>
+        /// Task 022 fix round 4 (the mapping-source rule): the source's gate columns as the app-only read returns them — its
+        /// owner, and the secure flag on a root. By default an ordinary source: owned by a user, flag explicitly off.
+        /// </summary>
+        public void ArrangeSourceGateRead(string sourceTable, Microsoft.Xrm.Sdk.EntityReference? owner = null, bool? secureFlag = false)
+        {
+            Entities.Setup(e => e.RetrieveAsync(sourceTable, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) =>
+                {
+                    var row = new Microsoft.Xrm.Sdk.Entity(table, id)
+                    {
+                        ["ownerid"] = owner ?? new Microsoft.Xrm.Sdk.EntityReference("systemuser", SourceOwnerUserId),
+                    };
+                    if (secureFlag is { } flag)
+                        row["sprk_issecure"] = flag;
+                    return row;
+                });
+        }
+
+        /// <summary>
+        /// DI-051: the <c>IsSecured</c> the source catalog states for a column, by logical name: true or false, or null to leave the
+        /// property out. A column not listed is explicitly not secured.
+        /// </summary>
+        public Dictionary<string, bool?> SourceColumnSecurity { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The user who owns the source in <see cref="ArrangeSourceGateRead"/> by default.</summary>
+        public static readonly Guid SourceOwnerUserId = Guid.Parse("02200000-0000-4000-8000-0000000000a1");
 
         /// <summary>Every child PATCH, with a copy of its payload.</summary>
         public List<(Guid Id, Dictionary<string, object?> Payload)> Writes { get; } = new();
@@ -870,26 +952,41 @@ public class FieldMappingPushAuthorizationContractTests
 
         internal static FieldMappingRuleEntity Rule(string sourceField, int sourceType, string targetField, int targetType) => new()
         {
-            Id = Guid.NewGuid(), Name = $"{sourceField}->{targetField}", SourceField = sourceField, SourceFieldType = sourceType,
-            TargetField = targetField, TargetFieldType = targetType, MappingType = 0, ExecutionOrder = 1, IsActive = true,
+            Id = Guid.NewGuid(),
+            Name = $"{sourceField}->{targetField}",
+            SourceField = sourceField,
+            SourceFieldType = sourceType,
+            TargetField = targetField,
+            TargetFieldType = targetType,
+            MappingType = 0,
+            ExecutionOrder = 1,
+            IsActive = true,
             // Task 040 (FR-23): a push applies Copy rules set to Manual Refresh; a rule left at One Time is not pushed.
             SyncMode = Spaarke.Dataverse.SyncMode.ManualRefresh,
         };
 
         private static Dictionary<string, JsonElement> Relationship(
             string referencingAttribute, string referencedEntity, string? navigationProperty = null) => new()
-        {
-            ["ReferencingAttribute"] = JsonSerializer.SerializeToElement(referencingAttribute),
-            ["ReferencedEntity"] = JsonSerializer.SerializeToElement(referencedEntity),
-            ["ReferencingEntityNavigationPropertyName"] = JsonSerializer.SerializeToElement(navigationProperty ?? referencingAttribute),
-        };
+            {
+                ["ReferencingAttribute"] = JsonSerializer.SerializeToElement(referencingAttribute),
+                ["ReferencedEntity"] = JsonSerializer.SerializeToElement(referencedEntity),
+                ["ReferencingEntityNavigationPropertyName"] = JsonSerializer.SerializeToElement(navigationProperty ?? referencingAttribute),
+            };
 
-        private static Dictionary<string, JsonElement> Attribute(string logicalName, string type, bool validOData = true) => new()
+        /// <summary>A source catalog row. DI-051: <paramref name="secured"/> is the column's <c>IsSecured</c>; null leaves the
+        /// property out (its security cannot be told).</summary>
+        internal static Dictionary<string, JsonElement> Attribute(string logicalName, string type, bool validOData = true, bool? secured = false)
         {
-            ["LogicalName"] = JsonSerializer.SerializeToElement(logicalName),
-            ["AttributeType"] = JsonSerializer.SerializeToElement(type),
-            ["IsValidODataAttribute"] = JsonSerializer.SerializeToElement(validOData),
-        };
+            var row = new Dictionary<string, JsonElement>
+            {
+                ["LogicalName"] = JsonSerializer.SerializeToElement(logicalName),
+                ["AttributeType"] = JsonSerializer.SerializeToElement(type),
+                ["IsValidODataAttribute"] = JsonSerializer.SerializeToElement(validOData),
+            };
+            if (secured is { } isSecured)
+                row["IsSecured"] = JsonSerializer.SerializeToElement(isSecured);
+            return row;
+        }
 
         public void VerifyNothingReadOrWritten()
         {
@@ -901,12 +998,79 @@ public class FieldMappingPushAuthorizationContractTests
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
             ChildQueries.Should().BeEmpty("no child query — as the caller or app-only — before the source is authorized");
             SourceReads.Should().BeEmpty("no source read — as the caller or app-only — before the source is authorized");
+            AppOnly.Reads.Should().BeEmpty("task 067 (C1): no app-only read of the source's mapped columns before the source is authorized");
+        }
+
+        /// <summary>Task 067 (C7): every line the host logged, level and formatted message.</summary>
+        public List<(LogLevel Level, string Message)> Logs { get; } = new();
+
+        /// <summary>Task 067: further String columns the source catalog lists (e.g. an access-model column a rule reads).</summary>
+        public List<string> ExtraSourceAttributes { get; } = new();
+
+        private sealed class LogCapture(List<(LogLevel Level, string Message)> lines) : ILoggerProvider, ILogger
+        {
+            public ILogger CreateLogger(string categoryName) => this;
+
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                lock (lines)
+                    lines.Add((logLevel, formatter(state, exception)));
+            }
+
+            public void Dispose()
+            {
+            }
+        }
+
+        /// <summary>
+        /// Task 067: the app-only source read (<see cref="IAppOnlyCommunicationQuery"/>). By default it answers what the caller's
+        /// own source read answers for the same set and query (so an ordinary test sees one view), plus <see cref="ExtraColumns"/>:
+        /// the values the app-only read returns that the caller's read does not (a column under field security). It records every
+        /// read; the replayed caller read is not added to <see cref="SourceReads"/>.
+        /// </summary>
+        internal sealed class AppOnlySourceRead(PushHost host) : IAppOnlyCommunicationQuery
+        {
+            public List<(string EntitySet, string? Query)> Reads { get; } = new();
+
+            public Dictionary<string, JsonElement> ExtraColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>When set, the app-only read returns no row (the record is gone app-only).</summary>
+            public bool ReturnsNoRow { get; set; }
+
+            public async Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(string entitySetName, string? odataQuery, CancellationToken ct)
+            {
+                Reads.Add((entitySetName, odataQuery));
+                if (ReturnsNoRow)
+                    return [];
+
+                var before = host.SourceReads.Count;
+                var rows = await host.Impersonated.Object.QueryAsync(entitySetName, odataQuery, CallerSystemUserId, ct);
+                if (host.SourceReads.Count > before)
+                    host.SourceReads.RemoveAt(host.SourceReads.Count - 1);
+
+                if (rows.Count == 0)
+                {
+                    // The caller's view hides the row; the app-only read still sees it (ordinary tests never reach here: the
+                    // caller's empty read already answered 404).
+                    rows = [new Dictionary<string, JsonElement>()];
+                }
+
+                var row = new Dictionary<string, JsonElement>(rows[0], StringComparer.OrdinalIgnoreCase);
+                foreach (var (column, value) in ExtraColumns)
+                    row[column] = value;
+                return [row];
+            }
         }
 
         private async Task InitializeAsync(Action<IServiceCollection>? configure)
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.Logging.ClearProviders();
+            builder.Logging.AddProvider(new LogCapture(Logs));
             builder.Services
                 .AddAuthentication(o =>
                 {
@@ -923,6 +1087,9 @@ public class FieldMappingPushAuthorizationContractTests
                 ? Impersonated.Object
                 : new DataverseImpersonatedCommunicationQuery(new OfflineWebApiService(_dataverse)));
             builder.Services.AddSingleton(Entities.Object);
+            builder.Services.AddSingleton<IAppOnlyCommunicationQuery>(_dataverse is null
+                ? AppOnly
+                : new DataverseAppOnlyCommunicationQuery(new OfflineWebApiService(_dataverse)));
             // Batch-4 integration (task 156): the push re-stamps each written child's descendants after its own write —
             // a module boundary here (no child in these tests has descendants); the restamp is not this file's subject.
             builder.Services.AddSingleton(

@@ -158,6 +158,20 @@ function New-PublishParameterXmlFromPlan {
         -SiteMaps $Plan.SiteMaps -Dashboards $Plan.Dashboards -AppModules $Plan.AppModules -ApplicationRibbon:([bool]$Plan.ApplicationRibbon)
 }
 
+function Test-PublishPlanEmpty {
+<# Pure: $true when the plan has nothing a PublishXml request could carry (the case New-PublishParameterXmlFromPlan refuses). Used by -PlanOnly (DEF-063). #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object]$Plan)
+    $count = 0
+    foreach ($k in 'Entities', 'WebResources', 'OptionSets', 'SiteMaps', 'Dashboards', 'AppModules') {
+        $count += @(@($Plan.$k) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }).Count
+    }
+    if ($Plan.ApplicationRibbon) { $count++ }
+    # App settings are published through the request too (they ride on the last chunk), so a plan holding only app settings is NOT empty.
+    $count += @(@($Plan.AppSettings) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }).Count
+    return ($count -eq 0)
+}
+
 function ConvertTo-ExtraList {
 <#
 .SYNOPSIS  Splits comma-separated values, trims, drops empties and VALIDATES them (task 130 round 6, F4/K5). Web resources must be
@@ -185,7 +199,9 @@ function ConvertTo-ExtraList {
 }
 
 function Get-DataverseApiContext {
-<# Token via the operator's az CLI identity. Returns @{ Api; Headers }. #>
+<# Token via the operator's az CLI identity. Returns @{ Api; Headers; EnvironmentUrl; Renewable }. Renewable: the steps that can run
+   after a long wait (the publish after pac's import, each publish request) take a fresh token into Headers.Authorization first. A
+   hand-built context (tests) has no Renewable key and is never renewed. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$EnvironmentUrl)
     $base = $EnvironmentUrl.TrimEnd('/')
@@ -194,6 +210,8 @@ function Get-DataverseApiContext {
     return @{
         Api     = "$base/api/data/v9.2"
         Headers = @{ Authorization = "Bearer $token"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; 'Content-Type' = 'application/json' }
+        EnvironmentUrl = $base
+        Renewable = $true
     }
 }
 
@@ -313,9 +331,12 @@ function Get-FullyOwnedEntityNames {
 # What a solution ZIP carries besides its root components (K3). customizations.xml top-level elements and the ZIP's top-level
 # folders each stand for a component type. Names read from a real SpaarkeMaster export (spaarkedev1, 2026-10-08) and the
 # Dataverse Customizations.xml schema. A NON-EMPTY element or folder that is not listed here is an unknown part and blocks the import.
+# A top-level RibbonDiffXml is the application ribbon (type 50); entity ribbons sit inside Entities (export of the ApplicationRibbon
+# solution, spaarkedev1, 2026-12-03).
 $script:ZipElementTypes = @{
     'Entities' = 1; 'EntityRelationships' = 10; 'EntityMaps' = 46; 'optionsets' = 9; 'Roles' = 20; 'Workflows' = 29
     'FieldSecurityProfiles' = 70; 'CustomControls' = 66; 'WebResources' = 61; 'AppModuleSiteMaps' = 62; 'AppModules' = 80; 'Dashboards' = 60
+    'RibbonDiffXml' = 50
 }
 $script:ZipIgnoredElements = @('Languages')
 $script:ZipFolderTypes = @{
@@ -476,7 +497,13 @@ function Get-SolutionPublishPlan {
                 if ($f.type -eq 0 -or $f.objecttypecode -eq 'none') { $null } else { $f.objecttypecode }
             }
             'appsetting' { (Invoke-RestMethod -Method Get -Headers $h -Uri "$api/appsettings($id)?`$select=_parentappmoduleid_value").'_parentappmoduleid_value' }
-            'ribbon' { (Invoke-RestMethod -Method Get -Headers $h -Uri "$api/ribboncustomizations($id)?`$select=entity").entity }
+            'ribbon' {
+                # A GET by key on ribboncustomizations fails (0x80040800, spaarkedev1 2026-12-03); a $filter on the id works.
+                # entity is null for the application ribbon. A row that is not there stops the publish: never read it as "application ribbon".
+                $rows = @(Get-DvPages "$api/ribboncustomizations?`$select=entity&`$filter=ribboncustomizationid eq $((ConvertTo-PublishGuid "$id").Trim('{', '}'))" $h)
+                if ($rows.Count -eq 0) { throw "Ribbon customization $id is in the solution but was not found in $api." }
+                $rows[0].entity
+            }
             'controlhosts' {
                 $cc = Invoke-RestMethod -Method Get -Headers $h -Uri "$api/customcontrols($id)?`$select=name"
                 $forms = @(Get-DvPages "$api/systemforms?`$select=objecttypecode&`$filter=type eq 2 and contains(formxml,'$($cc.name)')" $h)
@@ -581,7 +608,11 @@ function Invoke-PublishXml {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$ParameterXml)
     if ($ParameterXml -notmatch '^<importexportxml>.+</importexportxml>$') { throw 'ParameterXml must be an <importexportxml> document.' }
-    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) | Out-Null
+    # Bounded wait. Invoke-RestMethod's default is no timeout at all, and on 2026-12-05 one PublishXml request (25 entities)
+    # never returned: the client waited 6.5 h on an open connection while the server had moved on. A chunk normally takes
+    # about 2 minutes, so 15 minutes only fires on a dropped or stuck request; the caller then throws with the -PublishOnly
+    # resume command (a publish is idempotent, so the resume repeats this request safely).
+    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) -TimeoutSec 900 | Out-Null
 }
 
 function Test-PublishedReadBack {
@@ -683,6 +714,10 @@ function Publish-SolutionComponents {
         [switch]$SkipCollateralCheck,
         [switch]$AllowWorkflows,
         [switch]$AllowPendingCollateral,
+        # DEF-063: a solution with nothing publishable (for example only a security role) imports successfully. With this switch an empty
+        # plan skips the publish request and the returned plan carries NothingToPublish = $true; without it the throw below stays.
+        # The ParameterXml builders throw on an empty set regardless, so an empty publish can never widen into a publish-all.
+        [switch]$AllowNothingToPublish,
         [int]$ChunkSize = 25
     )
     # Validate first: nothing unvalidated may reach a REST call or the resume command.
@@ -696,8 +731,12 @@ function Publish-SolutionComponents {
     $allWebs = @(@($plan.WebResources) + $ExtraWebResources | Where-Object { $_ } | Select-Object -Unique)
     $chunks = @(Split-PublishPlan -Entities $allEntities -WebResources $allWebs -OptionSets $plan.OptionSets -SiteMaps $plan.SiteMaps `
         -Dashboards $plan.Dashboards -AppModules $plan.AppModules -AppSettings $plan.AppSettings -ApplicationRibbon:([bool]$plan.ApplicationRibbon) -ChunkSize $ChunkSize)
-    if ($chunks.Count -eq 0) { throw 'Nothing to publish: refusing to build an empty ParameterXml (an empty publish must never widen into a publish-all).' }
-    Write-Host "Scoped publish of ${SolutionUniqueName}: $($allEntities.Count) entities, $($allWebs.Count) web resources, $(@($plan.OptionSets).Count) option sets, $(@($plan.SiteMaps).Count) site maps, $(@($plan.Dashboards).Count) dashboards, $(@($plan.AppModules).Count) app modules, $(@($plan.AppSettings).Count) app settings, application ribbon: $([bool]$plan.ApplicationRibbon), in $($chunks.Count) request(s)."
+    # "Nothing to publish" means no chunk item AND no app setting. App settings ride on the last chunk, so a plan holding only app
+    # settings has 0 chunks but IS something to publish: it keeps the old loud throw even with -AllowNothingToPublish.
+    $nothingToPublish = ($chunks.Count -eq 0 -and @($plan.AppSettings | Where-Object { $_ }).Count -eq 0)
+    if ($chunks.Count -eq 0 -and -not ($nothingToPublish -and $AllowNothingToPublish)) { throw 'Nothing to publish: refusing to build an empty ParameterXml (an empty publish must never widen into a publish-all).' }
+    if ($nothingToPublish) { Write-Host "Nothing to publish for ${SolutionUniqueName}: none of its components needs a publish request, so no publish request is sent." }
+    else { Write-Host "Scoped publish of ${SolutionUniqueName}: $($allEntities.Count) entities, $($allWebs.Count) web resources, $(@($plan.OptionSets).Count) option sets, $(@($plan.SiteMaps).Count) site maps, $(@($plan.Dashboards).Count) dashboards, $(@($plan.AppModules).Count) app modules, $(@($plan.AppSettings).Count) app settings, application ribbon: $([bool]$plan.ApplicationRibbon), in $($chunks.Count) request(s)." }
     $envUrl = $Context.Api -replace '/api/data/v[0-9.]+$', ''
     # Components published in THIS run that are not in the solution (a caller's -Extra* lists) are lost by a plain -PublishOnly resume,
     # so the resume command carries them. FORMAT: one single-quoted, comma-separated string ('g1,g2'). Bash and PowerShell both deliver it
@@ -713,7 +752,7 @@ function Publish-SolutionComponents {
     # The pending-collateral rule applies to the resume too: it carries the opt-in flag ONLY if this run had it. $resumeBase is the command without the flag.
     $resumeBase = $resume
     if ($AllowPendingCollateral) { $resume += ' -AllowPendingCollateral' }
-    if (-not $SkipCollateralCheck) {
+    if (-not $SkipCollateralCheck -and -not $nothingToPublish) {
         $rows = @(Get-SolutionComponentRows -Context $Context -SolutionUniqueName $SolutionUniqueName)
         $own = @($rows | Where-Object { $_ } | ForEach-Object { $_.objectid })
         $inApps = @($rows | Where-Object { $_ -and [int]$_.componenttype -eq 80 } | ForEach-Object { "$($_.objectid)" })
@@ -726,6 +765,10 @@ function Publish-SolutionComponents {
     foreach ($c in $chunks) {
         $n++
         try {
+            # A fresh token per request: one token taken at the start does not outlast a long import plus a many-request publish
+            # (2026-12-06: a 107-table ribbon import took 17 minutes and the first publish request got 401). az hands out a cached
+            # token only while it has more than 5 minutes left, and Dataverse checks the token when the request arrives.
+            if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
             $xml = New-PublishParameterXml -Entities $c.Entities -WebResources $c.WebResources -OptionSets $c.OptionSets -SiteMaps $c.SiteMaps `
                 -Dashboards $c.Dashboards -AppModules $c.AppModules -ApplicationRibbon:([bool]$c.ApplicationRibbon)
             Invoke-PublishXml -Context $Context -ParameterXml $xml
@@ -741,6 +784,7 @@ function Publish-SolutionComponents {
         $inactive = @(Test-WorkflowsActivated -Context $Context -WorkflowIds $plan.Workflows)
         if ($inactive.Count -gt 0) { throw "Workflow(s) not activated after the import (statecode must be 1): $($inactive -join ', '). Import with --activate-plugins and re-check; resume the publish with: $resume" }
     }
+    $plan | Add-Member -NotePropertyName NothingToPublish -NotePropertyValue $nothingToPublish -Force
     return $plan
 }
 
@@ -785,6 +829,19 @@ function Invoke-ScopedSolutionImport {
 
     & $PacExe solution import --environment $EnvironmentUrl --path $ZipPath @ImportArgs
     if ($LASTEXITCODE -ne 0) { throw "pac solution import failed ($LASTEXITCODE)." }
-    return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
-        -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral
+    # From here the solution IS imported. Any failure must say so and give the -PublishOnly resume, or a caller reports "nothing
+    # imported" and someone imports again (2026-12-06: a 401 on the first REST call after a 17-minute import reached the caller raw).
+    try {
+        if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
+        return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
+            -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -AllowNothingToPublish
+    } catch {
+        if ($_.Exception.Message -cmatch '-PublishOnly') { throw }
+        $resume = "pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -PublishOnly" +
+            $(if ($AllowWorkflows) { ' -AllowWorkflows' } else { '' }) +
+            $(if ($ExtraWebResources.Count -gt 0) { " -ExtraWebResources '$($ExtraWebResources -join ',')'" } else { '' }) +
+            $(if ($ExtraEntities.Count -gt 0) { " -ExtraEntities '$($ExtraEntities -join ',')'" } else { '' }) +
+            $(if ($AllowPendingCollateral) { ' -AllowPendingCollateral' } else { '' })
+        throw "$SolutionUniqueName IS imported (pac solution import succeeded) but its publish failed before any publish request: $($_.Exception.Message) Do not import it again; resume the publish WITHOUT re-importing: $resume"
+    }
 }

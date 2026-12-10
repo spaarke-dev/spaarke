@@ -3,6 +3,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using static Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite;
 
 namespace Sprk.Bff.Api.Services.Dataverse;
@@ -133,8 +134,12 @@ internal static class CallerWriteAuthorization
         // a BFF-managed pair (SecureRootInheritance.BffManagedPairTables) — it is secured so that ONLY this server writes it,
         // and what this server asks before writing it is the pair rule in (2) below (AppendTo AS THE CALLER on the record it
         // names), so the column security it would pass is the one that forces every write of it through here.
+        // #2799 (uac-r2): and a LOCKED invoice-family column (InvoiceFamilyLockedWrite.LockedColumnsOf) — secured so that only this
+        // server writes it — for the same reason: what this server asks before writing it is (2) (AppendTo AS THE CALLER on
+        // every record a lookup names) and (1) (the table's Create and Append), and the create is written app-only.
         var bffManaged = BffManagedPairColumnsOf(table);
-        var asked = item.Columns.Where(c => !bffManaged.Contains(c)).ToArray();
+        var locked = InvoiceFamilyLockedWrite.LockedColumnsOf(table);
+        var asked = item.Columns.Where(c => !bffManaged.Contains(c) && !locked.ContainsKey(c)).ToArray();
         var columnFilter = string.Join(" or ", asked.Select(c => $"LogicalName eq '{c}'"));
         if (asked.Length > 0 || item.Columns.Count == 0)
         {
@@ -255,9 +260,7 @@ internal static class CallerWriteAuthorization
                           "filed under cannot be told.");
         }
 
-        var typeRow = await user.GetAsync(
-                $"{typeEntitySet ?? RecordTypeEntitySet}({type:D})?$select={RecordTypeLogicalNameColumn}", ct)
-            .ConfigureAwait(false);
+        var (typeRow, pairTable) = await PairTypeTableAsync(user, type, typeEntitySet, ct).ConfigureAwait(false);
         if (!typeRow.IsSuccess)
         {
             return typeRow.StatusCode is 403 or 404
@@ -270,12 +273,7 @@ internal static class CallerWriteAuthorization
                 : new PairTarget(null, new Outcome { ClientFailure = typeRow });
         }
 
-        var pairTable = typeRow.Body is { } typeBody
-                    && typeBody.TryGetProperty(RecordTypeLogicalNameColumn, out var logical)
-                    && logical.ValueKind == JsonValueKind.String
-            ? logical.GetString()?.Trim().ToLowerInvariant()
-            : null;
-        if (string.IsNullOrEmpty(pairTable) || !LogicalName.IsMatch(pairTable))
+        if (pairTable is null)
             return Refuse($"The record type '{SecureRootInheritance.PairTypeColumn}' names no table, so what this row is filed under cannot be told.");
 
         // #1616: on a work assignment (an inheriting table whose pair is NOT BFF-managed) the pair names a root — a matter, a
@@ -301,6 +299,31 @@ internal static class CallerWriteAuthorization
             new DataverseWriteItemMapper.MappedLookup(SecureRootInheritance.PairIdColumn, pairTable, entitySet.EntitySet!, pairId), null);
 
         static PairTarget Refuse(string why) => new(null, new Outcome { Invalid = why });
+    }
+
+    /// <summary>
+    /// The table the pair's TYPE names: its <c>sprk_recordtype_ref</c> catalog row read AS THE CALLER, and the table that row
+    /// names (<c>sprk_recordlogicalname</c>, trimmed, lower case, a logical name), or <c>null</c> when it names none. The read's
+    /// own response is returned, so each caller answers a failed read in its own contract: <see cref="PairTargetAsync"/>
+    /// refuses; the create's type-only step (<c>RecordCreationService</c>, step 4½, task 045a) leaves the item as sent on a
+    /// 404 only (step 5's existence read then answers), treats a 403 as a type naming no table (AppendTo asked, then cleared),
+    /// and refuses any other failure as the caller's upstream one.
+    /// </summary>
+    internal static async Task<(DataverseUserResponse Row, string? Table)> PairTypeTableAsync(
+        IDataverseUserClient user, Guid typeId, string? typeEntitySet, CancellationToken ct)
+    {
+        var typeRow = await user.GetAsync(
+                $"{typeEntitySet ?? RecordTypeEntitySet}({typeId:D})?$select={RecordTypeLogicalNameColumn}", ct)
+            .ConfigureAwait(false);
+        if (!typeRow.IsSuccess)
+            return (typeRow, null);
+
+        var pairTable = typeRow.Body is { } typeBody
+                    && typeBody.TryGetProperty(RecordTypeLogicalNameColumn, out var logical)
+                    && logical.ValueKind == JsonValueKind.String
+            ? logical.GetString()?.Trim().ToLowerInvariant()
+            : null;
+        return (typeRow, string.IsNullOrEmpty(pairTable) || !LogicalName.IsMatch(pairTable) ? null : pairTable);
     }
 
     /// <summary>A table's entity set, from its metadata read AS THE CALLER (a failure is theirs; no set is invalid).</summary>
@@ -438,9 +461,22 @@ internal static class CallerWriteAuthorization
     }
 
     /// <summary>AS THE CALLER, whether they may append to the one record <paramref name="lookup"/> names.</summary>
+    /// <remarks>Create-latency design 2026-12-07, item 3 (review F3): the target table's ownership type is used first only when it
+    /// costs nothing — the caller's client is the request's metadata memo and already holds the target table's metadata read (the
+    /// same <c>EntityDefinitions</c> read the privilege path makes). Then an ORGANIZATION- or BUSINESS-OWNED target goes straight to
+    /// the privilege path, where RetrievePrincipalAccess would only refuse the table; the answer is the one that path gave before.
+    /// Otherwise — any other client, a table not yet read, a user- or team-owned target, any other value — the order below is
+    /// today's: record rights first, then the privilege path (which reads, and the memo remembers, the metadata). No caller makes
+    /// a call it did not make before, and nothing is read only to decide the order.</remarks>
     private static async Task<bool> CallerMayAppendToAsync(
         IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, CancellationToken ct)
     {
+        var metadata = user is CallerMetadataReadMemo memo && memo.TryRemembered(TargetMetadataPath(lookup), out var remembered)
+            ? remembered
+            : null;
+        if (OwnershipTypeOf(metadata) is "OrganizationOwned" or "BusinessOwned")
+            return await CallerMayAppendToByPrivilegeAsync(user, me, lookup, metadata, ct).ConfigureAwait(false);
+
         var rights = await RightsOnAsync(user, me, lookup.RelatedEntitySet, lookup.RecordId, ct).ConfigureAwait(false);
 
         // An ORGANIZATION-OWNED target (the ADR-024 record-type catalog sprk_recordtype_ref, the matter-type and
@@ -452,8 +488,21 @@ internal static class CallerWriteAuthorization
         // (systemuser, team, businessunit) is refused the same way; there the privilege's DEPTH must cover the row's
         // business unit (CallerMayAppendToBusinessOwnedAsync).
         return rights.HasFlag(AccessRights.AppendTo)
-            || await CallerMayAppendToByPrivilegeAsync(user, me, lookup, ct).ConfigureAwait(false);
+            || await CallerMayAppendToByPrivilegeAsync(user, me, lookup, metadata, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The lookup target table's metadata read (ownership type, primary id, privileges) as the caller.</summary>
+    private static string TargetMetadataPath(DataverseWriteItemMapper.MappedLookup lookup) =>
+        $"EntityDefinitions(LogicalName='{lookup.RelatedTable}')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges";
+
+    /// <summary>The <c>OwnershipType</c> a successful metadata read names; <see langword="null"/> otherwise.</summary>
+    private static string? OwnershipTypeOf(DataverseUserResponse? metadata) =>
+        metadata is { IsSuccess: true, Body: { } body }
+        && body.ValueKind == JsonValueKind.Object
+        && body.TryGetProperty("OwnershipType", out var ownership)
+        && ownership.ValueKind == JsonValueKind.String
+            ? ownership.GetString()
+            : null;
 
     /// <summary>
     /// AS THE CALLER, for a lookup target RetrievePrincipalAccess cannot answer: the target table's own metadata says how it
@@ -464,11 +513,11 @@ internal static class CallerWriteAuthorization
     /// missing row and an unappendable one still look alike).
     /// </summary>
     private static async Task<bool> CallerMayAppendToByPrivilegeAsync(
-        IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, CancellationToken ct)
+        IDataverseUserClient user, Guid me, DataverseWriteItemMapper.MappedLookup lookup, DataverseUserResponse? alreadyRead,
+        CancellationToken ct)
     {
-        var metadata = await user.GetAsync(
-                $"EntityDefinitions(LogicalName='{lookup.RelatedTable}')?$select=LogicalName,OwnershipType,PrimaryIdAttribute,Privileges", ct)
-            .ConfigureAwait(false);
+        // A successful read made by CallerMayAppendToAsync is used as it is; otherwise it is read here, as before.
+        var metadata = alreadyRead ?? await user.GetAsync(TargetMetadataPath(lookup), ct).ConfigureAwait(false);
         if (!metadata.IsSuccess
             || metadata.Body is not { } body
             || !body.TryGetProperty("OwnershipType", out var ownership)
@@ -818,7 +867,11 @@ internal static class CallerWriteAuthorization
         return null;
     }
 
-    /// <summary>The first attribute marked <c>IsSecured</c> in an <c>Attributes</c> collection body, if any.</summary>
+    /// <summary>
+    /// The first attribute in an <c>Attributes</c> collection body that counts as field-secured, if any. Task 064c: anything but
+    /// an explicit <c>IsSecured == false</c> counts (a missing, null or non-boolean answer is secured: fail closed), the one
+    /// predicate field mapping also asks (<see cref="FieldSecuredSourceRule.CountsAsSecured"/>).
+    /// </summary>
     private static string? SecuredColumnIn(JsonElement? body)
     {
         if (body is not { } root
@@ -830,7 +883,8 @@ internal static class CallerWriteAuthorization
 
         foreach (var attribute in attributes.EnumerateArray())
         {
-            if (attribute.TryGetProperty("IsSecured", out var secured) && secured.ValueKind == JsonValueKind.True
+            if (FieldSecuredSourceRule.CountsAsSecured(
+                    attribute.TryGetProperty(FieldSecuredSourceRule.IsSecuredProperty, out var secured) ? secured : null)
                 && attribute.TryGetProperty("LogicalName", out var name))
             {
                 return name.GetString();

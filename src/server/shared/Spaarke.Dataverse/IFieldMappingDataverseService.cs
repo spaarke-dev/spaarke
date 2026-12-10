@@ -18,6 +18,12 @@ public interface IFieldMappingDataverseService
         bool activeOnly = true,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// The named columns of one row (an empty dictionary when the row does not exist). Values: a string, a bool, null, a whole
+    /// JSON number as a <see cref="long"/> (a choice, a whole number, or a money/decimal value without a fraction) and any other
+    /// number as a <see cref="double"/>. A consumer reads a number in BOTH shapes (DI-189; ArchTest
+    /// <c>RecordReadNumericMatchGuardTests</c>).
+    /// </summary>
     Task<Dictionary<string, object?>> RetrieveRecordFieldsAsync(
         string entityLogicalName,
         Guid recordId,
@@ -55,7 +61,7 @@ public interface IFieldMappingDataverseService
     /// <remarks>
     /// <para><b>Why a separate method (unified-access-control-r2 task 130).</b> A Web API PATCH without
     /// <c>If-Match</c> UPSERTS: if the id does not exist, Dataverse creates a row with it. That default is
-    /// load-bearing elsewhere — <c>InvoiceReviewService</c> creates its invoice by PATCHing a fresh GUID — so
+    /// load-bearing elsewhere (callers that create a row by PATCHing a fresh GUID; <c>InvoiceReviewService</c> did until ebilling-r1 050a) — so
     /// it cannot be changed on <see cref="UpdateRecordFieldsAsync"/>. The recalculate routes must not create:
     /// a matter or project deleted between the authorization check and the rollup write would otherwise come
     /// back as an empty row carrying only derived rollup fields.</para>

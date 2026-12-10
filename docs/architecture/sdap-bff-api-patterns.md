@@ -105,7 +105,7 @@ Authorization is enforced per-endpoint via `IEndpointFilter` implementations (AD
 | `DocumentAuthorizationFilter` | `Api/Filters/` | SPE document Read access |
 | `AnalysisAuthorizationFilter` | `Api/Filters/` | AI analysis document access (delegates to IAiAuthorizationService) |
 | `ExternalCallerAuthorizationFilter` | `Api/Filters/` | Power Pages portal user validation |
-| `FinanceAuthorizationFilter` | `Api/Filters/` | Per-route, per-record caller check on `/api/finance/*` and the finance + scorecard recalculate routes: each route declares the id(s) it authorizes and from which source (route / body / query); Read on the matter/project; invoice-review confirm = Write+Append on the document (it holds the invoice lookup), AppendTo on matter + vendor, and the caller's Create privilege on `sprk_invoice` (via `CallerRecordAccessProbe`) before the app creates the team-owned invoice; uniform 404 on recalculate (task 130) |
+| `FinanceAuthorizationFilter` | `Api/Filters/` | Per-route, per-record caller check on `/api/finance/*` and the finance + scorecard recalculate routes: each route declares the id(s) it authorizes and from which source (route / body / query); Read on the matter/project; invoice-review confirm (EB-D-264) = `finance.confirm` (Write) and `finance.link_invoice` (Write+Append) on the document, `finance.submit_invoice` (Read+AppendTo) on the core record and `finance.attach_invoice` (AppendTo) on the firm: the same check the manual internal submission makes, with no Create privilege on `sprk_invoice` asked; uniform 404 on recalculate (task 130) |
 | `WorkspaceAuthorizationFilter` | `Api/Filters/` | Workspace access |
 | `WorkspaceLayoutAuthorizationFilter` | `Api/Filters/` | Workspace layout CRUD |
 | `OfficeAuthFilter` | `Api/Filters/` | Office Add-in token validation |
@@ -176,7 +176,6 @@ Authorization is enforced per-endpoint via `IEndpointFilter` implementations (AD
 | Consumed by | PCF Controls | REST endpoints (OBO auth) | Field-bound controls call BFF with `user_impersonation` scope |
 | Consumed by | React Code Pages | REST endpoints (OBO or MSAL ssoSilent) | Standalone dialogs call BFF for AI, documents, uploads |
 | Consumed by | Office Add-ins | REST endpoints (OBO auth) | Outlook/Word save and search |
-| Consumed by | M365 Copilot Agent | `/api/agent/*` endpoints | Bot framework gateway via AgentModule |
 | Consumed by | Power Pages Portal | `/api/v1/external/*` endpoints | Portal JWT auth (not Azure AD) |
 | ~~Consumed by~~ | ~~Dataverse Webhooks~~ | ~~`/api/v1/emails/webhook-trigger`~~ | **Retired** — `MapEmailEndpoints` removed (email-communication-solution-r4 task 007); inbound email is Graph-only via `IncomingCommunicationProcessor`. `scripts/Register-EmailWebhook.ps1` deleted 2026-09-25. A future generic Dataverse → BFF change signal (ADR-002 WP-5) is described in `DATAVERSE-WRITE-PATH-ARCHITECTURE.md` §6 |
 | Depends on | Microsoft Graph | `GraphClientFactory` (OBO + app-only) | SPE file operations, email fetch |
@@ -251,8 +250,8 @@ Forwarding registrations in `GraphModule` resolve narrow interfaces to the compo
 
 Job handlers implement `IJobHandler`, registered by `JobType` string in `JobProcessingModule`:
 
-- `DocumentProcessingJobHandler`, `AppOnlyDocumentAnalysisJobHandler`, `EmailAnalysisJobHandler`
-- `RagIndexingJobHandler`, `ProfileSummaryJobHandler`, `BulkRagIndexingJobHandler`
+- `AppOnlyDocumentAnalysisJobHandler`, `RagIndexingJobHandler`, `BulkRagIndexingJobHandler`
+- `IncomingCommunicationJobHandler`, `AttachmentClassificationJobHandler`, invoice and billing handlers (full list: `JobProcessingModule`)
 
 All handlers follow the same pattern: idempotency check, acquire Redis processing lock, process, release lock in finally block, mark as processed with 7-day TTL. AI/RAG failures are non-fatal.
 

@@ -677,12 +677,12 @@ public class PolicyVersionValidatorTests
         var errorEntry = logger.Entries.Should().ContainSingle().Subject;
         errorEntry.Level.Should().Be(LogLevel.Error);
         errorEntry.EventId.Id.Should().Be(OntologyWriterEvents.PolicyVersionInvalid.Id);
-        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "{OriginalFormat}" });
+        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "Detail", "{OriginalFormat}" });
         errorEntry.Field("Reason").Should().Be(expectedReason);
 
         var expectedMessage =
             $"Policy version {PolicyVersionId} ({PolicyCode}) failed rule-body validation at evaluation time; " +
-            $"producing no Signal for it and continuing with the other policies (reason={expectedReason}).";
+            $"producing no Signal for it and continuing with the other policies (reason={expectedReason}, detail={errorEntry.Field("Detail")}).";
         errorEntry.Message.Should().Be(expectedMessage);
         errorEntry.Message.Should().NotContain("SECRET");
     }
@@ -731,7 +731,7 @@ public class PolicyVersionValidatorTests
         reasons().Should().Equal(OntologyWriterFailureReason.InternalError);
         var errorEntry = logger.Entries.Should().ContainSingle().Subject;
         errorEntry.Field("Reason").Should().Be(OntologyWriterFailureReason.InternalError);
-        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "{OriginalFormat}" });
+        errorEntry.Fields.Keys.Should().BeEquivalentTo(new[] { "PolicyVersionId", "PolicyCode", "Reason", "Detail", "{OriginalFormat}" });
         errorEntry.Message.Should().NotContain(ThrowingTimeProvider.Marker, "the exception's own message is never logged");
     }
 
@@ -853,6 +853,21 @@ public class PolicyVersionValidatorTests
     }
 
     [Fact]
+    public void TryPrepareForEvaluation_CompilerRefusal_LogsTheRefusalMessage_NotOnlyTheReasonCode()
+    {
+        // ISS-064: the 50301 line carried only "reason=compile_refused", so an operator could not tell WHICH rule fault it was.
+        var logger = new CapturingLogger<PolicyVersionValidator>();
+        const string body = """{"type":"Existence","subject":"sprk_matter","all":[{"exists":"sprk_communication","path":"sprk_regardingbudget","filter":{"a":"b"}}]}""";
+
+        Sut(logger).TryPrepareForEvaluation(Snapshot("Existence", body), subjectId: null, out _);
+
+        var entry = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject;
+        entry.Field("Reason").Should().Be(OntologyWriterFailureReason.CompileRefused);
+        entry.Field("Detail").Should().BeOfType<string>().Which.Should().Contain("verified");
+        entry.Message.Should().Contain("detail=").And.Contain("verified");
+    }
+
+    [Fact]
     public void TryPrepareForEvaluation_NotExistsOnlyTemplateField_RecordsTemplateTokenOutsideReadSetReasonTag()
     {
         var scope = Guid.NewGuid();
@@ -970,6 +985,7 @@ public class PolicyVersionValidatorTests
             {
                 return reasons.ToArray();
             }
-        });
+        }
+        );
     }
 }

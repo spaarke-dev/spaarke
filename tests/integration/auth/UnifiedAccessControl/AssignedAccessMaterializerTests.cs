@@ -286,6 +286,45 @@ public class AssignedAccessMaterializerTests
         _h.Grants.ActiveRowsOf(_matter, contact).Should().ContainSingle();
     }
 
+    /// <summary>
+    /// Task 193 (deliberate correction, ContactUserRepresentation): a user with no link is this contact's through the oid only
+    /// where the binder's oid decision resolves the oid to this contact alone — the read path's answer. Two contacts on the oid
+    /// resolve to neither there, so the user is not shared with; the contact gets a grant, as an unlinked contact does.
+    /// </summary>
+    [Fact]
+    public async Task AUserKnownOnlyByAnOidTwoContactsCarry_IsNotThisContacts_SoTheContactGetsAGrant()
+    {
+        var oid = Guid.NewGuid();
+        var contact = _h.Contact(oid: oid.ToString());
+        _h.Identities.AddContact(Guid.NewGuid(), oid: oid.ToString());
+        var user = Guid.NewGuid();
+        _h.Store.UsersByOid[oid] = new() { new AssignedLinkCandidate(user, null, oid, false, 0, null, false) };
+        _h.Store.Assign(Matter, _matter, Attorney1, contact);
+
+        await Sync();
+
+        ShareMask(user).Should().BeNull();
+        _h.Grants.ActiveRowsOf(_matter, contact).Should().ContainSingle();
+    }
+
+    /// <summary>Task 193: the oid confirmation read failing is "could not tell" — nothing is written, never a contact grant.</summary>
+    [Fact]
+    public async Task AUserKnownOnlyByTheOid_WhenTheOidBindingCannotBeRead_WritesNothing_AndTheLedgerSaysLinkUnreadable()
+    {
+        var oid = Guid.NewGuid();
+        var contact = _h.Contact(oid: oid.ToString());
+        var user = Guid.NewGuid();
+        _h.Store.UsersByOid[oid] = new() { new AssignedLinkCandidate(user, null, oid, false, 0, null, false) };
+        _h.Identities.OidLookupStatus = LookupStatus.Failed;
+        _h.Store.Assign(Matter, _matter, Attorney1, contact);
+
+        await Sync();
+
+        ShareMask(user).Should().BeNull();
+        _h.Grants.Rows.Should().BeEmpty();
+        LedgerRow(contact, Attorney1).Reason.Should().Be(AssignedAccessReason.LinkUnreadable);
+    }
+
     // ─────────────────────────────────────────────────────────────────────────────
     // Criterion 4 — organizations
     // ─────────────────────────────────────────────────────────────────────────────
@@ -569,6 +608,58 @@ public class AssignedAccessMaterializerTests
         outcome.Status.Should().Be(AssignedAccessStatus.FlagsUnreadable);
         outcome.Entries.Should().ContainSingle().Which.Reason.Should().Be(AssignedAccessReason.FlagsUnreadable);
         _h.TotalWrites.Should().Be(0, "an unreadable flag set is no write this pass (ADR-003)");
+    }
+
+    /// <summary>
+    /// #3391: flags that come back absent or unreadable WITHOUT an exception end the pass FlagsUnreadable with no write (as
+    /// before) — and now one warning names the type, the root and that it was the record's OWN flags. Never an error line:
+    /// nothing threw.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OwnFlagsAbsentOrUnreadable_WithoutAThrow_WriteNothing_AndOneWarningNamesTheRoot(bool absent)
+    {
+        var log = CaptureLog();
+        var contact = _h.Contact();
+        _h.Store.Assign(Matter, _matter, Attorney1, contact);
+        if (absent)
+            _h.Participations.Absent[_matter] = true;
+        else
+            _h.Participations.Flags[_matter] = RootRecordFlags.Unreadable;
+
+        var outcome = await Sync();
+
+        outcome.Status.Should().Be(AssignedAccessStatus.FlagsUnreadable);
+        _h.TotalWrites.Should().Be(0, "fail closed (ADR-003)");
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("[ASSIGNED-ACCESS]"))
+            .Which.Message.Should().Contain(MatterTable).And.Contain(_matter.ToString())
+            .And.Contain("the record's own flags").And.EndWith("nothing was written.");
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Error);
+    }
+
+    /// <summary>
+    /// #3391: the record's own flags read, but the secure-parent fold could not be read (the filing walk faulted, so the
+    /// folded flags are unreadable). The same no-write outcome, and the warning says it was only the fold.
+    /// </summary>
+    [Fact]
+    public async Task AnUnreadableSecureParentFold_WithReadableOwnFlags_WritesNothing_AndTheWarningNamesTheFold()
+    {
+        var project = Guid.NewGuid();
+        _h.Store.Root(ExternalGrantRootType.Project, project);
+        var contact = _h.Contact();
+        _h.Store.Assign(ExternalGrantRootType.Project, project, Attorney1, contact);
+        var filingFaults = new Moq.Mock<IGenericEntityService>(Moq.MockBehavior.Strict); // every filing read throws
+        _h.Participations = new GrantPolicyTestDoubles.FlagStubParticipationService(RootRecordFlags.None, filingFaults.Object);
+        var log = CaptureLog();
+
+        var outcome = await _h.SyncAsync(ExternalGrantRootType.Project, project, revokeOnChange: true, AssignedAccessTrigger.Sync);
+
+        outcome.Status.Should().Be(AssignedAccessStatus.FlagsUnreadable);
+        _h.TotalWrites.Should().Be(0, "fail closed (ADR-003)");
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("[ASSIGNED-ACCESS]"))
+            .Which.Message.Should().Contain("sprk_project").And.Contain(project.ToString())
+            .And.Contain("the folded effective flags (the secure-parent fold").And.EndWith("nothing was written.");
     }
 
     [Fact]

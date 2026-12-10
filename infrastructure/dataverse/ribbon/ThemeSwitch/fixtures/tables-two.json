@@ -1,0 +1,5 @@
+{
+  "description": "Test table list: two tables (used with -TablesPath and the live-ribbon fixtures).",
+  "sourceSolutions": ["SpaarkeMaster"],
+  "tables": ["sprk_matter", "sprk_project"]
+}

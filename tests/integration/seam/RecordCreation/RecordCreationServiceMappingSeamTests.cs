@@ -92,6 +92,12 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     private readonly Dictionary<(string Source, string Target), FieldMappingProfileEntity> _profiles = new();
     private readonly Dictionary<(string Table, Guid Id), Entity> _sources = new();
     private readonly List<(string Table, Guid Id, string[] Columns)> _sourceReads = [];
+
+    /// <summary>Task 022 fix round 2: the ordinary user who owns every scripted source unless a row names its own owner.</summary>
+    private static readonly Guid SourceOwner = Guid.Parse("a0140000-0000-4000-8000-0000000000d1");
+
+    /// <summary>Task 022 fix round 2: sources whose owner does not come back in the read (the gate cannot tell them).</summary>
+    private readonly HashSet<Guid> _sourcesWithNoOwner = [];
     private readonly HashSet<Guid> _readable = [];
     private readonly Dictionary<Guid, AccessRights> _rights = [];
     private readonly ReadProbe _probe;
@@ -177,6 +183,10 @@ public sealed partial class RecordCreationServiceMappingSeamTests
                 if (table == "sprk_event" && columns.SequenceEqual(["sprk_eventnumber"]))
                     return Task.FromResult(new Entity(table, id) { ["sprk_eventnumber"] = "EVT-000001" });
 
+                // Task 045d: the invoice-family rule's derive reads the core record's name and number (not a mapping-source read).
+                if (RegardingRecordType.GetPrimaryNameField(table) is { } nameField && columns.SequenceEqual([nameField, table + "number"]))
+                    return Task.FromResult(new Entity(table, id) { [nameField] = "Core record", [table + "number"] = "CR-000001" });
+
                 _journal.Add("source-read");
                 _sourceReads.Add((table, id, columns));
                 if (!_sources.TryGetValue((table, id), out var row))
@@ -184,6 +194,13 @@ public sealed partial class RecordCreationServiceMappingSeamTests
                 var read = new Entity(table, id);
                 foreach (var column in columns.Where(row.Attributes.ContainsKey))
                     read[column] = row[column];
+
+                // Task 022 fix round 2: the mapping-source gate's columns, as the world holds them, unless the row names its
+                // own: an ordinary user owns every scripted source, and a root's secure flag is the world's (SecureMatter).
+                if (columns.Contains("ownerid") && !row.Attributes.ContainsKey("ownerid") && !_sourcesWithNoOwner.Contains(id))
+                    read["ownerid"] = new EntityReference("systemuser", SourceOwner);
+                if (columns.Contains(AccessFollowsParent.SecureFlagColumn) && !row.Attributes.ContainsKey(AccessFollowsParent.SecureFlagColumn))
+                    read[AccessFollowsParent.SecureFlagColumn] = id == SecureMatter;
                 return Task.FromResult(read);
             }));
 
@@ -236,9 +253,16 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     // =====================================================================================
-    // #1617 — a mapped value the caller may not set is dropped, named; the create proceeds
+    // #1617 — a mapped value the caller may not set is dropped, named; the create proceeds.
+    // Task 064 (owner 4b/4c, 2026-10-27 / 2026-11-26): an ORDINARY mapped lookup or value from the record the row is filed
+    // under is now WRITTEN whatever the caller's AppendTo or field security — those cases are in the .Task064.cs partial
+    // (CreateAsync_AnOrdinaryMappedLookupFromTheFilingParent_..._IsWritten). The drop stays for a BFF-owned invariant column
+    // (the Assigned-To lookup below), a field-secured source column of a source that is not the filing parent (task 065:
+    // from the filing parent it is copied, sprk_location below), a source that is not the filing parent, and an adapter's
+    // default.
     // =====================================================================================
 
+    /// <summary>Task 064: the Assigned-To column is a BFF-owned invariant (it confers access), so it keeps the drop.</summary>
     [Fact]
     public async Task CreateAsync_AMappedLookupTheCallerCannotAppendTo_IsDroppedWithAWarningNamingTheColumn_AndTheRowIsCreated()
     {
@@ -313,17 +337,18 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     [Fact]
-    public async Task CreateAsync_AMappedFieldSecuredValue_IsDropped_ButACallersFieldSecuredValue_Refuses()
+    public async Task CreateAsync_AMappedFieldSecuredValueFromTheFilingParent_IsWritten_ButACallersFieldSecuredValue_Refuses()
     {
+        // Task 065: sprk_location is field-secured on both tables; mapped from the filing parent it is copied (the caller can
+        // read it). The caller's own value into the same column is checked as before.
         MatterToEventProfile();
         _scripted.SecuredColumns.Add("sprk_location");
 
         var mapped = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
 
         mapped.Succeeded.Should().BeTrue(mapped.Refusal?.Detail);
-        _creates.Should().ContainSingle().Which.Fields.Should().NotContainKey("sprk_location");
-        mapped.MappingWarnings.Should().ContainSingle()
-            .Which.Should().Match<RecordCreationWarning>(w => w.Code == RecordCreationWarning.MappedValueDroppedCode && w.Column == "sprk_location");
+        StringOf(_creates.Should().ContainSingle().Subject.Fields, "sprk_location").Should().Be("Courtroom 4");
+        mapped.MappingWarnings.Should().BeEmpty();
 
         _creates.Clear();
         var supplied = await Service().CreateAsync(
@@ -722,13 +747,15 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     // =====================================================================================
 
     [Fact]
-    public async Task CreateAsync_ASourceColumnTheCallerCannotRead_IsNotCopied_ButTheReadableOnesAre()
+    public async Task CreateAsync_FromASourceThatIsNotTheFilingParent_ASourceColumnTheCallerCannotRead_IsNotCopied_ButTheReadableOnesAre()
     {
-        // Must fire: the app read returns sprk_location ("Courtroom 4"); field security hides it from the caller.
+        // Must fire: the app read returns sprk_location ("Courtroom 4"); field security hides it from the caller. Task 067 (C2):
+        // the mask holds for every source that is not the row's filing parent (here the event is filed under another matter).
         MatterToEventProfile();
         _callerRead.Secured.Add("sprk_location");
 
-        var outcome = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
+        var outcome = await Service().CreateAsync(
+            EventUnder(SecureMatter, mappingSource: ("sprk_matter", OrdinaryMatter)), AsCaller(), CancellationToken.None);
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         var fields = _creates.Should().ContainSingle().Subject.Fields;
@@ -750,7 +777,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     [InlineData("403")]
     [InlineData("500")]
     [InlineData("no-user-context")]
-    public async Task CreateAsync_WhenTheCallerReadOfTheSourceFails_NothingIsMapped_WithTheUniformWarning_AndTheRowIsCreated(
+    public async Task CreateAsync_FromASourceThatIsNotTheFilingParent_WhenTheCallerReadOfTheSourceFails_NothingIsMapped_WithTheUniformWarning(
         string failure)
     {
         MatterToEventProfile();
@@ -765,9 +792,11 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             case "no-user-context": _callerRead.FailWithStatus = 0; break; // no caller context (OBO unavailable)
         }
 
-        var failed = await Service().CreateAsync(EventUnder(OrdinaryMatter), AsCaller(), CancellationToken.None);
+        // Task 067 (C2): the caller column read is made for a source that is not the row's filing parent.
+        var failed = await Service().CreateAsync(
+            EventUnder(SecureMatter, mappingSource: ("sprk_matter", OrdinaryMatter)), AsCaller(), CancellationToken.None);
         var denied = await Service().CreateAsync(
-            EventUnder(OrdinaryMatter, mappingSource: ("sprk_matter", DeniedMatter)), AsCaller(), CancellationToken.None);
+            EventUnder(SecureMatter, mappingSource: ("sprk_matter", DeniedMatter)), AsCaller(), CancellationToken.None);
 
         failed.Succeeded.Should().BeTrue("a mapping failure never refuses the create: {0}", failed.Refusal?.Detail);
         _sourceReads.Should().ContainSingle("the app read happened (the probe answered Read) — and was then discarded");
@@ -784,7 +813,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     [Fact]
-    public async Task CreateAsync_ADefaultOnlyProfile_ReadsNoSource_SoMakesNoCallerRead_AndStillAppliesItsDefaults()
+    public async Task CreateAsync_ADefaultOnlyProfile_ReadsOnlyTheSourcesGateColumns_SoMakesNoCallerRead_AndStillAppliesItsDefaults()
     {
         Profile("sprk_matter", "sprk_event", Rule(null, "sprk_location", Text, Default, "Room 1"));
 
@@ -792,8 +821,11 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         StringOf(_creates.Should().ContainSingle().Subject.Fields, "sprk_location").Should().Be("Room 1");
-        _sourceReads.Should().BeEmpty();
-        _callerRead.Paths.Should().BeEmpty("nothing was read app-only, so there is nothing to mask");
+        // Task 022 fix round 2: the mapping-source rule reads whether the source is secure (its owner and flag); task 022b: and
+        // its Access Permission (a matter carries the column). Nothing else.
+        _sourceReads.Should().ContainSingle().Which.Columns.Should().BeEquivalentTo(
+            "ownerid", AccessFollowsParent.SecureFlagColumn, InheritedAccessPermission.Column);
+        _callerRead.Paths.Should().BeEmpty("no mapped source column was read app-only, so there is nothing to mask");
         outcome.MappingWarnings.Should().BeEmpty();
     }
 
@@ -1125,15 +1157,15 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
     private static FieldMappingRuleEntity Rule(
         string? sourceField, string targetField, int targetFieldType, int mappingType = Copy, string? defaultValue = null) => new()
-    {
-        Name = $"{sourceField ?? "default"} to {targetField.Trim()}",
-        SourceField = sourceField ?? string.Empty,
-        TargetField = targetField,
-        TargetFieldType = targetFieldType,
-        MappingType = mappingType,
-        DefaultValue = defaultValue,
-        IsActive = true,
-    };
+        {
+            Name = $"{sourceField ?? "default"} to {targetField.Trim()}",
+            SourceField = sourceField ?? string.Empty,
+            TargetField = targetField,
+            TargetFieldType = targetFieldType,
+            MappingType = mappingType,
+            DefaultValue = defaultValue,
+            IsActive = true,
+        };
 
     private RecordCreationService Service()
     {
@@ -1154,14 +1186,29 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         var shares = SecureChildShareWorld.SynchronizerOver(() => _shareWorld, new FakeRecordShareTable());
 
+        IRecordOwnershipResolver resolver = new JournalingResolver(_world.Resolver(null), _journal, _ownerDelay);
+        if (_forcedOwnerTeam is { } forced)
+            resolver = new ForcedOwnerResolver(resolver, forced); // task 022 fix round 2: a seeded owner answer
+
         return new RecordCreationService(
-            new JournalingResolver(_world.Resolver(null), _journal, _ownerDelay), _appOnly.Object, _sourceReader.Object,
+            resolver, _appOnly.Object, _sourceReader.Object,
             _rootFiling(), restamper, shares,
-            _scopes ?? new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _publisher,
+            _scopes ?? new ServiceCollection().AddSingleton(RecordTypeCatalog()).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _publisher,
             _logger ?? NullLogger<RecordCreationService>.Instance)
         {
             TableRules = t => _tableRules(t),
         };
+    }
+
+    /// <summary>Task 045d: the app-only record-type catalog — one active row per table, naming the table's number column.</summary>
+    private static ICommunicationDataverseService RecordTypeCatalog()
+    {
+        var catalog = new Mock<ICommunicationDataverseService>(MockBehavior.Strict);
+        catalog
+            .Setup(c => c.QueryRecordTypeRefAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, CancellationToken _) =>
+                new Entity("sprk_recordtype_ref", Guid.NewGuid()) { [RegardingRecordType.RecordNumberFieldColumn] = table + "number" });
+        return catalog.Object;
     }
 
     /// <summary>Registers a fixture pre-write rule on the event table (the invoice-family rule is not on this branch).</summary>
@@ -1176,7 +1223,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
                     (row, _) =>
                     {
                         asked.Add(row);
-                        return Task.FromResult<PreWriteRefusal?>(null);
+                        return Task.FromResult(PreWriteResult.Admit);
                     }),
             ],
         };

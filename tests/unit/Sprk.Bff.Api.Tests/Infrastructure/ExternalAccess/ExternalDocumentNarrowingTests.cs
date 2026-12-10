@@ -150,6 +150,7 @@ public sealed class ExternalDocumentNarrowingTests
     {
         var doc = ExternalDocumentNarrowing.FromWebApi(Guid.NewGuid(), new Dictionary<string, JsonElement>
         {
+            ["sprk_accesspermission"] = JsonSerializer.SerializeToElement<object?>(null), // fix round 3f: explicit null (absent is unreadable)
             ["_sprk_relatedcommunication_value"] = JsonSerializer.SerializeToElement("not-a-guid"),
         });
 
@@ -283,6 +284,8 @@ public sealed class ExternalDocumentNarrowingTests
     {
         var doc = ExternalDocumentNarrowing.FromWebApi(Guid.NewGuid(), new Dictionary<string, JsonElement>
         {
+            ["sprk_accesspermission"] = JsonSerializer.SerializeToElement<object?>(null), // fix round 3f: explicit null (absent is unreadable)
+            ["_sprk_relatedcommunication_value"] = JsonSerializer.SerializeToElement<object?>(null), // fix round 3d: explicit null (absent is unreadable)
             ["_sprk_parentdocument_value"] = JsonSerializer.SerializeToElement(42),
         });
 
@@ -897,10 +900,12 @@ public sealed class ExternalDocumentNarrowingTests
     {
         var badParent = ExternalDocumentNarrowing.FromWebApi(Guid.NewGuid(), new Dictionary<string, JsonElement>
         {
+            ["_sprk_relatedcommunication_value"] = JsonSerializer.SerializeToElement<object?>(null), // fix round 3d: explicit null (absent is unreadable)
             ["_sprk_parentdocument_value"] = JsonSerializer.SerializeToElement(42),
         });
         var badLink = ExternalDocumentNarrowing.FromWebApi(Guid.NewGuid(), new Dictionary<string, JsonElement>
         {
+            ["_sprk_parentdocument_value"] = JsonSerializer.SerializeToElement<object?>(null), // fix round 3d: explicit null (absent is unreadable)
             ["_sprk_relatedcommunication_value"] = JsonSerializer.SerializeToElement("not-a-guid"),
         });
         (await FindLink(badParent)).Unknowable.Should().Be(DocumentNarrowingReason.ParentUnreadable);
@@ -1070,6 +1075,10 @@ public sealed class ExternalDocumentNarrowingTests
                 ["sprk_communicationid"] = id.ToString(),
                 ["sprk_isinternalonly"] = internalOnly,
                 ["_sprk_communicationthread_value"] = thread?.ToString(),
+                // Task 160: the Web API answers a selected, unset choice as an explicit null (an ABSENT one hides).
+                ["sprk_accesspermission"] = null,
+                // Task 154 (R1-2): the retry marker rides in the same read; unset is an explicit null (an ABSENT one hides).
+                ["sprk_documentfilingpending"] = null,
             }));
             return id;
         }

@@ -294,6 +294,73 @@ public sealed class ExternalDeleteServiceRequestTests : IClassFixture<ExternalDe
         _fixture.Data.ServiceRequestDeletes.Should().BeEmpty();
     }
 
+    // ── 130-0 F3b: a service request follows the child rule (after the requester gate) ─────────────────────────────
+
+    [Fact(DisplayName = "130-0 F3b delete own (must fire): the requester's own request linked to another firm's invoice is the uniform denial, and nothing is probed or deleted")]
+    public async Task ARequestOfAnotherFirmsInvoice_IsTheUniformDenial_AndNothingIsDeleted()
+    {
+        var invoice = Guid.NewGuid();
+        var id = SeedRequest(Me);
+        _fixture.Data.ServiceRequestInvoices[id] = new[] { invoice };
+        _fixture.InvoiceHiding = InvoiceHidingStub.Hiding(invoice);
+        _fixture.Principal = Workforce(Me);
+
+        using var response = await Delete(id);
+
+        await ShouldBeTheUniformDenial(response);
+        _fixture.Data.Requesters.ContainsKey(id).Should().BeTrue();
+        _fixture.Data.ServiceRequestDeletes.Should().BeEmpty();
+        _fixture.Data.RelationshipProbeCalls.Should().Be(0, "the invoice rule precedes the relationship check");
+    }
+
+    [Fact(DisplayName = "130-0 F3b delete own (fault, must fire): a decision on the request's invoice that could not be made is the invoice-unreadable 503, and nothing is deleted")]
+    public async Task ARequestWhoseInvoiceDecisionFaults_Is503_AndNothingIsDeleted()
+    {
+        var invoice = Guid.NewGuid();
+        var id = SeedRequest(Me);
+        _fixture.Data.ServiceRequestInvoices[id] = new[] { invoice };
+        _fixture.InvoiceHiding = InvoiceHidingStub.Faulting();
+        _fixture.Principal = Workforce(Me);
+
+        using var response = await Delete(id);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, body);
+        ProblemCode(body).Should().Be(Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints.InvoiceUnreadableReasonCode);
+        _fixture.Data.ServiceRequestDeletes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "130-0 F3b delete own (must not fire): a request linked to an invoice the caller may see is deleted as any other")]
+    public async Task ARequestOfAVisibleInvoice_IsDeleted()
+    {
+        var invoice = Guid.NewGuid();
+        var id = SeedRequest(Me);
+        _fixture.Data.ServiceRequestInvoices[id] = new[] { invoice };
+        _fixture.InvoiceHiding = InvoiceHidingStub.NoneHidden();
+        _fixture.Principal = Workforce(Me);
+
+        using var response = await Delete(id);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        _fixture.Data.ServiceRequestDeletes.Should().Equal(id);
+    }
+
+    [Fact(DisplayName = "130-0 F3b delete own (order, must fire): another requester's linked request is the uniform denial and its invoice is never decided")]
+    public async Task AnotherRequestersLinkedRequest_AsksNoInvoiceDecision()
+    {
+        var invoice = Guid.NewGuid();
+        var id = SeedRequest(SomeoneElse);
+        _fixture.Data.ServiceRequestInvoices[id] = new[] { invoice };
+        var hiding = InvoiceHidingStub.Hiding(invoice);
+        _fixture.InvoiceHiding = hiding;
+        _fixture.Principal = Workforce(Me);
+
+        using var response = await Delete(id);
+
+        await ShouldBeTheUniformDenial(response);
+        hiding.Calls.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task NotTheRequester_WhenTheRequestHasActivity_IsStill403_NotAConflict()
     {
@@ -488,8 +555,8 @@ public sealed class ExternalDeleteServiceRequestTests : IClassFixture<ExternalDe
     [Fact]
     public void TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships()
     {
-        // The solution source is the authority: a relationship added there must be added to ServiceRequestRelations, or a
-        // delete would orphan its rows without the check noticing. Read from the repo, not from a copy of the list, and from
+        // The solution source is the authority: a relationship added there must be added to ServiceRequestRelations (or, with
+        // its reason, to NotProbedRelationships), or a delete would orphan its rows without the check noticing. Read from the repo, not from a copy of the list, and from
         // EVERY solution file (a relationship is exported under the referencing entity, or the referenced one, or as
         // ManyToMany), not just sprk_ServiceRequest.xml.
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -513,10 +580,76 @@ public sealed class ExternalDeleteServiceRequestTests : IClassFixture<ExternalDe
 
         found.UnsupportedRelationships.Should().BeEmpty(
             "ServiceRequestRelations models 1:N lookups only; a ManyToMany naming sprk_servicerequest needs its own check before delete");
-        found.OneToMany.OrderBy(x => x).Should().Equal(ServiceRequestRelations
+        Unaccounted(found.OneToMany).Should().BeEmpty(
+            "every 1:N from sprk_servicerequest is in ServiceRequestRelations (a filed child the delete probes) or named in NotProbedRelationships with its reason");
+        found.OneToMany.Where(r => !NotProbedRelationships.ContainsKey(r)).OrderBy(x => x).Should().Equal(ServiceRequestRelations
             .Select(r => r.EntityLogicalName + "." + r.LookupAttribute)
             .OrderBy(x => x));
-        found.OneToMany.Should().HaveCount(9);
+        NotProbedRelationships.Keys.Should().BeSubsetOf(found.OneToMany, "an exclusion names a relationship the solution has (no stale entry)");
+        ExclusionCascadeProblems(documents).Should().BeEmpty(
+            "an unprobed relationship must not block the delete: with Restrict the platform refuses a delete the probe allowed");
+        found.OneToMany.Should().HaveCount(10);
+    }
+
+    /// <summary>Each <see cref="NotProbedRelationships"/> entry whose solution relationship is not CascadeDelete=RemoveLink.</summary>
+    private static IReadOnlyList<string> ExclusionCascadeProblems(IEnumerable<System.Xml.Linq.XDocument> documents) =>
+        documents.SelectMany(d => d.Descendants("EntityRelationship"))
+            .Where(r => string.Equals(((string?)r.Element("ReferencedEntityName"))?.Trim(), "sprk_servicerequest", StringComparison.OrdinalIgnoreCase))
+            .Select(r => (Key: (((string?)r.Element("ReferencingEntityName")) ?? "").Trim().ToLowerInvariant()
+                               + "." + (((string?)r.Element("ReferencingAttributeName")) ?? "").Trim().ToLowerInvariant(),
+                          Cascade: ((string?)r.Element("CascadeDelete"))?.Trim()))
+            .Where(r => NotProbedRelationships.ContainsKey(r.Key) && !string.Equals(r.Cascade, "RemoveLink", StringComparison.Ordinal))
+            .Select(r => $"{r.Key} has CascadeDelete={r.Cascade ?? "(none)"}")
+            .ToList();
+
+    /// <summary>
+    /// The 1:N relationships from <c>sprk_servicerequest</c> the delete deliberately does NOT probe, each with its reason. Kept
+    /// out of <see cref="ExternalDataService.ServiceRequestRelations"/> because that list also feeds RecordFamilyEdges,
+    /// SecureChildReconciler and RecordOwnershipResolver.FilingParentOf, which would treat the row as a filed child.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> NotProbedRelationships = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        // ISS-069 (#3753), owner decision 2026-12-05: a request with an intake run must stay deletable.
+        ["sprk_processingjob.sprk_servicerequest"] =
+            "an intake run is processing history, not a filed child; the relationship is RemoveLink, so the delete succeeds and the run is kept, unlinked",
+    };
+
+    /// <summary>The scanned 1:N relationships that are neither probed by the delete nor named as an exclusion.</summary>
+    private static IReadOnlyList<string> Unaccounted(IEnumerable<string> oneToMany) =>
+        oneToMany
+            .Where(r => !NotProbedRelationships.ContainsKey(r)
+                        && !ServiceRequestRelations.Any(l => l.EntityLogicalName + "." + l.LookupAttribute == r))
+            .OrderBy(r => r, StringComparer.Ordinal)
+            .ToList();
+
+    [Fact]
+    public void TheExclusion_CoversOnlyTheNamedRelationship_ANewOneStillFails()
+    {
+        const string run = @"<EntityRelationship Name=""sprk_servicerequest_processingjob_servicerequest"">
+            <EntityRelationshipType>OneToMany</EntityRelationshipType>
+            <ReferencingEntityName>sprk_ProcessingJob</ReferencingEntityName>
+            <ReferencedEntityName>sprk_ServiceRequest</ReferencedEntityName>
+            <ReferencingAttributeName>sprk_ServiceRequest</ReferencingAttributeName>
+            <CascadeDelete>RemoveLink</CascadeDelete></EntityRelationship>";
+
+        // Must not fire: the named exclusion.
+        Unaccounted(FindServiceRequestParentRelationships(new[] { Doc(run) }).OneToMany).Should().BeEmpty();
+
+        // Must fire: a new relationship in neither the list nor the exclusion, beside the excluded one.
+        Unaccounted(FindServiceRequestParentRelationships(new[] { Doc(run + OneToManyFromRequest) }).OneToMany)
+            .Should().Equal("sprk_widget.sprk_regardingservicerequest");
+
+        // Must fire: another lookup on the processing job (the exclusion is one column, not the table).
+        Unaccounted(FindServiceRequestParentRelationships(new[] { Doc(run.Replace("sprk_ServiceRequest</ReferencingAttributeName>", "sprk_OtherRequest</ReferencingAttributeName>", StringComparison.Ordinal)) }).OneToMany)
+            .Should().Equal("sprk_processingjob.sprk_otherrequest");
+
+        NotProbedRelationships.Keys.Should().NotIntersectWith(
+            ServiceRequestRelations.Select(r => r.EntityLogicalName + "." + r.LookupAttribute), "an exclusion is never also probed");
+
+        // Cascade pin: must not fire on RemoveLink; must fire when the excluded relationship goes back to Restrict.
+        ExclusionCascadeProblems(new[] { Doc(run) }).Should().BeEmpty();
+        ExclusionCascadeProblems(new[] { Doc(run.Replace(">RemoveLink<", ">Restrict<", StringComparison.Ordinal)) })
+            .Should().Equal("sprk_processingjob.sprk_servicerequest has CascadeDelete=Restrict");
     }
 
     // Must-fire / must-not-fire controls for the scan above, on injected documents (a relationship exported under the

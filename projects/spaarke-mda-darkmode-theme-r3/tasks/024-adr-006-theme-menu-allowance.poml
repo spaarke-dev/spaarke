@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="024" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>ADR-006 revision 2.2: theme-menu allowance</title>
+    <phase>2 Theme module</phase>
+    <gate>none: merges in the same PR as task 020</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation-only, but carries explicit ADR constraints (an owner-approved ADR-006 amendment, root CLAUDE.md §6.5 Path B)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>ADR-amendment authoring: the wording sets a binding rule for every ribbon script</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary); must merge in the same PR as task 020</parallel-reason>
+    <deps>none</deps>
+    <tags>ribbon</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write ADR-006 revision 2.2 (owner-approved, Path B) in its concise and full forms: a named allowance for `sprk_ThemeMenu.js` to save the user's Light/Dark preference and reload the model-driven app shell. Nothing else changes in ADR-006 in this task. It merges in the same PR as task 020.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke ADR authoring and the root CLAUDE.md §6.5 amendment path.</role>
+  <goal>Both ADR-006 files carry a dated revision 2.2 that names `sprk_ThemeMenu.js` and allows exactly the preference save and shell reload listed below; every other ribbon script stays invocation-only, with no business logic and no remote calls. The form-host allowance is not written here (task 062, revision 2.3).</goal>
+
+  <context>
+    <background>Spec ADR Tensions row 2 (Path B), FR-23; owner chose the split 2026-11-29 (`notes/decisions.md#adr-006`, spec Owner Clarifications "ADR-006 timing"). Tasks 020, 021 and 022 change `sprk_ThemeMenu.js` save and reload behaviour, so the allowance must merge with or before the first of them (020). The prior amendment, revision 2.1 (2026-10-08, form-event scripts), is the shape to copy: an Exceptions rule with listed limits, a MUST/MUST NOT edit in the concise file, a status-line note and a Revision History row.</background>
+    <relevant-files>
+      <file role="modify">.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file role="modify">docs/adr/ADR-006-prefer-pcf-over-webresources.md</file>
+      <file role="modify">.claude/adr/INDEX.md (ADR-006 status cell: amended date)</file>
+      <file role="canonical-reference">docs/adr/ADR-006-prefer-pcf-over-webresources.md (Exceptions rule 2 and Revision History 2.1)</file>
+      <file role="canonical-reference">src/client/webresources/js/sprk_ThemeMenu.js</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/tasks/020-remove-auto-one-resolution-rule.poml, 021-theme-sync-in-usetheme.poml, 022-single-url-flag-routine.poml (what the script will do)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">Same PR: this task's files ride with 020's code</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-006">The allowance names `sprk_ThemeMenu.js` only (source and its SpaarkeMaster mirror). It permits exactly: (a) reading and writing the `spaarke-theme` choice and its change stamp in `localStorage`; (b) saving the choice to the current user's `sprk_userpreference` theme row through `Xrm.WebApi`, its only remote call; (c) reloading the top-level model-driven app window with the theme URL flag, through a hand-synced copy of the shared routine kept equal by a parity test (FR-12); (d) swapping the `src` of the Spaarke logo image in the app header between the two Spaarke logo web resources (black for Light, white for Dark; FR-26), failing quietly if the image is not found. It grants nothing to any other script.</constraint>
+    <constraint source="ADR-006">Both ADR files still state that every other ribbon script is invocation-only, with no business logic and no remote calls. Ribbon-script rule 1 is otherwise unchanged in this task; the form-host wording is task 062's.</constraint>
+    <constraint source="ADR-050">Apart from item (d), the allowance permits no CSS or DOM change to platform chrome: no styles, no other elements, no attributes other than the logo image's `src`. Item (d) names `Spaarke.Theme.updateLogo` and `initLogo` (owner, 2026-11-29, `notes/decisions.md#logo`).</constraint>
+    <constraint source="project">The repo is public: the revision row names "Spaarke Engineering" and this project, never people; the text states rules, not weaknesses.</constraint>
+    <constraint source="project">Keep the concise file around its current length (about 120 lines).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>docs/adr/ADR-006-prefer-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (ADR Tensions, FR-11, FR-12, FR-23)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md</file>
+    </files>
+    <patterns>
+      <pattern name="Prior ADR-006 amendment" location="docs/adr/ADR-006-prefer-pcf-over-webresources.md">Exceptions rule 2 and Revision History 2.1 (2026-10-08): copy the structure, limits list and row format.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read `sprk_ThemeMenu.js` and tasks 020–022 and 025 to confirm the script's behaviour after them matches allowance items (a)–(d). If it needs anything more, follow the escalation.</step>
+    <step order="2">Full ADR (docs/adr): add an Allowed Web Resources row and an Exceptions rule for the theme menu with the (a)–(d) limits, plus "plain ES5, framework-free; covered by jest tests including the parity test; no other DOM or chrome changes"; add Revision History 2.2 (date, Path B, owner-approved, spaarke-mda-darkmode-theme-r3); add the theme menu to AI-Directed Coding Guidance in one line.</step>
+    <step order="3">Concise ADR (.claude/adr): update the status line and Last Updated; change the MUST NOT on ribbon business logic to "except the named theme-menu allowance (revision 2.2)"; add a two-line amendment note pointing to the full ADR.</step>
+    <step order="4">Update the ADR-006 cell in `.claude/adr/INDEX.md`. Run `scripts/quality/Test-InstructionPaths.ps1` if present.</step>
+    <step order="5">Record in the task notes the PR that carries this task and task 020.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If tasks 020–022 need `sprk_ThemeMenu.js` to do more than items (a)–(c), STOP and output 🔔 ADR Conflict — Resolution Required: the owner approved only the save and reload.</trigger>
+    <trigger>If task 025 needs the logo swap to change anything other than the logo image's `src`, STOP and escalate: item (d) allows nothing more.</trigger>
+    <trigger>If task 020's PR is about to merge without these files, STOP: no change to `sprk_ThemeMenu.js` behaviour merges before revision 2.2.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">.claude/adr/ADR-006-pcf-over-webresources.md</output>
+    <output type="docs">docs/adr/ADR-006-prefer-pcf-over-webresources.md</output>
+    <output type="docs">.claude/adr/INDEX.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Both ADR-006 files contain revision 2.2, dated, citing Path B, owner approval and this project, and describe the same allowance with the same (a)–(d) limits.</criterion>
+    <criterion testable="true">The allowance names `sprk_ThemeMenu.js` and no other script, and its only remote call is the `sprk_userpreference` save through `Xrm.WebApi`.</criterion>
+    <criterion testable="true">Negative: both files still state that every other ribbon script is invocation-only with no business logic and no remote calls.</criterion>
+    <criterion testable="true">Negative: apart from the logo image's `src` (item d), neither file allows CSS or DOM changes to platform chrome, and neither mentions the form-level wizard host (task 062).</criterion>
+    <criterion testable="true">The changed files merge in the same PR as task 020; no person is named in any of them.</criterion>
+  </acceptance-criteria>
+
+  <notes>Revision 2.3 (the form-level wizard host, ADR Tensions row 1) is task 062 and follows spike A; if spike A fails, 2.2 stands alone. Task 051 owns the other FR-23 docs. Owner decision: notes/decisions.md#adr-006.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Main session only: sub-agents cannot write to .claude/.</protocol>
+  </execution>
+</task>

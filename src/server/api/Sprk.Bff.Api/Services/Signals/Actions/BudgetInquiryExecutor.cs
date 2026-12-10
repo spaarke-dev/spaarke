@@ -2,10 +2,13 @@ using System.Text.Json;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Handlers.Dataverse;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.RecordCreation;
 
 namespace Sprk.Bff.Api.Services.Signals.Actions;
@@ -18,8 +21,11 @@ namespace Sprk.Bff.Api.Services.Signals.Actions;
 /// <param name="Body">Email body, as the human edited and confirmed it in the wizard.</param>
 /// <param name="Confirmed">True only when the wizard's Confirm step ran (D-52). Anything else makes the executor do nothing.</param>
 /// <param name="OutsideFirmId">The outside firm (<c>sprk_organization</c>) the inquiry is to. Only the caller knows which of the matter's two firm slots it is; it is written to <c>sprk_regardingorganization</c> so the disposition is queryable per outside firm.</param>
+/// <param name="Cc">Task 190 (D-222): copied recipients, optional. Sent on the email's Cc line and recorded on <c>sprk_communication.sprk_cc</c>.</param>
+/// <param name="Bcc">Task 190 (D-222): blind-copied recipients, optional. Sent as Bcc only (never in To, Cc, the subject, the body or a link line) and recorded on <c>sprk_communication.sprk_bcc</c>.</param>
 public sealed record BudgetInquiryRequest(
-    Guid MatterId, IReadOnlyList<string> To, string Subject, string Body, bool Confirmed, Guid? OutsideFirmId = null);
+    Guid MatterId, IReadOnlyList<string> To, string Subject, string Body, bool Confirmed, Guid? OutsideFirmId = null,
+    IReadOnlyList<string>? Cc = null, IReadOnlyList<string>? Bcc = null);
 
 /// <summary>How an Inquiry execution ended. The commit route records this in the Decision Record's step list.</summary>
 public enum BudgetInquiryOutcome
@@ -32,21 +38,66 @@ public enum BudgetInquiryOutcome
     Invalid,
     /// <summary>Nothing was written or sent: the caller lacks Create on the service request or AppendTo on the matter.</summary>
     Refused,
-    /// <summary>Dataverse failed creating the service request; nothing was sent.</summary>
+    /// <summary>DI-183 (#3356): the create was refused BEFORE anything was written (the service's check or owner decision faulted:
+    /// <see cref="RecordCreationRefusalKind.Unavailable"/>, or no request or service to create with), so no row exists and nothing was
+    /// sent. The action executor answers it as a check that could not be run (<see cref="DecisionExec.CheckFault"/>), not as a failed write.</summary>
     CreateFailed,
-    /// <summary>The service request WAS created but the email was not sent; <see cref="BudgetInquiryResult.ServiceRequestId"/> says which.</summary>
+
+    /// <summary>DI-183 (#3356): the create FAULTED after it may have landed (a 5xx, a timeout, a transport fault), so the service request
+    /// MAY exist. <see cref="BudgetInquiryResult.ServiceRequestId"/> is the id the create was sent with; nothing was sent. Never resumable:
+    /// the person checks for the row first.</summary>
+    CreateOutcomeUnknown,
+    /// <summary>The service request WAS created but the email was not sent; <see cref="BudgetInquiryResult.ServiceRequestId"/> says which.
+    /// Ontology task 191 (D-223): DEFINITELY not sent (<see cref="BudgetInquiryExecutor.DefinitelyNotSent"/>), so sending it once more
+    /// cannot deliver it twice.</summary>
     SendFailed,
+
+    /// <summary>Ontology task 191 (D-223): the service request WAS created and the email MAY have gone out (a 5xx, a 408, a timeout, a
+    /// cancellation or a transport fault after the request left, or any failure that cannot be placed before the send). Only the
+    /// person decides whether it is sent again.</summary>
+    SendOutcomeUnknown,
 }
 
 /// <summary>The executor's answer. <see cref="ServiceRequestId"/> is set whenever a row was written, even when the send failed.</summary>
+/// <param name="ArchivalWarning">Ontology task 176 (D-216): set on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose email was sent
+/// but NOT archived as .eml (the communication core's <c>ArchivalWarning</c>, for example the matter's container could not be
+/// resolved). Server-side text: it can carry an exception message, so it is logged by id and never shown to the caller.</param>
+/// <param name="RepliesNotTracked">DI-195 (#3617): true on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose reply cannot be filed:
+/// the sender's own mailbox is not one Spaarke polls and no single intake mailbox exists to copy the reply to.</param>
+/// <param name="ReplyRoutingNotChecked">DI-195 (#3617): true on a <see cref="BudgetInquiryOutcome.Sent"/> inquiry whose reply routing could not
+/// be checked (the account or caller reads faulted or timed out), so whether the reply will be filed is not known.</param>
 public sealed record BudgetInquiryResult(
     BudgetInquiryOutcome Outcome,
     Guid? ServiceRequestId = null,
     Guid? CommunicationId = null,
-    string? Error = null)
+    string? Error = null,
+    string? ArchivalWarning = null,
+    bool RepliesNotTracked = false,
+    bool ReplyRoutingNotChecked = false)
 {
     public bool Succeeded => Outcome == BudgetInquiryOutcome.Sent;
 }
+
+/// <summary>What <see cref="InquiryEmailSender.SendAsync"/> hands back: the tracked communication and the core's archival warning.</summary>
+/// <param name="CommunicationId">The <c>sprk_communication</c> id when the core tracked one.</param>
+/// <param name="ArchivalWarning">The core's <c>ArchivalWarning</c>: the email went out but the .eml was not archived (D-216).</param>
+/// <param name="RepliesNotTracked">DI-195 (#3617): the email went out, but no mailbox Spaarke reads will receive a reply to it.</param>
+/// <param name="ReplyRoutingNotChecked">DI-195 (#3617): the email went out, but the check of where a reply goes faulted or timed out.</param>
+public sealed record InquirySendResult(
+    Guid? CommunicationId, string? ArchivalWarning = null, bool RepliesNotTracked = false, bool ReplyRoutingNotChecked = false);
+
+/// <summary>DI-195 (#3617): where a reply to the inquiry goes. <paramref name="ReplyTo"/> is null for no Reply-To header.</summary>
+/// <param name="ReplyTo">The Reply-To addresses (the sender's mailbox, then the intake), or null for none.</param>
+/// <param name="RepliesNotTracked">No mailbox Spaarke reads will receive the reply.</param>
+/// <param name="NotChecked">The check faulted or timed out; the send proceeds unchanged.</param>
+internal sealed record InquiryReplyRouting(IReadOnlyList<string>? ReplyTo, bool RepliesNotTracked, bool NotChecked = false)
+{
+    /// <summary>No Reply-To and nothing to say: the sender's mailbox is collected, or the check does not apply.</summary>
+    internal static readonly InquiryReplyRouting Unchanged = new(null, false);
+}
+
+/// <summary>DI-195 (#3617): the send request as it goes to the communication core, with the routing it carries.</summary>
+internal sealed record PreparedInquirySend(SendCommunicationRequest Send, InquiryReplyRouting Routing);
 
 /// <summary>
 /// The inquiry email send: <see cref="CommunicationService.SendAsync"/> as the signed-in user (OBO), the same core
@@ -54,19 +105,177 @@ public sealed record BudgetInquiryResult(
 /// for the Graph boundary, the <see cref="CommunicationService"/> precedent.
 /// </summary>
 /// <remarks>Task 160 (D-181): <paramref name="facts"/> adds, at send time, the record link chosen by recipient and the record's name for the
-/// footer. Optional so the test seams that build a sender without it keep working; DI always supplies it.</remarks>
-public class InquiryEmailSender(CommunicationService communication, IHttpContextAccessor http, InquiryRecordFacts? facts = null)
+/// footer. Optional so the test seams that build a sender without it keep working; DI always supplies it.
+/// <para>DI-195 (#3617): <paramref name="accounts"/> and <paramref name="user"/> add, at send time, the check that a reply will reach a
+/// mailbox Spaarke polls (<see cref="ResolveReplyRoutingAsync"/>): the caller's own mailbox address is read as the caller, the receive-enabled
+/// accounts as the BFF. Optional like <paramref name="facts"/>: without either, the send is exactly what it was.</para></remarks>
+public class InquiryEmailSender(
+    CommunicationService communication, IHttpContextAccessor http, InquiryRecordFacts? facts = null,
+    CommunicationAccountService? accounts = null, ILogger<InquiryEmailSender>? logger = null, IDataverseUserClient? user = null)
 {
     /// <summary>Sends the inquiry email, associated with the matter and the service request. Throws on failure.</summary>
-    /// <returns>The <c>sprk_communication</c> id when the core tracked one.</returns>
-    public virtual async Task<Guid?> SendAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
+    /// <returns>The <c>sprk_communication</c> id when the core tracked one, and the core's archival warning (D-216: the send is
+    /// archived as .eml, and an archive that failed must not vanish).</returns>
+    /// <remarks>Ontology task 191 (D-223): a failure before the communication core is called (no request, the record facts, the
+    /// send request itself) throws <see cref="InquiryEmailNotSentException"/>: nothing was handed to the core, so nothing was sent.</remarks>
+    public virtual async Task<InquirySendResult> SendAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
     {
-        var context = http.HttpContext
-            ?? throw new InvalidOperationException("The inquiry email is sent as the signed-in user and needs an HTTP request.");
+        HttpContext context;
+        PreparedInquirySend prepared;
+        try
+        {
+            context = http.HttpContext
+                ?? throw new InvalidOperationException("The inquiry email is sent as the signed-in user and needs an HTTP request.");
+            prepared = await PrepareAndRouteAsync(request, serviceRequestId, context.User, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            throw new InquiryEmailNotSentException(ex);
+        }
 
+        var response = await communication.SendAsync(prepared.Send, context, ct).ConfigureAwait(false);
+        return ResultOf(response, prepared.Routing);
+    }
+
+    /// <summary>DI-195 (#3617): what the sender hands back: the core's answer and the routing the send went out with.</summary>
+    internal static InquirySendResult ResultOf(SendCommunicationResponse response, InquiryReplyRouting routing) =>
+        new(response.CommunicationId, response.ArchivalWarning, routing.RepliesNotTracked, routing.NotChecked);
+
+    /// <summary>
+    /// DI-195 (#3617): <see cref="PrepareAsync"/> plus the reply routing, exactly as <see cref="SendAsync"/> hands them to the communication
+    /// core: the returned request carries the Reply-To the routing chose (none when it chose none). Its own method so a test reaches the real
+    /// wiring without a Graph send.
+    /// </summary>
+    internal async Task<PreparedInquirySend> PrepareAndRouteAsync(
+        BudgetInquiryRequest request, Guid serviceRequestId, System.Security.Claims.ClaimsPrincipal caller, CancellationToken ct)
+    {
         var send = await PrepareAsync(request, serviceRequestId, ct).ConfigureAwait(false);
-        var response = await communication.SendAsync(send, context, ct).ConfigureAwait(false);
-        return response.CommunicationId;
+        var routing = await ResolveReplyRoutingAsync(caller, request.MatterId, serviceRequestId, ct).ConfigureAwait(false);
+        if (routing.ReplyTo is not null)
+            send = send with { ReplyTo = routing.ReplyTo };
+        return new PreparedInquirySend(send, routing);
+    }
+
+    /// <summary>The longest the routing reads (accounts, then the caller's own mailbox address) may take before the check counts as not run.</summary>
+    internal static readonly TimeSpan RoutingReadTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// DI-195 (#3617): the inquiry is sent as the signed-in user, so the firm's reply lands in THAT user's mailbox, and inbound capture
+    /// reads only the receive-enabled communication accounts. When none of the caller's addresses (the sign-in claims, then their own
+    /// <c>systemuser.internalemailaddress</c>) is one of them, the reply is never filed and the inquiry never resolves. Then the reply
+    /// also goes to the intake: the ONE receive-enabled account that is the default sender, is really a Shared account (the column was
+    /// set, not defaulted) and monitors the Inbox. Reply-To is then the caller's <c>internalemailaddress</c> and the intake. With none,
+    /// or more than one, nothing is guessed: no Reply-To and <see cref="InquiryReplyRouting.RepliesNotTracked"/>. Never blocks or fails
+    /// the send: a fault or timeout (<see cref="RoutingReadTimeout"/>) leaves it as it was and is flagged
+    /// <see cref="InquiryReplyRouting.NotChecked"/>; only the caller's own cancellation propagates. Logs ids only, never an address.
+    /// </summary>
+    internal async Task<InquiryReplyRouting> ResolveReplyRoutingAsync(
+        System.Security.Claims.ClaimsPrincipal principal, Guid matterId, Guid serviceRequestId, CancellationToken ct, TimeSpan? timeout = null)
+    {
+        // The core refuses a caller with no resolvable address itself (USER_EMAIL_NOT_FOUND); without the services this is the old send.
+        if (accounts is null || user is null || string.IsNullOrWhiteSpace(CommunicationService.ResolveUserEmail(principal)))
+            return InquiryReplyRouting.Unchanged;
+
+        ct.ThrowIfCancellationRequested();
+        // Unlinked from the caller's token on purpose: a timeout is a fault of the check (flagged), never a cancellation.
+        using var limit = new CancellationTokenSource(timeout ?? RoutingReadTimeout);
+        try
+        {
+            var receiving = await accounts.QueryReceiveEnabledAccountsStrictAsync(limit.Token).ConfigureAwait(false);
+            // Collected = read at its Inbox, where a reply lands: an account monitoring another folder does not capture the reply (Codex P2 on #3625).
+            var collected = receiving.Where(MonitorsInbox)
+                .Select(a => ApExportDeliveryService.MailboxKey(a.EmailAddress)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            bool IsCollected(string? address) => ApExportDeliveryService.MailboxKey(address) is { } key && collected.Contains(key);
+
+            if (ClaimedAddresses(principal).Any(IsCollected))
+                return InquiryReplyRouting.Unchanged;
+
+            // The caller's real mailbox: the sign-in name may not be deliverable, so Reply-To never takes it from a claim.
+            var mailbox = await ReadOwnMailboxAsync(principal, limit.Token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(mailbox))
+            {
+                logger?.LogWarning(
+                    "Budget inquiry reply routing not checked (the caller's mailbox address could not be read); sending without a Reply-To | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                    serviceRequestId, matterId);
+                return new InquiryReplyRouting(null, false, NotChecked: true);
+            }
+
+            mailbox = mailbox.Trim();
+            if (IsCollected(mailbox))
+                return InquiryReplyRouting.Unchanged;
+
+            var defaultSenders = (await accounts.QuerySendEnabledAccountsStrictAsync(limit.Token).ConfigureAwait(false))
+                .Where(a => a.IsDefaultSender)
+                .Select(a => a.Id)
+                .ToHashSet();
+            var intakes = receiving
+                .Where(a => defaultSenders.Contains(a.Id)
+                    && a.AccountTypeIsSet && a.AccountType == AccountType.SharedAccount
+                    && MonitorsInbox(a)
+                    && !string.IsNullOrWhiteSpace(a.EmailAddress))
+                .ToList();
+
+            if (intakes.Count != 1)
+            {
+                logger?.LogWarning(
+                    "Budget inquiry replies will not be tracked: the sender's mailbox is not monitored and {Candidates} intake mailbox(es) qualify | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                    intakes.Count, serviceRequestId, matterId);
+                return new InquiryReplyRouting(null, true);
+            }
+
+            logger?.LogInformation(
+                "Budget inquiry Reply-To set to the sender and the intake mailbox; the sender's mailbox is not monitored | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                serviceRequestId, matterId);
+            return new InquiryReplyRouting([mailbox, intakes[0].EmailAddress.Trim()], false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger?.LogWarning(ex,
+                "Budget inquiry reply routing not checked (a read faulted or timed out); sending without a Reply-To | ServiceRequestId: {ServiceRequestId}, MatterId: {MatterId}",
+                serviceRequestId, matterId);
+            return new InquiryReplyRouting(null, false, NotChecked: true);
+        }
+    }
+
+    /// <summary>The addresses the sign-in token carries for the caller: the email claim and the sign-in name.</summary>
+    private static IEnumerable<string> ClaimedAddresses(System.Security.Claims.ClaimsPrincipal principal) =>
+        new[]
+        {
+            principal.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value,
+            principal.FindFirst("email")?.Value,
+            principal.FindFirst("preferred_username")?.Value,
+        }.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a!);
+
+    /// <summary>
+    /// Whether the account's mailbox is read at its Inbox: the rule inbound capture reads it by (<c>GraphSubscriptionManager</c>,
+    /// <c>InboundPollingBackupService</c>): a null folder is "Inbox", anything else is used as the folder name as given.
+    /// </summary>
+    private static bool MonitorsInbox(CommunicationAccount account) =>
+        string.Equals(account.MonitorFolder ?? "Inbox", "Inbox", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The caller's own <c>systemuser.internalemailaddress</c>, read AS THE CALLER and filtered on their Entra object id (enabled users only, issue #1576): one row with a
+    /// non-blank address, or null (no oid, a refused read, no row, several rows, a blank address).
+    /// </summary>
+    private async Task<string?> ReadOwnMailboxAsync(System.Security.Claims.ClaimsPrincipal principal, CancellationToken ct)
+    {
+        if (CallerResolution.ResolveObjectIdGuid(principal) is not { } oid || oid == Guid.Empty)
+            return null;
+
+        var response = await user!.GetAsync(
+            $"systemusers?$select=internalemailaddress&$filter=azureactivedirectoryobjectid eq {oid:D} and isdisabled eq false&$top=2", ct).ConfigureAwait(false);
+        if (!response.IsSuccess
+            || response.Body is not { } body
+            || !body.TryGetProperty("value", out var rows)
+            || rows.ValueKind != JsonValueKind.Array
+            || rows.GetArrayLength() != 1
+            || !rows[0].TryGetProperty("internalemailaddress", out var address)
+            || address.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        return address.GetString();
     }
 
     /// <summary>
@@ -76,9 +285,12 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
     internal async Task<SendCommunicationRequest> PrepareAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
     {
         // The commit route sets MatterId only for a matter core, so the inquiry's core record is always that matter.
+        // Task 190 (D-222): the record link is chosen on To only (a Bcc must not add an "External recipients" line that reveals a hidden
+        // recipient), but the record's NAME goes to every recipient, so the label is decided over To, Cc and Bcc.
+        var everyone = (request.To ?? []).Concat(request.Cc ?? []).Concat(request.Bcc ?? []).ToArray();
         var extras = facts is null
             ? null
-            : await facts.ResolveAsync(BudgetInquiryExecutor.MatterTable, request.MatterId, request.To ?? [], ct).ConfigureAwait(false);
+            : await facts.ResolveAsync(BudgetInquiryExecutor.MatterTable, request.MatterId, request.To ?? [], everyone, ct).ConfigureAwait(false);
         return Build(request, serviceRequestId, extras);
     }
 
@@ -88,8 +300,9 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
     /// <c>sprk_communication.sprk_regardingservicerequest</c>, so a reply links to the inquiry through the association
     /// ladder and the footer names the inquiry. Chosen over a follow-up PATCH of
     /// <c>sprk_servicerequest.sprk_regardingcommunication</c> because that is a second write that could fail AFTER the
-    /// email went out. The matter stays reachable through <c>sprk_servicerequest.sprk_regardingmatter</c> and is still the
-    /// second association (counted, not mapped). Plain text: the wizard's body is plain text.
+    /// email went out. Ontology task 176 (D-216): the matter is the second association AND is written as
+    /// <c>sprk_regardingmatter</c> (<see cref="CommunicationAssociation.AlsoRegarding"/>), so the email sits in the matter's thread
+    /// and takes its access; it is internal-only and archived as .eml. Plain text: the wizard's body is plain text.
     /// <para>Task 160 (D-181; owner 2026-10-23): the service request's <c>EntityName</c> names the RECORD, "{core name} ({core number})"
     /// with no "Budget inquiry:" prefix (the subject already says so), because it is both the footer's record reference and
     /// <c>sprk_communication.sprk_regardingrecordname</c>. When the record's name could not be read it is the inquiry's own name (its
@@ -101,14 +314,28 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
         if (to.Length == 0)
             throw new ArgumentException("An inquiry email needs at least one recipient.", nameof(request));
 
+        // Task 190 (D-222): Cc and Bcc are optional. An address already in To is not repeated in Cc or Bcc, and one in Cc is not repeated in
+        // Bcc (any case), so a recipient gets one copy. Empty means null, so a To-only inquiry builds exactly the request it always did.
+        var cc = CleanCopies(request.Cc, to);
+        var bcc = CleanCopies(request.Bcc, [.. to, .. cc]);
+
         var lines = extras?.LinkLines ?? [];
         return new SendCommunicationRequest
         {
             To = to,
+            Cc = cc.Length > 0 ? cc : null,
+            Bcc = bcc.Length > 0 ? bcc : null,
             Subject = request.Subject,
             Body = lines.Count > 0 ? $"{request.Body}\n\n{string.Join("\n", lines)}" : request.Body,
             BodyFormat = BodyFormat.PlainText,
             SendMode = SendMode.User,
+            // Ontology task 176 (D-216): archived as .eml and internal-only.
+            ArchiveToSpe = true,
+            IsInternalOnly = true,
+            // Review round 2, item 7: the new matter thread is created Private, so a follow-up posted into it stays internal.
+            CreateThreadPrivate = true,
+            // ISS-010 part E (#3184): the thread, archive, enrichment, participant index and arrived steps run in the CommunicationPostSend job.
+            DeferPostSend = true,
             Associations =
             [
                 new CommunicationAssociation
@@ -117,11 +344,32 @@ public class InquiryEmailSender(CommunicationService communication, IHttpContext
                     EntityId = serviceRequestId,
                     EntityName = extras?.RecordLabel ?? InquiryRecordFacts.RecordLabel(request.Subject, null),
                 },
-                new CommunicationAssociation { EntityType = "sprk_matter", EntityId = request.MatterId },
+                // D-216: filed under the matter too (its thread, its access), not only counted.
+                new CommunicationAssociation { EntityType = "sprk_matter", EntityId = request.MatterId, AlsoRegarding = true },
             ],
         };
     }
+
+    /// <summary>Trimmed, de-duplicated (any case) addresses of a copy line, without any address in <paramref name="already"/>.</summary>
+    private static string[] CleanCopies(IReadOnlyList<string>? addresses, IReadOnlyCollection<string> already) =>
+        (addresses ?? [])
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .Select(a => a.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(a => !already.Contains(a, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
 }
+
+/// <summary>Ontology task 191 (D-223): the inquiry email failed BEFORE it was handed to the communication core, so it was not sent.
+/// <see cref="BudgetInquiryExecutor.DefinitelyNotSent"/> reads this marker; the cause is the inner exception.</summary>
+internal sealed class InquiryEmailNotSentException(Exception inner)
+    : Exception("The inquiry email was not handed to the communication core.", inner);
+
+/// <summary>Task 240: the inquiry's read of the matter's record type threw in <see cref="BudgetInquiryExecutor.ExecuteAsync"/>, before the
+/// service request was created, so nothing was written. <see cref="DecisionActionExecutors"/>' inquiry executor answers it as a check that
+/// could not be run; the cause is the inner exception.</summary>
+internal sealed class InquiryCheckFaultException(Exception inner)
+    : Exception("The inquiry could not be checked before it was created.", inner);
 
 /// <summary>
 /// The Inquiry (spec FR-36; task 070): creates a <c>sprk_servicerequest</c> with direction Outbound AS THE CALLER and
@@ -143,6 +391,15 @@ public sealed class BudgetInquiryExecutor(
     ILogger<BudgetInquiryExecutor> logger)
 {
     public const string ActionCode = "send-budget-inquiry";
+
+    /// <summary>Commit warning (D-216): the inquiry email went out but was not archived as .eml. A fixed code; the client words it.</summary>
+    internal const string EmailNotArchivedWarning = "inquiry_email_not_archived";
+
+    /// <summary>Commit warning (DI-195, #3617): the inquiry email went out, but no mailbox Spaarke reads will receive the reply. A fixed code; the client words it.</summary>
+    internal const string RepliesNotTrackedWarning = "inquiry_replies_not_tracked";
+
+    /// <summary>Commit warning (DI-195, #3617): the inquiry email went out, but the check of where its reply goes faulted or timed out. A fixed code; the client words it.</summary>
+    internal const string ReplyRoutingNotCheckedWarning = "inquiry_reply_routing_not_checked";
     internal const string Table = "sprk_servicerequest";
     /// <summary>sprk_servicerequest.sprk_direction: Outbound (task 001).</summary>
     internal const int DirectionOutbound = 100000001;
@@ -258,7 +515,17 @@ public sealed class BudgetInquiryExecutor(
         if (Validate(request) is { } invalid)
             return invalid;
 
-        var typed = await ResolveMatterTypeAsync(ct).ConfigureAwait(false);
+        (Guid TypeId, BudgetInquiryResult? Refusal) typed;
+        try
+        {
+            typed = await ResolveMatterTypeAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Task 240: a read, before the create: nothing is written. Marked so the action executor can tell it from a fault in the create.
+            throw new InquiryCheckFaultException(ex);
+        }
+
         if (typed.Refusal is not null)
             return typed.Refusal;
 
@@ -268,24 +535,49 @@ public sealed class BudgetInquiryExecutor(
         // check, the owner, the I-1 stamp and the post-create steps are the service's). Resolved from the request's services,
         // as DecisionRouteCores.CreateChildAsync does: the service is internal and this executor's constructor is public.
         // No request (or no service) creates nothing (NFR-01, no fallback); the email below needs the request too.
+        // DI-183 (#3356): the id is chosen HERE, before the create is sent (as revise-budget chooses its revision id), so a create that
+        // faults or times out after Dataverse committed it can still be named.
+        var chosenId = FreshRecordId.Create(); // one per create: the create is an upsert by id
+
+        HttpContext context;
+        RecordCreationService creator;
+        try
+        {
+            context = http.HttpContext
+                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
+            creator = context.RequestServices.GetRequiredService<RecordCreationService>();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Before the create is sent: no row exists.
+            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
+            return new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
+        }
+
         RecordCreationOutcome created;
         try
         {
-            var context = http.HttpContext
-                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
-            created = await context.RequestServices.GetRequiredService<RecordCreationService>().CreateAsync(
+            created = await creator.CreateAsync(
                     new RecordCreationRequest(Table, new RecordCreationPayload.Mapped(item))
                     {
                         CorrelationId = context.TraceIdentifier,
+                        PreChosenId = chosenId,
                     },
                     RecordCreationPrincipal.ForCaller(user, CallerObjectId()),
                     ct)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
-            return new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
+            // The create (step 11) faults and propagates: it may have landed (NFR-03), and an HttpClient timeout is an
+            // OperationCanceledException whose token (the caller's) was NOT cancelled. Name the row; only the caller's own
+            // cancellation propagates. A fault before the create propagates the same way (a rare argument error), and is named
+            // "may have been created", which stays true.
+            logger.LogWarning(ex,
+                "Budget inquiry service request create did not answer; it may exist | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId}",
+                request.MatterId, chosenId.Value);
+            return new(BudgetInquiryOutcome.CreateOutcomeUnknown, chosenId.Value,
+                Error: "The service request create did not answer; it may have been created.");
         }
 
         if (created.Refusal is { } refusal)
@@ -303,19 +595,87 @@ public sealed class BudgetInquiryExecutor(
             return new(BudgetInquiryOutcome.Refused, Error: "The inquiry was not sent.");
         }
 
-        // Email last: the row exists, so the outcome from here on ALWAYS carries its id. The send is deliberately not
-        // cancellable: a cancelled caller must not leave an email that may or may not have gone out and no id to list.
+        return await SendEmailAsync(request, serviceRequestId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ontology task 191 (D-223): the inquiry email ALONE, for an inquiry whose service request <paramref name="serviceRequestId"/> an
+    /// earlier attempt of the same decision already created (the commit route passes the id it stored, never a client value). No
+    /// create and no second row: the email is associated with that service request exactly as a first send is.
+    /// </summary>
+    public async Task<BudgetInquiryResult> SendOnlyAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
+    {
+        if (Validate(request) is { } invalid)
+            return invalid;
+        if (serviceRequestId == Guid.Empty)
+            return new(BudgetInquiryOutcome.Invalid, Error: "The earlier attempt's service request is not known.");
+
+        ct.ThrowIfCancellationRequested();
+        return await SendEmailAsync(request, serviceRequestId).ConfigureAwait(false);
+    }
+
+    /// <summary>The email, last: the row exists, so the outcome from here on ALWAYS carries its id. The send is deliberately not
+    /// cancellable: a cancelled caller must not leave an email that may or may not have gone out and no id to list.</summary>
+    private async Task<BudgetInquiryResult> SendEmailAsync(BudgetInquiryRequest request, Guid serviceRequestId)
+    {
         try
         {
-            var communicationId = await email.SendAsync(request, serviceRequestId, CancellationToken.None).ConfigureAwait(false);
-            return new(BudgetInquiryOutcome.Sent, serviceRequestId, communicationId);
+            var sent = await email.SendAsync(request, serviceRequestId, CancellationToken.None).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(sent.ArchivalWarning))
+            {
+                // D-216: the email is meant to be archived as .eml. The send stands (it is out), but a missing archive is never silent.
+                // Ids only: the warning text can carry an exception message, and the core already logged the exception itself.
+                logger.LogWarning(
+                    "Budget inquiry email sent but not archived | ServiceRequestId: {ServiceRequestId}, CommunicationId: {CommunicationId}",
+                    serviceRequestId, sent.CommunicationId);
+            }
+
+            return new(BudgetInquiryOutcome.Sent, serviceRequestId, sent.CommunicationId,
+                ArchivalWarning: string.IsNullOrWhiteSpace(sent.ArchivalWarning) ? null : sent.ArchivalWarning,
+                RepliesNotTracked: sent.RepliesNotTracked,
+                ReplyRoutingNotChecked: sent.ReplyRoutingNotChecked);
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Budget inquiry email not sent | ServiceRequestId: {ServiceRequestId}", serviceRequestId);
-            return new(BudgetInquiryOutcome.SendFailed, serviceRequestId, Error: "The service request was created but the email was not sent.");
+            if (DefinitelyNotSent(ex))
+            {
+                logger.LogWarning(ex, "Budget inquiry email not sent | ServiceRequestId: {ServiceRequestId}", serviceRequestId);
+                return new(BudgetInquiryOutcome.SendFailed, serviceRequestId, Error: "The service request was created but the email was not sent.");
+            }
+
+            logger.LogWarning(ex, "Budget inquiry email may have been sent (outcome unknown) | ServiceRequestId: {ServiceRequestId}", serviceRequestId);
+            return new(BudgetInquiryOutcome.SendOutcomeUnknown, serviceRequestId,
+                Error: "The service request was created; whether the email went out is not known.");
         }
     }
+
+    /// <summary>
+    /// Ontology task 191 (D-223): true only when a failed inquiry send PROVABLY did not go out, so sending it once more cannot deliver
+    /// it twice. Anything else (a 5xx, a 408, a timeout, a cancellation, a transport fault, or a failure that cannot be placed before
+    /// the send) is false: the email may have been sent, and the person chooses.
+    /// <list type="bullet">
+    /// <item>A failure before the communication core was called (<see cref="InquiryEmailNotSentException"/>).</item>
+    /// <item><c>GRAPH_SEND_FAILED</c> whose <see cref="EmailChannelSender.SendOutcomeExtension"/> is
+    /// <see cref="EmailChannelSender.SendOutcomeNotSent"/> (the channel's reading of the Graph handler's record, #2779). Without the
+    /// extension (the core's catch-all, which also wraps a fault AFTER a send) it is unknown.</item>
+    /// <item>Any other <see cref="SdapProblemException"/> with a 4xx status: the communication core's own refusals (validation, the
+    /// sender, the record it prepares), all thrown before the send; its steps after the send are best-effort and do not throw.</item>
+    /// </list>
+    /// </summary>
+    internal static bool DefinitelyNotSent(Exception ex) => ex switch
+    {
+        InquiryEmailNotSentException => true,
+        SdapProblemException { Code: GraphSendFailedCode } graph =>
+            graph.Extensions is { } extensions
+            && extensions.TryGetValue(EmailChannelSender.SendOutcomeExtension, out var outcome)
+            && outcome is string text
+            && string.Equals(text, EmailChannelSender.SendOutcomeNotSent, StringComparison.Ordinal),
+        SdapProblemException refusal => refusal.StatusCode is >= 400 and < 500,
+        _ => false,
+    };
+
+    /// <summary>The communication core's code for a provider send failure (<see cref="EmailChannelSender"/>).</summary>
+    private const string GraphSendFailedCode = "GRAPH_SEND_FAILED";
 
     /// <summary>
     /// Task 017 (2d-3; ADR-019, NFR-07): a <see cref="RecordCreationService"/> refusal in this executor's EXISTING outcome

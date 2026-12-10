@@ -1,10 +1,13 @@
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Finance;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Finance.Submission;
 using Sprk.Bff.Api.Services.Identity;
 
 namespace Sprk.Bff.Api.Api.Filters;
@@ -185,6 +188,44 @@ public enum FinanceDenial
     /// the check and the compute.
     /// </summary>
     UniformNotFound,
+
+    /// <summary>
+    /// The uniform 404 for a GENUINE denial only (no table privilege, a step-0 refusal of an external caller or of a caller with no
+    /// systemuser row, no Read), and the route's 503 (<c>ebilling.submission.record_unavailable</c>, the submission read fault) for
+    /// EVERY system-failure outcome: a step-0 flag or lookup read fault, a table-privilege read that has no complete answer
+    /// (<see cref="CallerPrivilegeAnswer.Faulted"/>), a record-rights answer Dataverse did not complete (<see cref="AccessSnapshot.Faulted"/>,
+    /// task 095g) whose rights do not hold the operation, a target declaration or check that threw, a missing probe or caller resolver.
+    /// For a route whose 404 means "no match" (<c>GET /api/finance/invoice-submissions?internetMessageId=</c>, ebilling-r1 task 095a
+    /// review F1, uac-r2 binding): it must NEVER answer the no-match 404 when it could not decide. Opt-in: every other route keeps
+    /// <see cref="UniformNotFound"/> or <see cref="Forbidden"/>, where a fault is denied as before.
+    /// </summary>
+    UniformNotFoundFailClosed,
+
+    /// <summary>
+    /// <see cref="Forbidden"/>'s 403 with its <c>reasonCode</c> for exactly two reasons, a step-0 refusal (<c>internal_callers_only</c>)
+    /// and a system failure (<c>system_failure</c>: a step-0 fault, a check that threw, a record-rights answer Dataverse did not complete
+    /// (<see cref="AccessSnapshot.Faulted"/>) whose rights do not hold the operation); the uniform 404 for EVERY other denial (the caller
+    /// holds no such rights on the record, it does not exist, no resolvable id, a table privilege, any reason added later). Task 123 fix
+    /// round 1 inverted it to this allow-list of 403s, so a new deny reason can never expose itself. For a route whose wire contract tells
+    /// "no such record" (404, do not retry) apart from "could not decide" (403 <c>system_failure</c>, retry): the internal supporting-file
+    /// upload <c>POST /api/finance/invoices/{invoiceId}/files</c> (ebilling-r1 task 123, <c>projects/ebilling-r1/notes/123-upload-contract.md</c>),
+    /// the only route that uses it. Opt-in: every other route keeps its mode.
+    /// </summary>
+    UniformNotFoundForRecord,
+}
+
+/// <summary>The answer of <see cref="FinanceAuthorizationFilter.EvaluateCheckForCallerAsync"/> for one check (ebilling-r1 task 084g).</summary>
+/// <remarks><see cref="Faulted"/> is the zero value, so <c>default</c> is never <see cref="Allowed"/>.</remarks>
+public enum FinanceCheckVerdict
+{
+    /// <summary>No answer: no caller, a missing service, a check that threw, or a system failure.</summary>
+    Faulted = 0,
+
+    /// <summary>Answered, and the caller does not hold it.</summary>
+    Denied = 1,
+
+    /// <summary>Answered, and the caller holds it.</summary>
+    Allowed = 2,
 }
 
 /// <summary>Which authorization path a <see cref="FinanceAuthorizationCheck"/> takes.</summary>
@@ -233,7 +274,7 @@ public sealed record FinanceAuthorizationCheck
 
     /// <summary>
     /// A check that the CALLER holds the Dataverse table privilege <paramref name="privilegeName"/> (any depth),
-    /// e.g. <see cref="FinanceAuthorizationFilter.CreateInvoicePrivilege"/>. <paramref name="entitySetName"/>
+    /// e.g. <c>prvCreatesprk_analysis</c>. <paramref name="entitySetName"/>
     /// names the table the privilege governs, for the deny log only.
     /// </summary>
     public static FinanceAuthorizationCheck CallerPrivilege(string privilegeName, string entitySetName, string source)
@@ -275,24 +316,77 @@ public sealed class FinanceAuthorizationTargets
     /// yields NO check, which the filter denies — never a pass-through.
     /// </summary>
     internal static FinanceAuthorizationTargets FromRoute(
-        EndpointFilterInvocationContext context, string routeKey, string entitySetName, string operation)
-    {
-        if (context.HttpContext.Request.RouteValues.TryGetValue(routeKey, out var raw)
-            && Guid.TryParse(raw?.ToString(), out var id)
-            && id != Guid.Empty)
-        {
-            return Authorize(new FinanceAuthorizationCheck
+        EndpointFilterInvocationContext context, string routeKey, string entitySetName, string operation) =>
+        context.HttpContext.Request.RouteValues.TryGetValue(routeKey, out var raw) && Guid.TryParse(raw?.ToString(), out var id)
+            ? ForRecord(entitySetName, id, operation, "route." + routeKey)
+            : Authorize();
+
+    /// <summary>
+    /// A single Record-path check on <paramref name="entitySetName"/>(<paramref name="recordId"/>): the declaration
+    /// <see cref="FromRoute"/> makes once it has read the route value, and the one
+    /// <see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/> makes from its argument. An empty id yields NO
+    /// check, which the filter denies (<see cref="FinanceAuthorizationFilter.NoTargetReasonCode"/>).
+    /// </summary>
+    internal static FinanceAuthorizationTargets ForRecord(string entitySetName, Guid recordId, string operation, string source) =>
+        recordId == Guid.Empty
+            ? Authorize()
+            : Authorize(new FinanceAuthorizationCheck
             {
                 Path = FinanceCheckPath.Record,
                 EntitySetName = entitySetName,
-                RecordId = id,
+                RecordId = recordId,
                 Operation = operation,
-                Source = "route." + routeKey,
+                Source = source,
             });
-        }
+}
 
-        return Authorize();
+/// <summary>What <see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/> decided.</summary>
+/// <remarks><see cref="UserContextRequired"/> is the zero value, so <c>default</c> is never <see cref="Allowed"/>.</remarks>
+public enum MatterFinanceReadOutcome
+{
+    /// <summary>No request context, or no signed-in caller with a resolvable Entra <c>oid</c>. Nothing was read.</summary>
+    UserContextRequired = 0,
+
+    /// <summary>Refused, with the <c>reasonCode</c> the REST summary route's 403 carries for the same caller and matter.</summary>
+    Refused = 1,
+
+    /// <summary>The caller may read this matter's finance summary.</summary>
+    Allowed = 2,
+}
+
+/// <summary>
+/// The answer of <see cref="FinanceAuthorizationFilter.AuthorizeMatterFinanceReadAsync"/>: an outcome and the machine-readable
+/// <c>reasonCode</c> of a refusal. It carries no <see cref="IResult"/> and no ProblemDetails, so a non-HTTP host (the MCP tool,
+/// spaarkeai-mcp-bff-api-r2 task 033) renders it in its own error shape (ADR-019).
+/// </summary>
+public sealed record MatterFinanceReadAuthorization
+{
+    private MatterFinanceReadAuthorization(MatterFinanceReadOutcome outcome, string? reasonCode)
+    {
+        Outcome = outcome;
+        ReasonCode = reasonCode;
     }
+
+    /// <summary>The caller may read the matter's finance summary.</summary>
+    public static readonly MatterFinanceReadAuthorization Allowed = new(MatterFinanceReadOutcome.Allowed, null);
+
+    /// <summary>No request context or no signed-in caller (ADR-028 A10): <see cref="DataverseUserClientErrorCodes.UserContextRequired"/>.</summary>
+    public static readonly MatterFinanceReadAuthorization UserContextRequired =
+        new(MatterFinanceReadOutcome.UserContextRequired, DataverseUserClientErrorCodes.UserContextRequired);
+
+    public MatterFinanceReadOutcome Outcome { get; }
+
+    /// <summary>
+    /// <c>null</c> when allowed. On a refusal, the <c>reasonCode</c> REST returns: a step-0 code
+    /// (<see cref="FinanceAuthorizationFilter.InternalCallersOnlyReasonCode"/>, <see cref="FinanceAuthorizationFilter.SystemFailureReasonCode"/>)
+    /// or a record-check code (<see cref="FinanceAuthorizationFilter.InsufficientRightsReasonCode"/>,
+    /// <see cref="FinanceAuthorizationFilter.NoTargetReasonCode"/>, <see cref="FinanceAuthorizationFilter.SystemFailureReasonCode"/>).
+    /// </summary>
+    public string? ReasonCode { get; }
+
+    public bool IsAllowed => Outcome == MatterFinanceReadOutcome.Allowed;
+
+    internal static MatterFinanceReadAuthorization Refused(string reasonCode) => new(MatterFinanceReadOutcome.Refused, reasonCode);
 }
 
 /// <summary>
@@ -326,13 +420,6 @@ public class FinanceAuthorizationFilter : IEndpointFilter
 
     /// <summary><c>sprk_invoicesubmission</c>'s set name (ebilling-r1 task 044; the value <c>SecureChildLineage</c> uses).</summary>
     public const string InvoiceSubmissionEntitySet = "sprk_invoicesubmissions";
-
-    /// <summary>
-    /// The Create privilege on <c>sprk_invoice</c>, by its live name (spaarkedev1 <c>privileges</c>, 2026-10-01 —
-    /// the table's schema name is <c>sprk_Invoice</c>, so the privilege is NOT all lower case). A misspelt name
-    /// answers "not held" for every caller and denies every confirm, which is why it is pinned by a test.
-    /// </summary>
-    public const string CreateInvoicePrivilege = "prvCreatesprk_Invoice";
 
     /// <summary>Record-path deny reason (same code OperationAccessRule uses for the document path).</summary>
     public const string InsufficientRightsReasonCode = "sdap.access.deny.insufficient_rights";
@@ -409,48 +496,81 @@ public class FinanceAuthorizationFilter : IEndpointFilter
                 type: "https://tools.ietf.org/html/rfc7235#section-3.1");
         }
 
+        var stepZero = httpContext.GetEndpoint()?.Metadata.GetMetadata<FinanceInternalCallersOnly>() is not null;
+        var decision = await DecideAsync(httpContext, userId, stepZero, () => _resolveTargets(context), logger, httpContext.RequestAborted);
+
+        // A validation rejection (400) is returned BEFORE any rights query (see DecideAsync).
+        if (decision.Rejection is not null)
+        {
+            return decision.Rejection;
+        }
+
+        if (decision.DenyReason is not null)
+        {
+            return Deny(httpContext, decision.DenyReason);
+        }
+
+        if (stepZero)
+        {
+            httpContext.Items[StepZeroVerdictKey] = FinanceStepZeroVerdict.Internal;
+        }
+
+        return await next(context);
+    }
+
+    /// <summary>The filter's decision for one request: allowed (both null), a validation rejection, or a deny reason code.</summary>
+    private readonly record struct FinanceDecision(string? DenyReason, IResult? Rejection);
+
+    /// <summary>
+    /// The filter's decision, shared by <see cref="InvokeAsync"/> (every route that runs this filter) and
+    /// <see cref="AuthorizeMatterFinanceReadAsync"/> (the summary route's rule for a non-HTTP host), so the two cannot differ:
+    /// step 0 when <paramref name="stepZero"/>, then the target declaration, then each check through <see cref="EvaluateAsync"/>.
+    /// Renders nothing; the caller maps a deny reason to its own response. <paramref name="userId"/> is the resolved Entra oid.
+    /// </summary>
+    private async Task<FinanceDecision> DecideAsync(
+        HttpContext httpContext, string userId, bool stepZero, Func<FinanceAuthorizationTargets> resolveTargets, ILogger? logger,
+        CancellationToken ct)
+    {
         // Step 0 (section 5.3; task 099): on a route flagged internal-callers-only, refuse a flagged-external caller, a
         // caller with no systemuser row and a caller whose flag cannot be read — BEFORE the target declaration runs (it may
         // read records) and before any check, with the route's own Deny(). The log carries the reason only.
-        var stepZero = httpContext.GetEndpoint()?.Metadata.GetMetadata<FinanceInternalCallersOnly>() is not null;
         if (stepZero)
         {
-            var refusal = await RunStepZeroAsync(httpContext, userId, logger, httpContext.RequestAborted);
+            var refusal = await RunStepZeroAsync(httpContext, userId, logger, ct);
             if (refusal is not null)
             {
                 logger?.LogWarning("Finance authorization DENIED at step 0 for caller {UserId}: reason {Reason}", userId, refusal);
-                return Deny(httpContext, refusal);
+                return new FinanceDecision(refusal, null);
             }
         }
 
         FinanceAuthorizationTargets targets;
         try
         {
-            targets = _resolveTargets(context);
+            targets = resolveTargets();
         }
         catch (Exception ex)
         {
             logger?.LogError(ex, "Finance authorization: the route's target declaration threw for caller {UserId}; denying", userId);
-            return Deny(httpContext, SystemFailureReasonCode);
+            return new FinanceDecision(SystemFailureReasonCode, null);
         }
 
         // A validation rejection (400) is returned BEFORE any rights query — an empty or missing id must not
         // spend a Dataverse round trip, and must not be turned into a 403 by filter ordering.
         if (targets.Rejection is not null)
         {
-            return targets.Rejection;
+            return new FinanceDecision(null, targets.Rejection);
         }
 
         if (targets.Checks.Count == 0)
         {
             logger?.LogWarning("Finance authorization DENIED for caller {UserId}: the route declared no resolvable target", userId);
-            return Deny(httpContext, NoTargetReasonCode);
+            return new FinanceDecision(NoTargetReasonCode, null);
         }
 
         // Fail closed: a null token is forwarded as null, and both paths deny on it (AuthorizeAsync returns
         // no_caller_token; GetCallerRecordAccessAsync returns AccessRights.None). There is no app-only branch.
         var callerToken = TokenHelper.ExtractBearerTokenOrNull(httpContext);
-        var ct = httpContext.RequestAborted;
 
         foreach (var check in targets.Checks)
         {
@@ -474,16 +594,96 @@ public class FinanceAuthorizationFilter : IEndpointFilter
                     "Finance authorization DENIED: caller {UserId} on {EntitySet}({RecordId}) [{Source}] " +
                     "operation {Operation} reason {Reason}",
                     userId, check.EntitySetName, check.RecordId, check.Source, check.Operation, denyReason);
-                return Deny(httpContext, denyReason);
+                return new FinanceDecision(denyReason, null);
             }
         }
 
-        if (stepZero)
+        return new FinanceDecision(null, null);
+    }
+
+    /// <summary>
+    /// The operation the matter finance summary route authorizes (<c>GET /api/finance/matters/{matterId}/summary</c>,
+    /// <c>FinanceEndpoints</c>). The route keeps its literal for the route guards that read it; <c>MatterFinanceReadSharedMethodTests</c>
+    /// proves the route and <see cref="AuthorizeMatterFinanceReadAsync"/> answer every case alike.
+    /// </summary>
+    internal const string MatterFinanceReadOperation = "finance.read";
+
+    /// <summary>
+    /// May the caller of <paramref name="httpContext"/> read the finance summary of matter <paramref name="matterId"/>? THE rule of
+    /// <c>GET /api/finance/matters/{matterId}/summary</c> for a host that is not that route (the MCP finance tool,
+    /// spaarkeai-mcp-bff-api-r2 task 033, spec FR-11): step 0 (procedure-and-file-model section 5.3, the route group's
+    /// <see cref="FinanceAuthorizationFilterExtensions.RequireInternalFinanceCaller{TBuilder}"/>), then
+    /// <see cref="MatterFinanceReadOperation"/> on <see cref="MatterEntitySet"/>(<paramref name="matterId"/>), through the same
+    /// <see cref="DecideAsync"/> and <see cref="EvaluateAsync"/> the route's filter runs, in the route's
+    /// <see cref="FinanceDenial.Forbidden"/> mode, as the caller. A refusal carries the <c>reasonCode</c> the route's 403 carries.
+    /// <para>Fails closed (ADR-028 A10): a null context, a principal with no authenticated identity, or one with no Entra <c>oid</c> is
+    /// <see cref="MatterFinanceReadAuthorization.UserContextRequired"/> before any Dataverse call (REST answers each of these with a
+    /// 401 that carries no reasonCode); a missing <see cref="AuthorizationService"/> is <see cref="SystemFailureReasonCode"/>. Never falls back to app-only.
+    /// Does not set <see cref="StepZeroVerdictKey"/> (that item is for the REST pipeline). Never throws once its services resolve (a DI failure or disposed <c>RequestServices</c> still throws, and nothing is read): a fault, a cancelled request
+    /// included, is a refusal, as on the route.</para>
+    /// </summary>
+    public static async Task<MatterFinanceReadAuthorization> AuthorizeMatterFinanceReadAsync(
+        HttpContext? httpContext, Guid matterId, CancellationToken ct)
+    {
+        if (httpContext?.User is not { } user || !user.Identities.Any(i => i.IsAuthenticated) || httpContext.RequestServices is not { } services)
         {
-            httpContext.Items[StepZeroVerdictKey] = FinanceStepZeroVerdict.Internal;
+            return MatterFinanceReadAuthorization.UserContextRequired;
         }
 
-        return await next(context);
+        var userId = CallerResolution.ResolveObjectId(user);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return MatterFinanceReadAuthorization.UserContextRequired;
+        }
+
+        var logger = services.GetService<ILogger<FinanceAuthorizationFilter>>();
+        var authorizationService = services.GetService<AuthorizationService>();
+        if (authorizationService is null)
+        {
+            logger?.LogError("Matter finance read: AuthorizationService is not registered; refusing caller {UserId}", userId);
+            return MatterFinanceReadAuthorization.Refused(SystemFailureReasonCode);
+        }
+
+        var filter = new FinanceAuthorizationFilter(
+            authorizationService, static _ => FinanceAuthorizationTargets.Authorize(), FinanceDenial.Forbidden,
+            services.GetService<CallerRecordAccessProbe>());
+        var decision = await filter.DecideAsync(
+            httpContext, userId, stepZero: true,
+            () => FinanceAuthorizationTargets.ForRecord(MatterEntitySet, matterId, MatterFinanceReadOperation, "matterId"),
+            logger, ct);
+
+        // The declaration never rejects; a rejection here would be a new code path, so it is refused rather than allowed.
+        return decision.DenyReason is null && decision.Rejection is null
+            ? MatterFinanceReadAuthorization.Allowed
+            : MatterFinanceReadAuthorization.Refused(decision.DenyReason ?? SystemFailureReasonCode);
+    }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 task 031: THIS filter's decision (<see cref="DecideAsync"/>, in the <see cref="FinanceDenial.Forbidden"/>
+    /// mode, without step 0) over checks another filter declared — <see cref="AnalysisAuthorizationFilter"/>'s create mode — so that
+    /// route and its MCP tool (<c>spaarke_start_analysis</c>) are answered by one evaluation and render the same 403. Returns <c>null</c>
+    /// when every check allows, otherwise the <c>reasonCode</c> the route's 403 carries. <paramref name="userId"/> is the caller's
+    /// resolved Entra oid (the caller has already been identified). The analysis declaration never carries a rejection; one here
+    /// would be a new code path, so it is refused as <see cref="SystemFailureReasonCode"/>, never allowed. Step 0 is not run: no
+    /// analysis route carries <see cref="FinanceInternalCallersOnly"/> (the filter would have read it from the endpoint), and the MCP
+    /// route does not either.
+    /// </summary>
+    internal static async Task<string?> DecideDeclaredChecksAsync(
+        AuthorizationService authorizationService, HttpContext httpContext, string userId, FinanceAuthorizationTargets targets,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(authorizationService);
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(targets);
+
+        var services = httpContext.RequestServices;
+        var filter = new FinanceAuthorizationFilter(
+            authorizationService, static _ => FinanceAuthorizationTargets.Authorize(), FinanceDenial.Forbidden,
+            services?.GetService<CallerRecordAccessProbe>());
+        var decision = await filter.DecideAsync(
+            httpContext, userId, stepZero: false, () => targets, services?.GetService<ILogger<FinanceAuthorizationFilter>>(), ct);
+
+        return decision.Rejection is not null ? SystemFailureReasonCode : decision.DenyReason;
     }
 
     /// <summary>
@@ -539,15 +739,134 @@ public class FinanceAuthorizationFilter : IEndpointFilter
     /// The Record path's decision, AS THE CALLER: the caller's rights on <paramref name="entitySetName"/>(<paramref name="recordId"/>)
     /// (<see cref="AuthorizationService.GetCallerRecordAccessAsync"/>) against <paramref name="operation"/>'s required rights. The ONE
     /// definition of it: the filter's Record check and a handler that must put a SECOND record to the caller (the correction prefill's
-    /// replacement invoice, ebilling-r1 task 097e) both call it, so the two cannot differ. A fault propagates; the filter denies on it, a
-    /// handler decides what its own fault means.
+    /// replacement invoice, ebilling-r1 task 097e) both call it, so the two cannot differ. A thrown fault propagates; the filter denies on it,
+    /// a handler decides what its own fault means. The answer is held exactly when the snapshot's rights satisfy the operation, faulted or
+    /// not: a degraded answer that still carries the rights is held (<see cref="CallerRecordVerdictAsync"/>).
     /// </summary>
     internal static async Task<bool> CallerHoldsRightsAsync(
         AuthorizationService authorizationService, string userId, string entitySetName, Guid recordId, string operation, string? callerToken,
+        CancellationToken ct) =>
+        await CallerRecordVerdictAsync(authorizationService, userId, entitySetName, recordId, operation, callerToken, ct)
+            .ConfigureAwait(false) == FinanceCheckVerdict.Allowed;
+
+    /// <summary>
+    /// The Record path's decision with the fault told apart (ebilling-r1 task 095g, reviews 1 and 2). The rights decide first:
+    /// <see cref="FinanceCheckVerdict.Allowed"/> when the snapshot's rights satisfy <paramref name="operation"/>, WHATEVER
+    /// <see cref="AccessSnapshot.Faulted"/> says. The source can return a degraded but genuine answer marked faulted (Read, when the full
+    /// rights question went unanswered and the record is still readable), and a request it satisfies gets exactly the rights it always did.
+    /// Only an answer that is not held is split: <see cref="FinanceCheckVerdict.Faulted"/> when the snapshot is faulted, otherwise
+    /// <see cref="FinanceCheckVerdict.Denied"/>. The one question and the one allow rule: <see cref="CallerHoldsRightsAsync"/> and the
+    /// filter's Record check (in every mode) both go through it.
+    /// </summary>
+    internal static async Task<FinanceCheckVerdict> CallerRecordVerdictAsync(
+        AuthorizationService authorizationService, string userId, string entitySetName, Guid recordId, string operation, string? callerToken,
         CancellationToken ct)
     {
-        var snapshot = await authorizationService.GetCallerRecordAccessAsync(userId, entitySetName, recordId, callerToken, ct);
-        return OperationAccessPolicy.HasRequiredRights(snapshot.AccessRights, operation);
+        var snapshot = await authorizationService.GetCallerRecordAccessAsync(userId, entitySetName, recordId, callerToken, ct).ConfigureAwait(false);
+        if (OperationAccessPolicy.HasRequiredRights(snapshot.AccessRights, operation))
+        {
+            return FinanceCheckVerdict.Allowed;
+        }
+
+        return snapshot.Faulted ? FinanceCheckVerdict.Faulted : FinanceCheckVerdict.Denied;
+    }
+
+    /// <summary>
+    /// The check half of this filter, for code that is not this filter (ebilling-r1 task 084g, EB-D-221: the record read routes report the
+    /// caller's write permissions). It evaluates ONE check for the caller of <paramref name="httpContext"/> through the same
+    /// <see cref="EvaluateAsync"/> the filter's loop runs: the caller's own token, the same Record, Privilege and Document paths and the
+    /// same allow rule, no app-only branch. It runs in the <see cref="FinanceDenial.UniformNotFoundFailClosed"/> mode, whose only difference
+    /// from <see cref="FinanceDenial.Forbidden"/> in <see cref="EvaluateAsync"/> is that a table-privilege question with no complete answer is
+    /// reported as a system failure instead of a denial (the same question is asked, and only <see cref="CallerPrivilegeAnswer.Held"/> allows
+    /// in both), so a fault can be told apart and logged. It does not run step 0 or a target declaration and renders no response; the
+    /// caller's route has run step 0 already.
+    /// Never throws except on a cancelled request: no caller, a missing service, a check that threw or a system failure is
+    /// <see cref="FinanceCheckVerdict.Faulted"/>, logged at Warning.
+    /// <para><b>A record-rights answer Dataverse did not complete</b> (084g fix round 1, review A2). The production rights source does not
+    /// throw on a fault: it returns a snapshot with <see cref="AccessSnapshot.Faulted"/> set, carrying no rights or a degraded Read.
+    /// <see cref="CallerRecordVerdictAsync"/> reports a faulted answer that does not satisfy the operation as
+    /// <see cref="FinanceCheckVerdict.Faulted"/>; the filter denies on it in the uniform-404 and 403 modes and answers it as a system failure
+    /// in this mode (task 095g). The evaluator also runs on an <see cref="AuthorizationService"/> over the same registered
+    /// <see cref="IAccessDataSource"/>, seen through a decorator that only notes whether a snapshot came back faulted, so ANY faulted answer
+    /// (one the degraded rights satisfy included, and one on the Document path) is <see cref="FinanceCheckVerdict.Faulted"/> here: this
+    /// evaluator reports permissions, and a degraded answer cannot say which the caller holds. Every question and answer is the registered
+    /// source's own, so the record decision is still <see cref="CallerRecordVerdictAsync"/>'s.</para>
+    /// </summary>
+    internal static async Task<FinanceCheckVerdict> EvaluateCheckForCallerAsync(
+        HttpContext httpContext, FinanceAuthorizationCheck check, ILogger? logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(check);
+
+        var userId = CallerResolution.ResolveObjectId(httpContext.User);
+        var services = httpContext.RequestServices;
+        var accessSource = services.GetService<IAccessDataSource>();
+        if (string.IsNullOrEmpty(userId) || accessSource is null || services.GetService<AuthorizationService>() is null)
+        {
+            logger?.LogWarning(
+                "Finance check {Operation} on {EntitySet} [{Source}] could not run (caller resolved: {HasCaller}); answered as faulted",
+                check.Operation, check.EntitySetName, check.Source, !string.IsNullOrEmpty(userId));
+            return FinanceCheckVerdict.Faulted;
+        }
+
+        var observed = new FaultObservingAccessDataSource(accessSource);
+        var authService = new AuthorizationService(
+            observed, services.GetServices<IAuthorizationRule>(),
+            services.GetService<ILogger<AuthorizationService>>() ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<AuthorizationService>.Instance);
+        var evaluator = new FinanceAuthorizationFilter(
+            authService, static _ => FinanceAuthorizationTargets.Authorize(), FinanceDenial.UniformNotFoundFailClosed,
+            services.GetService<CallerRecordAccessProbe>());
+        string? reason;
+        try
+        {
+            reason = await evaluator.EvaluateAsync(check, userId, TokenHelper.ExtractBearerTokenOrNull(httpContext), httpContext, logger, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex,
+                "Finance check {Operation} on {EntitySet} [{Source}] faulted for caller {UserId}; answered as faulted",
+                check.Operation, check.EntitySetName, check.Source, userId);
+            return FinanceCheckVerdict.Faulted;
+        }
+
+        if (reason == SystemFailureReasonCode || observed.SawFaultedSnapshot)
+        {
+            logger?.LogWarning(
+                "Finance check {Operation} on {EntitySet} [{Source}] had no answer for caller {UserId}; answered as faulted",
+                check.Operation, check.EntitySetName, check.Source, userId);
+            return FinanceCheckVerdict.Faulted;
+        }
+
+        return reason is null ? FinanceCheckVerdict.Allowed : FinanceCheckVerdict.Denied;
+    }
+
+    /// <summary>
+    /// <see cref="EvaluateCheckForCallerAsync"/>'s view of the registered rights source: every call passes straight through, and a snapshot
+    /// that comes back <see cref="AccessSnapshot.Faulted"/> is noted. One instance per evaluated check, so nothing is shared.
+    /// </summary>
+    private sealed class FaultObservingAccessDataSource(IAccessDataSource inner) : IAccessDataSource
+    {
+        public bool SawFaultedSnapshot { get; private set; }
+
+        public async Task<AccessSnapshot> GetUserAccessAsync(string userId, string resourceId, string? userAccessToken = null, CancellationToken ct = default) =>
+            Note(await inner.GetUserAccessAsync(userId, resourceId, userAccessToken, ct).ConfigureAwait(false));
+
+        public async Task<AccessSnapshot> GetRecordAccessAsync(string userId, string entitySetName, Guid recordId, string? userAccessToken, CancellationToken ct = default) =>
+            Note(await inner.GetRecordAccessAsync(userId, entitySetName, recordId, userAccessToken, ct).ConfigureAwait(false));
+
+        private AccessSnapshot Note(AccessSnapshot snapshot)
+        {
+            if (snapshot.Faulted)
+            {
+                SawFaultedSnapshot = true;
+            }
+
+            return snapshot;
+        }
     }
 
     /// <summary>Returns <c>null</c> when allowed, otherwise the deny reason code.</summary>
@@ -564,6 +883,17 @@ public class FinanceAuthorizationFilter : IEndpointFilter
                 return SystemFailureReasonCode;
             }
 
+            if (_denial == FinanceDenial.UniformNotFoundFailClosed)
+            {
+                // A fault is not a "no": it is reported as the system failure the route renders as its own 503.
+                return await probe.CallerPrivilegeAnswerAsync(callerToken, check.Operation, ct) switch
+                {
+                    CallerPrivilegeAnswer.Held => null,
+                    CallerPrivilegeAnswer.NotHeld => InsufficientPrivilegeReasonCode,
+                    _ => SystemFailureReasonCode,
+                };
+            }
+
             return await probe.CallerHoldsPrivilegeAsync(callerToken, check.Operation, ct)
                 ? null
                 : InsufficientPrivilegeReasonCode;
@@ -577,35 +907,58 @@ public class FinanceAuthorizationFilter : IEndpointFilter
         switch (check.Path)
         {
             case FinanceCheckPath.Document:
-            {
-                // Task 188 round 4b (F1-2): the caller's own rights on the document, then THE external document
-                // narrowing (InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync). A document it hides from a caller who
-                // is not an internal systemuser denies with the reason an unreadable one gets; an internal caller (the
-                // ebilling confirm and reject writes) makes no narrowing call. On an /api/finance route the external branch is
-                // unreachable (step 0 has already refused every caller who is not an internal systemuser); it stays as defence in
-                // depth, for a route that runs this filter without step 0.
-                var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
-                    httpContext, _authorizationService, userId, new[] { check.RecordId }, check.Operation, callerToken,
-                    "finance-document-check", logger, ct);
+                {
+                    // Task 188 round 4b (F1-2): the caller's own rights on the document, then THE external document
+                    // narrowing (InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync). A document it hides from a caller who
+                    // is not an internal systemuser denies with the reason an unreadable one gets; an internal caller (the
+                    // ebilling confirm and reject writes) makes no narrowing call. On an /api/finance route the external branch is
+                    // unreachable (step 0 has already refused every caller who is not an internal systemuser); it stays as defence in
+                    // depth, for a route that runs this filter without step 0.
+                    var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+                        httpContext, _authorizationService, userId, new[] { check.RecordId }, check.Operation, callerToken,
+                        "finance-document-check", logger, ct);
 
-                return result.IsAllowed ? null : result.ReasonCode;
-            }
+                    return result.IsAllowed ? null : result.ReasonCode;
+                }
 
             case FinanceCheckPath.Record:
-            {
-                return await CallerHoldsRightsAsync(
-                    _authorizationService, userId, check.EntitySetName, check.RecordId, check.Operation, callerToken, ct)
-                    ? null
-                    : InsufficientRightsReasonCode;
-            }
+                {
+                    var verdict = await CallerRecordVerdictAsync(
+                        _authorizationService, userId, check.EntitySetName, check.RecordId, check.Operation, callerToken, ct);
+                    return verdict switch
+                    {
+                        FinanceCheckVerdict.Allowed => null,
+
+                        // ebilling-r1 task 095g (design 3e): in the fail-closed mode an answer Dataverse did not complete, and that does not
+                        // hold the operation's rights, is the route's 503, never the uniform 404. Every other mode refuses it exactly as before
+                        // (a degraded answer that holds the rights was Allowed above, in every mode).
+                        // Task 123: the record-only uniform-404 mode answers it as the 403 system failure (a retry), never as "no such record".
+                        FinanceCheckVerdict.Faulted when _denial is FinanceDenial.UniformNotFoundFailClosed or FinanceDenial.UniformNotFoundForRecord
+                            => SystemFailureReasonCode,
+                        _ => InsufficientRightsReasonCode,
+                    };
+                }
 
             default:
                 return NoTargetReasonCode;
         }
     }
 
-    private IResult Deny(HttpContext httpContext, string reasonCode) =>
-        _denial == FinanceDenial.UniformNotFound
-            ? UniformRecordNotFound(httpContext)
-            : ProblemDetailsHelper.Forbidden(reasonCode, traceId: httpContext.TraceIdentifier);
+    private IResult Deny(HttpContext httpContext, string reasonCode) => _denial switch
+    {
+        FinanceDenial.UniformNotFound => UniformRecordNotFound(httpContext),
+
+        // Only a genuine denial is the no-match 404; any system failure is the route's 503 (see FinanceDenial.UniformNotFoundFailClosed).
+        FinanceDenial.UniformNotFoundFailClosed => reasonCode == SystemFailureReasonCode
+            ? InvoiceSubmissionHttp.ReadFault(InvoiceSubmissionService.ReadUnavailable())
+            : UniformRecordNotFound(httpContext),
+
+        // Task 123 (fix round 1, inverted): only a step-0 refusal and a system failure keep their 403 reasonCode; every other denial,
+        // a reason added later included, is the uniform 404, so no new reason can ever expose itself on this route.
+        FinanceDenial.UniformNotFoundForRecord => reasonCode is InternalCallersOnlyReasonCode or SystemFailureReasonCode
+            ? ProblemDetailsHelper.Forbidden(reasonCode, traceId: httpContext.TraceIdentifier)
+            : UniformRecordNotFound(httpContext),
+
+        _ => ProblemDetailsHelper.Forbidden(reasonCode, traceId: httpContext.TraceIdentifier),
+    };
 }

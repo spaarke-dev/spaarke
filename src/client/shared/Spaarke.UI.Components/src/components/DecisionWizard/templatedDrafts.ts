@@ -11,7 +11,7 @@
  */
 
 import { composeIssueLine } from '../Worklist/composeIssueLine';
-import { actionScope, nextScope, withDefaults } from './decisionDraft';
+import { actionScope, nextScope, withDefaults, withLookup } from './decisionDraft';
 import type { ItemDraft, StepScope } from './decisionDraft';
 import type { DecisionAction, DecisionPlan, DecisionWizardItem } from './decisionWizardTypes';
 
@@ -54,13 +54,18 @@ function contextOf(item: DecisionWizardItem): TemplateContext {
   };
 }
 
+/** The parameter kinds whose starting value the plan can send (`defaultValue`). */
+const SERVER_DEFAULT_KINDS: ReadonlySet<string> = new Set(['Choice', 'Boolean', 'Text', 'TextArea']);
+
 function defaultsFor(action: DecisionAction, context: TemplateContext): Record<string, string> {
   const out: Record<string, string> = {};
   for (const parameter of action.parameters) {
     // Task 167 (D-193): a starting value the server computed for the parameter (Create budget's currency, from the matter's business
     // unit): data from the plan, never a template. It is offered, not chosen: the user can change it, and it is not a choice.
     // Task 168 (D-194): a yes/no's fixed default (Assign Task's Send email notification is ticked).
-    if ((parameter.kind === 'Choice' || parameter.kind === 'Boolean') && parameter.defaultValue) {
+    // Task 192 (D-224): a Text or TextArea's starting value from the server (the budget inquiry's standard Subject and Message) is
+    // data from the plan too, and it replaces the client's generic template below, so the user starts from the owner-approved text.
+    if (SERVER_DEFAULT_KINDS.has(parameter.kind) && parameter.defaultValue) {
       out[parameter.code] = parameter.defaultValue;
       continue;
     }
@@ -94,6 +99,24 @@ export function templatedDefaults(
   return out;
 }
 
+/**
+ * Issue #3549 (DI-194): the firm whose contact supplied the To pre-fill is the Addressee firm's starting value. Keyed on the parameter
+ * code (`outsideFirm`) and the kind (a Lookup), like the templates above, and applied as a DEFAULT with its label, so the field, Confirm
+ * and the locked review name the firm while the draft stays clean. This deliberately reverses task 058's "an optional lookup is never
+ * filled in for the user" for this one parameter, and only when the plan carries the firm; `ParameterFields` still pre-selects only
+ * required lookups.
+ */
+const PREFILLED_FIRM_PARAMETER = 'outsideFirm';
+
+function withPrefilledFirm(draft: ItemDraft, scope: StepScope, action: DecisionAction): ItemDraft {
+  const firm = action.prefillFirm;
+  if (!firm?.id || !firm.name) return draft;
+  // A value the user already picked or cleared is theirs: the starting value and its label never replace it.
+  if (draft.values[scope]?.[PREFILLED_FIRM_PARAMETER] !== undefined) return draft;
+  if (!action.parameters.some(p => p.code === PREFILLED_FIRM_PARAMETER && p.kind === 'Lookup')) return draft;
+  return withLookup(draft, scope, PREFILLED_FIRM_PARAMETER, { id: firm.id, name: firm.name }, true);
+}
+
 /** Apply the templated values to a fresh draft as starting values (not choices). */
 export function withTemplatedDefaults(draft: ItemDraft, plan: DecisionPlan, item: DecisionWizardItem): ItemDraft {
   let next = draft;
@@ -102,5 +125,6 @@ export function withTemplatedDefaults(draft: ItemDraft, plan: DecisionPlan, item
     const values = all[scope];
     if (values) next = withDefaults(next, scope, values);
   }
+  for (const action of plan.actions) next = withPrefilledFirm(next, actionScope(action.code), action);
   return next;
 }

@@ -3,7 +3,9 @@
 > **Purpose**: Authoritative, testable contract for any host page embedding `LegalWorkspaceApp` in embedded mode (`<LegalWorkspaceApp embedded ... />`). Lists every host obligation as a MUST with a verification step and a reference-implementation pointer into SpaarkeAi.
 >
 > **Status**: New architectural reference doc introduced in R4 (DR-07 / C-2).
-> **Last reviewed**: 2026-05-26 (R4 task 015 / C-2 — initial publication).
+> **Last Reviewed**: 2026-11-13 (reuse-governance-tightening-r1 task 032: SpaarkeAi imports from the `legal-workspace` solution entry point; the `@spaarke/legal-workspace` facade was retired).
+>
+> **Initial publication**: 2026-05-26 (R4 task 015 / C-2).
 > **Audience**: Authors of future hosts that want to embed the LegalWorkspace dashboard engine; SpaarkeAi maintainers when modifying the existing embed path.
 > **Predecessor framing**: This doc supersedes any ad-hoc / tribal understanding of "how SpaarkeAi embeds LegalWorkspace." If you are extending the embed, this contract is now binding.
 >
@@ -63,7 +65,7 @@ LegalWorkspace ships its OWN `runtimeConfig` singleton (`src/solutions/LegalWork
 
 **Reference implementation** (SpaarkeAi):
 
-- `src/solutions/SpaarkeAi/src/main.tsx` lines 50–60 — imports `setLegalWorkspaceRuntimeConfig` from `@spaarke/legal-workspace`.
+- `src/solutions/SpaarkeAi/src/main.tsx` lines 50–60 — imports `setLegalWorkspaceRuntimeConfig` from `legal-workspace` (the LegalWorkspace solution's `exports` entry, a declared `file:` dependency).
 - `src/solutions/SpaarkeAi/src/main.tsx` lines 217–235 — after `setRuntimeConfig(config)` for SpaarkeAi's own singleton, calls `setLegalWorkspaceRuntimeConfig(config)` with the SAME `IRuntimeConfig`. Both singletons hold equivalent values; they remain distinct in-process instances by design.
 - `src/solutions/LegalWorkspace/src/index.ts` lines 23–47 — barrel export of `setRuntimeConfig as setLegalWorkspaceRuntimeConfig`.
 - `src/solutions/LegalWorkspace/src/config/runtimeConfig.ts` lines 25–54 — singleton implementation + `[LegalWorkspace] Runtime config not initialized` error.
@@ -168,7 +170,7 @@ LegalWorkspace ships its OWN `runtimeConfig` singleton (`src/solutions/LegalWork
 
 ## 5. `webApi` shim (Xrm.WebApi binding)
 
-`LegalWorkspaceApp` takes `webApi: IWebApi` as a required prop (`src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx` lines 23, 85). The interface is defined in `src/solutions/LegalWorkspace/src/types/xrm.ts` and is a strict subset of both `ComponentFramework.WebApi` (PCF) and `Xrm.WebApi` (Code Pages / model-driven apps): `retrieveMultipleRecords`, `retrieveRecord`, `createRecord`, `updateRecord`, `deleteRecord`. The host MUST supply a concrete implementation.
+`LegalWorkspaceApp` takes `webApi: IWebApi` as a required prop (`src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx` lines 23, 85). The interface is defined in `src/client/shared/Spaarke.UI.Components/src/types/WebApiLike.ts` (re-exported by `src/solutions/LegalWorkspace/src/types/xrm.ts`) and is a strict subset of both `ComponentFramework.WebApi` (PCF) and `Xrm.WebApi` (Code Pages / model-driven apps): `retrieveMultipleRecords`, `retrieveRecord`, `createRecord`, `updateRecord`, `deleteRecord`. The host MUST supply a concrete implementation.
 
 ### 5.1 MUST: The host MUST resolve `Xrm.WebApi` (or an equivalent `IWebApi` implementation) and pass it as the `webApi` prop
 
@@ -319,14 +321,14 @@ If any row above fails, the host is non-compliant with this contract. Re-read th
 
 - [`SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md`](./SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md) — the parent architectural framing. §2.1 (Dashboard wrapper) and §5 (LegalWorkspace as the dashboard engine) are the conceptual home of this contract.
 - [`SPAARKEAI-WORKSPACE-ARCHITECTURE.md`](./SPAARKEAI-WORKSPACE-ARCHITECTURE.md) — the cold-load → widget render pipeline this contract sits inside.
-- [`SPAARKEAI-COMPONENT-MODEL.md`](./SPAARKEAI-COMPONENT-MODEL.md) — inventory of the `@spaarke/*` libraries this contract leans on (`@spaarke/auth`, `@spaarke/legal-workspace`, `@spaarke/ai-widgets`, `@spaarke/ui-components`).
+- [`SPAARKEAI-COMPONENT-MODEL.md`](./SPAARKEAI-COMPONENT-MODEL.md) — inventory of the `@spaarke/*` libraries this contract leans on (`@spaarke/auth`, `@spaarke/ai-widgets`, `@spaarke/ui-components`, and the `legal-workspace` entry point).
 - `LEGALWORKSPACE-RETIREMENT.md` (forward — published by R4 W-6) — formal record of the standalone Code Page retirement that makes this contract forward-looking rather than backward-compatible.
 
 ### 9.2 ADRs
 
-- [`ADR-012`](../adr/ADR-012-shared-component-libraries.md) — `@spaarke/*` lib placement. Underpins the "config init crosses singletons" pattern in §2.
-- [`ADR-021`](../adr/ADR-021-fluent-design-system.md) — Fluent v9 tokens. Theme ownership in §3 inherits.
-- [`ADR-022`](../adr/ADR-022-react-version-for-code-pages.md) — React 19 for Code Pages. Both host and embedded tree are React 19.
+- [`ADR-012`](../adr/ADR-012-shared-component-library.md) — `@spaarke/*` lib placement. Underpins the "config init crosses singletons" pattern in §2.
+- [`ADR-021`](../adr/ADR-021-fluent-ui-design-system.md) — Fluent v9 tokens. Theme ownership in §3 inherits.
+- [`ADR-022`](../adr/ADR-022-pcf-platform-libraries.md) — React 19 for Code Pages. Both host and embedded tree are React 19.
 - [`ADR-028`](../../.claude/adr/ADR-028-spaarke-auth-architecture.md) — Function-based auth. §5.4 BFF auth requirements + §2.3 auth-config resolution flow inherit ADR-028 directly. **Load this ADR before reading §2 or §5.4.**
 
 ### 9.3 Reference implementation (SpaarkeAi)
@@ -339,7 +341,7 @@ If any row above fails, the host is non-compliant with this contract. Re-read th
 - `src/solutions/LegalWorkspace/src/index.ts` — Barrel export with `setLegalWorkspaceRuntimeConfig` (§2.1).
 - `src/solutions/LegalWorkspace/src/workspace/layoutCache.ts` — Cache key constants + `invalidateLayoutCache()` (§4.3, §7.2).
 - `src/solutions/LegalWorkspace/src/hooks/useDailyDigestAutoPopup.ts` — Sessionstorage suppression target (§4.2).
-- `src/solutions/LegalWorkspace/src/types/xrm.ts` — `IWebApi` interface (§5.1).
+- `src/client/shared/Spaarke.UI.Components/src/types/WebApiLike.ts` — `IWebApi` interface (§5.1); `src/solutions/LegalWorkspace/src/types/xrm.ts` re-exports it.
 
 ### 9.4 Project artifacts (R4)
 
@@ -356,7 +358,7 @@ If any row above fails, the host is non-compliant with this contract. Re-read th
 | **Host** | Any code that mounts `<LegalWorkspaceApp embedded ... />`. SpaarkeAi is the only host today. §0. |
 | **Dashboard engine** | What `LegalWorkspaceApp(embedded)` is — the library code that parses `sectionsJson` and renders sections. See [`SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md`](./SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md) §5. |
 | **Dual singleton** | The pattern of initializing BOTH host-side runtime config AND LegalWorkspace-side runtime config with identical values. §2. |
-| **`IWebApi`** | The minimal Dataverse Web API contract `LegalWorkspaceApp` consumes via its `webApi` prop. Defined in `src/solutions/LegalWorkspace/src/types/xrm.ts`. §5. |
+| **`IWebApi`** | The minimal Dataverse Web API contract `LegalWorkspaceApp` consumes via its `webApi` prop. Defined in `src/client/shared/Spaarke.UI.Components/src/types/WebApiLike.ts`, re-exported by `src/solutions/LegalWorkspace/src/types/xrm.ts`. §5. |
 | **OC-R4-05** | 2026-05-25 scoping decision: standalone LegalWorkspace Code Page retired; components retained as library. The premise of this contract. §0. |
 | **SessionStorage sentinel** | A boolean (truthy/falsy) key in `sessionStorage` used by LegalWorkspace components for once-per-session behavior. Hosts may need to SET sentinels before mount (to suppress) or invalidate caches after mutations. §4. |
 

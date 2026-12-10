@@ -13,12 +13,11 @@
     "rebuild": "pcf-scripts rebuild",
     "start": "pcf-scripts start",
     "start:watch": "pcf-scripts start watch",
-    "refreshTypes": "pcf-scripts refreshTypes",
-    "test": "jest",
-    "test:watch": "jest --watch"
+    "refreshTypes": "pcf-scripts refreshTypes"
   },
   "dependencies": {
     "@spaarke/auth": "file:../../shared/Spaarke.Auth",
+    "@spaarke/communication-components": "file:../../shared/Spaarke.Communication.Components",
     "@spaarke/ui-components": "file:../../shared/Spaarke.UI.Components"
   },
   "devDependencies": {

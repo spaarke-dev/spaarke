@@ -39,6 +39,32 @@ public static class StartupDiagnostics
                 ex.Message);
         }
 
+        // #2158: the effective trace-sampling settings. Logged on ApplicationStarted, not while the TracerProvider is
+        // built, because the Azure Monitor exporter attaches its log exporter at host start; earlier lines stay on the console.
+        try
+        {
+            app.Lifetime.ApplicationStarted.Register(() =>
+            {
+                try
+                {
+                    var sampling = app.Services.GetRequiredService<IOptions<TraceSamplingOptions>>().Value;
+                    app.Services.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger(typeof(Sprk.Bff.Api.Telemetry.RequestFirstSampler))
+                        .LogInformation(
+                            "Trace sampling: mode={Mode} requestRatio={RequestRatio} backgroundRatio={BackgroundRatio}",
+                            sampling.Mode, sampling.RequestRatio, sampling.BackgroundRatio);
+                }
+                catch (Exception ex)
+                {
+                    startupLogger.LogError(ex, "Failed to log trace sampling settings: {Error}", ex.Message);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            startupLogger.LogError(ex, "Failed to register trace sampling startup log: {Error}", ex.Message);
+        }
+
         // Test IToolHandlerRegistry
         try
         {
@@ -81,7 +107,15 @@ public static class StartupDiagnostics
                 "\ud83d\udccb Job handlers registered: {Count} handlers available: [{HandlerTypes}]",
                 handlers.Count, handlerTypes);
 
-            var expectedHandlers = new[] { "AppOnlyDocumentAnalysis", "DocumentProcessing", "ProcessEmailToDocument", "ProfileSummary", "RagIndexing", "BatchProcessEmails", "BulkRagIndexing", "EmailAnalysis" };
+            // Expected = the handlers the BFF must always register, plus the RAG handlers that
+            // JobProcessingModule registers only when DocumentIntelligence:Enabled=true. Every entry is a
+            // JobType a handler actually declares (a name with no handler would warn on every start).
+            var expectedHandlers = new List<string> { Sprk.Bff.Api.Services.Ai.Jobs.AppOnlyDocumentAnalysisJobHandler.JobTypeName };
+            if (app.Configuration.GetValue<bool>("DocumentIntelligence:Enabled"))
+            {
+                expectedHandlers.Add(Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.JobTypeName);
+                expectedHandlers.Add(Sprk.Bff.Api.Services.Ai.Jobs.BulkRagIndexingJobHandler.JobTypeName);
+            }
             var missingHandlers = expectedHandlers.Where(e => !handlers.Any(h => h.JobType == e)).ToList();
             if (missingHandlers.Any())
             {

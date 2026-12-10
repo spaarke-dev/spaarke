@@ -45,8 +45,6 @@ import type {
 
 import type {
     IDocumentUploadWizardDialogProps,
-    IFileState,
-    FileAction,
     IUploadedFile,
     IFileValidationError,
     ISummaryResults,
@@ -66,13 +64,14 @@ import { createBffTokenProvider } from "./services/codePageTokenProvider";
 import { createCodePageDataverseClient } from "./services/codePageDataverseClient";
 import {
     orchestrateUpload,
+    checkUploadParent,
     defaultEntityConfigResolver,
 } from "./services/uploadOrchestrator";
 import type {
     OrchestratorFileProgress,
     OrchestratorResult,
 } from "./services/uploadOrchestrator";
-import { addSelectedFiles } from "./fileSelection";
+import { fileReducer, INITIAL_FILE_STATE } from "./fileReducer";
 import { FileUploadProgress } from "./components/FileUploadProgress";
 import type { ConflictResolution } from "./components/FileUploadProgress";
 import { buildSuccessConfig } from "./components/SuccessScreen";
@@ -129,76 +128,6 @@ function mergeOrchestratorResults(
         failureCount: fileResults.length - successCount,
         fileResults,
     };
-}
-
-// ---------------------------------------------------------------------------
-// File state reducer
-// ---------------------------------------------------------------------------
-
-const INITIAL_FILE_STATE: IFileState = {
-    selectedFiles: [],
-    validationErrors: [],
-    uploadProgress: [],
-};
-
-function fileReducer(state: IFileState, action: FileAction): IFileState {
-    switch (action.type) {
-        case "ADD_FILES": {
-            // A re-picked file is ignored; a different file with a selected file's name is refused
-            // (every row, retry and result below is keyed by name — task 128 review K1).
-            const { selectedFiles, validationErrors } = addSelectedFiles(state.selectedFiles, action.files);
-            return { ...state, selectedFiles, validationErrors };
-        }
-        case "REMOVE_FILE":
-            return {
-                ...state,
-                selectedFiles: state.selectedFiles.filter((f) => f.id !== action.fileId),
-            };
-        case "SET_VALIDATION_ERRORS":
-            return { ...state, validationErrors: action.errors };
-        case "CLEAR_VALIDATION_ERRORS":
-            return { ...state, validationErrors: [] };
-        case "START_UPLOAD":
-            return {
-                ...state,
-                uploadProgress: state.selectedFiles.map((f) => ({
-                    fileId: f.id,
-                    status: "uploading" as const,
-                    progressPercent: 0,
-                })),
-            };
-        case "UPDATE_PROGRESS":
-            return {
-                ...state,
-                uploadProgress: state.uploadProgress.map((p) =>
-                    p.fileId === action.fileId
-                        ? { ...p, progressPercent: action.progressPercent }
-                        : p
-                ),
-            };
-        case "UPLOAD_FILE_COMPLETED":
-            return {
-                ...state,
-                uploadProgress: state.uploadProgress.map((p) =>
-                    p.fileId === action.fileId
-                        ? { ...p, status: "completed" as const, progressPercent: 100 }
-                        : p
-                ),
-            };
-        case "UPLOAD_FILE_FAILED":
-            return {
-                ...state,
-                uploadProgress: state.uploadProgress.map((p) =>
-                    p.fileId === action.fileId
-                        ? { ...p, status: "failed" as const, errorMessage: action.errorMessage }
-                        : p
-                ),
-            };
-        case "RESET":
-            return INITIAL_FILE_STATE;
-        default:
-            return state;
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +198,45 @@ export function DocumentUploadWizardDialog({
     const effectiveParentEntityName = isStandaloneMode ? (resolvedParent?.parentEntityName ?? "") : parentEntityName;
     const effectiveIsUnassociated = isStandaloneMode && (resolvedParent === null || resolvedParent?.isUnassociated === true);
 
+    // ── Parent preflight (#3355) ────────────────────────────────────────────
+    // When a parent record is named, resolve its document lookup BEFORE any file is stored; a parent type
+    // `sprk_document` has no lookup to is refused on the Add Files step. Only a definite "unsupported" blocks:
+    // a transient failure to ask does not (the orchestrator re-checks before uploading and reports it then).
+    const [unsupportedParentMessage, setUnsupportedParentMessage] = useState<string | null>(null);
+    const unsupportedParentMessageRef = useRef(unsupportedParentMessage);
+    unsupportedParentMessageRef.current = unsupportedParentMessage;
+    useEffect(() => {
+        setUnsupportedParentMessage(null);
+        if (!effectiveParentEntityType || !effectiveParentEntityId) return;
+        let cancelled = false;
+        void checkUploadParent({
+            bffBaseUrl,
+            bffTokenProvider,
+            entityConfigResolver: defaultEntityConfigResolver,
+            parentContext: {
+                parentEntityName: effectiveParentEntityType,
+                parentRecordId: effectiveParentEntityId,
+                parentDisplayName: effectiveParentEntityName,
+            },
+            onUnauthorized: () => {
+                try {
+                    getAuthProvider().clearCache();
+                } catch {
+                    // Ignore if auth not initialized
+                }
+            },
+        }).then((check) => {
+            if (!cancelled && !check.ok && check.reason === "unsupported") {
+                setUnsupportedParentMessage(check.message);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+        // effectiveParentEntityName is display-only; the check depends on the type and id.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [effectiveParentEntityType, effectiveParentEntityId, bffBaseUrl, bffTokenProvider]);
+
     // ── File state (useReducer) ─────────────────────────────────────────────
     const [fileState, fileDispatch] = useReducer(fileReducer, INITIAL_FILE_STATE);
 
@@ -297,7 +265,13 @@ export function DocumentUploadWizardDialog({
     // The Send Email step registers a controller here; on Finish we check for an unsent
     // composed email and prompt (Send / Finish without sending / Keep editing).
     const emailControllerRef = useRef<IDocumentEmailComposeController | null>(null);
-    const [unsentPrompt, setUnsentPrompt] = useState<{ resolve: (choice: "send" | "finish" | "cancel") => void } | null>(null);
+    // The prompt stays set after it is answered: the ChoiceModal is closed with `open={false}`, never unmounted while
+    // open, which would leave the wizard behind it aria-hidden (#2658). `seq` keys each prompt, so each one starts fresh.
+    const [unsentPrompt, setUnsentPrompt] = useState<{
+        resolve: (choice: "send" | "finish" | "cancel") => void;
+        open: boolean;
+        seq: number;
+    } | null>(null);
 
     // (Find Similar now opens in a new tab via nextStepLauncher — no inline state needed)
 
@@ -319,7 +293,8 @@ export function DocumentUploadWizardDialog({
 
     // ── File handler callbacks ──────────────────────────────────────────────
     const handleFilesAdded = useCallback(
-        (files: IUploadedFile[]) => fileDispatch({ type: "ADD_FILES", files }),
+        (files: IUploadedFile[], rejected?: IFileValidationError[]) =>
+            fileDispatch({ type: "ADD_FILES", files, ...(rejected ? { rejected } : {}) }),
         []
     );
 
@@ -548,11 +523,14 @@ export function DocumentUploadWizardDialog({
             steps.push({
                 id: "add-files",
                 label: "Add Files",
-                canAdvance: () => fileStateRef.current.selectedFiles.length > 0,
+                canAdvance: () =>
+                    fileStateRef.current.selectedFiles.length > 0 && unsupportedParentMessageRef.current === null,
                 renderContent: (_handle: IWizardShellHandle) => (
                     <AddFilesStep
+                        parentError={unsupportedParentMessage ?? undefined}
                         files={fileState.selectedFiles}
                         onFilesAdded={handleFilesAdded}
+                        onValidationErrors={handleValidationErrors}
                         onFileRemoved={handleFileRemoved}
                         parentEntityName={effectiveParentEntityName}
                         parentEntityType={effectiveParentEntityType}
@@ -630,6 +608,13 @@ export function DocumentUploadWizardDialog({
                         uploadedFiles={fileStateRef.current.selectedFiles}
                         bffBaseUrl={bffBaseUrl}
                         bffTokenProvider={bffTokenProvider}
+                        // The parent the upload's own index request named (Phase 4), so Find Similar's request names
+                        // the same one and cannot clear it (#3299).
+                        parentContext={{
+                            parentEntityName: effectiveParentEntityType,
+                            parentRecordId: effectiveParentEntityId,
+                            parentDisplayName: effectiveParentEntityName,
+                        }}
                         onEmailControllerChange={(c) => { emailControllerRef.current = c; }}
                     />
                 ),
@@ -651,8 +636,11 @@ export function DocumentUploadWizardDialog({
             emailStepProps,
             effectiveParentEntityName,
             effectiveParentEntityType,
+            effectiveParentEntityId,
             effectiveIsUnassociated,
+            unsupportedParentMessage,
             handleFilesAdded,
+            handleValidationErrors,
             handleFileRemoved,
             handleClearErrors,
             // Both are read by the Processing step's progress pane: without them the retry buttons
@@ -670,9 +658,9 @@ export function DocumentUploadWizardDialog({
         const controller = emailControllerRef.current;
         if (controller?.hasUnsentEmail()) {
             const choice = await new Promise<"send" | "finish" | "cancel">((resolve) => {
-                setUnsentPrompt({ resolve });
+                setUnsentPrompt((prev) => ({ resolve, open: true, seq: (prev?.seq ?? 0) + 1 }));
             });
-            setUnsentPrompt(null);
+            setUnsentPrompt((prev) => (prev ? { ...prev, open: false } : prev));
             if (choice === "cancel") {
                 // Abort the finish and keep the wizard open on the step. An empty message
                 // leaves WizardShell's finishError falsy, so no error bar is shown.
@@ -721,7 +709,8 @@ export function DocumentUploadWizardDialog({
 
             {unsentPrompt && (
                 <ChoiceModal
-                    open={true}
+                    key={unsentPrompt.seq}
+                    open={unsentPrompt.open}
                     onClose={() => unsentPrompt.resolve("cancel")}
                     title="Send your email?"
                     message="You've started an email but haven't sent it yet."

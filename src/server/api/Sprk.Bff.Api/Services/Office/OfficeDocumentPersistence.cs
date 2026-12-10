@@ -412,7 +412,11 @@ public class OfficeDocumentPersistence
             FileSize = fileSize,
             MimeType = OfficeJobQueue.GetMimeType(request),
             HasFile = true,
-            CanonicalHash = canonicalHash  // FR-C3: stamp the content identity (null when unavailable)
+            CanonicalHash = canonicalHash,  // FR-C3: stamp the content identity (null when unavailable)
+            // GitHub #3677: this follow-up write completes the save of the person who made it (the same person the create
+            // records in sprk_createdbyperson), so "Modified by" is not empty on a document that was only ever saved. null for a
+            // writer that acts for nobody.
+            ModifiedByPersonId = createdByPersonId
         };
 
         // Set email-specific fields
@@ -524,6 +528,39 @@ public class OfficeDocumentPersistence
             "A same-name upload under ConflictBehavior.Replace landed on an existing item, so it is not a transient blob.",
             itemId, referencingId, referencingId == canonicalDocumentId ? "the canonical" : "another document");
         return false;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 143 (owner A1): the display name (<c>sprk_documentname</c>) of the existing document an
+    /// immutable save's content de-dup resolved to, so the save's answer can say "Already in Spaarke as {name}". Read-only,
+    /// app-only, best-effort: <c>null</c> when the name is unset, the read fails, or no generic seam is available.
+    /// </summary>
+    /// <remarks>
+    /// Authorization is NOT decided here: the endpoint withholds the name and id unless the caller may see the document
+    /// (<c>OfficeEndpoints.WithholdContentDuplicateIdentityIfUnauthorizedAsync</c>, ADR-008), exactly as the name-collision
+    /// refusal's name (<see cref="FindCollisionTargetByLocationAsync"/>) is read here and gated there.
+    /// </remarks>
+    public async Task<string?> FindDocumentNameAsync(Guid documentId, CancellationToken cancellationToken)
+    {
+        if (_genericEntityService is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var row = await _genericEntityService.RetrieveAsync(
+                DocumentLogicalName, documentId, new[] { DocumentNameAttribute }, cancellationToken);
+            var name = row?.Attributes.TryGetValue(DocumentNameAttribute, out var value) == true ? value as string : null;
+            return string.IsNullOrWhiteSpace(name) ? null : name;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Content-duplicate name read failed (non-fatal) for sprk_document {DocumentId}; the save's answer will not name it.",
+                documentId);
+            return null;
+        }
     }
 
     /// <summary>
@@ -665,13 +702,16 @@ public class OfficeDocumentPersistence
         string? speItemName,
         string? webUrl,
         long fileSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? modifiedByPersonId = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (!target.HasSpePointers)
             throw new ArgumentException("A version can only be recorded on a document with SPE pointers.", nameof(target));
 
-        var update = new UpdateDocumentRequest { FileSize = fileSize };
+        // GitHub #3677: a version save is a change a person made; the caller names that person (the row's modifiedby is the
+        // application user — this write is app-only). null records nobody.
+        var update = new UpdateDocumentRequest { FileSize = fileSize, ModifiedByPersonId = modifiedByPersonId };
         if (!string.IsNullOrWhiteSpace(webUrl))
             update.FilePath = webUrl;
         if (!string.IsNullOrWhiteSpace(speItemName)

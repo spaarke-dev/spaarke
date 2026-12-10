@@ -46,7 +46,20 @@ export function problemOf(err: unknown): IProblemDetails | null {
 /**
  * True for a sign-in failure: an {@link AuthError} (what a 401 becomes once `authenticatedFetch`'s
  * retries are spent, or a token that could not be acquired) or an {@link ApiError} with status 401.
+ *
+ * NOT for an `AuthError` with code `not_initialized` (#3491): `authenticatedFetch` was called before
+ * `initAuth()`. That is a start-up defect in the calling page, not the user's sign-in, and showing
+ * it as "sign in again" hid one. It still fails closed: no request was sent. Callers fall through to
+ * their generic-failure branch, which surfaces it.
  */
 export function isAuthFailure(err: unknown): boolean {
+  if (isAuthNotInitialized(err)) return false;
   return err instanceof AuthError || hasName(err, 'AuthError') || isApiError(err, 401);
+}
+
+/** True for the `AuthError` `authenticatedFetch` throws when it is called before `initAuth()`. */
+export function isAuthNotInitialized(err: unknown): boolean {
+  return (
+    (err instanceof AuthError || hasName(err, 'AuthError')) && (err as { code?: unknown }).code === 'not_initialized'
+  );
 }

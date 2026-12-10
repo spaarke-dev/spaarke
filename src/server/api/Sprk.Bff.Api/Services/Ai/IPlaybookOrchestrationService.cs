@@ -158,6 +158,17 @@ public record PlaybookRunRequest
     /// and only <see cref="IPlaybookOrchestrationService.ExecuteAppOnlyAsync"/> honours it: an HTTP run is always a person's.
     /// </summary>
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 task 037a (owner decision D-037-engine): the <c>sprk_analysis</c> the run's result is saved to. Set ONLY by
+    /// the Copilot start (<c>IPlaybookRunAi.StartAsCallerAsync</c>), from the analysis the server has just created AS THE CALLER for
+    /// this run; never from caller input (no HTTP route or MCP tool argument binds a <see cref="PlaybookRunRequest"/>, and only that
+    /// start sets this member: ArchTest <c>PlaybookRunAnalysisIdGuardTests</c>). The save writes app-only, so it must only ever name
+    /// that analysis. On a node run, the engine saves the Deliver Output to it when the run ends
+    /// (<see cref="AnalysisResultPersistence.SaveNodeRunAsync"/>); a legacy-mode run hands it to the Analysis wrapper, which writes to it
+    /// (#3285). <c>null</c> (every other entry): nothing is saved to an analysis, as before.
+    /// </summary>
+    public Guid? AnalysisId { get; init; }
 }
 
 /// <summary>
@@ -266,6 +277,15 @@ public record PlaybookStreamEvent
     /// endpoints write when execution throws; <c>null</c> on every other event.
     /// </summary>
     public string? ErrorCode { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: the run record's stable failure code (<c>sprk_errorcode</c> form, for example
+    /// <c>playbook_node_failed:INVALID_NODE_CONFIGURATION</c>) on a run-failed event, so a reader in this process can name the failure
+    /// category (<see cref="PublicContracts.PlaybookFailureCategories"/>). <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: it
+    /// never reaches a response or an SSE body.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FailureCode { get; init; }
 
     /// <summary>
     /// Correlation id (the request trace id) a user can quote to support so the server log entry can be found
@@ -397,7 +417,8 @@ public record PlaybookStreamEvent
         string error,
         PlaybookRunMetrics? metrics = null,
         string? errorCode = null,
-        string? correlationId = null) => new()
+        string? correlationId = null,
+        string? failureCode = null) => new()
         {
             Type = PlaybookEventType.RunFailed,
             RunId = runId,
@@ -406,7 +427,8 @@ public record PlaybookStreamEvent
             Error = error,
             Metrics = metrics,
             ErrorCode = errorCode,
-            CorrelationId = correlationId
+            CorrelationId = correlationId,
+            FailureCode = failureCode
         };
 
     /// <summary>
@@ -428,8 +450,8 @@ public record PlaybookStreamEvent
     /// event to that log entry. Lives here, not on an endpoint class, so the service layer does not depend on the
     /// Api layer.
     /// </summary>
-    public static PlaybookStreamEvent BuildRunFailedEvent(Guid runId, Guid playbookId, string correlationId) =>
-        RunFailed(runId, playbookId, RunFailedMessage, errorCode: RunFailedErrorCode, correlationId: correlationId);
+    public static PlaybookStreamEvent BuildRunFailedEvent(Guid runId, Guid playbookId, string correlationId, string? failureCode = null) =>
+        RunFailed(runId, playbookId, RunFailedMessage, errorCode: RunFailedErrorCode, correlationId: correlationId, failureCode: failureCode);
 
     /// <summary>Creates a RunCancelled event.</summary>
     public static PlaybookStreamEvent RunCancelled(Guid runId, Guid playbookId) => new()
@@ -720,13 +742,30 @@ public record PlaybookRunStatus
 
     /// <summary>
     /// The Entra object id (<c>oid</c>) of the HTTP caller who started the run
-    /// (<see cref="PlaybookRunContext.StartedByOid"/>); <c>null</c> for an app-only run. Used ONLY for the owner
-    /// comparison on <c>GET /api/agent/playbooks/status/{jobId}</c> (unified-access-control-r2 task 164, sweep #78).
+    /// (<see cref="PlaybookRunContext.StartedByOid"/>); <c>null</c> for an app-only run. It exists for an owner
+    /// comparison (unified-access-control-r2 task 164, sweep #78). Its only reader was the legacy agent status route,
+    /// which spaarkeai-mcp-bff-api-r2 task 001 removed, so no route reads it today. It is kept for the durable run-status
+    /// read (spaarkeai-mcp-bff-api-r2 tasks 005 and 030).
     /// <see cref="JsonIgnoreAttribute"/>: it never reaches a response body — <c>GET /api/ai/playbooks/runs/{runId}</c>
     /// serializes this record and must not gain it.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? StartedByOid { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: the run record's stable failure code of a failed run (<c>sprk_errorcode</c> form). Never part of a
+    /// response body (<see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>): the body carries only the category.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FailureCode { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: why a failed run failed, as one word of <see cref="PublicContracts.PlaybookFailureCategories"/>
+    /// (<c>configuration</c>, <c>transient</c>, <c>access</c>, <c>input</c>, <c>unknown</c>). Purely additive: <c>null</c>, so absent from
+    /// the body, unless the run failed. Never exception text (NFR-07).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureCategory { get; init; }
 }
 
 /// <summary>

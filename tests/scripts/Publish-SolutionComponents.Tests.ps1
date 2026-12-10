@@ -109,21 +109,44 @@ Describe 'application ribbon, whole path (plan to ParameterXml)' {
         $p = Resolve-PublishPlan -Lookup { param($kind, $id) $null } -Components @([pscustomobject]@{ componenttype = 50; objectid = 'r' })
         New-PublishParameterXmlFromPlan -Plan $p | Should -Be '<importexportxml><ribbons><ribbon /></ribbons></importexportxml>'
     }
-    It 'Publish-SolutionComponents posts it for a solution that holds only an application ribbon' {
-        $script:Calls = @()
-        Mock Invoke-RestMethod {
-            $script:Calls += [pscustomobject]@{ Method = $Method; Uri = "$Uri"; Body = $Body }
-            switch -Wildcard ("$Uri") {
-                '*/solutions?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 's1' }) } }
-                '*/solutioncomponents?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ componenttype = 50; objectid = 'r1' }) } }
-                '*/ribboncustomizations(*' { return [pscustomobject]@{ entity = $null } }
-                default { return $null }
+    BeforeAll {
+        # Dataverse as observed on spaarkedev1 (2026-12-03): a GET by key on ribboncustomizations fails with 0x80040800; a $filter on
+        # the id answers. $script:RibbonRows is what that filter returns.
+        $script:RibbonId = '{bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb}'
+        $script:Ctx = @{ Api = 'https://x/api/data/v9.2'; Headers = @{} }
+        function Set-RibbonDataverse([object[]]$RibbonRows) {
+            $script:RibbonRows = $RibbonRows
+            $script:Calls = @()
+            Mock Invoke-RestMethod {
+                $script:Calls += [pscustomobject]@{ Method = $Method; Uri = "$Uri"; Body = $Body }
+                switch -Wildcard ("$Uri") {
+                    '*/solutions?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 's1' }) } }
+                    '*/solutioncomponents?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ componenttype = 50; objectid = $script:RibbonId }) } }
+                    '*/ribboncustomizations(*' { throw 'Response status code does not indicate success: 400 (0x80040800)' }
+                    '*/ribboncustomizations?*' { return [pscustomobject]@{ value = @($script:RibbonRows) } }
+                    default { return $null }
+                }
             }
         }
-        { Publish-SolutionComponents -Context @{ Api = 'https://x/api/data/v9.2'; Headers = @{} } -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Not -Throw
+    }
+    It 'Publish-SolutionComponents posts it for a solution that holds only an application ribbon (lookup by $filter, not by key)' {
+        Set-RibbonDataverse @([pscustomobject]@{ entity = $null })
+        { Publish-SolutionComponents -Context $script:Ctx -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Not -Throw
+        @($script:Calls | Where-Object { $_.Uri -like '*/ribboncustomizations?*' })[0].Uri | Should -Match 'filter=ribboncustomizationid eq bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
         $post = @($script:Calls | Where-Object { $_.Method -eq 'Post' })
         $post.Count | Should -Be 1
         $post[0].Body | Should -Match 'ribbons'
+    }
+    It 'publishes an entity ribbon through its entity' {
+        Set-RibbonDataverse @([pscustomobject]@{ entity = 'sprk_budget' })
+        $p = Get-SolutionPublishPlan -Context $script:Ctx -SolutionUniqueName S
+        @($p.Entities) | Should -Be @('sprk_budget')
+        $p.ApplicationRibbon | Should -BeFalse
+    }
+    It 'stops without publishing when the ribbon row is not found (never read as the application ribbon)' {
+        Set-RibbonDataverse @()
+        { Publish-SolutionComponents -Context $script:Ctx -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Throw '*was not found*'
+        @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
     }
 }
 
@@ -217,6 +240,14 @@ Describe 'Get-ZipSolutionInfo (customizations.xml and folders)' {
         try {
             $i = Get-ZipSolutionInfo -ZipPath $zp
             @($i.AllTypes) | Should -Be @(1, 20, 380, 10075)
+            @($i.UnknownParts).Count | Should -Be 0
+        } finally { Remove-Item $zp -Force }
+    }
+    It 'reads a top-level RibbonDiffXml (the ApplicationRibbon solution export) as the application ribbon, type 50' {
+        $zp = New-TestZip '<ImportExportXml><RibbonDiffXml><CustomActions><CustomAction Id="x" /></CustomActions></RibbonDiffXml><Languages><Language>1033</Language></Languages></ImportExportXml>' @()
+        try {
+            $i = Get-ZipSolutionInfo -ZipPath $zp
+            @($i.AllTypes) | Should -Contain 50
             @($i.UnknownParts).Count | Should -Be 0
         } finally { Remove-Item $zp -Force }
     }
@@ -700,6 +731,11 @@ Describe 'request order and resume command' {
         $err | Should -Match 'pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://org.crm.dynamics.com -SolutionUniqueName MySol -PublishOnly'
         $err | Should -Match 'WITHOUT re-importing'
     }
+    It 'bounds every PublishXml request with a timeout, so a dropped connection fails instead of waiting forever (2026-12-05: 6.5 h hang)' {
+        Mock Invoke-RestMethod { }
+        Invoke-PublishXml -Context @{ Api = 'https://org.crm.dynamics.com/api/data/v9.2'; Headers = @{} } -ParameterXml '<importexportxml><entities><entity>sprk_a</entity></entities></importexportxml>'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { "$Uri" -like '*/PublishXml' -and $TimeoutSec -gt 0 -and $TimeoutSec -le 1800 }
+    }
 }
 
 Describe 'workflows (type 29)' {
@@ -797,6 +833,257 @@ Describe 'Invoke-ScopedSolutionImport guards' {
         Mock Get-SolutionComponentRows { $null }
         { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-must-not-run' -Context @{ Api = 'https://x/api/data/v9.2'; Headers = @{} } } |
             Should -Throw '*Nothing was imported*'
+    }
+}
+
+Describe 'nothing to publish is a successful import (DEF-063)' {
+    BeforeAll {
+        $script:Ctx063 = @{ Api = 'https://x/api/data/v9.2'; Headers = @{} }
+        $script:EmptyPlan = [pscustomobject]@{ Entities = @(); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @(); ApplicationRibbon = $false }
+        function Set-Mock063([int[]]$Types) {
+            $script:Types063 = $Types
+            Mock Invoke-RestMethod {
+                $script:Calls += [pscustomobject]@{ Method = $Method; Uri = "$Uri" }
+                switch -Wildcard ("$Uri") {
+                    '*/solutions?*' { return [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 's1' }) } }
+                    '*/solutioncomponents?*' { return [pscustomobject]@{ value = @($script:Types063 | ForEach-Object { [pscustomobject]@{ componenttype = $_; objectid = '11111111-1111-1111-1111-111111111111' } }) } }
+                    default { return $null }
+                }
+            }
+        }
+    }
+    BeforeEach { $script:Calls = @() }
+
+    Context 'the ParameterXml builders keep refusing an empty set (must never widen)' {
+        It 'New-PublishParameterXml throws when called directly with nothing' {
+            { New-PublishParameterXml } | Should -Throw '*Nothing to publish*'
+        }
+        It 'New-PublishParameterXmlFromPlan throws for a plan with nothing publishable' {
+            { New-PublishParameterXmlFromPlan -Plan $script:EmptyPlan } | Should -Throw '*Nothing to publish*'
+        }
+        It 'Test-PublishPlanEmpty is true for an empty plan and false for each kind of publishable component' {
+            Test-PublishPlanEmpty -Plan $script:EmptyPlan | Should -BeTrue
+            foreach ($k in 'Entities', 'WebResources', 'OptionSets', 'SiteMaps', 'Dashboards', 'AppModules', 'AppSettings') {
+                $p = $script:EmptyPlan.PSObject.Copy(); $p.$k = @('x')
+                Test-PublishPlanEmpty -Plan $p | Should -BeFalse -Because $k
+            }
+            $r = $script:EmptyPlan.PSObject.Copy(); $r.ApplicationRibbon = $true
+            Test-PublishPlanEmpty -Plan $r | Should -BeFalse
+        }
+    }
+
+    Context 'Publish-SolutionComponents' {
+        It 'a role-only solution still throws by default (callers that expected to publish keep failing loudly)' {
+            Set-Mock063 @(20)
+            { Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Throw '*Nothing to publish*'
+        }
+        It 'a role-only solution with -AllowNothingToPublish sends no publish request and reports NothingToPublish' {
+            Set-Mock063 @(20)
+            $plan = Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -AllowNothingToPublish 6>&1 | Where-Object { $_ -is [pscustomobject] }
+            @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
+            @($plan)[-1].NothingToPublish | Should -BeTrue
+        }
+        It 'a role-only solution prints the explicit nothing-to-publish line' {
+            Set-Mock063 @(20)
+            $out = Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -AllowNothingToPublish 6>&1 | Out-String
+            $out | Should -Match 'Nothing to publish for S'
+        }
+        It 'an unmapped component type still blocks even with -AllowNothingToPublish' {
+            Set-Mock063 @(20, 9999)
+            { Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -AllowNothingToPublish | Out-Null } | Should -Throw '*unmapped*'
+            @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
+        }
+        It 'a plan holding ONLY app settings is not "nothing to publish": it still throws with -AllowNothingToPublish (F2, nothing silently skipped)' {
+            Mock Get-SolutionPublishPlan { [pscustomobject]@{ Entities = @(); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @('{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}'); Workflows = @(); ApplicationRibbon = $false; Skipped = @(); Unmapped = @() } }
+            Set-Mock063 @()
+            { Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -SkipCollateralCheck -AllowNothingToPublish | Out-Null } | Should -Throw '*Nothing to publish*'
+            { Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -SkipCollateralCheck | Out-Null } | Should -Throw '*Nothing to publish*'
+            @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
+        }
+        It 'a solution with a publishable component still publishes (one request) and reports NothingToPublish = false' {
+            Set-Mock063 @(20, 61)
+            $plan = Publish-SolutionComponents -Context $script:Ctx063 -SolutionUniqueName S -SkipCollateralCheck -AllowNothingToPublish 6>&1 | Where-Object { $_ -is [pscustomobject] }
+            @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 1
+            @($plan)[-1].NothingToPublish | Should -BeFalse
+        }
+    }
+
+    Context 'Invoke-ScopedSolutionImport' {
+        It 'a role-only import runs pac, sends no publish request and returns a plan flagged NothingToPublish' {
+            Mock Invoke-ImportPreflight { }
+            $script:PacRan = $false
+            function global:pac-def063 { $script:PacRan = $true; $global:LASTEXITCODE = 0 }
+            try {
+                Set-Mock063 @(20)
+                $r = Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-def063' -Context $script:Ctx063 6>&1 | Where-Object { $_ -is [pscustomobject] }
+                $script:PacRan | Should -BeTrue
+                @($script:Calls | Where-Object { $_.Method -eq 'Post' }).Count | Should -Be 0
+                @($r)[-1].NothingToPublish | Should -BeTrue
+            } finally { Remove-Item function:global:pac-def063 -ErrorAction SilentlyContinue }
+        }
+
+        # 2026-12-06: a 17-minute import outlived the token taken before it; the first REST call of the publish got 401 and reached
+        # the caller raw, so the caller reported "nothing imported" for a solution that WAS imported.
+        It 'must fire: a raw failure after pac imported says the solution IS imported and gives the -PublishOnly resume' {
+            Mock Invoke-ImportPreflight { }
+            Mock Publish-SolutionComponents { throw 'Response status code does not indicate success: 401 (Unauthorized).' }
+            function global:pac-401 { $global:LASTEXITCODE = 0 }
+            try {
+                $err = $null
+                try { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-401' -Context $script:Ctx063 -AllowPendingCollateral | Out-Null } catch { $err = $_.Exception.Message }
+                $err | Should -BeLike 'S IS imported*401*'
+                $err | Should -BeLike '*Import-SolutionScoped.ps1 -EnvironmentUrl https://x -SolutionUniqueName S -PublishOnly -AllowPendingCollateral'
+            } finally { Remove-Item function:global:pac-401 -ErrorAction SilentlyContinue }
+        }
+        It 'must not fire: a failure before pac ran is not reported as imported, and a message that already resumes passes unchanged' {
+            Mock Invoke-ImportPreflight { throw 'Refusing to import S: type 9999. Nothing was imported.' }
+            { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-must-not-run' -Context $script:Ctx063 | Out-Null } |
+                Should -Throw 'Refusing to import S: type 9999. Nothing was imported.'
+            Mock Invoke-ImportPreflight { }
+            Mock Publish-SolutionComponents { throw 'Publish request 2 of 5 for S failed: x. The solution is already imported; resume WITHOUT re-importing: pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://x -SolutionUniqueName S -PublishOnly' }
+            function global:pac-ok { $global:LASTEXITCODE = 0 }
+            try {
+                { Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-ok' -Context $script:Ctx063 | Out-Null } |
+                    Should -Throw 'Publish request 2 of 5 for S failed: x.*'
+            } finally { Remove-Item function:global:pac-ok -ErrorAction SilentlyContinue }
+        }
+        It 'a context from Get-DataverseApiContext takes a fresh token after pac and before each publish request; a hand-built one never asks az' {
+            Mock Invoke-ImportPreflight { }
+            $script:TokenN = 0
+            Mock Get-DataverseApiContext { $script:TokenN++; @{ Headers = @{ Authorization = "Bearer fresh$($script:TokenN)" } } }
+            Mock Get-SolutionPublishPlan { [pscustomobject]@{ Entities = @('a', 'b', 'c'); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @(); Workflows = @(); ApplicationRibbon = $false; Skipped = @(); Unmapped = @() } }
+            Mock Test-PublishedReadBack { @() }
+            $script:Seen = @()
+            Mock Invoke-PublishXml { $script:Seen += $Context.Headers.Authorization }
+            function global:pac-renew { $global:LASTEXITCODE = 0 }
+            try {
+                $ctx = @{ Api = 'https://x/api/data/v9.2'; Headers = @{ Authorization = 'Bearer old' }; EnvironmentUrl = 'https://x'; Renewable = $true }
+                Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-renew' -Context $ctx 6>&1 | Out-Null
+                # after pac (the plan's reads use it), then before the one publish request (3 entities fit one chunk)
+                Should -Invoke Get-DataverseApiContext -Times 2 -Exactly -ParameterFilter { $EnvironmentUrl -eq 'https://x' }
+                $script:Seen[-1] | Should -Be 'Bearer fresh2'
+                $script:TokenN = 10
+                $ctx.Headers.Authorization = 'Bearer old'
+                Publish-SolutionComponents -Context $ctx -SolutionUniqueName S -SkipCollateralCheck -ChunkSize 1 6>&1 | Out-Null
+                $script:Seen[-3..-1] | Should -Be @('Bearer fresh11', 'Bearer fresh12', 'Bearer fresh13')   # one per request
+                $script:TokenN = 0
+                $hand = @{ Api = 'https://x/api/data/v9.2'; Headers = @{ Authorization = 'Bearer hand' } }
+                Invoke-ScopedSolutionImport -EnvironmentUrl 'https://x' -ZipPath 'a.zip' -SolutionUniqueName S -PacExe 'pac-renew' -Context $hand 6>&1 | Out-Null
+                $script:TokenN | Should -Be 0
+                $hand.Headers.Authorization | Should -Be 'Bearer hand'
+            } finally { Remove-Item function:global:pac-renew -ErrorAction SilentlyContinue }
+        }
+    }
+
+    Context 'Import-SolutionScoped.ps1 end to end (copy of the real script next to a stub lib; no Dataverse, no pac)' {
+        BeforeAll {
+            $script:ScriptPath063 = Join-Path $script:RepoRoot 'scripts' 'Import-SolutionScoped.ps1'
+            $script:Dir063 = Join-Path ([IO.Path]::GetTempPath()) ("iss063-" + [guid]::NewGuid())
+            New-Item -ItemType Directory -Path (Join-Path $script:Dir063 'lib') | Out-Null
+            Copy-Item -LiteralPath $script:ScriptPath063 -Destination (Join-Path $script:Dir063 'Import-SolutionScoped.ps1')
+            $real = Join-Path $script:RepoRoot 'scripts' 'lib' 'Publish-SolutionComponents.ps1'
+            # The stub loads the real module, then replaces what reaches Dataverse or pac: REST (components come from $env:ISS_TYPES,
+            # every POST is appended to $env:ISS_POSTS), the pre-flight, and the pac executable.
+            Set-Content -LiteralPath (Join-Path $script:Dir063 'lib' 'Publish-SolutionComponents.ps1') -Value @(
+                ". '$real'",
+                'function Get-DataverseApiContext { @{ Api = ''https://x/api/data/v9.2''; Headers = @{} } }',
+                'function Invoke-ImportPreflight { }',
+                '$script:RealPlan = ${function:Get-SolutionPublishPlan}',
+                'function Get-SolutionPublishPlan { param($Context, $SolutionUniqueName, [switch]$IncludeControlHostEntities, [switch]$AllowWorkflows)',
+                '  if ($env:ISS_APPSETTINGS_ONLY) { return [pscustomobject]@{ Entities = @(); WebResources = @(); OptionSets = @(); SiteMaps = @(); Dashboards = @(); AppModules = @(); AppSettings = @(''{aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}''); Workflows = @(); ApplicationRibbon = $false; Skipped = @(); Unmapped = @() } }',
+                '  & $script:RealPlan -Context $Context -SolutionUniqueName $SolutionUniqueName -IncludeControlHostEntities:$IncludeControlHostEntities -AllowWorkflows:$AllowWorkflows }',
+                'function pac-stub { $global:LASTEXITCODE = 0 }',
+                '$script:RealImport = ${function:Invoke-ScopedSolutionImport}',
+                'function Invoke-ScopedSolutionImport { param($EnvironmentUrl, $ZipPath, $SolutionUniqueName, $ImportArgs, $Context, $ExtraWebResources, $ExtraEntities, [switch]$IncludeControlHostEntities, [switch]$AllowWorkflows, [switch]$AllowPendingCollateral)',
+                '  & $script:RealImport -EnvironmentUrl $EnvironmentUrl -ZipPath $ZipPath -SolutionUniqueName $SolutionUniqueName -ImportArgs $ImportArgs -Context $Context -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -PacExe ''pac-stub'' }',
+                'function Invoke-RestMethod {',
+                '  param([string]$Method = ''Get'', $Headers, $Uri, $Body, $ContentType)',
+                '  if ("$Method" -eq ''Post'') { Add-Content -LiteralPath $env:ISS_POSTS -Value "$Uri"; return $null }',
+                '  switch -Wildcard ("$Uri") {',
+                '    ''*/solutions?*'' { return [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = ''s1'' }) } }',
+                '    ''*/solutioncomponents?*'' { return [pscustomobject]@{ value = @($env:ISS_TYPES -split '','' | ForEach-Object { [pscustomobject]@{ componenttype = [int]$_; objectid = ''11111111-1111-1111-1111-111111111111'' } }) } }',
+                '    default { return $null }',
+                '  }',
+                '}')
+            $script:Zip063 = Join-Path $script:Dir063 'a.zip'; Set-Content -LiteralPath $script:Zip063 -Value 'x'
+            $script:Posts063 = Join-Path $script:Dir063 'posts.txt'
+            function Invoke-Script063([string]$Types, [string[]]$ScriptArgs) {
+                $env:ISS_TYPES = $Types; $env:ISS_POSTS = $script:Posts063
+                Remove-Item -LiteralPath $script:Posts063 -ErrorAction SilentlyContinue
+                $out = & pwsh -NoProfile -File (Join-Path $script:Dir063 'Import-SolutionScoped.ps1') -EnvironmentUrl https://x -SolutionUniqueName S @ScriptArgs 2>&1
+                [pscustomobject]@{ Exit = $LASTEXITCODE; Out = ($out | Out-String); Posts = @(if (Test-Path -LiteralPath $script:Posts063) { Get-Content -LiteralPath $script:Posts063 }) }
+            }
+        }
+        AfterAll {
+            Remove-Item Env:\ISS_TYPES, Env:\ISS_POSTS, Env:\ISS_APPSETTINGS_ONLY -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $script:Dir063 -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        It 'role-only import: exit 0, prints the nothing-to-publish line, sends no publish request' {
+            $r = Invoke-Script063 '20' @('-ZipPath', $script:Zip063)
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match 'Nothing to publish; import complete\.'
+            $r.Out | Should -Not -Match 'Imported and scoped-published'
+            $r.Posts.Count | Should -Be 0
+        }
+        It 'import with a publishable component: exit 0, publishes (one request), no nothing-to-publish line' {
+            $r = Invoke-Script063 '20,61' @('-ZipPath', $script:Zip063)
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match 'Imported and scoped-published S'
+            $r.Out | Should -Not -Match 'Nothing to publish'
+            $r.Posts.Count | Should -Be 1
+            $r.Posts[0] | Should -Match '/PublishXml$'
+        }
+        It 'an unmapped component type still fails the script (non-zero exit) and publishes nothing' {
+            $r = Invoke-Script063 '20,9999' @('-ZipPath', $script:Zip063)
+            $r.Exit | Should -Not -Be 0
+            $r.Posts.Count | Should -Be 0
+        }
+        It '-PlanOnly on a role-only solution: exit 0, says nothing to publish, prints no ParameterXml, sends nothing' {
+            $r = Invoke-Script063 '20' @('-PlanOnly')
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match 'Nothing to publish for S'
+            $r.Out | Should -Not -Match 'importexportxml'
+            $r.Posts.Count | Should -Be 0
+        }
+        It '-PlanOnly with a publishable component still prints the ParameterXml' {
+            $r = Invoke-Script063 '20,61' @('-PlanOnly')
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match '<importexportxml><webresources>'
+            $r.Posts.Count | Should -Be 0
+        }
+        It 'a plan holding only app settings is not nothing-to-publish: import exits non-zero, -PublishOnly exits non-zero, -PlanOnly does not say nothing to publish' {
+            $env:ISS_APPSETTINGS_ONLY = '1'
+            try {
+                $r = Invoke-Script063 '20' @('-ZipPath', $script:Zip063)
+                $r.Exit | Should -Not -Be 0
+                $r.Out | Should -Not -Match 'import complete'
+                $r.Posts.Count | Should -Be 0
+                $r = Invoke-Script063 '20' @('-PublishOnly')
+                $r.Exit | Should -Not -Be 0
+                $r.Out | Should -Not -Match 'Nothing to publish;'
+                $r = Invoke-Script063 '20' @('-PlanOnly')
+                $r.Out | Should -Not -Match 'Nothing to publish for S'
+            } finally { Remove-Item Env:\ISS_APPSETTINGS_ONLY -ErrorAction SilentlyContinue }
+        }
+        It '-PlanOnly counts -ExtraEntities / -ExtraWebResources like the real path: with extras the plan is not empty and shows them' {
+            $r = Invoke-Script063 '20' @('-PlanOnly', '-ExtraEntities', 'sprk_event', '-ExtraWebResources', '22222222-2222-2222-2222-222222222222')
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Not -Match 'Nothing to publish'
+            $r.Out | Should -Match '<entity>sprk_event</entity>'
+            $r.Out | Should -Match '<webresource>\{22222222-2222-2222-2222-222222222222\}</webresource>'
+            $r.Posts.Count | Should -Be 0
+        }
+        It '-PlanOnly on a role-only solution without extras still says nothing to publish (control for the extras case)' {
+            $r = Invoke-Script063 '20' @('-PlanOnly', '-ExtraEntities', '')
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match 'Nothing to publish for S'
+        }
+        It '-PublishOnly on a role-only solution: exit 0 with the nothing-to-publish line, no request' {
+            $r = Invoke-Script063 '20' @('-PublishOnly')
+            $r.Exit | Should -Be 0
+            $r.Out | Should -Match 'Nothing to publish; S needs no publish step'
+            $r.Posts.Count | Should -Be 0
+        }
     }
 }
 

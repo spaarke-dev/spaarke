@@ -11,6 +11,9 @@ using Sprk.Bff.Api.Workers.Office;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// #3801: quiet SDK log categories that duplicate dependency telemetry; lowest-precedence config source.
+builder.Configuration.AddTelemetryLogLevelDefaults();
+
 // ---- Configuration Validation ----
 builder.Services.AddConfigurationModule(builder.Configuration);
 
@@ -33,6 +36,8 @@ var aiConnString = builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"
     ?? Environment.GetEnvironmentVariable("APPLICATIONINSIGHTS_CONNECTION_STRING");
 if (AzureMonitorGuard.ShouldWireExporter(builder.Environment.EnvironmentName, aiConnString))
 {
+    // Keep this BEFORE AddTelemetryModule: that module's request-first sampler (#2158) must be registered after
+    // the distro's so it replaces it (Telemetry:Sampling; proven by Issue2158_RequestFirstSamplerTests).
     builder.Services.AddOpenTelemetry().UseAzureMonitor();
 }
 
@@ -108,6 +113,11 @@ builder.Services.AddCommunicationModule(builder.Configuration);
 // resolution building block; no endpoints, no background work — pure domain code consumed by future
 // in-BFF callers (the predicate compiler / Signal writer / evaluator, tasks 021/030/031/032).
 builder.Services.AddSignalsModule();
+
+// MCP host (spaarkeai-mcp-bff-api-r1 task 020, FR-01, ADR-010): the stateless ModelContextProtocol.AspNetCore transport, the
+// attribute-discovered tool catalog and the Mcp:Enabled kill switch (ADR-032 null object, default off). Registered
+// UNCONDITIONALLY: the /mcp/legal-operations route is mapped in both states. No background work (ADR-052).
+builder.Services.AddMcpModule(builder.Configuration);
 
 // Notification spine Layer-C (spaarke-notification-spine-r1 task 020) — SignalR delivery service +
 // negotiate endpoint. Registered UNCONDITIONALLY (ADR-032): real Serverless impl when Azure SignalR
@@ -222,9 +232,6 @@ builder.Services.AddJobProcessingModule(builder.Configuration, builder.Logging);
 // for the /api/admin/jobs/* admin surface. Unconditional per bff-extensions.md §F.1
 // (the endpoints map unconditionally; their dependencies must too).
 builder.Services.AddSchedulingModule();
-
-// M365 Copilot Agent module (gateway, auth, cards, conversation, playbook invocation, telemetry)
-builder.Services.AddAgentModule(builder.Configuration);
 
 // Compose drafting workspace module (spaarkeai-compose-r1) — registers the three Compose
 // orchestration services (IComposeService, IComposeDocumentService, ComposeSessionService)

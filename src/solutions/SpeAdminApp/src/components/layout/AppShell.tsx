@@ -44,6 +44,7 @@ import {
   Settings20Regular,
   Settings20Filled,
 } from "@fluentui/react-icons";
+import { ThemeToggle } from "@spaarke/ui-components";
 import { BuContextPicker } from "./BuContextPicker";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -252,6 +253,10 @@ export const AppShell: React.FC<AppShellProps> = ({
         <Text className={styles.versionText} size={100}>
           v{version}
         </Text>
+
+        {/* FR-19 (spaarke-mda-darkmode-theme-r3): this app runs full page only. Its sitemap entry
+            (sprk_speadmin) is the sole launch path (a deep link opens a new browser tab, not a dialog). */}
+        <ThemeToggle />
       </div>
 
       {/* ── Tab Navigation ── */}

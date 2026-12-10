@@ -648,6 +648,24 @@ public class IncomingAssociationResolverTests
         return written;
     }
 
+    /// <summary>
+    /// What the private-message write guard reads before a plain write of the row (fm task 056): the published schema has the
+    /// reference columns, and the stored row holds none (an ordinary message). The guard fails closed on an unanswered read.
+    /// </summary>
+    private void AnOrdinaryMessageIsStored()
+    {
+        _dataverseServiceMock
+            .Setup(d => d.GetColumnMetadataAsync("sprk_communication", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.All.Append("sprk_communicationid")
+                .ToDictionary(c => c, c => new ColumnMetadata(c, "Lookup", true, true, null), StringComparer.OrdinalIgnoreCase));
+        _dataverseServiceMock
+            .Setup(d => d.RetrieveMultipleAsync(
+                It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_communication"
+                    && q.ColumnSet.Columns.Contains(Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter)),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection(new List<DataverseEntity> { new("sprk_communication", TestCommunicationId) }));
+    }
+
     // An operator can add invoice / work assignment to the core-writable set (AutoFileOptions.CoreWritableEntities, no
     // redeploy) — then they auto-file and headline the denormalized Regarding, so their number column matters.
     private IncomingAssociationResolver ResolverWith(IAssociationRung rung) => new(
@@ -730,6 +748,7 @@ public class IncomingAssociationResolverTests
     {
         var matter = Guid.NewGuid();
         CaptureCommunicationUpdate();
+        AnOrdinaryMessageIsStored();
         var threads = new Mock<IThreadResolver>();
         var rung = new StubRegardingRung("sprk_regardingmatter", "sprk_matter", matter);
         var resolver = FilingResolverWith(rung, new(), threads.Object);
@@ -756,6 +775,33 @@ public class IncomingAssociationResolverTests
         written.Should().ContainSingle("the filing was written");
         threads.Verify(t => t.ReconcileThreadForFilingAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    // Task 158 review: the REPARENT request carries the status the decision writes (the plain branch already did), because the
+    // resolver runs the email-document mirror for a confirm only when the request says AssociationStatusSet == Resolved.
+    [Theory]
+    [InlineData(true, AssociationStatusCodes.Resolved)]
+    [InlineData(false, AssociationStatusCodes.Suggested)]
+    public async Task ResolveAsync_TheReparentCarriesTheStatusTheDecisionWrites(bool autoFileEnabled, int expectedStatus)
+    {
+        var written = CaptureCommunicationUpdate();
+        var owners = new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble();
+        var resolver = new IncomingAssociationResolver(
+            new IAssociationRung[] { new StubRegardingRung("sprk_regardingmatter", "sprk_matter", Guid.NewGuid()) },
+            _dataverseServiceMock.Object,
+            _dataverseServiceMock.Object,
+            AssociationTestSupport.Mapper(enabled: autoFileEnabled),
+            Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
+            owners,
+            Mock.Of<ILogger<IncomingAssociationResolver>>());
+
+        await resolver.ResolveAsync(TestCommunicationId, CreateEnvelope("filing", "clerk@court.gov"), new AssociationContext(), CancellationToken.None);
+
+        written.Should().ContainSingle();
+        ((OptionSetValue)written[0]["sprk_associationstatus"]).Value.Should().Be(expectedStatus, "the write sets this status");
+        owners.Reparents.Should().ContainSingle().Which.AssociationStatusSet.Should().Be(expectedStatus,
+            "the reparent carries the status the write sets, so a confirm runs the mirror and a suggestion does not");
+    }
+
     // =========================================================================
     // P2 (FR-12 UAT): the denormalized PRIMARY Regarding is substantive-only (never a fallback)
     // =========================================================================

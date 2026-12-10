@@ -1,12 +1,49 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
-    <CustomAction Id="sprk.Event.NewWizard.Grid.Button.CustomAction" Location="Mscrm.HomepageGrid.sprk_event.MainTab.Actions.Controls._children" Sequence="1">
+    <CustomAction Id="Spaarke.Event.AddMemo.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="50">
       <CommandUIDefinition>
-        <Button Alt="$LocLabels:sprk.Event.NewWizard.Grid.Button.Alt" Command="sprk.Event.NewWizard.Grid.Command" Id="sprk.Event.NewWizard.Grid.Button" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" LabelText="$LocLabels:sprk.Event.NewWizard.Grid.Button.LabelText" Sequence="1" TemplateAlias="o1" ToolTipTitle="$LocLabels:sprk.Event.NewWizard.Grid.Button.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Event.NewWizard.Grid.Button.ToolTipDescription" ModernImage="CommandBarNewIcon" />
+        <Button Id="Spaarke.Event.AddMemo.Button" Command="Spaarke.Event.AddMemo.Command" LabelText="$LocLabels:Spaarke.Event.AddMemo.LabelText" Alt="$LocLabels:Spaarke.Event.AddMemo.Alt" ToolTipTitle="$LocLabels:Spaarke.Event.AddMemo.ToolTipTitle" ToolTipDescription="$LocLabels:Spaarke.Event.AddMemo.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/cmd/edit.svg" Image16by16="$webresource:sprk_/icons/cmd/edit.svg" Image32by32="$webresource:sprk_/icons/cmd/edit.svg" />
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_event.Button.Hide" Location="AccessChecker.OpenDialog.sprk_event.Button" />
+    <CustomAction Id="sprk.CommandBar.sprk_event.Form.Create.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="2">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.CommandBar.sprk_event.Form.Create" Sequence="2" Command="sprk.CommandBar.sprk_event.Form.Create.Command" LabelText="$LocLabels:sprk.CommandBar.sprk_event.Form.Create.Label" Alt="$LocLabels:sprk.CommandBar.sprk_event.Form.Create.Label" ToolTipTitle="$LocLabels:sprk.CommandBar.sprk_event.Form.Create.Label" ModernImage="Add" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.CommandBar.sprk_event.Form.Create.Menu">
+            <MenuSection Id="sprk.CommandBar.sprk_event.Form.Create.Section" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.CommandBar.sprk_event.Form.Create.Controls" />
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Event.NewWizard.Grid.Button.CustomAction" Location="Mscrm.HomepageGrid.sprk_event.MainTab.Management.Controls._children" Sequence="5">
+      <CommandUIDefinition>
+        <Button Alt="New Event" Command="sprk.Event.NewWizard.Grid.Command" Id="sprk.Event.NewWizard.Grid.Button" Image32by32="$webresource:sprk_/icons/cmd/add.svg" Image16by16="$webresource:sprk_/icons/cmd/add.svg" LabelText="New Event" Sequence="5" TemplateAlias="o1" ToolTipTitle="$LocLabels:sprk.Event.NewWizard.Grid.Button.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Event.NewWizard.Grid.Button.ToolTipDescription" ModernImage="Add" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_event.AddToQueue.Hide" Location="Mscrm.Form.sprk_event.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_event.Assign.Hide" Location="Mscrm.Form.sprk_event.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_event.NewRecord.Hide" Location="Mscrm.Form.sprk_event.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_event.QueueItemDetail.Hide" Location="Mscrm.Form.sprk_event.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_event.SaveAndNew.Hide" Location="Mscrm.Form.sprk_event.SaveAndNew" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_event.SendSelected.Hide" Location="Mscrm.Form.sprk_event.SendSelected" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_event.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_event.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_event.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_event.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_event.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.sprk_event.Flows.RefreshCommandBar.Flows" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_event.Flows.RefreshCommandBar.Hide" Location="Mscrm.HomepageGrid.sprk_event.Flows.RefreshCommandBar" />
     <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_event.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_event.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_event.Send.Hide" Location="Mscrm.HomepageGrid.sprk_event.Send" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_event.Assign.Hide" Location="Mscrm.SubGrid.sprk_event.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_event.Charts.Hide" Location="Mscrm.SubGrid.sprk_event.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_event.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_event.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_event.SendSelected" />
+    <CustomAction Id="sprk.NativeCreate.sprk_event.Form.New.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.ModernClient.Controls._children" Sequence="18">
+      <CommandUIDefinition>
+        <Button Id="sprk.NativeCreate.sprk_event.Form.New" Command="sprk.NativeCreate.sprk_event.New.Command" Alt="$LocLabels:sprk.NativeCreate.sprk_event.New.Alt" LabelText="$LocLabels:sprk.NativeCreate.sprk_event.New.LabelText" ToolTipTitle="$LocLabels:sprk.NativeCreate.sprk_event.New.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.NativeCreate.sprk_event.New.ToolTipDescription" Image32by32="/_imgs/ribbon/newrecord32.png" Image16by16="/_imgs/ribbon/newrecord16.png" ModernImage="Add" Sequence="18" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
     <CustomAction Id="sprk.Navigator.Event.Form.Button.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="1">
       <CommandUIDefinition>
         <Button Id="sprk.Navigator.Event.Form.Button" Command="sprk.Navigator.Event.Open.Command" LabelText="$LocLabels:sprk.Navigator.Event.Button.LabelText" Alt="$LocLabels:sprk.Navigator.Event.Button.Alt" ToolTipTitle="$LocLabels:sprk.Navigator.Event.Button.LabelText" ToolTipDescription="$LocLabels:sprk.Navigator.Event.Button.ToolTipDescription" TemplateAlias="o1" ModernImage="$webresource:sprk_navigatorstar.svg" />
@@ -22,34 +59,52 @@
         <Button Id="sprk.SecureChild.sprk_event.SubGrid.New" Command="sprk.SecureChild.sprk_event.New.Command" LabelText="$LocLabels:sprk.SecureChild.sprk_event.New.LabelText" Alt="$LocLabels:sprk.SecureChild.sprk_event.New.LabelText" ToolTipTitle="$LocLabels:sprk.SecureChild.sprk_event.New.LabelText" ToolTipDescription="$LocLabels:sprk.SecureChild.sprk_event.New.ToolTipDescription" ModernImage="Add" Sequence="4" TemplateAlias="o1" />
       </CommandUIDefinition>
     </CustomAction>
-    <CustomAction Id="sprk.ThemeMenu.Event.CustomAction" Location="Mscrm.HomepageGrid.sprk_event.MainTab.Actions.Controls._children" Sequence="900">
+    <CustomAction Id="sprk.ThemeSwitch.sprk_event.Form.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeMenu.Event.Flyout" Command="sprk.ThemeMenu.Event.Command" LabelText="Dark Mode" ToolTipTitle="Dark Mode" ToolTipDescription="Choose your preferred color theme" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
-          <Menu Id="sprk.ThemeMenu.Event.Menu">
-            <MenuSection Id="sprk.ThemeMenu.Event.Section" Title="Color Theme" Sequence="10">
-              <Controls Id="sprk.ThemeMenu.Event.Controls">
-                <Button Id="sprk.ThemeMenu.Event.Auto" Command="sprk.ThemeMenu.Event.SetAuto" LabelText="Auto (follows app)" Image16by16="$webresource:sprk_ThemeAuto16.svg" Sequence="10" />
-                <Button Id="sprk.ThemeMenu.Event.Light" Command="sprk.ThemeMenu.Event.SetLight" LabelText="Light" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
-                <Button Id="sprk.ThemeMenu.Event.Dark" Command="sprk.ThemeMenu.Event.SetDark" LabelText="Dark" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_event.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_event.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_event.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_event.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_event.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_event.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_event.Form.Light" Command="sprk.ThemeSwitch.sprk_event.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_event.Form.Dark" Command="sprk.ThemeSwitch.sprk_event.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
               </Controls>
             </MenuSection>
           </Menu>
         </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
-    <CustomAction Id="sprk.ThemeMenu.Event.Form.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="900">
+    <CustomAction Id="sprk.ThemeSwitch.sprk_event.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_event.MainTab.ExportData.Controls._children" Sequence="1000">
       <CommandUIDefinition>
-        <FlyoutAnchor Id="sprk.ThemeMenu.Event.Form.Flyout" Command="sprk.ThemeMenu.Event.Command" LabelText="Dark Mode" ToolTipTitle="Dark Mode" ToolTipDescription="Choose your preferred color theme" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" PopulateDynamically="false" TemplateAlias="o1">
-          <Menu Id="sprk.ThemeMenu.Event.Form.Menu">
-            <MenuSection Id="sprk.ThemeMenu.Event.Form.Section" Title="Color Theme" Sequence="10">
-              <Controls Id="sprk.ThemeMenu.Event.Form.Controls">
-                <Button Id="sprk.ThemeMenu.Event.Form.Auto" Command="sprk.ThemeMenu.Event.SetAuto" LabelText="Auto (follows app)" Image16by16="$webresource:sprk_ThemeAuto16.svg" Sequence="10" />
-                <Button Id="sprk.ThemeMenu.Event.Form.Light" Command="sprk.ThemeMenu.Event.SetLight" LabelText="Light" Image16by16="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
-                <Button Id="sprk.ThemeMenu.Event.Form.Dark" Command="sprk.ThemeMenu.Event.SetDark" LabelText="Dark" Image16by16="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_event.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_event.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_event.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_event.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_event.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_event.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_event.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_event.Grid.Light" Command="sprk.ThemeSwitch.sprk_event.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_event.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_event.Grid.Dark" Command="sprk.ThemeSwitch.sprk_event.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_event.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
               </Controls>
             </MenuSection>
           </Menu>
         </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Event.CreateTodo.CustomAction" Location="sprk.CommandBar.sprk_event.Form.Create.Controls._children" Sequence="10">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Event.CreateTodo.Button" Command="sprk.Wizard.Event.CreateTodo.Command" LabelText="$LocLabels:sprk.Wizard.CreateTodo.Label" Alt="$LocLabels:sprk.Wizard.CreateTodo.Label" ToolTipTitle="$LocLabels:sprk.Wizard.CreateTodo.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.CreateTodo.ToolTipDescription" Image16by16="$webresource:sprk_/icons/apps/microsoft-to-do.svg" Image32by32="$webresource:sprk_/icons/apps/microsoft-to-do.svg" ModernImage="$webresource:sprk_/icons/apps/microsoft-to-do.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Event.FindSimilar.CustomAction" Location="sprk.CommandBar.sprk_event.Form.Create.Controls._children" Sequence="30">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Event.FindSimilar.Button" Command="sprk.Wizard.Event.FindSimilar.Command" LabelText="$LocLabels:sprk.Wizard.FindSimilar.Label" Alt="$LocLabels:sprk.Wizard.FindSimilar.Label" ToolTipTitle="$LocLabels:sprk.Wizard.FindSimilar.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.FindSimilar.ToolTipDescription" Image16by16="$webresource:sprk_/icons/cmd/document-search.svg" Image32by32="$webresource:sprk_/icons/cmd/document-search.svg" ModernImage="$webresource:sprk_/icons/cmd/document-search.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Event.SummarizeFiles.CustomAction" Location="sprk.CommandBar.sprk_event.Form.Create.Controls._children" Sequence="20">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Event.SummarizeFiles.Button" Command="sprk.Wizard.Event.SummarizeFiles.Command" LabelText="$LocLabels:sprk.Wizard.SummarizeFiles.Label" Alt="$LocLabels:sprk.Wizard.SummarizeFiles.Label" ToolTipTitle="$LocLabels:sprk.Wizard.SummarizeFiles.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.SummarizeFiles.ToolTipDescription" Image16by16="$webresource:sprk_/icons/cmd/text-description.svg" Image32by32="$webresource:sprk_/icons/cmd/text-description.svg" ModernImage="$webresource:sprk_/icons/cmd/text-description.svg" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Wizard.Event.UploadDocuments.CustomAction" Location="Mscrm.Form.sprk_event.MainTab.Actions.Controls._children" Sequence="200">
+      <CommandUIDefinition>
+        <Button Id="sprk.Wizard.Event.UploadDocuments.Button" Command="sprk.Wizard.Event.UploadDocuments.Command" LabelText="$LocLabels:sprk.Wizard.UploadDocuments.Label" Alt="$LocLabels:sprk.Wizard.UploadDocuments.Label" ToolTipTitle="$LocLabels:sprk.Wizard.UploadDocuments.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Wizard.UploadDocuments.ToolTipDescription" Image16by16="$webresource:sprk_/icons/cmd/arrow-upload.svg" Image32by32="$webresource:sprk_/icons/cmd/arrow-upload.svg" TemplateAlias="o1" ModernImage="$webresource:sprk_/icons/cmd/arrow-upload.svg" />
       </CommandUIDefinition>
     </CustomAction>
   </CustomActions>
@@ -81,7 +136,35 @@
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
+    <CommandDefinition Id="Spaarke.Event.AddMemo.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_memo.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/bff_auth.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_/scripts/secure_child_ribbon.js" FunctionName="isNaN" />
+        <JavaScriptFunction Library="$webresource:sprk_event_ribbon_commands.js" FunctionName="Spaarke.Event.AddMemo">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.CommandBar.sprk_event.Form.Create.Command">
+      <EnableRules />
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
     <CommandDefinition Id="sprk.Event.NewWizard.Grid.Command">
+      <EnableRules />
+      <DisplayRules>
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_event.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction FunctionName="Spaarke.Commands.Wizards.openCreateEventStandalone" Library="$webresource:sprk_wizard_commands" />
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.NativeCreate.sprk_event.New.Command">
       <EnableRules />
       <DisplayRules>
         <DisplayRule Id="sprk.CreatePrivilege.sprk_event.DisplayRule" />
@@ -116,37 +199,84 @@
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Event.Command">
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_event.Command">
       <EnableRules>
-        <EnableRule Id="sprk.ThemeMenu.Event.EnableRule" />
+        <EnableRule Id="sprk.ThemeSwitch.sprk_event.EnableRule" />
       </EnableRules>
       <DisplayRules />
       <Actions />
     </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Event.SetAuto">
-      <EnableRules />
-      <DisplayRules />
-      <Actions>
-        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
-          <StringParameter Value="auto" />
-        </JavaScriptFunction>
-      </Actions>
-    </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Event.SetDark">
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_event.SetDark">
       <EnableRules />
       <DisplayRules />
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
           <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
-    <CommandDefinition Id="sprk.ThemeMenu.Event.SetLight">
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_event.SetLight">
       <EnableRules />
       <DisplayRules />
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
           <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Event.CreateTodo.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule" />
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_wizard_commands" FunctionName="Spaarke.Commands.Wizards.openCreateTodoWizard">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Event.FindSimilar.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_wizard_commands" FunctionName="Spaarke.Commands.Wizards.openFindSimilarDialog">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Event.SummarizeFiles.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_wizard_commands" FunctionName="Spaarke.Commands.Wizards.openSummarizeFilesWizard">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Wizard.Event.UploadDocuments.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Wizard.Event.Form.EnableRule" />
+      </EnableRules>
+      <DisplayRules>
+        <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule" />
+        <DisplayRule Id="sprk.CreatePrivilege.sprk_document.DisplayRule" />
+      </DisplayRules>
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_wizard_commands" FunctionName="Spaarke.Commands.Wizards.openDocumentUploadWizard">
+          <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
@@ -154,8 +284,20 @@
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules>
+      <DisplayRule Id="sprk.CreatePrivilege.sprk_document.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_document" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
       <DisplayRule Id="sprk.CreatePrivilege.sprk_event.DisplayRule">
         <EntityPrivilegeRule EntityName="sprk_event" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.CreatePrivilege.sprk_memo.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_memo" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.CreatePrivilege.sprk_todo.DisplayRule">
+        <EntityPrivilegeRule EntityName="sprk_todo" PrivilegeType="Create" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule">
+        <FormStateRule State="Existing" />
       </DisplayRule>
     </DisplayRules>
     <EnableRules>
@@ -165,6 +307,7 @@
       <EnableRule Id="sprk.SecureChild.sprk_event.NativeNewAllowed.EnableRule">
         <CustomRule Library="$webresource:sprk_/scripts/secure_child_ribbon.js" FunctionName="Spaarke.SecureChild.Ribbon.nativeNewAllowed" Default="false">
           <CrmParameter Value="PrimaryControl" />
+          <StringParameter Value="sprk_event" />
         </CustomRule>
       </EnableRule>
       <EnableRule Id="sprk.SecureChild.sprk_event.NewAvailable.EnableRule">
@@ -172,14 +315,43 @@
         <CustomRule Library="$webresource:sprk_/scripts/assignedaccess_postsave.js" FunctionName="isNaN" Default="false" />
         <CustomRule Library="$webresource:sprk_/scripts/secure_child_ribbon.js" FunctionName="Spaarke.SecureChild.Ribbon.newChildAvailable" Default="false">
           <CrmParameter Value="PrimaryControl" />
+          <StringParameter Value="sprk_event" />
         </CustomRule>
       </EnableRule>
-      <EnableRule Id="sprk.ThemeMenu.Event.EnableRule">
+      <EnableRule Id="sprk.ThemeSwitch.sprk_event.EnableRule">
         <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+      <EnableRule Id="sprk.Wizard.Event.Form.EnableRule">
+        <FormStateRule State="Existing" Default="true" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>
   <LocLabels>
+    <LocLabel Id="Spaarke.Event.AddMemo.Alt">
+      <Titles>
+        <Title description="Add Memo" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.AddMemo.LabelText">
+      <Titles>
+        <Title description="Add Memo" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.AddMemo.ToolTipDescription">
+      <Titles>
+        <Title description="Add a memo or note to this event" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="Spaarke.Event.AddMemo.ToolTipTitle">
+      <Titles>
+        <Title description="Add Memo" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.CommandBar.sprk_event.Form.Create.Label">
+      <Titles>
+        <Title description="Create" languagecode="1033" />
+      </Titles>
+    </LocLabel>
     <LocLabel Id="sprk.Event.NewWizard.Grid.Button.Alt">
       <Titles>
         <Title description="+New Event" languagecode="1033" />
@@ -196,6 +368,26 @@
       </Titles>
     </LocLabel>
     <LocLabel Id="sprk.Event.NewWizard.Grid.Button.ToolTipTitle">
+      <Titles>
+        <Title description="New Event" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.NativeCreate.sprk_event.New.Alt">
+      <Titles>
+        <Title description="New Event" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.NativeCreate.sprk_event.New.LabelText">
+      <Titles>
+        <Title description="New Event" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.NativeCreate.sprk_event.New.ToolTipDescription">
+      <Titles>
+        <Title description="Create a new Event in Spaarke, so it is filed, owned and mapped by the server" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.NativeCreate.sprk_event.New.ToolTipTitle">
       <Titles>
         <Title description="New Event" languagecode="1033" />
       </Titles>
@@ -223,6 +415,101 @@
     <LocLabel Id="sprk.SecureChild.sprk_event.New.ToolTipDescription">
       <Titles>
         <Title description="Add a Event to this secure record (saved by Spaarke so it stays as private as the record)" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_event.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.Label">
+      <Titles>
+        <Title languagecode="1033" description="Create To Do" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.ToolTipDescription">
+      <Titles>
+        <Title languagecode="1033" description="Create a new to-do item linked to this record" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.CreateTodo.ToolTipTitle">
+      <Titles>
+        <Title languagecode="1033" description="Create To Do" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.FindSimilar.Label">
+      <Titles>
+        <Title languagecode="1033" description="Find Similar" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.FindSimilar.ToolTipDescription">
+      <Titles>
+        <Title languagecode="1033" description="Search for similar documents using AI-powered semantic search" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.FindSimilar.ToolTipTitle">
+      <Titles>
+        <Title languagecode="1033" description="Find Similar" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.SummarizeFiles.Label">
+      <Titles>
+        <Title languagecode="1033" description="Summarize Files" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.SummarizeFiles.ToolTipDescription">
+      <Titles>
+        <Title languagecode="1033" description="Generate AI summaries of documents attached to this record" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.SummarizeFiles.ToolTipTitle">
+      <Titles>
+        <Title languagecode="1033" description="Summarize Files" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.UploadDocuments.Label">
+      <Titles>
+        <Title languagecode="1033" description="Upload Documents" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.UploadDocuments.ToolTipDescription">
+      <Titles>
+        <Title languagecode="1033" description="Upload documents to SharePoint Embedded storage" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.Wizard.UploadDocuments.ToolTipTitle">
+      <Titles>
+        <Title languagecode="1033" description="Upload Documents" />
       </Titles>
     </LocLabel>
   </LocLabels>

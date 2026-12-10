@@ -16,6 +16,7 @@
  */
 
 import type { ILookupItem } from '../../types/LookupTypes';
+import type { SignalClaimResult } from '../../utils/claimSignal';
 import type { DecisionOutcome, EvidenceTier, RecordClass, ResolutionType } from '../ConsoleKit';
 import type { WorklistCore, WorklistItem } from '../Worklist/types';
 
@@ -46,7 +47,8 @@ export interface DecisionParameter {
   options?: DecisionOption[] | null;
   optionsSource?: string | null;
   /** Task 167 (D-193): the server's starting value (a Choice's option value), shown as a prefilled default and never a choice. Task 168
-   * (D-194): a Boolean's fixed default ("true": Assign Task's Send email notification starts ticked). */
+   * (D-194): a Boolean's fixed default ("true": Assign Task's Send email notification starts ticked). Task 192 (D-224): a Text or
+   * TextArea's starting value (the budget inquiry's standard Subject and Message); it takes the place of the client's generic template. */
   defaultValue?: string | null;
   /** Task 167 (D-193): the code of a Date parameter of the same step this one must not be earlier than (End date after Start date). */
   notBefore?: string | null;
@@ -74,6 +76,17 @@ export interface DecisionAction {
   composer?: 'email' | null;
   /** Task 160 (D-179): the recipients To starts with (the outside firm's contact, read as the caller). Absent or null: To starts empty. */
   prefillTo?: DecisionRecipient[] | null;
+  /**
+   * Issue #3549 (DI-194): the Addressee firm (`outsideFirm`) starts with this firm: the one whose contact supplied `prefillTo`. A starting
+   * value, not a choice (the user can clear or change it, and it does not make the draft dirty). Absent or null: the field starts empty.
+   */
+  prefillFirm?: DecisionLookupPrefill | null;
+}
+
+/** A lookup value the plan pre-fills (issue #3549): the record's id and its display name. */
+export interface DecisionLookupPrefill {
+  id: string;
+  name: string;
 }
 
 /** A recipient the plan pre-fills To with (task 160): a contact the caller can read, with an email address. */
@@ -107,6 +120,72 @@ export interface DecisionPlan {
   dismissalReasons: DismissalReason[];
   /** The rule body in words ("How this was determined"); null when the body could not be described. */
   ruleDescription?: { clauses: RuleClauseDescription[] } | null;
+  /**
+   * Task 191 fix round 1 (criterion 134): the caller's unfinished review of this item (an attempt that failed after writes
+   * landed). The wizard resumes it: the review is posted again unchanged with `retry`, never as a new review id.
+   */
+  unfinished?: DecisionUnfinishedReview | null;
+  /**
+   * Task 025: what must be true before this item's actions can be taken, as the server describes it. A CLOSED set of kinds (only
+   * `claim` today): the wizard reads `claim` and ignores any other kind as if it were absent. Absent: nothing is required, as before.
+   */
+  prerequisites?: DecisionPrerequisite[];
+  /**
+   * Intake pipeline task 015b (FR-09f): the edits the run left for the attorney to make by hand, shown on the first step before any
+   * action. Read-only information the server attaches to an intake approval item; absent for every other plan and when nothing was left
+   * by hand, in which case nothing shows. Codes and ids only: the wizard maps the code to its own short label.
+   */
+  refusedEdits?: DecisionRefusedEdits | null;
+}
+
+/**
+ * The edits an intake run left for the attorney to make by hand (task 015b). `count` is exact; `shown` is how many `edits` lists (the run
+ * caps its list), so `shown` can be smaller than `count`.
+ */
+export interface DecisionRefusedEdits {
+  count: number;
+  shown: number;
+  edits: DecisionRefusedEdit[];
+}
+
+/**
+ * One edit left by hand: its index in the plan, the closed reason code, and the topic id (absent when the edit named none). `subject` is
+ * the 0-based subject document the edit is in, present only when the run reviewed several (task 021c-3); the wizard then names the
+ * document ("Document 1", "Document 2", ...).
+ */
+export interface DecisionRefusedEdit {
+  index: number;
+  code: string;
+  topicId?: string | null;
+  subject?: number | null;
+}
+
+/**
+ * One prerequisite of a decision plan (task 025). `claim`: the item must be claimed by the caller before it is decided; `satisfied` is
+ * true when the caller holds the claim. `claimedByOther` is true when someone else holds it; `claimedByName` is then their display name
+ * only (never an id or an address), absent or null when masked.
+ */
+export interface DecisionPrerequisite {
+  kind: string;
+  satisfied: boolean;
+  claimedByName?: string | null;
+  claimedByOther?: boolean;
+  /**
+   * True when the item is unclaimed and the server found that the caller could claim it now (the checks the claim itself runs). The
+   * wizard offers Claim only then; absent or false (an older server, or a caller who cannot claim) offers none.
+   */
+  canClaim?: boolean;
+}
+
+/** Task 191 fix round 1: an unfinished review as the plan read returns it. */
+export interface DecisionUnfinishedReview {
+  reviewId: string;
+  /** Task 191 fix round 2: the item the review was posted to; it is finished there, also when opened from an "also resolve" item. */
+  signalId: string;
+  /** The review exactly as it was posted (no `retry`, no `sendChoice`). */
+  review: DecisionReview;
+  /** Its stored failure (replayed): the steps, what landed, whether it can resume and whether a send choice is needed. */
+  failure: DecisionCommitFailure;
 }
 
 /** Task 034: the (policy, core record) dismissal count the dismissal step shows. */
@@ -158,7 +237,15 @@ export interface DecisionReview {
   because?: string;
   /** Resume a review whose first attempt failed before its record. */
   retry?: boolean;
+  /**
+   * Task 191 (D-223): the person's answer when the earlier attempt's inquiry email MAY have been sent (`sendChoiceRequired`):
+   * send it again, or record the decision without sending. Sent only with `retry` on that review; not part of its content.
+   */
+  sendChoice?: DecisionSendChoice;
 }
+
+/** Task 191 (D-223): the two answers the item offers for an inquiry email that may have been sent. */
+export type DecisionSendChoice = 'send-again' | 'record-without-sending';
 
 export interface DecisionCommitRef {
   entity: string;
@@ -169,7 +256,7 @@ export interface DecisionCommitStep {
   key: string;
   code: string;
   phase: number;
-  /** `Done`, `Refused` or `Failed`. */
+  /** `Done`, `Refused` or `Failed`; `NotSentByChoice` for an inquiry recorded without sending (task 191). */
   status: string;
   written: DecisionCommitRef[];
   possiblyWritten: DecisionCommitRef[];
@@ -219,6 +306,11 @@ export interface DecisionCommitFailure {
   sentButNotRecorded: boolean;
   /** A failed first attempt that `retry: true` may resume. */
   resumable: boolean;
+  /**
+   * Task 191 (D-223): the inquiry email may have been sent, so the attempt resumes only with the person's `sendChoice`; a retry
+   * without one is answered with this failure again and does nothing.
+   */
+  sendChoiceRequired?: boolean;
   replayed: boolean;
 }
 
@@ -239,6 +331,11 @@ export interface DecisionWizardService {
   getSuppression(signalId: string): Promise<SuppressionStatus>;
   /** Resolves with the 200 body; rejects with `DecisionCommitError` for anything else. */
   commit(signalId: string, review: DecisionReview): Promise<DecisionCommitResult>;
+  /**
+   * Claims the item for the caller (`POST /api/v1/signals/{signalId}/claim`, task 025). Never throws: `{ ok: false, message }` carries a
+   * fixed sentence to show. Optional so a host without one shows the claim prompt with no Claim button (the item stays blocked).
+   */
+  claim?(signalId: string): Promise<SignalClaimResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -322,6 +419,20 @@ export interface DecisionWizardItem {
   otherOpenItems: WorklistItem[];
   /** Present when the item is already closed; absent while it is open. */
   resolution?: DecisionResolution | null;
+  /**
+   * Optional seam: the host's `evidence` holds only the first lines of what the item stores (the MCP plan tool bounds a row for its
+   * result size). Present: What was found says "Showing N of M" under the lines instead of passing them off as all of them. Absent
+   * (the Console, which holds every line): nothing is said, as before.
+   */
+  evidenceTruncation?: DecisionEvidenceTruncation;
+}
+
+/** How much of an item's evidence the host could bring. */
+export interface DecisionEvidenceTruncation {
+  /** How many lines the item stores. Absent or not above what is shown: the note says some are not shown, without a count. */
+  total?: number;
+  /** Where the rest can be read (the host opens the Console). Absent: the note has no link. */
+  openAll?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,9 +450,25 @@ export interface DecisionLookupRequest {
   query: string;
   /** The item's core record, for scoping (the matter's budgets). Null for a Not filed item. */
   core: { recordType: string; recordId: string } | null;
+  /**
+   * The Signal the wizard is deciding. Optional seam: a host whose search is scoped by the Work Item rather than by the core record
+   * (the MCP widget's `spaarke_search_decision_lookup` takes a signal id) reads it; the Console's search ignores it.
+   */
+  signalId?: string;
 }
 
-export type DecisionLookupSearch = (request: DecisionLookupRequest) => Promise<ILookupItem[]>;
+export type DecisionLookupSearch = ((request: DecisionLookupRequest) => Promise<ILookupItem[]>) & {
+  /**
+   * Optional seam: the fewest characters worth searching. Below it the field asks nothing and says "Type at least N letters" instead of
+   * "No results found". Absent: any text is searched, as before (the Console).
+   */
+  minChars?: number;
+  /**
+   * Optional seam: what the field says when this search REJECTS (throttled, offline), instead of "No results found". Absent: a failed
+   * search reads as no results, as before (the Console).
+   */
+  failureText?: string;
+};
 
 /**
  * What the host needs to open the platform's side-pane lookup for one Person / Lookup field (D-182). The host builds the row

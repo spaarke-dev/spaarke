@@ -41,8 +41,23 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     private ServiceClient _serviceClient => _lazyServiceClient.Value;
 
     /// <summary>
+    /// Whether <c>sprk_modifiedbyperson</c> exists in this environment, learned from the faults that say it does not (GitHub #3677):
+    /// the BFF can be deployed before <c>scripts/Set-DocumentModifiedByPersonSchema.ps1</c> runs. Process-wide by default; a test
+    /// hands its own (with a fake clock).
+    /// </summary>
+    internal DocumentModifierPersonAvailability ModifierColumn { get; init; } = DocumentModifierPersonAvailability.Shared;
+
+    /// <summary>
+    /// A test seam for the document reads and writes that name <c>sprk_modifiedbyperson</c>: the organization service they call
+    /// instead of the lazy <see cref="ServiceClient"/> (which needs a live connection). Null in production.
+    /// </summary>
+    internal IOrganizationServiceAsync2? OrganizationServiceOverride { get; init; }
+
+    private IOrganizationServiceAsync2 DocumentCalls => OrganizationServiceOverride ?? _serviceClient;
+
+    /// <summary>
     /// Exposes the underlying ServiceClient for direct SDK operations (QueryExpression, UpsertRequest, etc.)
-    /// Used by domain services (e.g., SpendSnapshotService) that need generic entity operations
+    /// Used by domain services (e.g., FetchService) that need generic entity operations
     /// beyond what IDataverseService provides. Triggers the lazy connect on first access.
     /// </summary>
     public ServiceClient OrganizationService => _lazyServiceClient.Value;
@@ -325,10 +340,26 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // Task 030b: the SPE file pointer, in this same write.
         StageDocumentFilePointer(document, request);
 
+        // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
+        StageDocumentIntakeFields(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
-        var documentId = await _serviceClient.CreateAsync(document, ct);
+        // GitHub #3677: a document created on a person's behalf is also last changed by that person ("Modified by" is not empty on a
+        // row that was only ever created). Same person as sprk_createdbyperson; a writer that acts for nobody stamps neither. Retried
+        // once without the column when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var documentId = await ModifierColumn.RunAsync(
+            includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.CreatedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                return DocumentCalls.CreateAsync(document, ct);
+            },
+            _logger,
+            usesColumn: request.CreatedByPersonId is { } creator && creator != Guid.Empty);
         _logger.LogInformation("Document created with ID: {DocumentId}", documentId);
         return documentId.ToString();
     }
@@ -448,6 +479,37 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             document["sprk_filepath"] = pointer.WebUrl;
     }
 
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedServiceRequestId"/> (<c>sprk_relatedservicerequest</c>, the lookup to
+    /// <c>sprk_servicerequest</c>) and <see cref="CreateDocumentRequest.SourceStandard"/> (<c>sprk_sourcestandard</c>) onto the
+    /// document <see cref="CreateDocumentAsync"/> creates, so an intake output is filed on its request and stamped in the ONE
+    /// create write (spaarke-intake-pipeline-r1 task 015). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentFilePointer"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">An empty request id (refused before any write).</exception>
+    internal static void StageDocumentIntakeFields(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedServiceRequestId is { } requestId)
+        {
+            if (requestId == Guid.Empty)
+                throw new InvalidOperationException("A document is filed on a service request by that request's id (task 015).");
+
+            document[DocumentRelatedServiceRequestColumn] = new EntityReference(ServiceRequestEntityName, requestId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.SourceStandard))
+            document[SourceStandardColumn] = request.SourceStandard;
+    }
+
+    // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
+    // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
+    private const string DocumentRelatedServiceRequestColumn = "sprk_relatedservicerequest";
+    private const string ServiceRequestEntityName = "sprk_servicerequest";
+    private const string SourceStandardColumn = "sprk_sourcestandard";
+
     // Task 130: sprk_document.sprk_relatedcommunication → sprk_communication (DocumentLinkFields), and the document's own
     // Access Permission (docs/data-model/child-access-permission.md). The SDK writes by LOGICAL name.
     private const string DocumentRelatedCommunicationColumn = "sprk_relatedcommunication";
@@ -463,7 +525,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
     public async Task<DocumentEntity?> GetDocumentAsync(string id, CancellationToken ct = default)
     {
-        _logger.LogInformation("[DATAVERSE-DEBUG] GetDocumentAsync called for ID: {Id}", id);
+        _logger.LogDebug("GetDocumentAsync called for ID: {Id}", id);
 
         try
         {
@@ -501,30 +563,90 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
             if (entity == null)
             {
-                _logger.LogWarning("[DATAVERSE-DEBUG] GetDocumentAsync: Entity not found for ID: {Id}", id);
+                _logger.LogWarning("GetDocumentAsync: Entity not found for ID: {Id}", id);
                 return null;
             }
 
-            _logger.LogInformation("[DATAVERSE-DEBUG] GetDocumentAsync: Found entity with {AttrCount} attributes: {Attributes}",
-                entity.Attributes.Count, string.Join(", ", entity.Attributes.Keys.Take(20)));
+            _logger.LogDebug("GetDocumentAsync: Found entity with {AttrCount} attributes", entity.Attributes.Count);
 
             // Use the full mapping method that includes email and lookup fields (safely handles missing fields)
             return MapToDocumentEntityWithLookups(entity);
         }
-        catch (Exception ex) when (ex.Message.Contains("0x80040217") || // Object doesn't exist error code
-                                   ex.Message.Contains("sprk_document With Id") ||  // Specific record not found message
-                                   (ex.Message.Contains("does not exist") && !ex.Message.Contains("attribute"))) // Not found but not attribute error
+        catch (Exception ex) when (IsRecordNotFound(ex))
         {
-            // Dataverse returns FaultException when record doesn't exist
-            _logger.LogWarning("[DATAVERSE-DEBUG] GetDocumentAsync: Document {Id} does not exist in Dataverse. Error: {Error}", id, ex.Message);
+            // A document that no longer exists is an answer (null), not a fault: search results can still name a deleted document.
+            _logger.LogDebug("GetDocumentAsync: Document {Id} does not exist in Dataverse.", id);
             return null;
         }
         catch (Exception ex)
         {
             // Log the full error details to help diagnose attribute/field issues
-            _logger.LogError(ex, "[DATAVERSE-DEBUG] GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
+            _logger.LogError(ex, "GetDocumentAsync: Error retrieving document {Id}. Message: {Message}", id, ex.Message);
             throw;
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DocumentEntity>> GetDocumentSearchDetailsAsync(
+        IReadOnlyCollection<Guid> documentIds, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        var ids = documentIds.Where(id => id != Guid.Empty).Distinct().Select(id => (object)id).ToArray();
+        if (ids.Length == 0)
+        {
+            return Array.Empty<DocumentEntity>();
+        }
+
+        // A fault that says sprk_modifiedbyperson does not exist (BFF deployed before the schema script) is retried once without the
+        // column, so the page still gets its names, sizes and summaries; any other fault propagates.
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(BuildDocumentSearchDetailsQuery(ids, includeModifierPerson), ct),
+            _logger);
+        return results.Entities.Select(MapToDocumentEntity).ToList();
+    }
+
+    /// <summary>
+    /// The query of <see cref="GetDocumentSearchDetailsAsync"/>: one query for the page instead of one Retrieve per result
+    /// (#3500). Only the columns a search result shows; no statecode filter, so an inactive document reads the same as through
+    /// <see cref="GetDocumentAsync"/>. Internal and pure (InternalsVisibleTo the BFF tests): the column set is pinned without a
+    /// Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentSearchDetailsQuery(IReadOnlyCollection<object> ids, bool includeModifierPerson = true)
+    {
+        var query = new QueryExpression("sprk_document")
+        {
+            // "Created by" is sprk_createdbyperson, never createdby: the BFF writes documents app-only, so createdby holds its
+            // application user, not a person (GitHub #3677). "Modified by" is modifiedby when that user is a person, else
+            // sprk_modifiedbyperson (see AddModifierLink / ModifierName); never modifiedonbehalfby / createdonbehalfby.
+            ColumnSet = new ColumnSet(
+                "sprk_documentname", "createdon", "modifiedon", RecordCreatorPersonColumn.LogicalName,
+                "modifiedby",
+                "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
+            TopCount = ids.Count,
+        };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
+        AddModifierLink(query);
+        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids.ToArray()));
+        return query;
+    }
+
+    /// <summary>The alias of the <c>modifiedby</c> user link of <see cref="AddModifierLink"/>.</summary>
+    internal const string ModifierLinkAlias = "modifier";
+
+    /// <summary>
+    /// Joins the <c>modifiedby</c> user (left outer) so the SAME round trip says whether that user is a person: an application
+    /// user has an <c>applicationid</c>, a person has none (GitHub #3677). Dataverse omits a null column from the row, so
+    /// <c>systemuserid</c> is selected too — it is how <see cref="ModifierName"/> tells "joined, applicationid empty" (a person)
+    /// from "no link row".
+    /// </summary>
+    internal static void AddModifierLink(QueryExpression query)
+    {
+        var link = query.AddLink("systemuser", "modifiedby", "systemuserid", JoinOperator.LeftOuter);
+        link.EntityAlias = ModifierLinkAlias;
+        // accessmode: SYSTEM and the other non-interactive accounts have no applicationid either (SystemUserPerson).
+        link.Columns = new ColumnSet("systemuserid", "applicationid", "accessmode", "fullname");
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
@@ -575,11 +697,57 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         };
     }
 
-    public async Task<Guid> CreateAnalysisAsync(Guid? documentId, string? name = null, Guid? playbookId = null, AnalysisRegardingTarget? regarding = null, Guid? owningTeamId = null, Guid? createdByPersonId = null, CancellationToken ct = default)
+    public Task<Guid> CreateAnalysisAsync(Guid? documentId, string? name = null, Guid? playbookId = null, AnalysisRegardingTarget? regarding = null, Guid? owningTeamId = null, Guid? createdByPersonId = null, CancellationToken ct = default) =>
+        CreateAnalysisAsync(new AnalysisCreateRequest
+        {
+            DocumentId = documentId,
+            Name = name,
+            PlaybookId = playbookId,
+            Regarding = regarding,
+            OwningTeamId = owningTeamId,
+            CreatedByPersonId = createdByPersonId,
+        }, ct);
+
+    public async Task<Guid> CreateAnalysisAsync(AnalysisCreateRequest request, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var analysis = await BuildAnalysisForCreateAsync(
+            request,
+            QueryRecordTypeRefAsync,
+            (entity, id, columns, token) => _serviceClient.RetrieveAsync(entity, id, new ColumnSet(columns), token),
+            _logger,
+            ct);
+
+        var analysisId = await _serviceClient.CreateAsync(analysis, ct);
+        _logger.LogInformation(
+            "[DATAVERSE] Created analysis {AnalysisId} (document={DocumentId}, playbook={PlaybookId}, regarding={Regarding})",
+            analysisId, request.DocumentId, request.PlaybookId,
+            request.Regarding is { } regarding ? $"{regarding.EntityLogicalName}:{regarding.RecordId}"
+                : request.RegardingServiceRequestId is { } serviceRequest ? $"{ServiceRequestEntityName}:{serviceRequest}" : "(none)");
+        return analysisId;
+    }
+
+    /// <summary>
+    /// The <c>sprk_analysis</c> row <see cref="CreateAnalysisAsync(AnalysisCreateRequest, CancellationToken)"/> creates, with its
+    /// two display reads passed in (as <see cref="PopulateAnalysisRegardingAsync(Entity, AnalysisRegardingTarget, Func{string, CancellationToken, Task{Entity?}}, Func{string, Guid, string[], CancellationToken, Task{Entity}}, ILogger, CancellationToken)"/>),
+    /// so the whole create is testable without a live <see cref="ServiceClient"/> (spaarke-intake-pipeline-r1 task 015). Every
+    /// refusal is thrown before any read.
+    /// </summary>
+    internal static async Task<Entity> BuildAnalysisForCreateAsync(
+        AnalysisCreateRequest request,
+        Func<string, CancellationToken, Task<Entity?>> readRecordTypeRef,
+        Func<string, Guid, string[], CancellationToken, Task<Entity>> retrieve,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var documentId = request.DocumentId;
+        var regarding = request.Regarding;
+
         // FR-D9: at least one anchor is required — a source document OR a regarding (matter/project)
         // target. A document-less analysis is valid ONLY when a regarding target makes it discoverable.
-        if ((documentId is null || documentId.Value == Guid.Empty) && regarding is null)
+        // Task 015: a regarding service request is such a target too.
+        if ((documentId is null || documentId.Value == Guid.Empty) && regarding is null && request.RegardingServiceRequestId is null)
         {
             throw new ArgumentException(
                 "CreateAnalysisAsync requires either a documentId or a regarding target (FR-D9).", nameof(documentId));
@@ -587,22 +755,36 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
 
         // unified-access-control-r2 task 146: the owner is resolved upstream and its absence REFUSES — before any
         // write — rather than leaving the BFF application user owning an analysis of a secure document in root.
-        if (owningTeamId is not { } teamId || teamId == Guid.Empty)
+        if (request.OwningTeamId is not { } teamId || teamId == Guid.Empty)
         {
             throw new InvalidOperationException(
                 "CreateAnalysisAsync requires the owning team resolved by IRecordOwnershipResolver; refusing to create "
                 + "an app-owned sprk_analysis (task 146).");
         }
 
+        // Task 015: one regarding set per row (the denormalized fields name one record).
+        if (request.RegardingServiceRequestId is { } serviceRequestId && (regarding is not null || serviceRequestId == Guid.Empty))
+        {
+            throw new ArgumentException(
+                "A regarding service request is a non-empty id, and is not combined with another regarding target (task 015).",
+                nameof(request));
+        }
+
         var analysis = new Entity("sprk_analysis")
         {
-            ["sprk_name"] = name ?? $"Analysis {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
+            ["sprk_name"] = request.Name ?? $"Analysis {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
             ["statuscode"] = new OptionSetValue(1), // Active
             ["ownerid"] = new EntityReference("team", teamId),
         };
 
+        // Task 015: a caller-fixed primary key (a deterministic id); every positional caller leaves it null.
+        if (request.Id is { } fixedId && fixedId != Guid.Empty)
+        {
+            analysis.Id = fixedId;
+        }
+
         // Task 146 c1-r1 (owner round 13 item 9): the person who asked — createdby is the application user here.
-        RecordCreatorPersonColumn.StampIfKnown(analysis, createdByPersonId);
+        RecordCreatorPersonColumn.StampIfKnown(analysis, request.CreatedByPersonId);
 
         // Document anchor is now optional (FR-D9). Only bind when supplied.
         if (documentId is { } docId && docId != Guid.Empty)
@@ -611,9 +793,15 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
 
         // Set playbook lookup if provided
-        if (playbookId.HasValue)
+        if (request.PlaybookId.HasValue)
         {
-            analysis["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", playbookId.Value);
+            analysis["sprk_playbook"] = new EntityReference("sprk_analysisplaybook", request.PlaybookId.Value);
+        }
+
+        // Task 015: the standard the analysis was produced against (scripts/Add-IntakeSourceStandardColumns.ps1).
+        if (!string.IsNullOrWhiteSpace(request.SourceStandard))
+        {
+            analysis[SourceStandardColumn] = request.SourceStandard;
         }
 
         // FR-D9 (ADR-024): write the polymorphic regarding field-set when a target was supplied. Uses the
@@ -621,16 +809,21 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // risk) and mirrors IncomingAssociationResolver's denormalized-field write exactly.
         if (regarding is not null)
         {
-            await PopulateAnalysisRegardingAsync(analysis, regarding, ct);
+            await PopulateAnalysisRegardingAsync(analysis, regarding, readRecordTypeRef, retrieve, logger, ct);
+        }
+        else if (request.RegardingServiceRequestId is { } requestId)
+        {
+            // Task 015: the same field set on the service-request lookup (sprk_analysis.sprk_regardingservicerequest).
+            await PopulateAnalysisRegardingAsync(
+                analysis, new AnalysisRegardingTarget(ServiceRequestEntityName, requestId, null), AnalysisRegardingServiceRequestColumn,
+                readRecordTypeRef, retrieve, logger, ct);
         }
 
-        var analysisId = await _serviceClient.CreateAsync(analysis, ct);
-        _logger.LogInformation(
-            "[DATAVERSE] Created analysis {AnalysisId} (document={DocumentId}, playbook={PlaybookId}, regarding={Regarding})",
-            analysisId, documentId, playbookId,
-            regarding is null ? "(none)" : $"{regarding.EntityLogicalName}:{regarding.RecordId}");
-        return analysisId;
+        return analysis;
     }
+
+    // Task 015: sprk_analysis.sprk_regardingservicerequest → sprk_servicerequest (the solution's sprk_analysis Entity.xml).
+    private const string AnalysisRegardingServiceRequestColumn = "sprk_regardingservicerequest";
 
     /// <summary>
     /// Resolves the denormalized regarding values (true name + reference number from the target record,
@@ -641,23 +834,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// come from the target record. Resolver-lookup failures are non-fatal (they are for display); the
     /// entity-specific lookup that drives the Analyses subgrid is always staged.
     /// </summary>
-    private Task PopulateAnalysisRegardingAsync(Entity analysis, AnalysisRegardingTarget target, CancellationToken ct) =>
-        PopulateAnalysisRegardingAsync(
-            analysis,
-            target,
-            QueryRecordTypeRefAsync,
-            (entity, id, columns, token) => _serviceClient.RetrieveAsync(entity, id, new ColumnSet(columns), token),
-            _logger,
-            ct);
-
-    /// <summary>
-    /// The body of <see cref="PopulateAnalysisRegardingAsync(Entity, AnalysisRegardingTarget, CancellationToken)"/> with
-    /// its two Dataverse reads passed in (task 097 round 10), so the I/O path is testable without a live
-    /// <see cref="ServiceClient"/>.
-    /// </summary>
-    internal static async Task PopulateAnalysisRegardingAsync(
+    /// <remarks>Its two Dataverse reads are passed in (task 097 round 10), so the I/O path is testable without a live
+    /// <see cref="ServiceClient"/>; <see cref="CreateAnalysisAsync(AnalysisCreateRequest, CancellationToken)"/> passes the
+    /// service client's.</remarks>
+    internal static Task PopulateAnalysisRegardingAsync(
         Entity analysis,
         AnalysisRegardingTarget target,
+        Func<string, CancellationToken, Task<Entity?>> readRecordTypeRef,
+        Func<string, Guid, string[], CancellationToken, Task<Entity>> retrieve,
+        ILogger logger,
+        CancellationToken ct) =>
+        PopulateAnalysisRegardingAsync(
+            analysis, target, RegardingRecordType.GetRegardingLookupFieldByEntity(target.EntityLogicalName),
+            readRecordTypeRef, retrieve, logger, ct);
+
+    /// <summary>
+    /// <see cref="PopulateAnalysisRegardingAsync(Entity, AnalysisRegardingTarget, Func{string, CancellationToken, Task{Entity?}}, Func{string, Guid, string[], CancellationToken, Task{Entity}}, ILogger, CancellationToken)"/>
+    /// on a named lookup column: the matter / project map's column, or (task 015) the service-request column. A null column is an
+    /// unsupported target and throws before any I/O.
+    /// </summary>
+    private static async Task PopulateAnalysisRegardingAsync(
+        Entity analysis,
+        AnalysisRegardingTarget target,
+        string? lookupField,
         Func<string, CancellationToken, Task<Entity?>> readRecordTypeRef,
         Func<string, Guid, string[], CancellationToken, Task<Entity>> retrieve,
         ILogger logger,
@@ -666,7 +865,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         var entityLogicalName = target.EntityLogicalName;
 
         // Fail fast on an unsupported target BEFORE any I/O (the stager validates again as defense-in-depth).
-        if (RegardingRecordType.GetRegardingLookupFieldByEntity(entityLogicalName) is null)
+        if (lookupField is null)
         {
             throw new ArgumentException(
                 $"Unsupported regarding entity type '{entityLogicalName}' for sprk_analysis (expected sprk_matter or sprk_project).",
@@ -676,7 +875,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         var (resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName) = await ResolveAnalysisRegardingValuesAsync(
             entityLogicalName, target.RecordId, readRecordTypeRef, retrieve, logger, ct);
 
-        StageAnalysisRegardingFields(analysis, target, resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName);
+        StageAnalysisRegardingFields(analysis, lookupField, target, resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName);
     }
 
     /// <summary>
@@ -783,6 +982,19 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 $"Unsupported regarding entity type '{target.EntityLogicalName}' for sprk_analysis (expected sprk_matter or sprk_project).",
                 nameof(target));
 
+        StageAnalysisRegardingFields(analysis, lookupField, target, resolvedName, resolvedNumber, recordTypeRefId, recordTypeRefName);
+    }
+
+    /// <summary>The field set on a named lookup column (the matter / project map's, or task 015's service-request column).</summary>
+    private static void StageAnalysisRegardingFields(
+        Entity analysis,
+        string lookupField,
+        AnalysisRegardingTarget target,
+        string? resolvedName,
+        string? resolvedNumber,
+        Guid? recordTypeRefId,
+        string? recordTypeRefName)
+    {
         // Entity-specific lookup — the load-bearing field for the Analyses-tab subgrid relationship.
         analysis[lookupField] = new EntityReference(target.EntityLogicalName, target.RecordId);
 
@@ -805,6 +1017,18 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     }
 
     public async Task<Guid> CreateAnalysisOutputAsync(AnalysisOutputEntity output, CancellationToken ct = default)
+    {
+        var entity = BuildAnalysisOutputForCreate(output);
+        var outputId = await _serviceClient.CreateAsync(entity, ct);
+        _logger.LogDebug("[DATAVERSE] Created analysis output {OutputId} for analysis {AnalysisId}", outputId, output.AnalysisId);
+        return outputId;
+    }
+
+    /// <summary>
+    /// The <c>sprk_analysisoutput</c> row <see cref="CreateAnalysisOutputAsync"/> creates (pure, so the create is testable without a
+    /// live <see cref="ServiceClient"/>; spaarke-intake-pipeline-r1 task 015). The owner refusal is thrown here, before any write.
+    /// </summary>
+    internal static Entity BuildAnalysisOutputForCreate(AnalysisOutputEntity output)
     {
         ArgumentNullException.ThrowIfNull(output);
 
@@ -838,9 +1062,13 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             entity["sprk_sortorder"] = output.SortOrder.Value;
         }
 
-        var outputId = await _serviceClient.CreateAsync(entity, ct);
-        _logger.LogDebug("[DATAVERSE] Created analysis output {OutputId} for analysis {AnalysisId}", outputId, output.AnalysisId);
-        return outputId;
+        // Task 015: a caller-fixed primary key (a deterministic id); every other caller leaves it null.
+        if (output.FixedId is { } fixedId && fixedId != Guid.Empty)
+        {
+            entity.Id = fixedId;
+        }
+
+        return entity;
     }
 
     /// <summary>FR-14 (task 051) — the Review Summary Memo READ path. Most-recent-first so a
@@ -1221,7 +1449,22 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (request.SearchIndexCompletedOn.HasValue)
             document["sprk_searchindexcompletedon"] = request.SearchIndexCompletedOn.Value;
 
-        await _serviceClient.UpdateAsync(document, ct);
+        // GitHub #3677: the person whose change this is (modifiedby is the BFF application user for these app-only writes).
+        // Only a caller that writes a change a person made sets it; a system write leaves it null and the column untouched.
+        // Retried once without the column when the environment does not have it yet (DocumentModifierPersonAvailability), so the
+        // rest of the update still lands.
+        await ModifierColumn.RunAsync(
+            async includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.ModifiedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                await DocumentCalls.UpdateAsync(document, ct);
+                return true;
+            },
+            _logger,
+            usesColumn: request.ModifiedByPersonId is { } modifier && modifier != Guid.Empty);
         _logger.LogInformation("Document updated: {DocumentId} ({FieldCount} fields)", id, document.Attributes.Count);
     }
 
@@ -1360,34 +1603,63 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     // Relationship Query Operations (Visualization)
     // ========================================
 
-    public async Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(Guid matterId, Guid? excludeDocumentId = null, CancellationToken ct = default)
+    public async Task<IEnumerable<DocumentEntity>> GetDocumentsByMatterAsync(
+        Guid matterId, Guid? excludeDocumentId = null, int limit = IDocumentDataverseService.DocumentsByRecordDefaultLimit, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_matter", matterId, excludeDocumentId, "Matter", ct);
+        return await GetDocumentsByLookupAsync("sprk_matter", matterId, excludeDocumentId, limit, "Matter", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByProjectAsync(Guid projectId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_project", projectId, excludeDocumentId, "Project", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_project", projectId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "Project", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByInvoiceAsync(Guid invoiceId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_invoice", invoiceId, excludeDocumentId, "Invoice", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_invoice", invoiceId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "Invoice", ct);
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByWorkAssignmentAsync(Guid workAssignmentId, Guid? excludeDocumentId = null, CancellationToken ct = default)
     {
-        return await GetDocumentsByLookupAsync("sprk_workassignment", workAssignmentId, excludeDocumentId, "WorkAssignment", ct);
+        return await GetDocumentsByLookupAsync(
+            "sprk_workassignment", workAssignmentId, excludeDocumentId, IDocumentDataverseService.DocumentsByRecordDefaultLimit, "WorkAssignment", ct);
     }
 
     private async Task<IEnumerable<DocumentEntity>> GetDocumentsByLookupAsync(
         string lookupField,
         Guid lookupValue,
         Guid? excludeDocumentId,
+        int limit,
         string entityDisplayName,
         CancellationToken ct)
     {
         _logger.LogDebug("Querying documents by {EntityDisplayName}: {LookupValue}", entityDisplayName, lookupValue);
+
+        // Retried once without sprk_modifiedbyperson when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(
+                BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit, includeModifierPerson), ct),
+            _logger);
+
+        _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
+            results.Entities.Count, entityDisplayName, lookupValue);
+
+        return results.Entities.Select(MapToDocumentEntityWithLookups).ToList();
+    }
+
+    /// <summary>
+    /// The query of the documents-by-record reads: the documents whose <paramref name="lookupField"/> is <paramref name="lookupValue"/>,
+    /// newest first (<c>modifiedon</c> descending, then <c>sprk_documentid</c> ascending, so ties never reorder between calls and a cut
+    /// keeps the same rows every time; GitHub #3206), at most <paramref name="limit"/> rows. Internal and pure (InternalsVisibleTo the BFF
+    /// tests): the order and the cut are pinned without a Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentsByLookupQuery(
+        string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit, bool includeModifierPerson = true)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IDocumentDataverseService.DocumentsByRecordMaxLimit);
 
         var query = new QueryExpression("sprk_document")
         {
@@ -1397,8 +1669,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_graphitemid", "sprk_graphdriveid", "sprk_filepath",
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
+                // "Created by" and "Modified by" of an associated-only search row (GitHub #3677).
+                RecordCreatorPersonColumn.LogicalName, "modifiedby",
                 "statuscode", "statecode", "createdon", "modifiedon"),
-            TopCount = 50,
+            TopCount = limit,
             Criteria = new FilterExpression
             {
                 Conditions =
@@ -1407,6 +1681,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 }
             }
         };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
+        AddModifierLink(query);
 
         if (excludeDocumentId.HasValue)
         {
@@ -1414,12 +1692,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 new ConditionExpression("sprk_documentid", ConditionOperator.NotEqual, excludeDocumentId.Value));
         }
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        query.AddOrder("modifiedon", OrderType.Descending);
+        query.AddOrder("sprk_documentid", OrderType.Ascending);
 
-        _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
-            results.Entities.Count, entityDisplayName, lookupValue);
-
-        return results.Entities.Select(MapToDocumentEntityWithLookups).ToList();
+        return query;
     }
 
     public async Task<IEnumerable<DocumentEntity>> GetDocumentsByConversationIndexAsync(string conversationIndexPrefix, Guid? excludeDocumentId = null, CancellationToken ct = default)
@@ -1833,6 +2109,69 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         return ColumnMetadataOf(response.EntityMetadata);
     }
 
+    /// <inheritdoc />
+    /// <remarks>One <c>RetrieveEntityRequest</c> (the entity's own properties, published metadata), projected by
+    /// <see cref="TableAuditMetadataOf"/>. A fault propagates: the caller fails closed.</remarks>
+    public async Task<TableAuditMetadata> GetTableAuditMetadataAsync(string entityLogicalName, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        var request = new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
+        {
+            LogicalName = entityLogicalName.Trim().ToLowerInvariant(),
+            EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Entity,
+        };
+
+        var response = (Microsoft.Xrm.Sdk.Messages.RetrieveEntityResponse)await Task.Run(() =>
+            _serviceClient.Execute(request), ct).ConfigureAwait(false);
+        return TableAuditMetadataOf(response.EntityMetadata);
+    }
+
+    /// <summary>
+    /// The audit facts of <paramref name="entity"/>: its object type code and whether auditing is on for the table; a fact the
+    /// metadata does not state is <c>null</c>. Pure, and <c>public static</c> for direct testability (the
+    /// <see cref="ColumnMetadataOf"/> precedent).
+    /// </summary>
+    public static TableAuditMetadata TableAuditMetadataOf(Microsoft.Xrm.Sdk.Metadata.EntityMetadata? entity) =>
+        new(entity?.ObjectTypeCode, entity?.IsAuditEnabled?.Value);
+
+    /// <inheritdoc />
+    /// <remarks>One <c>RetrieveEntityRequest</c> (relationships, published metadata), projected by <see cref="AssignCascadesOf"/>.
+    /// A fault propagates, and so does a response without the entity's relationships: the caller fails closed.</remarks>
+    public async Task<IReadOnlyList<AssignCascadeRelationship>> GetAssignCascadesAsync(
+        string entityLogicalName, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entityLogicalName);
+        var request = new Microsoft.Xrm.Sdk.Messages.RetrieveEntityRequest
+        {
+            LogicalName = entityLogicalName.Trim().ToLowerInvariant(),
+            EntityFilters = Microsoft.Xrm.Sdk.Metadata.EntityFilters.Relationships,
+        };
+
+        var response = (Microsoft.Xrm.Sdk.Messages.RetrieveEntityResponse)await Task.Run(() =>
+            _serviceClient.Execute(request), ct).ConfigureAwait(false);
+        return AssignCascadesOf(response.EntityMetadata);
+    }
+
+    /// <summary>
+    /// The one-to-many relationships of <paramref name="entity"/> whose Assign cascade is not <c>NoCascade</c> — one whose
+    /// cascade configuration or Assign value the metadata does not state is included (fail closed) — each with its child table's
+    /// referencing column (task 052f; <c>null</c> when the metadata does not state it). Pure, and
+    /// <c>public static</c> for direct testability (the <see cref="ColumnMetadataOf"/> precedent).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The metadata, or its one-to-many relationships, did not come back: that is a
+    /// fault, never "nothing cascades" (an empty list is the answer "nothing cascades").</exception>
+    public static IReadOnlyList<AssignCascadeRelationship> AssignCascadesOf(Microsoft.Xrm.Sdk.Metadata.EntityMetadata? entity) =>
+        (entity?.OneToManyRelationships
+         ?? throw new InvalidOperationException(
+             $"The one-to-many relationships of '{entity?.LogicalName ?? "(no entity)"}' did not come back, so whether an Assign "
+             + "cascades cannot be told."))
+            .Where(r => r is not null
+                        && r.CascadeConfiguration?.Assign != Microsoft.Xrm.Sdk.Metadata.CascadeType.NoCascade)
+            .Select(r => new AssignCascadeRelationship(
+                r.SchemaName ?? string.Empty, r.ReferencingEntity ?? string.Empty, r.CascadeConfiguration?.Assign?.ToString(),
+                string.IsNullOrWhiteSpace(r.ReferencingAttribute) ? null : r.ReferencingAttribute))
+            .ToArray();
+
     /// <summary>
     /// The columns of <paramref name="entity"/> as <see cref="ColumnMetadata"/>, keyed by logical name (case-insensitive): the
     /// type's name, the update and field-security flags as stated, a text or memo column's maximum length, a number or Money
@@ -1871,7 +2210,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 .ToArray();
             columns[attribute.LogicalName] = new ColumnMetadata(
                 attribute.LogicalName, attribute.AttributeType?.ToString(), attribute.IsValidForUpdate, attribute.IsSecured, maxLength,
-                range.Min, range.Max, targets, options);
+                range.Min, range.Max, targets, options, attribute.ColumnNumber, attribute.IsAuditEnabled?.Value);
         }
 
         return columns;
@@ -1934,6 +2273,14 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             CreatedOn = entity.GetAttributeValue<DateTime>("createdon"),
             ModifiedOn = entity.GetAttributeValue<DateTime>("modifiedon"),
 
+            // GitHub #3677: the person who created the document, never createdby (the BFF's application user on most rows).
+            // Null when the column is empty or was not selected.
+            CreatedBy = CreatorPersonName(entity),
+
+            // GitHub #3677: the modifiedby user when that user is a person, else the stamped modifier person, else null — never
+            // the application user. Null when the columns were not selected.
+            ModifiedBy = ModifierName(entity),
+
             // Document Profile fields (task 021 / FR-07). GetAttributeValue<T> returns default(T) for
             // any column not in the caller's ColumnSet, so this is safe to populate unconditionally
             // across every caller of MapToDocumentEntity (list paths included) — callers that didn't
@@ -1974,6 +2321,55 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         };
     }
 
+    /// <summary>
+    /// The display name of the person in <see cref="RecordCreatorPersonColumn.LogicalName"/>: the SDK's formatted value for the
+    /// lookup, else the reference's own name. Null when the column is empty, was not selected, or the reference carries no name;
+    /// never falls back to <c>createdby</c> (GitHub #3677).
+    /// </summary>
+    private static string? CreatorPersonName(Entity entity) => LookupName(entity, RecordCreatorPersonColumn.LogicalName);
+
+    /// <summary>
+    /// The display name of a lookup: the SDK's formatted value, else the reference's own name. Null when the column is empty, was
+    /// not selected, or the reference carries no name.
+    /// </summary>
+    private static string? LookupName(Entity entity, string column)
+    {
+        var name = entity.FormattedValues.TryGetValue(column, out var formatted)
+            ? formatted
+            : entity.GetAttributeValue<EntityReference>(column)?.Name;
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    /// <summary>
+    /// "Modified by" of a document row (GitHub #3677, owner decision 2026-12-07): (a) the <c>modifiedby</c> user's name when that
+    /// user is a PERSON — the link of <see cref="AddModifierLink"/> matched a user with no <c>applicationid</c> — because a person's
+    /// direct edit (a form, a client write) is then the latest change; (b) otherwise the stamped
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> person's name; (c) otherwise null. Never the application user: a
+    /// <c>modifiedby</c> that is an application user, or a row read without the link, falls through to (b).
+    /// </summary>
+    private static string? ModifierName(Entity entity)
+    {
+        var linked = entity.Contains(ModifierLinkAlias + ".systemuserid");
+        var hasApplicationId = entity.Contains(ModifierLinkAlias + ".applicationid");
+        var accessMode = entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".accessmode")?.Value switch
+        {
+            OptionSetValue option => option.Value,
+            int number => number,
+            _ => (int?)null,
+        };
+        // A person is a user with no applicationid AND an interactive access mode: SYSTEM / INTEGRATION and the other non-interactive
+        // service accounts have no applicationid either (SystemUserPerson, owner rule 2026-10-13). A disabled person still shows.
+        if (linked && SystemUserPerson.IsPerson(hasApplicationId, accessMode))
+        {
+            var person = LookupName(entity, "modifiedby")
+                         ?? (entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".fullname")?.Value as string);
+            if (!string.IsNullOrWhiteSpace(person))
+                return person;
+        }
+
+        return LookupName(entity, DocumentModifierPersonColumn.LogicalName);
+    }
+
     // ========================================
     // Office Add-in Operations (SDAP Project)
     // ========================================
@@ -2002,15 +2398,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                     // entry is gone. Assigning a raw Guid to a lookup attribute throws, and the caller
                     // catches and silently falls back to an in-memory-only job — so getting this wrong
                     // would disable job durability rather than fail loudly.
-                    if (fieldName == "sprk_initiatedby")
-                    {
-                        entity[fieldName] = new EntityReference("systemuser", guidValue);
-                        _logger.LogDebug("Set {FieldName} = EntityReference(systemuser, {Value})", fieldName, guidValue);
-                    }
-                    else
-                    {
-                        entity[fieldName] = guidValue;
-                    }
+                    entity[fieldName] = ProcessingJobGuidValue(fieldName, guidValue, onCreate: true);
                 }
                 else if (value is decimal decimalValue)
                 {
@@ -2075,6 +2463,25 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         return jobId;
     }
 
+    /// <summary>
+    /// The value <see cref="CreateProcessingJobAsync"/> / <see cref="UpdateProcessingJobAsync"/> write for a <see cref="Guid"/>
+    /// property: a lookup column needs an <see cref="EntityReference"/> (Dataverse refuses a bare Guid there), any other column
+    /// takes the Guid as is.
+    /// </summary>
+    /// <remarks>
+    /// <c>sprk_initiatedby</c> → <c>systemuser</c> on create only, as before (spaarkeai-word-add-in-r1 task 067; the Office update
+    /// path never sends it, and its behaviour is unchanged). <c>sprk_servicerequest</c> → <c>sprk_servicerequest</c> and
+    /// <c>sprk_outputdocument</c> → <c>sprk_document</c> on create and update: the intake-run lookups added by
+    /// spaarke-intake-pipeline-r1 task 011, which these mappers sent as bare Guids (task 011 finding 1, fixed in task 013).
+    /// </remarks>
+    internal static object ProcessingJobGuidValue(string fieldName, Guid value, bool onCreate) => fieldName switch
+    {
+        "sprk_initiatedby" when onCreate => new EntityReference("systemuser", value),
+        "sprk_servicerequest" => new EntityReference("sprk_servicerequest", value),
+        "sprk_outputdocument" => new EntityReference("sprk_document", value),
+        _ => value,
+    };
+
     public async Task UpdateProcessingJobAsync(Guid id, object request, CancellationToken ct = default)
     {
         var entity = new Entity("sprk_processingjob", id);
@@ -2091,7 +2498,7 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             {
                 if (value is Guid guidValue)
                 {
-                    entity[fieldName] = guidValue;
+                    entity[fieldName] = ProcessingJobGuidValue(fieldName, guidValue, onCreate: false);
                 }
                 else if (value is decimal decimalValue)
                 {
@@ -3914,6 +4321,48 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 && fault.Detail?.ErrorCode == unchecked((int)0x80060891))
                 return true;
         }
+        return false;
+    }
+
+    /// <summary>
+    /// True when <paramref name="ex"/> (or any inner exception) is the Dataverse answer for a by-id retrieve of a row that
+    /// does not exist: <see cref="FaultException{TDetail}"/> of <see cref="OrganizationServiceFault"/> with
+    /// <see cref="OrganizationServiceFault.ErrorCode"/> <c>0x80040217</c> ("Entity '…' With Id = … Does Not Exist").
+    /// <para>
+    /// The typed fault is matched anywhere in the chain, so a wrapper exception does not hide it. When no typed fault is present
+    /// (a wrapper that kept only the text), a case-insensitive text fallback matches <c>0x80040217</c> or "does not exist", except
+    /// a message that names an attribute (a missing column is a schema fault, not a missing row).
+    /// </para>
+    /// <para>
+    /// This is the by-id answer; the alternate-key answer (<c>0x80060891</c>) is <see cref="IsAlternateKeyNoMatch"/>.
+    /// </para>
+    /// </summary>
+    public static bool IsRecordNotFound(Exception? ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is FaultException<OrganizationServiceFault> fault
+                && fault.Detail?.ErrorCode == unchecked((int)0x80040217))
+                return true;
+        }
+
+        // A typed fault anywhere in the chain has said what it is (a key that matches no row, say), so its code decides: a wrapper whose
+        // text repeats the inner fault's message must not override it.
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is FaultException<OrganizationServiceFault> { Detail.ErrorCode: not 0 })
+                return false;
+        }
+
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var m = e.Message;
+            if (m.Contains("0x80040217", StringComparison.OrdinalIgnoreCase)
+                || (m.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
+                    && !m.Contains("attribute", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
         return false;
     }
 

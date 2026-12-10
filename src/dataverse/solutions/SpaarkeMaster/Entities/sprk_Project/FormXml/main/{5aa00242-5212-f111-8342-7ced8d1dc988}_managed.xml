@@ -698,7 +698,7 @@
                       </cell>
                     </row>
                     <row>
-                      <cell id="{bb3d44ce-8e20-43e2-8c4b-583f8899f58c}" locklevel="0" colspan="1" rowspan="1" labelid="{1cdcdd4c-e263-4196-a109-3ddc90386dee}">
+                      <cell id="{bb3d44ce-8e20-43e2-8c4b-583f8899f58c}" locklevel="0" colspan="1" rowspan="1" labelid="{1cdcdd4c-e263-4196-a109-3ddc90386dee}" visible="false">
                         <labels>
                           <label description="Monthly Spend Timeline" languagecode="1033" />
                         </labels>
@@ -782,6 +782,27 @@
                             <ViewIds>{E6734C42-5D1C-4D14-B829-6570B6422AAE}</ViewIds>
                           </parameters>
                         </control>
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="section_ebilling" id="{413A1ABF-417F-30DE-19D7-13F06D46B51F}" IsUserDefined="1" showlabel="true" showbar="false" columns="11" celllabelposition="Top" labelwidth="115" celllabelalignment="Left" layout="varwidth">
+                  <labels>
+                    <label description="Billing firm" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{4B32787E-FB32-22C0-5784-27B77EC532FB}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_billingfirm" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_billingfirm" />
+                      </cell>
+                      <cell id="{01DE6446-EFAA-6537-256D-719163A492DB}">
+                        <labels>
+                          <label description="" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_billingresponsible" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_billingresponsible" />
                       </cell>
                     </row>
                   </rows>

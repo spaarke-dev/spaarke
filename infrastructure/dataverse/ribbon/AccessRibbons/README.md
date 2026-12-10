@@ -116,8 +116,8 @@ and Manage Access labels it "External user — no access" until then.
 
 A ribbon `Group` does not render as a visual container in the Unified Interface command bar, so "Access" is one
 FlyoutAnchor whose menu holds the commands — the FORM precedent is the "Dark Mode" flyout
-(`ThemeMenuRibbons/Other/Customizations.xml`, `sprk.ThemeMenu.Project.Form.CustomAction` on
-`Mscrm.Form.sprk_project.MainTab.Actions.Controls._children`). `docs/guides/RIBBON-WORKBENCH-HOW-TO-ADD-BUTTON.md` shows no
+(`ThemeSwitch/theme-switch.template.xml`, `sprk.ThemeSwitch.{table}.Form.CustomAction` on
+`Mscrm.Form.{table}.MainTab.Actions.Controls._children`). `docs/guides/RIBBON-WORKBENCH-HOW-TO-ADD-BUTTON.md` shows no
 better-rendering precedent for a multi-command group. UCI hides a command whose enable rule is false, so:
 
 - **Update Access** is enabled only when `GET /api/v1/external-access/can-manage-access` answers 200 with
@@ -137,7 +137,7 @@ effect; `isNaN()` is true, so an AND-ed CustomRule is unaffected) → `access_ri
 The project and matter form commands are split across several checked-in sources (Push Updates in
 `ProjectRibbons/Entities/sprk_Project/RibbonDiff.xml` / `MatterRibbons/Entities/sprk_Matter/RibbonDiff.xml`; the wizard
 buttons in `ProjectRibbons/customizations.xml` / `MatterRibbons/customizations.xml`; Create To Do in
-`ProjectRibbons/createtodo-button.xml`; Dark Mode in `ThemeMenuRibbons/`), and the work-assignment form ribbon is not in
+`ProjectRibbons/createtodo-button.xml`; Dark Mode in `ThemeSwitch/`), and the work-assignment form ribbon is not in
 source control at all (`WorkAssignmentRibbons/` holds only a merge snippet). An import replaces the entity's
 RibbonDiffXml **for the importing solution**, so the merge must start from what is LIVE. `Merge-AccessRibbon.ps1`:
 

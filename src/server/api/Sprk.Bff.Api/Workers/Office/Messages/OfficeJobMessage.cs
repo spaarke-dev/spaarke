@@ -201,6 +201,16 @@ public record UploadFinalizationPayload
     /// </remarks>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? RelatedCommunicationId { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 138 (#2209): a re-save of an email ALREADY saved as the <c>.eml</c> document
+    /// <see cref="DocumentId"/> that names attachments not yet saved under it. The worker creates only those attachment
+    /// children (<see cref="EmailArtifactPayload.SelectedAttachmentFileNames"/>), skipping any the <c>.eml</c> already has,
+    /// and nothing else: no fallback create, no email artifact, no profile or index of the <c>.eml</c>.
+    /// </summary>
+    /// <remarks>Omitted from the JSON when false, so every other message is byte-identical to before.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AttachmentsOnly { get; init; }
 }
 
 /// <summary>
@@ -273,6 +283,31 @@ public record EmailArtifactPayload
     /// If null or empty, all attachments are created.
     /// </summary>
     public List<string>? SelectedAttachmentFileNames { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 145: the attachments to create as Documents, each by its name and (when the save knows
+    /// them) the SHA-256 of its bytes, so two different attachments of one name can be told apart. When set, the worker
+    /// selects by this list and not by <see cref="SelectedAttachmentFileNames"/> (an empty list selects none); a name that
+    /// occurs once in the <c>.eml</c> is matched by name, a repeated name only by name AND hash.
+    /// </summary>
+    /// <remarks>Absent (every save that did not send <c>SelectedAttachments</c>, and every message queued before this field):
+    /// the selection is <see cref="SelectedAttachmentFileNames"/>, as before. Omitted from the JSON when null.</remarks>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<SelectedAttachmentPayload>? SelectedAttachments { get; init; }
+}
+
+/// <summary>
+/// Task 145: one attachment an email save selected: its file name and, when known, the lower-case hex SHA-256 of its bytes.
+/// Never an Office attachment id (valid only within one request).
+/// </summary>
+public record SelectedAttachmentPayload
+{
+    /// <summary>The attachment's own file name, as in the <c>.eml</c>.</summary>
+    public required string FileName { get; init; }
+
+    /// <summary>The lower-case hex SHA-256 of its decoded bytes, or <see langword="null"/> when the save did not have them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContentSha256 { get; init; }
 }
 
 /// <summary>

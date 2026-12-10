@@ -18,6 +18,9 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     private readonly Sprk.Bff.Api.Services.Access.SecureChildReconciler _children;
     private readonly Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? _shares;
     private readonly Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? _readAsPerson;
+    private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
+    private readonly Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? _lockedWriteProbe;
+    private readonly Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? _mirror;
 
     /// <param name="children">#2091: the ONE step after a re-file (<see cref="Sprk.Bff.Api.Services.Access.SecureChildReconciler.AfterRefileAsync"/>).
     /// REQUIRED: without it a re-file into a Secure record would silently leave the row business-unit readable. Scoped, like
@@ -30,6 +33,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// unconditionally by CommunicationModule), through which an Optimistic update made AS a person reads the row's
     /// <c>versionnumber</c> AS that person, so a row they cannot read looks the same as a missing one. Optional: without it
     /// such an update writes nothing (fail closed); it never reads app-only for a person.</param>
+    /// <param name="directOwner">fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.AfterReparentAsync"/>). Registered by
+    /// CommunicationModule; absent, an unfiled communication keeps its owner.</param>
+    /// <param name="lockedWriteProbe">#2799: the rights question a person's write of a locked invoice-family column is checked
+    /// with, naming that person (<see cref="InvoiceFamilyLockedWrite.RightsOfPrincipal"/>). Optional: without it such a write is
+    /// unanswered (<see cref="InvoiceFamilyCoreRecordGuard.ReadFailedCode"/>) and nothing is written (fail closed).</param>
+    /// <param name="mirror">spaarkeai-word-add-in-r1 task 158 part 3e: the email-document mirror (Scoped, registered by
+    /// CommunicationModule) a plain write of a communication's filing runs its session through
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AroundPlainWriteAsync"/>). Optional: without it
+    /// such a write is the write alone, as on every other plain writer.</param>
     public DataverseUpdateHandler(
         IFieldMappingDataverseService fieldMappingService,
         IGenericEntityService genericEntityService,
@@ -39,8 +52,14 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         ILogger<DataverseUpdateHandler> logger,
         Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? shares = null,
-        Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? readAsPerson = null)
+        Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery? readAsPerson = null,
+        Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
+        Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe? lockedWriteProbe = null,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror? mirror = null)
     {
+        _mirror = mirror;
+        _directOwner = directOwner;
+        _lockedWriteProbe = lockedWriteProbe;
         _children = children ?? throw new ArgumentNullException(nameof(children));
         _shares = shares;
         _readAsPerson = readAsPerson;
@@ -94,10 +113,15 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // that person, but the mapping is the playbook's configuration (its author, who may not be the runner), never theirs.
         // Master merge after #2253: so it is asked as WriteIdentity.AppOnly (every set, AccessColumns included) even when the
         // write impersonates the runner; WriteIdentity.Caller is the field-mapping push's only.
+        // #2250 (owner decision, option 2): asked as WriteIdentity.Playbook (every AppOnly set, plus a root's Assigned-To
+        // columns), so a playbook's output mapping never causes an Assigned-To grant.
         if (InheritedAccessPermission.RefuseAppOnlyWrite(
-                entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.AppOnly) is { } documentRefusal)
+                entityLogicalName, fields.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
         {
-            throw new RecordOwnerUnresolvedException(entityLogicalName, documentRefusal);
+            // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
+            // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own
+            // words, the same as the fixed-after-create refusal below.
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(entityLogicalName, documentRefusal);
         }
 
         // The core record pair (sprk_corerecordtype + sprk_corerecordid) is fixed after create on BFF update paths
@@ -121,14 +145,44 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // ebilling-r1 DEF-022 (#2056): an invoice or invoice line names exactly one core record, a line regards its invoice's,
         // and an invoice re-file keeps its lines (D-96). Decided on the stored lookups overlaid with this write, before it.
         // #2257 (master merge): a person's write answers "not found" as "could not be read" (the guard reads as the app).
+        // Task 045b: asked BEFORE the pair planner below, so a family row's refusal keeps its own code; the planner never writes
+        // a lookup this guard decides on (it writes the pair and its display columns only), so the decision is the same.
         if (await InvoiceFamilyCoreRecordGuard.CheckGenericUpdateAsync(
                     entityLogicalName, recordId, fields, _genericEntityService, ct,
-                    writeIsImpersonated: impersonateSystemUserId is not null)
+                    writeIsImpersonated: impersonateSystemUserId is not null,
+                    // Task 045g: on a person's write, a refusal of rules 1-3 is decided on the rows as that person reads them.
+                    asPerson: OwnedChildWrite.PersonRowReader(_readAsPerson, _genericEntityService, impersonateSystemUserId))
                 .ConfigureAwait(false) is { RefusalCode: { } familyCode })
         {
             // Code only: the guard read as the app, so its reason can name records the caller has not read.
             throw InvoiceFamilyCoreRecordGuard.RefusalException(entityLogicalName, familyCode);
         }
+
+        // Task 045b (owner decision 4 of 2026-11-04; rulings Q2, Q4, Q7): the ADR-024 pair is kept whole and in step (the update
+        // planner, with this handler's own app-only reader) BEFORE the filing gate below and the write, so they see the pair as it
+        // will be written. The planner adds no check (UAC-r2, 2026-11-07); the same call then decides a sent regarding record URL
+        // (task 045f; on a person's write, on the row as that person reads it). The caller's dictionary is not changed; a failed
+        // read refuses.
+        fields = await OwnedChildWrite.KeepRegardingPairWholeAppOnlyAsync(
+                _genericEntityService, entityLogicalName, recordId, fields, "OUTPUT-MAPPING", _logger, ct,
+                movedDisplayRecord: OwnedChildWrite.MovedDisplayReader(_readAsPerson, _genericEntityService, impersonateSystemUserId),
+                storedRowAsPerson: OwnedChildWrite.PersonStoredRowReader(
+                    _readAsPerson, _genericEntityService, impersonateSystemUserId, entityLogicalName, recordId))
+            .ConfigureAwait(false);
+
+        // Task 045d (owner ruling Q8 (a); owner, 2026-11-12, option (b)): an invoice-family row whose own core lookup this write
+        // sets or clears takes the resolver fields of the record it will name, in this same write (after the pair planner so
+        // they win). The stored row and the catalog are read app-only; the name and number as the planner reads a moved pair's
+        // display (MovedDisplayReader): as the person the write runs for, cleared when they may not read it, and cleared with
+        // no person (never derived app-only). A derive that cannot be done is refused as the guard above refuses: its code only.
+        var familyFields = await OwnedChildWrite.KeepInvoiceFamilyResolverFieldsAppOnlyAsync(
+                _genericEntityService, entityLogicalName, recordId, fields, "OUTPUT-MAPPING",
+                OwnedChildWrite.MovedDisplayReader(_readAsPerson, _genericEntityService, impersonateSystemUserId),
+                _logger, ct, writeIsImpersonated: impersonateSystemUserId is not null)
+            .ConfigureAwait(false);
+        if (familyFields.RefusalCode is { } derivedCode)
+            throw InvoiceFamilyCoreRecordGuard.RefusalException(entityLogicalName, derivedCode);
+        fields = familyFields.Payload;
 
         // Task 158 (owner round 6): a work assignment or project filed under a secure matter or project is secured. Whether
         // the record this write files it under is secure must be readable, or nothing is written (fail closed).
@@ -153,6 +207,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 entityLogicalName, RecordReparent.ParentChangesWithClearsIn(entityLogicalName, fields), fields)
             : new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>();
 
+        // fm task 056 (owner 2026-11-22, Q5): a private message is never filed or moved to another thread. An update that sets only
+        // a typed regarding that is no ownership parent, or only the regarding pair, is either a plain write or a reparent the
+        // reparent's own rule does not see as a filing, so the rule is asked here, on the columns this write sends, for both
+        // paths, after the bind check above and before anything is written (app-only read; a fault refuses).
+        if (await Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.RefuseUpdateAsync(
+                _genericEntityService, entityLogicalName, recordId, fields.Keys, _logger, ct).ConfigureAwait(false) is { } privateRefusal)
+        {
+            throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused(entityLogicalName, privateRefusal);
+        }
+
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated
         // is read BEFORE the write (once more after a fault — a timeout included — then handed to the step as a fault): a move
@@ -169,9 +233,51 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         var refiled = false;
         RecordOwnerResolution? refiledBy = null;
         Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller = null;
+        RecordOwnerResolution? plainFiling = null;
         if (parentChanges.Count == 0)
         {
-            await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+            // Task 158 part 3e (owner 2026-12-06, option A): a write of a communication's filing that moves no parent — a regarding
+            // lookup that is no ownership parent, the regarding pair, or the association status — runs the email-document mirror's
+            // session around it, with the person this write runs AS (none for an app-only write: the mirror's no-person rule).
+            var regardingLinks = RecordReparent.RegardingLinksSetIn(entityLogicalName, fields);
+            var status = RecordReparent.AssociationStatusSetIn(entityLogicalName, fields);
+            var pair = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields);
+            if (_mirror is not null
+                && Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(entityLogicalName)
+                && (regardingLinks.Count > 0 || status is not null || pair.SetsEither))
+            {
+                plainFiling = await _mirror.AroundPlainWriteAsync(
+                    new RecordReparent
+                    {
+                        EntityLogicalName = entityLogicalName,
+                        RecordId = recordId,
+                        ParentChanges = parentChanges,
+                        RegardingLinksSet = regardingLinks,
+                        AssociationStatusSet = status,
+                        RegardingPairWritten = pair,
+                        SecureExitCaller = impersonateSystemUserId is { } person
+                            ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
+                            : null,
+                    },
+                    current: null,
+                    async token =>
+                    {
+                        await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, token, impersonateSystemUserId);
+                        return true;
+                    },
+                    ct).ConfigureAwait(false);
+                if (plainFiling.IsRefused)
+                {
+                    // As the re-file below answers the mirror's refusal: nothing was written.
+                    throw plainFiling.MirrorTargetUnavailable
+                        ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, refersToOtherRecord: true)
+                        : new RecordOwnerUnresolvedException(entityLogicalName, plainFiling);
+                }
+            }
+            else
+            {
+                await WriteAsync(entityLogicalName, recordId, fields, concurrencyMode, maxRetries, ct, impersonateSystemUserId);
+            }
         }
         else
         {
@@ -184,6 +290,21 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                     // #2257: as the Update Record core — a move out of a secure root (F3) is asked of the person this write
                     // runs AS; an app-only write passes no caller and is refused such a move.
                     CallerSystemUserId = impersonateSystemUserId,
+                    // fm task 054 piece 3b: the one unfile rule every re-file writer takes (an eligible Direct message returns
+                    // to the Direct team; any other communication linked to nothing goes to its creator's team or keeps its owner, #2722). An app-only write keeps the
+                    // acting-user rule, so with no person named it is refused as before.
+                    WhenUnfiled = Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.UnfiledOwnershipFor(
+                        entityLogicalName, actsForAPerson: impersonateSystemUserId is not null, _directOwner),
+                    RegardingLinksSet = RecordReparent.RegardingLinksSetIn(entityLogicalName, fields),
+                    UnfileRuleColumnsWritten = RecordReparent.UnfileRuleColumnsWrittenIn(entityLogicalName, fields),
+                    // Task 158 part 3d: the regarding pair the update writes (a switch of the primary runs the mirror).
+                    RegardingPairWritten = RecordReparent.RegardingPairWrittenIn(entityLogicalName, fields),
+                    // Task 158 fix round 2 (item G): a null status is passed as a candidate clear, so a status CLEAR reaches this
+                    // branch; it carries the filing PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                    // Task 158 (review): the status the write SETS is carried too — a write that sets Resolved and sends any null (or
+                    // re-sends the parent it holds) takes this branch, and the mirror judges the row with the status it is saved with.
+                    AssociationStatusSet = RecordReparent.AssociationStatusSetIn(entityLogicalName, fields),
+                    AssociationStatusCleared = RecordReparent.AssociationStatusClearedIn(entityLogicalName, fields),
                     SecureExitCaller = secureExitCaller = impersonateSystemUserId is { } person
                         ? Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, _shares)
                         : null,
@@ -192,8 +313,17 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 ct);
             if (reparent.IsRefused)
             {
-                throw new RecordOwnerUnresolvedException(entityLogicalName, reparent);
+                // Task 154 (review M5, R1-K2): a record the communication's email documents would be filed to that the person may
+                // not read or append to is answered as a record this update refers to that is not found (the body a missing bind
+                // target gets), as the field-mapping push answers it.
+                throw reparent.MirrorTargetUnavailable
+                    ? RecordNotFoundRefusal(entityLogicalName, impersonateSystemUserId, refersToOtherRecord: true)
+                    : new RecordOwnerUnresolvedException(entityLogicalName, reparent);
             }
+
+            // Piece 3b: an unfiled Direct message returns to the Direct team now, before the step after the re-file below.
+            if (_directOwner is not null)
+                await _directOwner.AfterReparentAsync(recordId, reparent, CancellationToken.None).ConfigureAwait(false);
 
             refiled = !reparent.ParentsUnchanged;
             refiledBy = reparent;
@@ -218,6 +348,16 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             await _children.AfterRefileAsync(
                 refiledTable, recordId, wasIsolated, Sprk.Bff.Api.Services.Access.RefileThreadStep.Reconcile,
                 secureExitCaller, refiledBy, CancellationToken.None).ConfigureAwait(false);
+        }
+
+        // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+        // re-filed with it fails the call AFTER every step above ran (its change stands; it is marked for task 158's pass). On the
+        // refusal contract the callers already report (a stable code and a fixed sentence that names no record).
+        if (refiledBy?.DocumentFilingUnfinished == true || plainFiling?.DocumentFilingUnfinished == true)
+        {
+            throw new RecordOwnerUnresolvedException(
+                entityLogicalName, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage);
         }
     }
 
@@ -254,16 +394,23 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
     /// update-only as well: an unknown id is refused, nothing is written, and a person's answer uses the "not found or could
     /// not be read" wording (<see cref="RecordNotFoundRefusal"/>).
     /// </summary>
+    /// <param name="expectedVersion">#2799 review 1 (F4): the Optimistic update's row version (also in <paramref name="fields"/>
+    /// as <c>versionnumber</c>), so a split whose person part is only that version sends one application write on it.</param>
     private async Task PatchAsync(
-        string entityLogicalName, Guid recordId, Dictionary<string, object?> fields, CancellationToken ct, Guid? impersonateSystemUserId)
+        string entityLogicalName, Guid recordId, Dictionary<string, object?> fields, CancellationToken ct, Guid? impersonateSystemUserId,
+        long? expectedVersion = null)
     {
         if (InvoiceFamilyCoreRecordGuard.IsUpdateOnlyTarget(entityLogicalName))
         {
-            if (await InvoiceFamilyCoreRecordGuard.UpdateExistingAsync(
+            // #2799 (uac-r2): on a person's run, a locked invoice-family column is checked AS THAT PERSON (the probe, naming
+            // them) and written AS THE APP; a run with no person, or a write with no locked column, keeps its single write.
+            if (await InvoiceFamilyLockedWrite.UpdateExistingSplitAsync(
                     _fieldMappingService, entityLogicalName, recordId, fields, impersonateSystemUserId,
-                    notFoundAsReadFailed: impersonateSystemUserId is not null, ct) is { } gone)
+                    notFoundAsReadFailed: impersonateSystemUserId is not null,
+                    InvoiceFamilyLockedWrite.RightsOfPrincipal(_lockedWriteProbe, impersonateSystemUserId ?? Guid.Empty),
+                    _logger, ct, expectedVersion: expectedVersion) is { } gone)
             {
-                throw InvoiceFamilyCoreRecordGuard.RefusalException(entityLogicalName, gone);
+                throw InvoiceFamilyLockedWrite.RefusalException(entityLogicalName, gone);
             }
 
             return;
@@ -354,7 +501,7 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
                 };
 
                 // 3. Update with version check
-                await PatchAsync(entityLogicalName, recordId, fieldsWithVersion, ct, impersonateSystemUserId);
+                await PatchAsync(entityLogicalName, recordId, fieldsWithVersion, ct, impersonateSystemUserId, expectedVersion: currentVersion);
 
                 _logger.LogInformation(
                     "Updated {EntityType} {RecordId} with optimistic concurrency (version {Version}, {FieldCount} fields)",
@@ -452,7 +599,10 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
         // - 0x80060883: ConcurrencyVersionNotProvided
         var message = ex.Message;
 
-        return message.Contains("0x80060882", StringComparison.OrdinalIgnoreCase) ||
+        // #2799 review 1 (F4): the conditional application write of a locked invoice-family column throws the typed conflict
+        // (IFieldMappingDataverseService.UpdateRecordFieldsIfUnchangedAsync, HTTP 412).
+        return ex is System.Data.DBConcurrencyException ||
+               message.Contains("0x80060882", StringComparison.OrdinalIgnoreCase) ||
                message.Contains("0x80060883", StringComparison.OrdinalIgnoreCase) ||
                message.Contains("ConcurrencyVersionMismatch", StringComparison.OrdinalIgnoreCase) ||
                message.Contains("ConcurrencyVersionNotProvided", StringComparison.OrdinalIgnoreCase) ||

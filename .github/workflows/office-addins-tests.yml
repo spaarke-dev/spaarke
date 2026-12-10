@@ -115,6 +115,9 @@ name: Office Add-ins Tests (Gate)
 
 on:
   pull_request:
+    # ready_for_review: draft PRs skip the heavy jobs below (cost, 2026-12-09), so marking a PR
+    # ready must start a run. The other three are GitHub's default types.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Path pair copied from deploy-office-addins.yml: the add-ins consume
       # @spaarke/auth as a `file:` dependency and build it from source, so a
@@ -215,7 +218,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # --------------------------------------------------------------------------
+  # start-delay (2026-12-09, Actions cost): on pull_request events the jobs below wait
+  # PR_START_DELAY_SECONDS. A newer push to the PR cancels this run (concurrency group)
+  # while it is still only this cheap sleeping job, instead of after the expensive jobs
+  # have run for many minutes. Push to master and workflow_dispatch start at once. Same
+  # delay as ci-router.yml's classify job.
+  # --------------------------------------------------------------------------
+  start-delay:
+    name: Start delay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PR_START_DELAY_SECONDS: 300
+    steps:
+      - name: Wait (pull requests only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: sleep "$PR_START_DELAY_SECONDS"
+
   gated-jest:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Gated jest suites (office-addins)
     runs-on: ubuntu-latest
     # The gated set runs in ~16s on a cold from-scratch tree. 15 minutes is a
@@ -421,6 +445,8 @@ jobs:
   # AND N consecutive green runs on ubuntu-latest (see :39-54).
   # ============================================================================
   typecheck:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Production typecheck (office-addins)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -684,7 +710,10 @@ jobs:
   # The legs partition the selection: no term is in both, and `rest` names no
   # `Api.Office` prefix, so no test runs twice or not at all. WHEN YOU ADD A TERM,
   # add it to exactly ONE leg; `Api.Office` terms belong in `api-office`.
-  # The check names are `Server tests (office scope) (api-office)` and `... (rest)`.
+  # The check names are `Server tests (office scope) (api-office)` and `... (rest)`,
+  # plus `(api-office-create)` and `(office-version-save)` since the four-leg split
+  # (2026-11-30; see the timing comment on the job), and `(office-email-save)` since
+  # the Office save suite was split in two (#3883, 2026-12-08).
   # Nothing references the old single name: master's ruleset requires only `Router`
   # and `Client lint (type-aware ratchet)`, no `needs:` chain reads this job, and
   # no `ci-summary` job exists anywhere under .github/workflows.
@@ -697,6 +726,8 @@ jobs:
   # `notes/070-pr-time-runner.md` rather than silently omitted.
   # ============================================================================
   server-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Server tests (office scope) (${{ matrix.leg }})
     runs-on: ubuntu-latest
     strategy:
@@ -705,16 +736,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - leg: api-office-create
+            # The `Api.Office` quick-create and To Do suites. ~0.8x floor on 304 selected (2026-11-30).
+            min_selected: '243'
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreate|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.OfficeTodo'
           - leg: api-office
-            # a ~0.8x floor on 294 selected (see the floor comment below).
-            min_selected: '235'
-            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office'
+            # The rest of `Api.Office`: exactly what `api-office-create` does not take. ~0.8x floor on 339 selected.
+            min_selected: '271'
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreate&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.OfficeTodo'
+          # The Office save integration suite, in two legs since #3883 (2026-12-08): as one leg it took ~5 min to build
+          # and 12-15 min for ~303 tests (each test starts its own host), against the 20-minute cap, and a slower
+          # runner was cancelled with no failing test. The two filters partition the suite: `OfficeEmail*` classes
+          # here, every other class in the namespace in `office-version-save`. A new class lands in one of them
+          # automatically. Floors are ~0.8x of the statically counted [Fact] + [InlineData] cases (MemberData rows
+          # come on top).
+          - leg: office-email-save
+            # ~0.8x floor on 136 counted.
+            min_selected: '108'
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmail'
+          - leg: office-version-save
+            # ~0.8x floor on 147 counted.
+            min_selected: '117'
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmail'
           - leg: rest
-            # ~0.8x floor on 1,147 selected.
-            min_selected: '917'
+            # ~0.8x floor on 3,263 selected (2026-11-30; `Domain.Dataverse` alone is ~1,940 fast tests).
+            min_selected: '2610'
             # Terms, grouped by the add-in surface they protect (each is `Sprk.Bff.Api.Tests.<x>`):
             #   /api/office/*            Services.Office, Domain.Office, Seam.Office,
-            #                            Auth.Office, Integration.DataMutation.OfficeVersionSave,
+            #                            Auth.Office (Integration.DataMutation.OfficeVersionSave is
+            #                            its own leg, `office-version-save`),
             #                            ...RecordOwnership.OfficeRecordOwnership,
             #                            Regression.Issue1084_Office, Regression.Issue1086_Office
             #   /api/documents/*, /v1/   Api.Documents, Services.Documents, Domain.Dataverse, Filters,
@@ -729,13 +779,20 @@ jobs:
             #   problem+json regression  Integration.Regression
             # DO NOT widen to `Api.Ai`, `Domain.Ai` or `AccessControl` wholesale - they are
             # ~3,500 tests the add-ins do not exercise (the cause of #1748); Tier 2 runs them.
-            # `Api.Office` is deliberately ABSENT here: it is the other leg.
-            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.RecordSearch|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.Visualization|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Documents|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.OfficeRecordOwnership|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.SecureChildOwnershipDocumentRefile|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.SpeUploadPaths|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.Regression|FullyQualifiedName~Sprk.Bff.Api.Tests.Services.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Services.Documents|FullyQualifiedName~Sprk.Bff.Api.Tests.Domain.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Domain.Dataverse|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Filters|FullyQualifiedName~Sprk.Bff.Api.Tests.Infrastructure.Graph|FullyQualifiedName~Sprk.Bff.Api.Tests.Infrastructure.Authentication|FullyQualifiedName~Sprk.Bff.Api.Tests.AccessControl.OfficeSaveContainerProvenance|FullyQualifiedName~Sprk.Bff.Api.Tests.Auth.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Regression.Issue1084_Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Regression.Issue1086_Office|FullyQualifiedName~Sprk.Bff.Api.Tests.OpenLinksEndpointTests|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.RagSendToIndex|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.SendToIndex|FullyQualifiedName~Sprk.Bff.Api.Tests.AccessControl.FileAccessBroker|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizationContractTests'
+            # `Api.Office` and `OfficeVersionSave` are deliberately ABSENT here: they are the other legs.
+            filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.RecordSearch|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.Visualization|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Documents|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.OfficeRecordOwnership|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.SecureChildOwnershipDocumentRefile|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.SpeUploadPaths|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.Regression|FullyQualifiedName~Sprk.Bff.Api.Tests.Services.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Services.Documents|FullyQualifiedName~Sprk.Bff.Api.Tests.Domain.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Domain.Dataverse|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Filters|FullyQualifiedName~Sprk.Bff.Api.Tests.Infrastructure.Graph|FullyQualifiedName~Sprk.Bff.Api.Tests.Infrastructure.Authentication|FullyQualifiedName~Sprk.Bff.Api.Tests.AccessControl.OfficeSaveContainerProvenance|FullyQualifiedName~Sprk.Bff.Api.Tests.Auth.Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Regression.Issue1084_Office|FullyQualifiedName~Sprk.Bff.Api.Tests.Regression.Issue1086_Office|FullyQualifiedName~Sprk.Bff.Api.Tests.OpenLinksEndpointTests|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.RagSendToIndex|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.SendToIndex|FullyQualifiedName~Sprk.Bff.Api.Tests.AccessControl.FileAccessBroker|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizationContractTests'
     # Per leg, on CI (4 vCPUs): the un-split 1,239-test selection was ~13 min of tests
     # (old 5,151-test selection: 17 m 24 s). By testhost CPU time `api-office` is
     # ~590 of ~1,110 CPU-s, so expect ~7 min of tests for `api-office` and ~6 min for
     # `rest`, plus ~3-4 min restore + build each, in parallel. 20 minutes is a hang
     # guard with ~2x margin, NOT a budget to grow into.
+    # FOUR LEGS (2026-11-30). By then the selection had grown to ~3,900 tests and
+    # ~5,350 test-seconds (`Api.Office` 643 tests / ~2,120 s; `OfficeVersionSave` 257 /
+    # ~1,930 s; the rest ~3,260 / ~1,300 s; measured from nightly-health TRX, Release,
+    # ~3.9x parallel), and both legs were cancelled at the cap on every run. Split, not
+    # narrowed: every test still runs. Expect ~5-9 min of tests per leg. The legs still
+    # partition the selection: `api-office` excludes exactly what `api-office-create`
+    # takes, and `rest` names neither `Api.Office` nor `OfficeVersionSave`.
     # If this job approaches the cap, NARROW THE FILTER - do not raise the cap.
     # Raising it is how Tier 2 ended up cancelled in 6 of 6 runs.
     timeout-minutes: 20
@@ -877,6 +934,8 @@ jobs:
   # short. If type-aware rules are ever added, this job must gain that build step.
   # ============================================================================
   lint:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: ESLint (office-addins)
     runs-on: ubuntu-latest
     timeout-minutes: 15

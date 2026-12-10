@@ -40,6 +40,36 @@ public sealed class DataverseWebApiHealthProbeTests
             .Which.Should().Be("https://spaarke-acme.crm.dynamics.com/api/data/v9.2/WhoAmI");
     }
 
+    // ---------- eBilling (#2232): the WhoAmI answer's OrganizationId (Finance__FileStore__TenantId) ----------
+
+    [Fact]
+    public async Task Reachable_CarriesTheOrganizationId_FromTheWhoAmIAnswer()
+    {
+        var handler = new Responder(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"BusinessUnitId\":\"11111111-2222-3333-4444-555555555555\",\"UserId\":\"22222222-3333-4444-5555-666666666666\"," +
+                "\"OrganizationId\":\"7A1C6D2E-0B3F-4C5D-9E8F-112233445566\"}"),
+        });
+
+        var result = await NewProbe(handler).CheckHealthAsync(EnvUrl, TenantId, CancellationToken.None);
+
+        result.Should().BeOfType<DataverseHealthProbeResult.Reachable>()
+            .Which.OrganizationId.Should().Be("7a1c6d2e-0b3f-4c5d-9e8f-112233445566");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{\"OrganizationId\":\"not-a-guid\"}")]
+    [InlineData("{\"OrganizationId\":\"00000000-0000-0000-0000-000000000000\"}")]
+    [InlineData("{\"OrganizationId\":42}")]
+    public void ParseOrganizationId_IsNullWhenTheBodyCarriesNone(string? body)
+        => DataverseWebApiHealthProbe.ParseOrganizationId(body).Should().BeNull();
+
     [Fact]
     public async Task ATransportFault_IsUnreachable()
     {

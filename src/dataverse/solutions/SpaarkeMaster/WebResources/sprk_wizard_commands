@@ -129,26 +129,76 @@ Spaarke.Commands.Wizards = (function () {
     }).catch(function () { return ""; });
   }
 
-  /**
-   * Helper: detect dark mode (parity with ThemeService.getEffectiveDarkMode).
-   * Light fallback if anything is unavailable.
-   */
-  function getTheme() {
+  // ---------------------------------------------------------------------------
+  // In-app hand-off (spaarke-mda-darkmode-theme-r3 task 061; FR-20; ADR-006 revision 2.4)
+  // ---------------------------------------------------------------------------
+  //
+  // A main form that carries the form-level wizard host (the FormWizardHost PCF, task 060) publishes an opener on the
+  // top window: window.top.__sprkInAppWizardOpener = { version: 1, open(name, data), isAlive() }. These wizards are
+  // offered to it first, with the same name and data string navigateTo gets, so they open in SprkModal instead of the
+  // platform dialog frame. The opener answers "closed" (the wizard ran: refresh as after the dialog), "busy" (another
+  // in-app wizard is open: open nothing) or "not-handled" (open the dialog with navigateTo exactly as before). No
+  // opener, another version, a top window that cannot be read, or an opener that throws or rejects also opens the
+  // dialog. Find Similar, Playbook Library and the email page are not offered: they always use navigateTo.
+  // The same list and helper are in sprk_secure_child_ribbon.js (a plain web resource cannot share code).
+
+  /** The window property the form-level host publishes its opener on (IN_APP_WIZARD_OPENER_GLOBAL in wizardLaunchers.ts). */
+  var IN_APP_OPENER_GLOBAL = "__sprkInAppWizardOpener";
+
+  /** The wizards offered to the form-level host first (FR-20). */
+  var IN_APP_WIZARDS = {
+    sprk_creatematterwizard: true,
+    sprk_createprojectwizard: true,
+    sprk_createeventwizard: true,
+    sprk_createtodowizard: true,
+    sprk_createreportcardwizard: true,
+    sprk_createinvoicewizard: true,
+    sprk_createworkassignmentwizard: true,
+    sprk_documentuploadwizard: true,
+    sprk_summarizefileswizard: true
+  };
+
+  /** The form-level host's opener (version 1), or null: none published, another version, or window.top not readable. */
+  function inAppOpener() {
     try {
-      var stored = window.localStorage && window.localStorage.getItem("spaarke_theme");
-      if (stored === "dark" || stored === "light") return stored;
-      var bg = window.getComputedStyle(document.body).backgroundColor || "";
-      var m = bg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)/);
-      if (m) {
-        var lum = (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
-        if (lum < 0.5) return "dark";
-      }
-    } catch (e) { /* ignore */ }
-    return "light";
+      var opener = window.top && window.top[IN_APP_OPENER_GLOBAL];
+      return opener && opener.version === 1 && typeof opener.open === "function" ? opener : null;
+    } catch (e) {
+      return null; // a cross-origin top window throws on access
+    }
   }
 
   /**
-   * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given)
+   * Offers the launch to the form-level host; runs onClosed after an in-app wizard closes, nothing when the host is busy,
+   * and fallback (the navigateTo call) in every other case. Never throws.
+   */
+  function launchInAppOr(webresourceName, data, onClosed, fallback) {
+    var opener = IN_APP_WIZARDS[webresourceName] === true ? inAppOpener() : null;
+    if (!opener) {
+      return fallback();
+    }
+    var pending;
+    try {
+      pending = Promise.resolve(opener.open(webresourceName, data));
+    } catch (e) {
+      console.warn("[WizardCommands] The in-app wizard host failed; opening the dialog instead:", e);
+      return fallback();
+    }
+    return pending.then(function (status) {
+      if (status === "closed") return onClosed();
+      if (status === "busy") return undefined;
+      return fallback();
+    }, function (e) {
+      console.warn("[WizardCommands] The in-app wizard host failed; opening the dialog instead:", e);
+      return fallback();
+    }).catch(function (e) {
+      console.error("[WizardCommands] Wizard launch failed:", e);
+    });
+  }
+
+  /**
+   * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given).
+   * An in-scope wizard is offered to the form-level host first (launchInAppOr).
    */
   function openWizardDialog(primaryControl, webresourceName, data, title, options, gridControl) {
     var dialogOptions = Object.assign({}, options || DIALOG_OPTIONS, { title: title });
@@ -162,15 +212,17 @@ Spaarke.Commands.Wizards = (function () {
       }
     }
 
-    Xrm.Navigation.navigateTo(
-      { pageType: "webresource", webresourceName: webresourceName, data: data },
-      dialogOptions
-    ).then(function () {
-      // Refresh form data after dialog closes
-      refreshAfterClose();
-    }).catch(function () {
-      // User cancelled or error — still try to refresh
-      refreshAfterClose();
+    launchInAppOr(webresourceName, data, refreshAfterClose, function () {
+      return Xrm.Navigation.navigateTo(
+        { pageType: "webresource", webresourceName: webresourceName, data: data },
+        dialogOptions
+      ).then(function () {
+        // Refresh form data after dialog closes
+        refreshAfterClose();
+      }).catch(function () {
+        // User cancelled or error — still try to refresh
+        refreshAfterClose();
+      });
     });
   }
 
@@ -317,8 +369,7 @@ Spaarke.Commands.Wizards = (function () {
         var baseData =
           "parentEntityType=" + encodeURIComponent(ctx.entityType) +
           "&parentEntityId=" + encodeURIComponent(ctx.entityId) +
-          "&parentEntityName=" + encodeURIComponent(parentEntityName) +
-          "&theme=" + getTheme();
+          "&parentEntityName=" + encodeURIComponent(parentEntityName);
         openWizardWithBff(primaryControl, "sprk_documentuploadwizard", baseData, "Upload Documents");
       }).catch(function (err) {
         console.error("[WizardCommands] openDocumentUploadWizard failed:", err);
@@ -369,6 +420,48 @@ Spaarke.Commands.Wizards = (function () {
 
     openCreateWorkAssignmentStandalone: function () {
       openWizardWithBff(null, "sprk_createworkassignmentwizard", "", "Assign Work");
+    },
+
+    // field-mapping-server-write-path-r1 task 051 (FR-24): the To Do and Communication "New" (grid and form) open the
+    // product's create surface instead of the platform's blank form, which would create a row with no field mapping, owner
+    // rule or stamp. The To Do wizard opens with no launch record when none is passed (the Daily Briefing does the same).
+    openCreateTodoStandalone: function () {
+      openWizardWithBff(null, "sprk_createtodowizard", "", "Create New To Do");
+    },
+
+    // The email composer (sprk_emailpage), unfiled; it saves and sends through the BFF. Same size as the OOB create form.
+    openNewEmailStandalone: function () {
+      openWizardWithBff(null, "sprk_emailpage", "compose=new", "New Email", {
+        target: 2,
+        width: { value: 70, unit: "%" },
+        height: { value: 80, unit: "%" }
+      });
+    },
+
+    // Owner decision 2026-11-26 (OQ-1): a report card is created only in the context of its parent matter (or project). The form's
+    // "+New Report Card" opens the Report Card wizard (sprk_createreportcardwizard, task 027) filed under the matter / project the
+    // report card form names (sprk_regardingmatter, then sprk_regardingproject). A form that names neither opens nothing and says
+    // so: there is no unfiled report card.
+    openCreateReportCardFromForm: function (primaryControl) {
+      var parents = [
+        { attribute: "sprk_regardingmatter", entityType: "sprk_matter" },
+        { attribute: "sprk_regardingproject", entityType: "sprk_project" }
+      ];
+      for (var i = 0; i < parents.length; i++) {
+        var attr = primaryControl && primaryControl.getAttribute ? primaryControl.getAttribute(parents[i].attribute) : null;
+        var value = attr && attr.getValue ? attr.getValue() : null;
+        if (value && value.length && value[0].id) {
+          var data = "entityType=" + parents[i].entityType +
+            "&entityId=" + encodeURIComponent(String(value[0].id).replace(/[{}]/g, "").toLowerCase()) +
+            "&recordName=" + encodeURIComponent(value[0].name || "");
+          openWizardWithBff(primaryControl, "sprk_createreportcardwizard", data, "Create New Report Card");
+          return;
+        }
+      }
+      Xrm.Navigation.openAlertDialog({
+        title: "New Report Card",
+        text: "A report card is created from its matter. Open the matter and use New Report Card on its Report Cards list."
+      });
     }
   };
 })();

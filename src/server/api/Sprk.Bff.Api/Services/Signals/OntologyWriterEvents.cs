@@ -31,8 +31,10 @@ public static class OntologyWriterEvents
     /// <c>rule_type_unsupported</c>, <c>rule_body_too_large</c>, <c>schema_invalid</c>, <c>compile_refused</c>,
     /// <c>template_token_outside_read_set</c>, <c>template_malformed</c> and <c>internal_error</c> (task 022
     /// rework round 1 review finding #7; <c>rule_body_too_large</c> added in round 2). Structured properties: <c>policyVersionId</c>, <c>policyCode</c> and
-    /// <c>reason</c> ONLY — never the rule body, the message template, or the validator's field-level error
-    /// text (all of which may echo admin-authored config content).
+    /// <c>reason</c> and (ISS-064) <c>detail</c>, the compiler's or validator's refusal message capped at 300 characters
+    /// — it may quote a value from the rule body (a column, table, limit or threshold the rule names), never the message
+    /// template's text (a template-token refusal names only the fields the template reads), and never record data (owner
+    /// decision 2026-12-05 on #3698, option a; #3689).
     /// </summary>
     public static readonly EventId PolicyVersionInvalid = new(50301, nameof(PolicyVersionInvalid));
 
@@ -80,6 +82,13 @@ public static class OntologyWriterEvents
     /// <summary>Task 031 (D-35): a no-core Signal was reassigned to its item's current owner.</summary>
     public static readonly EventId NoCoreSignalReassigned = new(50308, nameof(NoCoreSignalReassigned));
 
+    /// <summary>ISS-064: a policy's subject table, or a column its rule names, does not exist in this environment's Dataverse schema (its
+    /// solution is older or narrower than the policy), so it cannot be evaluated HERE. Logged at Warning, once per policy per run, by
+    /// <see cref="SignalReevaluationJob"/>. The run still succeeds (the other policies were evaluated) and the policy is listed in the result
+    /// JSON's <c>unevaluablePolicies</c> and metered on <c>ontology.evaluator.policies_unevaluable</c>. Structured properties:
+    /// <c>PolicyCode</c>, <c>Reason</c> (the Dataverse fault's message, capped at 300 characters) ONLY.</summary>
+    public static readonly EventId PolicyUnevaluableInEnvironment = new(50319, nameof(PolicyUnevaluableInEnvironment));
+
     /// <summary>Task 033: a policy's CURRENT version has a passed <c>sprk_inforceto</c> (no version is in force). Nothing is
     /// evaluated, closed or raised for it; the run is failed. Structured properties: <c>policyCode</c>, <c>versionId</c>, <c>inForceTo</c>.</summary>
     public static readonly EventId PolicyVersionNotInForce = new(50309, nameof(PolicyVersionNotInForce));
@@ -101,4 +110,9 @@ public static class OntologyWriterEvents
     /// pair, which is a programming fault (a malformed call), not a catalog fault. Logged at Error; returns
     /// <see cref="Guid.Empty"/>. Metered as <see cref="Telemetry.TaskCreateFaultReason.ArgumentFault"/>.</summary>
     public static readonly EventId TaskRegardingArgumentFault = new(50371, nameof(TaskRegardingArgumentFault));
+
+    /// <summary>Task 210 (DI-165): <see cref="RuleBodyDescriber"/> could not read a table's choice labels from the shared entity-metadata
+    /// cache, so the description shows the choice values as numbers (it is NOT refused). Logged at Warning, once per table per
+    /// description. Structured properties: <c>entity</c> and <c>exceptionType</c> ONLY; never the body or the exception message.</summary>
+    public static readonly EventId RuleDescriptionLabelsUnavailable = new(50372, nameof(RuleDescriptionLabelsUnavailable));
 }

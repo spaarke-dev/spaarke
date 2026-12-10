@@ -62,8 +62,18 @@ public sealed class ActionSeam : IActionSeam
             return new CreateNotificationResult(false, null, false, "title is required");
         if (string.IsNullOrWhiteSpace(request.Body))
             return new CreateNotificationResult(false, null, false, "body is required");
+        // An LLM- or binding-supplied priority / toastType reaches here unchecked (OutputRouter); Dataverse would reject it.
+        var invalid = Sprk.Bff.Api.Services.AppNotificationOptions.Validate(request.Priority, request.ToastType);
+        if (invalid is not null)
+            return new CreateNotificationResult(false, null, false, invalid);
+        // #1548: a regarding id without its table is a malformed request (the caller's), not a recipient check that could not run.
+        if (request.RegardingId.HasValue && string.IsNullOrWhiteSpace(request.RegardingType))
+            return new CreateNotificationResult(false, null, false, "regardingType is required when regardingId is given");
 
-        var core = new NotificationActionCore(_entityService, _logger);
+        // #1548: the recipient access check, from a scope of this call's own (opened only when the notification names a
+        // regarding record).
+        using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
+        var core = new NotificationActionCore(_entityService, recipientAccess.Get, _logger);
         var result = await core.CreateAsync(
             new NotificationActionInput(
                 Title: request.Title,
@@ -88,7 +98,18 @@ public sealed class ActionSeam : IActionSeam
                 CorrelationId: request.CorrelationId ?? string.Empty),
             cancellationToken);
 
-        return new CreateNotificationResult(true, result.NotificationId, result.Skipped, null);
+        // #1548: a fault in the recipient check is a failure (the caller's failure path), never a skip that reads as a duplicate.
+        if (result.RecipientAccessUnverified)
+        {
+            // Every caller's log carries the code at Warning (the eBilling job only counts the failure). Ids only.
+            _logger.LogWarning(
+                "CreateNotification failed: {Error} for recipient {RecipientId}, regarding {RegardingType} {RegardingId}, source {Source}",
+                CreateNotificationResult.RecipientAccessUnverified, request.RecipientId, request.RegardingType, request.RegardingId,
+                request.Source);
+            return new CreateNotificationResult(false, null, false, CreateNotificationResult.RecipientAccessUnverified);
+        }
+
+        return new CreateNotificationResult(true, result.NotificationId, result.Skipped, null, result.SkipReason);
     }
 
     /// <inheritdoc />

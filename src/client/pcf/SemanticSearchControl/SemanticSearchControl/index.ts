@@ -1,7 +1,7 @@
 import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
-import { FluentProvider, Theme, webLightTheme, webDarkTheme } from '@fluentui/react-components';
-import { resolveTheme, setupThemeListener } from './services/ThemeService';
+import { FluentProvider } from '@fluentui/react-components';
+import { PcfThemeHost, PCF_HOST_PROVIDER_STYLE } from '@spaarke/ui-components/dist/utils/pcfThemeHost';
 import { SemanticSearchControl as SemanticSearchControlComponent } from './SemanticSearchControl';
 import { ISemanticSearchControlProps } from './types';
 
@@ -23,8 +23,7 @@ import { ISemanticSearchControlProps } from './types';
 export class SemanticSearchControl implements ComponentFramework.ReactControl<IInputs, IOutputs> {
   private notifyOutputChanged: () => void;
   private selectedDocumentId: string | undefined;
-  private _theme: Theme = webLightTheme;
-  private _cleanupThemeListener?: () => void;
+  private _themeHost: PcfThemeHost;
   private _context: ComponentFramework.Context<IInputs>;
 
   constructor() {
@@ -43,15 +42,9 @@ export class SemanticSearchControl implements ComponentFramework.ReactControl<II
     this.notifyOutputChanged = notifyOutputChanged;
     this._context = context;
 
-    // Resolve initial theme from context
-    this._theme = resolveTheme(context);
-
-    // Set up theme change listener for dynamic updates
-    this._cleanupThemeListener = setupThemeListener(isDark => {
-      this._theme = isDark ? webDarkTheme : webLightTheme;
-      // Force re-render with new theme
-      this.notifyOutputChanged();
-    }, context);
+    // Resolve the initial theme and follow live theme changes (shared PCF theme host).
+    // A theme change forces a re-render via notifyOutputChanged.
+    this._themeHost = new PcfThemeHost(context, () => this.notifyOutputChanged());
 
     // Auth initialization is handled inside the React component (SemanticSearchControl.tsx)
     // via useEffect + useState. This allows the component to re-render itself when auth
@@ -67,14 +60,14 @@ export class SemanticSearchControl implements ComponentFramework.ReactControl<II
   public updateView(context: ComponentFramework.Context<IInputs>): React.ReactElement {
     // Update context reference and re-resolve theme
     this._context = context;
-    this._theme = resolveTheme(context);
+    const theme = this._themeHost.refresh(context);
 
     // Create props for the main component
     const props: ISemanticSearchControlProps = {
       context,
       notifyOutputChanged: this.notifyOutputChanged,
       onDocumentSelect: this.handleDocumentSelect.bind(this),
-      isDarkMode: this._theme === webDarkTheme,
+      isDarkMode: this._themeHost.isDark,
     };
 
     // Create the main SemanticSearchControl component
@@ -82,19 +75,7 @@ export class SemanticSearchControl implements ComponentFramework.ReactControl<II
 
     // Wrap in FluentProvider with resolved theme (ADR-021).
     // Explicit width/height/flex ensure the provider fills the PCF-allocated container.
-    return React.createElement(
-      FluentProvider,
-      {
-        theme: this._theme,
-        style: {
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-        },
-      },
-      content
-    );
+    return React.createElement(FluentProvider, { theme, style: PCF_HOST_PROVIDER_STYLE }, content);
   }
 
   /**
@@ -120,6 +101,6 @@ export class SemanticSearchControl implements ComponentFramework.ReactControl<II
    */
   public destroy(): void {
     // Clean up theme listener
-    this._cleanupThemeListener?.();
+    this._themeHost?.dispose();
   }
 }

@@ -68,6 +68,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     private readonly List<(string Table, Guid Id, Dictionary<string, object?> Fields)> _creates = [];
     private readonly Mock<IFieldMappingDataverseService> _appOnly = new(MockBehavior.Strict);
     private readonly Mock<IGenericEntityService> _readBack = new(MockBehavior.Strict);
+
+    /// <summary>Task 045d: the record-type catalog (app-only) the invoice-family rule derives the pair type and number column from.</summary>
+    private readonly Mock<ICommunicationDataverseService> _recordTypes = new(MockBehavior.Strict);
     private readonly StampWorld _stamps = new StampWorld().Row("sprk_matter", OrdinaryMatter).Row("sprk_matter", SecureMatter);
     private readonly SecureChildShareWorld _shareWorld = SecureChildShareWorld.Standard()
         .OrdinaryRoot("sprk_matter", OrdinaryMatter)
@@ -112,7 +115,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             .Setup(e => e.RetrieveAsync("sprk_matter", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Callback(() => _journal.Add("readback"))
             .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) =>
-                new Entity(table, id) { ["sprk_matternumber"] = "MAT-000013" });
+                new Entity(table, id) { ["sprk_matternumber"] = "MAT-000013", ["sprk_mattername"] = "Acme v Beta" });
 
         // Task 015 (step 8, FR-10): a search-indexed table's owner team is read for its business unit, and that unit for its
         // search-index defaults — none set in this world. Since task 041 step 8 fills nothing (SearchIndexDefaultTests).
@@ -123,7 +126,18 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _readBack
             .Setup(e => e.RetrieveAsync("businessunit", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string table, Guid id, string[] _, CancellationToken _) => new Entity(table, id));
+
+        // Task 045d: one active catalog row per table, naming the table's number column (as the live catalog does for a core table).
+        _recordTypes
+            .Setup(r => r.QueryRecordTypeRefAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => _journal.Add("catalog"))
+            .ReturnsAsync((string table, CancellationToken _) =>
+                new Entity("sprk_recordtype_ref", CatalogRowOf(table)) { [RegardingRecordType.RecordNumberFieldColumn] = table + "number" });
     }
+
+    /// <summary>Task 045d: the harness catalog's fixed row id for a table.</summary>
+    private static Guid CatalogRowOf(string table) =>
+        new(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes("catalog:" + table)));
 
     // =====================================================================================
     // The twelve steps, in order, and exactly one create
@@ -589,6 +603,69 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
+    public async Task CreateAsync_WithAPreChosenId_CreatesThatRowUnderThatId_DI183()
+    {
+        var chosen = FreshRecordId.Create();
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = chosen };
+
+        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.CreatedId.Should().Be(chosen.Value);
+        _createAttempts.Should().ContainSingle().Which.Id.Should().Be(chosen.Value);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithAPreChosenId_WhoseCreateFaults_HasSentThatIdBeforeItPropagates_DI183()
+    {
+        // The point of the pre-chosen id: a create that faulted after it may have landed can still be named by the caller.
+        var chosen = FreshRecordId.Create();
+        _createFaults.Enqueue(new HttpRequestException("Dataverse answered 500", null, System.Net.HttpStatusCode.InternalServerError));
+        var request = (await MappedRequest("sprk_matter", new { sprk_mattername = "Acme v. Widget" })) with { PreChosenId = chosen };
+
+        var create = () => Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+
+        await create.Should().ThrowAsync<HttpRequestException>();
+        _createAttempts.Should().ContainSingle().Which.Id.Should().Be(chosen.Value);
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithNoPreChosenId_GeneratesAFreshIdPerCreate_AsBefore_DI183()
+    {
+        var first = await Service().CreateAsync(
+            await MappedRequest("sprk_matter", new { sprk_mattername = "One" }), AsCaller(), CancellationToken.None);
+        var second = await Service().CreateAsync(
+            await MappedRequest("sprk_matter", new { sprk_mattername = "Two" }), AsCaller(), CancellationToken.None);
+
+        first.CreatedId.Should().NotBeNull().And.NotBe(Guid.Empty);
+        second.CreatedId.Should().NotBeNull().And.NotBe(Guid.Empty).And.NotBe(first.CreatedId!.Value);
+        _createAttempts.Select(a => a.Id).Should().Equal(first.CreatedId!.Value, second.CreatedId!.Value);
+    }
+
+    [Fact]
+    public void FreshRecordId_CanOnlyBeMadeByItsFactory_NeverFromAGuid_DI183()
+    {
+        // The create (step 11) is an upsert by id, so an id that already names a row must be unrepresentable as PreChosenId.
+        // Must-fire check (done by hand when written): adding `public FreshRecordId(Guid g)`, an `implicit operator FreshRecordId(Guid)`,
+        // or turning the class into a record or struct each made this test fail.
+        var type = typeof(FreshRecordId);
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly;
+
+        type.IsValueType.Should().BeFalse("a struct's default value would carry Guid.Empty");
+        type.GetMethod("<Clone>$", all).Should().BeNull("a record's generated copy would be a second way to make one");
+        type.GetConstructors(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+            .Where(c => !c.IsPrivate).Should().BeEmpty("only the private constructor behind FreshRecordId.Create may exist");
+        type.GetMethods(all).Where(m => m.IsStatic && m.Name is "op_Implicit" or "op_Explicit"
+                && m.GetParameters().Any(p => p.ParameterType == typeof(Guid)))
+            .Should().BeEmpty("no conversion from a Guid");
+        type.GetMethods(all).Where(m => m.IsStatic && !m.IsPrivate && m.ReturnType == type)
+            .Select(m => m.Name).Should().Equal("Create");
+        FreshRecordId.Create().Value.Should().NotBe(Guid.Empty);
+        FreshRecordId.Create().Value.Should().NotBe(FreshRecordId.Create().Value);
+    }
+
+    [Fact]
     public async Task CreateAsync_ADuplicateOnATableWithNoAutonumber_PropagatesAfterOneAttempt()
     {
         _createFaults.Enqueue(NumberTaken());
@@ -762,7 +839,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         return new RecordCreationService(
             resolver, _appOnly.Object, _readBack.Object, SecureRootFilingGateFixtures.NothingSecure(), restamper, shares,
-            new JournalingScopes(new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
+            new JournalingScopes(new ServiceCollection().AddSingleton(_recordTypes.Object).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), _journal),
             _publisher, _logger)
         {
             TableRules = t => _tableRules(t),
@@ -794,7 +871,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
                     {
                         _journal.Add("prewrite");
                         asked.Add(row);
-                        return Task.FromResult(decide(row));
+                        return Task.FromResult(PreWriteResult.Of(decide(row)));
                     }),
             ],
         };

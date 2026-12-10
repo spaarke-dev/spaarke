@@ -5,6 +5,8 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Handlers.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
 
@@ -98,12 +100,15 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     private readonly Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver _ownership;
     private readonly Sprk.Bff.Api.Services.Access.SecureRootFilingGate _rootFiling;
     private readonly Spaarke.Dataverse.IGenericEntityService? _appOnlyEntities;
+    private readonly Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? _directOwner;
 
     /// <param name="scopes">Task 142 (L1): the scope the Assigned-To materializer is resolved from after an update that
     /// wrote a root's "Assigned *" column. Optional for the same reason as on <c>DataverseCreateRecordHandler</c>.</param>
     /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when this tool
     /// moves an invoice to another core record (<c>OwnedChildWrite.RefileAsync</c>). Registered unconditionally by the host;
     /// optional so the test compositions keep compiling — absent, such a move fails closed.</param>
+    /// <param name="directOwner">fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team
+    /// (<c>OwnedChildWrite.RefileAsync</c>). Registered by the host; absent, an unfiled communication keeps its owner.</param>
     public DataverseUpdateRecordHandler(
         IDataverseUserClient dataverse,
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorAfterWriteRestamp restamp,
@@ -111,7 +116,8 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Sprk.Bff.Api.Services.Access.SecureRootFilingGate rootFiling,
         IServiceScopeFactory? scopes = null,
-        Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null)
+        Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null,
+        Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         // Owner round 8 item 1: unconditionally registered beside the restamper (AddCoreAncestorResolver, which
@@ -125,6 +131,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         _rootFiling = rootFiling ?? throw new ArgumentNullException(nameof(rootFiling));
         _scopes = scopes;
         _appOnlyEntities = appOnlyEntities;
+        _directOwner = directOwner;
     }
 
     /// <inheritdoc />
@@ -184,8 +191,14 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         if (string.IsNullOrWhiteSpace(context.TenantId))
             return ToolValidationResult.Failure("TenantId is required.");
 
-        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out _, out _, out var error))
+        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out _, out var item, out var error))
             return ToolValidationResult.Failure(error!);
+
+        // The one update-side check (RecordTableRules.RefuseFixedAfterCreateColumns: the core record pair, and fm task 054b's
+        // BFF-owned columns of a communication and its thread) is asked here too, so a proposal naming one is refused before
+        // the confirm dialog and never suspends; ExecuteChatAsync asks again, in the same words.
+        if (RecordTableRules.RefuseFixedAfterCreateColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } fixedRefusal)
+            return ToolValidationResult.Failure(FixedAfterCreateMessage(fixedRefusal));
 
         // Task 048 (owner decision 2026-11-04, D-204 extended to updates): a Signal, a Decision Record and a Budget Revision are
         // changed only by their writers. Refused here too, as the create tool refuses them, so the gate shows the refusal and
@@ -193,14 +206,98 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         if (RecordTableRules.RefuseWriterOnlyTableUpdate(tablename) is not null)
             return ToolValidationResult.Failure(ChangedOnlyByItsWriterChatMessage(tablename));
 
+        // ebilling-r1 task 165d fix round (EB-D-207; uac-r2 U1 option A): this tool writes AS the person, so only the writer-only COLUMN
+        // refusal is asked, never the full RefuseAppOnlyWrite (the document, owner and creator refusals are not a person's edit's).
+        // A column only the table's typed writer sets (the invoice's AP export claim) is refused before the dialog too.
+        if (RecordTableRules.RefuseWriterOnlyColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } writerOnlyColumn)
+            return ToolValidationResult.Failure(WriterOnlyColumnChatMessage(writerOnlyColumn));
+
         return ToolValidationResult.Success();
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// DI-181 (#3291): the read-needing refusal <see cref="ValidateChat"/> cannot make (it does no I/O by design) — closing the
+    /// "Record the outcome" To Do of an OPEN budget inquiry — asked before the confirm dialog, as the caller, with the SAME check
+    /// <see cref="ExecuteChatAsync"/> runs (<see cref="CheckInquiryTodoCloseAsync"/>) and in the same words. Only a definite
+    /// "open inquiry" answer refuses; a read failure or an unavailable check passes, so the dialog is shown and the post-confirm
+    /// check (which fails closed) decides. Nothing is written here.
+    /// </remarks>
+    public async ValueTask<ToolValidationResult> ValidateChatBeforeConfirmAsync(
+        ChatInvocationContext context, AnalysisTool tool, CancellationToken cancellationToken)
+    {
+        if (!TryParseArgs(context.ToolArgumentsJson, out var tablename, out var recordId, out var item, out _)
+            || !IsInquiryTodoClose(tablename, item))
+        {
+            return ToolValidationResult.Success();
+        }
+
+        var meta = await _dataverse.GetAsync(
+            $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName", cancellationToken).ConfigureAwait(false);
+        if (!meta.IsSuccess || GetString(meta.Body!.Value, "EntitySetName") is not { } entitySetName)
+        {
+            return ToolValidationResult.Success();
+        }
+
+        var check = await CheckInquiryTodoCloseAsync(tablename, recordId, item, entitySetName, cancellationToken).ConfigureAwait(false);
+        // Refuse before the dialog ONLY on the guard's definite 409 "record the outcome first"; anything else (a 503 "check
+        // unavailable", or a result of another shape) shows the dialog and leaves the decision to the post-confirm check.
+        return check.Refusal is Microsoft.AspNetCore.Http.IStatusCodeHttpResult { StatusCode: StatusCodes.Status409Conflict } refusal
+            && InquiryTodoCloseRefusal((IResult)refusal) is { Code: DecisionCommitReasons.InquiryDispositionRequired } open
+            ? ToolValidationResult.Failure(open.Message)
+            : ToolValidationResult.Success();
+    }
+
+    private static bool IsInquiryTodoClose(string tablename, JsonElement item) =>
+        string.Equals(tablename, InquiryDispositionService.TodoTable, StringComparison.OrdinalIgnoreCase)
+        && InquiryDispositionService.ClosesTodo(item);
+
+    /// <summary>The outcome of <see cref="CheckInquiryTodoCloseAsync"/>: both null when the update does not close a To Do or the
+    /// To Do's inquiry (if any) is not open.</summary>
+    private readonly record struct InquiryTodoCloseCheck(DataverseUserResponse? TodoReadFailure, IResult? Refusal);
+
+    /// <summary>
+    /// The ONE inquiry check of an update that closes a To Do (task 234; shared by the pre-confirm and post-confirm legs): reads the
+    /// To Do as the caller, then asks the browser route's own guard (<c>ChildRecordEndpoints.InquiryTodoCloseRefusalAsync</c>, the
+    /// worklist's identification). The row read failing is reported as <see cref="InquiryTodoCloseCheck.TodoReadFailure"/>; the
+    /// guard's 409 / 503 as <see cref="InquiryTodoCloseCheck.Refusal"/>.
+    /// </summary>
+    private async Task<InquiryTodoCloseCheck> CheckInquiryTodoCloseAsync(
+        string tablename, Guid recordId, JsonElement item, string entitySetName, CancellationToken cancellationToken)
+    {
+        if (!IsInquiryTodoClose(tablename, item))
+        {
+            return default;
+        }
+
+        var todoRow = await _dataverse.GetAsync(
+            $"{entitySetName}({recordId:D})?$select={SignalReadService.TodoNotesColumn},{SignalReadService.TodoMatterColumn}",
+            cancellationToken).ConfigureAwait(false);
+        if (!todoRow.IsSuccess)
+        {
+            return new InquiryTodoCloseCheck(todoRow, null);
+        }
+
+        return new InquiryTodoCloseCheck(
+            null,
+            await Sprk.Bff.Api.Api.ChildRecordEndpoints.InquiryTodoCloseRefusalAsync(
+                _dataverse, recordId, todoRow.Body, _logger, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>The chat tool's wording of <see cref="RecordTableRules.RefuseFixedAfterCreateColumns"/>, before the confirm dialog
+    /// (<see cref="ValidateChat"/>) and after it (<see cref="ExecuteChatAsync"/>).</summary>
+    private static string FixedAfterCreateMessage(RecordOwnerResolution refusal) =>
+        $"The update was NOT written: {refusal.Reason} ({refusal.RefusalCode}).";
 
     /// <summary>The chat tool's wording of <see cref="RecordTableRules.RefuseWriterOnlyTableUpdate"/> (model-facing, as the create
     /// tool's <c>CreatedOnlyByItsWriterCreateBlockedMessage</c>); every other path answers with
     /// <see cref="RecordTableRules.ChangedOnlyByItsWriterMessage"/>, a plain sentence.</summary>
     internal static string ChangedOnlyByItsWriterChatMessage(string tablename) =>
         ChatMessageFor(RecordTableRules.Find(tablename)?.Table ?? tablename);
+
+    /// <summary>The chat tool's wording of <see cref="RecordTableRules.RefuseWriterOnlyColumns"/>: the same words in both legs, with the code.</summary>
+    private static string WriterOnlyColumnChatMessage(RecordOwnerResolution refused) =>
+        $"The update was NOT written: {refused.Reason} ({refused.RefusalCode}).";
 
     private static string ChatMessageFor(string tablename) =>
         $"'{tablename}' records can't be changed from chat — this update was REJECTED and nothing was written. They are changed " +
@@ -228,8 +325,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         if (RecordTableRules.RefuseFixedAfterCreateColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } fixedRefusal)
         {
             return LogOutcome(context, tablename, recordId,
-                Error(tool, $"The update was NOT written: {fixedRefusal.Reason} ({fixedRefusal.RefusalCode}).",
-                    fixedRefusal.RefusalCode!, startedAt),
+                Error(tool, FixedAfterCreateMessage(fixedRefusal), fixedRefusal.RefusalCode!, startedAt),
                 stopwatch);
         }
 
@@ -240,6 +336,14 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
         {
             return LogOutcome(context, tablename, recordId,
                 Error(tool, ChangedOnlyByItsWriterChatMessage(tablename), writerOnly.RefusalCode!, startedAt), stopwatch);
+        }
+
+        // ebilling-r1 task 165d fix round (EB-D-207; uac-r2 U1 option A): and a column only the table's typed writer sets, asked as ValidateChat
+        // asks it (the column check alone: this tool writes AS the person). Nothing is written.
+        if (RecordTableRules.RefuseWriterOnlyColumns(tablename, item.EnumerateObject().Select(p => p.Name)) is { } writerOnlyColumn)
+        {
+            return LogOutcome(context, tablename, recordId,
+                Error(tool, WriterOnlyColumnChatMessage(writerOnlyColumn), writerOnlyColumn.RefusalCode!, startedAt), stopwatch);
         }
 
         try
@@ -260,6 +364,24 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 return LogOutcome(context, tablename, recordId,
                     Error(tool, $"Table '{tablename}' has no entity-set name.", ToolErrorCodes.InternalError, startedAt),
                     stopwatch);
+            }
+
+            // Ontology task 234 (#3279, D-233; #1984, D-111): an update that closes a To Do (completes or dismisses it) is checked for
+            // an open budget inquiry with the browser route's own guard (CheckInquiryTodoCloseAsync: ChildRecordEndpoints.
+            // InquiryTodoCloseRefusalAsync, the worklist's identification, as the caller). The "Record the outcome" To Do of an open
+            // inquiry closes only by recording the inquiry's disposition: refused, nothing written. A lookup fault fails closed.
+            // Asked here too, after the confirm dialog (DI-181 / #3291: ValidateChatBeforeConfirmAsync asks it BEFORE the dialog,
+            // but state can change between the dialog and this write, and a fault there falls through to the dialog).
+            var inquiryCheck = await CheckInquiryTodoCloseAsync(
+                tablename, recordId, item, entitySetName, cancellationToken).ConfigureAwait(false);
+            if (inquiryCheck.TodoReadFailure is { } todoReadFailure)
+            {
+                return LogOutcome(context, tablename, recordId, MapClientError(tool, todoReadFailure, startedAt), stopwatch);
+            }
+
+            if (inquiryCheck.Refusal is { } inquiryRefusal)
+            {
+                return LogOutcome(context, tablename, recordId, InquiryTodoCloseRefused(tool, inquiryRefusal, startedAt), stopwatch);
             }
 
             // Task 039 (FR-38): on a search-indexed table both index columns are the SERVER's (step 8 of the create writes them from
@@ -296,10 +418,10 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             }
 
             // #1616: the ADR-024 pair is prepared BEFORE anything is checked — a project's half-pair completed from the row (so
-            // the checks and the application's write see exactly one pair), a work assignment's pair kept in step with the
-            // typed filing lookup this update moves (so this server never leaves a pair no typed lookup repeats).
+            // the checks and the application's write see exactly one pair); on every other pair table the task 045b update
+            // planner: a type-only pair filled or cleared, a pair kept in step with the agreement lookup this update moves.
             var prepared = await OwnedChildWrite.KeepPairInStepAsync(
-                    _dataverse, tablename, entitySetName, recordId, mapped.Item!, cancellationToken)
+                    _dataverse, tablename, entitySetName, recordId, mapped.Item!, cancellationToken, _logger)
                 .ConfigureAwait(false);
             if (prepared.Refusal is { } pairRefusal)
             {
@@ -361,9 +483,15 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 ? await ReadCommunicationMatterAsync(recordId).ConfigureAwait(false)
                 : default;
 
+            // #2799 (uac-r2): the application writer of a locked invoice-family column (checked as the caller first). Absent, a
+            // write of one is unanswered and nothing is written (fail closed); a write without one never uses it.
+            using var lockedScope = _scopes?.CreateScope();
+            var lockedFields = lockedScope?.ServiceProvider.GetService<Spaarke.Dataverse.IFieldMappingDataverseService>();
+
             // Task 146 r2 (verifier item 2): a change to the records the row is FILED under is a re-file.
             var refile = await RefileIfFiledAsync(
-                tool, tablename, recordId, entitySetName, primaryIdAttribute, mapped.Item!, context, startedAt, cancellationToken)
+                tool, tablename, recordId, entitySetName, primaryIdAttribute, mapped.Item!, context, startedAt, cancellationToken,
+                lockedFields)
                 .ConfigureAwait(false);
             if (refile.Result is { } refileResult)
             {
@@ -373,16 +501,21 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             // (#1616 / task 195: an update that writes a project's pair returned above, through ProjectMatterFiling.)
             if (!refile.Written)
             {
-                // PATCH carries If-Match: * (update-only) — see IDataverseUserClient.PatchAsync.
-                var response = await _dataverse.PatchAsync(
-                    $"{entitySetName}({recordId:D})",
+                // PATCH carries If-Match: * (update-only) — see IDataverseUserClient.PatchAsync. #2799: a locked invoice-family
+                // column in it is checked as the caller and written as the app (a body without one: the caller's PATCH as before).
+                var response = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                    _dataverse, lockedFields, tablename, entitySetName, recordId,
                     mapped.Item!.JsonBody,
+                    _logger, traceId: null,
                     cancellationToken).ConfigureAwait(false);
-                if (!response.IsSuccess)
+                if (response.Kind == InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure)
                 {
                     // Privilege-denied update surfaces the USER's own access error — never escalates.
-                    return LogOutcome(context, tablename, recordId, MapClientError(tool, response, startedAt), stopwatch);
+                    return LogOutcome(context, tablename, recordId, MapClientError(tool, response.ClientFailure!, startedAt), stopwatch);
                 }
+
+                if (response.Kind != InvoiceFamilyLockedWrite.CallerPatchKind.Written)
+                    return LogOutcome(context, tablename, recordId, LockedWriteError(tool, response.Kind, startedAt), stopwatch);
             }
 
             // Task 156, owner round 8 item 1 (§6.5 path B — see the class remarks): the copies this write moved are
@@ -402,7 +535,9 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
 
             // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the rows filed under it are lookups the ownership rule
             // reads): the re-filed row's mirror and task 148's pass over everything filed under it.
-            if (refile.Written && children is not null && wasIsolated is not null)
+            // #2091 / fm 054 piece 3b: not when the reparent moved none of the row's parents (ParentsUnchanged — a clear of a link
+            // that files nothing, a re-bind onto the record a column already holds): written, but no re-file, as on the route.
+            if (refile.Written && refile.Resolution?.ParentsUnchanged != true && children is not null && wasIsolated is not null)
             {
                 // #2143 round 7 (F1): with the caller the re-file's F3 check acted for, so the thread that follows moves on it.
                 // #2159 slice 2: with the reparent's answer (its F3 permission), so a re-filed document's file release is recorded.
@@ -447,6 +582,16 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                     stopwatch);
             }
 
+            // spaarkeai-word-add-in-r1 task 154 (review M3): a re-filed email communication whose email documents could not all be
+            // re-filed with it is a failed call (the communication's change stands; it is marked for task 158's pass). Names nothing.
+            if (refile.Resolution?.DocumentFilingUnfinished == true)
+            {
+                return LogOutcome(context, tablename, recordId,
+                    Error(tool, Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode, startedAt),
+                    stopwatch);
+            }
+
             return LogOutcome(context, tablename, recordId, Updated(tool, tablename, recordId, mapped.Item!, startedAt), stopwatch);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -477,11 +622,13 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
     /// </summary>
     private async Task<RefileStep> RefileIfFiledAsync(
         AnalysisTool tool, string tablename, Guid recordId, string entitySetName, string? primaryIdAttribute,
-        DataverseWriteItemMapper.MappedItem item, ChatInvocationContext context, DateTimeOffset startedAt, CancellationToken ct)
+        DataverseWriteItemMapper.MappedItem item, ChatInvocationContext context, DateTimeOffset startedAt, CancellationToken ct,
+        Spaarke.Dataverse.IFieldMappingDataverseService? lockedFields)
     {
         var callerOid = Guid.TryParse(context.UserId, out var oid) && oid != Guid.Empty ? oid : (Guid?)null;
         var outcome = await OwnedChildWrite.RefileAsync(
-            _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities)
+            _dataverse, _ownership, tablename, recordId, entitySetName, primaryIdAttribute, item, callerOid, ct, _appOnlyEntities,
+            _directOwner, lockedFields, _logger)
             .ConfigureAwait(false);
 
         return outcome switch
@@ -687,6 +834,7 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             // ebilling-r1 FR-05 (ISS-010): the invoice-family guard, run by the re-file core — its stable code.
             { InvoiceFamilyRefusal: { } family } => Error(tool, $"The update was NOT written: {family.Reason} ({family.RefusalCode}).",
                 family.RefusalCode ?? ToolErrorCodes.ValidationFailed, startedAt),
+            { LockedWrite: { } locked } => LockedWriteError(tool, locked, startedAt),
             { Denied: { } denied } => Error(tool, denied, DataverseUserClientErrorCodes.AccessDenied, startedAt),
             { SecureFilingRefused: { } owner } => Error(tool,
                 $"A '{tablename}' record cannot be filed under a secure record from chat; the update was NOT written" +
@@ -701,6 +849,25 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
                 $"The update was NOT written: the record's owner could not be decided — {refused.Reason} ({refused.RefusalCode}).",
                 refused.RefusalCode ?? ToolErrorCodes.ValidationFailed, startedAt),
             _ => throw new InvalidOperationException("A re-file outcome with no decision."),
+        };
+
+    /// <summary>
+    /// #2799 (uac-r2): a locked invoice-family column the caller's update wrote, in this tool's words. Denied (one answer for a
+    /// record they may not use and one that does not exist) is the tool's access-denied error; an unanswered check is the
+    /// invoice-family "could not be read" code; nothing is written on either. Partly saved (K-1) is a service error with fixed
+    /// text.
+    /// </summary>
+    private ToolResult LockedWriteError(AnalysisTool tool, InvoiceFamilyLockedWrite.CallerPatchKind kind, DateTimeOffset startedAt) =>
+        kind switch
+        {
+            InvoiceFamilyLockedWrite.CallerPatchKind.Denied => Error(tool,
+                "The update was NOT written: you do not have permission to change what this record is filed under.",
+                DataverseUserClientErrorCodes.AccessDenied, startedAt),
+            InvoiceFamilyLockedWrite.CallerPatchKind.PartlySaved => Error(tool,
+                InvoiceFamilyLockedWrite.PartlySavedMessage, DataverseUserClientErrorCodes.ServiceError, startedAt),
+            _ => Error(tool,
+                $"The update was NOT written: whether you may change what this record is filed under could not be checked ({InvoiceFamilyCoreRecordGuard.ReadFailedCode}).",
+                InvoiceFamilyCoreRecordGuard.ReadFailedCode, startedAt),
         };
 
     // ── helpers ───────────────────────────────────────────────────────────────
@@ -722,6 +889,31 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             "[dataverse.update_record][ADR-015] entity={Entity} recordId={RecordId} outcome={Outcome} decisionId={DecisionId} durationMs={DurationMs}",
             tablename, recordId, result.Success ? "ok" : result.ErrorCode, context.DecisionId, stopwatch.ElapsedMilliseconds);
         return result;
+    }
+
+    /// <summary>
+    /// Task 234: the browser route's inquiry refusal (<see cref="Sprk.Bff.Api.Api.ChildRecordEndpoints.InquiryTodoCloseRefusalAsync"/>)
+    /// in this tool's words — its own detail and reason code (409 <c>inquiry.disposition_required</c>, or 503
+    /// <c>child_record.inquiry_check_unavailable</c> when the check could not be made). Nothing was written either way.
+    /// </summary>
+    private ToolResult InquiryTodoCloseRefused(AnalysisTool tool, IResult refusal, DateTimeOffset startedAt)
+    {
+        var (code, message) = InquiryTodoCloseRefusal(refusal);
+        return Error(tool, message, code, startedAt);
+    }
+
+    /// <summary>The reason code and words of the guard's refusal: the same on both legs of the chat tool.</summary>
+    private static (string Code, string Message) InquiryTodoCloseRefusal(IResult refusal)
+    {
+        var problem = (refusal as Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult)?.ProblemDetails;
+        var code = problem?.Extensions.TryGetValue("reasonCode", out var c) == true && c is string reason
+            ? reason
+            : DecisionCommitReasons.InquiryDispositionRequired;
+        var detail = problem?.Detail ?? Sprk.Bff.Api.Api.ChildRecordEndpoints.InquiryDispositionRequiredDetail;
+        var message = code == DecisionCommitReasons.InquiryDispositionRequired
+            ? $"The update was NOT written: record the outcome on the inquiry first. {detail} Do NOT retry this update ({code})."
+            : $"The update was NOT written: {detail} ({code}).";
+        return (code, message);
     }
 
     private ToolResult MapClientError(AnalysisTool tool, DataverseUserResponse response, DateTimeOffset startedAt) =>

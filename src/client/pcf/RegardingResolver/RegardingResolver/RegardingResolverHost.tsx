@@ -2,7 +2,7 @@
  * RegardingResolverHost — top-level React wrapper for the virtual PCF.
  *
  * Owns the lifecycle that previously lived imperatively in the PCF class:
- *  - Theme resolution (memoized off context, ADR-021)
+ *  - Live theme via usePcfTheme (follows a theme change without reload, FR-16, ADR-021)
  *  - Read-only mode resolution (manifest `readOnly` prop OR `mode.isControlDisabled`)
  *  - FluentProvider + RegardingResolverApp composition
  *
@@ -15,7 +15,7 @@
 import * as React from 'react';
 import { useMemo } from 'react';
 import { FluentProvider } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference } from '@spaarke/ui-components/dist/utils/themeStorage';
+import { usePcfTheme } from '@spaarke/ui-components/dist/pcf-safe';
 import { IInputs } from './generated/ManifestTypes';
 import { RegardingResolverApp } from './RegardingResolverApp';
 
@@ -48,11 +48,11 @@ export const RegardingResolverHost: React.FC<IRegardingResolverHostProps> = ({
   onRecordTypeChanged,
   version,
 }) => {
-  const theme = useMemo(() => resolveThemeWithUserPreference(context), [context]);
+  const { theme, isDark } = usePcfTheme(context);
   const readOnly = useMemo(() => resolveReadOnly(context), [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%' }}>
+    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
       <RegardingResolverApp
         context={context}
         readOnly={readOnly}

@@ -44,6 +44,7 @@
 // -----------------------------------------------------------------------------
 
 using System.Text.Json;
+using Sprk.Provisioning.ControlPlane.Models;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 
@@ -87,10 +88,39 @@ public interface IAppConfigSeeder
 /// <param name="CustomerId">Cosmos partition key (§4D I3) — copied through to seeder script diagnostics.</param>
 /// <param name="TenantId">Entra tenant id (§4D I1 — never a default fallback; handler enforces non-empty).</param>
 /// <param name="TargetDataverseUrl">Target customer Dataverse env URL (e.g. <c>https://acme.crm.dynamics.com</c>).</param>
+/// <param name="ReferenceDataPack">
+/// The starter taxonomy pack the run selected (<c>referenceDataPack</c> intake key, already validated against
+/// <c>IntakeParameterCatalog.AllowedReferenceDataPacks</c> by the handler). Read only by the reference-data seeder; defaults to
+/// <c>none</c> so a caller that does not say seeds no taxonomy.
+/// </param>
+/// <param name="RestrictedContentOwnerTeamId">
+/// #2300: the customer's restricted-content owner team (<c>InterStepState.RestrictedContentOwnerTeamId</c>, written by H7c, which runs
+/// before H12b). Read only by the policies seeder, which owns the rows it creates by it and refuses to write without it; <c>null</c>
+/// when the caller does not have one.
+/// </param>
+/// <param name="CustomerConfigurationOwnerTeamId">
+/// #2429 / field-mapping design §13.3a FR-39: the customer's configuration owner team
+/// (<c>InterStepState.CustomerConfigurationOwnerTeamId</c>, written by H7c, which runs before H12b). Read only by the field-mapping
+/// and search-index catalog seeders, which own the rows they create by it and refuse to write without it; <c>null</c> when the
+/// caller does not have one.
+/// </param>
+/// <param name="AiSearchEndpoint">
+/// The stamp's own Azure AI Search endpoint (<c>InterStepState.AiSearchEndpoint</c>, H2a). Read only by the search-index catalog
+/// seeder (each row's <c>sprk_endpoint</c>); <c>null</c> when the caller does not have one.
+/// </param>
+/// <param name="AiSearchIndexNames">
+/// The indexes H2b built and verified on that service (<c>InterStepState.AiSearchIndexNames</c>). Read only by the search-index
+/// catalog seeder, which refuses to seed a row for an index not in it; <c>null</c> when the caller does not have them.
+/// </param>
 public sealed record AppConfigSeedInput(
     string CustomerId,
     string TenantId,
-    string TargetDataverseUrl);
+    string TargetDataverseUrl,
+    string ReferenceDataPack = IntakeParameterCatalog.NoReferenceDataPack,
+    string? RestrictedContentOwnerTeamId = null,
+    string? CustomerConfigurationOwnerTeamId = null,
+    string? AiSearchEndpoint = null,
+    IReadOnlyList<string>? AiSearchIndexNames = null);
 
 /// <summary>
 /// Well-known scope names used by <see cref="IAppConfigSeeder.ScopeName"/>.
@@ -108,11 +138,43 @@ public static class AppConfigSeedScopes
     public const string RecordType = "record-type";
 
     /// <summary>
+    /// Tier 1 product-configuration reference tables with fixed primary keys (<c>sprk_eventtype_ref</c>,
+    /// <c>sprk_agreementtype</c>, <c>sprk_triagecategory</c>, the hard-coded grid configurations, and since ISS-071 the
+    /// configuration rows listed in <see cref="ReferenceDataSet.TableNames"/>). Seeded by
+    /// <see cref="DataverseWebApiReferenceDataSeeder"/>: create-if-missing by id, drift reported, never overwritten (ISS-039).
+    /// </summary>
+    public const string ReferenceData = "reference-data";
+
+    /// <summary>
     /// DataGrid configurations (<c>sprk_gridconfiguration</c>). Wraps
     /// <c>scripts/seed-reconciliation-gridconfig.ps1</c>. See task 004
     /// §4b row 10 for the drift-resolution rationale.
     /// </summary>
     public const string DataGrid = "data-grid";
+
+    /// <summary>
+    /// The ontology worklist row (<c>sprk_gridconfiguration</c> <c>...5010</c>, ISS-050) the BFF Signal read route needs.
+    /// Seeded by <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/worklist.gridconfiguration.json</c>:
+    /// create, update on drift, read back (the port of <c>scripts/Apply-WorklistGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string Worklist = "worklist";
+
+    /// <summary>
+    /// The external record Documents row (<c>sprk_gridconfiguration</c> <c>286be8b4-f96f-4d5a-b1d5-82fd83ca9693</c>, #3426 / D-51) the
+    /// external SPA's record template loads for every record's Documents section. Seeded by
+    /// <see cref="DataverseWebApiFixedGridConfigSeeder"/> from <c>config/external-record-documents.gridconfiguration.json</c>
+    /// (only its <c>configJson</c> member is written): create, update on drift, read back (the port of
+    /// <c>scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1</c>).
+    /// </summary>
+    public const string ExternalRecordDocuments = "external-record-documents";
+
+    /// <summary>
+    /// The ontology policies (<c>sprk_policy</c> + <c>sprk_policyversion</c>, #2300) the stamp's nightly signal evaluator runs: the three
+    /// definition files <c>config/do-lane.policies.json</c>, <c>config/know-promotion.policies.json</c>, <c>config/intake-approval.policies.json</c>.
+    /// Seeded by <see cref="DataverseWebApiPolicySeeder"/> (the port of <c>scripts/Apply-DoLanePolicies.ps1</c> with
+    /// <c>-CustomerBusinessUnit</c>): created enabled (see <see cref="DataverseWebApiPolicySeeder.PoliciesEnabledOnCreate"/>) and owned by the restricted-content owner team, versions immutable, read back.
+    /// </summary>
+    public const string Policies = "policies";
 
     /// <summary>
     /// System workspace layouts (<c>sprk_workspacelayout</c>, <c>sprk_issystem=true</c>).
@@ -126,8 +188,17 @@ public static class AppConfigSeedScopes
     /// <c>sprk_fieldmappingrule</c>). Seeded by the GREENFIELD
     /// <see cref="DataverseWebApiFieldMappingSeeder"/> (task 152 — no repo
     /// source ever existed for this scope; see that class's file header).
+    /// FR-39 (#2429): rows it creates are owned by the Customer Configuration Owners team.
     /// </summary>
     public const string FieldMapping = "field-mapping";
+
+    /// <summary>
+    /// The Semantic Search index picker's catalog (<c>sprk_aisearchindex</c>, #3515, owner decision 2026-10-29 (B)): four rows (the files
+    /// index for documents; the records index for matters, projects and invoices), owned by the Customer Configuration Owners team.
+    /// Seeded by <see cref="DataverseWebApiSearchIndexCatalogSeeder"/>: create-if-missing, drift reported, never overwritten. The
+    /// rows add to the BFF's allow-list (settings plus rows); they never narrow it.
+    /// </summary>
+    public const string SearchIndexCatalog = "search-index-catalog";
 
     /// <summary>
     /// Chart definitions (<c>sprk_chartdefinition</c>). Seeded by the

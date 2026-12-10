@@ -251,6 +251,31 @@ public sealed class SideEffectGateAIFunction : AIFunction
                 preValidation = ToolValidationResult.Success();
             }
 
+            // DI-181 (#3291): the handler's ASYNC pre-confirm validation — a refusal that needs a read as the caller (default:
+            // valid, no I/O, so every other handler is unchanged). Awaited only after the synchronous check passed. A definite
+            // refusal renders the same honest refusal with no dialog; a fault is NOT proof of doom, so it falls through to the
+            // dialog (the handler's post-confirm check still fails closed). The caller's cancellation token is the only bound:
+            // a cancelled turn propagates, and no new timeout is added.
+            if (preValidation.IsValid)
+            {
+                try
+                {
+                    preValidation = await adapter.ValidateForGateAsync(arguments, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "[DI-181][gate] async pre-confirm validation faulted — tool={ToolName} session={SessionId}; " +
+                        "falling through to the confirmation gate (the post-confirm check still decides).",
+                        Name, _sessionId);
+                    preValidation = ToolValidationResult.Success();
+                }
+            }
+
             if (!preValidation.IsValid)
             {
                 return await RenderPreSuspendRefusalAsync(pendingManager, arguments, preValidation, cancellationToken)

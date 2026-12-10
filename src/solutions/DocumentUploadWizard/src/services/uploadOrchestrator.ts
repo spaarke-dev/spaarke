@@ -29,24 +29,26 @@ import type {
     EntityDocumentConfig,
     UploadFilesResult,
     UploadTarget,
+    ParentBinding,
 } from "@spaarke/ui-components/services/document-upload";
 import {
     FileUploadService,
     MultiFileUploadService,
     NavMapClient,
     DocumentRecordService,
+    resolveParentBinding,
     withBffChildCreates,
     consoleLogger,
 } from "@spaarke/ui-components/services/document-upload";
 import type { EntityConfigResolver } from "@spaarke/ui-components/services/document-upload";
-import { cleanGuid, getXrm } from "@spaarke/ui-components";
-
-// The upload client moved OUT of @spaarke/ui-components on 2026-09-03. That package's own
-// SdapApiClient was one of three parallel upload implementations; this is the surviving one.
-import { SdapApiClient, type ConflictBehaviorOption } from "@spaarke/sdap-client";
+// SdapApiClient is the shared upload client. On 2026-09-03 ui-components' own parallel SdapApiClient
+// was deleted in favour of @spaarke/sdap-client's; on 2026-11-24 (DEF-001) that package was folded
+// back into ui-components (services/sdap), so there is still exactly one, imported from the main barrel.
+import { cleanGuid, SdapApiClient, type ConflictBehaviorOption } from "@spaarke/ui-components";
+import { buildRagIndexFileBody } from "./ragIndexFileBody";
+import { labelWithArticle } from "../entityLabel";
 
 import { authenticatedFetch } from "@spaarke/auth";
-import { resolveSearchIndexNameForRecord } from "../components/AssociateToStep";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -108,6 +110,11 @@ export interface OrchestratorFileResult {
     success: boolean;
     /** Error message if any critical phase failed. */
     errorMessage?: string;
+    /**
+     * The server's non-fatal warnings on this file's document create (a mapping source it could not read, a mapped value
+     * it did not write). Present only when non-empty; the file still succeeded.
+     */
+    warnings?: string[];
     /** Set when the file stopped on a recoverable name collision — see OrchestratorFileProgress. */
     nameConflict?: { fileName: string };
 }
@@ -161,6 +168,91 @@ export function resolveUploadTarget(parentContext: ParentContext): UploadTarget 
     return { kind: "record", entityLogicalName: entity, recordId };
 }
 
+// ---------------------------------------------------------------------------
+// Parent preflight (#3355)
+// ---------------------------------------------------------------------------
+
+/**
+ * Outcome of {@link checkUploadParent}. `unsupported` = the parent's type has no document lookup (the
+ * record can never be created); `unavailable` = the answer could not be obtained (network, auth, server),
+ * so the caller may retry.
+ */
+export type UploadParentCheck =
+    | { ok: true; binding?: ParentBinding }
+    | { ok: false; reason: "unsupported" | "unavailable"; message: string };
+
+/**
+ * True when a failed parent lookup means the parent type is one `sprk_document` cannot bind to: no entity config, or
+ * NavMap answering its own "relationship not found" 404 (`NavMapEndpoints`: "Lookup navigation not found for {child}.{relationship}",
+ * carried on `originalMessage`). Any other 404 (a wrong base URL, a proxy page) does not prove the type is unsupported, so
+ * it is reported as "unavailable"; the upload is refused either way (fail closed).
+ */
+function isUnsupportedParentError(error: unknown): boolean {
+    const e = error as { name?: string; status?: number; originalMessage?: string } | null;
+    if (e?.name === "UnsupportedParentError") return true;
+    return e?.status === 404 && /^Lookup navigation not found for /.test(e.originalMessage ?? "");
+}
+
+async function checkParentWith(
+    navMapClient: NavMapClient,
+    config: Pick<UploadOrchestratorConfig, "entityConfigResolver" | "parentContext" | "logger">,
+): Promise<UploadParentCheck> {
+    const target = resolveUploadTarget(config.parentContext);
+    if (target.kind === "no-record") {
+        // Unfiled upload: no lookup is bound, so there is no parent type to refuse.
+        return { ok: true };
+    }
+    try {
+        const binding = await resolveParentBinding(
+            navMapClient,
+            config.entityConfigResolver,
+            target.entityLogicalName,
+            config.logger ?? consoleLogger,
+        );
+        return { ok: true, binding };
+    } catch (error) {
+        if (isUnsupportedParentError(error)) {
+            return {
+                ok: false,
+                reason: "unsupported",
+                message: `Documents can't be uploaded to ${labelWithArticle(target.entityLogicalName)} record. No files were uploaded.`,
+            };
+        }
+        // The cause goes to the log; the user is told what to do (there is no in-wizard retry).
+        (config.logger ?? consoleLogger).warn("UploadOrchestrator", "Parent lookup could not be confirmed", error);
+        return {
+            ok: false,
+            reason: "unavailable",
+            message:
+                "Couldn't confirm that documents can be uploaded to this record, so no files were uploaded. " +
+                "Close the wizard and try again in a few minutes.",
+        };
+    }
+}
+
+/**
+ * Resolve the parent's document lookup WITHOUT uploading anything (#3355).
+ *
+ * The record-create step needs the parent's lookup navigation (`GET /api/navmap/sprk_document/{relationship}/lookup`).
+ * Before this check ran first, a parent type with no lookup (e.g. `contact`) only failed AFTER the bytes were stored,
+ * leaving a file with no document record. The wizard calls this when the parent is known (to refuse on the Add Files
+ * step) and {@link orchestrateUpload} calls it again before Phase 1, so no caller can store a file it cannot file.
+ */
+export async function checkUploadParent(
+    config: Pick<
+        UploadOrchestratorConfig,
+        "bffBaseUrl" | "bffTokenProvider" | "entityConfigResolver" | "parentContext" | "logger" | "onUnauthorized"
+    >,
+): Promise<UploadParentCheck> {
+    const navMapClient = new NavMapClient({
+        baseUrl: config.bffBaseUrl,
+        getAccessToken: config.bffTokenProvider,
+        logger: config.logger ?? consoleLogger,
+        onUnauthorized: config.onUnauthorized,
+    });
+    return checkParentWith(navMapClient, config);
+}
+
 // `CHUNKED_UPLOAD_THRESHOLD_BYTES = 4 MB` was DELETED here 2026-09-02. It had zero references —
 // no branch ever read it — but it was the third copy of a 4 MiB limit that no server ever enforced
 // (`PathValidator.SmallUploadMaxBytes`, deleted in `4044286a6`, was the same fiction). The simple
@@ -185,10 +277,19 @@ export function resolveUploadTarget(parentContext: ParentContext): UploadTarget 
  */
 export async function orchestrateUpload(
     files: File[],
-    config: UploadOrchestratorConfig,
+    rawConfig: UploadOrchestratorConfig,
     onProgress?: (progress: OrchestratorFileProgress) => void,
     conflictBehavior?: ConflictBehaviorOption,
 ): Promise<OrchestratorResult> {
+    // Normalise the parent once (the entity name is trimmed) so the preflight, the upload target, the mapping source and the
+    // record create all read the same string.
+    const config: UploadOrchestratorConfig = {
+        ...rawConfig,
+        parentContext: {
+            ...rawConfig.parentContext,
+            parentEntityName: rawConfig.parentContext.parentEntityName?.trim() ?? "",
+        },
+    };
     const logger = config.logger ?? consoleLogger;
 
     logger.info("UploadOrchestrator", `Starting upload pipeline for ${files.length} files`);
@@ -217,8 +318,16 @@ export async function orchestrateUpload(
 
     // UAC-r2 task 147 r1 (owner round 28 item 1): the document rows are created through the BFF (G5) — the server decides
     // their owner (the Secure Record Owners team when the parent is secure); nothing is created as the user.
+    //
+    // field-mapping-server-write-path-r1 (FR-16): the create sends only the user's values and the filing parent's bind.
+    // The server applies the field mapping, owner and I-1 stamp. The route infers a mapping source only for a matter or
+    // project create, so the parent the documents are filed under is NAMED as the mapping source (query parameters,
+    // nothing added to the body). An unfiled upload names none and maps nothing.
+    const parentEntity = config.parentContext.parentEntityName?.trim() ?? "";
+    const parentRecordId = cleanGuid(config.parentContext.parentRecordId ?? "");
+    const mappingSource = parentEntity && parentRecordId ? { entity: parentEntity, id: parentRecordId } : undefined;
     const documentRecordService = new DocumentRecordService({
-        dataverseClient: withBffChildCreates(config.dataverseClient, authenticatedFetch, config.bffBaseUrl),
+        dataverseClient: withBffChildCreates(config.dataverseClient, authenticatedFetch, config.bffBaseUrl, mappingSource),
         navMapClient,
         getEntityConfig: config.entityConfigResolver,
         // unified-access-control-r2 task 166 f1: the row is created WITHOUT its SPE pointer; the BFF attaches the
@@ -240,6 +349,32 @@ export async function orchestrateUpload(
             phase: "queued",
             uploadPercent: 0,
         });
+    }
+
+    // ── Preflight: the parent must be fileable BEFORE any byte is stored (#3355) ──
+    // A parent type `sprk_document` has no lookup to would upload fine and then fail Phase 2, leaving a stored
+    // file with no document record. Resolve the same lookup Phase 2 needs first; on failure nothing is uploaded.
+    const parentCheck = await checkParentWith(navMapClient, config);
+    if (!parentCheck.ok) {
+        logger.warn("UploadOrchestrator", `Parent preflight failed (${parentCheck.reason}); nothing uploaded`);
+        for (const file of files) {
+            onProgress?.({
+                fileName: file.name,
+                phase: "error",
+                uploadPercent: 0,
+                errorMessage: parentCheck.message,
+            });
+        }
+        for (const r of fileResults) {
+            r.errorMessage = parentCheck.message;
+        }
+        return {
+            success: false,
+            totalFiles: files.length,
+            successCount: 0,
+            failureCount: files.length,
+            fileResults,
+        };
     }
 
     // ── Phase 1: Upload files to SPE ────────────────────────────────────────
@@ -344,46 +479,16 @@ export async function orchestrateUpload(
             documentName: "", // Will fall back to file name per file in DocumentRecordService
         };
 
-        // FR-WIZ-07 (multi-container-multi-index-r1): resolve `sprk_searchindexname`
-        // via the 3-step chain (parent's value → parent-owning-BU's value → empty)
-        // and pass it through to DocumentRecordService so each Document gets the
-        // correct index identifier persisted at create time. Non-fatal: any error
-        // resolves to empty → BFF tenant-default chain applies server-side.
-        let resolvedSearchIndexName: string = "";
-        try {
-            // Resolver expects host-context Xrm.WebApi — this code runs inside a
-            // code-page hosted in Power Apps, so Xrm is available on window/parent/top.
-            // Shared cross-frame walker (task 081 / C-8).
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const xrm: any = getXrm();
-            if (xrm?.WebApi) {
-                resolvedSearchIndexName = await resolveSearchIndexNameForRecord(
-                    xrm.WebApi,
-                    config.parentContext.parentEntityName,
-                    config.parentContext.parentRecordId,
-                );
-                logger.info(
-                    "UploadOrchestrator",
-                    `Resolved sprk_searchindexname: ${resolvedSearchIndexName || "(empty — tenant default applies)"}`,
-                );
-            } else {
-                logger.warn(
-                    "UploadOrchestrator",
-                    "Xrm.WebApi unavailable — skipping sprk_searchindexname resolution; BFF tenant-default chain will apply",
-                );
-            }
-        } catch (err) {
-            logger.warn(
-                "UploadOrchestrator",
-                `sprk_searchindexname resolution failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
-            );
-        }
-
+        // No search index is resolved or sent here (field-mapping-server-write-path-r1, FR-16 / FR-40): the index
+        // follows the content type and the server owns it, so neither the record payload nor the index-file body
+        // carries one. The server also applies the field mapping, the owner and the I-1 stamp.
         const createResults = await documentRecordService.createDocuments(
             successfulUploads,
             config.parentContext,
             formData,
-            resolvedSearchIndexName || undefined,
+            // The binding the preflight resolved: record creation does not ask NavMap again, so a lookup that fails after
+            // the files are stored cannot leave a file without its record (#3355).
+            parentCheck.binding,
         );
 
         // Map creation results back to fileResults. `createDocuments` creates sequentially and
@@ -407,6 +512,9 @@ export async function orchestrateUpload(
                 if (cr.success) {
                     fileResults[idx].success = true;
                     fileResults[idx].errorMessage = undefined;
+                    if (cr.warnings && cr.warnings.length > 0) {
+                        fileResults[idx].warnings = [...cr.warnings];
+                    }
                     onProgress?.({
                         fileName: sourceFileName,
                         phase: "creating-record",
@@ -451,7 +559,6 @@ export async function orchestrateUpload(
                 successfulRecords,
                 config,
                 logger,
-                resolvedSearchIndexName || undefined,
             ).then(() => {
                 // Update progress to "complete" for all successful files
                 emitForSuccessful("complete");
@@ -496,7 +603,6 @@ async function kickOffBackgroundTasks(
     successfulRecords: CreateResult[],
     config: UploadOrchestratorConfig,
     logger: ILogger,
-    searchIndexName?: string,
 ): Promise<void> {
     const tasks: Promise<void>[] = [];
 
@@ -540,7 +646,6 @@ async function kickOffBackgroundTasks(
                 config.parentContext,
                 config,
                 logger,
-                searchIndexName,
             ).catch((err) => {
                 logger.warn("UploadOrchestrator", `RAG indexing failed for ${record.fileName} (non-critical)`, err);
             }),
@@ -573,23 +678,9 @@ async function triggerRagIndexing(
     parentContext: UploadOrchestratorConfig["parentContext"],
     config: UploadOrchestratorConfig,
     logger: ILogger,
-    searchIndexName?: string,
 ): Promise<void> {
-    // Map Dataverse logical name (e.g., "sprk_matter") to the short form the BFF stores
-    // ("matter"). Mirrors the convention used by RagEndpoints.SendToIndex when building
-    // ParentEntityContext from a Document's lookups.
-    const shortEntityType = parentContext.parentEntityName?.startsWith("sprk_")
-        ? parentContext.parentEntityName.substring("sprk_".length)
-        : parentContext.parentEntityName ?? "";
-
-    const parentEntity =
-        shortEntityType && parentContext.parentRecordId
-            ? {
-                  entityType: shortEntityType,
-                  entityId: parentContext.parentRecordId,
-                  entityName: parentContext.parentDisplayName ?? "",
-              }
-            : undefined;
+    const body = buildRagIndexFileBody({ driveId, itemId, fileName, tenantId, documentId, parentContext });
+    const shortEntityType = body.parentEntity?.entityType ?? "";
 
     try {
         const response = await authenticatedFetch(
@@ -597,15 +688,7 @@ async function triggerRagIndexing(
             {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    driveId,
-                    itemId,
-                    fileName,
-                    tenantId,
-                    documentId,
-                    parentEntity,
-                    searchIndexName,
-                }),
+                body: JSON.stringify(body),
             },
         );
 

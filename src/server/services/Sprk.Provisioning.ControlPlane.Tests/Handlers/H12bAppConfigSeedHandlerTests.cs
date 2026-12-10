@@ -146,6 +146,93 @@ public sealed class H12bAppConfigSeedHandlerTests
     }
 
     [Fact]
+    public async Task ISS039_ARefusedReferenceRowCreate_SurfacesAsTheHandlersResumableSeederFailed()
+    {
+        var http = new HttpClient(new RefuseEveryPostHandler());
+        var seeder = new DataverseWebApiReferenceDataSeeder(
+            http,
+            Microsoft.Extensions.Options.Options.Create(new AppConfigSeedOptions()),
+            NullLogger<DataverseWebApiReferenceDataSeeder>.Instance,
+            _ => new StaticTokenCredential(),
+            () => ReferenceDataSet.Tables);
+        var handler = NewHandler(new FakeRepository(BuildRun(), "etag-fail"), new IAppConfigSeeder[] { seeder });
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(AppConfigSeedRejectionCodes.SeederFailed);
+        failure.Diagnostic.Should().Contain("[reference-data]").And.Contain("POST sprk_eventtype_refs");
+    }
+
+    /// <summary>GET list returns an empty table; every POST is refused (400).</summary>
+    private sealed class RefuseEveryPostHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(request.Method == HttpMethod.Get
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"value\":[]}", System.Text.Encoding.UTF8, "application/json"),
+                }
+                : new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("{\"error\":{\"message\":\"refused\"}}", System.Text.Encoding.UTF8, "application/json"),
+                });
+    }
+
+    private sealed class StaticTokenCredential : Azure.Core.TokenCredential
+    {
+        public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => new("fake-token", DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext requestContext, CancellationToken cancellationToken)
+            => ValueTask.FromResult(GetToken(requestContext, cancellationToken));
+    }
+
+    // ---------- Data-setup plan D4: the starter taxonomy pack comes from the run's intake, through the shared catalog ----------
+
+    [Theory]
+    [InlineData(null, "legal-standard")]    // absent -> the default (owner decision B)
+    [InlineData("legal-standard", "legal-standard")]
+    [InlineData("none", "none")]
+    public async Task D4_ThePackTheRunSelected_IsPassedToEverySeeder(string? stored, string expected)
+    {
+        var run = BuildRun();
+        if (stored is not null)
+        {
+            run.Parameters.NonSecret[IntakeParameterCatalog.ReferenceDataPack] = stored;
+        }
+
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.ReferenceData);
+        var handler = NewHandler(new FakeRepository(run, "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        seeder.LastInput!.ReferenceDataPack.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("Legal-Standard")]   // exact case
+    [InlineData("enterprise")]
+    public async Task D4_AnUnknownPack_FailsResumable_WithItsOwnRejectionCode_BeforeAnySeederRuns(string stored)
+    {
+        var run = BuildRun();
+        run.Parameters.NonSecret[IntakeParameterCatalog.ReferenceDataPack] = stored;
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.ReferenceData);
+        var repo = new FakeRepository(run, "etag-1");
+        var handler = NewHandler(repo, new IAppConfigSeeder[] { seeder });
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(AppConfigSeedRejectionCodes.InvalidReferenceDataPack);
+        failure.Diagnostic.Should().Contain($"'{stored}'").And.Contain("legal-standard | none");
+        seeder.CallCount.Should().Be(0, "nothing is seeded when the pack is not one the catalog accepts");
+    }
+
+    [Fact]
     public async Task AC3_ManifestEdit_NewReaderHash_ReDrivesTheSeeders()
     {
         // A run that completed H12b under the OLD manifest hash re-seeds when the manifest changes.
@@ -271,6 +358,79 @@ public sealed class H12bAppConfigSeedHandlerTests
 
         seeder.LastInput.Should().NotBeNull();
         seeder.LastInput!.TargetDataverseUrl.Should().Be(DataverseUrl);
+    }
+
+    [Fact]
+    public async Task SeederInput_CarriesInterStepStateRestrictedContentOwnerTeamId()
+    {
+        // #2300: H7c's restricted-content owner team reaches the policies seeder through the seeder input.
+        var run = BuildRun();
+        run.InterStepState.RestrictedContentOwnerTeamId = "11111111-aaaa-4aaa-8aaa-111111111111";
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.Policies);
+        var handler = NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.RestrictedContentOwnerTeamId.Should().Be("11111111-aaaa-4aaa-8aaa-111111111111");
+    }
+
+    [Fact]
+    public async Task SeederInput_CarriesEachInterStepStateInputToItsOwnField_NeverSwapped()
+    {
+        // #2429 (FR-39): H7c's customer configuration owner team reaches the field-mapping seeder through the seeder input. The two team
+        // ids are distinct here, so a swap of the adjacent string inputs fails.
+        var run = BuildRun();
+        run.InterStepState.RestrictedContentOwnerTeamId = "11111111-aaaa-4aaa-8aaa-111111111111";
+        run.InterStepState.CustomerConfigurationOwnerTeamId = "22222222-bbbb-4bbb-8bbb-222222222222";
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.FieldMapping);
+        var handler = NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.CustomerConfigurationOwnerTeamId.Should().Be("22222222-bbbb-4bbb-8bbb-222222222222");
+        seeder.LastInput.RestrictedContentOwnerTeamId.Should().Be("11111111-aaaa-4aaa-8aaa-111111111111");
+        seeder.LastInput.TargetDataverseUrl.Should().Be(DataverseUrl);
+    }
+
+    [Fact]
+    public async Task SeederInput_CarriesH2aEndpointAndH2bIndexNames_ToTheSearchIndexCatalogSeeder()
+    {
+        // #3515: the catalog rows name H2a's search endpoint, for indexes H2b verified; a stamp without them carries null (fail closed).
+        var run = BuildRun();
+        run.InterStepState.AiSearchEndpoint = "https://srch-acme.search.windows.net";
+        run.InterStepState.AiSearchIndexNames = new List<string> { "spaarke-files-index", "spaarke-records-index" };
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.SearchIndexCatalog);
+        var bare = FakeSeeder.Ok(AppConfigSeedScopes.SearchIndexCatalog);
+
+        await NewHandler(new FakeRepository(run, etag: "etag-1"), new IAppConfigSeeder[] { seeder }).HandleAsync(BuildEnvelope(), CancellationToken.None);
+        await NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { bare }).HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.AiSearchEndpoint.Should().Be("https://srch-acme.search.windows.net");
+        seeder.LastInput.AiSearchIndexNames.Should().Equal("spaarke-files-index", "spaarke-records-index");
+        bare.LastInput!.AiSearchEndpoint.Should().BeNull();
+        bare.LastInput.AiSearchIndexNames.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SeederInput_WithoutAnH7cConfigurationTeam_CarriesNull_SoTheFieldMappingSeederFailsClosed()
+    {
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.FieldMapping);
+        var handler = NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.CustomerConfigurationOwnerTeamId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SeederInput_WithoutAnH7cTeam_CarriesNull_SoTheSeederFailsClosed()
+    {
+        var seeder = FakeSeeder.Ok(AppConfigSeedScopes.Policies);
+        var handler = NewHandler(new FakeRepository(BuildRun(), etag: "etag-1"), new IAppConfigSeeder[] { seeder });
+
+        await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        seeder.LastInput!.RestrictedContentOwnerTeamId.Should().BeNull();
     }
 
     // ---------- Defensive: Run not found ----------

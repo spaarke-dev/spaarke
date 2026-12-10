@@ -33,21 +33,30 @@ interface IWizards {
   openLinkedWizardFromSubGrid(primaryControl: unknown, selectedControl: unknown): void;
   openCreateMatterWizard(primaryControl: unknown): void;
   openCreateProjectWizard(primaryControl: unknown): void;
+  openCreateReportCardFromForm(primaryControl: unknown): void;
 }
 
 interface IHarness {
   wizards: IWizards;
   pages: Array<{ name: string; data: string; title: string }>;
+  /** Every navigateTo call's two arguments, as passed. */
+  navigations: Array<{ pageInput: unknown; options: unknown }>;
+  alerts: Array<{ title: string; text: string }>;
 }
 
-function harness(): IHarness {
-  const h: IHarness = { wizards: undefined as unknown as IWizards, pages: [] };
+function harness(options: { top?: unknown } = {}): IHarness {
+  const h: IHarness = { wizards: undefined as unknown as IWizards, pages: [], navigations: [], alerts: [] };
+  const win: Record<string, unknown> = {
+    localStorage: { getItem: () => null },
+    getComputedStyle: () => ({ backgroundColor: '' }),
+  };
+  if ('top' in options) win.top = options.top;
   const context: Record<string, unknown> = {
     console: { warn: () => undefined, error: () => undefined, log: () => undefined },
     Promise,
     Object,
     encodeURIComponent,
-    window: { localStorage: { getItem: () => null }, getComputedStyle: () => ({ backgroundColor: '' }) },
+    window: win,
     document: { body: {} },
     Xrm: {
       WebApi: {
@@ -57,10 +66,16 @@ function harness(): IHarness {
               ? { entities: [{ environmentvariabledefinitionid: 'def', defaultvalue: 'https://bff.example' }] }
               : { entities: [] }
           ),
+        retrieveRecord: () => Promise.resolve({ sprk_mattername: 'Acme & Co' }),
       },
       Navigation: {
+        openAlertDialog: (a: { title: string; text: string }) => {
+          h.alerts.push(a);
+          return Promise.resolve();
+        },
         navigateTo: (page: { webresourceName: string; data: string }, options: { title: string }) => {
           h.pages.push({ name: page.webresourceName, data: page.data, title: options.title });
+          h.navigations.push({ pageInput: page, options });
           return Promise.resolve();
         },
       },
@@ -235,5 +250,320 @@ describe('sprk_wizard_commands.js — the form-level Create launchers send the r
     expect(sent.entityType).toBe(host);
     expect(sent.entityId.toLowerCase()).toBe(HOST_ID); // the host cleans case (launchAssociationFromParams)
     expect(sent.recordName).toBe('Acme & Co');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// field-mapping-server-write-path-r1 task 051 r1 (owner OQ-1, 2026-11-26): the Report Card form's "+New Report Card".
+// ---------------------------------------------------------------------------------------------------------------------
+
+function reportCardForm(lookups: Record<string, { id: string; name: string; entityType: string } | null>) {
+  return {
+    data: {
+      refresh: jest.fn(),
+      entity: { getId: () => '{RC}', getEntityName: () => 'sprk_reportcard', getPrimaryAttributeValue: () => 'RC' },
+    },
+    getAttribute: (name: string) =>
+      name in lookups ? { getValue: () => (lookups[name] ? [lookups[name]] : null) } : null,
+  };
+}
+
+describe('sprk_wizard_commands.js - the Report Card form opens the Report Card wizard under its parent (owner OQ-1)', () => {
+  it('opens sprk_createreportcardwizard filed under the matter the form names', async () => {
+    const h = harness();
+    h.wizards.openCreateReportCardFromForm(
+      reportCardForm({
+        sprk_regardingmatter: {
+          id: '{AB12CD34-0000-4000-8000-000000000001}',
+          name: 'Acme v. Beta',
+          entityType: 'sprk_matter',
+        },
+        sprk_regardingproject: null,
+      })
+    );
+    await flush();
+    expect(h.alerts).toEqual([]);
+    expect(h.pages).toHaveLength(1);
+    expect(h.pages[0].name).toBe('sprk_createreportcardwizard');
+    expect(h.pages[0].title).toBe('Create New Report Card');
+    expect(dataOf(h.pages[0].data)).toMatchObject({
+      entityType: 'sprk_matter',
+      entityId: 'ab12cd34-0000-4000-8000-000000000001',
+      recordName: 'Acme v. Beta',
+      bffBaseUrl: 'https://bff.example',
+    });
+  });
+
+  it('falls back to the project the form names when it names no matter', async () => {
+    const h = harness();
+    h.wizards.openCreateReportCardFromForm(
+      reportCardForm({
+        sprk_regardingmatter: null,
+        sprk_regardingproject: { id: 'P1', name: 'Proj', entityType: 'sprk_project' },
+      })
+    );
+    await flush();
+    expect(dataOf(h.pages[0].data)).toMatchObject({ entityType: 'sprk_project', entityId: 'p1', recordName: 'Proj' });
+  });
+
+  it('opens nothing and says so when the form names no parent (there is no unfiled report card)', async () => {
+    const h = harness();
+    h.wizards.openCreateReportCardFromForm(reportCardForm({ sprk_regardingmatter: null, sprk_regardingproject: null }));
+    await flush();
+    expect(h.pages).toEqual([]);
+    expect(h.alerts).toHaveLength(1);
+    expect(h.alerts[0].text).toMatch(/created from its matter/);
+  });
+
+  it('is on the Create-privilege launcher list for sprk_reportcard', () => {
+    const launchers = JSON.parse(
+      fs.readFileSync(
+        path.join(REPO, 'infrastructure', 'dataverse', 'ribbon', 'CreatePrivilegeRibbons', 'create-launchers.json'),
+        'utf8'
+      )
+    );
+    expect(launchers.launchers['Spaarke.Commands.Wizards.openCreateReportCardFromForm']).toBe('sprk_reportcard');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// spaarke-mda-darkmode-theme-r3 task 061 (FR-20; ADR-006 revision 2.4): an in-scope wizard is offered to the form-level
+// wizard host's published opener (window.top.__sprkInAppWizardOpener, task 060) first; navigateTo is the fallback.
+// ---------------------------------------------------------------------------------------------------------------------
+
+type OpenStatus = 'closed' | 'busy' | 'not-handled';
+
+/** A published opener (version 1) that answers `status`; `open` records its calls. */
+function openerOf(status: OpenStatus | (() => unknown)) {
+  return {
+    version: 1,
+    isAlive: () => true,
+    open: jest.fn((..._args: unknown[]) => (typeof status === 'function' ? status() : Promise.resolve(status))),
+  };
+}
+
+/** The top window carrying `opener` under the published name. */
+const topWith = (opener: unknown) => ({ __sprkInAppWizardOpener: opener });
+
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await flush();
+};
+
+function call(h: IHarness, command: string, args: unknown[]): void {
+  (h.wizards as unknown as Record<string, (...a: unknown[]) => unknown>)[command](...args);
+}
+
+const RC_FORM = () =>
+  reportCardForm({
+    sprk_regardingmatter: {
+      id: '{AB12CD34-0000-4000-8000-000000000001}',
+      name: 'Acme & Co',
+      entityType: 'sprk_matter',
+    },
+    sprk_regardingproject: null,
+  });
+
+/** Every launcher of this script whose wizard is in scope: [command, args factory, web resource]. */
+const IN_SCOPE_LAUNCHERS: Array<[string, () => unknown[], string]> = [
+  ['openCreateMatterWizard', () => [formOf('sprk_project', 'Acme & Co')], 'sprk_creatematterwizard'],
+  ['openCreateProjectWizard', () => [formOf('sprk_matter', 'Acme & Co')], 'sprk_createprojectwizard'],
+  ['openCreateEventWizard', () => [formOf('sprk_matter')], 'sprk_createeventwizard'],
+  ['openCreateTodoWizard', () => [formOf('sprk_matter')], 'sprk_createtodowizard'],
+  ['openDocumentUploadWizard', () => [formOf('sprk_matter')], 'sprk_documentuploadwizard'],
+  ['openSummarizeFilesWizard', () => [formOf('sprk_matter')], 'sprk_summarizefileswizard'],
+  ['openCreateReportCardFromForm', () => [RC_FORM()], 'sprk_createreportcardwizard'],
+  [
+    'openLinkedWizardFromSubGrid',
+    () => [formOf('sprk_project', 'Acme & Co'), gridOf('sprk_Project_Matter_nn')],
+    'sprk_creatematterwizard',
+  ],
+  ['openCreateMatterStandalone', () => [], 'sprk_creatematterwizard'],
+  ['openCreateProjectStandalone', () => [], 'sprk_createprojectwizard'],
+  ['openCreateEventStandalone', () => [], 'sprk_createeventwizard'],
+  ['openCreateTodoStandalone', () => [], 'sprk_createtodowizard'],
+  ['openCreateWorkAssignmentStandalone', () => [], 'sprk_createworkassignmentwizard'],
+];
+
+/** The launchers that stay on navigateTo whatever the host says: Find Similar, Playbook Library, the email page. */
+const NAVIGATE_TO_ONLY_LAUNCHERS: Array<[string, () => unknown[], string]> = [
+  ['openFindSimilarDialog', () => [formOf('sprk_matter')], 'sprk_findsimilar'],
+  ['openPlaybookLibrary', () => [formOf('sprk_matter')], 'sprk_playbooklibrary'],
+  ['openPlaybookWithIntent', () => [formOf('sprk_matter'), 'summarize'], 'sprk_playbooklibrary'],
+  ['openNewEmailStandalone', () => [], 'sprk_emailpage'],
+];
+
+/** What the launcher passes navigateTo with no host on the form (today's call). */
+async function navigateToCallOf(command: string, args: () => unknown[]) {
+  const h = harness();
+  call(h, command, args());
+  await settle();
+  expect(h.navigations).toHaveLength(1);
+  return h.navigations[0] as { pageInput: { webresourceName: string; data: string }; options: Record<string, unknown> };
+}
+
+describe('sprk_wizard_commands.js - in-app hand-off to the form-level host (task 061)', () => {
+  it.each(IN_SCOPE_LAUNCHERS)(
+    '%s: the opener gets the same web resource and data navigateTo would get, and navigateTo is not called',
+    async (command, args, page) => {
+      const today = await navigateToCallOf(command, args);
+      const opener = openerOf('closed');
+      const h = harness({ top: topWith(opener) });
+
+      call(h, command, args());
+      await settle();
+
+      expect(opener.open).toHaveBeenCalledTimes(1);
+      expect(opener.open).toHaveBeenCalledWith(page, today.pageInput.data);
+      expect(today.pageInput.webresourceName).toBe(page);
+      expect(h.navigations).toEqual([]);
+    }
+  );
+
+  it('the launch data reaches the opener as navigateTo gets it: values encoded once, the string not re-encoded, no token', async () => {
+    const opener = openerOf('closed');
+    const h = harness({ top: topWith(opener) });
+    h.wizards.openCreateMatterWizard(formOf('sprk_project', 'Acme & Co'));
+    await settle();
+
+    const data = opener.open.mock.calls[0][1] as string;
+    expect(data).toBe(
+      `entityType=sprk_project&entityId=${HOST_ID.toUpperCase()}&recordName=Acme%20%26%20Co` +
+        `&bffBaseUrl=${encodeURIComponent('https://bff.example')}`
+    );
+    expect(opener.open.mock.calls[0]).toHaveLength(2); // name and data only
+    expect(data).not.toMatch(/token|bearer|authorization/i);
+  });
+
+  it('after an in-app wizard closes, the form and the launching subgrid refresh as after the dialog', async () => {
+    const form = formOf('sprk_project', 'Acme & Co');
+    const grid = gridOf('sprk_Project_Matter_nn');
+    const h = harness({ top: topWith(openerOf('closed')) });
+
+    h.wizards.openLinkedWizardFromSubGrid(form, grid);
+    await settle();
+
+    expect(form.data.refresh).toHaveBeenCalledTimes(1);
+    expect(grid.refresh).toHaveBeenCalledTimes(1);
+    expect(h.navigations).toEqual([]); // the refresh came from the in-app close, not a dialog
+  });
+
+  it('busy: opens nothing more (no navigateTo) and refreshes nothing', async () => {
+    const form = formOf('sprk_matter');
+    const opener = openerOf('busy');
+    const h = harness({ top: topWith(opener) });
+
+    h.wizards.openCreateEventWizard(form);
+    await settle();
+
+    expect(opener.open).toHaveBeenCalledTimes(1);
+    expect(h.navigations).toEqual([]);
+    expect(form.data.refresh).not.toHaveBeenCalled();
+  });
+
+  const FALLBACKS: Array<[string, () => unknown]> = [
+    ['no window.top', () => undefined],
+    ['no opener on the top window', () => ({})],
+    ['an opener of another version', () => topWith({ ...openerOf('closed'), version: 2 })],
+    ['an opener with no open function', () => topWith({ version: 1, open: 'x' })],
+    [
+      'a cross-origin top window (reading it throws)',
+      () =>
+        Object.defineProperty({}, '__sprkInAppWizardOpener', {
+          get: () => {
+            throw new Error('SecurityError: cross-origin');
+          },
+        }),
+    ],
+    ['an opener that reports not-handled', () => topWith(openerOf('not-handled'))],
+    [
+      'an opener whose open throws',
+      () =>
+        topWith(
+          openerOf(() => {
+            throw new Error('boom');
+          })
+        ),
+    ],
+    ['an opener whose open rejects', () => topWith(openerOf(() => Promise.reject(new Error('boom'))))],
+    ['an opener that answers something else', () => topWith(openerOf(() => Promise.resolve(undefined)))],
+  ];
+
+  it.each(FALLBACKS)(
+    '%s: navigateTo runs with the same arguments as today and the form refreshes after',
+    async (_label, top) => {
+      for (const [command, args] of IN_SCOPE_LAUNCHERS) {
+        const today = await navigateToCallOf(command, args);
+        const h = harness({ top: top() });
+        const launchArgs = args();
+
+        expect(() => call(h, command, launchArgs)).not.toThrow();
+        await settle();
+
+        expect(h.navigations).toEqual([today]);
+        const form = launchArgs[0] as { data?: { refresh: jest.Mock } } | undefined;
+        if (form?.data) expect(form.data.refresh).toHaveBeenCalledTimes(1);
+      }
+    }
+  );
+
+  it("with no host, every launch keeps today's navigateTo call: page input and dialog options", async () => {
+    const h = harness();
+    h.wizards.openCreateMatterWizard(formOf('sprk_project', 'Acme & Co'));
+    await settle();
+    expect(h.navigations).toEqual([
+      {
+        pageInput: {
+          pageType: 'webresource',
+          webresourceName: 'sprk_creatematterwizard',
+          data:
+            `entityType=sprk_project&entityId=${HOST_ID.toUpperCase()}&recordName=Acme%20%26%20Co` +
+            `&bffBaseUrl=${encodeURIComponent('https://bff.example')}`,
+        },
+        options: {
+          target: 2,
+          width: { value: 60, unit: '%' },
+          height: { value: 70, unit: '%' },
+          title: 'Create New Matter',
+        },
+      },
+    ]);
+  });
+
+  it.each(NAVIGATE_TO_ONLY_LAUNCHERS)(
+    "%s is never offered to the host and keeps today's navigateTo call",
+    async (command, args, page) => {
+      const today = await navigateToCallOf(command, args);
+      const opener = openerOf('closed');
+      const h = harness({ top: topWith(opener) });
+
+      call(h, command, args());
+      await settle();
+
+      expect(opener.open).not.toHaveBeenCalled();
+      expect(h.navigations).toEqual([today]);
+      expect(today.pageInput.webresourceName).toBe(page);
+    }
+  );
+
+  it('offers the same nine wizards as sprk_secure_child_ribbon.js', () => {
+    const listOf = (text: string, name: string) => {
+      const block = new RegExp(`${name} = \\{([^}]*)\\}`).exec(text);
+      if (!block) throw new Error(`${name} not found`);
+      return Array.from(block[1].matchAll(/(sprk_\w+): true/g), m => m[1]).sort();
+    };
+    const secureChild = fs.readFileSync(path.join(path.dirname(SOURCE), 'sprk_secure_child_ribbon.js'), 'utf8');
+    const nine = [
+      'sprk_createeventwizard',
+      'sprk_createinvoicewizard',
+      'sprk_creatematterwizard',
+      'sprk_createprojectwizard',
+      'sprk_createreportcardwizard',
+      'sprk_createtodowizard',
+      'sprk_createworkassignmentwizard',
+      'sprk_documentuploadwizard',
+      'sprk_summarizefileswizard',
+    ];
+    expect(listOf(SCRIPT, 'var IN_APP_WIZARDS')).toEqual(nine);
+    expect(listOf(secureChild, 'ns.IN_APP_WIZARDS')).toEqual(nine);
   });
 });

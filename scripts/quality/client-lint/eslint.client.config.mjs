@@ -6,8 +6,9 @@
  *
  * Rules, all at `error`, scoped to non-test `src/**`: `@typescript-eslint/no-unnecessary-condition` (NUC, P2 of
  * the client error-handling cleanup), which flags a dead `if (!res.ok)` after `AuthenticatedFetchFn` (resolves to
- * `OkResponse`: `ok: true`, 2xx); and the catch policy (P5, `CATCH` below). Existing violations are recorded in
- * `eslint-suppressions.json` (ESLint bulk suppressions); only NEW ones fail.
+ * `OkResponse`: `ok: true`, 2xx); the catch policy (P5, `CATCH` below); and the promise / deprecation rules
+ * (issue 3808, `PROMISES` below): `no-floating-promises`, `no-misused-promises`, `no-deprecated`. Existing violations
+ * are recorded in `eslint-suppressions.json` (ESLint bulk suppressions); only NEW ones fail.
  *
  * Run through `scripts/quality/client-lint/client-lint.mjs`, not directly. cwd must be the repo root.
  *
@@ -26,18 +27,34 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
 const GENERATED = path.join(HERE, ".generated");
 
-/** Covered packages. `id` is the `--package` filter value. */
+/**
+ * Source the e-billing pages import from outside their own `src/` (issue 2965). Linted with each page that imports it, against that
+ * page's tsconfig, so moving code out of a page into the shared folder does not take it out of the lint.
+ */
+const EBILLING_SHARED = ["src/solutions/_ebilling-shared"];
+
+/** Covered packages. `id` is the `--package` filter value; `extraDirs` are repo-relative folders linted along with `<dir>/src`. */
 export const PACKAGES = [
   { id: "ui-components", dir: "src/client/shared/Spaarke.UI.Components" },
   { id: "ai-widgets", dir: "src/client/shared/Spaarke.AI.Widgets" },
   { id: "compose-components", dir: "src/client/shared/Spaarke.Compose.Components" },
   { id: "communication-components", dir: "src/client/shared/Spaarke.Communication.Components" },
-  { id: "document-operations", dir: "src/client/shared/Spaarke.DocumentOperations" },
   { id: "daily-briefing-components", dir: "src/client/shared/Spaarke.DailyBriefing.Components" },
+  { id: "smarttodo-components", dir: "src/client/shared/Spaarke.SmartTodo.Components" },
+  { id: "events-components", dir: "src/client/shared/Spaarke.Events.Components" },
+  { id: "visuals", dir: "src/client/shared/Spaarke.Visuals" },
   { id: "spaarkeai", dir: "src/solutions/SpaarkeAi" },
   { id: "legal-workspace-app", dir: "src/solutions/LegalWorkspace" },
   { id: "reporting", dir: "src/solutions/Reporting" },
+  { id: "invoice-files", dir: "src/solutions/InvoiceFiles", extraDirs: EBILLING_SHARED },
+  { id: "invoice-review", dir: "src/solutions/InvoiceReview", extraDirs: EBILLING_SHARED },
+  { id: "create-invoice-wizard", dir: "src/solutions/CreateInvoiceWizard" },
+  { id: "rule-review", dir: "src/solutions/RuleReview", extraDirs: EBILLING_SHARED },
+  { id: "record-procedures", dir: "src/solutions/RecordProcedures", extraDirs: EBILLING_SHARED },
+  { id: "document-upload-wizard", dir: "src/solutions/DocumentUploadWizard" },
+  { id: "spe-admin-app", dir: "src/solutions/SpeAdminApp" },
   { id: "semantic-search", dir: "src/client/code-pages/SemanticSearch" },
+  { id: "playbook-builder", dir: "src/client/code-pages/PlaybookBuilder" },
 ];
 
 /** Packages whose source is only read for types (siblings that the covered ones import). Installed, not linted. */
@@ -132,7 +149,11 @@ function generateTsconfig(pkg, extraSources = []) {
       // Default @types discovery walks up from .generated/, missing the package's own @types/node, @types/jest, ...
       ...(raw.compilerOptions?.typeRoots ? {} : { typeRoots: [rel(here, path.join(pkgDir, "node_modules", "@types"))] }),
     },
-    include: [rel(here, path.join(pkgDir, "src")) + "/**/*", ...extraSources],
+    include: [
+      rel(here, path.join(pkgDir, "src")) + "/**/*",
+      ...(pkg.extraDirs ?? []).map((d) => rel(here, path.join(REPO_ROOT, d)) + "/**/*"),
+      ...extraSources,
+    ],
     exclude: [
       rel(here, path.join(pkgDir, "node_modules")),
       rel(here, path.join(pkgDir, "dist")),
@@ -236,7 +257,21 @@ const CATCH = {
     },
   ],
 };
-const RULES = { ...NUC, ...CATCH };
+/**
+ * Promise and deprecation rules (issue 3808, DEF-012). Type-aware, so they only exist in this toolchain.
+ *  - no-floating-promises: an unawaited promise drops its rejection. Defaults kept (`void expr` is the explicit opt-out).
+ *  - no-misused-promises: a promise where a boolean or a void-returning callback is expected. `checksVoidReturn.attributes`
+ *    is off: JSX `onClick={async () => ...}` is idiomatic React and made up 52 of the 70 findings when measured (2026-12),
+ *    which would have buried the 18 real ones (a promise in a condition, an async callback passed to a void-returning
+ *    parameter). Every other `checksVoidReturn` check, and `checksConditionals` / `checksSpreads`, stay on.
+ *  - no-deprecated: a use of an API whose own typings mark it `@deprecated`.
+ */
+const PROMISES = {
+  "@typescript-eslint/no-floating-promises": "error",
+  "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: { attributes: false } }],
+  "@typescript-eslint/no-deprecated": "error",
+};
+const RULES = { ...NUC, ...CATCH, ...PROMISES };
 
 /**
  * Existing source carries `// eslint-disable-next-line react-hooks/exhaustive-deps`-style directives for rules this
@@ -255,7 +290,7 @@ const PLUGINS = {
 function packageBlock(pkg) {
   return {
     name: `client-lint/${pkg.id}`,
-    files: [`${pkg.dir}/src/**/*.{ts,tsx}`],
+    files: [`${pkg.dir}/src/**/*.{ts,tsx}`, ...(pkg.extraDirs ?? []).map((d) => `${d}/**/*.{ts,tsx}`)],
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: { project: [generateTsconfig(pkg)], tsconfigRootDir: REPO_ROOT },

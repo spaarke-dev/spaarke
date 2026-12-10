@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Engine;
@@ -55,6 +56,13 @@ public sealed class IncomingAssociationResolver
     /// </summary>
     private readonly IThreadResolver? _threadResolver;
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158: where the Scoped email-document mirror is resolved for a plain write of a decision
+    /// (<see cref="WriteWithEmailDocumentMirrorAsync"/>) — from a scope of its own, never through a constructor (this class is a
+    /// Singleton). <c>null</c> only where a test builds the engine without one (no mirror runs).
+    /// </summary>
+    private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? _scopes;
+
     /// <summary>Deterministic rungs (Kind 0–3), evaluated unconditionally, in ascending Order.</summary>
     private readonly IReadOnlyList<IAssociationRung> _deterministicRungs;
 
@@ -84,8 +92,10 @@ public sealed class IncomingAssociationResolver
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver coreAncestors,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         ILogger<IncomingAssociationResolver> logger,
-        IThreadResolver? threadResolver = null)
+        IThreadResolver? threadResolver = null,
+        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? scopes = null)
     {
+        _scopes = scopes;
         _communicationService = communicationService;
         _genericEntityService = genericEntityService;
         _statusMapper = statusMapper;
@@ -142,8 +152,12 @@ public sealed class IncomingAssociationResolver
     /// Applies a decision evaluated BEFORE the communication was created to the row just created with the owner
     /// that decision resolved (unified-access-control-r2 task 146 — the inbound and upload-capture paths evaluate
     /// first so a secure email is owned by the named Secure team from its first write, never exposed in between).
-    /// Writes the same fields <see cref="ResolveAsync"/> does; skips the reparent re-derivation, because the
-    /// caller created the row from these very parents.
+    /// Writes the same fields <see cref="ResolveAsync"/> does, through the plain write (no reparent of its own: the caller created
+    /// the row from these very parents). Spaarkeai-word-add-in-r1 task 158 part 3f: that write runs the email-document mirror's
+    /// session, and on a row created filed to nothing the decision's regarding pair is a pair move, which the mirror routes
+    /// through <see cref="Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver.ReparentAsync"/>: the owner is re-decided
+    /// from the new primary record, and <c>SecureChildReconciler.AfterRefileAsync</c> runs after it. A refused owner move throws
+    /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException"/>; the caller logs it at Error.
     /// </summary>
     public Task ApplyToNewRecordAsync(Guid communicationId, AssociationDecision decision, CancellationToken ct)
     {
@@ -235,13 +249,17 @@ public sealed class IncomingAssociationResolver
             row[fieldName] = target;
         }
 
-        if (decision.Status != AssociationStatusCodes.Ambiguous && PrimaryRegarding(row) is { } primary)
+        if (decision.Status != AssociationStatusCodes.Ambiguous && PrimaryRegarding(row, decision.PrimaryRegardingField) is { } primary)
             row[CoreAncestorResolver.RegardingRecordIdColumn] = primary.Reference.Id.ToString("D").ToLowerInvariant();
 
         WithholdIntermediateTheRowCannotPlace(row);
 
         var stamps = await DeriveCoreAncestorStampsAsync(Guid.Empty, row, decision, ct).ConfigureAwait(false);
-        return OwnershipContextOf(decision.RegardingWrites, stamps);
+        // Task 158 part 3f (uac-r2 2026-12-07): the pair the decision writes names the communication's primary record, which
+        // decides its owner (RecordOwnershipContext.SubjectColumnOf), as the reconciler asks the written row.
+        return OwnershipContextOf(
+            decision.RegardingWrites, stamps,
+            row.TryGetValue(CoreAncestorResolver.RegardingRecordIdColumn, out var pairId) ? pairId as string : null);
     }
 
     /// <summary>
@@ -252,17 +270,21 @@ public sealed class IncomingAssociationResolver
     /// communication is). Fix round R (B1): in <c>sprk_communication</c>'s primary order over every lookup the row will hold
     /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.InPrimaryOrder{TValue}"/>), the order the reconciler
     /// asks the written row in — never the order the rungs wrote, so the PRIMARY (an ordinary row's business unit) is the
-    /// same for both. A stamp never shares a lookup with a regarding write (the derivation skips those).
+    /// same for both. A stamp never shares a lookup with a regarding write (the derivation skips those). Task 158 part 3f:
+    /// <paramref name="pairId"/> is the <c>sprk_regardingrecordid</c> the decision writes (none: <c>null</c>); the record it names
+    /// is the communication's primary, asked first when it is an ownership parent.
     /// </summary>
     internal static Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext OwnershipContextOf(
-        IEnumerable<KeyValuePair<string, EntityReference>> regardingWrites, IEnumerable<KeyValuePair<string, EntityReference>> stamps) =>
+        IEnumerable<KeyValuePair<string, EntityReference>> regardingWrites, IEnumerable<KeyValuePair<string, EntityReference>> stamps,
+        string? pairId = null) =>
         Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForRow(
             CommunicationEntity,
             regardingWrites.Concat(stamps).Select(w => KeyValuePair.Create(
                 w.Key,
                 w.Value is { } r
                     ? new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(r.LogicalName, r.Id)
-                    : (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)null))) with
+                    : (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)null)),
+            pairId) with
         {
             WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
         };
@@ -519,7 +541,18 @@ public sealed class IncomingAssociationResolver
         var parentChanges = Sprk.Bff.Api.Services.Dataverse.RecordReparent.ParentChangesIn(fields);
         if (ownerAlreadyResolved || parentChanges.Count == 0)
         {
-            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            // fm task 056 (a private message is never filed): this plain write can set a typed regarding that is no ownership
+            // parent, or the regarding pair, on a row the reparent rule never sees. The write guard asks the rule first (app-only
+            // read; a fault refuses). A refusal throws before anything is written, as a refused reparent below does: this class's
+            // fail-closed contract (the communication survives, unassociated — NFR-06). The guard logs the Warning.
+            if (await Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.RefuseUpdateAsync(
+                    _genericEntityService, "sprk_communication", communicationId, fields.Keys, _logger, ct).ConfigureAwait(false) is { } privateRefusal)
+            {
+                throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused("sprk_communication", privateRefusal);
+            }
+
+            await WriteWithEmailDocumentMirrorAsync(communicationId, fields, parentChanges, decision.Status, secureExitCaller, ct)
+                .ConfigureAwait(false);
         }
         else
         {
@@ -535,6 +568,12 @@ public sealed class IncomingAssociationResolver
                     RecordId = communicationId,
                     ParentChanges = parentChanges,
                     WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                    // Task 158 part 3d: the regarding pair the decision writes (a decision that makes a lookup C already holds
+                    // its primary moves no parent, and runs the mirror for the pair).
+                    RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
+                    // Task 158 (review): the status the decision writes (as the plain write below does), so a re-file that
+                    // saves C Resolved runs the email-document mirror judged with that status.
+                    AssociationStatusSet = decision.Status,
                     SecureExitCaller = secureExitCaller,
                 },
                 token => _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token),
@@ -543,12 +582,82 @@ public sealed class IncomingAssociationResolver
             if (reparent.IsRefused)
                 throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communication", reparent);
             refiled = true;
+
+            // spaarkeai-word-add-in-r1 task 154 (review R2-S8): this inbound filing has no one to answer, so an unfinished re-file of
+            // the communication's email documents is logged CRITICAL (the communication's filing stands and it carries the retry
+            // marker for task 158's pass). Ids only.
+            if (reparent.DocumentFilingUnfinished)
+            {
+                _logger.LogCritical(
+                    "Inbound filing of communication {CommunicationId} was written, but its email documents are not all filed with it "
+                    + "({ReasonCode}); marked for the alignment pass.",
+                    communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+            }
         }
 
         _logger.LogDebug(
             "Applied association to communication {CommunicationId} | Status: {Status}, AutoFiled: {AutoFiled}, FieldCount: {FieldCount}",
             communicationId, AssociationStatusCodes.Name(decision.Status), decision.AutoFiled, fields.Count);
         return refiled;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A): the plain write of a decision — regarding lookups that are
+    /// no ownership parent, the resolver pair and the status — runs the email-document mirror's session around it
+    /// (<see cref="EmailDocumentFilingMirror.AroundPlainWriteAsync"/>), so C's email documents that follow it take its filing.
+    /// With no person (the inbound engine) an unfinished alignment is logged CRITICAL and never fails the write (uac-r2
+    /// condition b): C's filing stands and it carries the retry marker. With a person (an Office save that files an unfiled
+    /// communication) a refusal throws before anything is written, as a refused reparent does. The mirror is Scoped and resolved
+    /// from a scope of its own (this class is a Singleton; uac-r2 review R2-S8 N1). Without a scope factory (a unit test of the
+    /// engine alone) the write runs alone.
+    /// </summary>
+    private async Task WriteWithEmailDocumentMirrorAsync(
+        Guid communicationId,
+        Dictionary<string, object> fields,
+        IReadOnlyDictionary<string, EntityReference?> parentChanges,
+        int status,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        CancellationToken ct)
+    {
+        if (_scopes is null)
+        {
+            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            return;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var mirror = scope.ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
+        var answer = await mirror.AroundPlainWriteAsync(
+            new Sprk.Bff.Api.Services.Dataverse.RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = communicationId,
+                ParentChanges = parentChanges,
+                RegardingLinksSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn("sprk_communication", fields),
+                AssociationStatusSet = status,
+                // Task 158 part 3d: the regarding pair the decision writes, so M5 is judged against the primary it leaves.
+                RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
+                WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                SecureExitCaller = secureExitCaller,
+            },
+            current: null,
+            async token =>
+            {
+                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
+                return true;
+            },
+            ct).ConfigureAwait(false);
+
+        if (answer.IsRefused)
+            throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communication", answer);
+
+        if (answer.DocumentFilingUnfinished)
+        {
+            _logger.LogCritical(
+                "Filing of communication {CommunicationId} was written, but its email documents are not all filed with it "
+                + "({ReasonCode}); marked for the alignment pass.",
+                communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+        }
     }
 
     /// <summary>
@@ -593,7 +702,7 @@ public sealed class IncomingAssociationResolver
         // the reviewer picks the primary.
         if (decision.RegardingWrites.Count > 0 && decision.Status != AssociationStatusCodes.Ambiguous)
         {
-            await PopulateResolverFieldsAsync(fields, ct);
+            await PopulateResolverFieldsAsync(fields, decision.PrimaryRegardingField, ct);
         }
 
         // Task 156 (verifier round 1 item 9): with NO pair (an Ambiguous decision), the row cannot say that a root the
@@ -776,28 +885,83 @@ public sealed class IncomingAssociationResolver
 
     /// <summary>
     /// Serialize the provenance to JSON, bounded to the <c>sprk_associationprovenance</c> column length.
-    /// If the (rare) full document would exceed the cap, fall back to a compact decision-only document so
-    /// the record still carries the essential audit trail.
+    /// If the full document would exceed the cap, the decision trace and the rungs fired are kept, then as many candidates as
+    /// fit in review priority — every written one first, then the conflicting ones, then by reinforced confidence — then as
+    /// many signals as fit. A candidate or signal that does not fit is left out; the rest keep their original order.
     /// </summary>
-    private static string SerializeProvenance(AssociationProvenance provenance)
+    /// <remarks>Task 140 (ISS-043 #3194): this fallback used to drop EVERY candidate and signal at once. The review surface
+    /// reads the candidates (and their <c>written</c> flag) as what the row is filed under and what it may be filed under, so a
+    /// row whose trail ran long — many name matches, long contributor reasons — showed "No confident match" although a record
+    /// was written to it.</remarks>
+    internal static string SerializeProvenance(AssociationProvenance provenance)
     {
         var json = JsonSerializer.Serialize(provenance, ProvenanceJsonOptions);
         if (json.Length <= ProvenanceMaxLength)
             return json;
 
-        var compact = new AssociationProvenance
+        var compact = provenance with
         {
-            Version = provenance.Version,
-            Direction = provenance.Direction,
-            Decision = provenance.Decision,
-            RungsFired = provenance.RungsFired,
             Candidates = Array.Empty<CandidateTrace>(),
             Signals = Array.Empty<SignalTrace>(),
         };
-        var compactJson = JsonSerializer.Serialize(compact, ProvenanceJsonOptions);
-        return compactJson.Length <= ProvenanceMaxLength
-            ? compactJson
-            : compactJson[..ProvenanceMaxLength];
+
+        // Task 140 review: the trace alone can run past the column (a very long reason, a long list of rungs). Cutting the
+        // serialized text at the cap left invalid JSON, which every reader drops whole. Instead the trace detail is shed until
+        // the document fits — the reason first, then the rungs fired, then a minimal trace (short status and direction, no
+        // reason) that always fits — so what is stored is always valid JSON under the cap.
+        const int ReasonCap = 1000;
+        const int MinimalTextCap = 64;
+        if (!Fits(compact) && compact.Decision.Reason.Length > ReasonCap)
+            compact = compact with { Decision = compact.Decision with { Reason = compact.Decision.Reason[..ReasonCap] } };
+        if (!Fits(compact))
+            compact = compact with { RungsFired = Array.Empty<string>() };
+        if (!Fits(compact))
+        {
+            compact = compact with
+            {
+                Direction = Shorten(compact.Direction),
+                Decision = compact.Decision with { Status = Shorten(compact.Decision.Status), Reason = string.Empty },
+            };
+        }
+
+        static string Shorten(string text) => text.Length > MinimalTextCap ? text[..MinimalTextCap] : text;
+        static bool Fits(AssociationProvenance document) =>
+            JsonSerializer.Serialize(document, ProvenanceJsonOptions).Length <= ProvenanceMaxLength;
+
+        var keptCandidates = KeepWhatFits(
+            provenance.Candidates,
+            provenance.Candidates
+                .Select((candidate, index) => (candidate, index))
+                .OrderByDescending(c => c.candidate.Written)
+                .ThenByDescending(c => c.candidate.Conflict)
+                .ThenByDescending(c => c.candidate.ReinforcedConfidence)
+                .ThenBy(c => c.index)
+                .Select(c => c.index),
+            kept => compact with { Candidates = kept });
+        var withCandidates = compact with { Candidates = keptCandidates };
+        var keptSignals = KeepWhatFits(
+            provenance.Signals,
+            Enumerable.Range(0, provenance.Signals.Count),
+            kept => withCandidates with { Signals = kept });
+
+        return JsonSerializer.Serialize(withCandidates with { Signals = keptSignals }, ProvenanceJsonOptions);
+    }
+
+    /// <summary>The items of <paramref name="items"/> taken in <paramref name="priority"/> order (indexes) while the document
+    /// <paramref name="documentWith"/> builds from them still fits the column; returned in their original order.</summary>
+    private static IReadOnlyList<T> KeepWhatFits<T>(
+        IReadOnlyList<T> items, IEnumerable<int> priority, Func<IReadOnlyList<T>, AssociationProvenance> documentWith)
+    {
+        var keptIndexes = new SortedSet<int>();
+        foreach (var index in priority)
+        {
+            keptIndexes.Add(index);
+            var trial = keptIndexes.Select(i => items[i]).ToList();
+            if (JsonSerializer.Serialize(documentWith(trial), ProvenanceJsonOptions).Length > ProvenanceMaxLength)
+                keptIndexes.Remove(index);
+        }
+
+        return keptIndexes.Select(i => items[i]).ToList();
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
@@ -841,6 +1005,7 @@ public sealed class IncomingAssociationResolver
 
     private async Task PopulateResolverFieldsAsync(
         Dictionary<string, object> fields,
+        string? preferredPrimaryField,
         CancellationToken ct)
     {
         // Find the primary regarding entity (highest priority field that was set). Priority order is the
@@ -849,7 +1014,7 @@ public sealed class IncomingAssociationResolver
         // must never be the headline Regarding. When the substantive matters conflict (Ambiguous → not
         // written), leaving the denormalized fields unset is the correct outcome: the record shows no headline
         // Regarding and the review surface resolves the candidates from provenance.
-        if (PrimaryRegarding(fields) is not { } primary)
+        if (PrimaryRegarding(fields, preferredPrimaryField) is not { } primary)
             return;
 
         var primaryRef = primary.Reference;
@@ -927,9 +1092,21 @@ public sealed class IncomingAssociationResolver
     /// The row's primary regarding — the highest-priority SUBSTANTIVE regarding field that is set (the order is
     /// <see cref="RegardingFieldMap.All"/>; fallback identity fields never headline). The target the pair names;
     /// shared by <see cref="PopulateResolverFieldsAsync"/> and <see cref="OwnershipContextForNewRecordAsync"/>.
+    /// <paramref name="preferredField"/> (<see cref="AssociationDecision.PrimaryRegardingField"/>) wins when it is a
+    /// substantive field that is set; otherwise the priority order decides.
     /// </summary>
-    private static (EntityReference Reference, string EntityLogicalName)? PrimaryRegarding(Dictionary<string, object> fields)
+    private static (EntityReference Reference, string EntityLogicalName)? PrimaryRegarding(
+        Dictionary<string, object> fields, string? preferredField = null)
     {
+        if (preferredField is not null
+            && !FallbackRegardingFields.Contains(preferredField)
+            && fields.TryGetValue(preferredField, out var preferredValue) && preferredValue is EntityReference preferredRef
+            && RegardingFieldMap.All.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
+                is { EntityLogicalName: { } preferredEntity })
+        {
+            return (preferredRef, preferredEntity);
+        }
+
         foreach (var (entityLogicalName, fieldName) in RegardingFieldMap.All)
         {
             if (FallbackRegardingFields.Contains(fieldName))

@@ -24,6 +24,7 @@ import {
   Text,
   Textarea,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components';
 import {
@@ -31,6 +32,7 @@ import {
   deriveRecordClass,
   excludedBy,
   fieldLabel,
+  hasDismissalPath,
   isDismissal,
   nextScope,
   stepValues,
@@ -39,18 +41,21 @@ import {
   undecidedSteps,
   visibleActions,
   withAlsoResolve,
+  withBecause,
   withDismissal,
 } from '../decisionDraft';
 import type { StepScope } from '../decisionDraft';
 import {
   describeValues,
-  describeWarning,
   describeWrites,
   failureHeading,
   failureMessage,
+  createdNextStepLabels,
+  recordWarnings,
   suppressionEffect,
 } from '../decisionDisplay';
 import { useDecisionItem } from '../decisionItemContext';
+import { leftOpenDetail } from '../decisionRecording';
 import { composeIssueLine } from '../../Worklist/composeIssueLine';
 import type { DecisionAction, DecisionCommitFailure, DecisionPlan } from '../decisionWizardTypes';
 import { LockedNote } from './ParameterFields';
@@ -75,6 +80,8 @@ const useStyles = makeStyles({
     margin: 0,
   },
   valueText: { margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+  // Fluent's Text sets `white-space: normal` on its own element, so a value shown in one keeps its paragraph breaks only with this on the Text itself.
+  preWrap: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   box: {
     display: 'flex',
     flexDirection: 'column',
@@ -145,24 +152,18 @@ export const ConfirmStep: React.FC = () => {
     closedIds,
     recordResult,
     today,
+    collectBecause,
   } = useDecisionItem();
   const styles = useStyles();
   const coreName = item.core?.name?.trim() || null;
 
-  // What the route said while closing: its own warnings and each Signal's (an item it could not close is named, not hidden).
-  const warnings = recordResult
-    ? Array.from(
-        new Set(
-          [...recordResult.warnings, ...recordResult.signals.map(s => s.warning).filter((w): w is string => !!w)].map(
-            describeWarning
-          )
-        )
-      )
-    : [];
+  // What the route said while closing (shared with the finish screen).
+  const warnings = recordWarnings(recordResult);
 
   // ---- Closed item: the read-only record of the decision ---------------------------------------
   if (resolution) {
     const nameOf = (scope: StepScope) => (code: string) => fieldLabel(draft, scope, code);
+    const createdSteps = createdNextStepLabels(resolution.followOns, plan.nextSteps);
     return (
       <div className={styles.root} data-testid="step-confirm">
         <Text as="h2" size={500} weight="semibold">
@@ -175,11 +176,7 @@ export const ConfirmStep: React.FC = () => {
           </Body1>
         ) : null}
         {resolution.reason ? <Body1 data-testid="dismissal-reason">Reason: {resolution.reason}</Body1> : null}
-        {resolution.leftOpen ? (
-          <Body1 data-testid="left-open">
-            The inquiry was sent and the decision recorded. This item stays open until the work is done.
-          </Body1>
-        ) : null}
+        {resolution.leftOpen ? <Body1 data-testid="left-open">{leftOpenDetail(resolution.steps)}</Body1> : null}
         {warnings.length > 0 ? (
           <MessageBar intent="warning" data-testid="record-warnings">
             <MessageBarBody>
@@ -205,7 +202,7 @@ export const ConfirmStep: React.FC = () => {
                   </Badge>
                 </div>
                 {rows.map(r => (
-                  <Caption1 key={r.code} className={styles.meta}>
+                  <Caption1 key={r.code} className={mergeClasses(styles.meta, styles.preWrap)}>
                     {r.label}: {r.text}
                   </Caption1>
                 ))}
@@ -213,13 +210,13 @@ export const ConfirmStep: React.FC = () => {
             );
           })}
         </ul>
-        {(resolution.followOns ?? []).length > 0 ? (
+        {createdSteps.length > 0 ? (
           <div>
             <Text weight="semibold">Next steps created</Text>
             <ul className={styles.list}>
-              {(resolution.followOns ?? []).map((f, i) => (
-                <li key={`${f.code}-${f.id ?? i}`}>
-                  <Body1>{plan.nextSteps.find(n => n.code === f.code)?.label ?? f.code}</Body1>
+              {createdSteps.map((label, i) => (
+                <li key={`${label}-${i}`}>
+                  <Body1>{label}</Body1>
                 </li>
               ))}
             </ul>
@@ -230,7 +227,11 @@ export const ConfirmStep: React.FC = () => {
   }
 
   // ---- Open item: the review ---------------------------------------------------------------------
-  const dismissal = isDismissal(plan, draft);
+  const skippedAll = isDismissal(plan, draft);
+  // A plan with no dismissal reasons (intake approval / triage) has no dismissal path: skipping everything records nothing, so the
+  // panel asks for one of the item's actions instead of a reason. A plan with reasons is unchanged.
+  const mustChoose = skippedAll && !hasDismissalPath(plan);
+  const dismissal = skippedAll && !mustChoose;
   const derived = deriveRecordClass(plan, draft);
   const visible = visibleActions(plan, draft);
   const taken = takenActions(plan, draft);
@@ -250,8 +251,17 @@ export const ConfirmStep: React.FC = () => {
       <Body1>
         {dismissal
           ? 'You skipped every action, so this is recorded as a dismissal. Nothing else will be written.'
-          : 'Recording writes a new Decision Record and carries out what you took. Nothing has been written yet.'}
+          : mustChoose
+            ? 'Nothing has been written yet.'
+            : 'Recording writes a new Decision Record and carries out what you took. Nothing has been written yet.'}
       </Body1>
+      {mustChoose ? (
+        <MessageBar intent="info" data-testid="choose-action">
+          <MessageBarBody>
+            This item cannot be dismissed. Go back and take one of its actions to continue.
+          </MessageBarBody>
+        </MessageBar>
+      ) : null}
 
       <ul className={styles.list} data-testid="offered-actions">
         {plan.actions.map(a => {
@@ -277,7 +287,7 @@ export const ConfirmStep: React.FC = () => {
                         <Caption1 className={styles.meta}>{r.label}</Caption1>
                       </dt>
                       <dd className={styles.valueText}>
-                        <Body1>{r.text}</Body1>
+                        <Body1 className={styles.preWrap}>{r.text}</Body1>
                       </dd>
                     </React.Fragment>
                   ))}
@@ -298,7 +308,7 @@ export const ConfirmStep: React.FC = () => {
                 <li key={n.code} className={styles.row}>
                   <Body1>{n.label}</Body1>
                   {rows.map(r => (
-                    <Caption1 key={r.code} className={styles.meta}>
+                    <Caption1 key={r.code} className={mergeClasses(styles.meta, styles.preWrap)}>
                       {r.label}: {r.text}
                     </Caption1>
                   ))}
@@ -309,19 +319,21 @@ export const ConfirmStep: React.FC = () => {
         </div>
       ) : null}
 
-      <div className={styles.box} data-testid="record-class">
-        <Text weight="semibold">
-          Recorded as:{' '}
-          {derived.recordClass === 'Judgement'
-            ? 'a judgement'
-            : derived.recordClass === 'Routine'
-              ? 'routine work'
-              : 'a dismissal'}
-        </Text>
-        <Caption1 className={styles.meta} data-testid="record-class-why">
-          {derived.why}
-        </Caption1>
-      </div>
+      {mustChoose ? null : (
+        <div className={styles.box} data-testid="record-class">
+          <Text weight="semibold">
+            Recorded as:{' '}
+            {derived.recordClass === 'Judgement'
+              ? 'a judgement'
+              : derived.recordClass === 'Routine'
+                ? 'routine work'
+                : 'a dismissal'}
+          </Text>
+          <Caption1 className={styles.meta} data-testid="record-class-why">
+            {derived.why}
+          </Caption1>
+        </div>
+      )}
 
       {dismissal ? (
         <div className={styles.box} data-testid="dismissal">
@@ -373,6 +385,19 @@ export const ConfirmStep: React.FC = () => {
               label={composeIssueLine(o, today).headline}
             />
           ))}
+        </div>
+      ) : null}
+
+      {collectBecause ? (
+        <div data-testid="because">
+          <Field label="Because (optional)" hint="Why you decided this. It is recorded with the decision.">
+            <Textarea
+              rows={3}
+              disabled={locked}
+              value={draft.because ?? ''}
+              onChange={(_e, data) => update(d => withBecause(d, data.value))}
+            />
+          </Field>
         </div>
       ) : null}
 

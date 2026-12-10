@@ -40,7 +40,16 @@ export function buildInitialShellState(
   const shellSteps: IWizardShellStep[] = steps.map((config, index) => ({
     id: config.id,
     label: config.label,
-    status: index < activeIndex ? 'completed' : index === activeIndex ? 'active' : 'pending',
+    // A step settled as skipped before opening (a replay) keeps the skipped mark rather than a tick.
+    status:
+      index < activeIndex
+        ? config.settledSkipped
+          ? 'skipped'
+          : 'completed'
+        : index === activeIndex
+          ? 'active'
+          : 'pending',
+    ...(config.settledSkipped ? { settledSkipped: true } : {}),
   }));
 
   return {
@@ -65,6 +74,8 @@ function rebuildStatuses(steps: IWizardShellStep[], activeIndex: number): IWizar
   return steps.map((step, i) => {
     if (i === activeIndex) return { ...step, status: 'active' };
     if (step.status === 'skipped') return step;
+    // Settled as skipped before opening: it shows skipped wherever it sits, once it is no longer the active step.
+    if (step.settledSkipped) return { ...step, status: 'skipped' };
     if (i < activeIndex) return { ...step, status: 'completed' };
     return { ...step, status: 'pending' };
   });
@@ -79,6 +90,7 @@ function toShellStep(config: IWizardStepConfig): IWizardShellStep {
     id: config.id,
     label: config.label,
     status: 'pending',
+    ...(config.settledSkipped ? { settledSkipped: true } : {}),
   };
 }
 

@@ -15,10 +15,11 @@
  * (ADR-012).
  */
 import * as React from 'react';
-import { Text, makeStyles, tokens } from '@fluentui/react-components';
+import { makeStyles, tokens } from '@fluentui/react-components';
+import { WizardStepHeader } from '../../Wizard/WizardStepHeader';
 import { CreateEventStep } from '../../CreateEventWizard/CreateEventStep';
 import type { ICreateEventFormState } from '../../CreateEventWizard/formTypes';
-import type { IDataService } from '../../../types/serviceInterfaces';
+import type { IDataService, INavigationService } from '../../../types/serviceInterfaces';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -30,6 +31,11 @@ export interface ICreateEventFollowOnStepProps {
    * EventService for `sprk_eventtype_ref` lookups.
    */
   dataService: IDataService;
+  /**
+   * Host navigation service. When supplied, Event Type and Assigned To open the Dataverse side pane
+   * (owner D-219), like the parent wizard's own Enter Info step. Omitted: the inline search fields.
+   */
+  navigationService?: INavigationService;
   /** Current event form field values (controlled by the parent wizard). */
   formValues: ICreateEventFormState;
   /** Called whenever any field in the event form changes. */
@@ -51,14 +57,6 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalL,
   },
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
-  },
 });
 
 // ---------------------------------------------------------------------------
@@ -67,6 +65,7 @@ const useStyles = makeStyles({
 
 export const CreateEventFollowOnStep: React.FC<ICreateEventFollowOnStepProps> = ({
   dataService,
+  navigationService,
   formValues,
   onFormValues,
   onValidChange,
@@ -76,16 +75,15 @@ export const CreateEventFollowOnStep: React.FC<ICreateEventFollowOnStepProps> = 
   return (
     <div className={styles.root}>
       <div>
-        <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-          Create Event
-        </Text>
-        <Text size={200} className={styles.stepSubtitle}>
-          Enter details for the event. It will be created and linked to the record when you click Finish.
-        </Text>
+        <WizardStepHeader
+          title="Create Event"
+          subtitle="Enter details for the event. It will be created and linked to the record when you click Finish."
+        />
       </div>
 
       <CreateEventStep
         dataService={dataService}
+        navigationService={navigationService}
         onValidChange={onValidChange}
         onFormValues={onFormValues}
         initialFormValues={formValues}

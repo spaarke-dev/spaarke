@@ -46,4 +46,24 @@ describe("addSelectedFiles", () => {
         expect(selectedFiles.map((f) => f.id)).toEqual(["1"]);
         expect(validationErrors.map((e) => e.fileName)).toEqual(["a.docx"]);
     });
+
+    it("keeps the drop zone's refusals from the same selection, ahead of the name-collision errors (#3176)", () => {
+        const rejected = [{ fileName: "setup.exe", reason: "File type not supported. Accepted types: PDF." }];
+        const { selectedFiles, validationErrors } = addSelectedFiles(
+            [file("1", "report.docx", 10)],
+            [file("2", "Report.DOCX", 99), file("3", "b.docx", 5)],
+            rejected,
+        );
+
+        expect(selectedFiles.map((f) => f.id)).toEqual(["1", "3"]);
+        expect(validationErrors.map((e) => e.fileName)).toEqual(["setup.exe", "Report.DOCX"]);
+    });
+
+    it("reports a selection that was only refused (nothing accepted)", () => {
+        const rejected = [{ fileName: "big.pdf", reason: "File exceeds the 25.0 MB limit (30.0 MB)." }];
+        const { selectedFiles, validationErrors } = addSelectedFiles([], [], rejected);
+
+        expect(selectedFiles).toEqual([]);
+        expect(validationErrors).toEqual(rejected);
+    });
 });

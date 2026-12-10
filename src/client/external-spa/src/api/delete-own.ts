@@ -4,13 +4,15 @@
  *
  * TWO JOBS, BOTH CONVENIENCE (the server is the authority):
  *
- *  1. WHICH ROWS TO OFFER Delete ON. The external list reads (documents, to-dos, events) return the two task-030 creator
+ *  1. WHICH ROWS TO OFFER Delete ON. The external list reads (documents, events) return the two task-030 creator
  *     stamps on every row: `_sprk_createdbycontact_value` (a contact creator) and `_sprk_createdbyperson_value` (a
  *     systemuser creator). The server's own rule (`ExternalDataService.IsCreatedByCaller`) is mirrored here:
  *       - a contact principal matches `createdbycontact` = its contact id, and NEVER a person stamp;
  *       - a systemuser principal matches `createdbyperson` = its systemuser id, OR `createdbycontact` = its linked contact;
  *       - a row with neither stamp (older than task 030, or filed by staff) is nobody's, and an empty id never matches.
- *     Names are never compared. A caller whose identity is not known shows no Delete at all.
+ *     Names are never compared. A caller whose identity is not known shows no Delete at all. Every document and event row
+ *     also carries its own `canDelete` for every caller (#3433; D-58, #3744: `rowDeleteAllowed`),
+ *     and only an explicit `true` offers Delete.
  *
  *  2. WHAT TO SAY WHEN THE SERVER REFUSES. `deleteFailureOf` maps the delete routes' answers to a user message:
  *       204 success; 403 uniform refusal (not yours / no Read on the parent / absent - one answer, no oracle);
@@ -20,6 +22,7 @@
  */
 import { accessFailureOf } from '../components/auth/BffAccessState';
 import { messageProblemOf } from './messages-client';
+import { rawWholeNumberOf } from '../utils/rawWholeNumber';
 
 // ---------------------------------------------------------------------------
 // Who the caller is (for "created by me")
@@ -77,6 +80,18 @@ export function isCreatedByCaller(row: CreatorStamps, caller: CallerIdentity | n
 }
 
 /**
+ * #3433, D-58 (#3744): whether a DOCUMENT or EVENT list row offers Delete on its own answer. The BFF writes every such row's
+ * `canDelete` for every caller: the delete route's own row decision (the creator stamp, Read on EVERY record the row is filed
+ * under — staff may also have filed it under a record the caller cannot read — and, for a Dataverse-decided caller, Dataverse's
+ * Delete on the row). Only an explicit `true` offers Delete; `false`, absent (an older BFF, or a row the server did not answer),
+ * null or any other value hides it, so the creator stamp alone never offers a Delete the route would refuse with 403. Callers
+ * still AND it with the list-level answer and `isCreatedByCaller`, and the server re-checks every delete.
+ */
+export function rowDeleteAllowed(row: { canDelete?: unknown }): boolean {
+  return row.canDelete === true;
+}
+
+/**
  * The contact id a service request record names as its requester (`sprk_requestedby`), or null when it names none. The
  * module fetch serialises a lookup as an entity reference (`{ id, logicalName, name }`); a bare id string and the Web API
  * `_sprk_requestedby_value` shape are accepted too. Only an id is read, never a name.
@@ -109,11 +124,12 @@ export function isRequestedByCaller(
 /**
  * True when a service request is closed: `statecode` 1 (inactive) or `statuscode` 2 (the closed status reason). A closed
  * request cannot be deleted (the server answers 409 `service_request_closed`), so Delete is not offered. Unknown state
- * (the column was not read) is treated as open: the server's gate is the authority.
+ * (the column was not read) is treated as open: the server's gate is the authority. A raw value may be a number or the module
+ * fetch's SDK object (`{ value: 1, extensionData: null }`); both are read.
  */
 export function isServiceRequestClosed(record: Record<string, unknown> | null | undefined): boolean {
   if (!record) return false;
-  return Number(record.statecode) === 1 || Number(record.statuscode) === 2;
+  return rawWholeNumberOf(record.statecode) === 1 || rawWholeNumberOf(record.statuscode) === 2;
 }
 
 // ---------------------------------------------------------------------------

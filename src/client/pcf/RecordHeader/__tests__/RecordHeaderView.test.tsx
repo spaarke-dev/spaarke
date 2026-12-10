@@ -861,6 +861,61 @@ describe('RecordHeaderView — sparkle visible (FR-17 positive)', () => {
     expect(screen.queryByTestId('sparkle-popover-empty')).toBeNull();
   });
 
+  it('renders the text of a WorkProductEnvelope, not its JSON, with a generated-on caption', async () => {
+    const envelopeJson = JSON.stringify({
+      schemaVersion: '1.0',
+      ledgerKey: 'b@t1',
+      bindingId: 'b',
+      ucId: 'matter-summary',
+      turn: 1,
+      disposition: 'work_product',
+      generatedAt: '2026-11-30T14:05:09.123+00:00',
+      payload: {
+        tldr: ['Fixed fee', 'Kickoff done'],
+        summary: 'Apollo is a fixed-fee engagement.',
+        keywords: 'fee',
+        entities: { organizations: [], persons: [] },
+      },
+    });
+    stubRecord({ [SUMMARY_FIELD]: envelopeJson });
+    renderView(MINIMAL_LAYOUT);
+
+    await waitFor(() => expect(sparkleButton()).toBeInTheDocument());
+    fireEvent.click(sparkleButton() as HTMLElement);
+
+    await waitFor(() => expect(screen.getByTestId('sparkle-popover-summary')).toBeInTheDocument());
+    expect(screen.getByTestId('sparkle-popover-summary')).toHaveTextContent('Apollo is a fixed-fee engagement.');
+    expect(screen.getByTestId('sparkle-popover-summary').textContent).not.toContain('schemaVersion');
+    expect(screen.getByTestId('sparkle-popover-tldr').textContent).toBe('Fixed fee\nKickoff done');
+    expect(screen.getByTestId('sparkle-popover-generated').textContent).toMatch(/^Generated .*2026/);
+    expect(screen.queryByTestId('sparkle-popover-empty')).toBeNull();
+  });
+
+  it('shows malformed JSON in the column as plain text, with no date caption', async () => {
+    const malformed = '{"schemaVersion":"1.0","payload":{"summary":"cut off';
+    stubRecord({ [SUMMARY_FIELD]: malformed });
+    renderView(MINIMAL_LAYOUT);
+
+    await waitFor(() => expect(sparkleButton()).toBeInTheDocument());
+    fireEvent.click(sparkleButton() as HTMLElement);
+
+    await waitFor(() => expect(screen.getByTestId('sparkle-popover-summary')).toBeInTheDocument());
+    expect(screen.getByTestId('sparkle-popover-summary')).toHaveTextContent(malformed);
+    expect(screen.queryByTestId('sparkle-popover-generated')).toBeNull();
+  });
+
+  it('plain-text values show no date caption', async () => {
+    stubRecord({ [SUMMARY_FIELD]: 'Apollo is a fixed-fee engagement.' });
+    renderView(MINIMAL_LAYOUT);
+
+    await waitFor(() => expect(sparkleButton()).toBeInTheDocument());
+    fireEvent.click(sparkleButton() as HTMLElement);
+
+    await waitFor(() => expect(screen.getByTestId('sparkle-popover-summary')).toBeInTheDocument());
+    expect(screen.queryByTestId('sparkle-popover-generated')).toBeNull();
+    expect(screen.queryByTestId('sparkle-popover-tldr')).toBeNull();
+  });
+
   it('lets a configured summaryField outrank the default', async () => {
     stubRecord({ [SUMMARY_FIELD]: 'the DEFAULT column', sprk_description: 'the CONFIGURED column' });
     renderView(

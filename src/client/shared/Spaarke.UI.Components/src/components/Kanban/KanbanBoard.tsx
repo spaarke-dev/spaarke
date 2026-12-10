@@ -27,6 +27,7 @@
 
 import * as React from 'react';
 import { makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
 import type { IKanbanBoardProps } from './types';
 
@@ -59,6 +60,7 @@ const useStyles = makeStyles({
     minHeight: 0,
     minWidth: 0,
     overflowX: 'auto',
+    ...thinScrollbarStyle,
     overflowY: 'hidden',
     // FR-29 / NFR-08 — smooth row↔column flip (CSS-only). Honour
     // prefers-reduced-motion by snapping with zero transition.
@@ -78,6 +80,7 @@ const useStyles = makeStyles({
   boardVertical: {
     flexDirection: 'column',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     overflowX: 'hidden',
     gap: tokens.spacingVerticalS,
   },
@@ -143,6 +146,7 @@ const useStyles = makeStyles({
   cardList: {
     flex: '1 1 0',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     minHeight: 0,
     paddingTop: tokens.spacingVerticalXS,
     paddingBottom: tokens.spacingVerticalXS,

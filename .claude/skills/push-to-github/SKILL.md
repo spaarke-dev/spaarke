@@ -445,6 +445,8 @@ gh pr create --title "{commit message}" --body "{PR body}"
 gh pr create --title "{title}" --body-file .claude/skills/push-to-github/references/pr-template.md
 ```
 
+**Push in batches (Actions cost, 2026-12-09).** Actions minutes are billed since the repo went private. A full CI run takes about 220 runner-minutes, and a push that lands after the 5-minute start delay cancels a run that has already spent minutes. Push when a piece of work is done, not after every commit. If you know many pushes will follow, open the PR with `--draft`: draft PRs skip the heavy jobs. Then run `gh pr ready <number>` to start the run that decides `CI / Router`. Detail: `docs/procedures/ci-cd-workflow.md` (Key Concepts).
+
 **PR body template**: See [`references/pr-template.md`](references/pr-template.md) for the full Spaarke PR body convention (Summary, Related, Changes, Testing, Checklist) — plus customizations for PCF, BFF deploy, Dataverse schema PRs.
 
 #### Create New PR: Manual (Browser)
@@ -462,7 +464,7 @@ After pushing, CI runs automatically. The CI Router runs Tier 1 and Tier 2; `Cli
 
 | Workflow | Role | Blocking? |
 |---|---|---|
-| **`CI` (Router)** → `ci-tier1-blocking.yml` | Compile, Arch Tests (MUST-NOT subset), auth/tenant/eval/fidelity gates. Target p95 ≤3 min. | **Yes** — this is the verdict that matters |
+| **`CI` (Router)** → `ci-tier1-blocking.yml` | Compile, Arch Tests (MUST-NOT subset), auth/tenant/eval/fidelity gates, format of changed C# files. Target p95 ≤3 min. | **Yes** — this is the verdict that matters |
 | **`CI` (Router)** → `ci-tier2-advisory.yml` | Full unit tests, format, lint, ADR NetArchTest, markdown links, plugin size | **No — advisory by design.** A red Tier 2 does **not** block a merge |
 | **`Client lint (type-aware ratchet)`** (`client-lint.yml`) | Typed ESLint ratchet on client packages | **Yes — required** |
 | **`CI Standalone Checks`** (`ci-standalone-checks.yml`) | Dependency audit, Release build + BFF publish, Compose client gate, client typecheck, PCF ESLint | **No — advisory** (red jobs on master raise quality alerts). `sdap-ci.yml` was retired 2026-10-14 (CICD-077) |

@@ -574,8 +574,8 @@ public sealed class VisualizationRowAuthorizationContractTests
             return Task.FromResult(graph);
         }
 
-        public Task<ContentUploadResult> IndexTemporaryContentAsync(
-            Stream fileStream, string fileName, string tenantId, CancellationToken cancellationToken = default)
+        public Task<ContentUploadResult> PrepareUploadedContentAsync(
+            Stream fileStream, string fileName, string tenantId, string ownerUserId, CancellationToken cancellationToken = default)
         {
             IndexCallCount++;
             return Task.FromResult(new ContentUploadResult
@@ -584,5 +584,13 @@ public sealed class VisualizationRowAuthorizationContractTests
                 DocumentId = Guid.NewGuid().ToString(),
             });
         }
+
+        public Task<bool> IsUploadHeldForAsync(
+            Guid uploadId, string tenantId, string ownerUserId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+
+        public Task<DocumentGraphResponse> GetRelatedToUploadAsync(
+            Guid uploadId, string ownerUserId, VisualizationOptions options, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("No upload is held in this test.");
     }
 }

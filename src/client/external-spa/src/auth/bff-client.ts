@@ -157,7 +157,9 @@ export interface ExternalUserContextResponse {
   /**
    * The firms the caller can submit invoices for (ebilling-r1 task 051): only the caller's own, id and name. `[]` means
    * the caller belongs to no firm; `null` or absent (a BFF that predates it, eBilling off, or a read that failed) means
-   * unknown, never "no firm". Read only by the invoice submission firm step.
+   * unknown, never "no firm". Read by the invoice submission firm step, by the firm-records reads of the record view's
+   * "Submit invoice" (`submitInvoiceRightOf`) and of `SubmitInvoiceAction`'s record check, and — whether any firm is listed —
+   * by the Invoices grid command (`callerMaySubmitInvoices`).
    */
   firms?: Array<{ firmId: string; name: string }> | null;
   /**
@@ -167,12 +169,51 @@ export interface ExternalUserContextResponse {
    */
   writeAccessPerRecord?: boolean;
   /** List of projects the user can access, with their current access level */
-  projects: Array<{
-    /** Secure Project record ID */
-    projectId: string;
-    /** Access level label (e.g., "ViewOnly", "Collaborate", "FullAccess") */
-    accessLevel: string;
-  }>;
+  projects: Array<
+    MeActionFlags & {
+      /** Secure Project record ID */
+      projectId: string;
+      /** Access level label (e.g., "ViewOnly", "Collaborate", "FullAccess") */
+      accessLevel: string;
+    }
+  >;
+  /**
+   * The caller's access level on each MATTER and WORK ASSIGNMENT they can read (R4 task 008, uac-r2 condition A). Same
+   * display strings as `projects`. For the header's "Your access" only: for a `writeAccessPerRecord` caller it is the
+   * composed READ view and never decides a write action. A record absent here has no level to show. Absent (a BFF that
+   * predates it) is "not said", never a level.
+   */
+  records?: Array<
+    MeActionFlags & {
+      /** `"matter"` or `"workassignment"`. */
+      recordType: string;
+      /** The record's Dataverse id. */
+      recordId: string;
+      /** "ViewOnly", "Collaborate" or "FullAccess". */
+      accessLevel: string;
+    }
+  >;
+}
+
+/**
+ * What the routes behind three actions would answer for the caller on ONE `/me` entry (R4, #3576 / #3159), computed by the
+ * BFF with the same decision each route enforces (its Workforce-role ceiling, then its own filter). They authorize nothing:
+ * they decide only what the SPA OFFERS, and every route re-checks. Only an explicit `true` offers the action; `false`, `null`
+ * and absent (a read the BFF could not complete, eBilling off, or a BFF that predates them) all hide it, silently.
+ */
+export interface MeActionFlags {
+  /** `POST /contact-grants` for this record would be admitted ("Invite user"). */
+  canInvite?: boolean | null;
+  /** `GET /contact-grants` for this record would be admitted ("Access you granted"). */
+  canListIssuedGrants?: boolean | null;
+  /** `POST /contact-grants/revoke` for a grant the caller issued on this record would be admitted (each row's "Revoke"). */
+  canRevokeIssuedGrants?: boolean | null;
+  /**
+   * The submission flow for this record would be admitted ("Submit invoice"; eBilling only): the ceilings of
+   * `GET /invoice-submissions/firm-records`, `POST /{core}/{id}/invoice-submissions` and the status read after it, then the
+   * submit route's caller-and-record checks. The firm's link to the record is still per firm: the firm-records read decides it.
+   */
+  canSubmitInvoice?: boolean | null;
 }
 
 // Token acquisition is delegated to msal-auth.ts (acquireActiveBffToken — host-selected strategy)
@@ -224,11 +265,76 @@ export async function bffApiCall<T>(
  *
  * @param path    Root-relative API path on the active backend
  * @param options Standard RequestInit options
+ * @param limits  OPTIONAL (R4 task 022, FR-14). With `maxBytes`, a body over the cap is never kept: a `Content-Length` over
+ *                it aborts the request before the body is read; with no such header the streamed bytes are counted and the
+ *                request is aborted once the total passes the cap (a runtime without a readable body falls back to
+ *                discarding by `blob.size`). Either way the call rejects with {@link BlobTooLargeError}. Absent, the call is
+ *                exactly what it was (every existing caller).
  * @returns The response body as a Blob.
  */
-export async function bffApiBlob(path: string, options: RequestInit = {}): Promise<Blob> {
-  const response = await authorizedFetch(path, options);
+export async function bffApiBlob(path: string, options: RequestInit = {}, limits?: BlobLimits): Promise<Blob> {
+  if (!limits) return readBlobBody(await authorizedFetch(path, options));
 
+  // The request is aborted here when the declared size is over the cap; a caller's own `signal` aborts it too.
+  const controller = new AbortController();
+  const callerSignal = options.signal;
+  const abortWithCaller = (): void => controller.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) abortWithCaller();
+  else callerSignal?.addEventListener('abort', abortWithCaller, { once: true });
+  try {
+    const response = await authorizedFetch(path, { ...options, signal: controller.signal });
+    if (response.ok) {
+      const declared = response.headers?.get('Content-Length');
+      if (declared != null && declared.trim() !== '' && Number(declared) > limits.maxBytes) {
+        controller.abort();
+        throw new BlobTooLargeError(limits.maxBytes);
+      }
+    }
+    // No (or a wrong) Content-Length. The content route streams a non-seekable SPE stream, so it answers chunked with no
+    // length: count the bytes as they arrive and abort as soon as the cap is passed, so an oversize file is never pulled
+    // in whole (review finding, task 022).
+    if (response.ok && response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader();
+      const chunks: BlobPart[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limits.maxBytes) {
+          controller.abort();
+          await reader.cancel().catch(() => undefined);
+          throw new BlobTooLargeError(limits.maxBytes);
+        }
+        chunks.push(value);
+      }
+      return new Blob(chunks);
+    }
+    const blob = await readBlobBody(response);
+    // No readable stream (an older runtime): the bytes are dropped, never handed on.
+    if (blob.size > limits.maxBytes) throw new BlobTooLargeError(limits.maxBytes);
+    return blob;
+  } finally {
+    callerSignal?.removeEventListener('abort', abortWithCaller);
+  }
+}
+
+/** The limit {@link bffApiBlob} enforces when a caller passes one. */
+export interface BlobLimits {
+  /** Largest body, in bytes, the caller will keep. */
+  maxBytes: number;
+}
+
+/** A body over {@link BlobLimits.maxBytes}: the bytes were aborted or discarded, never returned. */
+export class BlobTooLargeError extends Error {
+  constructor(public readonly maxBytes: number) {
+    super(`The response body is larger than ${maxBytes} bytes.`);
+    this.name = 'BlobTooLargeError';
+  }
+}
+
+/** Shared by both {@link bffApiBlob} paths: a non-2xx answer throws the same `ApiError` as ever; otherwise the body. */
+async function readBlobBody(response: Response): Promise<Blob> {
   if (!response.ok) {
     let message: string;
     try {

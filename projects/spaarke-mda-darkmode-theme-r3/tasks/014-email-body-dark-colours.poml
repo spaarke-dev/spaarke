@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="014" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Email bodies stay readable in dark mode (adjust unreadable sender colours)</title>
+    <phase>1 Shared-library visual fixes</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx in two shared libraries; renders untrusted email HTML (security-adjacent)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One pure colour function with a fully specified rule set, wired into three named renderers</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>serial</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 013</deps>
+    <tags>react, frontend, fluent-ui, typescript</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make email bodies readable in dark mode. The sender's inline colours survive sanitising (by design, for layout), so an Outlook email's near-black text lands on the dark pane. In dark mode only, adjust the colours that would not read on the dark background and keep the ones that do (owner decision 2026-11-30: "Adjust unreadable colours"). Light mode output is byte-for-byte unchanged.</prompt>
+  <role>SPAARKE platform developer. Expert in Fluent UI v9 theming, WCAG contrast maths and safe handling of untrusted HTML.</role>
+  <goal>In dark mode every email body renderer listed below shows dark or grey sender text in the theme foreground, keeps readable coloured text in its own hue, turns white or light-grey backgrounds transparent and darkens coloured highlights; in light mode the rendered HTML is identical to today's; sanitising still runs last on the fallback path.</goal>
+
+  <context>
+    <background>Owner report 2026-11-30 (Email Review pane, dark mode): body text dark grey on the dark pane. Cause: `EmailBodyView` fallback renders `sanitizeEmailHtml(body)`, and the sanitizer keeps inline `color` / `background-color` (see its header). The `.eml` branch renders server-sanitized HTML in a `sandbox=""` iframe whose background is `tokens.colorNeutralBackground1` while the document inside sets no text colour, so it has the same defect. Spec scope: "fixes the visible dark-mode defects in the shared library".</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/utils/adaptEmailColoursForDark.ts (pure function, exported from the utils barrel)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/adaptEmailColoursForDark.test.ts</file>
+      <file role="modify">src/client/shared/Spaarke.Communication.Components/src/components/EmailBody/EmailBodyView.tsx (fallback branch and `.eml` iframe branch)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/subcomponents/MessageRow.tsx (sanitized HTML body)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/subcomponents/MessageBubble.tsx (sanitized HTML body)</file>
+      <file role="modify">the EmailBodyView test file under Spaarke.Communication.Components (dark and light cases)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/sanitizeEmailHtml.ts (how bodies are parsed and which colour attributes survive: `style`, `color`, `bgcolor`)</file>
+    </relevant-files>
+  </context>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no row for theme-aware email colours. Nearest neighbour: `sanitizeEmailHtml.ts`, a theme-agnostic security filter also used by the external SPA.</existing>
+    <extension>No. The sanitizer is a security boundary with its own audited contract; mixing display-theme logic into it widens that boundary. The new function runs before it, so the sanitizer still has the last word.</extension>
+    <cost-of-doing-nothing>Outlook-authored emails (near-black inline text) are unreadable in dark mode in Email Review, the Email page, the Console email widget, the timeline and the conversation view.</cost-of-doing-nothing>
+  </justification>
+
+  <constraints>
+    <constraint source="owner">Dark mode only. With the light theme, every renderer's output is exactly what it is today (the function is not called).</constraint>
+    <constraint source="NFR-03">Fallback path order is `sanitizeEmailHtml(adaptEmailColoursForDark(raw, theme))`: the sanitizer runs LAST on its output. Never insert adapted HTML without a sanitize after it, except the `.eml` iframe branch, which keeps `sandbox=""` (no allow-scripts, no allow-same-origin) unchanged.</constraint>
+    <constraint source="security">The function parses with `DOMParser` (inert; scripts never run) or a `template` element, changes only `color`, `background-color`, the colour part of a plain-colour `background`, the `color` attribute and the `bgcolor` attribute. It adds no other property, attribute, element or URL.</constraint>
+    <constraint source="owner">Rule for text colour (style `color`, `font color`): parse it; if its contrast with the theme background is at least 4.5:1, keep it. Otherwise, if its HSL saturation is below 0.10 (black, greys, `windowtext`), remove it so the text inherits the theme foreground. Otherwise keep hue and saturation and raise HSL lightness in steps until contrast reaches 4.5:1 (cap L at 0.92; if still short, remove it).</constraint>
+    <constraint source="owner">Rule for backgrounds (`background-color`, plain-colour `background`, `bgcolor`): a background whose contrast with the theme foreground is at least 4.5:1 is kept. Otherwise, saturation below 0.10 (white, light greys) is removed (transparent); a coloured one (highlight) keeps hue and saturation and lowers lightness until the theme foreground reaches 4.5:1 on it.</constraint>
+    <constraint source="project">Colours the function cannot parse (`inherit`, `currentColor`, `transparent`, unknown names, gradients, `var()`) stay as they are. Parse at least: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` (comma and space syntax), `hsl()`/`hsla()`, the 16 CSS basic names plus `gray`/`grey` variants, `orange`, and `windowtext` (as black). Fully transparent colours are left alone.</constraint>
+    <constraint source="ADR-021">Theme background and foreground come from the active Fluent theme (`colorNeutralBackground1`, `colorNeutralForeground1`), not hex literals. Dark is decided from the nearest FluentProvider's theme if Fluent exposes it (check `useTheme_unstable` / `ThemeContext_unstable` in `@fluentui/react-shared-contexts`, re-exported or not by `@fluentui/react-components`); otherwise from the shared theme resolver (`useTheme()` in Spaarke.UI.Components) with `webDarkTheme` values. Record the choice in the notes. No `prefers-color-scheme`.</constraint>
+    <constraint source="project">`.eml` branch, dark only: adapt the server HTML, then inject into its head `&lt;meta name="color-scheme" content="dark"&gt;` and one `&lt;style&gt;` setting `html, body { color: &lt;theme foreground&gt;; background-color: transparent; }` and `a { color: &lt;theme brand foreground link token value&gt;; }` only where the anchor has no inline colour. Values are the theme strings; the style holds nothing else.</constraint>
+    <constraint source="project">Memoise on (html, isDark, theme colours); a theme switch re-renders the body in the new theme without a reload.</constraint>
+    <constraint source="project">Out of scope: `src/client/external-spa` (`RecordMessages.tsx`, its own theme), compose editors, the sanitizer's allow-lists. Deploys nothing (task 045).</constraint>
+  </constraints>
+
+  <acceptance-criteria>
+    <criterion>Unit: in dark, `color:#000000`, `color:rgb(36,36,36)`, `color:windowtext` and `&lt;font color="#333"&gt;` are removed; `color:#ff0000` becomes a lighter red with contrast at least 4.5:1 against the dark background and the same hue (within 2 degrees); `color:#ffffff` and `color:#60cdff` are unchanged.</criterion>
+    <criterion>Unit: in dark, `background-color:#ffffff`, `background:#f3f3f3` and `bgcolor="white"` are removed; `background-color:#ffff00` becomes a darker yellow on which the dark foreground reaches 4.5:1; `background-color:#1f1f1f` is unchanged.</criterion>
+    <criterion>Unit: non-colour declarations in the same `style` (font, margin, width) are unchanged; unparseable colours are unchanged; an input with no colours returns equivalent HTML.</criterion>
+    <criterion>Unit (negative): the output never contains an attribute, property, element or URL that the input lacked (checked on a fixture carrying `script`, `onerror`, `url()` and `expression()`).</criterion>
+    <criterion>EmailBodyView, light theme: fallback HTML and iframe `srcDoc` are identical to the pre-change output for the same input.</criterion>
+    <criterion>EmailBodyView, dark theme: the fallback body of an Outlook-style fixture (`&lt;p style="color:rgb(36,36,36)"&gt;`) has no inline colour left and the sanitizer still ran (a `script` in the input is absent); the iframe `srcDoc` contains the injected meta and style and keeps `sandbox=""`.</criterion>
+    <criterion>MessageRow and MessageBubble render the adapted body in dark and the unchanged body in light (one test each).</criterion>
+    <criterion>The UIC and Communication.Components builds pass; the touched jest suites pass; no new hex/rgb literal outside the colour parser's named-colour table and tests.</criterion>
+    <criterion>Test scope: cover the contract and edge cases above; anything beyond needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the pure function and its unit tests (contrast per WCAG 2.x relative luminance).</step>
+    <step order="2">Wire it into EmailBodyView (both branches), MessageRow and MessageBubble behind the dark check.</step>
+    <step order="3">Build the UIC (Spaarke.Auth first if needed) and Communication.Components; run the touched suites.</step>
+    <step order="4">Notes: record the dark-detection choice, test results and the task 045 rebuild list (every bundle importing these renderers).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the only way to know the theme inside these components is a new prop that every consumer must pass, STOP and report the consumer list rather than adding the prop.</trigger>
+    <trigger>If wiring would require changing `sanitizeEmailHtml.ts` allow-lists or the iframe sandbox, STOP and escalate.</trigger>
+  </escalation>
+</task>

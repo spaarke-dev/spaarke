@@ -1,6 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_billingexport.Button.Hide" Location="AccessChecker.OpenDialog.sprk_billingexport.Button" />
     <CustomAction Id="sprk.ApExport.BillingExport.Form.DownloadCsv.CustomAction" Location="Mscrm.Form.sprk_billingexport.MainTab.Actions.Controls._children" Sequence="100">
       <CommandUIDefinition>
         <Button Id="sprk.ApExport.BillingExport.Form.DownloadCsv.Button" Command="sprk.ApExport.BillingExport.Form.DownloadCsv.Command" LabelText="$LocLabels:sprk.ApExport.DownloadCsv.LabelText" Alt="$LocLabels:sprk.ApExport.DownloadCsv.LabelText" ToolTipTitle="$LocLabels:sprk.ApExport.DownloadCsv.LabelText" ToolTipDescription="$LocLabels:sprk.ApExport.DownloadCsv.ToolTipDescription" Image16by16="$webresource:sprk_/icons/cmd/save.svg" Image32by32="$webresource:sprk_/icons/cmd/save.svg" ModernImage="$webresource:sprk_/icons/cmd/save.svg" Sequence="100" TemplateAlias="o1" />
@@ -19,6 +20,51 @@
     <CustomAction Id="sprk.ApExport.BillingExport.Form.MarkSentToAp.CustomAction" Location="Mscrm.Form.sprk_billingexport.MainTab.Actions.Controls._children" Sequence="130">
       <CommandUIDefinition>
         <Button Id="sprk.ApExport.BillingExport.Form.MarkSentToAp.Button" Command="sprk.ApExport.BillingExport.Form.MarkSentToAp.Command" LabelText="$LocLabels:sprk.ApExport.MarkSentToAp.LabelText" Alt="$LocLabels:sprk.ApExport.MarkSentToAp.LabelText" ToolTipTitle="$LocLabels:sprk.ApExport.MarkSentToAp.LabelText" ToolTipDescription="$LocLabels:sprk.ApExport.MarkSentToAp.ToolTipDescription" ModernImage="Accept" Sequence="130" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_billingexport.AddToQueue.Hide" Location="Mscrm.Form.sprk_billingexport.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_billingexport.Delete.Hide" Location="Mscrm.Form.sprk_billingexport.Delete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_billingexport.NewRecord.Hide" Location="Mscrm.Form.sprk_billingexport.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_billingexport.QueueItemDetail.Hide" Location="Mscrm.Form.sprk_billingexport.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_billingexport.SaveAndNew.Hide" Location="Mscrm.Form.sprk_billingexport.SaveAndNew" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_billingexport.SendSelected.Hide" Location="Mscrm.Form.sprk_billingexport.SendSelected" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_billingexport.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_billingexport.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_billingexport.DeleteMenu.Hide" Location="Mscrm.HomepageGrid.sprk_billingexport.DeleteMenu" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_billingexport.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.sprk_billingexport.Flows.RefreshCommandBar.Flows" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_billingexport.Flows.RefreshCommandBar.Hide" Location="Mscrm.HomepageGrid.sprk_billingexport.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_billingexport.NewRecord.Hide" Location="Mscrm.HomepageGrid.sprk_billingexport.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_billingexport.Send.Hide" Location="Mscrm.HomepageGrid.sprk_billingexport.Send" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_billingexport.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_billingexport.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_billingexport.Charts.Hide" Location="Mscrm.SubGrid.sprk_billingexport.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_billingexport.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_billingexport.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_billingexport.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_billingexport.NewRecord" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_billingexport.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_billingexport.SendSelected" />
+    <CustomAction Id="sprk.ThemeSwitch.sprk_billingexport.Form.CustomAction" Location="Mscrm.Form.sprk_billingexport.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_billingexport.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_billingexport.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_billingexport.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_billingexport.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_billingexport.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_billingexport.Form.Light" Command="sprk.ThemeSwitch.sprk_billingexport.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_billingexport.Form.Dark" Command="sprk.ThemeSwitch.sprk_billingexport.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_billingexport.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_billingexport.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_billingexport.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_billingexport.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_billingexport.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_billingexport.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_billingexport.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_billingexport.Grid.Light" Command="sprk.ThemeSwitch.sprk_billingexport.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_billingexport.Grid.Dark" Command="sprk.ThemeSwitch.sprk_billingexport.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_billingexport.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
   </CustomActions>
@@ -88,15 +134,42 @@
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_billingexport.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_billingexport.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_billingexport.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_billingexport.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
   </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules>
-      <DisplayRule Id="sprk.ApExport.BillingExport.FormExisting.DisplayRule">
-        <FormStateRule State="Existing" />
-      </DisplayRule>
       <DisplayRule Id="sprk.ApExport.BatchWritePrivilege.DisplayRule">
         <EntityPrivilegeRule EntityName="sprk_billingexport" PrivilegeType="Write" PrivilegeDepth="Basic" />
+      </DisplayRule>
+      <DisplayRule Id="sprk.ApExport.BillingExport.FormExisting.DisplayRule">
+        <FormStateRule State="Existing" />
       </DisplayRule>
     </DisplayRules>
     <EnableRules>
@@ -104,6 +177,9 @@
         <CustomRule Library="$webresource:sprk_/scripts/apexport_ribbon.js" FunctionName="Spaarke.ApExport.Ribbon.batchIsCompleted" Default="false">
           <CrmParameter Value="PrimaryControl" />
         </CustomRule>
+      </EnableRule>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_billingexport.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>
@@ -146,6 +222,41 @@
     <LocLabel Id="sprk.ApExport.MarkSentToAp.ToolTipDescription">
       <Titles>
         <Title description="Record that this batch's files reached AP another way; sets the Sent to AP Date once" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_billingexport.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
       </Titles>
     </LocLabel>
   </LocLabels>

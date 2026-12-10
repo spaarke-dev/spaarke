@@ -75,6 +75,13 @@ public static class SystemCacheKeys
     public const string RecordSyncWatermark = "recordsync-watermark";
 
     /// <summary>
+    /// Per-entity-type time of the last completed deleted-record pass of RecordSyncJob (GitHub #3321).
+    /// Site: <c>Services/Jobs/RecordSyncJob.cs</c>. Raw key: <c>recordsync:sweep:{entityType}</c>.
+    /// Justification: like <see cref="RecordSyncWatermark"/>, a system-wide bookmark of the job, not of a tenant.
+    /// </summary>
+    public const string RecordSyncSweep = "recordsync-sweep";
+
+    /// <summary>
     /// Scheduled-job dispatch lease (cross-instance mutual exclusion — ADR-036 A1 rule 1, unified-access-control-r2
     /// task 103). Site: <c>Infrastructure/Scheduling/RedisScheduledJobLease.cs</c>. Raw key:
     /// <c>{InstanceName}scheduler:lease:{jobId}</c>.
@@ -146,12 +153,13 @@ public static class SystemCacheKeys
     /// every entity LOGICAL NAME in the org, and the subset carrying <c>sprk_issecure</c>
     /// (unified-access-control-r2 task 075; the known-entity half added by task 151 / #1038).
     /// Site: <c>Infrastructure/Dataverse/SecurableEntityRegistry.cs</c>. Raw key:
-    /// <c>sdap:dv:dv-securable-entities:v2</c> (<c>SecurableEntityRegistry.CacheKey</c>).
+    /// <c>sdap:dv:dv-securable-entities:v3</c> (<c>SecurableEntityRegistry.CacheKey</c>).
     /// Justification: like <see cref="DataverseEntityMetadata"/> this is org-wide SCHEMA, not per-tenant
     /// data — which entities exist and which can be marked secure is a property of the solution, identical
     /// for every caller, so tenant-scoping would defeat the cache without changing any answer. The cached
     /// value is entity LOGICAL NAMES only; no record data, no container ids, nothing caller-specific.
-    /// Versioning: <c>:v2</c> because the unversioned key holds the previous build's bare securable-names
+    /// Versioning: <c>:v3</c> (#3980 added the container-owner list; a v2 value has none). <c>:v2</c> was
+    /// introduced because the unversioned key holds the previous build's bare securable-names
     /// array, which must never be read as the known-entity set; the value is also shape-checked on read.
     /// Fail-closed note: an EMPTY set is deliberately never written to this key — an empty set is
     /// indistinguishable from a failed metadata query, and caching it would make every record read as

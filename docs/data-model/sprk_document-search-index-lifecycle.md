@@ -56,6 +56,23 @@ For the duration of R3 + one sprint after merge:
 
 ---
 
+## Stamps under a retired index (GitHub #3492)
+
+Every indexing path stamps `sprk_searchindexname` with the one index it writes and search reads, `AiSearch:KnowledgeIndexName` (`ISearchIndexNameResolver`). A stamp naming any other index is stale: the document is in an index search no longer reads. Changing `KnowledgeIndexName`, or replacing an index, makes every older stamp stale.
+
+The scheduled job `stale-index-name-reindex` (`Services/Ai/Jobs/StaleIndexNameReindexJob.cs`, daily, on by default, kill switch `StaleIndexNameReindex:Enabled`) repairs them. It finds active documents with `sprk_searchindexed = true` and an index name other than the current one, or none. For each one it:
+
+1. reads the stamp again, and leaves the document alone if it was indexed again in the meantime;
+2. removes the document's chunks from the stamped index, while the stamp still points there (an index the allow-list no longer admits, or that no longer exists, is skipped; any other failure is logged with the index, document and item, and the repair goes on);
+3. sets `sprk_searchindexed = false` and clears `sprk_searchindexname` and `sprk_searchindexcompletedon`;
+4. queues a re-index through the app-only indexing queue. The indexing job stamps the document indexed again when it succeeds.
+
+A document that is not queued for a reason of its own (no file, a type with no text, too large), or whose job fails, stays not indexed and can be sent to the index by hand. The job does not pick it up again. If the queue refuses a job, that document's stamp is put back and the run fails, so the retry finds it again. While `Indexing:PostUploadEnqueueEnabled` is false the job skips the whole run. At most `StaleIndexNameReindex:MaxDocumentsPerRun` documents (default 200, clamped to 1–5000) are handled per run, oldest first.
+
+This is the only server path that writes `sprk_searchindexed = false`.
+
+---
+
 ## Acceptance traceability
 
 | Acceptance criterion | Source | Status |

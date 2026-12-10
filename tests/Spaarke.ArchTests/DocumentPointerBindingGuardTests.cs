@@ -45,7 +45,7 @@ public class DocumentPointerBindingGuardTests
                 continue;
             }
 
-            var text = File.ReadAllText(file);
+            var text = SourceScan.ReadText(file);
             var sites = Scan(relative, text);
             if (sites.Count == 0)
             {

@@ -101,6 +101,8 @@ internal static class TestRecordContainerResolver
         var registry = new Mock<ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(SecurableRoots);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SecurableRoots);
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, SecurableRoots, KnownEntities));
 
@@ -122,6 +124,8 @@ internal static class TestRecordContainerResolver
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(fault);
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(fault);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .ThrowsAsync(fault);
 
         return new RecordContainerResolver(
@@ -226,7 +230,7 @@ internal static class TestRecordContainerResolver
         /// <summary><c>EmailProcessing:DefaultContainerId</c> — an unfiled document's container of last resort (task 166 f1).</summary>
         public string? UnfiledDefaultContainer { get; init; }
 
-        /// <summary>Further configuration the resolver reads (#2151: the declared home containers of unfiled documents).</summary>
+        /// <summary>Further configuration the resolver reads (a test may set a retired key to prove it is ignored).</summary>
         public Dictionary<string, string?> Settings { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Every app-only UPDATE the built resolver's entity service received (the relocator's re-point).</summary>
@@ -299,6 +303,9 @@ internal static class TestRecordContainerResolver
         /// <summary>Every app-only UPDATE faults (the relocator's re-point fails).</summary>
         public Exception? UpdateFault { get; set; }
 
+        /// <summary>A fault for the updates whose written fields it names (null = no fault for that update).</summary>
+        public Func<Dictionary<string, object>, Exception?>? UpdateFaultFor { get; set; }
+
         /// <summary>#2159 slice 2: a single-row read that faults when this answers an exception for (table, columns).</summary>
         public Func<string, string[], Exception?>? RetrieveFault { get; set; }
 
@@ -326,6 +333,8 @@ internal static class TestRecordContainerResolver
         {
             var registry = new Mock<ISecurableEntityRegistry>();
             registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SecurableRoots);
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(SecurableRoots);
             registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, SecurableRoots, DocumentWorldEntities));
@@ -396,6 +405,12 @@ internal static class TestRecordContainerResolver
                     if (UpdateFault is not null)
                     {
                         return Task.FromException(UpdateFault);
+                    }
+
+                    // A fault that depends on what is written (e.g. a column the environment does not have).
+                    if (UpdateFaultFor?.Invoke(fields) is { } faultForThese)
+                    {
+                        return Task.FromException(faultForThese);
                     }
 
                     Updates.Add((entity, id, fields));
@@ -640,6 +655,8 @@ internal static class TestRecordContainerResolver
     {
         var registry = new Mock<ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SecurableRoots);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(SecurableRoots);
         registry.Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, SecurableRoots, KnownEntities));

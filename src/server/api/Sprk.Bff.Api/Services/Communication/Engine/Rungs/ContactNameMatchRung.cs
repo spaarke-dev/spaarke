@@ -141,11 +141,11 @@ public sealed class ContactNameMatchRung : IAssociationRung
                     continue;
 
                 var displayName = string.IsNullOrWhiteSpace(fullName) ? phrase : fullName;
-                // Escape the user-controlled name so an embedded double-quote can't corrupt the
-                // quote-delimited provenance mini-format the review UI parses (see RungProvenanceFormat).
+                // Provenance stores ids, not display values: the contact's name is NOT written here — the
+                // candidate's targetEntity/targetId identify it, and names are resolved for the reader at display
+                // time. The reason is engine-generated (location only).
                 var provenance =
-                    $"contact-name-match:where={location}:matched=fullname:" +
-                    $"name=\"{RungProvenanceFormat.EscapeValue(displayName)}\":reason=\"name in {location}\"";
+                    $"contact-name-match:where={location}:matched=fullname:reason=\"name in {location}\"";
 
                 var match = new RungMatch
                 {

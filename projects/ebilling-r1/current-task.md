@@ -1,34 +1,57 @@
 # Current Task State
 
-> **Last Updated**: 2026-11-03 (after compaction). 151c is on master (#2526, 5796774091). The dev BFF has been on 5796774091 since 13:29Z (SPA-r3 deployed it) and `/healthz` reports Healthy. This session is ebilling-r1-7b; the duplicate 9c session should stay idle or be closed.
+> **Last Updated:** 2026-12-02 (ISS-059 merged #3530; ISS-018 closed; DEF-057 PR #3543)
+> History: `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
-## Quick Recovery (READ THIS FIRST)
+## Owner mode
 
-| Field | Value |
-|-------|-------|
-| **State** | Dev intake is unblocked: the owner created `sprk_invoice.sprk_trackingnumber` on dev at about 13:45Z, and it is in SpaarkeMaster in dev. Source fix 21aec9a10b puts the attribute in `Entities/sprk_Invoice/Entity.xml`. The ApExport UI is fully on dev: code page, ribbons, the batch Active view and the 3 invoice views. uac-r2's after-notice checks 1–5 passed. |
-| **Next action** | (1) The owner resubmits the invoice from Outlook web; it should become INV-792345.2. Then the correction test. Then ebilling verifies the server side by tracking number: the old invoice is Superseded (659490005); `sprk_resubmissionof` and `sprk_supersedesinvoice` are set; the old invoice's Signals are closed as Superseded; the old submission shows Accepted with "replaced by". Diagnostics: App Insights `6a76b012-46d9-412f-b4ab-4905658a9559`. (2) When the owner decides on scope for leave-and-come-back (the pane's (a)/(b), or the server-side (c)), write the ebilling task: `GET /api/finance/invoice-submissions?internetMessageId=…` plus a final-status notification. |
+- "Continue with open work items that are available." Keep `notes/owner-testing-checklist.md` current.
+- The owner works over Remote Control. The closing message says what was done and what failed, plus the decisions needed, as questions with reply choices.
 
-## Known on dev (not defects)
-- `ai.invoice.binding_missing` for invoice-codeset-match, and for invoice-line-code too: dev has only the invoice-classify Binding. Seeding those Actions and Bindings is task 053 steps 2–3, which haven't run. It isn't fatal: code-set matching falls back to embedding ranking, and the proposals are marked unreviewed. Seeding them on dev is a live write and needs the owner's OK.
+## Now — read first
 
-## Done 2026-11-03
-- K3: the owner granted the Office Add In User role Read on the six billing tables on dev; source in #2530 (7a33014d9c), approved by uac-r2 and ontology-r1. The solution import carries it to new environments.
+- **ISS-059 DONE: #3530 merged 2026-12-02 (c43da8bf07), #3344 closed.** Fix on work 1e37e456c0: `focusReturn.ts` `topPageFocus` follows a focused iframe down (only our frame, or an ancestor whose document has nobody focused, is free). The issue's suggested `!doc.hasFocus()` would have been a no-op in frames. Opus review: no F-class; K1/K2 recorded in defer-issues. After merge the Console redeploys itself; nothing else to deploy for this. Close #3344 on merge.
+- **DEF-057 DONE 2026-12-02:** #3543 merged as 41ccd8c97d (owner "Yes, merge", auto-merge after checks), #2631 closed. Reaches dev with uac-r2's next BFF deploy (owner said 2026-12-02 that uac-r2 is deploying; told uac-r2 msg a48b09ea that all eBilling work is in master). Nit for later: `PrivateMessageWriteGuard.UpdateRefused` is a near-twin of `UpdateNotWritten`.
+- **ISS-054 #3143: PR #3551 open** (head a931269600): Procedure + Procedure Version declared `ExternalMarker.HardDeny` in `SecureChildLineage.OutsideLineage`; ExternalVisibility hides them as Hidden/HardDeny (was Undecided/UnknownTable). Publish delta −108 B. uac-r2 PASSED a931269600 (keep HardDeny, no new marker kind; checked every Hidden-vs-Undecided reader). Merge needs the owner's go; then close #3143. Dev only in a later BFF candidate.
+- **uac-r2 deploy:** dev BFF candidate e95ba7d7a8 (live build + master 3ede489696, incl. #3543 and #3530) waits for the owner's go in uac-r2's session.
+- **ISS-018 DONE 2026-12-02:** SpaarkeMaster 1.3.4.0 published 2026-12-01 from 30c3880a96 (publish run 46670343203); #2777 closed.
+- **ACME "eBilling on" (owner 2026-12-01, relayed to provisioning-r1):** order sent (1.3.4.0 → file store + settings → CU resource/defaults/analyzers/role/endpoint → BFF → `Set-BffDecisionRecordReaderRole.ps1` → `Ebilling__Enabled=true` last → W5 `-Billing -WhatIf` then real). provisioning-r1 asked its owner: wire file store + CU into provisioning (closes #2232, #1915) or do them by hand on ACME. Each live step needs the owner's OK in provisioning-r1's session.
+- **Dev:** BFF 849ad73a4c live 2026-12-01 ~23:03Z (uac-r2; rollback f796f0f763). Theme work #3516 merged (e767345bdc, hide-until-hover scrollbar); uac-r2 rebuilds the listed pages/PCFs from it on the owner's go in its session. Not ebilling work.
+- **Delivered, close after owner checks:** ISS-060 #3363, DEF-073 #3364 (checklist AC); ISS-061 #3365, ISS-062 #3366 (AE, from a record form); DEF-074 #3367 (AD); DEF-070 #3124 (AA); AF and AG (right pane, firm step wording).
+- 079 step 10: no UI creates a Procedure / version / file / draft (BFF routes only); needs a signed-in billing admin → owner choice (script with the owner's own device-code sign-in, or wait for an admin UI).
+- 161: data scripts are PowerShell, scoring/rendering is Python (never run here) → owner choice. Run after 079 step 10.
+- Open owner questions on the billing firm: K1 (second law-firm slot also makes it the Billing firm?) and K2 (backfill the Billing firm on records with none?). Not blocking.
+- Test data: invoice f77002ac-eda1-ee67-6b60-85b66e79d2b2 (INV-2025-79967.1, LITG-153116, In Review) is Claude's AE test; owner: keep it.
+- Deploy-EbillingFormsViews full run: owner OK, holding until the feedback fixes settle.
+- `Ebilling:StoredFileReconcileEnabled` stays false everywhere.
 
-## Filed
-- #2529: the submission job retries a permanent schema fault 5 times. That is why the owner's run took over a minute; a good run takes about 15 s.
+## Tasks left (10)
 
-## Waiting on
-- word-add-in: the fix for Outlook desktop "Request Too Long" (new Outlook reports OfficeOnline, `naa=false`, so sign-in uses a popup with oversized cookies). Their researcher is checking NAA support; the auth change needs the owner's go. The `%3E/suggestions` 404 is the expected answer for an uncaptured email, not a bug.
-- The click-through check that the AP emails grid shows no New button (on the owner's checklist through uac-r2).
-- The owner deletes `C:\w15p` (my rm was blocked).
+- In progress: **079** (step 10/11 data go, step 9 signed-in half and step 12 UI tests need the owner), **161** (live runs S1/S2 need the owner's OK).
+- Not started: **112** (Deploy WP4, including the first `sprk_recordprocedures` rollout), **136**, **153**, **160**, **162**, **163** (UAT), **190** (wrap-up); **121** waits for uac-r2 191.
 
-## Open items
-- Task 153 step 4 conflicts with the rule that only SPA-r3 deploys the dev BFF: amend the POML. The rest of 153 waits for 136.
-- 151d: the invoice form shows the batch's Sent to AP Date.
-- Task 014 note §7: the next `sprk_invoice` RibbonDiff import must decide on the 7 Activate/Deactivate hides, which are source-only.
-- Older notes name the owner in plain text (003, 004, 011, 029, 091): needs a docs pass.
-- 050a §9 items 2–4 (owner).
+## Owner-gated, waiting
 
-## Standing rules (see project CLAUDE.md)
-No bare git stash, no --no-verify. Live writes and role changes need the owner's OK. Schema runs need notices before and after, and the publish is entity-scoped only. StoredFileReconcileJob stays off. ebilling never deploys the dev BFF (SPA-r3 does). Master PRs: ontology-r1 review, then auto-merge, then the SHA to peers. Max 4 subagents, and every agent launch states a model. No bare jq, no grep -P.
+- Checklists W, X, Y, Z, AA, AB (dev ready); T (iss051 backfill `-Apply`, typed OK + uac-r2 notices); U (waits for spa-r4's SPA deploy); AC (after merge + page deploy).
+- MAT-000113 resubmission; 117 Apply; ISS-042 dev apply; a live full run of `Deploy-EbillingFormsViews.ps1` (DEF-046).
+- Stays off: `Ebilling:StoredFileReconcileEnabled` false; 117 Apply off.
+
+## Housekeeping (not urgent)
+
+- Drift check lists 25 index sub-rows without a POML (pre-existing) and 028, 040, 050a, 084d, 093, 113 for evidence review.
+- Locked agent worktrees (all pushed) are listed in the history file; remove them with `scripts/worktree/Remove-WorktreeSafe.ps1` once unlocked. Also `C:\code_files\spaarke\.claude\worktrees\agent-a15b3dc87b2a84c85`. A human should delete C:\wt131a and C:\wt131b.
+- Found and left: RuleReview `assignmentPanelFirmPicker.test.ts` fails to load = ISS-033 #2885 (ontology-r1).
+- An empty untracked `current-task.md` sits at the worktree root (0 bytes; not ours to delete without looking).
+
+## Standing reminders
+
+- **Live Dataverse writes or role changes:** the owner's OK typed in THIS session; uac-r2 notice before and after; private access findings to uac-r2 by message only, never into the public repo.
+- **Deploys:** dev BFF only on the owner's exact-SHA go in uac-r2's session; dev SPA via spa-r4; pages via uac-r2 (it asks the owner itself); the Console deploys itself on a master push; solution imports only via `scripts/Import-SolutionScoped.ps1`, never into ACME.
+- **Commands:**
+  - Never `python`, `python3` or `python -`. No `git stash`, no `--no-verify`.
+  - Master PRs merge as merge commits; auto-merge only on the owner's ask.
+  - Never run the whole `Sprk.Bff.Api.Tests` or ArchTests: filter, with `-- xUnit.MaxParallelThreads=4`. Pester runs on each file's declared version (5.7.1 / 3.4.0).
+  - Paths: `MSYS_NO_PATHCONV=1` for `git show ref:.github/...`; .NET `[IO.File]` calls need full paths; `R` is the PowerShell alias for Invoke-History.
+  - Search: grep over `src` with `--include` walks node_modules and times out, so use the Grep tool.
+  - Bash heredocs with apostrophes can truncate a file: write files with the Write tool.
+- **Agents:** at most 4, each with a named model; worktree agents get a named base sha; reviewer briefs forbid checkout/switch/reset/merge/stash in this worktree; remove worktrees only with `Remove-WorktreeSafe.ps1`.

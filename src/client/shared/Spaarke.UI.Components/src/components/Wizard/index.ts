@@ -10,6 +10,7 @@
 export { WizardShell } from './WizardShell';
 export { WizardStepper } from './WizardStepper';
 export { WizardSuccessScreen } from './WizardSuccessScreen';
+export { WizardStepHeader } from './WizardStepHeader';
 
 // Reducer and initializer
 export { wizardShellReducer, buildInitialShellState } from './wizardShellReducer';
@@ -28,3 +29,6 @@ export type {
 
 // WizardStepper props type
 export type { IWizardStepperProps } from './WizardStepper';
+
+// WizardStepHeader props type
+export type { IWizardStepHeaderProps } from './WizardStepHeader';

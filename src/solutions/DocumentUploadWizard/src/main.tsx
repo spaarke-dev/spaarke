@@ -13,9 +13,12 @@
  *   Environment Variables at runtime via resolveRuntimeConfig(). Then
  *   initializes @spaarke/auth with those values (no build-time config).
  *
- * Theme Detection:
- *   Reads data-theme attribute set by the inline script in index.html.
- *   Falls back to webLightTheme if detection fails.
+ * Theme:
+ *   The FluentProvider's theme comes from `useWizardPageBootstrap(...).theme`, which resolves the
+ *   stored `spaarke-theme` choice through themeStorage (dark -> dark, anything else -> light), sets
+ *   CSS `color-scheme`, and follows a change while the page is open. No launch parameter, Xrm
+ *   theme, page attribute or luminance guess is an input (spec FR-14).
+ *   The hook's own `initAuth` call coalesces onto the provider `bootstrap()` creates below.
  *
  * @see ADR-006 - Code Pages for standalone dialogs (not PCF)
  * @see ADR-008 - Endpoint filters for auth (Bearer token from Xrm SDK)
@@ -24,11 +27,8 @@
  */
 
 import { createRoot } from "react-dom/client";
-import {
-    FluentProvider,
-    webLightTheme,
-    webDarkTheme,
-} from "@fluentui/react-components";
+import { FluentProvider } from "@fluentui/react-components";
+import { useWizardPageBootstrap } from "@spaarke/ui-components/utils/useWizardPageBootstrap";
 import { resolveRuntimeConfig, initAuth, getAuthProvider } from "@spaarke/auth";
 import { App } from "./App";
 import { resolveUploadLaunchParams } from "./launchParams";
@@ -50,12 +50,20 @@ const { parentEntityType, parentEntityId, parentEntityName } = resolveUploadLaun
 // anything. (The envelope contract lives in `launchParams.ts`, shared with the in-app host.)
 
 // ---------------------------------------------------------------------------
-// Theme detection
+// Root component (theme)
 // ---------------------------------------------------------------------------
 
-function resolveTheme() {
-    const dataTheme = document.documentElement.getAttribute("data-theme");
-    return dataTheme === "dark" ? webDarkTheme : webLightTheme;
+function Root() {
+    const { theme } = useWizardPageBootstrap("DocumentUploadWizard");
+    return (
+        <FluentProvider theme={theme} style={{ height: "100%" }}>
+            <App
+                parentEntityType={parentEntityType}
+                parentEntityId={parentEntityId}
+                parentEntityName={parentEntityName}
+            />
+        </FluentProvider>
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -105,15 +113,7 @@ async function bootstrap(): Promise<void> {
     const container = document.getElementById("root");
     if (!container) throw new Error("[DocumentUploadWizard] Root container #root not found in DOM.");
 
-    createRoot(container).render(
-        <FluentProvider theme={resolveTheme()} style={{ height: "100%" }}>
-            <App
-                parentEntityType={parentEntityType}
-                parentEntityId={parentEntityId}
-                parentEntityName={parentEntityName}
-            />
-        </FluentProvider>
-    );
+    createRoot(container).render(<Root />);
 }
 
 void bootstrap();

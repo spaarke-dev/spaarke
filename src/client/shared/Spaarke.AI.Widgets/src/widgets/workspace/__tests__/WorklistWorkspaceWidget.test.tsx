@@ -10,15 +10,19 @@ import { fireEvent, render, screen } from '@testing-library/react';
 const authenticatedFetch = jest.fn();
 const dispatch = jest.fn();
 let xrm: unknown;
+let clientUrl: string | undefined;
 let widgetProps: Record<string, unknown> | undefined;
 let cardProps: Record<string, unknown> | undefined;
 const createWorklistService = jest.fn((opts: unknown) => ({ opts }));
+const openInvoiceReview = jest.fn(async (_target: unknown) => undefined);
 const navigation = { openLookup: jest.fn(async (_o: unknown) => []), openRecordModal: jest.fn(async () => undefined) };
 
 jest.mock('@spaarke/ui-components', () => ({
   __esModule: true,
   XrmDataverseClient: class {},
   getXrm: () => xrm,
+  getClientUrl: () => clientUrl,
+  openInvoiceReview: (target: unknown) => openInvoiceReview(target),
   createWorklistService: (opts: unknown) => createWorklistService(opts),
   createXrmNavigationService: () => navigation,
   searchContactsAsLookup: jest.fn(),
@@ -58,6 +62,7 @@ describe('WorklistWorkspaceWidget', () => {
     widgetProps = undefined;
     cardProps = undefined;
     xrm = { WebApi: { retrieveMultipleRecords: jest.fn() } };
+    clientUrl = 'https://org.crm.dynamics.com';
   });
 
   it('reads the route over the session fetch and BFF base url', () => {
@@ -87,6 +92,30 @@ describe('WorklistWorkspaceWidget', () => {
       expect.objectContaining({ entityType: 'contact', allowMultiSelect: false })
     );
   });
+
+  it('hands the shared widget the Invoice Review opener, with or without Xrm (it rejects itself when there is no host; D-207)', async () => {
+    render(<WorklistWorkspaceWidget {...props} />);
+    const open = widgetProps?.openInvoiceReview as (t: unknown) => Promise<unknown>;
+    expect(typeof open).toBe('function');
+    await open({ invoiceId: 'inv-1', lineId: 'line-1' });
+    expect(openInvoiceReview).toHaveBeenCalledWith({ invoiceId: 'inv-1', lineId: 'line-1' });
+  });
+
+  it('hands the shared widget the org client URL, so Invoice Review opens in-app with browse (task 195); the navigateTo opener stays as the fallback', () => {
+    render(<WorklistWorkspaceWidget {...props} />);
+    expect(widgetProps?.invoiceReviewClientUrl).toBe('https://org.crm.dynamics.com');
+    expect(typeof widgetProps?.openInvoiceReview).toBe('function');
+  });
+
+  it.each([[undefined], ['']])(
+    'when the client URL cannot be read (%p) it passes none, so the navigateTo fallback runs (task 195)',
+    url => {
+      clientUrl = url;
+      render(<WorklistWorkspaceWidget {...props} />);
+      expect(widgetProps?.invoiceReviewClientUrl).toBeUndefined();
+      expect(typeof widgetProps?.openInvoiceReview).toBe('function');
+    }
+  );
 
   it('"Open Email Review" opens the reconciliation tab on the workspace channel', () => {
     render(<WorklistWorkspaceWidget {...props} />);

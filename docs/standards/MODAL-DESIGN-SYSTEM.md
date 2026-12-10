@@ -89,6 +89,8 @@ The shell's `dismiss` prop (default `light`) gates both the Fluent `Dialog`'s `m
 
 `ConfirmModal` and `ChoiceModal` both use `xs` + non-`light` dismiss (`alert` and `explicit` respectively) so a Confirm/Cancel or a deliberate choice is always required — see each preset's own doc comment for the reasoning.
 
+**Child dialogs.** A dialog opened from inside a `SprkModal` (an upload, a new message, a confirm, a version list) is a `SprkModal` preset rendered as a React descendant of the parent modal, not beside it. That keeps one chrome family, so the nested-modal warning in `MODAL-DECISION-CRITERIA.md` (different families) does not apply. Focus is trapped in the child while it is open. Esc follows the child's own `dismiss`: a `light` child (browse, preview) closes on Esc and leaves the parent open; an `explicit` or `alert` child (`FormModal`, `ConfirmModal`) ignores Esc, so neither the child nor the parent closes and a draft is kept. When the child closes, `SprkModal` returns focus to the control that opened it; to the parent dialog when that control is gone, cannot take focus, or is removed right after it got focus back; and to the menu button when it was an item of a portalled menu (#2707). Hosts add no focus code of their own. Cancel stays in `footerStart`. Reference: `SprkModal.tsx`, guarded by `src/client/shared/Spaarke.UI.Components/src/components/SprkModal/__tests__/focusReturnGaps.test.tsx` and, in a real host, `src/client/external-spa/tests/RecordTemplateChildDialogs.test.tsx`.
+
 ---
 
 ## 6. Theming
@@ -97,6 +99,8 @@ The shell's `dismiss` prop (default `light`) gates both the Fluent `Dialog`'s `m
 - **Scale is realized by a scaled Fluent *theme*, not CSS `zoom`.** The host multiplies the `--sprk-ui-scale` factor into a cloned Fluent `Theme` via `scaleTheme(base, scale)` ([`scaledTheme.ts`](../../src/client/shared/Spaarke.UI.Components/src/components/SprkModal/scaledTheme.ts)): every px-valued token in the `fontSize`/`lineHeight`/`spacing`/`strokeWidth`/`borderRadius` families is multiplied and rounded; colors and all other tokens are untouched. This is what grows Fluent's *own* internals (button padding, input height, text) at 2K/4K — CSS `zoom` was rejected because it under-scales a portaled `position:fixed` dialog at high DPI. The **same** `uiScale` value must be passed to both `scaleTheme` and the shell's `uiScale` prop so layout and Fluent internals grow together.
 - **Semantic tokens only.** Zero hex values, zero `'1px'` literals (use `tokens.strokeWidthThin`), zero inline color styles anywhere in `SprkModal` or its presets (ADR-021, strengthened by this project's NFR-03).
 - **Light/dark parity** — every rule above applies unchanged under `webDarkTheme`; nothing in the shell hard-codes a light-mode assumption.
+- **Light and Dark only.** The host's theme is `webLightTheme` or `webDarkTheme`, from the user's stored Spaarke choice (`.claude/constraints/theme-consistency.md`). There is no Auto or OS-following mode, and modals never show the theme switch.
+- **The `navigateTo` frame stays light (platform limit).** A record form or page opened with `Xrm.Navigation.navigateTo` sits in a platform dialog frame whose title bar is white chrome in dark mode too; Spaarke code does not restyle it. Create wizards launched from a main form (ribbon "+ New", VisualHost "+") open in `SprkModal` when the form carries the form-level wizard host (`FormWizardHost`, ADR-006 revision 2.4); without it, and on the `navigateTo` fallback, the light frame is the known limit. After a theme switch on a table page, a record dialog that was open comes back in the new theme (ADR-006 revision 2.3).
 - **Transform-robust centering** — the Fluent `Dialog` portal mounts above a CSS-transformed ancestor, so the modal centers correctly even when hosted inside a scaled/transformed container. This is the invariant the whole system rests on; do not replace the `Dialog`/`DialogSurface` envelope with a hand-rolled `position:fixed` overlay (that is the exact anti-pattern this project retires — three prior overlays did this and broke centering).
 
 ### The canonical thin scrollbar (`thinScrollbarStyle`)
@@ -201,6 +205,7 @@ The pattern is always the same: **the consumer supplies content + intent (title,
 | Use semantic tokens (`tokens.*`) exclusively | Use hex colors, `'1px'` string literals, or inline color styles |
 | Pass the *same* `uiScale` value to the shell and to `scaleTheme` | Scale layout with CSS `zoom`, or scale the shell without also scaling the host's Fluent theme |
 | Forward `nav`/`onBeforeNavigate` for browse UX | Nest `RecordNavigationModalShell`'s own header chrome inside `SprkModal` (double header) |
+| Give record-level actions their icon from `RECORD_ACTION_ICONS` (20Regular, keyed by action id; `@spaarke/ui-components/components/RecordCommandBar`) and render them with `RecordCommandBar` | Pick a Fluent icon per surface for Refresh, Upload, Delete, History and the other record actions, or add a map entry without a reviewed change |
 
 ---
 

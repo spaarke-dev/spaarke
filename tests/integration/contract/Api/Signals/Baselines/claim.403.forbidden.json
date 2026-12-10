@@ -1,0 +1,14 @@
+{
+  "case": "claim.403.forbidden",
+  "status": 403,
+  "contentType": "application/problem+json",
+  "body": "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.4\",\"title\":\"Forbidden\",\"status\":403,\"detail\":\"You cannot claim or decide this request.\",\"reasonCode\":\"INTAKE_FORBIDDEN\",\"correlationId\":\"<volatile>\"}",
+  "bodyPretty": {
+    "type": "https://tools.ietf.org/html/rfc9110#section-15.5.4",
+    "title": "Forbidden",
+    "status": 403,
+    "detail": "You cannot claim or decide this request.",
+    "reasonCode": "INTAKE_FORBIDDEN",
+    "correlationId": "<volatile>"
+  }
+}

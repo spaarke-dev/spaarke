@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
@@ -406,7 +407,7 @@ public sealed class DocumentSearchHandler : IToolHandler
 
         if (trim.Withheld)
         {
-            return BuildWithheldResult(MethodSearchDocuments, trim, tool, startedAt, correlationLogId, stopwatch);
+            return BuildWithheldResult(MethodSearchDocuments, query, emitWidget, trim, tool, startedAt, correlationLogId, stopwatch);
         }
 
         if (response.Results.Count == 0)
@@ -447,11 +448,13 @@ public sealed class DocumentSearchHandler : IToolHandler
             // frontend; output_pane → adapter SSE emission).
             var widgetItems = response.Results.Select((r, i) => (object)new
             {
+                id = r.Id,
+                title = r.DocumentName,
                 chunkId = r.Id,
                 documentId = r.DocumentId,
                 documentName = r.DocumentName,
                 knowledgeSourceName = r.KnowledgeSourceName,
-                score = r.Score,
+                score = RagRelevance.Of(r),
                 chunkIndex = r.ChunkIndex,
                 chunkCount = r.ChunkCount,
                 excerpt = r.Content.Length > DocumentsExcerptCap
@@ -541,7 +544,7 @@ public sealed class DocumentSearchHandler : IToolHandler
 
         if (trim.Withheld)
         {
-            return BuildWithheldResult(MethodSearchDiscovery, trim, tool, startedAt, correlationLogId, stopwatch);
+            return BuildWithheldResult(MethodSearchDiscovery, query, emitWidget, trim, tool, startedAt, correlationLogId, stopwatch);
         }
 
         if (response.Results.Count == 0)
@@ -587,11 +590,13 @@ public sealed class DocumentSearchHandler : IToolHandler
         {
             var widgetItems = response.Results.Select((r, i) => (object)new
             {
+                id = r.Id,
+                title = r.DocumentName,
                 chunkId = r.Id,
                 documentId = r.DocumentId,
                 documentName = r.DocumentName,
                 knowledgeSourceName = r.KnowledgeSourceName,
-                score = r.Score,
+                score = RagRelevance.Of(r),
                 chunkIndex = r.ChunkIndex,
                 chunkCount = r.ChunkCount,
                 excerpt = previews[i],
@@ -717,7 +722,7 @@ public sealed class DocumentSearchHandler : IToolHandler
         {
             var r = response.Results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {r.Score:P0})");
+            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {RagRelevance.Of(r):P0})");
             if (!string.IsNullOrWhiteSpace(r.KnowledgeSourceName))
             {
                 sb.AppendLine($"    Knowledge Source: {r.KnowledgeSourceName}");
@@ -797,10 +802,14 @@ public sealed class DocumentSearchHandler : IToolHandler
 
     /// <summary>
     /// The result when the access check could not run (no verified caller, or the check failed): no rows, no citations,
-    /// no widget, and a message that says why. ADR-015: the log line carries the outcome only.
+    /// and a message that says why. When the check failed on the chat path, the Search Results widget is also attached,
+    /// with no rows and the <c>ACCESS_CHECK_UNAVAILABLE</c> warning, so the tab says "could not confirm access" instead
+    /// of showing nothing. With no verified caller there is no widget. ADR-015: the log line carries the outcome only.
     /// </summary>
     private ToolResult BuildWithheldResult(
         string method,
+        string query,
+        bool emitWidget,
         RetrievalTrimResult<RagSearchResult> trim,
         AnalysisTool tool,
         DateTimeOffset startedAt,
@@ -811,7 +820,7 @@ public sealed class DocumentSearchHandler : IToolHandler
             "DocumentSearchHandler ({Correlation}) {Method} withheld all rows: {Outcome} in {Duration}ms",
             correlationLogId, method, trim.Outcome, stopwatch.ElapsedMilliseconds);
 
-        return ToolResult.Ok(
+        var result = ToolResult.Ok(
             HandlerId, tool.Id, tool.Name,
             data: new DocumentSearchPayload
             {
@@ -822,6 +831,27 @@ public sealed class DocumentSearchHandler : IToolHandler
             summary: trim.WithheldMessage,
             confidence: 0.0,
             execution: new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
+
+        if (!emitWidget || trim.Outcome != RetrievalTrimOutcome.CheckFailed)
+        {
+            return result;
+        }
+
+        var warnings = new[] { SearchWarningCode.AccessCheckUnavailable };
+        object widgetData = string.Equals(method, MethodSearchDiscovery, StringComparison.Ordinal)
+            ? new { query, results = Array.Empty<object>(), warnings, isDiscovery = true }
+            : new { query, results = Array.Empty<object>(), warnings };
+
+        return result with
+        {
+            Metadata = new Dictionary<string, object?>
+            {
+                [ToolResultMetadataKeys.Widget] = new ToolResultWidget(
+                    PaneType: "output_pane",
+                    WidgetType: "SearchResults",
+                    Data: widgetData)
+            }
+        };
     }
 
     // ─────────────────────────────────────────────────────────────────────────────

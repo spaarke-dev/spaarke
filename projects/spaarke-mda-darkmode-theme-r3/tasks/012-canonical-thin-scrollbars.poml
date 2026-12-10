@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="012" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Canonical thin scrollbars on wizard/modal scrollers</title>
+    <phase>1 Shared-library visual fixes</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx code in ten files across the shared library and DocumentUploadWizard</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical spread of an existing canonical style object into named slots; exact file:line list given</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>react, typescript, frontend, fluent-ui</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Apply the canonical thinScrollbarStyle / thinScrollbarDescendantStyle to every wizard and modal scroller listed in FR-07 and replace SprkModal's hand-rolled scrollbar rules with the canonical object, so scrollbars are thin and theme-aware in both themes (F5, ADR-051).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9 makeStyles (Griffel) and the Spaarke thin-scrollbar standard.</role>
+  <goal>Each scroller listed in relevant-files spreads the canonical style from src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts, SprkModal.tsx holds no ::-webkit-scrollbar literal, and the library and DocumentUploadWizard build and test clean.</goal>
+
+  <context>
+    <background>Findings F5 / #3360 (wizard-wide scrollbar): several wizard and modal scrollers use overflow auto with no thin-scrollbar spread, so they show the thick native bar, light in dark mode. SprkModal.body hand-rolls a 10 px variant instead of the canonical object. ADR-051 and .claude/patterns/ui/thin-scrollbar.md define one canonical style. Spec FR-07; the FR-24 guard (task 050) later fails on any UIC overflow auto|scroll slot without the spread, with a baseline.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Wizard/WizardShell.tsx (embeddedRoot :77-84 gets thinScrollbarDescendantStyle; contentArea :128-138 gets thinScrollbarStyle)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SprkModal/SprkModal.tsx (body :166-185: replace lines 174-184 with ...thinScrollbarStyle; keep overflowY auto and scrollbarGutter stable)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SummarizeFilesWizard/SummaryResultsStep.tsx (container :45-52)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/subcomponents/RecipientField.tsx (suggestion list :196-205)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/SprkModal/presets/PreviewModal.tsx (scroll slot :41)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/columnHeader/ColumnFilterHeader.tsx (optionsList :153-158)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/columnHeader/ColumnHeaderMenu.tsx (optionsList :228-233)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/HeaderCellContent.tsx (oobOptionList :349-355)</file>
+      <file role="modify">src/solutions/DocumentUploadWizard/src/components/AddFilesStep.tsx (fileListContainer :126-130)</file>
+      <file role="modify">src/solutions/DocumentUploadWizard/src/components/SummaryStep.tsx (scroll slot :91-97)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts (thinScrollbarStyle :32, thinScrollbarDescendantStyle :66)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGrid.tsx:93 (in-library import form)</file>
+      <file role="canonical-reference">src/client/external-spa/src/components/record/RecordTemplateModal.tsx:78 (consumer deep-import form @spaarke/ui-components/theme/scrollbar)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisite task</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-051">Every scroller listed in relevant-files spreads thinScrollbarStyle (single scroller) or thinScrollbarDescendantStyle (a root) from theme/scrollbar.ts. No file changed in this task declares its own scrollbarWidth, scrollbarColor or ::-webkit-scrollbar rule.</constraint>
+    <constraint source="ADR-021">The scrollbar colours come only from the canonical object's tokens; no hex or rgb is added.</constraint>
+    <constraint source="project">Only the scrollbar properties change in each slot: overflow, size, padding, gap and every other property stay as they are. SprkModal keeps scrollbarGutter 'stable'.</constraint>
+    <constraint source="project">Inside the shared library, import with a relative path (../../theme/scrollbar, as DataGrid.tsx:93). DocumentUploadWizard imports from @spaarke/ui-components/theme/scrollbar (deep path, as RecordTemplateModal.tsx:78), not the root barrel.</constraint>
+    <constraint source="project">This task edits only the ten files listed; it does not touch WizardStepHeader work (task 010), theme resolution (task 011) or DocumentUploadWizard's main.tsx/index.html (task 030).</constraint>
+    <constraint source="ADR-012">Changes keep the files PCF-safe (SprkModal is exported from pcf-safe.ts:33 and bundled by CommunicationConversationPanel): no new imports beyond theme/scrollbar.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-051-infinite-scroll-lists.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (AP-9: snapshot updates only for class-hash changes)</file>
+    </files>
+    <patterns>
+      <pattern name="Thin scrollbar" location=".claude/patterns/ui/thin-scrollbar.md">The one canonical scrollbar; single-scroller vs descendant variant.</pattern>
+      <pattern name="Modal shell" location=".claude/patterns/ui/modal-shell.md">SprkModal body as the block scroll container.</pattern>
+      <pattern name="PCF control initialization" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped reference.</pattern>
+      <pattern name="PCF theme management" location=".claude/patterns/pcf/theme-management.md">Tag-mapped reference.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">For each listed slot, add the import and spread the canonical object, changing nothing else in the slot.</step>
+    <step order="2">SprkModal.body: delete the hand-rolled scrollbarWidth/scrollbarColor/::-webkit-scrollbar* entries (lines 174-184 today) and spread thinScrollbarStyle; update the comment at :170-172 to point at theme/scrollbar.ts.</step>
+    <step order="3">Grep the ten files for scrollbarWidth, scrollbarColor and ::-webkit-scrollbar; expect matches only inside spreads (none as literals).</step>
+    <step order="4">Run npm run build and npx jest in src/client/shared/Spaarke.UI.Components. Where a snapshot (for example WizardShell.characterization) changes, accept it only when the diff is class-name hashes; otherwise stop (escalation).</step>
+    <step order="5">Run npm run build in src/solutions/DocumentUploadWizard (npm install --legacy-peer-deps --no-audit --no-fund first if needed).</step>
+    <step order="6">Record in task notes the bundling consumers of the changed shared files (SprkModal is used by every modal and by CommunicationConversationPanel; WizardShell by every wizard page and the Console) for the task 045 rebuild list.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a snapshot or test changes for a reason other than class-name hashes, STOP and report it; do not amend the test to match the source (FAILURE-MODES AP-9).</trigger>
+    <trigger>If a listed slot cannot take the spread without changing its layout (for example it relies on the 10 px width or the transparent border inset), STOP and escalate per root CLAUDE.md §6 rather than keeping a hand-rolled rule.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Thin scrollbars in wizards and modals (light)">
+      <url>{local-harness-or-dev-host}/ (on dev only after task 045 deploys)</url>
+      <steps>
+        <step>Open a wizard with a long step (Summarize Files results), the email composer recipient suggestions, a PreviewModal, a DataGrid column filter menu, and Document Upload Add Files and Summary steps with many files</step>
+        <step>Verify each scroller shows a thin 8 px thumb with a transparent track</step>
+        <step>Check the console for JavaScript errors</step>
+      </steps>
+      <expected>Thin canonical scrollbar on every listed scroller; no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and repeat the checks</step>
+        <step>Verify the thumb is the token colour (lighter on dark), no light track or native light bar</step>
+      </steps>
+      <expected>Theme-aware thin scrollbars in dark mode</expected>
+    </test>
+    <test name="SprkModal body unchanged in layout">
+      <steps>
+        <step>Open any SprkModal with scrolling content and resize it</step>
+      </steps>
+      <expected>Content does not shift when the bar appears (gutter stable); only the bar width changes from 10 px to 8 px</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm run build; npx jest (UIC); npm run build (DocumentUploadWizard)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">the ten files listed in relevant-files (role modify)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of the ten listed slots spreads thinScrollbarStyle or thinScrollbarDescendantStyle as stated in relevant-files.</criterion>
+    <criterion testable="true">SprkModal.tsx contains no ::-webkit-scrollbar, scrollbarWidth or scrollbarColor literal and keeps scrollbarGutter 'stable'.</criterion>
+    <criterion testable="true">Negative: no other property of any changed slot is altered (reviewable in the diff).</criterion>
+    <criterion testable="true">Negative: no file outside the ten listed changes, apart from snapshot files whose diff is class-name hashes only.</criterion>
+    <criterion testable="true">UIC npm run build and npx jest pass; DocumentUploadWizard npm run build passes.</criterion>
+    <criterion testable="true">In both themes each listed scroller shows the 8 px token thumb (ui-tests).</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-07; findings F5; ADR-051. FR-07's "the guard in FR-24 passes, with a baseline" is delivered by task 050, which scans UIC overflow slots; any UIC scroller not listed here goes into its baseline. DataGrid.tsx already imports the canonical style and is not changed.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -46,6 +46,8 @@ public record PushFieldMappingsResponse
     /// List of errors encountered during the operation.
     /// Each entry includes the record ID and error message.
     /// </summary>
+    /// <remarks>Task 022 fix round 4: on a preview, the children the apply would not write under the mapping-source rule, each
+    /// with its <see cref="PushFieldMappingsError.ReasonCode"/>; their values are not listed in <see cref="Changes"/>.</remarks>
     public PushFieldMappingsError[] Errors { get; init; } = [];
 
     /// <summary>
@@ -57,6 +59,14 @@ public record PushFieldMappingsResponse
     /// Detailed results for each field mapping rule applied.
     /// Only populated when detailed results are requested.
     /// </summary>
+    /// <remarks>Task 022c (unified-access-control-r2, 2026-11-12): a rule whose target is an access column (<c>sprk_issecure</c>,
+    /// <c>sprk_accesspermission</c>, <c>sprk_accessinheritance</c>, <c>sprk_securitybu</c>, <c>sprk_containerid</c>) is never
+    /// applied, on any table: its entry is <see cref="FieldMappingStatus.Skipped"/> and its
+    /// <see cref="FieldMappingResultDto.ErrorMessage"/> carries the code <c>field_mapping.push.access_column_not_mapped</c>. A
+    /// preview does not list the column in <see cref="Changes"/>.
+    /// <para>Task 080: a rule onto a record lookup of an email document is skipped for that child only, with
+    /// <see cref="FieldMappingResultDto.RecordId"/> set and the code <c>field_mapping.email_document_link_not_mapped</c>; a
+    /// preview lists these entries here (and not the change), and the column is named once in <see cref="Warnings"/>.</para></remarks>
     public FieldMappingResultDto[] FieldResults { get; init; } = [];
 
     /// <summary>
@@ -84,7 +94,17 @@ public record PushFieldMappingsResponse
     /// Task 040 (FR-23): how many of the profile's rules a push did not apply (Default, Concat, Template, or not set to
     /// Manual Refresh). Skipped and counted, never an error.
     /// </summary>
+    /// <remarks>DI-051 (#3258): a rule whose source column is field-secured (or whose security cannot be told) is not applied
+    /// either, unless the pushed rows are filed under the source by a listed Filing edge (task 065); it is counted here and the
+    /// column it would have filled is named in <see cref="Warnings"/>.</remarks>
     public int? SkippedRuleCount { get; init; }
+
+    /// <summary>
+    /// #2181: the target columns of the Copy rules this push skipped because their Sync Mode is not Manual Refresh (One-time, the
+    /// default of a new rule). Each is counted in <see cref="SkippedRuleCount"/> and named in <see cref="Warnings"/>; this is the
+    /// structured list a client renders with its own text. Empty when no such rule was skipped; a column is listed once.
+    /// </summary>
+    public string[] OneTimeRuleColumns { get; init; } = [];
 
     /// <summary>
     /// Task 040 (FR-34), preview only: the confirmed ids (<c>childIds</c>) the server did not derive as children of the source
@@ -134,6 +154,16 @@ public record PushFieldMappingsError
     /// Human-readable error message describing the failure.
     /// </summary>
     public string Error { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Task 022 fix round 4: the stable code of a child the push does not write because of the mapping-source rule
+    /// (<c>FieldMappingPushSourceGate</c>), one of <c>field_mapping.push.secure_source_not_isolated</c>,
+    /// <c>field_mapping.push.secure_source_undetermined</c> and <c>field_mapping.push.secure_source_refile_not_allowed</c>
+    /// (a secure source's push would change what the child is filed under, UAC-r2 (a)), and, task 022c,
+    /// <c>field_mapping.push.restricted_source_not_restricted</c> (the source is Restricted and the child is not); null for every
+    /// other entry. Carried on the apply and on the preview.
+    /// </summary>
+    public string? ReasonCode { get; init; }
 }
 
 /// <summary>
@@ -157,9 +187,17 @@ public record FieldMappingResultDto
     public string Status { get; init; } = string.Empty;
 
     /// <summary>
-    /// Error message if the mapping failed, null otherwise.
+    /// Error message if the mapping failed, null otherwise. On a skipped rule, why it was skipped; a stable code, where the skip
+    /// has one, is in parentheses (task 022c: <c>field_mapping.push.access_column_not_mapped</c>).
     /// </summary>
     public string? ErrorMessage { get; init; }
+
+    /// <summary>
+    /// Task 080: the child an entry is about, when the skip is decided per child — a rule onto a record lookup of an email
+    /// document is skipped for that child only (code <c>field_mapping.email_document_link_not_mapped</c>), on the apply and in a
+    /// preview's <see cref="PushFieldMappingsResponse.FieldResults"/>. Null for every other entry. Additive.
+    /// </summary>
+    public Guid? RecordId { get; init; }
 }
 
 /// <summary>

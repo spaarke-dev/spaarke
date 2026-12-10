@@ -95,6 +95,7 @@ public class RecordContainerResolverTests
 
         ex.Which.Code.Should().Be("secure_record_container_missing");
         ex.Which.StatusCode.Should().Be(409);
+        ex.Which.Detail.Should().Contain("Provision the record's container first");
     }
 
     [Theory(DisplayName = "Task 075: every blank form of a secure record's container fails closed")]
@@ -848,6 +849,148 @@ public class RecordContainerResolverTests
     // Builders
     // ============================================================================================
 
+    // ============================================================================================
+    // #3980 — a securable table WITHOUT sprk_containerid (sprk_ipright, sprk_ipfamily)
+    // ============================================================================================
+
+    private const string NoContainerTable = "sprk_ipright";
+
+    /// <summary>
+    /// A Dataverse double that FAULTS, as live dev does, on any query or read that names sprk_containerid on
+    /// <see cref="NoContainerTable"/>, and answers the reverse probes for one secure project claiming
+    /// <see cref="OwnContainer"/>. Records every table queried and every column set read.
+    /// </summary>
+    private static Mock<IGenericEntityService> FaultingWithoutTheColumn(
+        List<string> queried, List<string[]> readColumns, Entity? record = null)
+    {
+        static Exception Fault(string table) => new FaultException(
+            $"'{table}' entity doesn't contain attribute with Name = 'sprk_containerid' and NameMapping = 'Logical'.");
+
+        var svc = new Mock<IGenericEntityService>();
+        svc.Setup(s => s.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) =>
+            {
+                queried.Add(query.EntityName);
+                if (query.EntityName == NoContainerTable)
+                {
+                    return Task.FromException<EntityCollection>(Fault(query.EntityName));
+                }
+
+                var collection = new EntityCollection();
+                var isSecureProbe = query.Criteria.Filters.Count == 0; // pass 2 carries the nested Or on the flag
+                if (query.EntityName == SecureProjectEntity && isSecureProbe)
+                {
+                    collection.Entities.Add(new Entity(SecureProjectEntity, RecordId)
+                    {
+                        ["sprk_issecure"] = true,
+                        ["sprk_containerid"] = OwnContainer,
+                    });
+                }
+
+                return Task.FromResult(collection);
+            });
+        svc.Setup(s => s.RetrieveAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid _, string[] columns, CancellationToken _) =>
+            {
+                readColumns.Add(columns);
+                return table == NoContainerTable && columns.Contains("sprk_containerid")
+                    ? Task.FromException<Entity>(Fault(table))
+                    : Task.FromResult(record!);
+            });
+        return svc;
+    }
+
+    [Fact(DisplayName = "#3980 reverse: a securable table without sprk_containerid is never queried, and the owner still resolves")]
+    public async Task Reverse_SkipsASecurableTableWithoutTheContainerColumn()
+    {
+        var queried = new List<string>();
+        var resolver = Build(
+            securable: [SecureProjectEntity, NoContainerTable],
+            noContainerColumn: [NoContainerTable],
+            entityService: FaultingWithoutTheColumn(queried, []).Object);
+
+        var owner = await resolver.ResolveOwningRecordAsync(OwnContainer);
+
+        owner.Should().NotBeNull();
+        owner!.EntityLogicalName.Should().Be(SecureProjectEntity);
+        queried.Should().NotContain(NoContainerTable,
+            "the table cannot claim a container, and a query naming the column on it faults (live dev, 255 faults)");
+        queried.Should().Contain(SecureProjectEntity);
+    }
+
+    [Fact(DisplayName = "#3980 reverse control: a securable table that DOES carry sprk_containerid is still queried")]
+    public async Task Reverse_StillQueriesASecurableTableWithTheContainerColumn()
+    {
+        var queried = new List<string>();
+        var resolver = Build(
+            securable: [SecureProjectEntity, "sprk_matter"],
+            noContainerColumn: [],
+            entityService: FaultingWithoutTheColumn(queried, []).Object);
+
+        (await resolver.ResolveOwningRecordAsync(OwnContainer))!.EntityLogicalName.Should().Be(SecureProjectEntity);
+
+        queried.Should().Contain("sprk_matter",
+            "a securable table with the column can claim a container; skipping it would hide a claimant");
+    }
+
+    [Fact(DisplayName = "#3980 reverse: when which tables own a container cannot be read, the lookup propagates — never 'unowned'")]
+    public async Task Reverse_ContainerOwnerCatalogFailure_Propagates()
+    {
+        var registry = new Mock<ISecurableEntityRegistry>();
+        registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlySet<string>>(new HashSet<string> { SecureProjectEntity }));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("metadata unavailable (test)"));
+        var resolver = new RecordContainerResolver(
+            registry.Object, new Mock<IGenericEntityService>(MockBehavior.Strict).Object, NullLogger<RecordContainerResolver>.Instance);
+
+        var act = async () => await resolver.ResolveOwningRecordAsync(OwnContainer);
+
+        await act.Should().ThrowAsync<InvalidOperationException>(
+            "an unanswerable ownership question must not read as 'no secure record owns this container'");
+    }
+
+    [Fact(DisplayName = "#3980 forward: a SECURE record on a table without sprk_containerid fails closed, and the column is never read")]
+    public async Task Forward_SecureRecordOnATableWithoutTheColumn_FailsClosed()
+    {
+        var reads = new List<string[]>();
+        var record = new Entity(NoContainerTable, RecordId) { ["sprk_issecure"] = true };
+        var resolver = Build(
+            securable: [SecureProjectEntity, NoContainerTable],
+            noContainerColumn: [NoContainerTable],
+            entityService: FaultingWithoutTheColumn([], reads, record).Object);
+
+        var act = async () => await resolver.ResolveForRecordAsync(
+            NoContainerTable, RecordId, nonSecureFallbackContainerId: SharedBuContainer);
+
+        var ex = await act.Should().ThrowAsync<SdapProblemException>(
+            "a secure record with no container of its own is refused; a shared fallback must never be used");
+        ex.Which.Code.Should().Be("secure_record_container_missing");
+        ex.Which.Detail.Should().Contain("cannot hold stored content").And.NotContain("Provision");
+        reads.Should().NotBeEmpty().And.OnlyContain(columns => !columns.Contains("sprk_containerid"));
+
+        var own = await resolver.ResolveOwnContainerAsync(NoContainerTable, RecordId);
+        own.Outcome.Should().NotBe(ContainerDecisionOutcome.ResolvedSecure);
+        own.ContainerId.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "#3980 forward control: a NON-secure record on a table without sprk_containerid takes its fallback")]
+    public async Task Forward_NonSecureRecordOnATableWithoutTheColumn_TakesTheFallback()
+    {
+        var record = new Entity(NoContainerTable, RecordId) { ["sprk_issecure"] = false };
+        var resolver = Build(
+            securable: [SecureProjectEntity, NoContainerTable],
+            noContainerColumn: [NoContainerTable],
+            entityService: FaultingWithoutTheColumn([], [], record).Object);
+
+        var decision = await resolver.ResolveForRecordAsync(
+            NoContainerTable, RecordId, nonSecureFallbackContainerId: SharedBuContainer);
+
+        decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedFallback);
+        decision.ContainerId.Should().Be(SharedBuContainer);
+    }
+
     private static Entity Row(bool isSecure, string? containerId)
     {
         var row = new Entity(SecureProjectEntity, RecordId)
@@ -1062,10 +1205,18 @@ public class RecordContainerResolverTests
         IGenericEntityService? entityService = null,
         string? storedContainerOverride = null,
         Claimant[]? explicitClaimants = null,
-        string[]? extraKnownEntities = null)
+        string[]? extraKnownEntities = null,
+        string[]? noContainerColumn = null)
     {
         var registry = new Mock<ISecurableEntityRegistry>();
         var set = new HashSet<string>(securable.Select(s => s.ToLowerInvariant()), StringComparer.Ordinal);
+
+        // #3980: the securable tables that carry sprk_containerid. Every securable root does; a table named in
+        // noContainerColumn (sprk_ipright, sprk_ipfamily on live dev) does not.
+        var containerOwners = new HashSet<string>(set, StringComparer.Ordinal);
+        containerOwners.ExceptWith((noContainerColumn ?? []).Select(s => s.ToLowerInvariant()));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlySet<string>>(containerOwners));
 
         // Task 151: the org's entity catalog, keyed on LOGICAL names only — exactly as the production registry
         // is (it is built from metadata LogicalName). An alias ("project") or an entity SET name

@@ -22,9 +22,17 @@ public partial class InvoiceSubmissionPersisterTests
     private const long OldVersion = 41;
 
     /// <summary>A store whose submission is a Correction of <see cref="OldInvoiceId"/> (In Review, this firm, this matter, version 41).</summary>
-    private static Store CorrectionStore(Action<Store>? beforeTransaction = null, Action<Store>? afterCommit = null)
+    private static Store CorrectionStore(
+        Action<Store>? beforeTransaction = null, Action<Store>? afterCommit = null,
+        Microsoft.Extensions.Logging.ILogger<InvoiceSubmissionPersister>? logger = null)
     {
-        var store = new Store { BeforeTransaction = beforeTransaction, AfterCommit = afterCommit, ProjectReads = true };
+        var store = new Store
+        {
+            BeforeTransaction = beforeTransaction,
+            AfterCommit = afterCommit,
+            ProjectReads = true,
+            Logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<InvoiceSubmissionPersister>.Instance,
+        };
         store.Submission[InvoiceSubmissionService.ResubmissionOfColumn] = new EntityReference("sprk_invoicesubmission", EarlierSubmission);
         store.OtherSubmissions[EarlierSubmission] = new Entity("sprk_invoicesubmission", EarlierSubmission)
         {
@@ -51,6 +59,8 @@ public partial class InvoiceSubmissionPersisterTests
     }
 
     private static string IndexKey(Guid invoiceId, long version) => $"invoice-index-{invoiceId:N}-v{version}";
+
+    private static string RollupKey(Guid invoiceId, long version) => $"invoice-rollup-{invoiceId:N}-v{version}";
 
     private static void NothingWritten(Store store)
     {
@@ -88,6 +98,7 @@ public partial class InvoiceSubmissionPersisterTests
         var job = store.Index.Sent.Should().ContainSingle().Subject;
         job.JobType.Should().Be(InvoiceIndexingJobHandler.JobTypeName);
         job.IdempotencyKey.Should().Be(IndexKey(OldInvoiceId, OldVersion), "keyed to the version the close replaced");
+        store.Index.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-rollup-{OldInvoiceId:N}-v{OldVersion}", "the old invoice's parents follow its Superseded move");
     }
 
     [Fact(DisplayName = "097c: a New submission is unchanged - 104's automatic link to a Returned to Firm predecessor, no read of any old invoice, no close, no re-index")]
@@ -371,6 +382,11 @@ public partial class InvoiceSubmissionPersisterTests
         reopen.Target.RowVersion.Should().Be((OldVersion + 1).ToString(), "the version the supersede left");
         store.Index.Sent.Select(j => j.IdempotencyKey).Should().Equal(
             [IndexKey(OldInvoiceId, OldVersion), IndexKey(OldInvoiceId, OldVersion + 1)], "the commit's close and the undo's reopen each re-index, under their own version");
+
+        // Task 203: the undo's reopen also schedules the old invoice's parent roll-up (the reopened invoice counts again), under the same version key.
+        store.Index.RollupSent.Select(j => j.IdempotencyKey).Should().Equal(
+            [RollupKey(OldInvoiceId, OldVersion), RollupKey(OldInvoiceId, OldVersion + 1)], "the commit's close and the undo's reopen each roll up, under their own version");
+        store.Index.RollupSentImmediately.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "097c: an old invoice already In Review counts as done - the compensation run again writes nothing and completes")]

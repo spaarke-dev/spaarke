@@ -5,9 +5,13 @@ using Azure.Search.Documents.Indexes.Models;
 namespace Sprk.Bff.Api.Services.RecordMatching;
 
 /// <summary>
-/// Document model for Azure AI Search index.
-/// Represents a Dataverse record (Matter, Project, Invoice, etc.) in the search index.
+/// Read model of the records index: what record search and record matching read back for a Dataverse record (Matter, Project,
+/// Invoice, etc.).
 /// </summary>
+/// <remarks>
+/// Not a writer (GitHub #3655): rows are written only as <c>RecordSearchDocument</c> by <c>RecordSyncJob</c> and the admin re-sync.
+/// <c>contentVector</c> is not here: no reader uses it, and the index does not return it (<c>retrievable: false</c>).
+/// </remarks>
 public class SearchIndexDocument
 {
     /// <summary>
@@ -76,19 +80,21 @@ public class SearchIndexDocument
     public string? Keywords { get; set; }
 
     /// <summary>
-    /// Vector embedding for semantic/hybrid search.
-    /// Dimension 3072 for text-embedding-3-large model.
-    /// </summary>
-    [VectorSearchField(VectorSearchDimensions = 3072, VectorSearchProfileName = "default-vector-profile")]
-    [JsonPropertyName("contentVector")]
-    public IReadOnlyList<float>? ContentVector { get; set; }
-
-    /// <summary>
     /// Last modified timestamp from Dataverse.
     /// </summary>
     [SimpleField(IsFilterable = true, IsSortable = true)]
     [JsonPropertyName("lastModified")]
     public DateTimeOffset? LastModified { get; set; }
+
+    /// <summary>
+    /// Record id of the matter type (<c>sprk_mattertype</c>) of a matter or project; null for other record types or
+    /// when the record has no type. Backs the Matter Type filter of record search.
+    /// </summary>
+    /// <remarks>Omitted from JSON when null so a BFF writing this document does not fail an index that predates the field.</remarks>
+    [SimpleField(IsFilterable = true, IsFacetable = true)]
+    [JsonPropertyName("matterTypeId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MatterTypeId { get; set; }
 
     /// <summary>
     /// Original Dataverse record GUID.

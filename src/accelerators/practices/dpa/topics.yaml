@@ -14,8 +14,7 @@ topics:
   - id: dpa.processing-description
     title: Description of processing
     question: Are the subject matter, duration, nature, purpose, data types and data subjects described (Art. 28(3))?
-    look_for:
-      ['subject matter', 'nature and purpose', 'categories of personal data', 'categories of data subjects', 'Annex']
+    look_for: ['subject matter', 'nature and purpose', 'categories of personal data', 'categories of data subjects', 'Annex']
     sides: [controller, processor]
     default_priority: High
   - id: dpa.instructions

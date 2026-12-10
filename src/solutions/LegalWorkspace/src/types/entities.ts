@@ -63,51 +63,10 @@ export interface IEvent {
 }
 
 /**
- * Dataverse sprk_todo entity — first-class To Do entity (R3 FR-09, FR-11).
- *
- * Replaces the legacy `IEvent`-with-`sprk_todoflag` shape from R1/R2. Mirrors
- * `src/solutions/SpaarkeCore/entities/sprk_todo/entity-schema.md` and the
- * canonical `ITodo` in `src/solutions/SmartTodo/src/types/entities.ts`.
- *
- * statuscode semantics (per task 009):
- *   - 1          = Open       (statecode 0 / Active)
- *   - 659490001  = In Progress(statecode 0 / Active)
- *   - 2          = Completed  (statecode 1 / Inactive)
- *   - 659490002  = Dismissed  (statecode 1 / Inactive)
- *
- * sprk_todocolumn (per entity schema):
- *   - 100000000  = Today
- *   - 100000001  = Tomorrow
- *   - 100000002  = Future
+ * Dataverse sprk_todo entity — the one definition lives in `@spaarke/smart-todo-components` (`src/types/entities.ts`),
+ * which the SmartTodo Code Page uses too (#3122). Re-exported so this file's importers keep their path.
  */
-export interface ITodo {
-  sprk_todoid: string;
-  sprk_name: string;
-  sprk_description?: string;
-  sprk_notes?: string;
-  /** 0-100 native priority score on sprk_todo. */
-  sprk_priorityscore?: number;
-  /** 0-100 native effort score on sprk_todo. */
-  sprk_effortscore?: number;
-  sprk_duedate?: string;
-  sprk_completedon?: string;
-  /** Choice: 100000000=Today, 100000001=Tomorrow, 100000002=Future. */
-  sprk_todocolumn?: number;
-  /** Lock item in assigned Kanban column. */
-  sprk_todopinned?: boolean;
-  /** 0=Active, 1=Inactive. */
-  statecode?: number;
-  /** 1=Open, 659490001=In Progress, 2=Completed, 659490002=Dismissed. */
-  statuscode?: number;
-  /** Display name from statuscode (populated via formatted value mapping). */
-  statuscodeName?: string;
-  /** Display name from sprk_assignedto systemuser lookup (populated via formatted value mapping). */
-  assignedToName?: string;
-  _sprk_assignedto_value?: string;
-  _ownerid_value?: string;
-  createdon: string;
-  modifiedon: string;
-}
+export type { ITodo } from '@spaarke/smart-todo-components';
 
 /** Dataverse sprk_project entity */
 export interface IProject {
@@ -188,16 +147,6 @@ export interface IContact {
   sprk_contactid: string;
   sprk_name: string;
   sprk_email?: string;
-}
-
-/** Dataverse sprk_userpreference entity for storing user-specific settings. */
-export interface IUserPreference {
-  sprk_userpreferenceid: string;
-  sprk_preferencetype: number;   // Choice field discriminator
-  sprk_preferencevalue: string;  // JSON text
-  _sprk_user_value?: string;     // Lookup to systemuser
-  createdon: string;
-  modifiedon: string;
 }
 
 /** Generic lookup item for Dataverse reference table searches. */

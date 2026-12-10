@@ -317,7 +317,7 @@ public sealed class IncomingCommunicationProcessor
         }
 
         // ── Steps 3.7 + 3.8: the association and the OWNER, decided BEFORE the create (task 146) ─────────
-        var (decision, owner, filingFields) = await ResolveInboundFilingAsync(envelope, account, graphMessageId, ct);
+        var (decision, owner, filingFields, inquiryReply) = await ResolveInboundFilingAsync(envelope, account, graphMessageId, ct);
 
         // ── Step 4: Create sprk_communication record ─────────────────────────────
         // Direction = Incoming (100000000)
@@ -368,35 +368,8 @@ public sealed class IncomingCommunicationProcessor
             "Direction: Incoming, GraphMessageId: {GraphMessageId}",
             communicationId, graphMessageId);
 
-        // ── Step 4.5: Apply the association evaluated in step 3.7 (non-fatal) ──
-        // Only for an email that kept its creator (E1): one owned from its filing was created WITH the filing (task 146
-        // r2 — written separately, a failed write left a secure team's email filed under nothing, which nobody can see).
-        // The row was created with the owner this decision resolved, so this writes only the association fields, status
-        // and provenance — no reparent re-derivation is needed.
-        if (filingFields is null)
-        {
-            try
-            {
-                await _associationResolver.ApplyToNewRecordAsync(communicationId, decision, ct);
-            }
-            catch (Exception ex)
-            {
-                // Association resolution failure is non-fatal
-                _logger.LogWarning(
-                    ex,
-                    "Association resolution failed (non-fatal) | CommunicationId: {CommunicationId}, " +
-                    "GraphMessageId: {GraphMessageId}",
-                    communicationId, graphMessageId);
-            }
-        }
-
-        // ── Step 4.6: Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02) ──
-        // Runs AFTER association (4.5) so the resolver can anchor a new thread to the message's resolved
-        // regarding (ADR-024 reuse). Reuses the SAME In-Reply-To/References ancestry the ThreadContinuityRung
-        // walks (email strategy) to join the parent's thread or create a new one. Same shared seam the chat
-        // inbound path (MessagingIngestor) and the outbound send path (CommunicationService) call. A resolver
-        // failure MUST NOT fail capture — the record already exists (without sprk_communicationthread).
-        await ResolveThreadAndShareabilityAsync(communicationId, envelope, graphMessageId, ct);
+        // ── Steps 4.5 and 4.6 (with 4.6b) ──
+        await FileAndThreadNewRecordAsync(communicationId, envelope, graphMessageId, decision, filingFields, inquiryReply, ct);
 
         // ── Step 4.7: Participant index (task 050 / FR-08 / ADR-048) — best-effort, non-fatal + idempotent ──
         // Write one sprk_communicationparticipant row per (message × person/address × role {From,To,Cc}) so the
@@ -675,16 +648,20 @@ public sealed class IncomingCommunicationProcessor
     /// creator (E1). A failure to build them HOLDS the email like an undeterminable filing.
     /// </returns>
     internal async Task<(AssociationDecision Decision, Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Owner,
-            Dictionary<string, object>? FilingFields)>
+            Dictionary<string, object>? FilingFields, bool InquiryReply)>
         ResolveInboundFilingAsync(
             NormalizedMessage envelope, CommunicationAccount? account, string graphMessageId, CancellationToken ct)
     {
         AssociationDecision decision;
+        bool inquiryReply;
         Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext ownershipContext;
         try
         {
             decision = await _associationResolver.EvaluateAsync(
                 envelope, new AssociationContext { Account = account }, ct);
+            // Ontology task 176 (D-216): a reply filed to an INQUIRY is filed under its matter too — before the owner is
+            // asked, so a matter that became secure owns it. A read that fails throws here and the email is HELD.
+            (decision, inquiryReply) = await FileInquiryReplyUnderItsMatterAsync(decision, graphMessageId, ct);
             ownershipContext = await _associationResolver.OwnershipContextForNewRecordAsync(decision, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -710,12 +687,12 @@ public sealed class IncomingCommunicationProcessor
 
         if (!owner.IsOwned)
         {
-            return (decision, owner, null);
+            return (decision, owner, null, inquiryReply);
         }
 
         try
         {
-            return (decision, owner, await _associationResolver.BuildNewRecordFieldsAsync(decision, ct));
+            return (decision, owner, await _associationResolver.BuildNewRecordFieldsAsync(decision, ct), inquiryReply);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -734,12 +711,160 @@ public sealed class IncomingCommunicationProcessor
     }
 
     /// <summary>
+    /// Ontology task 176 (D-216): when <paramref name="decision"/> files the email to a service request that is an INQUIRY
+    /// (<c>sprk_direction</c> = Outbound, written by <c>BudgetInquiryExecutor</c>), the inquiry's matter is added to its regarding
+    /// writes, so the reply sits under the matter (its thread, its owner, its access) beside the inquiry.
+    /// </summary>
+    /// <remarks>
+    /// Fail closed, presence-aware: the request is read live; a fault (including the column being absent from the environment)
+    /// or a null row THROWS, which the caller holds as <see cref="RecordOwnerRefusal.ParentUndetermined"/> — never a row filed
+    /// to the request alone. A row read with no matter (an explicit null; the SDK omits null columns), a request that is not an
+    /// inquiry, an Ambiguous decision or a decision that already names a matter files as today. Ids only in logs.
+    /// </remarks>
+    /// <returns>The decision to file, and whether the email is a reply to an inquiry with a matter (step 4.6b keeps such a reply
+    /// internal-only).</returns>
+    private async Task<(AssociationDecision Decision, bool InquiryReply)> FileInquiryReplyUnderItsMatterAsync(
+        AssociationDecision decision, string graphMessageId, CancellationToken ct)
+    {
+        if (decision.Status == AssociationStatusCodes.Ambiguous
+            || !decision.RegardingWrites.TryGetValue(InquiryRequestLookup, out var serviceRequest)
+            || serviceRequest.Id == Guid.Empty)
+        {
+            return (decision, false);
+        }
+
+        var row = await _genericEntityService.RetrieveAsync(
+                InquiryRequestEntity, serviceRequest.Id, [InquiryDirectionColumn, InquiryMatterLookup], ct)
+            ?? throw new InvalidOperationException(
+                "The service request the email is filed to returned no row, so whether it is an inquiry with a matter is unknown.");
+
+        if (row.GetAttributeValue<OptionSetValue>(InquiryDirectionColumn)?.Value
+            != Sprk.Bff.Api.Services.Signals.Actions.BudgetInquiryExecutor.DirectionOutbound)
+        {
+            return (decision, false);
+        }
+
+        if (!row.Attributes.TryGetValue(InquiryMatterLookup, out var value)
+            || value is not EntityReference { Id: var matterId }
+            || matterId == Guid.Empty)
+        {
+            return (decision, false);
+        }
+
+        if (decision.RegardingWrites.TryGetValue(InquiryMatterLookup, out var filed))
+        {
+            if (filed.Id != matterId)
+            {
+                _logger.LogWarning(
+                    "Reply to inquiry {ServiceRequestId} is already filed to matter {FiledMatterId}, not the inquiry's matter "
+                    + "{InquiryMatterId}; its filing is kept | GraphMessageId: {GraphMessageId}",
+                    serviceRequest.Id, filed.Id, matterId, graphMessageId);
+            }
+
+            // Review round 2, item 4: the service request stays the denormalized primary, as on the send.
+            return (decision with { PrimaryRegardingField = InquiryRequestLookup }, true);
+        }
+
+        var writes = new Dictionary<string, EntityReference>(decision.RegardingWrites, StringComparer.OrdinalIgnoreCase)
+        {
+            [InquiryMatterLookup] = new EntityReference("sprk_matter", matterId),
+        };
+
+        // Review round 2, item 6: the matter the reply is now filed under is listed with what it is filed under, so the review
+        // surface (which reads per-candidate "written") shows it. Deterministic: it is the inquiry's own matter, read live.
+        var matterCandidate = new CandidateTrace
+        {
+            Field = InquiryMatterLookup,
+            TargetEntity = "sprk_matter",
+            TargetId = matterId.ToString("D"),
+            ReinforcedConfidence = 1.0,
+            DeterministicConfidence = 1.0,
+            Written = true,
+            Conflict = false,
+            Contributors =
+            [
+                new ContributorTrace
+                {
+                    Rung = InquiryMatterContributor,
+                    Confidence = 1.0,
+                    Provenance = $"the matter of inquiry {serviceRequest.Id:D} (D-216)",
+                },
+            ],
+        };
+
+        _logger.LogInformation(
+            "Reply to inquiry {ServiceRequestId} is filed under its matter {MatterId} too (D-216) | GraphMessageId: {GraphMessageId}",
+            serviceRequest.Id, matterId, graphMessageId);
+        return (decision with
+        {
+            RegardingWrites = writes,
+            // Review round 2, item 4: the service request stays the denormalized primary (sprk_regardingrecordid / name /
+            // type), as on the send; the matter is the extra typed lookup. Not a reorder of the global priority list.
+            PrimaryRegardingField = InquiryRequestLookup,
+            Provenance = decision.Provenance with { Candidates = [.. decision.Provenance.Candidates, matterCandidate] },
+        }, true);
+    }
+
+    /// <summary>The provenance contributor name for the matter a reply to an inquiry is filed under (review round 2, item 6).</summary>
+    internal const string InquiryMatterContributor = "InquiryMatter";
+
+    private const string InquiryRequestEntity = "sprk_servicerequest";
+    private const string InquiryRequestLookup = "sprk_regardingservicerequest";
+    private const string InquiryMatterLookup = "sprk_regardingmatter";
+    private const string InquiryDirectionColumn = "sprk_direction";
+
+    /// <summary>
+    /// Steps 4.5 and 4.6 (with 4.6b) for a newly created inbound row, exactly as <see cref="ProcessAsync"/> runs them after
+    /// the create: the association evaluated in step 3.7, then the thread and the internal-only floor. <c>internal</c> so a
+    /// test composes it with the real <see cref="ResolveInboundFilingAsync"/> (ontology task 176, review round 2 item 1): the
+    /// inquiry-reply flag that keeps the reply internal-only travels from the filing to step 4.6b only through here.
+    /// </summary>
+    internal async Task FileAndThreadNewRecordAsync(
+        Guid communicationId, NormalizedMessage envelope, string graphMessageId, AssociationDecision decision,
+        Dictionary<string, object>? filingFields, bool inquiryReply, CancellationToken ct)
+    {
+        // ── Step 4.5: Apply the association evaluated in step 3.7 (non-fatal) ──
+        // Only for an email that kept its creator (E1): one owned from its filing was created WITH the filing (task 146
+        // r2 — written separately, a failed write left a secure team's email filed under nothing, which nobody can see).
+        // The row was created filed to nothing, so the decision writes the regarding pair onto an empty row: a pair move, which
+        // the email-document mirror routes through RecordOwnershipResolver.ReparentAsync (task 158 part 3f): the owner is
+        // re-decided from the new primary record and the step after a re-file runs (ApplyToNewRecordAsync).
+        if (filingFields is null)
+        {
+            try
+            {
+                await _associationResolver.ApplyToNewRecordAsync(communicationId, decision, ct);
+            }
+            catch (Exception ex)
+            {
+                // Non-fatal: the email exists. Task 158 fix round 2 (item 7): logged at Error, because a refused or failed owner
+                // move leaves a new email unfiled or owned by its creator rather than by its primary record's unit. Ids only:
+                // the communication's.
+                _logger.LogError(
+                    ex,
+                    "Association of new communication {CommunicationId} failed (non-fatal); it is not filed as decided.",
+                    communicationId);
+            }
+        }
+
+        // ── Step 4.6: Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02) ──
+        // Runs AFTER association (4.5) so the resolver can anchor a new thread to the message's resolved
+        // regarding (ADR-024 reuse). Reuses the SAME In-Reply-To/References ancestry the ThreadContinuityRung
+        // walks (email strategy) to join the parent's thread or create a new one. Same shared seam the chat
+        // inbound path (MessagingIngestor) and the outbound send path (CommunicationService) call. A resolver
+        // failure MUST NOT fail capture — the record already exists (without sprk_communicationthread).
+        await ResolveThreadAndShareabilityAsync(communicationId, envelope, graphMessageId, ct, keepInternalOnly: inquiryReply);
+    }
+
+    /// <summary>
     /// Steps 4.6 and 4.6b: resolves the email's thread (best-effort, non-fatal) and then lowers
     /// <c>sprk_isinternalonly</c> (written <c>true</c> at create) where the thread and the parent allow it. <c>internal</c>
-    /// so the writer tests drive it from an envelope (task 065 fix round 3).
+    /// so the writer tests drive it from an envelope (task 065 fix round 3). Ontology task 176 (D-216): a reply to an inquiry
+    /// (<paramref name="keepInternalOnly"/>) is never lowered.
     /// </summary>
     internal async Task ResolveThreadAndShareabilityAsync(
-        Guid communicationId, NormalizedMessage envelope, string graphMessageId, CancellationToken ct)
+        Guid communicationId, NormalizedMessage envelope, string graphMessageId, CancellationToken ct,
+        bool keepInternalOnly = false)
     {
         Guid? resolvedThreadId = null;
         if (_threadResolver is not null)
@@ -753,6 +878,9 @@ public sealed class IncomingCommunicationProcessor
                         ChannelType = CommunicationType.Email,
                         Direction = CommunicationDirection.Incoming,
                         Message = envelope,
+                        // Ontology task 176 (D-216): a reply to an inquiry that CREATES its thread creates it Private. A join
+                        // leaves the thread as it is; the reply stays internal-only below either way.
+                        CreatePrivate = keepInternalOnly,
                     },
                     ct);
             }
@@ -774,7 +902,13 @@ public sealed class IncomingCommunicationProcessor
         // Cancellation is caught here, like MessagingIngestor does (fix round 5): the row exists, so it stays internal-only
         // (true) and processing completes. Letting it escape made the retry dedup on the Graph message id and return early,
         // and nothing would ever lower the row.
-        if (resolvedThreadId is not null)
+        if (resolvedThreadId is not null && keepInternalOnly)
+        {
+            _logger.LogInformation(
+                "Reply to an inquiry stays internal-only (D-216) | CommunicationId: {CommunicationId}, GraphMessageId: {GraphMessageId}",
+                communicationId, graphMessageId);
+        }
+        else if (resolvedThreadId is not null)
         {
             try
             {
@@ -1075,7 +1209,11 @@ public sealed class IncomingCommunicationProcessor
         return fileAttachments;
     }
 
-    private async Task ProcessIncomingAttachmentsAsync(
+    /// <summary>
+    /// Uploads the message's file attachments and creates their <c>sprk_document</c> and <c>sprk_communicationattachment</c>
+    /// rows. Internal (not private) so the test assembly runs the real loop (InternalsVisibleTo), as task 145's same-name test does.
+    /// </summary>
+    internal async Task ProcessIncomingAttachmentsAsync(
         IList<Attachment> graphAttachments, string mailboxEmail, string graphMessageId,
         Guid communicationId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
@@ -1158,6 +1296,18 @@ public sealed class IncomingCommunicationProcessor
             return;
         }
 
+        // Task 145 (D2): the names already taken under this communication's id, so two attachments of one email that share a name
+        // are stored apart (SpeUploadPath.UniqueFileName, the outbound archive's rule). Graph returns a message's attachments in the
+        // same order every time, so a retry of this message writes the same names again.
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Task 146: how many of the email's attachments carry each own name (case-insensitive, as the stored names are kept
+        // apart), so a repeated name's document carries its stored file's " (n)" and a name that occurs once keeps its own.
+        var ownNameCounts = fileAttachments
+            .Where(a => !string.IsNullOrEmpty(a.Name))
+            .GroupBy(a => a.Name!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
         foreach (var attachment in fileAttachments)
         {
             var fileName = attachment.Name ?? $"attachment_{processedCount + 1}";
@@ -1188,7 +1338,15 @@ public sealed class IncomingCommunicationProcessor
                 // '/' in an attachment name would make Graph create that folder inside the container, so an
                 // inbound email could mint folders in a customer's SPE container by naming an attachment
                 // "a/b.pdf". Folding the id in front does not protect it.
-                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(fileName)}";
+                // Task 145 (D2): two different attachments of one email with the same name used to share this path, so the second
+                // replaced the first. A repeated name now gets " (n)" (a name that occurs once keeps exactly this path).
+                var storedName = SpeUploadPath.UniqueFileName(SpeUploadPath.SanitizeFileName(fileName), usedNames);
+                var spePath = $"{communicationId:N}_{SpeUploadPath.SanitizeFileName(storedName)}"; // re-sanitizing is a no-op; the flat-path guard reads it here
+                // Task 146 (owner 2026-11-30): the second document of a repeated name is "exhibit1 (2).pdf" — its stored file's
+                // " (n)" on the attachment's own name. sprk_filename and the attachment record keep the own name.
+                // Review F1-b: a suffixed name past the 200-character column is not written (truncating would cut the suffix).
+                var documentName = SpeUploadPath.AttachmentDocumentName(
+                    fileName, storedName, ownNameCounts.TryGetValue(fileName, out var occurrences) && occurrences > 1, maxLength: 200);
                 using var stream = new MemoryStream(attachment.ContentBytes!);
                 var fileHandle = await speFileStore.UploadSmallAsync(driveId, spePath, stream, ct);
 
@@ -1198,7 +1356,7 @@ public sealed class IncomingCommunicationProcessor
                 {
                     var attachmentDoc = new DataverseEntity("sprk_document")
                     {
-                        ["sprk_documentname"] = TruncateTo(fileName, 200),
+                        ["sprk_documentname"] = TruncateTo(documentName, 200),
                         ["sprk_filename"] = fileName, // AI analyzer reads this for file type detection
                         ["sprk_documenttype"] = new OptionSetValue(100000006), // Email
                         ["sprk_sourcetype"] = new OptionSetValue(659490004), // Email Attachment
@@ -1207,9 +1365,10 @@ public sealed class IncomingCommunicationProcessor
                         [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = fileHandle.Id, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
                         ["sprk_graphdriveid"] = driveId,
                     };
-                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication
+                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication (kept when it is not filed below)
 
-                    attachmentDocumentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                    // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+                    attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);
 
                     _logger.LogInformation(
                         "Created sprk_document for inbound attachment | DocumentId: {DocumentId}, FileName: {FileName}, CommunicationId: {CommunicationId}",
@@ -1371,7 +1530,7 @@ public sealed class IncomingCommunicationProcessor
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.
     /// Follows the same pattern as CommunicationService.ArchiveToSpeAsync.
     /// </summary>
-    private async Task ArchiveEmlAsync(
+    internal async Task ArchiveEmlAsync(
         Message message, string mailboxEmail, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
@@ -1411,7 +1570,8 @@ public sealed class IncomingCommunicationProcessor
         // Create sprk_document record linking to the archived file
         var document = ArchivedEmlDocument(message, emlResult.FileName, communicationId, fileHandle?.Id, driveId, owner);
 
-        var documentId = await _genericEntityService.CreateAsync(document, ct);
+        // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+        var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);
 
         _logger.LogInformation(
             "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, " +
@@ -1435,6 +1595,27 @@ public sealed class IncomingCommunicationProcessor
             }
             await EnqueueRagIndexingAsync(driveId, fileHandle.Id, documentId, emlResult.FileName, communicationId, parentEntity, ct);
         }
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 round 4b (uac-r2 create-path conditions 1-6, Q1/Q2): an inbound email document — an
+    /// attachment (step 5) or the archived <c>.eml</c> (step 6) — is created through THE create-time helper
+    /// (<see cref="EmailDocumentFilingMirror.CreateFiling"/>), which reads C as steps 4 and 4.5 left it: a Resolved email's
+    /// document is created filed like it (filing, the resolver's owner for the document and its Access Permission in the one
+    /// create); otherwise it is created as built (owned like C), and an undecidable filing marks C for the retry. App-only, no
+    /// person. Never throws for the filing; only the create itself can.
+    /// </summary>
+    private async Task<Guid> CreateEmailDocumentAsync(
+        IServiceScope scope, DataverseEntity document, Guid communicationId, CancellationToken ct)
+    {
+        var filing = new EmailDocumentFilingMirror.CreateFiling(
+            _ownership, scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>(),
+            _genericEntityService, _logger,
+            scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>(), // round 5b item 6
+            scope.ServiceProvider.GetService<EmailDocumentFilingMirror>()); // round 6 item 1: un-file after an un-confirm
+        var result = await filing.CreateAsync(
+            document, communicationId, current: null, requestedBy: null, ct).ConfigureAwait(false);
+        return result.DocumentId;
     }
 
     /// <summary>
@@ -1511,7 +1692,7 @@ public sealed class IncomingCommunicationProcessor
     /// Enqueues an AppOnlyDocumentAnalysis job for a document record (best-effort).
     /// Mirrors CommunicationService.EnqueueDocumentAnalysisAsync for inbound parity.
     /// </summary>
-    private async Task EnqueueDocumentAnalysisAsync(Guid documentId, Guid communicationId, CancellationToken ct)
+    internal async Task EnqueueDocumentAnalysisAsync(Guid documentId, Guid communicationId, CancellationToken ct)
     {
         try
         {
@@ -1521,9 +1702,9 @@ public sealed class IncomingCommunicationProcessor
                 JobType = AppOnlyDocumentAnalysisJobHandler.JobTypeName,
                 SubjectId = documentId.ToString(),
                 CorrelationId = communicationId.ToString("N"),
-                IdempotencyKey = $"DocAnalysis:{documentId}",
+                IdempotencyKey = AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey(documentId),
                 Attempt = 1,
-                MaxAttempts = 2,
+                MaxAttempts = 3,
                 CreatedAt = DateTimeOffset.UtcNow,
                 Payload = JsonDocument.Parse(JsonSerializer.Serialize(new
                 {

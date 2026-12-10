@@ -5,7 +5,7 @@ techStack: [all]
 appliesTo: ["**/*.cs", "**/*.ts", "**/*.tsx", "post-task", "pre-commit"]
 alwaysApply: false
 exemplar: tests/Spaarke.ArchTests/
-last-reviewed: 2026-05-16
+last-reviewed: 2026-12-09
 ---
 
 # ADR Check
@@ -61,7 +61,7 @@ Quick reference of key constraints:
 | ADR | Key Constraint | Check For |
 |-----|----------------|-----------|
 | ADR-001 | BFF endpoints in Minimal API; no Functions / Durable Task inside the BFF | `[Function]`/`[FunctionName]`/`[HttpTrigger]` inside `Sprk.Bff.Api`; Functions or `DurableTask` packages in the BFF csproj; Functions duplicating BFF auth/correlation |
-| ADR-052 | Where background work runs — decided per workload (BFF / Functions / Container Apps Jobs) | Background work with no host decision in the Placement Justification; a new hand-rolled timer `BackgroundService`; a Functions project outside `src/server/functions/`, referencing `Sprk.Bff.Api`, or using MSAL confidential-client / OBO |
+| ADR-052 | Where background work runs — decided per workload (BFF / Functions / Container Apps Jobs) | Background work with no host decision in the Placement Justification; a new hand-rolled timer `BackgroundService`; a Functions project outside `src/server/functions/<Name>/`, referencing `Sprk.Bff.Api`, or using MSAL confidential-client / OBO |
 | ADR-002 | No plugins; invariants server-side | Any `IPlugin`/plugin project; invariant enforced only in client wizard (WP-2); invariant table written via `Xrm.WebApi` (WP-3); fail-open security (WP-6) |
 | ADR-006 | PCF over webresources | New `.js` files in webresources |
 | ADR-007 | Graph isolation | `Microsoft.Graph` outside Infrastructure |
@@ -301,10 +301,9 @@ This skill performs **local** ADR validation. The same checks run in CI via GitH
 
 ### CI Pipeline ADR Checks
 
-The CI Router runs the ADR tests twice:
+The CI Router runs the full `tests/Spaarke.ArchTests` suite once per PR, in **Tier 1 `arch-tests`** (`ci-tier1-blocking.yml`, blocking). A failure fails the required `Router` check.
 
-- **Tier 1 `arch-tests`** (`ci-tier1-blocking.yml`, blocking): the full `tests/Spaarke.ArchTests` suite. A failure fails the required `Router` check.
-- **Tier 2 `adr-compliance`** (`ci-tier2-advisory.yml`, advisory): reported in the single "Tier 2 Advisory Report" PR comment.
+Tier 2's `adr-compliance` job (`ci-tier2-advisory.yml`) ran the same suite a second time, advisory; since 2026-12-09 the Router skips it (#4011), and the "Tier 2 Advisory Report" row points at Tier 1. Locally, the Stop hook (`scripts/quality/task-quality-gate.sh`, Gate 4) runs the full suite after any C# change.
 
 (The legacy `sdap-ci.yml` `code-quality` job and its `adr-pr-comment` were retired 2026-10-14.)
 

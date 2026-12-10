@@ -224,8 +224,11 @@ describe("WorkspaceGrid launch sites — the generic section-card launcher (Get 
 });
 
 describe("WorkspaceGrid launch sites — Upload Documents", () => {
-  const expectedEnvelope = (theme: string) =>
-    encodeURIComponent(`parentEntityType=sprk_document&parentEntityId=&parentEntityName=&theme=${theme}&${bffParam}`);
+  // No theme parameter: the upload wizard reads the stored Spaarke theme itself
+  // (useWizardPageBootstrap, spaarke-mda-darkmode-theme-r3 task 030).
+  const expectedEnvelope = encodeURIComponent(
+    `parentEntityType=sprk_document&parentEntityId=&parentEntityName=&${bffParam}`,
+  );
 
   it("opens in-app with the once-encoded envelope the code page and the renderer both decode", async () => {
     const opener = registerHost();
@@ -237,7 +240,7 @@ describe("WorkspaceGrid launch sites — Upload Documents", () => {
 
     expect(opener).toHaveBeenCalledTimes(1);
     expect(opener.mock.calls[0][0].webresourceName).toBe("sprk_documentuploadwizard");
-    expect(opener.mock.calls[0][0].data).toBe(expectedEnvelope("light"));
+    expect(opener.mock.calls[0][0].data).toBe(expectedEnvelope);
     expect(navigateTo).not.toHaveBeenCalled();
   });
 
@@ -267,7 +270,7 @@ describe("WorkspaceGrid launch sites — Upload Documents", () => {
     expect(navigateTo.mock.calls[0][0]).toEqual({
       pageType: "webresource",
       webresourceName: "sprk_documentuploadwizard",
-      data: expectedEnvelope("light"),
+      data: expectedEnvelope,
     });
     expect(navigateTo.mock.calls[0][1]).toMatchObject({ target: 2 });
     expect(navigateTo.mock.calls[0][1]).not.toHaveProperty("title");

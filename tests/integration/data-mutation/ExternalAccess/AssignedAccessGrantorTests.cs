@@ -123,7 +123,7 @@ public sealed class AssignedAccessGrantorTests : TypedToolHandlerTestFixture
 
     private DataverseCreateRecordHandler ChatHandler(Mock<IDataverseUserClient> dataverse, Mock<IFieldMappingDataverseService> appOnly) =>
         new(dataverse.Object, CreateLogger<DataverseCreateRecordHandler>(),
-            new Sprk.Bff.Api.Api.Agent.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
+            new Sprk.Bff.Api.Services.Ai.Handoff.HandoffUrlBuilder("https://spaarkedev1.crm.dynamics.com"),
             new RecordOwnershipResolverDouble(),
             IdentityNormalizationFixtures.NoLinkedContact(),
             Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(
@@ -146,7 +146,8 @@ public sealed class AssignedAccessGrantorTests : TypedToolHandlerTestFixture
 
         var result = await handler.ExecuteChatAsync(
             BuildChatInvocationContext(toolArgumentsJson: $$$"""{"tablename":"{{{table}}}","item":{"{{{nameColumn}}}":"New"}}""")
-                with { UserId = _callerOid.ToString("D") },
+                with
+            { UserId = _callerOid.ToString("D") },
             BuildAnalysisTool(handlerClass: nameof(DataverseCreateRecordHandler), name: "SYS-Dataverse Create Record"),
             CancellationToken.None);
 

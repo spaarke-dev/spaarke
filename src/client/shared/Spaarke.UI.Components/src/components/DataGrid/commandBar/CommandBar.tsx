@@ -56,6 +56,9 @@ import {
   DialogContent,
   DialogActions,
   FluentProvider,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
   Spinner,
   Text,
   Tooltip,
@@ -74,6 +77,7 @@ import {
   Column20Regular,
   Filter20Regular,
   MoreHorizontal20Regular,
+  Dismiss16Regular,
 } from '@fluentui/react-icons';
 
 import { dataGridTokens } from '../tokens';
@@ -86,6 +90,7 @@ import {
   type DefaultHandlerContext,
 } from './defaults';
 import { getCommandHandler } from './registry';
+import type { ExportCellText } from './csvExport';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -105,6 +110,39 @@ const DEFAULT_INLINE_LIMIT = 2;
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * A command supplied by the HOST of the grid (not by the `sprk_gridconfiguration` record). The host
+ * owns what the command does; the grid only places and renders it. Generic by design: no entity
+ * names, no Xrm, no data access.
+ *
+ * Placement (fixed rule): host commands come FIRST in the effective item list, in the order
+ * supplied, ahead of the configured and built-in items. They then follow the ordinary `inlineLimit`
+ * rule: the first `inlineLimit` items are inline buttons, the rest are in the `...` overflow menu.
+ * So a host command is inline unless the host supplies more of them than the limit.
+ *
+ * Collisions: a host command NEVER replaces a configured or built-in item (a built-in such as
+ * `delete-selected` carries its own confirmation and selection gating, which a host must not bypass).
+ * A host command whose `id` equals the `id` of a configured item, or of ANY built-in action
+ * (`refresh`, `delete-selected`, `create-form`, `export-excel`, `edit-columns`, `edit-filters`, whether
+ * or not it is shown), is SKIPPED (not rendered) and a `console.warn` names the id. Choose an id of
+ * your own. Among host commands with the same `id`, the first wins.
+ *
+ * Appearance: like every item in this bar, a host command is a subtle button; there is no primary
+ * call-to-action here (see `renderInlineButton`).
+ */
+export interface DataGridHostCommand {
+  /** Stable, unique command id. Passed to `onCommandInvoke` and used as the React key. */
+  id: string;
+  /** Visible label (also the accessible name and tooltip). */
+  label: string;
+  /** Optional icon element (for example a Fluent icon). Absent: text only. */
+  icon?: React.ReactElement;
+  /** Invoked when the user activates the command. An error it throws is logged, not rethrown. */
+  onInvoke: () => void | Promise<void>;
+  /** Render the command disabled. Default false. */
+  disabled?: boolean;
+}
+
+/**
  * Props for {@link CommandBar}.
  *
  * The grid passes `entityName`, `selectedIds`, `records`, `columns`, `currentView`,
@@ -115,6 +153,12 @@ const DEFAULT_INLINE_LIMIT = 2;
 export interface CommandBarProps {
   /** Resolved `commandBar` slice from the grid configuration. */
   config: CommandBarConfig;
+  /**
+   * Optional commands the HOST adds to the bar (see {@link DataGridHostCommand} for placement and
+   * collision rules). Absent or empty: the bar is exactly what the configuration and built-ins give.
+   * Pass a referentially stable array (`useMemo`) so the item list is not rebuilt every render.
+   */
+  hostCommands?: ReadonlyArray<DataGridHostCommand>;
   /** Logical name of the entity (`'sprk_event'`, `'account'`). */
   entityName: string;
   /** Currently-selected primary id values. */
@@ -123,6 +167,11 @@ export interface CommandBarProps {
   records: ReadonlyArray<Record<string, unknown>>;
   /** Visible columns — used by `export-excel`. */
   columns: ReadonlyArray<ResolvedColumn>;
+  /**
+   * Optional: the text `export-excel` writes for a cell, or `undefined` to keep the default formatting of the raw
+   * value. The grid passes one so a Money cell exports what it displays. Pass a stable function. Absent = unchanged.
+   */
+  exportCellText?: ExportCellText;
   /** Display name of the active savedquery / configjson title. */
   currentView: string;
   /** Trigger a hard refresh of the grid. */
@@ -147,6 +196,13 @@ export interface CommandBarProps {
    */
   onCreateNew?: () => void;
   /**
+   * Built-in actions this HOST does not offer, whatever the configuration says. Each one is removed from the bar
+   * (configured or auto-added). Use it when a host supplies its own replacement through `hostCommands`, e.g. the
+   * communications grid hides `create-form` (the OOB form) and adds "New Email" and "New Message" (#2908). The ids
+   * stay reserved: a host command still cannot take a built-in id. Absent or empty: no change.
+   */
+  hiddenBuiltInCommands?: ReadonlyArray<CommandBarAction>;
+  /**
    * Number of items rendered as inline subtle buttons before the overflow `…` menu.
    * Defaults to 2 to match Power Apps OOB (Refresh + Delete inline; rest in overflow).
    * Set to 0 to push EVERYTHING into the overflow menu.
@@ -161,6 +217,20 @@ export interface CommandBarProps {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const useStyles = makeStyles({
+  // The toolbar plus, when a command fails, its error banner underneath. With no error it holds only the toolbar.
+  // It must not shrink in a narrow header (in the header flex band only the view name gives way, with an ellipsis, so
+  // the toolbar is never drawn over it), and `flex-end` keeps the toolbar at its own width when the error bar is wider.
+  wrapper: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    rowGap: tokens.spacingVerticalXS,
+    flexShrink: 0,
+  },
+  // The error bar is capped; a longer message wraps inside it rather than widening the wrapper (and so the header).
+  errorBar: {
+    maxWidth: '28rem',
+  },
   root: {
     display: 'flex',
     alignItems: 'center',
@@ -269,7 +339,62 @@ function makeDefaultItem(action: CommandBarAction): CommandBarItem {
   };
 }
 
-function buildEffectiveItems(config: CommandBarConfig): CommandBarItem[] {
+/** A bar item: a configured/built-in item, or a host command carried alongside its schema-shaped item. */
+type EffectiveItem = CommandBarItem & { hostCommand?: DataGridHostCommand };
+
+function buildEffectiveItems(
+  config: CommandBarConfig,
+  hostCommands?: ReadonlyArray<DataGridHostCommand>,
+  hiddenBuiltInCommands?: ReadonlyArray<CommandBarAction>
+): EffectiveItem[] {
+  // Only built-in actions can be hidden; a configured `custom` item is never removed by this list.
+  const hidden = new Set<string>((hiddenBuiltInCommands ?? []).filter(a => ALL_DEFAULT_ACTIONS.includes(a)));
+  const configured = buildConfiguredItems(config).filter(it => !hidden.has(it.action));
+  if (!hostCommands || hostCommands.length === 0) return configured;
+
+  // Host commands first, de-duplicated by id (first wins). A host id that collides with a configured item or any
+  // built-in id is skipped, never allowed to replace it (built-ins carry their own confirmation + selection gating).
+  const reserved = new Set<string>([...ALL_DEFAULT_ACTIONS, ...configured.map(it => it.id)]);
+  const hostItems: EffectiveItem[] = [];
+  const hostIds = new Set<string>();
+  for (const hc of hostCommands) {
+    if (reserved.has(hc.id)) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[CommandBar] Host command "${hc.id}" skipped: its id is already a configured or built-in command id. ` +
+          'Use an id of your own; a host command never replaces an existing command.'
+      );
+      continue;
+    }
+    if (hostIds.has(hc.id)) continue;
+    hostIds.add(hc.id);
+    hostItems.push({
+      id: hc.id,
+      label: hc.label,
+      icon: '',
+      action: 'custom',
+      appearance: 'subtle',
+      requiresSelection: false,
+      hostCommand: hc,
+    });
+  }
+  return [...hostItems, ...configured];
+}
+
+/**
+ * Whether the bar would draw anything: at least one configured / built-in / host command survives the same rules the
+ * bar applies. A grid whose host turns every default command off and supplies none has an empty bar; the grid then
+ * omits its header card instead of drawing an empty rounded band (D-32, #3009).
+ */
+export function commandBarHasItems(
+  config: CommandBarConfig,
+  hostCommands?: ReadonlyArray<DataGridHostCommand>,
+  hiddenBuiltInCommands?: ReadonlyArray<CommandBarAction>
+): boolean {
+  return buildEffectiveItems(config, hostCommands, hiddenBuiltInCommands).length > 0;
+}
+
+function buildConfiguredItems(config: CommandBarConfig): CommandBarItem[] {
   const explicitItems: CommandBarItem[] = [...(config.primary ?? []), ...(config.secondary ?? [])];
 
   // Determine which built-ins to add — by default ON, except `edit-columns` (off in R1).
@@ -310,16 +435,19 @@ function buildEffectiveItems(config: CommandBarConfig): CommandBarItem[] {
 export const CommandBar: React.FC<CommandBarProps> = props => {
   const {
     config,
+    hostCommands,
     entityName,
     selectedIds,
     records,
     columns,
+    exportCellText,
     currentView,
     refresh,
     parentContext,
     theme = webLightTheme,
     onCommandInvoke,
     onCreateNew,
+    hiddenBuiltInCommands,
     inlineLimit = DEFAULT_INLINE_LIMIT,
     className,
   } = props;
@@ -329,9 +457,15 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   // ── Dialog state for bulk-delete confirmation ────────────────────────────
   const [deleteDialogOpen, setDeleteDialogOpen] = React.useState<boolean>(false);
   const [isDeleting, setIsDeleting] = React.useState<boolean>(false);
+  // D-16 (#2823): what the user is told when a command handler or the bulk delete fails. One fixed sentence (the
+  // detail goes to the console, like the grid's other banners); null = nothing to show.
+  const [commandError, setCommandError] = React.useState<string | null>(null);
 
   // ── Build effective item list (defaults + configjson + showDefaultCommands) ─
-  const effectiveItems = React.useMemo(() => buildEffectiveItems(config), [config]);
+  const effectiveItems = React.useMemo(
+    () => buildEffectiveItems(config, hostCommands, hiddenBuiltInCommands),
+    [config, hostCommands, hiddenBuiltInCommands]
+  );
 
   // ── Partition: first inlineLimit go inline, rest go in the overflow menu ─
   // Clamp the limit so 0 / negative / too-large all behave intuitively.
@@ -346,11 +480,12 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
       selectedIds,
       records,
       columns,
+      exportCellText,
       currentView,
       refresh,
       parentContext,
     }),
-    [entityName, selectedIds, records, columns, currentView, refresh, parentContext]
+    [entityName, selectedIds, records, columns, exportCellText, currentView, refresh, parentContext]
   );
 
   // ── Resolve a handler for a given item ──────────────────────────────────
@@ -376,10 +511,24 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
 
   // ── Invocation flow — bulk delete short-circuits to Dialog ─────────────
   const invokeItem = React.useCallback(
-    async (item: CommandBarItem) => {
+    async (item: EffectiveItem) => {
       // Fire the host hook FIRST so observers see every click, including ones the
       // Dialog will then intercept.
       onCommandInvoke?.(item.id, selectedIds);
+
+      // A new command starts clean: the previous failure's banner no longer applies.
+      setCommandError(null);
+
+      // Host-supplied command: the host owns the behaviour; nothing else runs.
+      if (item.hostCommand) {
+        try {
+          await item.hostCommand.onInvoke();
+        } catch (err) {
+          // eslint-disable-next-line no-console, no-restricted-syntax -- documented DataGridHostCommand contract: the host owns its command's errors and their UI; the grid only logs so one bad command cannot break the toolbar
+          console.error(`[CommandBar] Host command "${item.id}" threw:`, err);
+        }
+        return;
+      }
 
       // `create-form` override: when the host supplies `onCreateNew`, route New
       // there and SUPPRESS the default OOB create-form handler entirely (the
@@ -403,6 +552,7 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
       } catch (err) {
         // eslint-disable-next-line no-console
         console.error(`[CommandBar] Handler for "${item.id}" threw:`, err);
+        setCommandError(`"${item.label}" could not be completed. Try again.`);
       }
     },
     [onCommandInvoke, onCreateNew, selectedIds, resolveHandler, handlerContext]
@@ -412,11 +562,16 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   const performBulkDelete = React.useCallback(async () => {
     const handler = DEFAULT_ACTION_HANDLERS['delete-selected'];
     setIsDeleting(true);
+    setCommandError(null);
     try {
       await handler(handlerContext);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[CommandBar] Bulk delete failed:', err);
+      // Some of the selected records may already be gone (the deletes run together), so say so and point at Refresh.
+      setCommandError(
+        'The selected records could not be deleted, or only some of them were. Refresh to see the current list.'
+      );
     } finally {
       setIsDeleting(false);
       setDeleteDialogOpen(false);
@@ -425,7 +580,8 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
 
   // ── Compute whether a given item is disabled based on selection requirement ─
   const isDisabled = React.useCallback(
-    (item: CommandBarItem): boolean => {
+    (item: EffectiveItem): boolean => {
+      if (item.hostCommand?.disabled) return true;
       if (item.requiresSelection === 'single') {
         return selectedIds.length !== 1;
       }
@@ -438,8 +594,8 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   );
 
   // ── Render a single inline subtle button (icon + Text label) ───────────
-  const renderInlineButton = (item: CommandBarItem): React.ReactNode => {
-    const icon = resolveIcon(item.icon);
+  const renderInlineButton = (item: EffectiveItem): React.ReactNode => {
+    const icon = item.hostCommand ? item.hostCommand.icon : resolveIcon(item.icon);
     const disabled = isDisabled(item);
     // OOB pattern: every inline button is subtle. We intentionally ignore
     // `item.appearance` here — primary blue CTA buttons are NOT part of the
@@ -492,7 +648,7 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
               {overflowItems.map(item => (
                 <MenuItem
                   key={item.id}
-                  icon={resolveIcon(item.icon)}
+                  icon={item.hostCommand ? item.hostCommand.icon : resolveIcon(item.icon)}
                   disabled={isDisabled(item)}
                   onClick={() => {
                     void invokeItem(item);
@@ -513,10 +669,30 @@ export const CommandBar: React.FC<CommandBarProps> = props => {
   const showDivider = inlineItems.length > 0 && overflowItems.length > 0;
 
   return (
-    <div className={mergeClasses(styles.root, className)} role="toolbar" aria-label="Grid actions">
-      {inlineItems.map(item => renderInlineButton(item))}
-      {showDivider ? <Divider vertical className={styles.divider} /> : null}
-      {renderOverflowMenu()}
+    <div className={styles.wrapper}>
+      <div className={mergeClasses(styles.root, className)} role="toolbar" aria-label="Grid actions">
+        {inlineItems.map(item => renderInlineButton(item))}
+        {showDivider ? <Divider vertical className={styles.divider} /> : null}
+        {renderOverflowMenu()}
+      </div>
+
+      {/* ── Command failure banner (D-16, #2823): under the toolbar, dismissible ─────────────── */}
+      {commandError && (
+        <MessageBar intent="error" role="alert" className={styles.errorBar} data-testid="commandbar-error">
+          <MessageBarBody>{commandError}</MessageBarBody>
+          <MessageBarActions
+            containerAction={
+              <Button
+                appearance="transparent"
+                size="small"
+                aria-label="Dismiss"
+                icon={<Dismiss16Regular />}
+                onClick={() => setCommandError(null)}
+              />
+            }
+          />
+        </MessageBar>
+      )}
 
       {/* ── Bulk-delete confirmation Dialog ─────────────────────────────── */}
       <Dialog

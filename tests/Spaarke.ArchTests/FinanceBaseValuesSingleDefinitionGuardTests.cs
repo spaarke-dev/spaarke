@@ -10,8 +10,8 @@ namespace Spaarke.ArchTests;
 /// would state a number the matter form does not show.
 /// </summary>
 /// <remarks>
-/// Enforced by: this source scan (CI and the Stop hook). The rollup's compute needs a live ServiceClient, so no unit test can observe
-/// which formula it calls; a scan of its source is the strongest mechanism that works. Controls: <see cref="TheDetector_FiresOnAPrivateCopy"/>
+/// Enforced by: this source scan (CI and the Stop hook); since task 165b-4 the three spend readers are also compared on one fixture
+/// (<c>SpendServerWrittenSourcesTests</c>, O6 parity), which observes the figures but not a private copy of the status set or formula. Controls: <see cref="TheDetector_FiresOnAPrivateCopy"/>
 /// and <see cref="TheDetector_StaysQuietOnTheSharedCall"/> prove the rule can fail and can pass.
 /// </remarks>
 public class FinanceBaseValuesSingleDefinitionGuardTests
@@ -48,7 +48,7 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
     private static string CodeOf(string relativePath)
     {
         var path = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", relativePath.Replace('/', Path.DirectorySeparatorChar));
-        return string.Join('\n', File.ReadAllLines(path)
+        return string.Join('\n', SourceScan.ReadLines(path)
             .Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal) && !l.TrimStart().StartsWith("*", StringComparison.Ordinal)));
     }
 
@@ -59,14 +59,134 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         Assert.True(Violations(CodeOf(relativePath)).Count == 0,
             relativePath + ": " + string.Join("; ", Violations(CodeOf(relativePath))));
 
-    // The AI tool handler totals spend from the rollup's own query, so it follows the same amount rule (D-130). It keeps its own
-    // utilization arithmetic (not in scope here), so only the amount rule is guarded for it.
+    // The AI tool handler totals spend with the same amount rule (D-130). It keeps its own utilization arithmetic (not in scope here), so
+    // only the amount rule is guarded for it. Task 165b-4: it reads the invoices through the shared counted reader (the approve-record
+    // filter) and sums them with SumSpend (SpendAmount per row).
     [Fact(DisplayName = "ebilling-r1 D-130: the financial calculation tool handler takes the spend amount from FinanceBaseValues, with no copy of the rule")]
     public void TheToolHandler_UsesTheSharedAmountRule()
     {
         var code = CodeOf("Services/Finance/Tools/FinancialCalculationToolHandler.cs");
         Assert.DoesNotMatch(AmountRuleSpelling, code);
-        Assert.Contains("FinanceBaseValues.SpendAmount(", code, StringComparison.Ordinal);
+        Assert.True(code.Contains("FinanceBaseValues.SpendAmount(", StringComparison.Ordinal) || code.Contains("FinanceBaseValues.SumSpend(", StringComparison.Ordinal),
+            "the tool sums with FinanceBaseValues.SpendAmount / SumSpend");
+        Assert.Contains("FinanceBaseValues.ReadCountedInvoicesAsync(", code, StringComparison.Ordinal);
+    }
+
+    // ebilling-r1 task 198 (ISS-063, #3832): the matter finance summary reports the rollup's counted spend. It reads the invoices through the
+    // shared counted reader and computes with the rollup's own figures, and keeps no copy of the status set, the formula or the held
+    // predicate. Its recent-invoices listing names the billed total (AmountColumnBaseline), so the amount-rule check is not applied to it.
+    // It no longer reads the retired spend snapshot or spend signal tables.
+    [Fact(DisplayName = "ebilling-r1 198: the finance summary reads counted spend through the shared reader and the rollup's figures, with no copy and no snapshot read")]
+    public void TheFinanceSummary_UsesTheSharedCountedReader_AndReadsNoSnapshot()
+    {
+        var code = CodeOf("Services/Finance/FinanceSummaryService.cs");
+        Assert.Contains("FinanceBaseValues.ReadCountedInvoicesAsync(", code, StringComparison.Ordinal);
+        Assert.Contains("FinanceRollupService.ComputeSpendFigures(", code, StringComparison.Ordinal);
+        Assert.Contains("FinanceRollupService.QueryBudgetAsync(", code, StringComparison.Ordinal);
+        var violations = Violations(code).Where(v => !v.StartsWith("names an invoice amount column", StringComparison.Ordinal)).ToList();
+        Assert.True(violations.Count == 0, "Services/Finance/FinanceSummaryService.cs: " + string.Join("; ", violations));
+        Assert.DoesNotContain("sprk_spendsnapshot", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("sprk_spendsignal", code, StringComparison.Ordinal);
+    }
+
+    // ebilling-r1 task 198 (ADR-015, NFR-05; review round 1 F2): finance logs carry ids and counts only, never money. Every logger call
+    // (`.Log(`, `.LogTrace(` … `.LogCritical(`) in the BFF's Services/Finance/** and Api/Finance/** is read whole, across lines, with the string
+    // constants of its file that it names; a message-template placeholder whose name contains Spend, Amount, Budget, Total, Billed, Variance,
+    // Utilization or Velocity (any case) fails, unless the name is a count, an id or a size (AllowedPlaceholder). Comment lines are ignored.
+    // Enforced by: this source scan (CI and the Stop hook); TheSpendLogScan_FiresOnMoney_AndStaysQuietOnCountsIdsAndSizes is its control.
+    private static readonly Regex MoneyWord = new("spend|amount|budget|total|billed|variance|utilization|velocity", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LoggerCall = new(@"\.Log(?:Trace|Debug|Information|Warning|Error|Critical)?\s*\(", RegexOptions.Compiled);
+    private static readonly Regex StringLiteral = new(@"""(?:[^""\\]|\\.)*""", RegexOptions.Compiled);
+    private static readonly Regex StringConstant = new(@"const\s+string\s+(\w+)\s*=\s*((?:""(?:[^""\\]|\\.)*""\s*\+?\s*)+);", RegexOptions.Compiled);
+    private static readonly Regex Placeholder = new(@"(?<!\{)\{([A-Za-z_]\w*)(?:[,:][^}]*)?\}", RegexOptions.Compiled);
+
+    /// <summary>True for a placeholder name that holds no money: a count (*Count: InvoiceCount, BudgetCount, TotalCount), an id (*Id: BudgetId),
+    /// a duration (*Ms) or a size in megabytes (*Mb: BudgetMb, the supporting-documents size limit). No other name in scope needs an
+    /// exception today; add one here only with its reason.</summary>
+    internal static bool AllowedPlaceholder(string name) =>
+        name.EndsWith("Count", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Id", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith("Ms", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Mb", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>"path: {Name}" for every money placeholder in a logger call's template, in path order.</summary>
+    internal static IReadOnlyList<string> MoneyLogPlaceholders(IEnumerable<(string Path, string Code)> sources)
+    {
+        var found = new List<string>();
+        foreach (var (path, raw) in sources)
+        {
+            var code = StripComments(raw);
+            // A file can declare the same constant name twice (nested types); the scan reads every value of a named constant.
+            var constants = StringConstant.Matches(code)
+                .GroupBy(m => m.Groups[1].Value, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => string.Concat(g.SelectMany(m => StringLiteral.Matches(m.Groups[2].Value)).Select(l => l.Value)), StringComparer.Ordinal);
+            foreach (Match call in LoggerCall.Matches(code))
+            {
+                var span = CallArguments(code, call.Index + call.Length);
+                var text = string.Concat(StringLiteral.Matches(span).Select(l => l.Value))
+                    + string.Concat(constants.Where(c => Regex.IsMatch(span, @"\b" + c.Key + @"\b")).Select(c => c.Value));
+                found.AddRange(Placeholder.Matches(text).Select(p => p.Groups[1].Value)
+                    .Where(n => MoneyWord.IsMatch(n) && !AllowedPlaceholder(n)).Select(n => path + ": {" + n + "}"));
+            }
+        }
+
+        return found.Distinct(StringComparer.Ordinal).OrderBy(f => f, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>The text from <paramref name="start"/> (just after a call's opening parenthesis) to its closing one, skipping string literals.</summary>
+    private static string CallArguments(string code, int start)
+    {
+        var depth = 1;
+        var i = start;
+        while (i < code.Length && depth > 0)
+        {
+            var c = code[i];
+            if (c == '"')
+            {
+                i++;
+                while (i < code.Length && code[i] != '"') i += code[i] == '\\' ? 2 : 1;
+            }
+            else if (c == '(') depth++;
+            else if (c == ')') depth--;
+            i++;
+        }
+
+        return code[start..Math.Min(i, code.Length)];
+    }
+
+    private static IEnumerable<(string Path, string Code)> FinanceLogScanScope()
+    {
+        var bff = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api");
+        var roots = new[] { Path.Combine(bff, "Services", "Finance"), Path.Combine(bff, "Api", "Finance") };
+        return SourceScan.ServerSourceFiles()
+            .Where(f => roots.Any(r => f.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
+            .Select(f => (RelativeToBff(f), SourceScan.ReadText(f)));
+    }
+
+    [Fact(DisplayName = "ebilling-r1 198 (ADR-015): no finance log template names money (spend, amount, budget, total, billed, variance, utilization, velocity)")]
+    public void NoFinanceLogTemplate_NamesASpendAmount()
+    {
+        var scope = FinanceLogScanScope().ToList();
+        Assert.NotEmpty(scope);
+        var found = MoneyLogPlaceholders(scope);
+        Assert.True(found.Count == 0,
+            "logs money (ADR-015: ids and counts only; drop the placeholder and its argument, or, if it is a count, id or size, name it so): "
+            + string.Join(", ", found));
+    }
+
+    [Fact(DisplayName = "ebilling-r1 198 control: the money-log scan fires on money placeholders (multi-line, constants) and stays quiet on counts, ids, sizes and comments")]
+    public void TheSpendLogScan_FiresOnMoney_AndStaysQuietOnCountsIdsAndSizes()
+    {
+        var found = MoneyLogPlaceholders(new[]
+        {
+            ("A.cs", "_logger.LogInformation(\"Done {EntityId}: TotalSpend={TotalSpend:C}\", id, total);"),
+            ("B.cs", "_logger.LogDebug(\n    \"Budget {Budget} spend {Spend:C}\",\n    budget, spend);"),
+            ("C.cs", "logger.LogWarning(\n  \"Invoice {InvoiceId} billed {Billed} pending {PendingSpend}\", id, b, p);"),
+            ("D.cs", "private const string M = \"Variance {BudgetVariance}\"; void F() { _logger.Log(LogLevel.Information, M, v); }"),
+            ("E.cs", "_logger.LogInformation(\"Done {EntityId}: {InvoiceCount} invoices, {BudgetCount} budgets, budget {BudgetId}, {BudgetMb} MB\", id, n, m, b, s);"),
+            ("F.cs", "// _logger.LogInformation(\"once logged {TotalSpend:C}\", t);\nvar subject = $\"AP export: {total}\";"),
+            ("G.cs", "_logger.LogInformation(\"Rule {{feeTotal}} {RuleId}\", id);"),
+        });
+
+        Assert.Equal(new[] { "A.cs: {TotalSpend}", "B.cs: {Budget}", "B.cs: {Spend}", "C.cs: {Billed}", "C.cs: {PendingSpend}", "D.cs: {BudgetVariance}" }, found);
     }
 
     // ebilling-r1 D-130 (ontology-r1 review): widened from the three named consumers to ALL of src/server/**. A new reader that names an
@@ -82,6 +202,14 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         ["Services/Finance/InvoiceReviewService.cs"] = "holds the sprk_invoice column-name constants the submission persister writes (050a: it no longer writes an invoice); no sum",
         ["Services/Finance/InvoiceTotalsService.cs"] = "writes sprk_totalamount / sprk_approvedtotal (the source of the amount)",
         ["Services/Insights/LiveFacts/InvoiceLiveFactResolver.cs"] = "per-invoice fact documented as the billed total; not an aggregate",
+        // customer-provisioning-orchestration-r1 task 268 (L2 control plane, outside the BFF): H7b S26 names the seven EB-D-200 columns
+        // to verify their field-security lock (ebilling task 166). It reads metadata and profile grants, never an amount.
+        ["../../services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs"] =
+            "H7b S26 (task 268): the column names whose field-security lock it verifies; reads no amount, no sum",
+        ["../../services/Sprk.Provisioning.ControlPlane.Tests/Handlers/SecureRecordSetup/SecureRecordSetupProcedureTests.cs"] =
+            "tests of H7b S26 (task 268): seed and break the lock on named columns; no amount, no sum",
+        ["../../services/Sprk.Provisioning.ControlPlane.Tests/Handlers/SecureRecordSetup/H7bSecureRecordSetupHandlerTests.cs"] =
+            "test of H7b S26 (task 268): unsecures a named column; no amount, no sum",
     };
 
     private static string RelativeToBff(string file) =>
@@ -96,7 +224,7 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
     [Fact(DisplayName = "ebilling-r1 D-130: no source under src/server/** outside FinanceBaseValues and the baselined non-spend files names an invoice amount column")]
     public void NoServerSource_OutsideTheBaseline_NamesAnInvoiceAmountColumn()
     {
-        var named = FilesNamingAnAmountColumn(SourceScan.ServerSourceFiles().Select(f => (RelativeToBff(f), File.ReadAllText(f))))
+        var named = FilesNamingAnAmountColumn(SourceScan.ServerSourceFiles().Select(f => (RelativeToBff(f), SourceScan.ReadText(f))))
             .Where(p => p != "Services/Finance/FinanceBaseValues.cs").ToList();
 
         Assert.True(named.Except(AmountColumnBaseline.Keys).Count() == 0,

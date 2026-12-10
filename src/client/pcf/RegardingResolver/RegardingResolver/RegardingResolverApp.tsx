@@ -70,8 +70,8 @@
  * subgrid — is ported here. AssociationResolver is retired in this same
  * task; both PCFs did essentially the same job. Key differences that
  * disqualified AssociationResolver: field-mapping cascade is now driven
- * from the parent side (SRFR-062 push ribbon), so the write-time
- * FieldMappingHandler is redundant.
+ * from the parent side (SRFR-062 push ribbon), so the former write-time
+ * FieldMappingHandler (deleted in field-mapping-server-write-path-r1 task 035) was redundant.
  *
  * Behavior on mount (React useEffect):
  *   - Iterate `sprk_regarding{entityName}` field names derived from the
@@ -259,6 +259,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { regardingRowStyles } from '@spaarke/ui-components/dist/theme/regardingRowStyles';
 import { ArrowClockwiseRegular } from '@fluentui/react-icons';
 // Deep (per-module) imports — NOT the root '@spaarke/ui-components' barrel.
 // The barrel maps to dist/index (tsconfig paths), which re-exports SprkChat →
@@ -283,6 +284,11 @@ import {
 import type { ITodoRegardingTargetCatalogEntry } from '@spaarke/ui-components/dist/services/TodoRegardingUpdateBuilder';
 import { OOB_MODAL_SIZES } from '@spaarke/ui-components/dist/utils/adapters/oobModalSizes';
 import { getXrm } from '@spaarke/ui-components/dist/utils/xrmContext';
+import {
+  readSameOriginRecordTarget,
+  resolveRegardingPairTable,
+  resolveRegardingRecordTarget,
+} from '@spaarke/ui-components/dist/utils/safeRegardingRecordUrl';
 
 /**
  * The shared library's `.d.ts` bundle exposes `PolymorphicPicker` as
@@ -313,11 +319,18 @@ import type { ISecureFlagReader } from './handlers/bffWrites';
 
 const BUILD_DATE = '2026-10-05';
 
+/**
+ * spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the warning shown when the BFF saved a re-file with some of the
+ * email's documents still being filed (its 409 `refile_unfinished`). The same words as `STILL_FILING_WARNING` in
+ * `@spaarke/communication-components`, which this control does not depend on.
+ */
+export const STILL_FILING_WARNING = 'Some documents from this email are still being filed.';
+
 // ---------------------------------------------------------------------------
 // Styles
 //
-// Note (v1.3.3): The `title` style intentionally uses hardcoded values
-// (Segoe UI stack, 14px, weight 600 (semi-bold), #242424, padding 4px 0px)
+// Note (v1.3.3): The `title` style intentionally uses hardcoded typography
+// (Segoe UI stack, 14px, weight 600 (semi-bold), padding 4px 0px; colour is a token)
 // to match the Dataverse OOB section-header EXACTLY, as observed via owner
 // DevTools inspection of the OOB "TRACKING" section header:
 //   .pa-nn { padding: 4px 0px; }
@@ -331,7 +344,7 @@ const BUILD_DATE = '2026-10-05';
 // SRFR-039 for Row 2 field labels).
 //
 // Note (v1.3.4 SRFR-039): The `fieldLabel` style uses hardcoded OOB field-
-// label values (12px, weight 400, color #616161, Segoe UI stack). This is
+// label typography (12px, weight 400, Segoe UI stack; colour is a token). This is
 // the Path A extension covering Row 2 top-aligned labels. `row2Grid` uses
 // CSS grid `1fr 2fr` for the 1/3 : 2/3 Number/Name proportional layout.
 //
@@ -376,7 +389,7 @@ const useStyles = makeStyles({
       '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
     fontSize: '14px',
     fontWeight: 600,
-    color: '#242424',
+    color: tokens.colorNeutralForeground1,
     padding: '2px 0px 4px',
     letterSpacing: 0,
     textTransform: 'uppercase',
@@ -412,55 +425,13 @@ const useStyles = makeStyles({
   },
   // Row-2 — v1.3.4 (SRFR-039): two-column grid. Number cell = 1/3 width
   // (left), Name cell = 2/3 width (right). Empty cells hide entirely.
-  row2: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 2fr',
-    gap: tokens.spacingHorizontalS,
-    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
-    minHeight: '24px',
-    alignItems: 'start',
-  },
-  // Per-cell wrapper: label above, value below (flex column).
-  numberCell: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    minWidth: 0,
-  },
-  nameCell: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    minWidth: 0,
-  },
-  // Row-2 field label — OOB-parity styling (SRFR-039 Path A extension).
-  // Small font (12px), regular weight (400), gray color (#616161), Segoe UI
-  // stack. Left-aligned inherently via flex column. Documented exception
-  // to ADR-021 semantic tokens for OOB parity.
-  fieldLabel: {
-    fontFamily:
-      '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
-    fontSize: '12px',
-    fontWeight: 400,
-    color: '#616161',
-    lineHeight: '16px',
-  },
-  recordNumber: {
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  // Row-2 record-name value — plain text (NOT a Link). Segoe UI 14px, weight
-  // 400, color #242424 — matches OOB body-text on the same form. Truncate
-  // with ellipsis on overflow so long names don't blow out the cell.
-  recordName: {
-    fontFamily:
-      '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
-    fontSize: '14px',
-    fontWeight: 400,
-    color: '#242424',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
+  // Row-2 grid + OOB-parity label/value text: shared with the sibling control (#2967).
+  row2: { ...regardingRowStyles.row2 },
+  numberCell: { ...regardingRowStyles.numberCell },
+  nameCell: { ...regardingRowStyles.nameCell },
+  fieldLabel: { ...regardingRowStyles.fieldLabel },
+  recordNumber: { ...regardingRowStyles.recordNumber },
+  recordName: { ...regardingRowStyles.recordName },
   footer: {
     marginTop: 'auto',
     paddingTop: tokens.spacingVerticalS,
@@ -631,6 +602,10 @@ async function handleRefreshInternal(): Promise<void> {
   }
 }
 
+/** The host row's stored regarding URL and the pair it is derived from, in one read. */
+const REGARDING_CLICK_SELECT =
+  '?$select=sprk_regardingrecordurl,sprk_regardingrecordid,_sprk_regardingrecordtype_value';
+
 /**
  * v1.3.6 (SRFR-043) — Click-time click-target resolution helper.
  *
@@ -679,27 +654,19 @@ async function resolveClickTarget(
   if (!webApi || typeof webApi.retrieveRecord !== 'function') return null;
 
   try {
-    const result = await webApi.retrieveRecord(hostEntity, hostRecordId, '?$select=sprk_regardingrecordurl');
-    const urlValue = result?.sprk_regardingrecordurl;
-    if (typeof urlValue === 'string' && urlValue.length > 0) {
-      try {
-        // URL constructor handles absolute URLs; the stored value is
-        // `https://<orgurl>/main.aspx?etn=<entity>&id=<guid>` per the shared
-        // buildRecordUrl helper (used by applyResolverFields on write).
-        const parsed = new URL(urlValue);
-        const etn = parsed.searchParams.get('etn');
-        const id = parsed.searchParams.get('id');
-        if (etn && id) {
-          const cleanId = cleanGuid(id);
-          if (cleanId.length > 0) {
-            return { entityName: etn, entityId: cleanId };
-          }
-        }
-      } catch {
-        // Malformed URL — return null. Warn is intentionally silent here to
-        // avoid noisy logs for admin-edited records; the caller warns on null.
-      }
-    }
+    const result = await webApi.retrieveRecord(hostEntity, hostRecordId, REGARDING_CLICK_SELECT);
+    const urlValue = typeof result?.sprk_regardingrecordurl === 'string' ? result.sprk_regardingrecordurl : null;
+    const pairId = cleanGuid(String(result?.sprk_regardingrecordid ?? ''));
+
+    // The stored URL is read only when it is a same-origin record URL, and it is used as is when it names the
+    // row's pair (or no pair is known). Any other stored value is never opened.
+    const fromUrl = readSameOriginRecordTarget(urlValue);
+    if (fromUrl && (!pairId || fromUrl.entityId === pairId)) return fromUrl;
+
+    // Otherwise the row's PAIR wins: the record id and the table of its record type. When the table cannot be read, an
+    // accepted same-origin URL is still used; with neither, nothing opens.
+    const pairTable = pairId ? await resolveRegardingPairTable(webApi, result?._sprk_regardingrecordtype_value) : null;
+    return resolveRegardingRecordTarget(urlValue, pairTable, pairId);
   } catch (err) {
     // Record deleted, no privilege, or network error. Warn (developer-visible)
     // but do not throw — the host form must never crash from a click.
@@ -907,6 +874,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
 
   // Local transient state — errors + write-in-flight indicator.
   const [error, setError] = React.useState<string | null>(null);
+  // spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): a write the BFF SAVED with some of the email's documents still
+  // being filed (its 409 `refile_unfinished`, which is no refusal) — shown as a warning, never as an error.
+  const [warning, setWarning] = React.useState<string | null>(null);
   const [isWriting, setIsWriting] = React.useState(false);
   const [selectedTarget, setSelectedTarget] = React.useState<IRegardingSelection | null>(null);
 
@@ -1338,6 +1308,8 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
             console.warn('[RegardingResolver] Auto-detect UPDATE-mode applyRegardingSelection failed:', result.error);
             return;
           }
+          // Task 158 fix round 3 (item 4): saved; some of the email's documents are still being filed.
+          if (result.documentsStillFiling) setWarning(STILL_FILING_WARNING);
 
           setSelectedTarget(selection);
 
@@ -1458,6 +1430,7 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
       };
 
       setError(null);
+      setWarning(null);
       setIsWriting(true);
       try {
         // Delegate to the shared write path — nav-prop discovery + 15-field
@@ -1468,6 +1441,9 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
           setError(result.error ?? 'Failed to apply regarding fields.');
           return;
         }
+        // Task 158 fix round 3 (item 4): the BFF's 409 refile_unfinished is no refusal — the selection was saved; the
+        // email's documents still moving are the server's to finish. The refresh below still runs.
+        if (result.documentsStillFiling) setWarning(STILL_FILING_WARNING);
 
         setSelectedTarget(selection);
 
@@ -1483,6 +1459,12 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
         // key (its TEXT_FIELDS array explicitly enumerates the 3 legacy
         // fields; unrecognized keys are simply not consumed).
         if (!writeCtx.hostRecordId) {
+          // 045c: the auto-detect path stages the detected parent's number straight onto the form attribute, and only
+          // when it has one. A pick of a target with no number must clear what is staged, or the previous parent's
+          // number is saved beside the new parent.
+          if (typeof result.recordNumber !== 'string' || result.recordNumber.length === 0) {
+            setFormTextValue('sprk_regardingrecordnumber', null);
+          }
           (
             window as unknown as {
               __sprk_regarding_pending__?: Record<string, unknown>;
@@ -1705,6 +1687,11 @@ export const RegardingResolverApp: React.FC<IRegardingResolverAppProps> = ({
       {error && (
         <MessageBar intent="error" data-testid="regarding-resolver-error">
           <MessageBarBody>{error}</MessageBarBody>
+        </MessageBar>
+      )}
+      {warning && (
+        <MessageBar intent="warning" data-testid="regarding-resolver-still-filing-warning">
+          <MessageBarBody>{warning}</MessageBarBody>
         </MessageBar>
       )}
 

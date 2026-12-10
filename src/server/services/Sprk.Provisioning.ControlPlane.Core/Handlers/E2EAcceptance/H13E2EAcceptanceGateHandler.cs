@@ -121,6 +121,7 @@ using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using Spaarke.Contracts.Provisioning;
 using Sprk.Provisioning.ControlPlane.Enqueue;
+using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.SolutionImport;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Registry;
@@ -156,6 +157,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     private readonly IRegistrySetupStatusUpdater _registryUpdater;
     private readonly IDataverseEnvironmentRegistryClient _registryClient;
     private readonly ICustomerMailboxVerifier _mailboxVerifier;
+    private readonly IGridConfigurationRowVerifier _gridRowVerifier;
+    private readonly ICustomerOwnerTeamsVerifier _ownerTeamsVerifier;
+    private readonly IPolicyConfigurationVerifier _policyVerifier;
     private readonly H13AcceptanceOptions _options;
     private readonly ILogger<H13E2EAcceptanceGateHandler> _logger;
 
@@ -172,6 +176,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         IRegistrySetupStatusUpdater registryUpdater,
         IDataverseEnvironmentRegistryClient registryClient,
         ICustomerMailboxVerifier mailboxVerifier,
+        IGridConfigurationRowVerifier gridRowVerifier,
+        ICustomerOwnerTeamsVerifier ownerTeamsVerifier,
+        IPolicyConfigurationVerifier policyVerifier,
         IOptions<H13AcceptanceOptions> options,
         ILogger<H13E2EAcceptanceGateHandler> logger)
     {
@@ -184,6 +191,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(registryUpdater);
         ArgumentNullException.ThrowIfNull(registryClient);
         ArgumentNullException.ThrowIfNull(mailboxVerifier);
+        ArgumentNullException.ThrowIfNull(gridRowVerifier);
+        ArgumentNullException.ThrowIfNull(ownerTeamsVerifier);
+        ArgumentNullException.ThrowIfNull(policyVerifier);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -196,6 +206,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         _registryUpdater = registryUpdater;
         _registryClient = registryClient;
         _mailboxVerifier = mailboxVerifier;
+        _gridRowVerifier = gridRowVerifier;
+        _ownerTeamsVerifier = ownerTeamsVerifier;
+        _policyVerifier = policyVerifier;
         _options = options.Value;
         _logger = logger;
     }
@@ -422,7 +435,11 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                     TenancyModel: run.TenancyModel ?? string.Empty,
                     // T7 checks both slots carry ExternalAccess__CustomerBusinessUnitId == H10's customer unit (task 265, #2265).
                     // Blank here is not an H13 rejection: T7 reports it as Failed (the run carries no H10 customer business unit).
-                    CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId?.Trim() ?? string.Empty),
+                    CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId?.Trim() ?? string.Empty,
+                    // T7 checks both slots carry Ontology__Writer__ManagedIdentityClientId == H2a's writer identity, and T3 that
+                    // the writer holds no Graph app role (task 266, #2605). Blank is not an H13 rejection: T7 / T3 report it Failed.
+                    OntologyWriterClientId: run.InterStepState.OntologyWriterClientId?.Trim() ?? string.Empty,
+                    OntologyWriterObjectId: run.InterStepState.OntologyWriterObjectId?.Trim() ?? string.Empty),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -594,6 +611,80 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             mailboxOutcome = new CustomerMailboxVerificationOutcome.Inconclusive($"The customer mailbox check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7d) Ontology worklist row (ISS-050, #3379): H12b's worklist scope created it; it must still be present, active and
+        //      in sync with config/worklist.gridconfiguration.json, or the Console Worklist answers 503 for every user.
+        //      Read-only. Failed -> QuarantineRequired; no verdict -> Resumable.
+        GridConfigurationRowOutcome worklistOutcome;
+        try
+        {
+            worklistOutcome = await _gridRowVerifier.VerifyAsync(
+                new GridConfigurationRowRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                () => WorklistGridConfiguration.Embedded,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 worklist row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            worklistOutcome = new GridConfigurationRowOutcome.Inconclusive($"The worklist row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
+        // (7e) Customer owner teams (#2429): the two memberless Owner teams H7c set up in the customer's top unit are in the
+        //      declared state (scripts/Set-CustomerOwnerTeams.ps1 -Verify, through H7c's procedure). Read-only.
+        //      Failed -> QuarantineRequired; no verdict -> Resumable.
+        CustomerOwnerTeamsVerificationOutcome ownerTeamsOutcome;
+        try
+        {
+            ownerTeamsOutcome = await _ownerTeamsVerifier.VerifyAsync(
+                new CustomerOwnerTeamsVerificationRequest(
+                    TenantId: tenantId,
+                    DataverseUrl: dataverseUrl,
+                    BffAppRegId: bffAppRegId,
+                    CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId ?? string.Empty,
+                    OntologyWriterBusinessUnitId: run.InterStepState.OntologyWriterBusinessUnitId ?? string.Empty),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 customer owner teams check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            ownerTeamsOutcome = new CustomerOwnerTeamsVerificationOutcome.Inconclusive($"The customer owner teams check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
+        // (7f) Ontology policies (#2300): the policies and versions H12b seeded (do-lane, know-promotion, intake-approval) are
+        //      still present and in sync with their definitions (sprk_enabled and the owner are not judged; a policy an
+        //      administrator retired or published a version of through the product is left alone), or the nightly evaluator has no
+        //      rules and the Decide and Do lanes stay empty. Read-only.
+        //      Failed -> QuarantineRequired; no verdict -> Resumable.
+        PolicyConfigurationOutcome policyOutcome;
+        try
+        {
+            policyOutcome = await _policyVerifier.VerifyAsync(
+                new PolicyConfigurationRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 policy check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            policyOutcome = new PolicyConfigurationOutcome.Inconclusive($"The policy check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
+        // (7g) External record Documents row (#3426, D-51): H12b's external-record-documents scope created it; it must still be
+        //      present, active and in sync with config/external-record-documents.gridconfiguration.json, or every external
+        //      record's Documents section shows a load error. Same verifier as (7d), called with this row's definition.
+        //      Read-only. Failed -> QuarantineRequired; no verdict -> Resumable.
+        GridConfigurationRowOutcome externalDocumentsOutcome;
+        try
+        {
+            externalDocumentsOutcome = await _gridRowVerifier.VerifyAsync(
+                new GridConfigurationRowRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                () => ExternalRecordDocumentsGridConfiguration.Embedded,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 external record documents row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            externalDocumentsOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external record documents row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
         // (8) DECISION: aggregate every collaborator's outcome + pick failure
         //     with correct §4C classification. Priority order:
         //       (a) Trap/invariant FAILED → QuarantineRequired (silent-fail
@@ -601,12 +692,20 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (a1) Secure-isolation census not isolated / inert / failed → QuarantineRequired (task 260).
         //       (a2) Stamp accepts keys (ARM, task 230b) → QuarantineRequired.
         //       (a3) Customer mailbox missing / foreign / unverified (task 263) → QuarantineRequired.
+        //       (a4) Worklist row absent / inactive / drifting (ISS-050) → QuarantineRequired.
+        //       (a5) Customer owner teams drifted (#2429) → QuarantineRequired.
+        //       (a6) Ontology policy absent / inactive / drifting (#2300) → QuarantineRequired.
+        //       (a7) External record Documents row absent / inactive / drifting (#3426) → QuarantineRequired.
         //       (b) Live checks FAILED (incl. the keyless proof) → QuarantineRequired.
         //       (c) Cost drift (fail-run mode) → QuarantineRequired.
         //       (d) Trap/invariant/ARM-keyless InfraFault → Resumable (no verdict).
         //       (d2) Live checks Inconclusive → Resumable (task 230b).
         //       (d3) Secure-isolation census Inconclusive → Resumable (task 260).
         //       (d4) Customer mailbox check Inconclusive → Resumable (task 263).
+        //       (d5) Worklist row check Inconclusive → Resumable (ISS-050).
+        //       (d6) Customer owner teams check Inconclusive → Resumable (#2429).
+        //       (d7) Ontology policy check Inconclusive → Resumable (#2300).
+        //       (d8) External record Documents row check Inconclusive → Resumable (#3426).
         //       (e) Cost query infra fault → Resumable.
         //     Advisory-warn cost drift is NOT a failure branch — it's attached
         //     to the diagnostic + gate-state but the Ready transition still
@@ -665,6 +764,44 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 H13Rejections.CustomerMailboxFailed,
                 "The customer's shared mailbox is not in place (task 263, #1562): " + string.Join(" | ", mailboxFailed.Problems) +
                 " Fix the cause (H14m's diagnostic, the scope group, the account row), then resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (worklistOutcome is GridConfigurationRowOutcome.Failed worklistFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.WorklistConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The Console Worklist is not configured (ISS-050): {worklistFailed.Problem}. Run " +
+                "scripts/Apply-WorklistGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalDocumentsOutcome is GridConfigurationRowOutcome.Failed externalDocumentsFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordDocumentsConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The external record Documents grid is not configured (#3426): {externalDocumentsFailed.Problem}. Run " +
+                "scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Failed ownerTeamsFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.CustomerOwnerTeamsFailed,
+                "The customer owner teams are not in the declared state (#2429): " + string.Join(" | ", ownerTeamsFailed.Problems) +
+                " Settle each finding (scripts/Set-CustomerOwnerTeams.ps1 -Verify names them; a member, another role or a role " +
+                "assigned elsewhere is an owner decision), then resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (policyOutcome is PolicyConfigurationOutcome.Failed policyFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.PolicyConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy depends on the kind of finding.
+                $"The ontology policies are not in sync with their definitions (#2300): {policyFailed.Problem}. " +
+                PolicyRemedy(policyFailed.Kinds) + " Then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (validationOutcome is E2EValidationOutcome.Failure valFail)
@@ -733,6 +870,66 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.CustomerMailboxFailed,
                 $"The customer mailbox check returned an unhandled outcome '{mailboxOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (worklistOutcome is GridConfigurationRowOutcome.Inconclusive worklistInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.WorklistConfigurationInconclusive,
+                $"The worklist row check reached no verdict (ISS-050): {worklistInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (worklistOutcome is not GridConfigurationRowOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.WorklistConfigurationFailed,
+                $"The worklist row check returned an unhandled outcome '{worklistOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalDocumentsOutcome is GridConfigurationRowOutcome.Inconclusive externalDocumentsInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.ExternalRecordDocumentsConfigurationInconclusive,
+                $"The external record Documents row check reached no verdict (#3426): {externalDocumentsInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalDocumentsOutcome is not GridConfigurationRowOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordDocumentsConfigurationFailed,
+                $"The external record Documents row check returned an unhandled outcome '{externalDocumentsOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Inconclusive ownerTeamsInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.CustomerOwnerTeamsInconclusive,
+                $"The customer owner teams check reached no verdict (#2429): {ownerTeamsInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (ownerTeamsOutcome is not CustomerOwnerTeamsVerificationOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.CustomerOwnerTeamsFailed,
+                $"The customer owner teams check returned an unhandled outcome '{ownerTeamsOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (policyOutcome is PolicyConfigurationOutcome.Inconclusive policyInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.PolicyConfigurationInconclusive,
+                $"The ontology policy check reached no verdict (#2300): {policyInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (policyOutcome is not PolicyConfigurationOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.PolicyConfigurationFailed,
+                $"The ontology policy check returned an unhandled outcome '{policyOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (censusOutcome is not SecureIsolationCensusOutcome.Isolated)
@@ -958,6 +1155,51 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         return $"validate-{customerId}-{buildId}";
     }
 
+    /// <summary>The scripts that apply the three policy definitions to a stamp (H12b's manual equivalent).</summary>
+    private const string PolicyScripts =
+        "scripts/Apply-DoLanePolicies.ps1 -CustomerBusinessUnit <customer top unit>, the same with -DefinitionPath config/know-promotion.policies.json, " +
+        "and scripts/intake/Apply-IntakeApprovalPolicy.ps1 -CustomerBusinessUnit <customer top unit>";
+
+    /// <summary>
+    /// #2300: the remedy of a failed policy check, one sentence per kind of finding it holds. A rule-domain collision comes first: the
+    /// scripts must not run until an administrator has resolved it. Internal so unit tests can assert each kind's text.
+    /// </summary>
+    internal static string PolicyRemedy(PolicyFindingKinds kinds)
+    {
+        var remedies = new List<string>();
+        if (kinds.HasFlag(PolicyFindingKinds.DomainCollision))
+        {
+            remedies.Add("A policy row of another rule domain holds one of the definitions' ids: an administrator must resolve the collision; " +
+                         "do NOT run the policy scripts until it is resolved.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.MissingOptionLabel))
+        {
+            remedies.Add("An option label of the definitions is not on the stamp's columns: bring the stamp's solution up to the definitions " +
+                         "(or correct the definition) before any script runs.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.Absent))
+        {
+            remedies.Add($"For ABSENT rows run {PolicyScripts}, then confirm with -Verify -RequireRows. The scripts create policies DISABLED; " +
+                         "a stamp's policies are on by default, so enable each policy the scripts created.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.Drift) || kinds == PolicyFindingKinds.None)
+        {
+            remedies.Add($"For a differing column, version or pointer run the same scripts with -Verify first ({PolicyScripts}) to see each " +
+                         "difference, then apply. A published version is immutable: a changed version needs a new version entry in the definition, not an edit.");
+        }
+
+        if (kinds.HasFlag(PolicyFindingKinds.Absent) || kinds.HasFlag(PolicyFindingKinds.Drift) || kinds == PolicyFindingKinds.None)
+        {
+            remedies.Add("The scripts, like H12b, leave a policy an administrator retired or published through the product as is, and refuse a " +
+                         "current-version pointer to a version outside the definition that is not such a publish: an administrator settles that one.");
+        }
+
+        return string.Join(" ", remedies);
+    }
+
     /// <summary>
     /// Maps a failing <see cref="TrapKind"/> to its distinct rejection code
     /// (POML criterion "each trap fail branch"). Internal so unit tests can
@@ -1000,7 +1242,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
     ///   sprk_provisionedon       ← <paramref name="readyStamp"/> (always)
     ///   sprk_bffversion          ← run.InterStepState.BffBuildId (H9 output — the deployed build)
     ///   sprk_solutionversion     ← ImportedSolutionSet.ComputeVersion(run.InterStepState.ImportedSolutions)
-    ///                              (H6 output — "SpaarkeMaster {version} ({managed|unmanaged})", T218b)
+    ///                              (H6 output — "SpaarkeMaster {Managed|Unmanaged} {version}", T218b)
     ///   sprk_azuresubscriptionid ← run.Parameters.NonSecret["subscriptionId"] (intake — the run's subscription)
     ///   sprk_resourcegroupname   ← run.InterStepState.ResourceGroupName (H2a output)
     ///   sprk_appservicename      ← run.InterStepState.AppServiceName (H2a output)
@@ -1109,11 +1351,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             };
         }
 
-        run.GateStates[$"h13-{rejectionCode}"] = new GateEntry
-        {
-            Status = GateState.Pending,
-            VerifierHandler = HandlerIdentifier,
-        };
+        run.RecordFailureGate($"h13-{rejectionCode}", HandlerIdentifier);
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)
@@ -1159,6 +1397,11 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         var completedAt = DateTimeOffset.UtcNow;
         var startedAt = completedAt - TimeSpan.FromMilliseconds(1);
 
+        // ISS-035: H13 completes the run itself, so it must still record its own success the way every handler does --
+        // otherwise a failed-then-resumed H13 stayed in FailedHandlers (and its failure-marker gates Pending) on a
+        // Completed run. The terminal status below overrides the Running status this call sets.
+        run.MarkPhaseSucceeded(HandlerIdentifier, completedAt);
+
         run.Status = RunStatus.Completed;
         run.CurrentPhase = HandlerIdentifier;
         run.CompletedOn = completedAt;
@@ -1191,6 +1434,10 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.StampKeylessVerified] = verified;
         run.GateStates[H13Gates.SecureIsolationVerified] = verified;
         run.GateStates[H13Gates.CustomerMailboxVerified] = verified;   // task 263
+        run.GateStates[H13Gates.WorklistConfigurationVerified] = verified;   // ISS-050
+        run.GateStates[H13Gates.ExternalRecordDocumentsConfigurationVerified] = verified;   // #3426
+        run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
+        run.GateStates[H13Gates.PolicyConfigurationVerified] = verified;   // #2300
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;
         run.GateStates[H13Gates.InvariantCatalogVerified] = verified;
         run.GateStates[H13Gates.CostEnvelopeVerified] = new GateEntry

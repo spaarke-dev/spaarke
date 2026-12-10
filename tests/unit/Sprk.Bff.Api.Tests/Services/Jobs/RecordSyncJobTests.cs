@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Azure;
+using Azure.Core.Pipeline;
 using Azure.Identity;
 using Azure.Search.Documents;
 using Azure.Search.Documents.Models;
@@ -60,37 +62,26 @@ public class RecordSyncJobTests
             configuration,
             opts,
             new DefaultAzureCredential(),
+            TimeProvider.System,
             loggerMock.Object);
 
         return (job, cacheMock, factoryMock);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // (f) Disabled — no work done
+    // (f) Disabled — since #3321 the job is an ADR-036 scheduled job: RecordSync:Enabled is the registration's enabled flag, so
+    // a disabled job is never dispatched by the host. The old StartAsync test of the timer loop went with the loop.
     // ─────────────────────────────────────────────────────────────────────────
 
-    [Fact]
-    public async Task ExecuteAsync_WhenDisabled_DoesNotQueryDataverseOrSearch()
+    [Theory]
+    [InlineData(15, "*/15 * * * *")]
+    [InlineData(30, "*/30 * * * *")]
+    [InlineData(60, "0 * * * *")]
+    [InlineData(7, "*/30 * * * *")]
+    [InlineData(0, "*/30 * * * *")]
+    public void CronFor_IntervalMinutes_RunsAtThatIntervalOrEvery30Minutes(int intervalMinutes, string expected)
     {
-        // Arrange
-        var (job, cache, factory) = CreateJob(new RecordSyncOptions { Enabled = false });
-        using var cts = new CancellationTokenSource();
-
-        // Act
-        await job.StartAsync(cts.Token);
-        // Await the actual execute task: a disabled job's ExecuteAsync returns straight away. The bound only
-        // matters if it regressed into the polling loop, in which case this times out and fails.
-        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
-        await job.StopAsync(CancellationToken.None);
-
-        // Assert
-        cache.Verify(
-            c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never, "Watermark should never be read when the job is disabled");
-
-        factory.Verify(
-            f => f.CreateClient(It.IsAny<string>()),
-            Times.Never, "No HTTP clients should be created when the job is disabled");
+        RecordSyncJob.CronFor(intervalMinutes).Should().Be(expected);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -98,24 +89,25 @@ public class RecordSyncJobTests
     // ─────────────────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task ExecuteAsync_WhenAiSearchEndpointMissing_DoesNotStart()
+    public async Task ExecuteAsync_WhenAiSearchEndpointMissing_SkipsTheRunAndReadsNothing()
     {
         // Arrange
         var opts = DefaultOptions();
         opts.AiSearchEndpoint = string.Empty;
-        var (job, cache, _) = CreateJob(opts);
-        using var cts = new CancellationTokenSource();
+        var (job, cache, factory) = CreateJob(opts);
 
         // Act — should not throw
-        await job.StartAsync(cts.Token);
-        // Missing endpoint => ExecuteAsync returns straight away (see the disabled test above).
-        await job.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
-        await job.StopAsync(CancellationToken.None);
+        var result = await job.ExecuteAsync(
+            new Spaarke.Scheduling.JobRunContext(Guid.NewGuid(), "corr", Spaarke.Scheduling.JobRunTrigger.Scheduled, new Dictionary<string, object>()),
+            CancellationToken.None);
 
         // Assert
+        result.Success.Should().BeTrue();
+        result.Skipped.Should().BeTrue();
         cache.Verify(
             c => c.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
+        factory.Verify(f => f.CreateClient(It.IsAny<string>()), Times.Never);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -426,6 +418,87 @@ public class RecordSyncJobTests
         doc.Keywords.Should().Be("Jane Doe");
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // (h) #3655 — MapToSearchDocument is the one records-index mapper (the admin re-sync calls it too)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void MapToSearchDocument_Matter_WritesTenantMatterTypeAndEmptyPrivilegeGroups()
+    {
+        var json = JsonDocument.Parse("""
+            {
+                "sprk_matterid": "abc-123",
+                "sprk_mattername": "Acme Corp Matter",
+                "modifiedon": "2026-05-17T09:00:00Z",
+                "_sprk_mattertype_value": "3165E000-0000-4000-8000-0000000000A1"
+            }
+            """);
+
+        var doc = RecordSyncJob.MapToSearchDocument(json.RootElement, EntityConfigs[0], "tenant-1");
+
+        var wire = JsonNode.Parse(JsonSerializer.Serialize(doc))!.AsObject();
+        wire["tenantId"]!.GetValue<string>().Should().Be("tenant-1");
+        wire["matterTypeId"]!.GetValue<string>().Should().Be("3165e000-0000-4000-8000-0000000000a1", "the matter type id is written lower-case");
+        wire["privilege_group_ids"]!.AsArray().Should().BeEmpty("a records-index row carries the field, empty, so the privilege filter sees it");
+    }
+
+    [Fact]
+    public void MapToSearchDocument_RecordWithEmptyNameDescriptionAndReference_MapsWithoutThrowing()
+    {
+        // Dataverse answers an empty column as null (or leaves it out of a $select that does not name it).
+        var json = JsonDocument.Parse("""
+            {
+                "sprk_matterid": "abc-123",
+                "sprk_mattername": null,
+                "sprk_matterdescription": "",
+                "modifiedon": "2026-05-17T09:00:00Z"
+            }
+            """);
+
+        var act = () => RecordSyncJob.MapToSearchDocument(json.RootElement, EntityConfigs[0], "tenant-1");
+
+        var doc = act.Should().NotThrow().Subject;
+        doc.Id.Should().Be("sprk_matter_abc-123");
+        doc.RecordName.Should().BeEmpty();
+        doc.RecordDescription.Should().BeEmpty();
+        doc.ReferenceNumbers.Should().BeEmpty();
+        doc.Keywords.Should().BeEmpty();
+        doc.MatterTypeId.Should().BeNull("a record with no matter type leaves the field off the wire");
+    }
+
+    [Fact]
+    public async Task WriteBatchAsync_WhenTheIndexRejectsOneDocument_ReturnsOnlyTheAcceptedCount()
+    {
+        var handler = new IndexResponseHandler(
+            """{"value":[{"key":"a","status":true,"statusCode":201},{"key":"b","status":false,"statusCode":400,"errorMessage":"bad field"}]}""");
+        var client = new SearchClient(
+            new Uri("https://test.search.windows.net"),
+            "spaarke-records-index",
+            new AzureKeyCredential("test-key"),
+            new SearchClientOptions { Transport = new HttpClientTransport(new HttpClient(handler)), Retry = { MaxRetries = 0 } });
+
+        var accepted = await RecordSyncJob.WriteBatchAsync(
+            client,
+            new List<RecordSearchDocument> { new() { Id = "a" }, new() { Id = "b" } },
+            "sprk_matter",
+            Mock.Of<ILogger<RecordSyncJob>>(),
+            CancellationToken.None);
+
+        accepted.Should().Be(1, "the rejected document is logged and not counted");
+        handler.Requests.Should().ContainSingle().Which.Should().Contain("mergeOrUpload");
+    }
+
+    private sealed class IndexResponseHandler(string body) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
+    }
+
 
     // ─────────────────────────────────────────────────────────────────────────
     // Convenience — expose EntityConfigs for tests without duplicating config
@@ -520,7 +593,7 @@ internal sealed class TestableRecordSyncJob : RecordSyncJob
         IHttpClientFactory factory,
         IOptions<RecordSyncOptions> options,
         ILogger<RecordSyncJob> logger)
-        : base(cache, factory, new ConfigurationBuilder().Build(), options, new DefaultAzureCredential(), logger)
+        : base(cache, factory, new ConfigurationBuilder().Build(), options, new DefaultAzureCredential(), TimeProvider.System, logger)
     {
     }
 

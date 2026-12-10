@@ -16,7 +16,7 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// <para><b>The legs</b> (each hides the document):</para>
 /// <list type="number">
 /// <item><b>Own Restricted.</b> The document's own <c>sprk_accesspermission</c> reads Restricted (100000002), or a value
-/// that is not a known level (unreadable). Null or absent counts as Standard, as everywhere else
+/// that is not a known level (unreadable). An explicit null counts as Standard, as everywhere else
 /// (<see cref="InheritedAccessPermission.MostRestrictive"/>). Because visibility is "root AND own", an own value wider than
 /// the root changes nothing: the root still decides.</item>
 /// <item><b>An internal-only or non-Open communication.</b> The document's communication is its own
@@ -24,7 +24,16 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// grandparent's: at most <see cref="MaxHops"/> parent hops. The first link found decides, through THE task 065 rule
 /// (<see cref="CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync"/>, reused, never copied: flag JSON
 /// <c>false</c>, a thread set, the thread explicitly Open now). Derived at read time, never stamped, so lowering the flag
-/// (<c>CommunicationInternalOnlyFloor.LowerWhenSafeAsync</c>) shows the documents with nothing else written.</item>
+/// (<c>CommunicationInternalOnlyFloor.LowerWhenSafeAsync</c>) shows the documents with nothing else written. Task 160
+/// (spaarkeai-word-add-in-r1, uac-r2 review M4 / R2-M2a–f): the same first communication also hides the document when its
+/// OWN <c>sprk_accesspermission</c> reads Restricted or unreadable (an absent column, a value that is not an integer, an
+/// unknown option: <see cref="AccessPermissionOf"/>). An explicit null, Standard and Limited do not hide on this leg (Limited
+/// follows the access evaluator, which vetoes contacts on Restricted only; decided with uac-r2 2026-12-04). The value rides
+/// in the 065 rule's own communication read (<c>hideRestrictedAccess</c>), so it costs no request; the 065 rule's other
+/// caller (<see cref="ExternalVisibility"/>'s communication node) does not ask for it and is unchanged. Task 154 (uac-r2
+/// 2026-12-05): the same read also hides the document while that communication carries the retry marker of an unfinished
+/// re-file of its email documents (<see cref="CommunicationOpenThreadGate.DocumentFilingPendingField"/>; set, or absent from
+/// the answer), whatever the caller's root: the documents may still be filed to a record the communication has left.</item>
 /// <item><b>A Restricted ancestor</b> (main-session scope addition and decision, 2026-10-20). On the SAME walk, ANY
 /// ancestor document (parent, grandparent, great-grandparent) whose own value reads Restricted (or unreadable) hides the
 /// descendant: an attachment under a Restricted .eml is hidden, even when the attachment carries its own visible link. The
@@ -42,12 +51,15 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// <para><b>Fail closed.</b> <see cref="DecideAsync"/> THROWS on a failed read (the assistant's tools fail the call with no
 /// data); <see cref="DecideOrFailClosedAsync"/> turns a failed read into "nothing visible" and says so
 /// (<see cref="DocumentNarrowingResult.Faulted"/>: a list then reports <c>Truncated</c>). A document id the decision was
-/// not asked about is not visible.</para>
+/// not asked about is not visible. #2669 (NFR-03): a list that hides a row because its chain cannot be known within
+/// <see cref="MaxHops"/> (a fourth hop, or a cycle) also reports <c>Truncated</c> and warns once per row
+/// (<see cref="ReportHiddenPastBound"/>); the row stays hidden.</para>
 /// <para><b>Cost</b> (task 188 notes, "Query cost"). No read for a row that decides on its own columns (own Restricted, or
 /// no link and no parent). Otherwise one batched read per hop level over the DISTINCT parents still undecided (OR-filter
 /// chunks of <see cref="ChunkSize"/> ids, the URL bound, up to <see cref="CommunicationOpenThreadGate.MaxChunksInFlight"/>
 /// in flight at once; a parent already on the page or read at an earlier hop is not read again), then the 065 rule's two
-/// batched reads (communications, threads) over the DISTINCT communications, chunked the same way. Never one read per row.
+/// batched reads (communications, threads) over the DISTINCT communications, chunked the same way (task 160: the
+/// communication's Access Permission is one more column of the communication read, not another request). Never one read per row.
 /// The counts are returned (<see cref="DocumentNarrowingResult.Cost"/>) and logged once per request by the seam. No cache:
 /// an own Access Permission change or a flag change applies on the next request.</para>
 /// <para><b>Component Justification (CLAUDE.md §11):</b> (1) Existing — <see cref="ExternalMultiRootRule"/> decides by
@@ -95,8 +107,9 @@ internal static class ExternalDocumentNarrowing
     internal static readonly Guid UnreadableLink = CommunicationOpenThreadGate.UnreadableLink;
 
     /// <summary>
-    /// The Web API <c>$select</c> columns every surface that decides a document must read (pinned by test: a dropped column
-    /// reads as "not set" and would open the leg it feeds).
+    /// The Web API <c>$select</c> columns every surface that decides a document must read (pinned by test). A dropped link column
+    /// reads as unreadable since fix round 3d (the document is hidden); the permission choice column reads as unreadable too
+    /// since fix round 3f (only an explicit null is "not set"). Every caller selects it; the pins hold that.
     /// </summary>
     internal static IReadOnlyList<string> SelectColumns { get; } =
         new[] { AccessPermissionField, RelatedCommunicationValue, ParentDocumentValue };
@@ -115,7 +128,12 @@ internal static class ExternalDocumentNarrowing
 
     // ── Row parsing ─────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>One OData document row (its <c>$select</c> must carry <see cref="SelectColumns"/>), keyed by column.</summary>
+    /// <summary>
+    /// One OData document row (its <c>$select</c> must carry <see cref="SelectColumns"/>), keyed by column. Absent is not null,
+    /// for a lookup and for the <c>sprk_accesspermission</c> choice column alike: a column the row did not carry is
+    /// <c>Unreadable</c> (the row is not trusted to be unrestricted), while an explicit JSON null is a filed "none" and reads
+    /// <c>NotNarrowed</c>.
+    /// </summary>
     internal static DocumentNarrowingRow FromWebApi(Guid documentId, IReadOnlyDictionary<string, JsonElement>? row) =>
         FromJson(documentId, column => row is not null && row.TryGetValue(column, out var v) ? v : null);
 
@@ -194,23 +212,36 @@ internal static class ExternalDocumentNarrowing
         return ExternalModuleDescriptor.TryGetAttributeId(row, attribute, out var id) ? id : UnreadableLink;
     }
 
-    private static DocumentNarrowingRow FromJson(Guid documentId, Func<string, JsonElement?> valueOf)
-    {
-        var own = valueOf(AccessPermissionField) is { } permission
-            ? permission.ValueKind switch
-            {
-                JsonValueKind.Null or JsonValueKind.Undefined => DocumentPermission.NotNarrowed,
-                JsonValueKind.Number when permission.TryGetInt32(out var value) => PermissionOf(value),
-                _ => DocumentPermission.Unreadable,
-            }
-            : DocumentPermission.NotNarrowed;
-        return new DocumentNarrowingRow(
-            documentId, own, JsonLink(valueOf(RelatedCommunicationValue)), JsonLink(valueOf(ParentDocumentValue)));
-    }
+    /// <summary>
+    /// A Web API row lists a column it was asked for, an unset choice as an explicit JSON <c>null</c> (not narrowed, as
+    /// everywhere else: <see cref="InheritedAccessPermission.MostRestrictive"/>). A column the row does not carry was not
+    /// read, which says nothing about its value, so it is treated as unreadable (fix round 3f); <c>SkipsOwnLeg</c>
+    /// never lifts an unreadable own value.
+    /// </summary>
+    private static DocumentNarrowingRow FromJson(Guid documentId, Func<string, JsonElement?> valueOf) =>
+        new(documentId, AccessPermissionOf(valueOf(AccessPermissionField)),
+            JsonLink(valueOf(RelatedCommunicationValue)), JsonLink(valueOf(ParentDocumentValue)));
 
-    /// <summary>Absent or null: <see cref="Guid.Empty"/> (not set); a non-empty GUID string: that id; anything else unreadable.</summary>
+    /// <summary>
+    /// THE reading of one Web API <c>sprk_accesspermission</c> value (<see langword="null"/>: the row did not carry the column),
+    /// for a document's own and ancestor legs and (task 160) a communication's own value
+    /// (<see cref="CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(IEnumerable{Guid}, CommunicationOpenThreadGate.RowQuery, CancellationToken, bool)"/>):
+    /// an explicit JSON null narrows nothing; Standard and Limited narrow nothing; Restricted is Restricted; an absent column, a
+    /// value that is not an integer, and an integer that is not a known level are unreadable (fail closed).
+    /// </summary>
+    internal static DocumentPermission AccessPermissionOf(JsonElement? value) => value is { } permission
+        ? permission.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => DocumentPermission.NotNarrowed,
+            JsonValueKind.Number when permission.TryGetInt32(out var level) => PermissionOf(level),
+            _ => DocumentPermission.Unreadable,
+        }
+        : DocumentPermission.Unreadable;
+
+    /// <summary>An explicit JSON null: <see cref="Guid.Empty"/> (not set); a non-empty GUID string: that id; anything else, and a
+    /// column that is ABSENT from the row (it was not read; fix round 3d), unreadable.</summary>
     private static Guid JsonLink(JsonElement? value) => value is not { } v
-        ? Guid.Empty
+        ? UnreadableLink
         : v.ValueKind switch
         {
             JsonValueKind.Null or JsonValueKind.Undefined => Guid.Empty,
@@ -265,17 +296,20 @@ internal static class ExternalDocumentNarrowing
         // id is still decided, and two copies of one row decide alike.
         var decided = new Dictionary<DocumentNarrowingRow, DocumentNarrowingReason>();
         var communicationOf = new Dictionary<DocumentNarrowingRow, Guid>();
+        // #2669: the last hop each subject's walk reached, so a row hidden past the bound can say how far its walk went.
+        var hopOf = new Dictionary<DocumentNarrowingRow, int>();
 
         var input = rows.Distinct().ToList();
         var hopLevels = await WalkChainsAsync(
             input, (ids, c) => ReadDocumentsByIdAsync(ids, query, c), Visit, End, ct).ConfigureAwait(false);
 
-        // The communication leg, for the subjects whose whole walk passed (a hidden walk needs no communication read).
+        // The communication leg, for the subjects whose whole walk passed (a hidden walk needs no communication read). Task 160: the
+        // same batched read also carries each communication's own Access Permission and leaves a Restricted or unreadable one out.
         var linked = communicationOf.Where(kv => !decided.ContainsKey(kv.Key)).ToList();
         if (linked.Count > 0)
         {
             var visible = await CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(
-                linked.Select(kv => kv.Value), query, ct).ConfigureAwait(false);
+                linked.Select(kv => kv.Value), query, ct, hideRestrictedAccess: true).ConfigureAwait(false);
             foreach (var (subject, communicationId) in linked)
             {
                 decided[subject] = visible.Contains(communicationId)
@@ -284,12 +318,16 @@ internal static class ExternalDocumentNarrowing
             }
         }
 
-        return new DocumentNarrowingResult(decided, faulted: false, counter.Cost(input.Count, hopLevels));
+        var pastBoundHops = decided
+            .Where(kv => DocumentNarrowingResult.IsPastBound(kv.Value) && hopOf.ContainsKey(kv.Key))
+            .ToDictionary(kv => kv.Key, kv => hopOf[kv.Key]);
+        return new DocumentNarrowingResult(decided, faulted: false, counter.Cost(input.Count, hopLevels), pastBoundHops);
 
         // One node of a subject's chain: the subject itself (hop 0) or the ancestor reached at `hop`. The own leg (hop 0) and
         // the ancestor leg check EVERY node to the top of the chain; the communication leg takes the FIRST link found.
         bool Visit(DocumentNarrowingRow subject, DocumentNarrowingRow node, int hop)
         {
+            hopOf[subject] = hop;
             if (node.Own != DocumentPermission.NotNarrowed && !SkipsOwnLeg(node, hop))
             {
                 decided[subject] = (hop, node.Own) switch
@@ -515,6 +553,39 @@ internal static class ExternalDocumentNarrowing
     }
 
     /// <summary>
+    /// #2669 (NFR-03: caps are visible), for an external LIST only: logs one Warning per row among <paramref name="rows"/> that
+    /// <paramref name="narrowing"/> hid because its parent chain cannot be known within <see cref="MaxHops"/>
+    /// (<see cref="DocumentNarrowingReason.ChainTooLong"/>, <see cref="DocumentNarrowingReason.Cycle"/>), and answers whether
+    /// there was any, so the list says <c>Truncated</c>. The row stays hidden. Every other reason (own or ancestor Restricted,
+    /// a hidden communication, ...) is a decision, not a cap: no warning, <c>false</c>. The warning carries the table, the row
+    /// id, the hops walked, the caller's plane and the reason code only (ADR-015: never a name or a title). Single-record
+    /// reads do not call it: they refuse as before.
+    /// </summary>
+    internal static bool ReportHiddenPastBound(
+        DocumentNarrowingResult narrowing, IEnumerable<DocumentNarrowingRow> rows, CallerPrincipal caller, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(narrowing);
+        ArgumentNullException.ThrowIfNull(rows);
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(logger);
+        var plane = caller.SystemUserId is null ? "contact" : "systemuser";
+        var any = false;
+        foreach (var row in rows)
+        {
+            var reason = narrowing.ReasonFor(row);
+            if (!DocumentNarrowingResult.IsPastBound(reason))
+                continue;
+            any = true;
+            logger.LogWarning(
+                "[EXT-DOCUMENT-CHAIN-PAST-BOUND] table={Table} id={DocumentId} hops={Hops} plane={Plane} reason={Reason}: "
+                + "withheld because its parent chain cannot be known within the bound; the list is flagged truncated (NFR-03).",
+                DocumentTable, row.DocumentId, narrowing.HopsFor(row), plane, DocumentNarrowingResult.CodeOf(reason));
+        }
+
+        return any;
+    }
+
+    /// <summary>
     /// For the assistant's <c>dataverse.*</c> tools (through <see cref="AppOnlyDocumentNarrowing"/>): reads the documents by
     /// id (batched, <see cref="SelectColumns"/>), then decides them, never on the columns the user's own read returned. A
     /// document that does not come back is not visible. A failed read THROWS.
@@ -726,13 +797,16 @@ public sealed class DocumentNarrowingResult
 {
     private readonly IReadOnlyDictionary<DocumentNarrowingRow, DocumentNarrowingReason> _byRow;
     private readonly Dictionary<Guid, DocumentNarrowingReason> _byId = new();
+    private readonly IReadOnlyDictionary<DocumentNarrowingRow, int> _pastBoundHops;
 
     internal DocumentNarrowingResult(
-        IReadOnlyDictionary<DocumentNarrowingRow, DocumentNarrowingReason> decided, bool faulted, DocumentNarrowingCost cost = default)
+        IReadOnlyDictionary<DocumentNarrowingRow, DocumentNarrowingReason> decided, bool faulted, DocumentNarrowingCost cost = default,
+        IReadOnlyDictionary<DocumentNarrowingRow, int>? pastBoundHops = null)
     {
         _byRow = decided;
         Faulted = faulted;
         Cost = cost;
+        _pastBoundHops = pastBoundHops ?? new Dictionary<DocumentNarrowingRow, int>();
         // By id: an id is visible only when every row read for it is (two different reads of one document cannot open it).
         foreach (var (row, reason) in decided)
         {
@@ -776,6 +850,18 @@ public sealed class DocumentNarrowingResult
     /// failed or the document was not decided.</summary>
     internal DocumentNarrowingReason ReasonFor(Guid documentId) =>
         documentId != Guid.Empty && _byId.TryGetValue(documentId, out var reason) ? reason : DocumentNarrowingReason.ReadFailed;
+
+    /// <summary>
+    /// #2669: <paramref name="reason"/> hides a row only because its parent chain cannot be known within
+    /// <see cref="ExternalDocumentNarrowing.MaxHops"/> (a fourth hop, or a cycle): a cap, which a list must report as
+    /// <c>Truncated</c>, not a decision.
+    /// </summary>
+    internal static bool IsPastBound(DocumentNarrowingReason reason) =>
+        reason is DocumentNarrowingReason.ChainTooLong or DocumentNarrowingReason.Cycle;
+
+    /// <summary>#2669: the parent hops the walk took before it stopped, for a row hidden past the bound
+    /// (<see cref="IsPastBound"/>); <see langword="null"/> for any other row.</summary>
+    internal int? HopsFor(DocumentNarrowingRow row) => _pastBoundHops.TryGetValue(row, out var hops) ? hops : null;
 
     /// <summary>The log reason code of <paramref name="reason"/> (ADR-015: codes and counts only).</summary>
     internal static string CodeOf(DocumentNarrowingReason reason) => reason switch

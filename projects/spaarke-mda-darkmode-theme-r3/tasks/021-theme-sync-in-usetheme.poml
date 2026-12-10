@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Dataverse theme sync inside useTheme; wire the Console and LegalWorkspace</title>
+    <phase>2 Theme module</phase>
+    <gate>blocked: needs 020, 011</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .ts/.tsx/.js code across the shared hook, two code pages (one a hot path) and a ribbon script</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change touching 4+ existing files and consumers, with ordering and echo-write logic that needs judgment; SpaarkeAi App.tsx is a declared hot path</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>020, 011</deps>
+    <tags>frontend, fluent-ui, react, typescript, unit-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend `useTheme` with an optional `{ webApi, userId }` argument that runs the Dataverse theme sync (load: newer of Dataverse and local wins; change: persist, finishing or timing out after 2 s before any shell reload; no echo write). Wire it into the Console (`SpaarkeAi/src/App.tsx`) and standalone LegalWorkspace, and make `sprk_ThemeMenu.js` persist before it reloads (spec FR-11).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React hooks, async ordering, Xrm.WebApi and Dataverse OData queries.</role>
+  <goal>`useTheme()` behaves exactly as today; `useTheme({ webApi, userId })` syncs on load and persists on change by the FR-11 rules; the Console and standalone LegalWorkspace use it; the ribbon menu waits for its write (≤ 2 s) before reloading; unit tests prove newer-wins, no echo and the timeout.</goal>
+
+  <context>
+    <background>r2's sync functions are half-wired: the Console never syncs; LegalWorkspace persists on every `THEME_CHANGE_EVENT`, so a sync writes its own value back (echo) and a Display-size change writes the theme; Dataverse wins even when older; and the shell reloads before the write finishes. Owner decision (`notes/decisions.md#sync`, reuse-scan capability 2): extend `useTheme`, no new hook.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts (signature :38, setDarkLightMode :42-50)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (syncThemeFromDataverse :510, persistThemeToDataverse :544, setUserThemePreference :68; re-locate by name after 020)</file>
+      <file role="modify">src/solutions/SpaarkeAi/src/App.tsx (App component :277-317: resolveCodePageTheme state + setupCodePageThemeListener; HOT PATH)</file>
+      <file role="modify">src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx (useTheme :106; sync effect :139-144; persist effect :148-156; imports :8-17)</file>
+      <file role="modify">src/client/webresources/js/sprk_ThemeMenu.js (setTheme :31-72, persistToDataverse :257-298)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js (mirror)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/useTheme.test.tsx (created by task 020)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/utils/__tests__/themeStorage.test.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/xrmContext.ts (getXrm :447, getCurrentUserId :646) and utils/guid.ts cleanGuid :23</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">`ThemePreference` is `'light' | 'dark'`; resolution is stored-choice only.</dependency>
+      <dependency task="011" status="pending">`useTheme` sets CSS `color-scheme`; keep that behaviour intact.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">`useTheme` gains one optional parameter `{ webApi?: IThemeWebApi; userId?: string }`. Without it (or with either missing) it makes no Dataverse call and behaves as after task 020. No new hook, no new exported symbol (owner decision).</constraint>
+    <constraint source="project">Sync on load, in every sync-configured `useTheme`: read the user's `sprk_userpreference` theme row with `sprk_preferencevalue` and `modifiedon`. No local stamp: a valid Dataverse value wins. With a stamp: Dataverse wins only if `modifiedon` is later. A Dataverse `auto`/unknown value is light. A changing sync updates localStorage, sets the stamp to `modifiedon`, re-renders and calls `applyMdaTheme`. A sync never writes to Dataverse.</constraint>
+    <constraint source="project">Local change stamp: localStorage key `spaarke-theme-changed-at` (epoch ms), written on each user change by `setDarkLightMode` and by `sprk_ThemeMenu.js` `setTheme`; a blocked storage reads as "no stamp".</constraint>
+    <constraint source="project">Persist on change: `setDarkLightMode` stores value and stamp, awaits the Dataverse write raced against 2000 ms, then calls `applyMdaTheme`. A `useTheme` instance without sync config (LegalWorkspace's `PageHeader` `ThemeToggle`) writes through the persister a sync-configured instance registered in module scope of `useTheme.ts` (not exported; cleared on unmount). Theme-change, cross-tab `storage` and Display-size events never trigger a write.</constraint>
+    <constraint source="project">`src/solutions/SpaarkeAi/src/App.tsx` is a hot path: change only the theme lines of `App` (the `resolveCodePageTheme` state and listener become `useTheme({ webApi, userId })`); leave `AppWithAuth`, `useUiScale`, `ensureNavigatorPane` and the render alone. Run `/conflict-check` before the PR.</constraint>
+    <constraint source="project">LegalWorkspace passes no sync config when `embedded` (the Console owns sync) and `{ webApi, userId: cleanGuid(userId) }` when standalone; delete its two hand-written effects and unused imports.</constraint>
+    <constraint source="ADR-006">`sprk_ThemeMenu.js`: only the stamp write and reload-after-persist (settled or 2000 ms) change; plain ES5 (no `async`/arrows; `Promise` is available); mirror updated. The ADR-006 allowance is revision 2.2 (task 024), merged with task 020.</constraint>
+    <constraint source="NFR-01">First render uses the synchronously read stored choice; a differing Dataverse result causes at most one re-render.</constraint>
+    <constraint source="NFR-03">Sync and persist never throw or reject to the caller; failure keeps the local value (one-`warn` logging and the GUID check are task 023's).</constraint>
+    <constraint source="project">Before relying on `sprk_preferencetype` value 100000003, confirm read-only on dev that the option exists (it is not in the exported SpaarkeMaster solution; regression inventory C06). Record the result in the task notes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>docs/standards/DATA-ACCESS-DECISION-CRITERIA.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-11, NFR-01..03)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/decisions.md</file>
+    </files>
+    <patterns>
+      <pattern name="Header controls" location="src/client/shared/Spaarke.UI.Components/src/components/ThemeToggle/ThemeToggle.tsx">No visual change in this task; the toggle and header render exactly as before.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read `useTheme.ts` and `themeStorage.ts` as left by tasks 020 and 011. Add `modifiedon` to the sync query and the stamp comparison to `syncThemeFromDataverse` (no new exported name).</step>
+    <step order="2">Implement the sync and persist rules in `useTheme.ts`, including the module-scoped persister and the 2000 ms race.</step>
+    <step order="3">Console: in `SpaarkeAi/src/App.tsx` `App` use `useTheme({ webApi: getXrm('webApi')?.WebApi, userId: cleanGuid(getCurrentUserId()) })` (adapt to the real types).</step>
+    <step order="4">LegalWorkspace: `useTheme(embedded ? undefined : { webApi, userId: cleanUserId })`; remove the two effects.</step>
+    <step order="5">`sprk_ThemeMenu.js`: stamp in `setTheme`; `persistToDataverse` returns a promise; reload after it settles or 2000 ms. Mirror it.</step>
+    <step order="6">Tests in `useTheme.test.tsx` (fake timers, mock `IThemeWebApi`) for each acceptance criterion; ribbon cases inject the script as in `__tests__/accessRibbon.secureCommands.test.ts`.</step>
+    <step order="7">Run the touched `npx jest` suites and `npm run build` in UIC, SpaarkeAi and LegalWorkspace (install with `npm install --legacy-peer-deps --no-audit --no-fund` if needed), `dotnet test tests/Spaarke.ArchTests --filter WebResourceMirrorParity`, and `/conflict-check` for `SpaarkeAi/src/App.tsx`.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="9">Record deviations, the `/conflict-check` result and the bundling-consumer list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If wiring the sync needs a new exported symbol, a new hook, or a change to `IThemeWebApi`'s existing methods, STOP and escalate (owner decision: extend `useTheme` only).</trigger>
+    <trigger>If `/conflict-check` reports an open PR touching the `App` component lines of `SpaarkeAi/src/App.tsx`, STOP and report it before editing that file.</trigger>
+    <trigger>If `getXrm('webApi')` gives the Console no `IThemeWebApi`-compatible object, STOP and escalate rather than adding a data-access path.</trigger>
+    <trigger>If the `sprk_userpreference` row lacks `modifiedon` or differs from the existing query shape, STOP and escalate (schema questions go to the owner).</trigger>
+    <trigger>If `sprk_preferencetype` has no value 100000003 on dev, STOP and escalate: today's saves would be failing, and a schema task is needed before sync can work.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Cross-device sync (FR-11)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=custom&amp;name={console-page}</url>
+      <steps>
+        <step>In browser profile A choose Dark from the ribbon Theme menu on a Matter view; wait for the reload</step>
+        <step>In browser profile B (stored theme light) open the Console</step>
+      </steps>
+      <expected>Profile B shows Dark after its first load (at most one reload); no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>With Dark synced, open the Console and standalone LegalWorkspace</step>
+        <step>Verify backgrounds and text adapt (no white panels, no black text), and native scrollbars are dark</step>
+      </steps>
+      <expected>All colours come from Fluent v9 tokens; the page matches the stored theme</expected>
+    </test>
+    <test name="Persist before reload">
+      <steps>
+        <step>On standalone LegalWorkspace click ThemeToggle; watch the network panel</step>
+      </steps>
+      <expected>The `sprk_userpreference` PATCH or POST completes (or 2 s pass) before the shell reload request</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test UIC, SpaarkeAi and LegalWorkspace</tool>
+    <tool name="dotnet">Run the web-resource mirror ArchTest</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts</output>
+    <output type="code">src/solutions/SpaarkeAi/src/App.tsx</output>
+    <output type="code">src/solutions/LegalWorkspace/src/LegalWorkspaceApp.tsx</output>
+    <output type="code">src/client/webresources/js/sprk_ThemeMenu.js</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_ThemeMenu.js</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/useTheme.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`useTheme()` with no argument makes zero `webApi` calls and its existing tests still pass.</criterion>
+    <criterion testable="true">Given no local stamp, local `light` and a Dataverse row `dark`, the sync stores `dark`, sets the stamp to the row's `modifiedon`, re-renders with `webDarkTheme` and calls `applyMdaTheme('dark')` once.</criterion>
+    <criterion testable="true">Negative: given a local stamp later than the row's `modifiedon`, a differing Dataverse value does not change the local choice.</criterion>
+    <criterion testable="true">No echo: in every sync branch (row newer, older, equal, none, `auto`, query rejects) there are zero `createRecord`/`updateRecord` calls.</criterion>
+    <criterion testable="true">A Display-size change and a cross-tab `storage` event cause zero Dataverse writes.</criterion>
+    <criterion testable="true">`setDarkLightMode('dark')` on a sync-configured instance writes once (`updateRecord`, or `createRecord` with no row) and calls `applyMdaTheme` only after the write settles, or at 2000 ms (fake timers) if it never does.</criterion>
+    <criterion testable="true">A `ThemeToggle` click in a page whose sync-configured `useTheme` is a different instance performs the same single write before the reload.</criterion>
+    <criterion testable="true">Embedded LegalWorkspace (`embedded=true`) makes no Dataverse theme call; the Console makes exactly one sync read on load.</criterion>
+    <criterion testable="true">`sprk_ThemeMenu.js` `setTheme('dark')` writes the stamp, issues one write, and navigates only after the write settles or 2000 ms pass; the mirror equals the source.</criterion>
+    <criterion testable="true">A rejected query or write does not throw from the hook or the ribbon; the local value stays.</criterion>
+    <criterion testable="true">The `SpaarkeAi/src/App.tsx` diff is limited to imports and the theme lines of `App`; `/conflict-check` was run and its result is in task notes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">UIC, SpaarkeAi and LegalWorkspace build; all touched tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - Clock skew (server modifiedon vs client stamp) is accepted; note it, do not correct it.
+    - No catch-up write on load by design: a failed persist on one device is not repaired until the next change.
+    - Rebuild (task 045): SpaarkeAi, LegalWorkspace, other code pages bundling useTheme/ThemeToggle (import graph), and the sprk_ThemeMenu.js upload.
+    - Spec refs: FR-11, NFR-01, NFR-02, NFR-03; r2 FR-12–14.
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

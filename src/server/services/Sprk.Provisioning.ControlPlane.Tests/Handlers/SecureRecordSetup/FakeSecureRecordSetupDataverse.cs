@@ -7,6 +7,11 @@
 //   - creating a business unit creates its default team, which may arrive holding System Administrator;
 //   - creating a role silently adds platform privileges at Global (SDK/plugin reads + the SharePoint four);
 //   - AddPrivilegesRole adds what was asked at Basic AND re-injects the SharePoint four.
+//   - (#2429, H7c) creating a role copies it into every unit below the one it is created in (Dataverse's role copies,
+//     each with the new role as its parent root role), and creating an owner team may add the caller as a member;
+//   - (#2429) a role's isinherited defaults to 1 (Dataverse's default) unless it was created or set with another value,
+//     and setting it on the root role sets it on every copy; the organization row's orgdborgsettings can be rewritten by
+//     the platform on a write (ISS-053: Dataverse adds companion elements) or by another actor between two reads.
 // Every write is counted, so "a second run writes nothing" and "a dry run writes nothing" are assertions, not hopes.
 // No HTTP, no Moq (ADR-038).
 // -----------------------------------------------------------------------------
@@ -42,12 +47,53 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     /// <summary>Team-role disassociations are accepted but do not stick (verify-phase tests).</summary>
     internal bool TeamRoleDisassociationsIgnored { get; set; }
 
+    /// <summary>Team-role associations are accepted but do not stick (S25 verify-phase test).</summary>
+    internal bool TeamRoleAssociationsIgnored { get; set; }
+
+    /// <summary>User-role associations are accepted but do not stick (S23 verify-phase test).</summary>
+    internal bool UserRoleAssociationsIgnored { get; set; }
+
+    /// <summary>User-role associations of these users are accepted but do not stick (S23/S24 verify-phase tests).</summary>
+    internal HashSet<Guid> UserRoleAssociationsIgnoredFor { get; } = [];
+
     /// <summary>Profiles whose user/team associations are accepted but do not stick (verify-phase tests).</summary>
     internal HashSet<Guid> ProfileAssociationsIgnored { get; } = [];
 
     internal List<SecureSetupBusinessUnit> Units { get; } = [];
     internal Dictionary<Guid, Guid> UserUnit { get; } = [];
     internal List<SecureSetupTeam> Teams { get; } = [];
+
+    /// <summary>#2429 (H7c): a team's <c>teamtype</c>; absent = 0 (Owner).</summary>
+    internal Dictionary<Guid, int> TeamTypes { get; } = [];
+
+    /// <summary>#2429 (H7c): creating a role copies it into every unit below (false: the copies never appear).</summary>
+    internal bool RoleCopiesOnCreate { get; set; } = true;
+
+    /// <summary>#2429 (H7c): a member the platform adds to every owner team it creates (the script removes it), or none.</summary>
+    internal Guid? CreateOwnerTeamAddsMember { get; set; }
+
+    /// <summary>#2429 (H7c): a role's isinherited where it is not Dataverse's default 1 (null = the row carries none).</summary>
+    internal Dictionary<Guid, int?> RoleIsInherited { get; } = [];
+
+    /// <summary>#2429 (H7c): SetRoleIsInherited is accepted but does not stick (verify-phase tests).</summary>
+    internal bool SetRoleIsInheritedIgnored { get; set; }
+
+    /// <summary>#2429 (H7c): privileges a user holds besides those of its roles and its teams' roles (e.g. the billing-admin marker).</summary>
+    internal Dictionary<Guid, List<string>> UserExtraPrivileges { get; } = [];
+
+    /// <summary>#2429 (H7c): the organization row.</summary>
+    internal Guid OrganizationId { get; } = Guid.Parse("0a000000-0000-0000-0000-0000000000a1");
+    internal string? OrgDbOrgSettings { get; set; } = "<OrgSettings><IsAuditEnabled>true</IsAuditEnabled></OrgSettings>";
+
+    /// <summary>#2429 (H7c): runs before the Nth (1-based) organization read returns — another actor's write between two reads.</summary>
+    internal Action<int>? OnOrganizationRead { get; set; }
+    internal int OrganizationReads { get; private set; }
+
+    /// <summary>#2429 (H7c): what the platform stores for a written orgdborgsettings (default: the value as written).</summary>
+    internal Func<string, string>? OrgWriteEffect { get; set; }
+
+    /// <summary>#2429 (H7c): RemoveMembersTeam is accepted but does not stick (verify-phase tests).</summary>
+    internal bool RemoveTeamMembersIgnored { get; set; }
     internal Dictionary<Guid, HashSet<Guid>> TeamMembers { get; } = [];
     internal List<SecureSetupRole> Roles { get; } = [];
     internal Dictionary<Guid, Dictionary<Guid, (string Name, string Depth)>> RolePrivileges { get; } = [];
@@ -66,6 +112,8 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
 
     /// <summary><c>IsSecured</c> per <c>"table.column"</c> (see <see cref="ColumnKey"/>); absent = no such column.</summary>
     internal Dictionary<string, bool?> SecuredColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>S22: a column's audit / Advanced Find settings per <c>"table.column"</c> where a test sets them; a column the environment has defaults to both off.</summary>
+    internal Dictionary<string, SecureSetupAttributeExposure?> ColumnExposure { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string, HashSet<Guid>> NullFlagRows { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     internal int Reads { get; private set; }
@@ -73,6 +121,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
 
     /// <summary>Optional fault: thrown by every member whose name the predicate accepts.</summary>
     internal Func<string, Exception?>? Fault { get; set; }
+
+    /// <summary>Optional: runs after each recorded write - a change another actor makes between the read and the re-read.</summary>
+    internal Action<string>? OnWrite { get; set; }
 
     /// <summary>Optional fault thrown by <c>IsAttributeSecuredAsync</c> for the <c>"table.column"</c> keys the predicate accepts.</summary>
     internal Func<string, Exception?>? ColumnReadFault { get; set; }
@@ -93,8 +144,32 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     internal Guid AccessAdministratorRoleId { get; private set; }
     internal Guid CoreUserRoleId { get; private set; }
     internal Guid NoAccessEntryReadPrivilegeId { get; private set; }
+    /// <summary>S23: the SpaarkeMaster role as the import leaves it - the root copy and the customer unit's copy (a replica of it).</summary>
+    internal Guid RootOntologyRoleId { get; private set; }
+    internal Guid OntologyRoleId { get; private set; }
     internal Guid BffAppUser { get; } = Guid.Parse("b0000000-0000-0000-0000-0000000000f1");
     internal Guid MiAppUser { get; } = Guid.Parse("b0000000-0000-0000-0000-0000000000f2");
+
+    /// <summary>T266 S24 (#2605): H10's ontology writer application user, holding no role — since task 267 ALONE in its own unit.</summary>
+    internal Guid WriterAppUser { get; } = Guid.Parse("b0000000-0000-0000-0000-0000000000f3");
+
+    /// <summary>Task 267 (#2618): the writer's own unit "Spaarke Ontology Writer" (H10) — a direct child of the root.</summary>
+    internal Guid WriterUnitId { get; private set; }
+    internal Guid WriterDefaultTeamId { get; private set; }
+
+    /// <summary>Task 267: the writer unit's copy of "Spaarke Ontology Service" (Dataverse copies root roles into every unit).</summary>
+    internal Guid WriterOntologyRoleId { get; private set; }
+
+    /// <summary>Task 267 S25: "Spaarke Basic User" as SpaarkeMaster ships it — the root copy and the customer unit's copy.</summary>
+    internal Guid RootBasicUserRoleId { get; private set; }
+    internal Guid BasicUserRoleId { get; private set; }
+
+    /// <summary>DEF-059 S29: "Spaarke Decision Record Reader" - the root copy, the customer unit's copy and the writer unit's copy.</summary>
+    internal Guid RootDecisionReaderRoleId { get; private set; }
+    internal Guid DecisionReaderRoleId { get; private set; }
+    internal Guid WriterDecisionReaderRoleId { get; private set; }
+    internal Guid OntologyWriterFieldWritersProfileId { get; private set; }
+    internal Guid OntologyWriterFirmReasonProfileId { get; private set; }
     internal static readonly string[] LockedTables = ["sprk_invoice", "sprk_matter", "sprk_project", "sprk_workassignment"];
 
     /// <summary>
@@ -103,8 +178,11 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     /// permissions on four tables (secured), the two identity-link profiles with their permissions on
     /// contact.sprk_externalobjectid and systemuser.sprk_primarycontact (secured) exactly as SpaarkeMaster ships them, the
     /// platform System Administrator profile (read/create/update on every secured column, as the platform grants it),
-    /// and H10's two application users IN the customer's own unit (T259 — a direct child of the root, with its default
-    /// team).
+    /// and H10's two BFF application users IN the customer's own unit (T259 — a direct child of the root, with its default
+    /// team), the ontology writer's application user (T266, holding no role) alone in ITS own unit "Spaarke Ontology Writer"
+    /// (task 267 — a direct child of the root, with its default team and its copy of "Spaarke Ontology Service"), the two
+    /// ontology-writer profiles with no members, and "Spaarke Basic User" (Deep Read on every codified table, as
+    /// SpaarkeMaster ships it) in the root and the customer unit, held by no team.
     /// </summary>
     internal static FakeSecureRecordSetupDataverse NewEnvironment(SecureRecordOwnerRoleSet roleSet)
     {
@@ -120,7 +198,8 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
 
         dv.ReaderProfileId = dv.AddProfile(SecureRecordSetupProcedure.ReaderProfileName);
         dv.WriterProfileId = dv.AddProfile(SecureRecordSetupProcedure.WriterProfileName);
-        dv.SystemAdministratorProfileId = dv.AddProfile(SecureRecordSetupProcedure.SystemAdministratorProfileName);
+        dv.SystemAdministratorProfileId = dv.AddProfile(SecureRecordSetupProcedure.SystemAdministratorProfileName,
+            SecureRecordSetupProcedure.SystemAdministratorFieldSecurityProfileId);
         foreach (var table in LockedTables)
         {
             dv.FieldPermissions.Add(new SecureSetupFieldPermission(dv.ReaderProfileId, table, 4, 0, 0));
@@ -139,6 +218,24 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
             permissions.Add(new SecureSetupFieldPermission(dv.LinkWriterProfileId, table, 4, 4, 4));
             permissions.Add(new SecureSetupFieldPermission(dv.SystemAdministratorProfileId, table, 4, 4, 4));
             dv.SecuredColumns[ColumnKey(table, column)] = true;
+        }
+
+        // Task 268 (ebilling task 166, EB-D-200): the invoice amounts and firm as SpaarkeMaster ships them (secured; Readers
+        // 4/0/0, Writers 4/4/4, plus the platform's System Administrator profile).
+        foreach (var column in SecureRecordSetupProcedure.InvoiceMoneyColumns)
+        {
+            var permissions = dv.ColumnPermissions(column);
+            permissions.Add(new SecureSetupFieldPermission(dv.ReaderProfileId, SecureRecordSetupProcedure.InvoiceMoneyTable, 4, 0, 0));
+            permissions.Add(new SecureSetupFieldPermission(dv.WriterProfileId, SecureRecordSetupProcedure.InvoiceMoneyTable, 4, 4, 4));
+            permissions.Add(new SecureSetupFieldPermission(dv.SystemAdministratorProfileId, SecureRecordSetupProcedure.InvoiceMoneyTable, 4, 4, 4));
+            dv.SecuredColumns[ColumnKey(SecureRecordSetupProcedure.InvoiceMoneyTable, column)] = true;
+        }
+
+        // Task 270: the invoice-family links (#2799) and the nine message-access columns (field-mapping 054b, 056b; word-add-in-r1 154) as a
+        // release carrying all the locks ships them (SpaarkeMaster 1.3.7.0 on; 1.3.6.0 lacks the retry marker). RemoveColumn shapes an older release.
+        foreach (var (table, column) in SecureRecordSetupProcedure.InvoiceFamilyLinkColumns.Concat(SecureRecordSetupProcedure.MessageAccessColumns))
+        {
+            dv.SeedBffManagedLock(table, column);
         }
 
         // ISS-020: the standing-grant profile as SpaarkeMaster ships it (Read/Create/Update on contact.sprk_standinggrant,
@@ -175,14 +272,52 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         dv.RolePrivileges[dv.AccessAdministratorRoleId][entryRead.Id] = (entryRead.Name, "Global");
         dv.CoreUserRoleId = dv.AddRole(dv.RootUnitId, SecureRecordSetupProcedure.CoreUserRoleName);
 
+        dv.RootOntologyRoleId = dv.AddRole(dv.RootUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName);
         dv.UserApplicationId[dv.BffAppUser] = Guid.NewGuid();
         dv.UserApplicationId[dv.MiAppUser] = Guid.NewGuid();
+        dv.UserApplicationId[dv.WriterAppUser] = Guid.NewGuid();
         dv.CustomerUnitId = Guid.NewGuid();
         dv.Units.Add(new SecureSetupBusinessUnit(dv.CustomerUnitId, CustomerUnitName, dv.RootUnitId));
         dv.CustomerDefaultTeamId = dv.AddTeam(dv.CustomerUnitId, CustomerUnitName, isDefault: true);
         dv.UserUnit[dv.BffAppUser] = dv.CustomerUnitId;
         dv.UserUnit[dv.MiAppUser] = dv.CustomerUnitId;
+        dv.WriterUnitId = Guid.NewGuid();
+        dv.Units.Add(new SecureSetupBusinessUnit(dv.WriterUnitId, SecureRecordSetupProcedure.OntologyWriterBusinessUnitName, dv.RootUnitId));
+        dv.WriterDefaultTeamId = dv.AddTeam(dv.WriterUnitId, SecureRecordSetupProcedure.OntologyWriterBusinessUnitName, isDefault: true);
+        dv.UserUnit[dv.WriterAppUser] = dv.WriterUnitId;
+        dv.OntologyWriterFieldWritersProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterFieldWritersProfileName);
+        dv.OntologyWriterFirmReasonProfileId = dv.AddProfile(SecureRecordSetupProcedure.OntologyWriterFirmReasonProfileName);
+        dv.OntologyRoleId = dv.AddRole(dv.CustomerUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName, parentRootRoleId: dv.RootOntologyRoleId);
+        dv.WriterOntologyRoleId = dv.AddRole(dv.WriterUnitId, SecureRecordSetupProcedure.OntologyServiceRoleName, parentRootRoleId: dv.RootOntologyRoleId);
+
+        // By the name SpaarkeMaster ships (not the constant), so S25's tests fail if the procedure ever names another role.
+        dv.RootBasicUserRoleId = dv.AddRole(dv.RootUnitId, "Spaarke Basic User");
+        dv.BasicUserRoleId = dv.AddRole(dv.CustomerUnitId, "Spaarke Basic User", parentRootRoleId: dv.RootBasicUserRoleId);
+        foreach (var basicUser in new[] { dv.RootBasicUserRoleId, dv.BasicUserRoleId })
+        {
+            foreach (var privilege in roleSet.Tables.SelectMany(table => dv.TableReadPrivileges[table.LogicalName]))
+            {
+                dv.RolePrivileges[basicUser][privilege.Id] = (privilege.Name, "Deep");
+            }
+        }
+
+        // DEF-059 S29: "Spaarke Decision Record Reader" as SpaarkeMaster 1.3.1.0 ships it - exactly Read on sprk_decisionrecord
+        // at Global in the root unit, copied into the customer and writer units, held by nobody. By the shipped name and
+        // privilege (not the constants), so the S29 tests fail if the procedure ever names another role or privilege.
+        dv.RootDecisionReaderRoleId = dv.AddRole(dv.RootUnitId, "Spaarke Decision Record Reader");
+        dv.DecisionReaderRoleId = dv.AddRole(dv.CustomerUnitId, "Spaarke Decision Record Reader", parentRootRoleId: dv.RootDecisionReaderRoleId);
+        dv.WriterDecisionReaderRoleId = dv.AddRole(dv.WriterUnitId, "Spaarke Decision Record Reader", parentRootRoleId: dv.RootDecisionReaderRoleId);
+        dv.RolePrivileges[dv.RootDecisionReaderRoleId][Guid.NewGuid()] = ("prvReadsprk_DecisionRecord", "Global");
         return dv;
+    }
+
+    /// <summary>A systemuser in <paramref name="unitId"/>;<paramref name="isApplicationUser"/> false = an interactive user (no application id).</summary>
+    internal Guid AddUser(Guid unitId, bool isApplicationUser)
+    {
+        var id = Guid.NewGuid();
+        UserUnit[id] = unitId;
+        UserApplicationId[id] = isApplicationUser ? Guid.NewGuid() : null;
+        return id;
     }
 
     /// <summary>
@@ -219,6 +354,25 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         SecuredColumns[ColumnKey(SecureRecordSetupProcedure.InviteTable, SecureRecordSetupProcedure.AccessRemovedOnColumn)] = true;
     }
 
+    /// <summary>
+    /// #3780: the "External Collaborators" unit as unified-access-control-r2's scripts/Set-ExternalCollaboratorRole.ps1 leaves
+    /// it — a direct child of the root with its default team, in no field-security profile. By the name
+    /// config/external-collaborator-role.json defines (not the constant), so the tests fail if the procedure names another.
+    /// </summary>
+    internal (Guid UnitId, Guid DefaultTeamId) AddExternalCollaboratorsUnit(Guid? parentId = null)
+    {
+        var unitId = Guid.NewGuid();
+        Units.Add(new SecureSetupBusinessUnit(unitId, "External Collaborators", parentId ?? RootUnitId));
+        return (unitId, AddTeam(unitId, "External Collaborators", isDefault: true));
+    }
+
+    /// <summary>#3780: renames an existing unit (e.g. the customer's or the root) — Dataverse keeps its id.</summary>
+    internal void RenameUnit(Guid unitId, string name)
+    {
+        var index = Units.FindIndex(u => u.Id == unitId);
+        Units[index] = Units[index] with { Name = name };
+    }
+
     internal Guid AddTeam(Guid unitId, string name, bool isDefault)
     {
         var id = Guid.NewGuid();
@@ -230,6 +384,40 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
 
     internal static string ColumnKey(string table, string column) => $"{table}.{column}";
 
+    /// <summary>
+    /// Task 270: a BFF-managed column lock as SpaarkeMaster ships it on <paramref name="table"/>.<paramref name="column"/> —
+    /// secured; Readers 4/0/0, Writers 4/4/4, plus the platform's System Administrator profile.
+    /// </summary>
+    internal void SeedBffManagedLock(string table, string column)
+    {
+        var permissions = ColumnPermissions(column);
+        permissions.Add(new SecureSetupFieldPermission(ReaderProfileId, table, 4, 0, 0));
+        permissions.Add(new SecureSetupFieldPermission(WriterProfileId, table, 4, 4, 4));
+        permissions.Add(new SecureSetupFieldPermission(SystemAdministratorProfileId, table, 4, 4, 4));
+        SecuredColumns[ColumnKey(table, column)] = true;
+    }
+
+    /// <summary>
+    /// <paramref name="table"/>.<paramref name="column"/> does not exist in the environment: no IsSecured flag and no
+    /// permission row on it (e.g. a message-access column on a release before SpaarkeMaster 1.3.6.0, #3729).
+    /// </summary>
+    internal void RemoveColumn(string table, string column)
+    {
+        SecuredColumns.Remove(ColumnKey(table, column));
+        ColumnPermissions(column).RemoveAll(p => string.Equals(p.EntityName, table, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Every permission row on <paramref name="table"/>.<paramref name="column"/> for <paramref name="profileId"/> removed.</summary>
+    internal void RemoveGrant(string table, string column, Guid profileId)
+        => ColumnPermissions(column).RemoveAll(p => p.ProfileId == profileId && string.Equals(p.EntityName, table, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary><paramref name="profileId"/>'s grant on <paramref name="table"/>.<paramref name="column"/> replaced by read/create/update.</summary>
+    internal void SetGrant(string table, string column, Guid profileId, int read, int create, int update)
+    {
+        RemoveGrant(table, column, profileId);
+        ColumnPermissions(column).Add(new SecureSetupFieldPermission(profileId, table, read, create, update));
+    }
+
     internal List<SecureSetupFieldPermission> ColumnPermissions(string column)
     {
         if (!FieldPermissionsByColumn.TryGetValue(column, out var permissions))
@@ -239,9 +427,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         return permissions;
     }
 
-    internal Guid AddProfile(string name)
+    internal Guid AddProfile(string name, Guid? fixedId = null)
     {
-        var id = Guid.NewGuid();
+        var id = fixedId ?? Guid.NewGuid();
         if (!Profiles.TryGetValue(name, out var ids))
         {
             Profiles[name] = ids = [];
@@ -293,6 +481,7 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
             throw ex;
         }
         Writes.Add(description);
+        OnWrite?.Invoke(description);
     }
 
     // ---------------- reads ----------------
@@ -320,9 +509,16 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     public Task<IReadOnlyList<SecureSetupBusinessUnit>> FindBusinessUnitsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
     {
         Read(nameof(FindBusinessUnitsByNameAsync));
+        // Dataverse's `name eq` ignores case AND accents (CI_AI collation) — so does this fake.
         return Task.FromResult<IReadOnlyList<SecureSetupBusinessUnit>>(
-            Units.Where(u => string.Equals(u.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray());
+            Units.Where(u => string.Equals(FoldAccents(u.Name), FoldAccents(name), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray());
     }
+
+    /// <summary>Strips combining marks after canonical decomposition ("Sécure" → "Secure"), as Dataverse's name match does.</summary>
+    internal static string FoldAccents(string value)
+        => new string(value.Normalize(System.Text.NormalizationForm.FormD)
+            .Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+            .ToArray()).Normalize(System.Text.NormalizationForm.FormC);
 
     public Task<SecureSetupBusinessUnit?> GetBusinessUnitAsync(SecureRecordSetupTarget target, Guid businessUnitId, CancellationToken cancellationToken)
     {
@@ -369,6 +565,50 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         return Task.FromResult<IReadOnlyList<SecureSetupRole>>(Roles
             .Where(r => r.BusinessUnitId == businessUnitId && string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))
             .Take(2).ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupRole>> FindRoleCopiesAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
+    {
+        Read(nameof(FindRoleCopiesAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupRole>>(
+            Roles.Where(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupRoleUser>> ListRoleUsersAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListRoleUsersAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupRoleUser>>(UserRoles.Where(kv => kv.Value.Contains(roleId))
+            .Select(kv => new SecureSetupRoleUser(kv.Key, UserApplicationId.GetValueOrDefault(kv.Key))).ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupRole>> ListUserRolesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListUserRolesAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupRole>>(UserRoles.TryGetValue(systemUserId, out var ids)
+            ? ids.Select(id => Roles.Single(r => r.Id == id)).ToArray()
+            : []);
+    }
+
+    /// <summary>As Dataverse: the explicit memberships plus the default team of the user's own unit.</summary>
+    public Task<IReadOnlyList<SecureSetupTeam>> ListUserTeamsAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListUserTeamsAsync));
+        var unit = UserUnit.TryGetValue(systemUserId, out var u) ? u : (Guid?)null;
+        return Task.FromResult<IReadOnlyList<SecureSetupTeam>>(Teams
+            .Where(team => TeamMembers[team.Id].Contains(systemUserId) || (team.IsDefault && team.BusinessUnitId == unit))
+            .ToArray());
+    }
+
+    public Task<IReadOnlyList<Guid>> ListUserProfilesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListUserProfilesAsync));
+        return Task.FromResult<IReadOnlyList<Guid>>(ProfileUsers.Where(p => p.Value.Contains(systemUserId)).Select(p => p.Key).ToArray());
+    }
+
+    public Task<IReadOnlyList<Guid>> ListTeamProfilesAsync(SecureRecordSetupTarget target, Guid teamId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListTeamProfilesAsync));
+        return Task.FromResult<IReadOnlyList<Guid>>(ProfileTeams.Where(p => p.Value.Contains(teamId)).Select(p => p.Key).ToArray());
     }
 
     public Task<IReadOnlyList<SecureSetupRole>> ListTeamRolesAsync(SecureRecordSetupTarget target, Guid teamId, CancellationToken cancellationToken)
@@ -440,6 +680,20 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         return Task.FromResult(SecuredColumns.GetValueOrDefault(key));
     }
 
+    public Task<SecureSetupAttributeExposure?> GetAttributeExposureAsync(SecureRecordSetupTarget target, string tableLogicalName, string attributeLogicalName, CancellationToken cancellationToken)
+    {
+        Read(nameof(GetAttributeExposureAsync));
+        var key = ColumnKey(tableLogicalName, attributeLogicalName);
+        if (ColumnReadFault?.Invoke(key) is { } ex)
+        {
+            throw ex;
+        }
+        // A column the environment has (it has an IsSecured answer) is, as the package ships it, audit off and Advanced Find off.
+        return Task.FromResult(ColumnExposure.TryGetValue(key, out var set)
+            ? set
+            : SecuredColumns.GetValueOrDefault(key) is null ? null : new SecureSetupAttributeExposure(false, false));
+    }
+
     public Task<SecureSetupTableIdentity> GetTableIdentityAsync(SecureRecordSetupTarget target, string tableLogicalName, CancellationToken cancellationToken)
     {
         Read(nameof(GetTableIdentityAsync));
@@ -450,6 +704,77 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     {
         Read(nameof(ListRowsWithNullColumnAsync));
         return Task.FromResult<IReadOnlyList<Guid>>(NullFlagRows.TryGetValue(table.LogicalName, out var rows) ? rows.Take(top).ToArray() : []);
+    }
+
+    public Task<IReadOnlyList<SecureSetupTypedTeam>> FindTeamsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
+    {
+        Read(nameof(FindTeamsByNameAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupTypedTeam>>(Teams
+            .Where(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase))
+            .Select(t => new SecureSetupTypedTeam(t.Id, t.Name, t.BusinessUnitId, t.IsDefault, TeamTypes.GetValueOrDefault(t.Id)))
+            .ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupBusinessUnit>> ListBusinessUnitsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListBusinessUnitsAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupBusinessUnit>>(Units.ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupBusinessUnit>> FindAllBusinessUnitsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
+    {
+        Read(nameof(FindAllBusinessUnitsByNameAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupBusinessUnit>>(
+            Units.Where(u => string.Equals(FoldAccents(u.Name), FoldAccents(name), StringComparison.OrdinalIgnoreCase)).ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupTeam>> ListRoleTeamsAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListRoleTeamsAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupTeam>>(Teams.Where(team => TeamRoles[team.Id].Contains(roleId)).ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupRoleInheritance>> ListRoleInheritanceAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListRoleInheritanceAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupRoleInheritance>>(Roles
+            .Where(r => r.Id == rootRoleId || r.ParentRootRoleId == rootRoleId)
+            .Select(r => new SecureSetupRoleInheritance(r.Id, r.BusinessUnitId, RoleIsInherited.TryGetValue(r.Id, out var value) ? value : 1))
+            .ToArray());
+    }
+
+    public Task<IReadOnlyList<SecureSetupRoleHolder>> ListRoleUserHomesAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListRoleUserHomesAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupRoleHolder>>(UserRoles.Where(kv => kv.Value.Contains(roleId))
+            .Select(kv => new SecureSetupRoleHolder(kv.Key, UserUnit.TryGetValue(kv.Key, out var unit) ? unit : null)).ToArray());
+    }
+
+    /// <summary>As RetrieveUserPrivileges: the user's roles, its teams' roles (its unit's default team included), and any extra.</summary>
+    public Task<IReadOnlyList<string>> GetUserPrivilegeNamesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+    {
+        Read(nameof(GetUserPrivilegeNamesAsync));
+        var unit = UserUnit.TryGetValue(systemUserId, out var u) ? u : (Guid?)null;
+        var roles = (UserRoles.TryGetValue(systemUserId, out var own) ? own : [])
+            .Concat(Teams.Where(team => TeamMembers[team.Id].Contains(systemUserId) || (team.IsDefault && team.BusinessUnitId == unit))
+                .SelectMany(team => TeamRoles[team.Id]));
+        return Task.FromResult<IReadOnlyList<string>>(roles.SelectMany(id => RolePrivileges[id].Values.Select(v => v.Name))
+            .Concat(UserExtraPrivileges.TryGetValue(systemUserId, out var extra) ? extra : [])
+            .Distinct().ToArray());
+    }
+
+    public Task<SecureSetupOrganizationSettings> ReadOrganizationSettingsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken)
+    {
+        Read(nameof(ReadOrganizationSettingsAsync));
+        OrganizationReads++;
+        OnOrganizationRead?.Invoke(OrganizationReads);
+        return Task.FromResult(new SecureSetupOrganizationSettings(OrganizationId, "spaarke-acme", OrgDbOrgSettings));
+    }
+
+    public Task<IReadOnlyList<SecureSetupRole>> ListRoleCopiesAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken)
+    {
+        Read(nameof(ListRoleCopiesAsync));
+        return Task.FromResult<IReadOnlyList<SecureSetupRole>>(Roles.Where(r => r.ParentRootRoleId == rootRoleId).ToArray());
     }
 
     // ---------------- writes ----------------
@@ -470,18 +795,93 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     public Task<Guid> CreateOwnerTeamAsync(SecureRecordSetupTarget target, Guid businessUnitId, string name, string description, CancellationToken cancellationToken)
     {
         Write($"CreateOwnerTeam {name}");
-        return Task.FromResult(AddTeam(businessUnitId, name, isDefault: false));
+        var id = AddTeam(businessUnitId, name, isDefault: false);
+        if (CreateOwnerTeamAddsMember is { } member)
+        {
+            TeamMembers[id].Add(member);
+        }
+        return Task.FromResult(id);
     }
 
     public Task<Guid> CreateRoleAsync(SecureRecordSetupTarget target, Guid businessUnitId, string name, string description, CancellationToken cancellationToken)
     {
         Write($"CreateRole {name}");
+        return Task.FromResult(CreateRoleCore(businessUnitId, name, isInherited: null));
+    }
+
+    public Task<Guid> CreateRoleWithIsInheritedAsync(SecureRecordSetupTarget target, Guid businessUnitId, string name, string description, int isInherited, CancellationToken cancellationToken)
+    {
+        Write($"CreateRoleWithIsInherited {name} {isInherited}");
+        return Task.FromResult(CreateRoleCore(businessUnitId, name, isInherited));
+    }
+
+    public Task SetRoleIsInheritedAsync(SecureRecordSetupTarget target, Guid roleId, int isInherited, CancellationToken cancellationToken)
+    {
+        Write($"SetRoleIsInherited {roleId} {isInherited}");
+        if (!SetRoleIsInheritedIgnored)
+        {
+            // Copies follow the root role.
+            foreach (var role in Roles.Where(r => r.Id == roleId || r.ParentRootRoleId == roleId))
+            {
+                RoleIsInherited[role.Id] = isInherited;
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task AddPrivilegesAsync(SecureRecordSetupTarget target, Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, string depth, CancellationToken cancellationToken)
+    {
+        Write($"AddPrivileges {depth} {privileges.Count}");
+        if (!AddPrivilegesIsIgnored)
+        {
+            foreach (var privilege in privileges)
+            {
+                RolePrivileges[roleId][privilege.Id] = (privilege.Name, depth);
+            }
+        }
+        foreach (var (privilegeId, privilegeName) in SharePointFour)
+        {
+            RolePrivileges[roleId][privilegeId] = (privilegeName, "Global");   // re-injected every time (guide §5.4)
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task WriteOrgDbOrgSettingsAsync(SecureRecordSetupTarget target, Guid organizationId, string orgDbOrgSettings, CancellationToken cancellationToken)
+    {
+        Write($"WriteOrgDbOrgSettings {organizationId}");
+        OrgDbOrgSettings = OrgWriteEffect is null ? orgDbOrgSettings : OrgWriteEffect(orgDbOrgSettings);
+        return Task.CompletedTask;
+    }
+
+    private Guid CreateRoleCore(Guid businessUnitId, string name, int? isInherited)
+    {
         var id = AddRole(businessUnitId, name);
+        if (isInherited is { } value)
+        {
+            RoleIsInherited[id] = value;
+        }
         foreach (var (privilegeId, privilegeName) in InjectedOnCreate)
         {
             RolePrivileges[id][privilegeId] = (privilegeName, "Global");
         }
-        return Task.FromResult(id);
+        if (RoleCopiesOnCreate)
+        {
+            // Dataverse copies a role into every unit below the one it was created in; the copies share its privileges.
+            var below = new Queue<Guid>(Units.Where(u => u.ParentId == businessUnitId).Select(u => u.Id));
+            while (below.TryDequeue(out var unit))
+            {
+                var copy = AddRole(unit, name, parentRootRoleId: id);
+                if (isInherited is { } copyValue)
+                {
+                    RoleIsInherited[copy] = copyValue;
+                }
+                foreach (var child in Units.Where(u => u.ParentId == unit))
+                {
+                    below.Enqueue(child.Id);
+                }
+            }
+        }
+        return id;
     }
 
     public Task AddBasicPrivilegesAsync(SecureRecordSetupTarget target, Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, CancellationToken cancellationToken)
@@ -511,7 +911,24 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     public Task AssociateTeamRoleAsync(SecureRecordSetupTarget target, Guid teamId, Guid roleId, CancellationToken cancellationToken)
     {
         Write($"AssociateTeamRole {teamId} {roleId}");
-        TeamRoles[teamId].Add(roleId);
+        if (!TeamRoleAssociationsIgnored)
+        {
+            TeamRoles[teamId].Add(roleId);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task AssociateUserRoleAsync(SecureRecordSetupTarget target, Guid systemUserId, Guid roleId, CancellationToken cancellationToken)
+    {
+        Write($"AssociateUserRole {systemUserId} {roleId}");
+        if (!UserRoleAssociationsIgnored && !UserRoleAssociationsIgnoredFor.Contains(systemUserId))
+        {
+            if (!UserRoles.TryGetValue(systemUserId, out var ids))
+            {
+                UserRoles[systemUserId] = ids = [];
+            }
+            ids.Add(roleId);
+        }
         return Task.CompletedTask;
     }
 
@@ -541,6 +958,19 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
         if (!ProfileAssociationsIgnored.Contains(profileId))
         {
             ProfileUsers[profileId].Add(userId);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveTeamMembersAsync(SecureRecordSetupTarget target, Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken cancellationToken)
+    {
+        Write($"RemoveTeamMembers {teamId} {userIds.Count}");
+        if (!RemoveTeamMembersIgnored)
+        {
+            foreach (var user in userIds)
+            {
+                TeamMembers[teamId].Remove(user);
+            }
         }
         return Task.CompletedTask;
     }

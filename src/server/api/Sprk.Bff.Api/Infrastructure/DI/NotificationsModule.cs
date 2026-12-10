@@ -25,12 +25,15 @@ public static class NotificationsModule
 
         // Shared bidirectional systemuserid ⇄ oid resolver (ADR-028 cross-reference; CLAUDE.md §11
         // consolidation point). Registered UNCONDITIONALLY as a Singleton — it wraps the singleton
-        // IDataverseService + IDistributedCache and is injected into the singleton SignalRDeliveryService
+        // IDataverseService + IDistributedCache (+ ITenantCache and IHttpContextAccessor for the external flag, #3732) and is injected into the singleton SignalRDeliveryService
         // (real impl) and, later, the poll endpoint (task 022). Concrete class behind an interface is
         // justified: multiple independent consumers need BOTH lookup directions from one cached service.
         // ADR-010 home: this module owns the delivery leg, whose real SignalRDeliveryService is the first
         // consumer, so the resolver is registered alongside it.
         services.AddSingleton<ISystemUserIdentityResolver, SystemUserIdentityResolver>();
+        // The resolver requires IHttpContextAccessor (#3732: the caller's tid, the tenant segment of the externality key). Registered
+        // HERE too, so this unconditional registration never depends on another module's (AddHttpContextAccessor is a TryAdd).
+        services.AddHttpContextAccessor();
 
         // Config-driven kill-switch (ADR-032): read the section point-in-time to decide which impl to
         // register. Absent connection string OR Enabled=false ⇒ Null-Object.

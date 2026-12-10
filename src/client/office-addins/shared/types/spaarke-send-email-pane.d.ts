@@ -9,11 +9,10 @@
  *
  * TYPES ONLY: this package's `tsc` cannot type-check the shared source directly. Its compiler options are
  * stricter than the shared library's own (`exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`: 56 errors
- * across the engine's files, none a runtime defect), and the engine's type graph reaches
- * `services/EntityCreationService.ts`, which imports `@spaarke/sdap-client` — a package this add-in does not
- * install. CI's production-typecheck job counts every non-test error, so pulling the shared source into this
- * program would read as production debt. Same mechanism and reason as
- * `src/client/external-spa/src/types/sdap-client.d.ts`.
+ * across the engine's files, none a runtime defect). CI's production-typecheck job counts every non-test
+ * error, so pulling the shared source into this program would read as production debt. (A second reason —
+ * the type graph reaching `@spaarke/sdap-client`, a package this add-in did not install — went away on
+ * 2026-11-24, when that client moved into the shared library as `services/sdap`.)
  *
  * SCOPE: declares ONLY the props the Email tab passes, with the shared library's own names and shapes
  * (`EmailComposer.types.ts`, `wrappers/SendEmailPane.tsx`, `services/communicationApi.ts`,
@@ -84,6 +83,60 @@ declare module '@spaarke/ui-components/send-email-pane' {
   /** `services/communicationApi.ts` — `CommunicationSendMode`. */
   export type CommunicationSendMode = 'sharedMailbox' | 'user';
 
+  /** `EmailComposer.types.ts` — `IEmailTemplateSummary`. */
+  export interface IEmailTemplateSummary {
+    id: string;
+    name: string;
+  }
+
+  /** `EmailComposer.types.ts` — `IEmailTemplateList` (ontology task 189: the BFF list says when it stopped at 500). */
+  export interface IEmailTemplateList {
+    templates: IEmailTemplateSummary[];
+    truncated: boolean;
+  }
+
+  /** `EmailComposer.types.ts` — `IEmailTemplateRenderResult`. */
+  export interface IEmailTemplateRenderResult {
+    subject: string;
+    body: string;
+    isHtml: boolean;
+  }
+
+  /** `EmailComposer.types.ts` — `IEmailAiDraftRequest`. */
+  export interface IEmailAiDraftRequest {
+    intent: string;
+    userInstruction?: string;
+    currentBody: string;
+    isHtml: boolean;
+    subject?: string;
+  }
+
+  /** `EmailComposer.types.ts` — `IEmailAiDraftResult`. */
+  export interface IEmailAiDraftResult {
+    text: string;
+    isHtml?: boolean;
+  }
+
+  /** `createBffEmailComposeHandlers.ts` — `BffEmailComposeHandlers`. */
+  export interface BffEmailComposeHandlers {
+    onListEmailTemplates: () => Promise<IEmailTemplateList>;
+    onRenderEmailTemplate: (args: {
+      templateId: string;
+      regardingEntityType?: string;
+      regardingRecordId?: string;
+    }) => Promise<IEmailTemplateRenderResult>;
+    onDraftWithAi: (req: IEmailAiDraftRequest) => Promise<IEmailAiDraftResult>;
+  }
+
+  /**
+   * `createBffEmailComposeHandlers.ts` (re-exported by the pane wrapper, ontology task 189) — the template list,
+   * template render and AI draft over the BFF, through the host's own `authenticatedFetch`.
+   */
+  export function createBffEmailComposeHandlers(options: {
+    authenticatedFetch: AuthenticatedFetchFn;
+    bffBaseUrl: string;
+  }): BffEmailComposeHandlers;
+
   /** The subset of `EmailComposerState` the pane reads in `onStateChange`. */
   export interface EmailComposerStateSubset {
     isSending: boolean;
@@ -108,6 +161,15 @@ declare module '@spaarke/ui-components/send-email-pane' {
     showAssociations?: boolean;
     attachmentSources?: IComposerAttachmentSource[];
     onSearchRecipients?: (query: string) => Promise<ILookupItem[]>;
+    /** Template picker (shown only with BOTH list and render). Plain list or `{ templates, truncated }`. */
+    onListEmailTemplates?: () => Promise<IEmailTemplateSummary[] | IEmailTemplateList>;
+    onRenderEmailTemplate?: (args: {
+      templateId: string;
+      regardingEntityType?: string;
+      regardingRecordId?: string;
+    }) => Promise<IEmailTemplateRenderResult>;
+    /** The AI "sparkle" (shown only when supplied). */
+    onDraftWithAi?: (req: IEmailAiDraftRequest) => Promise<IEmailAiDraftResult>;
     /** FIXES the send mode and hides the From switcher. */
     sendMode?: CommunicationSendMode;
     fromMailbox?: string;

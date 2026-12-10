@@ -39,9 +39,28 @@ Evidence (file:line): `notes/design-review-2026-10-19.md`. Line numbers drift; r
   and never an existence leak (FR-04).
 - MUST run caller checks on the **merged** payload:
   - a caller-supplied value that fails → refuse (uniform 404/403);
-  - a **mapped** value that fails AppendTo or field security → dropped with a warning; the create proceeds;
-  - **except a mapped filing lookup** (`SecureChildLineage` / `FilingParentOf`) that fails AppendTo → **refuse**
-    (FR-08 amendment, owner 2026-10-20, UAC-r2 condition c).
+  - a **mapped** value from the record the caller's row is filed under (table and id both match) is written
+    **without** the caller's AppendTo or field-security check (owner 4b/4c, 2026-10-27, reconfirmed 2026-11-26;
+    task 064), **except**:
+    - a mapped **filing** lookup (`SecureChildLineage` / `FilingParentOf`) that fails AppendTo → **refuse**
+      (FR-08 amendment, owner 2026-10-20, UAC-r2 condition c);
+    - a BFF-owned invariant or access-conferring column (`IsCopyInvariantColumn`: owner, secure/access columns,
+      Assigned-To columns by prefix and registry, `sprk_regarding*`, `sprk_related*`, creator, file binding,
+      external flag, contact identity) keeps the caller's checks: a failure drops it with a warning;
+    - a value mapped from a source that is not the caller's filing parent, or an adapter default, keeps the
+      caller's checks (dropped with a warning on failure);
+  - a mapped column of the row's **filing parent** is read app-only and copied whatever the caller may read on it,
+    field-secured columns included (owner 2026-11-26/27: "a mapping rule maps regardless of user privileges"; tasks
+    065, 067), on create (source = the caller's filing record, table and id), send (the email's primary association),
+    push (a listed Filing edge, or family mode with one) and Repair (which copies field-secured filing-parent
+    columns too). Bounds the owner kept on 2026-11-27:
+    - **C1** the caller's record-level Read on the source is probed first; without it nothing is read or copied
+      (indistinguishable from an unknown id);
+    - **C2** any other source keeps `MappingSourceCallerMask.ApplyAsync` and the field-secured drop, unchanged;
+    - **C3** a column on `AccessModelSourceColumns` (closed list) keeps the caller's view, with a warning;
+    - the push's app-only read is one row, `$select` of exactly the mapped columns; one Information log line per
+      copy past the mask (rule id and column names, never the value); the push preview shows only the caller's view.
+    Target columns only their typed writers may write are never a mapping target, on any surface (#3326).
 
   (FR-08)
 - MUST resolve the owner record-first via `ResolveOwnerAsync` for roots and children. Never user- or app-owned except
@@ -83,10 +102,26 @@ All dated 2026-10-19 unless noted; rationale in design.md §7 and spec "Owner Cl
 - Path scope: all four bespoke groups (Office; Events + Analysis routes; invoice extraction; system creators) (Q10).
 - OOB Assign: hidden on standard-owned tables; the repair pass restores ownership; `prvAssign` removal is a UAC-r2
   follow-up after an audit (Q12).
-- A mapped value failing AppendTo or field security is skipped with a warning.
+- An ordinary mapped value from the filing parent is copied regardless of the caller's rights (4b/4c, owner
+  2026-10-27, reconfirmed 2026-11-26: "the mapping is a data consistency rule"); the exceptions are in §2 FR-08.
 - **No backfill**: forward-only.
 - Rollout: per-wizard cutover, Matter first. Rollback is redeploying the previous bundle; no runtime flag.
 - Matter number: platform autonumber (owner 2026-10-02, task 076). The wizard stops generating `{typeCode}-{random6}`.
+- 2026-11-08/09 owner decisions:
+  - 032 option B;
+  - O1 inline; O2 gate move;
+  - invoice Assigned To targets people for the Daily Briefing and notifications WITHOUT conferring access (032b-1b);
+  - Repair pass: only contacts get an owner rule (the `ExternalAccess:CustomerBusinessUnitId` default team, fail closed), also for the chat contact create;
+  - inbound mapping is a gap (DI-022);
+  - the NFR-02 verdict moves to UAT;
+  - Direct 1:1 messages are owned by the Direct team (task 054);
+  - participants keep their shares when a Direct message is filed, except on secure or Restricted targets;
+  - a Direct message records its own two participants (`sprk_sentby` + `sprk_directrecipient`, option A; threads do not move);
+  - private messages in a record's context were deferred to `messages-enhancements-r1` — superseded 2026-11-20: Direct messaging (task 055, #2922) and private messages in a record's thread (task 056, #2923) are built in this project, not deferred.
+- Mapping-source rule (022): values copied from a secure source are written only into a row owned by that source's isolation owner, on create, push and Repair, through one predicate (`MappingSourceCopyGate.DecideAsync`). For a secure source, a push that would change a child's filing skips the child whole.
+- Public repo: access defects go to UAC-r2 by message only; repo text (commits, notes, comments, issues) states rules, never holes.
+- Live Dataverse writes need the owner's explicit go in this project's own session; a peer cannot grant it. No deploys from this session.
+- Every Agent call names a model; at most 4 agents at once. Never run Sprk.Bff.Api.Tests unfiltered: use `scripts/verify-suites.sh <repo> <logdir>`. Publish delta: `scripts/publish-delta.ps1` (main session only).
 - OOB relationship mappings (EntityMaps) are form prefill only and never an invariant owner. Remove the
   `businessunit → sprk_matter` map. Recommend a quick view when a child only needs to *show* a parent value.
 
@@ -114,6 +149,19 @@ All dated 2026-10-19 unless noted; rationale in design.md §7 and spec "Owner Cl
   - leaving those writers out of the service is valid.
 - **external-access-r3**: `ExternalDataService` creates are an inventory exception; they adopt the mapping step
   themselves.
+- **Theme and record-modal r3: command-bar ownership** (agreed 2026-12-06 at the owner's request; full text in
+  `notes/decisions.md`; added here on the owner's yes, 2026-12-07):
+  - Theme r3 owns command-bar layout and the live walk-throughs on every table, New position included. This session
+    asks the owner nothing about bar order and forwards any bar answer given here.
+  - One writer per node: `Merge-NativeCreateRibbon.ps1` + `native-create-surfaces.json` alone write `sprk.NativeCreate.*`
+    and Push Updates. When the owner settles a New position, theme r3 sends the location and Sequence; this project
+    changes its config and tests (`Test-NativeCreateSurfaces`, `SecureChildNewCommandAgreementTests`) in its own PR.
+  - A dev import carrying a `sprk.NativeCreate.*` change needs the owner's go given in this session.
+  - After any ribbon import by either session: NativeCreate `-Verify`, ThemeSwitch `-Verify`, and uac-r2's Access
+    verify after the Regenerate. One import at a time, with before/after messages.
+- **word-add-in-r1: DI-062 / #3879** (Office save filing an email's documents only to the pane's record) is done by
+  word-add-in-r1 as its own follow-up after #3907 (task 158) merges, reusing `EmailDocumentFilingMirror.CreateFiling`
+  (agreed 2026-12-07).
 
 ## 5. Environment and live actions
 
@@ -142,6 +190,12 @@ All dated 2026-10-19 unless noted; rationale in design.md §7 and spec "Owner Cl
 - 2026-10-20 — POMLs written at planning name new test files under `tests/unit/Sprk.Bff.Api.Tests/...`, which
   `.claude/constraints/testing.md:132` forbids. Use `tests/unit/domain/**` (globbed into Sprk.Bff.Api.Tests) or the
   matching KEEP path.
+- 2026-11-09 — Shell calls time out under agent load: prefer Grep/Read, use timeouts ≥ 300 s and background runs; `timeout 400 git commit`. lint-staged backs up into the shared stash and drops it itself: never pop or drop a stash. Use `gh --jq`, not `jq`. Never print a token.
+- 2026-11-09 — In Git Bash, `git sparse-checkout set --no-cone /path/` gets its leading `/` rewritten to `C:/Program Files/Git/...`; prefix with `MSYS_NO_PATHCONV=1`. A sparse worktree also needs `scripts/quality/`, the archive-prefix baseline in `tests/Spaarke.ArchTests/`, `package.json` and `.lintstagedrc.mjs` for the pre-commit hook to pass.
+- 2026-11-09 — Web API `@odata.bind` keys use the navigation property name. The regarding pair's type lookup is `sprk_RegardingRecordType` on every pair table except `sprk_invoice` (lower case): use `OwnedChildWrite.RegardingRecordTypeNavigationPropertyOf(table)`, guarded by `PairTypeBindSpellingGuardTests`.
+- 2026-11-18 — `Spaarke.ArchTests` is not built by `dotnet build Spaarke.sln`; `dotnet test tests/Spaarke.ArchTests --no-build` after a sln build runs a stale copy (8 false failures seen). Run it without `--no-build`.
+- 2026-11-18 — Every live Assign cascade from a pass table is `Cascade` (Cascade All): it moves every child row whoever owns it. "UserOwned" in metadata listings is the child table's ownership type, not the cascade type.
+- 2026-11-27 — A whole-SpaarkeMaster import on dev can take ~1 hour (066: 54 min; 051: 5 min). When `pac solution import --async` passes `--max-async-wait-time` it prints "Solution import failed" while the job still runs: read `asyncoperations(<id>)` (statecode 3, statuscode 30 = succeeded) and then run `pac solution publish`, since pac never published. Ask the active peers whether they wrote SpaarkeMaster components on dev between the export and the import end. `RemoveSolutionComponent` takes the component's OBJECT id in `SolutionComponent.solutioncomponentid`, not the solutioncomponent row id.
 - 2026-10-19 — A user-owned row stays readable by Deep (Parent:Child) readers in the owner's BU and its ancestors. The
   harm of OOB Assign is the BU move and User-depth tables (e.g. `sprk_communication`), not "only the owner sees it".
 

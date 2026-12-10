@@ -4,14 +4,16 @@
  *
  * Fields:
  *   - Event Name (required, Input)
- *   - Event Type (LookupField -> sprk_eventtype_ref)
+ *   - Event Type (DataverseLookupField -> sprk_eventtype_ref)
  *   - Due Date (Input type="date")
  *   - Priority (Dropdown: Low/Normal/High/Urgent)
- *   - Assigned To (LookupField -> contact, optional, + "Assign to me")
+ *   - Assigned To (DataverseLookupField -> active contacts, optional, + "Assign to me")
  *   - Description (Textarea)
  *
  * Dependencies are injected via props (no solution-specific imports):
  *   - dataService: IDataService for Dataverse operations
+ *   - navigationService (optional): host INavigationService. With it, Event Type and Assigned To open the
+ *     Dataverse side pane (owner D-219, 2026-11-12); without it they keep the inline search fields.
  *
  * "Assign to me" (spaarkeai-assistant-enhancements-r1 task 014 / FR-A4):
  * resolves the current Dataverse user onto their own `contact` record via
@@ -24,7 +26,6 @@
  */
 import * as React from 'react';
 import {
-  Text,
   Input,
   Textarea,
   Dropdown,
@@ -36,12 +37,14 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { PersonRegular } from '@fluentui/react-icons';
-import { LookupField } from '../LookupField/LookupField';
+import { WizardStepHeader } from '../Wizard/WizardStepHeader';
+import { DataverseLookupField } from '../LookupField/DataverseLookupField';
+import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../LookupField/lookupFilters';
 import type { ILookupItem } from '../../types/LookupTypes';
 import { EventService } from './eventService';
 import type { ICreateEventFormState } from './formTypes';
 import { EMPTY_EVENT_FORM } from './formTypes';
-import type { IDataService } from '../../types/serviceInterfaces';
+import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import { searchContactsAsLookup, resolveCurrentUserAsContactAssignee } from '../../services/userLookup';
 
 // ---------------------------------------------------------------------------
@@ -50,6 +53,8 @@ import { searchContactsAsLookup, resolveCurrentUserAsContactAssignee } from '../
 
 export interface ICreateEventStepProps {
   dataService: IDataService;
+  /** Host navigation service: when present the lookups open the Dataverse side pane (owner D-219). */
+  navigationService?: INavigationService;
   onValidChange: (isValid: boolean) => void;
   onFormValues: (values: ICreateEventFormState) => void;
   initialFormValues?: ICreateEventFormState;
@@ -76,14 +81,6 @@ const useStyles = makeStyles({
     flexDirection: 'column',
     gap: tokens.spacingVerticalM,
   },
-  stepTitle: {
-    color: tokens.colorNeutralForeground1,
-    marginBottom: tokens.spacingVerticalXS,
-  },
-  stepSubtitle: {
-    color: tokens.colorNeutralForeground3,
-    marginBottom: tokens.spacingVerticalM,
-  },
   row: {
     display: 'grid',
     gridTemplateColumns: '1fr 1fr',
@@ -105,6 +102,7 @@ const useStyles = makeStyles({
 
 export const CreateEventStep: React.FC<ICreateEventStepProps> = ({
   dataService,
+  navigationService,
   onValidChange,
   onFormValues,
   initialFormValues,
@@ -201,12 +199,7 @@ export const CreateEventStep: React.FC<ICreateEventStepProps> = ({
   return (
     <div className={styles.form}>
       <div>
-        <Text as="h2" size={500} weight="semibold" className={styles.stepTitle}>
-          Event Details
-        </Text>
-        <Text size={200} className={styles.stepSubtitle}>
-          Enter the details for the new event.
-        </Text>
+        <WizardStepHeader title="Event Details" subtitle="Enter the details for the new event." />
       </div>
 
       <Field label="Event Name" required>
@@ -218,10 +211,12 @@ export const CreateEventStep: React.FC<ICreateEventStepProps> = ({
         />
       </Field>
 
-      <LookupField
+      <DataverseLookupField
         label="Event Type"
+        entityType="sprk_eventtype_ref"
         value={eventTypeValue}
         onChange={handleEventTypeChange}
+        navigationService={navigationService}
         onSearch={handleSearchEventTypes}
         placeholder="Search event types..."
       />
@@ -247,10 +242,13 @@ export const CreateEventStep: React.FC<ICreateEventStepProps> = ({
 
       <div className={styles.assigneeRow}>
         <div className={styles.assigneeLookup}>
-          <LookupField
+          <DataverseLookupField
             label="Assigned To"
+            entityType="contact"
             value={assignedToValue}
             onChange={handleAssignedToChange}
+            navigationService={navigationService}
+            filters={ACTIVE_CONTACT_LOOKUP_FILTERS}
             onSearch={handleSearchAssignees}
             placeholder="Search contacts..."
             minSearchLength={2}

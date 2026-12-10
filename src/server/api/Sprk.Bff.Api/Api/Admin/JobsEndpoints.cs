@@ -1,7 +1,13 @@
+using System.Globalization;
+using System.Security.Claims;
+using System.Text.Json;
 using Cronos;
 using Microsoft.AspNetCore.Mvc;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Api.Admin.Models;
+using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.RecordCreation;
 
 namespace Sprk.Bff.Api.Api.Admin;
 
@@ -96,6 +102,42 @@ public static class JobsEndpoints
             .WithSummary("Manually trigger a registered background job (R3 task 021)")
             .WithDescription("Dispatches the named IScheduledJob out-of-band with Trigger=ManualAdmin and a fresh correlationId (NFR-08). Returns 202 Accepted immediately with the persistent run id and dispatch timestamp — the admin client polls GET /api/admin/jobs/{jobId}/status for run outcome. 404 when the jobId is not registered. 409 when the job is already running (a scheduled tick or another trigger holds its lease — ADR-036 A1 rule 1). 503 when the scheduler lease store is unavailable.")
             .Produces<TriggerResponse>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // ============================================================================
+        // ===== fm task 052c — POST /api/admin/jobs/record-repair-pass/runs =========
+        // ============================================================================
+        // The repair pass for ONE table over ONE bounded createdon window, typed for this job only and validated before any lease
+        // is taken. The generic /{jobId}/trigger stays parameterless: it never forwards admin-chosen keys to a job.
+        group.MapPost("/record-repair-pass/runs", StartRecordRepairRunAsync)
+            .WithName("AdminRecordRepairRun")
+            .WithSummary("Run the record repair pass for one table over one createdon window")
+            .WithDescription("Starts the record repair pass (Repair mode, fill-only) for ONE table it sweeps, over rows created in [createdFrom, createdTo). Both bounds are ISO 8601 with an offset; createdTo is not after now; the window is at most 31 days; createdFrom is not before the go-live instant (the pass is forward-only). One run reads at most 500 rows of the window (the last 2 minutes are left, as the scheduled pass leaves them); a larger window reports the last id covered, and an optional afterId (a GUID) in the body continues from there. Returns 202 Accepted with the run id; the outcome is on GET /api/admin/jobs/record-repair-pass/status. 400 with a reasonCode when the request is refused; 409 when the pass is not configured or the job is already running; 503 when the scheduler lease store is unavailable.")
+            .Produces<TriggerResponse>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // ============================================================================
+        // ===== word-add-in-r1 task 158 part 2C2 — POST /api/admin/jobs/email-document-filing-alignment/runs ====
+        // ============================================================================
+        // The email-document backfill pass (parent-only child stamp, then fill-empty backfill), report or apply, typed for this job only
+        // and validated before any lease is taken. The generic /{jobId}/trigger stays parameterless.
+        group.MapPost("/email-document-filing-alignment/runs", StartEmailDocumentFilingRunAsync)
+            .WithName("AdminEmailDocumentFilingRun")
+            .WithSummary("Run the email-document filing backfill (report or apply) over email communications")
+            .WithDescription("Starts a manual run of the email-document filing job: for each EMAIL communication in id order after the optional afterId (at most EmailDocumentFilingAlignment:ManualMaxPerRun per run, default 200), links the documents saved under its .eml archive that carry no communication link, then files the communication's documents that are filed to no record to its filing (fill empty only; a hand-linked document is never written). Body: { \"mode\": \"report\" | \"apply\", \"afterId\"?: guid }; a missing or unknown mode is report, which writes nothing. Returns 202 Accepted with the run id; the outcome (resumeAfter, passComplete, the per-document findings) is on GET /api/admin/jobs/email-document-filing-alignment/status. 400 with a reasonCode when the body is refused; 409 when the job is already running or an apply is asked while EmailDocumentFilingAlignment:WritesEnabled is not true; 503 when the scheduler lease store is unavailable.")
+            .Produces<TriggerResponse>(StatusCodes.Status202Accepted)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -310,10 +352,28 @@ public static class JobsEndpoints
             });
         }
 
+        return await DispatchAsync(jobId, parameters: null, host, logger, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Starts <paramref name="jobId"/> through <see cref="ScheduledJobHost.TriggerNowAsync"/> and maps the outcome: 202 with the run
+    /// id, 404 not registered, 409 already running (ADR-036 A1 rule 1), 503 lease store unavailable, 499 caller gone. Shared by the
+    /// generic trigger (no parameters) and the typed repair-pass run (its one validated value).
+    /// </summary>
+    private static async Task<IResult> DispatchAsync(
+        string jobId,
+        IDictionary<string, object>? parameters,
+        ScheduledJobHost host,
+        ILogger logger,
+        CancellationToken cancellationToken,
+        Action<Guid>? onAccepted = null)
+    {
         try
         {
-            var trigger = await host.TriggerNowAsync(jobId, parameters: null, cancellationToken)
+            var trigger = await host.TriggerNowAsync(jobId, parameters, cancellationToken)
                 .ConfigureAwait(false);
+
+            onAccepted?.Invoke(trigger.RunId);
 
             var response = new TriggerResponse(
                 RunId: trigger.RunId,
@@ -364,6 +424,208 @@ public static class JobsEndpoints
             return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
         }
     }
+
+    // ============================================================================
+    // ===== fm task 052c handler =================================================
+    // ============================================================================
+
+    /// <summary>
+    /// Handler for <c>POST /api/admin/jobs/record-repair-pass/runs</c> (field-mapping-server-write-path-r1 task 052c): the repair
+    /// pass for ONE table over ONE <c>createdon</c> window. Everything is checked before the job's lease is taken: the job is
+    /// registered, the go-live instant is set and parses, and the body passes <see cref="RecordRepairOnDemandRun.TryCreate"/>
+    /// against the job's own table list. Only then is the run started, with the validated value as its one parameter.
+    /// </summary>
+    /// <remarks>
+    /// <para>Authorization: the group's <c>SystemAdmin</c> policy (ADR-008), nothing else. Refusals are ProblemDetails with a
+    /// stable <c>reasonCode</c> (<see cref="RecordRepairRunReason"/>), never exception text or row data: 400 for the request, 409
+    /// when the pass is not configured. Lease outcomes are the generic trigger's (<see cref="DispatchAsync"/>).</para>
+    /// <para>The job checks the window against go-live again before it reads anything (the route is not the only guard).</para>
+    /// <para>Component Justification (CLAUDE.md §11): (1) Existing — <c>POST /{jobId}/trigger</c> runs a job by id with no
+    /// parameters. (2) Extension — the generic trigger is not given a body: every other job would then receive admin-chosen
+    /// parameters it never validated; one typed route for this job is the narrow extension. (3) Cost of doing nothing — rows the
+    /// scheduled pass's watermark has passed are never repaired (052b notes K1, K6, K9).</para>
+    /// </remarks>
+    private static async Task<IResult> StartRecordRepairRunAsync(
+        HttpRequest request,
+        ClaimsPrincipal user,
+        ScheduledJobRegistry registry,
+        ScheduledJobHost host,
+        IConfiguration configuration,
+        TimeProvider timeProvider,
+        ILogger<Program> logger,
+        CancellationToken cancellationToken)
+    {
+        const string jobId = RecordRepairPassJob.JobIdConstant;
+        if (registry.Resolve(jobId) is not RecordRepairPassJob job)
+        {
+            return Results.Problem(new ProblemDetails
+            {
+                Title = "Not Found",
+                Detail = $"No background job with jobId '{jobId}' is registered.",
+                Status = StatusCodes.Status404NotFound
+            });
+        }
+
+        switch (RecordRepairPassJob.ReadGoLive(configuration[RecordRepairPassJob.GoLiveConfigKey], out var goLive))
+        {
+            case RecordRepairPassJob.GoLiveSetting.Unset:
+                return RepairRunRefused(StatusCodes.Status409Conflict, new RecordRepairRunRefusal(RecordRepairRunReason.NotConfigured,
+                    "The repair pass is not configured (" + RecordRepairPassJob.GoLiveConfigKey + " is unset), so no run starts."));
+            case RecordRepairPassJob.GoLiveSetting.Invalid:
+                logger.LogError("Record repair run refused: {Key} does not parse as an ISO 8601 round-trip instant",
+                    RecordRepairPassJob.GoLiveConfigKey);
+                return RepairRunRefused(StatusCodes.Status409Conflict, new RecordRepairRunRefusal(RecordRepairRunReason.GoLiveInvalid,
+                    RecordRepairPassJob.GoLiveConfigKey + " does not parse as an instant, so no run starts."));
+        }
+
+        RecordRepairRunRequest? body;
+        try
+        {
+            body = await request.ReadFromJsonAsync<RecordRepairRunRequest>(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller went away while the body was being read (e.g., the admin closed the tab): not a server error, no run.
+            logger.LogInformation("Record repair run request cancelled by the caller before its body was read; no run started");
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            body = null;
+        }
+
+        if (body is null)
+        {
+            return RepairRunRefused(StatusCodes.Status400BadRequest, new RecordRepairRunRefusal(RecordRepairRunReason.BodyInvalid,
+                "The body must be a JSON object with table, createdFrom and createdTo (and, optionally, afterId)."));
+        }
+
+        var run = RecordRepairOnDemandRun.TryCreate(
+            body.Table, body.CreatedFrom, body.CreatedTo, body.AfterId, goLive, timeProvider.GetUtcNow(), job.Tables, out var refusal);
+        if (run is null)
+        {
+            return RepairRunRefused(StatusCodes.Status400BadRequest, refusal!);
+        }
+
+        // Who started the run, once it has started: the caller's object id (never a token or a row value), the run id and the
+        // validated request. Structured, so each is a field of the log entry.
+        var startedBy = CallerResolution.ResolveObjectId(user) ?? "(unknown)";
+        return await DispatchAsync(
+                jobId,
+                new Dictionary<string, object>(StringComparer.Ordinal) { [RecordRepairOnDemandRun.ParameterKey] = run },
+                host,
+                logger,
+                cancellationToken,
+                runId => logger.LogInformation(
+                    "Record repair run started: oid={Oid} runId={RunId} table={Table} createdFrom={CreatedFrom} createdTo={CreatedTo} afterId={AfterId}",
+                    startedBy, runId, run.Table, run.CreatedFrom.ToString("O", CultureInfo.InvariantCulture),
+                    run.CreatedTo.ToString("O", CultureInfo.InvariantCulture), run.AfterId?.ToString("D", CultureInfo.InvariantCulture) ?? "-"))
+            .ConfigureAwait(false);
+    }
+
+    // ============================================================================
+    // ===== word-add-in-r1 task 158 part 2C2 handler =============================
+    // ============================================================================
+
+    /// <summary>
+    /// Handler for <c>POST /api/admin/jobs/email-document-filing-alignment/runs</c> (spaarkeai-word-add-in-r1 task 158 part 2C2; uac-r2
+    /// M8): one manual run of the email-document filing backfill. Everything is checked before the job's lease is taken: the job is
+    /// registered, the body parses, <c>afterId</c> is a GUID, and an apply is not asked while writes are off (#3876). Only then is the
+    /// run started, with the validated value as its one parameter.
+    /// </summary>
+    /// <remarks>
+    /// <para>Authorization: the group's <c>SystemAdmin</c> policy (ADR-008), nothing else. Refusals are ProblemDetails with a stable
+    /// <c>reasonCode</c> (<see cref="EmailDocumentFilingRunReason"/>), never exception text or row data. A missing or unknown
+    /// <c>mode</c> is <c>report</c> (writes nothing), and so is an empty body. Lease outcomes are the generic trigger's
+    /// (<see cref="DispatchAsync"/>).</para>
+    /// <para>Component Justification (CLAUDE.md §11): (1) Existing — <c>POST /{jobId}/trigger</c> runs a job by id with no
+    /// parameters, and <c>POST /record-repair-pass/runs</c> is the typed run of another job. (2) Extension — the generic trigger is
+    /// not given a body: every other job would then receive admin-chosen parameters it never validated; one typed route for this
+    /// job, copying the repair pass's, is the narrow extension. The DI wiring is one Scoped enrichment class beside the mirror.
+    /// (3) Cost of doing nothing — the documents of communications filed before E-1 stay filed to nothing, and the owner cannot see
+    /// what an Apply would change before it runs.</para>
+    /// </remarks>
+    private static async Task<IResult> StartEmailDocumentFilingRunAsync(
+        HttpRequest request,
+        ClaimsPrincipal user,
+        ScheduledJobRegistry registry,
+        ScheduledJobHost host,
+        IConfiguration configuration,
+        ILogger<Program> logger,
+        CancellationToken cancellationToken)
+    {
+        const string jobId = EmailDocumentFilingAlignmentJob.JobIdConstant;
+        if (registry.Resolve(jobId) is null)
+        {
+            return Results.Problem(new ProblemDetails
+            {
+                Title = "Not Found",
+                Detail = $"No background job with jobId '{jobId}' is registered.",
+                Status = StatusCodes.Status404NotFound
+            });
+        }
+
+        EmailDocumentFilingRunRequest? body;
+        try
+        {
+            body = request.ContentLength == 0 && !request.HasJsonContentType()
+                ? new EmailDocumentFilingRunRequest()
+                : await request.ReadFromJsonAsync<EmailDocumentFilingRunRequest>(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            logger.LogInformation("Email-document filing run request cancelled by the caller before its body was read; no run started");
+            return Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            body = null;
+        }
+
+        if (body is null)
+        {
+            return EmailDocumentFilingRunRefused(StatusCodes.Status400BadRequest, new EmailDocumentFilingRunRefusal(
+                EmailDocumentFilingRunReason.BodyInvalid, "The body must be a JSON object with an optional mode and afterId."));
+        }
+
+        var run = EmailDocumentFilingManualRun.TryCreate(body.Mode, body.AfterId, out var refusal);
+        if (run is null)
+            return EmailDocumentFilingRunRefused(StatusCodes.Status400BadRequest, refusal!);
+
+        // #3876: the switch fails closed — only true lets an apply start (absent, false or unrecognised: 409).
+        if (run.Mode == EmailDocumentFilingRunMode.Apply && !EmailDocumentFilingAlignmentJob.WritesEnabled(configuration, logger))
+        {
+            return EmailDocumentFilingRunRefused(StatusCodes.Status409Conflict, new EmailDocumentFilingRunRefusal(
+                EmailDocumentFilingRunReason.WritesDisabled,
+                "Writes are switched off (" + EmailDocumentFilingAlignmentJob.WritesEnabledKey + " is not true), so no apply run starts."));
+        }
+
+        var startedBy = CallerResolution.ResolveObjectId(user) ?? "(unknown)";
+        return await DispatchAsync(
+                jobId,
+                new Dictionary<string, object>(StringComparer.Ordinal) { [EmailDocumentFilingManualRun.ParameterKey] = run },
+                host,
+                logger,
+                cancellationToken,
+                runId => logger.LogInformation(
+                    "Email-document filing run started: oid={Oid} runId={RunId} mode={Mode} afterId={AfterId}",
+                    startedBy, runId, run.Mode.ToString().ToLowerInvariant(), run.AfterId?.ToString("D", CultureInfo.InvariantCulture) ?? "-"))
+            .ConfigureAwait(false);
+    }
+
+    private static IResult EmailDocumentFilingRunRefused(int statusCode, EmailDocumentFilingRunRefusal refusal) =>
+        Results.Problem(
+            title: "Email-document filing run refused",
+            detail: refusal.Detail,
+            statusCode: statusCode,
+            extensions: new Dictionary<string, object?> { ["reasonCode"] = refusal.Code });
+
+    private static IResult RepairRunRefused(int statusCode, RecordRepairRunRefusal refusal) =>
+        Results.Problem(
+            title: "Repair run refused",
+            detail: refusal.Detail,
+            statusCode: statusCode,
+            extensions: new Dictionary<string, object?> { ["reasonCode"] = refusal.Code });
 
     // ============================================================================
     // ===== Task 022 handlers ====================================================

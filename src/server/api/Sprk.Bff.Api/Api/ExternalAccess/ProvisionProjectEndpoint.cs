@@ -748,11 +748,11 @@ public static class ProvisionProjectEndpoint
         // #1478 (task 175): Restricted THROUGH a parent counts as Restricted (owner round 84; task 174's effective rule) — a
         // work assignment or project filed under a Restricted matter is Restricted before its own column catches up. A
         // chain that cannot be read counts as Restricted (fail closed: it only bars a person flagged external).
-        var restrictedThroughFiling = row.sprk_accesspermission != ExternalParticipationService.AccessPermissionRestricted
+        // #3705: an own value that is no known level ranks as Restricted (InheritedAccessPermission.RanksAsRestricted).
+        var ownRestricted = InheritedAccessPermission.RanksAsRestricted(row.sprk_accesspermission);
+        var restrictedThroughFiling = !ownRestricted
                                       && (await relatedRoots.IsRestrictedThroughFilingAsync(root.LogicalName, recordId, ct) ?? true);
-        var creatorRule = new RestrictedCreatorRule(
-            dataverseClient,
-            row.sprk_accesspermission == ExternalParticipationService.AccessPermissionRestricted || restrictedThroughFiling);
+        var creatorRule = new RestrictedCreatorRule(dataverseClient, ownRestricted || restrictedThroughFiling);
 
         var recordName = row.NameFrom(root.NameColumn) ?? request.ProjectRef ?? recordId.ToString();
 
@@ -3816,7 +3816,7 @@ public static class ProvisionProjectEndpoint
                     root.EntitySet, filter: $"{root.IdColumn} eq {recordId}", select: "sprk_accesspermission", top: 1,
                     cancellationToken: ct);
                 restricted = rows.FirstOrDefault() is { } rootRow
-                    ? rootRow.sprk_accesspermission == ExternalParticipationService.AccessPermissionRestricted
+                    ? InheritedAccessPermission.RanksAsRestricted(rootRow.sprk_accesspermission) // #3705: unknown is Restricted
                     : throw new InvalidOperationException("The record did not come back, so whether it is Restricted is unknown.");
             }
         }
@@ -3990,7 +3990,7 @@ public static class ProvisionProjectEndpoint
         string recordName,
         Guid recordId,
         Guid ownerTeamId,
-        Guid owningBusinessUnitId,        ILogger logger,
+        Guid owningBusinessUnitId, ILogger logger,
         string traceId,
         CancellationToken ct)
     {

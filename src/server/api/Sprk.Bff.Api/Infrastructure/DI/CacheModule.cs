@@ -87,9 +87,16 @@ public static class CacheModule
 
         // Bootstrap logger for startup branch-selection diagnostics.
         // The host's structured logger is not yet built at DI-registration time.
-        var logger = LoggerFactory.Create(config => config.AddConsole()).CreateLogger("CacheModule");
+        // Disposed when this method returns: a console logger factory runs a queue thread until it
+        // is disposed (disposing flushes what was queued first).
+        using var bootstrapLoggers = LoggerFactory.Create(config => config.AddConsole());
+        var logger = bootstrapLoggers.CreateLogger("CacheModule");
 
         var isDevelopment = environment.IsDevelopment();
+
+        // The Redis connection ITenantCache.TrySetIfAbsentAsync reserves through (#3231): set only on the Redis-on
+        // branch, so the in-memory branch keeps its in-process reservation.
+        StackExchange.Redis.IConnectionMultiplexer? reservationRedis = null;
         // CI safety carve-out (2026-06-29, follow-on to AzureMonitorGuard Testing
         // allow-list — see Infrastructure/Startup/AzureMonitorGuard.cs for the
         // canonical pattern): treat `Testing` like Development for the
@@ -138,6 +145,7 @@ public static class CacheModule
 
             // ADR-032 symmetric registration: real IConnectionMultiplexer in Redis-on path.
             services.AddSingleton<StackExchange.Redis.IConnectionMultiplexer>(connectionMultiplexer);
+            reservationRedis = connectionMultiplexer;
 
             // R7-S7 sub-gap #1 closure (2026-06-26): wire ConnectionMultiplexerFactory so
             // Microsoft.Extensions.Caching.StackExchangeRedis reuses the DI-registered multiplexer
@@ -221,8 +229,21 @@ public static class CacheModule
         DecorateDistributedCacheWithMetrics(services);
 
         // Tenant-scoped cache wrapper (FR-05, NFR-12). Wraps the (now metrics-decorated)
-        // IDistributedCache and enforces mandatory tenant scoping at the public API.
-        services.AddSingleton<ITenantCache, TenantCache>();
+        // IDistributedCache and enforces mandatory tenant scoping at the public API. With Redis on it also gets the
+        // multiplexer and InstanceName, so its atomic set-if-absent writes the key the Redis cache reads (#3231).
+        if (reservationRedis is { } redisForReservations)
+        {
+            services.AddSingleton<ITenantCache>(sp => new TenantCache(
+                sp.GetRequiredService<IDistributedCache>(),
+                sp.GetRequiredService<ILogger<TenantCache>>(),
+                redisForReservations,
+                redisOptions.InstanceName,
+                TimeProvider.System));
+        }
+        else
+        {
+            services.AddSingleton<ITenantCache, TenantCache>();
+        }
 
         return services;
     }

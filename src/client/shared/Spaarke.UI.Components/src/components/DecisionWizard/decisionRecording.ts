@@ -28,6 +28,8 @@ import type { RecordClass } from '../ConsoleKit/consoleStatus';
  * at all (0), and anything that reports landed, possibly landed, resumable, record-may-exist or sent-but-not-recorded.
  */
 export function failureKeepsReview(failure: DecisionCommitFailure): boolean {
+  // Task 191 fix round 1: refused because ANOTHER review on the item is unfinished. This one stored nothing and wrote nothing.
+  if (failure.reasonCode === REVIEW_UNFINISHED) return false;
   if (
     failure.landed.length > 0 ||
     failure.possiblyLanded.length > 0 ||
@@ -40,6 +42,8 @@ export function failureKeepsReview(failure: DecisionCommitFailure): boolean {
   const plainRefusal = failure.httpStatus >= 400 && failure.httpStatus < 500 && failure.httpStatus !== 409;
   return !plainRefusal;
 }
+
+const REVIEW_UNFINISHED = 'ontology.decision.review_unfinished';
 
 /** The Signal states of a 200 answer that mean the item is closed. `InquirySent` and `Unchanged` leave it open. */
 const CLOSED_STATES: readonly string[] = ['Acted', 'Dismissed'];
@@ -54,9 +58,33 @@ export function closesSignal(result: DecisionCommitResult, signalId: string): bo
   return CLOSED_STATES.includes(state);
 }
 
-/** A `Failed` outcome (the route's 500): the answer that says what landed and whether the review can be resumed. */
+/**
+ * A `Failed` outcome: the answer that says what landed and whether the review can be resumed. The route answers 500 for the
+ * attempt that failed and 409 with `replayed` when it returns that stored failure again (task 191: a known state, not a fault).
+ */
 export function isFailedOutcome(failure: DecisionCommitFailure): boolean {
-  return failure.httpStatus === 500;
+  return failure.httpStatus === 500 || (failure.httpStatus === 409 && failure.replayed);
+}
+
+/** Task 191 (D-223): the review resumes only with the person's choice (the inquiry email may have been sent). */
+export function needsSendChoice(failure: DecisionCommitFailure | null | undefined): boolean {
+  return failure?.sendChoiceRequired === true && failure.resumable;
+}
+
+/**
+ * Task 191 fix round 2: the failure is resumable at a budget inquiry whose service request landed and whose email failed (sent or
+ * not), so the person may record the decision without sending. Mirrors the commit route's own test (`ResumedInquiry`).
+ */
+export function canRecordWithoutSending(failure: DecisionCommitFailure | null | undefined): boolean {
+  if (!failure?.resumable) return false;
+  return failure.steps.some(
+    s =>
+      s.code === 'send-budget-inquiry' &&
+      s.status === 'Failed' &&
+      s.possiblyWritten.length === 0 &&
+      s.written.length === 1 &&
+      s.written[0].entity.toLowerCase() === 'sprk_servicerequest'
+  );
 }
 
 /** The content of a review without its identity: two reviews with the same key are the same decision. */
@@ -64,8 +92,46 @@ export function reviewKey(review: DecisionReview): string {
   const content: Partial<DecisionReview> = { ...review };
   delete content.reviewId;
   delete content.retry;
+  delete content.sendChoice;
   return JSON.stringify(content);
 }
+
+/**
+ * What a recorded-but-left-open item says, chosen by the action that was taken (spaarke-intake-pipeline-r1 task 019, B). The default
+ * (no entry here) is the inquiry's: the status bar says "Inquiry sent, still open" and Confirm says the inquiry was sent. An action
+ * that leaves its item open for another reason has its own words: a completed triage is not an inquiry.
+ */
+const LEFT_OPEN_COPY: Readonly<Record<string, { note: string; detail: string }>> = {
+  'complete-triage': {
+    note: 'Triage completed; the item closes shortly',
+    detail: 'Triage was completed and the decision recorded. This item closes shortly.',
+  },
+};
+
+/** The left-open words of the first taken action that has its own, or null (the inquiry's words then apply). */
+export function leftOpenCopy(
+  steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined
+): { note: string; detail: string } | null {
+  for (const s of steps ?? []) {
+    const copy = s.taken ? LEFT_OPEN_COPY[s.code] : undefined;
+    if (copy) return copy;
+  }
+  return null;
+}
+
+/**
+ * The sentence a recorded-but-left-open item shows (the Confirm step's recorded view and the finish screen): the taken action's
+ * own words, else the inquiry's.
+ */
+export function leftOpenDetail(steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined): string {
+  return (
+    leftOpenCopy(steps)?.detail ??
+    'The inquiry was sent and the decision recorded. This item stays open until the work is done.'
+  );
+}
+
+/** Task 191 (D-223): the step status of an inquiry the person recorded without sending. */
+const NOT_SENT_BY_CHOICE = 'NotSentByChoice';
 
 const RECORD_CLASSES: readonly RecordClass[] = ['Judgement', 'Routine', 'Dismissal'];
 
@@ -86,8 +152,14 @@ export function resolutionFromRecord(
     return { code: n.code, entity: written?.entity ?? null, id: written?.id ?? null };
   });
   const derived = deriveRecordClass(plan, draft).recordClass;
+  const leftOpen = !closesSignal(result, item.row.signalId);
+  // Task 191 fix round 1 (F1): an inquiry recorded WITHOUT sending leaves the item open too, but no inquiry went out from it.
+  const notSent = result.steps.some(s => s.status === NOT_SENT_BY_CHOICE);
+  const ownCopy = leftOpen && !notSent ? leftOpenCopy(review.actions) : null;
   return {
-    leftOpen: !closesSignal(result, item.row.signalId),
+    leftOpen,
+    ...(leftOpen && notSent ? { note: 'Decision recorded, inquiry not sent - this item is still open' } : {}),
+    ...(ownCopy ? { note: ownCopy.note } : {}),
     resolutionType: dismissed ? 'Dismissed' : 'Acted',
     recordClass: stored ?? derived,
     recordNumber: null,

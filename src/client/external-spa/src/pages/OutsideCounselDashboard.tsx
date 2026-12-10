@@ -10,7 +10,7 @@
  *
  * Layout (matches mock-up):
  * ┌──────────────────────────────────────────────────────────────┐
- * │ My Workspace                          [Todo ✓] [Bell 🔔]    │
+ * │ My Workspace                                   [Bell 🔔]    │
  * │ Welcome back, {email}                                         │
  * ├──────────────────┬───────────────────────────────────────────┤
  * │ Recent Activity  │  Upcoming Events & Tasks                  │
@@ -61,15 +61,20 @@ import {
   ArrowClockwiseRegular,
   CheckmarkCircleRegular,
   InfoRegular,
+  AlertOffRegular,
 } from '@fluentui/react-icons';
 
 import { useExternalContext } from '../hooks/useExternalContext';
 import { getProjects, getEvents, getDocuments } from '../api/web-api-client';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { daysBetweenLocalMidnight, parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import type { ODataProject, ODataDocument, ODataEvent } from '../api/web-api-client';
 import { PageContainer } from '../components/PageContainer';
 import { SectionCard } from '../components/SectionCard';
 import { TruncatedListNotice } from '../components/TruncatedListNotice';
+import { ACCESS_LEVEL_LABELS } from '../components/record/recordAccess';
+import { recordPathFor } from '../components/detail/record-targets';
+import { AccessLevel } from '../types';
 
 // ---------------------------------------------------------------------------
 // Styles
@@ -201,11 +206,6 @@ const useStyles = makeStyles({
     minWidth: '300px',
     maxWidth: '400px',
   },
-  notifEmpty: {
-    padding: tokens.spacingVerticalM,
-    color: tokens.colorNeutralForeground3,
-    textAlign: 'center',
-  },
   notifItem: {
     display: 'flex',
     alignItems: 'flex-start',
@@ -218,16 +218,8 @@ const useStyles = makeStyles({
     ':last-child': { borderBottomStyle: 'none' },
   },
   // Misc
-  emptyState: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: tokens.spacingVerticalXL,
-    gap: tokens.spacingVerticalS,
-    textAlign: 'center',
-  },
-  emptyStateText: { color: tokens.colorNeutralForeground3 },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
   spinnerContainer: {
     display: 'flex',
     justifyContent: 'center',
@@ -288,17 +280,17 @@ interface NotificationItem {
 // ---------------------------------------------------------------------------
 
 function formatAccessLevel(raw: string): string {
-  switch (raw) {
-    case 'ViewOnly':
-      return 'View Only';
-    case 'Collaborate':
-      return 'Collaborate';
-    case 'FullAccess':
-      return 'Full Access';
-    default:
-      return raw;
-  }
+  // `/me` level string -> the SPA's one label map (task 011, D-11); anything else is shown as it came.
+  return Object.prototype.hasOwnProperty.call(LEVEL_OF_ME_LABEL, raw)
+    ? ACCESS_LEVEL_LABELS[LEVEL_OF_ME_LABEL[raw]]
+    : raw;
 }
+
+const LEVEL_OF_ME_LABEL: Readonly<Record<string, AccessLevel>> = {
+  ViewOnly: AccessLevel.ViewOnly,
+  Collaborate: AccessLevel.Collaborate,
+  FullAccess: AccessLevel.FullAccess,
+};
 
 function formatRelativeDate(isoDate: string | null | undefined): string {
   if (!isoDate) return '—';
@@ -371,8 +363,8 @@ function buildProjectColumns(
       renderHeaderCell: () => 'Access Level',
       renderCell: item => {
         let cls = styles.accessBadgeViewOnly;
-        if (item.accessLevel === 'Collaborate') cls = styles.accessBadgeCollaborate;
-        if (item.accessLevel === 'Full Access') cls = styles.accessBadgeFullAccess;
+        if (item.accessLevel === ACCESS_LEVEL_LABELS[AccessLevel.Collaborate]) cls = styles.accessBadgeCollaborate;
+        if (item.accessLevel === ACCESS_LEVEL_LABELS[AccessLevel.FullAccess]) cls = styles.accessBadgeFullAccess;
         return (
           <TableCellLayout>
             <Badge className={cls} appearance="filled" size="medium" shape="rounded">
@@ -410,18 +402,6 @@ const SectionSpinner: React.FC<{ label: string }> = ({ label }) => {
   );
 };
 
-const EmptyState: React.FC<{ message: string; icon?: React.ReactElement }> = ({ message, icon }) => {
-  const styles = useStyles();
-  return (
-    <div className={styles.emptyState}>
-      {icon && <span style={{ color: tokens.colorNeutralForeground4, fontSize: '32px' }}>{icon}</span>}
-      <Text size={300} className={styles.emptyStateText}>
-        {message}
-      </Text>
-    </div>
-  );
-};
-
 // ---------------------------------------------------------------------------
 // Notifications popover
 // ---------------------------------------------------------------------------
@@ -447,9 +427,11 @@ const NotificationsPopover: React.FC<{ items: NotificationItem[] }> = ({ items }
           Notifications
         </Text>
         {items.length === 0 ? (
-          <div className={styles.notifEmpty}>
-            <Text size={300}>No notifications at this time.</Text>
-          </div>
+          <EmptyState
+            size="compact"
+            icon={<AlertOffRegular className={styles.emptyIcon} />}
+            heading="No notifications at this time."
+          />
         ) : (
           items.map(item => (
             <div key={item.id} className={styles.notifItem}>
@@ -496,7 +478,11 @@ const RecentActivitySection: React.FC<{
       ) : items.length === 0 ? (
         // An incomplete empty list is not "no activity": the notice above says it could not be loaded.
         truncated ? null : (
-          <EmptyState message="No recent activity found across your projects." icon={<CalendarRegular />} />
+          <EmptyState
+            size="compact"
+            icon={<CalendarRegular className={styles.emptyIcon} />}
+            heading="No recent activity found across your projects."
+          />
         )
       ) : (
         <div className={styles.itemList}>
@@ -544,7 +530,11 @@ const UpcomingSection: React.FC<{ items: UpcomingItem[]; truncated: boolean; isL
       ) : items.length === 0 ? (
         // Task 105: an incomplete empty list is not "nothing upcoming".
         truncated ? null : (
-          <EmptyState message="No upcoming events or tasks in the next 30 days." icon={<CheckmarkCircleRegular />} />
+          <EmptyState
+            size="compact"
+            icon={<CheckmarkCircleRegular className={styles.emptyIcon} />}
+            heading="No upcoming events or tasks in the next 30 days."
+          />
         )
       ) : (
         <div className={styles.itemList}>
@@ -591,8 +581,10 @@ const MyProjectsSection: React.FC<{
         <SectionSpinner label="Loading projects..." />
       ) : rows.length === 0 ? (
         <EmptyState
-          message="You do not have access to any projects yet. Contact your administrator to request access."
-          icon={<FolderRegular />}
+          size="compact"
+          icon={<FolderRegular className={styles.emptyIcon} />}
+          heading="You do not have access to any projects yet."
+          description="Contact your administrator to request access."
         />
       ) : (
         <DataGrid
@@ -656,7 +648,11 @@ const MyDocumentsSection: React.FC<{
         truncated ? (
           <TruncatedListNotice truncated shown={0} noun="documents" />
         ) : (
-          <EmptyState message="No documents found across your projects." icon={<FolderRegular />} />
+          <EmptyState
+            size="compact"
+            icon={<FolderRegular className={styles.emptyIcon} />}
+            heading="No documents found across your projects."
+          />
         )
       ) : (
         <div>
@@ -774,8 +770,7 @@ export const OutsideCounselDashboard: React.FC = () => {
       try {
         const nested = await Promise.all(
           context.projects.map(p =>
-            // Events only — the legacy event-as-todo toggle was removed in R3 task 007.
-            // To-dos are queried separately via `getProjectTodos` per task 008.
+            // Events only: external users work only with events (owner 2026-11-12, R4 task 009).
             // sprk_event has no sprk_projectid column: its project lookup is sprk_regardingproject.
             getEvents(p.projectId, {
               $select: 'sprk_eventid,sprk_name,sprk_duedate,_sprk_regardingproject_value,createdon',
@@ -906,7 +901,8 @@ export const OutsideCounselDashboard: React.FC = () => {
     };
   }, [context]);
 
-  const handleProjectClick = (projectId: string) => navigate(`/project/${projectId}`);
+  // D-53: the standalone project page is retired; a project opens in the record view on the workspace.
+  const handleProjectClick = (projectId: string) => navigate(recordPathFor('sprk_project', projectId) ?? '/');
 
   if (contextError) {
     return (
@@ -941,9 +937,6 @@ export const OutsideCounselDashboard: React.FC = () => {
         </div>
 
         <div className={styles.pageHeaderIcons}>
-          <Tooltip content="Tasks" relationship="label">
-            <Button appearance="subtle" size="small" icon={<CheckmarkCircleRegular />} aria-label="Tasks" />
-          </Tooltip>
           <NotificationsPopover items={notifications} />
         </div>
       </div>

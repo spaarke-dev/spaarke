@@ -56,6 +56,38 @@ function stubFetchNavPropsWithAssignedTo() {
   );
 }
 
+/**
+ * Nav-prop metadata where two OTHER contact lookups whose names contain 'assignedto' are listed before
+ * `sprk_assignedto` (the order live Dataverse metadata can return). A fragment match would pick the first.
+ */
+function stubFetchNavPropsWithLookAlikeAssigneeColumnsFirst() {
+  (global as unknown as { fetch: unknown }).fetch = jest.fn(async () =>
+    Promise.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        value: [
+          {
+            ReferencingAttribute: 'sprk_assignedtointernal',
+            ReferencingEntityNavigationPropertyName: 'sprk_AssignedToInternal',
+            ReferencedEntity: 'contact',
+          },
+          {
+            ReferencingAttribute: 'sprk_assignedtoexternal',
+            ReferencingEntityNavigationPropertyName: 'sprk_AssignedToExternal',
+            ReferencedEntity: 'contact',
+          },
+          {
+            ReferencingAttribute: 'sprk_assignedto',
+            ReferencingEntityNavigationPropertyName: 'sprk_AssignedTo',
+            ReferencedEntity: 'contact',
+          },
+        ],
+      }),
+    } as Response)
+  );
+}
+
 /** Nav-prop metadata WITHOUT an assignedto->contact entry (degraded schema). */
 function stubFetchNavPropsWithoutAssignedTo() {
   (global as unknown as { fetch: unknown }).fetch = jest.fn(async () =>
@@ -114,6 +146,24 @@ describe('EventService — Assigned To (contact) binding', () => {
     expect(result.success).toBe(true);
     const payload = eventPayload(ds);
     expect(payload['sprk_AssignedTo@odata.bind']).toBe(`/contacts(${CONTACT_ID_CLEAN})`);
+  });
+
+  it('binds sprk_assignedto even when other ...assignedto... contact lookups are listed first (DI-039)', async () => {
+    stubFetchNavPropsWithLookAlikeAssigneeColumnsFirst();
+    const ds = makeDataService();
+    const service = new EventService(ds, bffChildWriteFetch(ds), FAKE_BFF_BASE_URL);
+
+    const result = await service.createEvent(
+      makeForm({ assignedToId: CONTACT_ID_RAW, assignedToName: 'Jane Attorney' }),
+      undefined,
+      NO_CASCADE
+    );
+
+    expect(result.success).toBe(true);
+    const payload = eventPayload(ds);
+    expect(payload['sprk_AssignedTo@odata.bind']).toBe(`/contacts(${CONTACT_ID_CLEAN})`);
+    expect(payload).not.toHaveProperty('sprk_AssignedToInternal@odata.bind');
+    expect(payload).not.toHaveProperty('sprk_AssignedToExternal@odata.bind');
   });
 
   it('P6 grounding-optional companion: creates the event successfully with NO assignee', async () => {

@@ -45,7 +45,12 @@ const mockApiConfigure = jest.fn();
 const mockApiPost = jest.fn();
 const mockApiGet = jest.fn();
 jest.mock('@shared/services', () => ({
-  authService: { initialize: (...args: unknown[]) => mockAuthInitialize(...args) },
+  authService: {
+    initialize: (...args: unknown[]) => mockAuthInitialize(...args),
+    // #1571 review F1: Quick Save checks for a token (and signs in once from the click when there is none).
+    getAccessToken: async () => 'token',
+    signIn: async () => undefined,
+  },
   apiClient: {
     configure: (...args: unknown[]) => mockApiConfigure(...args),
     post: (...args: unknown[]) => mockApiPost(...args),
@@ -445,10 +450,16 @@ describe('word/commands/index.ts', () => {
       expect(message.endsWith('…')).toBe(true);
     });
 
-    it('the dialog is large enough for an error and is never prompted for', async () => {
+    it('the dialog opens at the compact size and is never prompted for', async () => {
       mockApiPost.mockRejectedValue(serverRefusal({ status: 403, title: 'Forbidden', detail: 'No.' }));
       await runQuickSave(createMockEvent());
-      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 30, width: 35, promptBeforeOpen: false });
+      // Task 148 (owner 2026-12-02): compact, was 30 × 35.
+      expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({
+        height: 20,
+        width: 20,
+        displayInIframe: true,
+        promptBeforeOpen: false,
+      });
     });
 
     it('never opens the task pane on any path', async () => {
@@ -497,7 +508,7 @@ describe('word/commands/index.ts', () => {
       expect(paramsOf(final).get('status')).toBe('success');
       expect(paramsOf(final).get('message')).toBe("Saved to Spaarke as 'My Document.docx'.");
       expect(paramsOf(final).get('linkUrl')).toBe(
-        `https://spaarkedev1.crm.dynamics.com/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${CREATED_ID}&pagetype=entityrecord&navbar=off`
+        `https://spaarkedev1.crm.dynamics.com/main.aspx?appname=sprk_MatterManagement&etn=sprk_document&id=${CREATED_ID}&pagetype=entityrecord`
       );
     });
 
@@ -654,6 +665,21 @@ describe('word/commands/index.ts', () => {
       expect(lastNotifyStatus(displayDialogAsync)).toBe('error');
       expect(lastNotifyMessage(displayDialogAsync)).toMatch(/isn't set up/);
       expect(event.completed).toHaveBeenCalledTimes(1);
+    });
+
+    it('notify_DarkHost_PassesThemeDarkToTheNoticePage (task 148)', () => {
+      Object.assign(process.env, { ORG_URL: '' });
+      const context = global.Office.context as unknown as { officeTheme?: { bodyBackgroundColor: string } };
+      context.officeTheme = { bodyBackgroundColor: '#292929' };
+      try {
+        commands.openSpaarke(createMockEvent());
+        const url = new URL(lastNotifyCall(displayDialogAsync)![0] as string);
+        expect(url.searchParams.get('status')).toBe('error');
+        expect(url.searchParams.get('theme')).toBe('dark');
+        expect(lastNotifyCall(displayDialogAsync)![1]).toMatchObject({ height: 20, width: 20 });
+      } finally {
+        delete context.officeTheme;
+      }
     });
 
     it('completes even when the opener throws', () => {

@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="025" project="spaarke-intake-pipeline-r1">
+  <metadata>
+    <title>FR-11: Claim as a server-described capability of Decide-lane Work Items (worklist row claim state, plan prerequisites, POST /api/v1/signals/{signalId}/claim, per-core-table handler); replaces 019's client-side Claim</title>
+    <phase>1 Pipeline core and first doors</phase>
+    <gate>after:019</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF endpoint and authorization path (auth tag), a contract change on ontology-owned Signals read/plan models with baselines, shared-lib and SpaarkeAi client changes, and removal of an existing route.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Authorization ordering with uniform-404 equivalence, a cross-project contract (ontology-r1) and access pins (uac-r2); auth tasks get two adversarial passes (root §8.5).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>P1-D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>017, 019</deps>
+    <tags>bff-api, api, auth, frontend, fluent-ui, react, typescript</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make Claim a server-described capability of Decide-lane Work Items (owner, 2026-11-30: the long-term design, not host wiring). The worklist route annotates each Decide row that needs a claim with its claim state; the decision plan lists Claim as a prerequisite; one generic route `POST /api/v1/signals/{signalId}/claim` authorizes the Signal and hands off to a narrow per-core-table claim handler, intake first; the shared Worklist and DecisionWizard render Claim from that data with no host seam. Remove task 019's client-side Claim (`preDecision`, `rowAction`, the SpaarkeAi `intakeClaimService` detection and wiring) and retire `POST /api/v1/intake/requests/{requestId}/claim`. Keep 019's no-dismissal path, triage note and work type.</prompt>
+  <role>SPAARKE platform developer, senior. Expert in the BFF Minimal API, Dataverse access as the caller (OBO) vs app-only, the Signals / Decide-lane model, and the shared React components. Treats the Signals contract and the DecisionWizard as ontology-r1's, and the access rules as uac-r2's.</role>
+  <goal>Every surface that shows the Worklist or the DecisionWizard (Console, standalone LegalWorkspace, the Record Decisions dialog, later Copilot) shows "Claim", "Claimed by you" or "Claimed by &lt;name&gt;" for an intake item from server data alone, claims through one route, and cannot decide an intake item whose claim the caller does not hold, while every non-claim row, plan and host behaves exactly as before and no outcome reveals more than today.</goal>
+
+  <context>
+    <background>Design, owner decision and both reviews: `notes/claim-capability-design.md` (READ IT FIRST: uac-r2's pins and ontology-r1's conditions are binding and copied into the constraints and criteria below) and `notes/decisions.md` 2026-11-30. Precedent: billing rows carry the server-set `invoiceReview` (SignalReadService ~:2610-2675) and the Worklist acts on it. Existing pieces: the intake claim chain `IntakeApprovalService.ClaimAsync` / `AuthorizeAsync` and `IntakeApprovalAuthorizationFilter` (task 017), the commit route's intake executors which already require the caller's claim at preflight and execute (`notes/017-approval.md` deviation 7), `DecisionActionCatalog.IsIntakeDecisionPlan`, `SignalCoreRecordAccess.AuthorizeAsync`. Task 019 (`509b2674d9`, `notes/019-console-intake-decide.md`) added the client seams to remove.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Signals/SignalClaimEndpoints.cs (the route; thin adapter over IDecisionCapability)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Signals/IWorkItemClaimHandler.cs (narrow interface resolved by core record type; no registry/plugin mechanism)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeWorkItemClaimHandler.cs (over IntakeApprovalService's existing chain)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/IDecisionCapability.cs and DecisionCapability*.cs (ClaimAsync)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs (row `claim`), DecisionPlanService (plan `prerequisites`): both from ONE server fact</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Intake/IntakeApprovalEndpoints.cs and IntakeApprovalAuthorizationFilter.cs (retire the claim route; keep only what the handler needs), Infrastructure/DI/EndpointMappingExtensions.cs, the Signals / intake DI module</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/Worklist/** (types `claim`, WorklistService.claim, render from data; remove `rowAction` / WorklistRowActionProvider)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/** (types `prerequisites`, DecisionWizardService.claim, FOUND-step Claim from the plan; remove `preDecision`)</file>
+      <file role="modify">src/solutions/SpaarkeAi/src/components/shell/ThreePaneShell.tsx (remove the 019 wiring); delete src/solutions/SpaarkeAi/src/services/intakeClaimService.ts and its test</file>
+      <file role="modify">the Signals contract baselines under `--filter FullyQualifiedName~Signals` (#3016)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Signals/DecisionCommitEndpoints.cs (route on IDecisionCapability; DecisionResultMapper)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs billing `ApplyInvoiceReview` (server annotation of a row, fail closed)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="complete">Intake claim chain and executors.</dependency>
+      <dependency task="019" status="complete">A/B/D kept; its client Claim seams are removed here.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-11-30">SCOPE = the claim route's answers. A readable Signal whose request the caller cannot read, or can read but not Write, an unreadable Signal, and a Signal whose core table has no claim handler or is not an intake request ALL get EXACTLY the unknown-id 404 (same status, errorCode, body shape, headers). Nothing returns before both record checks pass: not membership (403), not single contact (403), not the harness switch (503, which stays after the record checks).</constraint>
+    <constraint source="uac-r2 2026-11-30">SCOPE = identity. The request id comes only from the Signal's own core link, read server-side; the route accepts no request id from the client. Both record checks run as the caller (OBO); app-only only for the conditional If-Match write after them. No grant, access-ledger row or share is written.</constraint>
+    <constraint source="uac-r2 2026-11-30">SCOPE = claim state and name. `claimedByName` comes from the caller's own read of the request (the formatted value of `sprk_assignedtointernal`), never an app-only contact read; a masked / field-secured value gives "claimed" with no name. State is computed per row from rows the caller read as themselves; no shared or app-only cache across users; "mine" compares with the caller's own linked contact.</constraint>
+    <constraint source="ontology-r1 2026-11-30">SCOPE = contracts. `claim` (WorklistItem) and `prerequisites` (DecisionPlan) are optional and additive; rows and plans with no claim serialize exactly as before. `prerequisites[].kind` is a closed set (`"claim"` only); the client ignores unknown kinds. `claimedByName` is a display name only (no id, no address). Read and plan derive "needs a claim" from the SAME server fact. Update the Signals contract baselines (#3016) in the same change.</constraint>
+    <constraint source="ontology-r1 2026-11-30">SCOPE = enforcement. The wizard's block is UX only. The commit route refuses an intake action whose claim the caller does not hold at preflight AND at execute, with an EXISTING reason code; prove it with a test that commits without the wizard. The handler is a narrow interface resolved by core type: no general registry or plugin mechanism; the PR answers root §11's three questions.</constraint>
+    <constraint source="ontology-r1 2026-11-30">SCOPE = the wizard. Do not change the wizard's step list or summary without telling ontology-r1 first (their DI-186 is pending); render Claim inside the existing FOUND step as 019 did.</constraint>
+    <constraint source="ADR-008 / ADR-019">SCOPE = the route. `RequireAuthorization` on the group; ProblemDetails with `reasonCode` + `correlationId`; reuse the existing intake reason codes (INTAKE_FORBIDDEN, INTAKE_ALREADY_CLAIMED, INTAKE_RUN_WRONG_STATE, INTAKE_DISABLED, INTAKE_UNAVAILABLE) and the uniform-404 body.</constraint>
+    <constraint source="ADR-012">SCOPE = the shared lib. No route URL hard-coded in a component; `claim(signalId)` lives on the existing services built over the host's authenticatedFetch. With no `claim` on a row and no `prerequisites` on a plan, the Worklist and wizard render and test exactly as before.</constraint>
+    <constraint source="root §10 / bff-hygiene">SCOPE = BFF. Placement justification in the PR; publish-size delta measured against a fresh master build (short-path worktrees, same zip tool, equal file counts); no new HIGH CVE; tests updated.</constraint>
+    <constraint source="ADR-015">SCOPE = logging. Ids, status and reason codes only; never a name, reason, note or document text.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-intake-pipeline-r1/notes/claim-capability-design.md</file>
+      <file>projects/spaarke-intake-pipeline-r1/notes/017-approval.md</file>
+      <file>projects/spaarke-intake-pipeline-r1/notes/019-console-intake-decide.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>tests/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Endpoint definition" location=".claude/patterns/api/endpoint-definition.md">Thin route over a service.</pattern>
+      <pattern name="Endpoint filters" location=".claude/patterns/api/endpoint-filters.md">Resource authorization.</pattern>
+      <pattern name="OBO / caller identity" location=".claude/patterns/auth/obo-flow.md">Record checks as the caller.</pattern>
+      <pattern name="SSO binding" location=".claude/patterns/auth/spaarke-sso-binding.md">Client authenticatedFetch.</pattern>
+      <pattern name="OAuth scopes" location=".claude/patterns/auth/oauth-scopes.md">Tag-mapped.</pattern>
+      <pattern name="Control init" location=".claude/patterns/pcf/control-initialization.md">Tag-mapped; no PCF.</pattern>
+      <pattern name="Theme management" location=".claude/patterns/pcf/theme-management.md">Tag-mapped.</pattern>
+      <pattern name="Server row annotation" location="src/server/api/Sprk.Bff.Api/Services/Signals/SignalReadService.cs">Billing `invoiceReview`.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the design note and both reviews; run `/conflict-check`; confirm the knowledge-file paths; declare RIGOR FULL, tier opus, effort high.</step>
+    <step order="2">BFF: IWorkItemClaimHandler + IntakeWorkItemClaimHandler (the existing chain, request id from the Signal's core link); IDecisionCapability.ClaimAsync; SignalClaimEndpoints; retire the intake claim route (route-guard test).</step>
+    <step order="3">BFF: the one "needs a claim / claim state" fact used by both SignalReadService (row `claim`) and DecisionPlanService (`prerequisites`); name from the caller's own read only.</step>
+    <step order="4">BFF tests: every uac-r2 must-fire / must-not-fire pin; a commit without a claim refused at preflight and at execute; baselines updated; Signals + ArchTests in full; publish-size delta; vulnerable-package check.</step>
+    <step order="5">Client: types, `claim(signalId)` on WorklistService and DecisionWizardService, Worklist row Claim / Claimed by, wizard FOUND-step Claim from `prerequisites`; remove `preDecision`, `rowAction`, `intakeClaimService` and the ThreePaneShell wiring; tests (absent data = unchanged; unknown prerequisite kind ignored; one call per click; reloads).</step>
+    <step order="6">Two adversarial review passes (auth); fix every F-class finding.</step>
+    <step order="7">Hand the main session the review texts for ontology-r1 (contract, baselines, shared components) and uac-r2 (access diff) — do not message them yourself.</step>
+    <step order="8">Update TASK-INDEX.md: set this task's status cell to `✅ [done]` (main session).</step>
+    <step order="9">Write projects/spaarke-intake-pipeline-r1/notes/025-server-described-claim.md (§11 answers, placement, publish size, deviations, review texts).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any uac-r2 pin cannot be met as written (for example the uniform 404 cannot be byte-equivalent, or the name cannot come from the caller's own read), STOP and escalate.</trigger>
+    <trigger>If the commit route does not already refuse an unclaimed intake action at both preflight and execute, STOP and report before changing ontology-owned commit code.</trigger>
+    <trigger>If rendering Claim needs a change to the wizard's step list or summary, STOP: ontology-r1 must sequence it with DI-186.</trigger>
+    <trigger>If the publish-size delta is ≥ +5 MB or a new HIGH CVE appears, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>IntakeApprovalService (the claim chain), the intake claim route (retired here), SignalCoreRecordAccess, the commit route's claim refusal, the billing row annotation precedent, 019's client claim pieces (removed here).</existing>
+    <extension>The route moves onto IDecisionCapability and the chain becomes the first handler of a narrow interface; read and plan each gain one optional field. No general registry (ontology-r1).</extension>
+    <cost-of-doing-nothing>Claim stays host-wired: the Console row cannot show it (the Worklist is mounted by LegalWorkspace), the Record Decisions dialog and Copilot each need their own wiring, and no surface can show who holds an item, so a team queue cannot be worked.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Claim from the row and in the wizard (after deploy, owner OK)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
+      <steps>
+        <step>With a synthetic intake item, open the Console Worklist: the row shows Claim; click it; the row shows "Claimed by you".</step>
+        <step>As a second team member, the row shows "Claimed by &lt;first user&gt;" and Approve is refused.</step>
+        <step>Open an ordinary Decide item: no Claim anywhere. Check the console for errors.</step>
+      </steps>
+      <expected>Claim state from the server on every row; no console errors.</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Dark theme: the row Claim button and "Claimed by" text use tokens.</step>
+      </steps>
+      <expected>No light-only styling.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="dotnet">BFF build; Signals, Intake and ArchTests suites; publish-size comparison</tool>
+    <tool name="npm">Shared lib and SpaarkeAi tests; client-lint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Signals/SignalClaimEndpoints.cs, Services/Signals/IWorkItemClaimHandler.cs, Services/Intake/IntakeWorkItemClaimHandler.cs and the read/plan/capability changes</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/{Worklist,DecisionWizard}/** and src/solutions/SpaarkeAi changes</output>
+    <output type="test">BFF tests for every pin; updated Signals baselines; client tests</output>
+    <output type="doc">projects/spaarke-intake-pipeline-r1/notes/025-server-described-claim.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must-fire (uac-r2): unreadable Signal → 404; readable Signal + unreadable request → 404 identical to an unknown id (status, errorCode, body shape, headers); readable request without Write → the same 404; not in the owning team → 403; not exactly one linked contact → 403; Signal on a non-intake core table → the uniform 404; harness off → 503 only for a caller who passes the record checks; two concurrent claims → exactly one 409; the old intake claim route is gone; after a claim no grant, access-ledger row or share (counts unchanged).</criterion>
+    <criterion testable="true">Must-not-fire (uac-r2): a member with Write claims; a reader sees "Claimed by &lt;name&gt;"; a non-reader's worklist has no row and no name for that request; one user's claim changes nothing another user sees beyond the claim state of rows they can already read.</criterion>
+    <criterion testable="true">The route accepts no request id from the client; record checks run as the caller; the name comes from the caller's own read; a masked value shows no name.</criterion>
+    <criterion testable="true">A decision committed without the wizard on an intake item the caller has not claimed is refused at preflight and at execute with an existing reason code.</criterion>
+    <criterion testable="true">Rows and plans with no claim serialize exactly as before; the Signals baselines are updated in the same change; Signals + ArchTests pass in full.</criterion>
+    <criterion testable="true">The Worklist row and the wizard render Claim / Claimed by from server data only; an unknown `prerequisites` kind is ignored; with no claim data both behave as before (existing suites unchanged); 019's `preDecision`, `rowAction` and `intakeClaimService` no longer exist.</criterion>
+    <criterion testable="true">BFF build 0 errors; publish-size delta reported against fresh master with equal file counts; no new HIGH CVE; client-lint passes.</criterion>
+    <criterion testable="true">Two adversarial passes run with no open F-class finding; ontology-r1 and uac-r2 reviews requested through the main session before merge.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-11-30 from the owner's decision ("Yes, server-described") after 019's row Claim could not mount. Task 018 (Record Decisions dialog) runs after this and consumes the server-described claim with no host seam. Copilot's claim tool is task 044, over IDecisionCapability.ClaimAsync. Deploy order for task 029 (review K1): solution import (work type option) → intake policy apply → BFF → Console.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute.</protocol>
+  </execution>
+</task>

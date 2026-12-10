@@ -1,6 +1,7 @@
 # Client Resources Inventory — Definitive Reference
 
 > **Last Updated**: 2026-07-10 (added §0 orphaned-PCF determination — supersedes scattered "verify usage" rows below for those controls)
+> **Last Reviewed**: 2026-11-12 (the Power Pages deploy references only, repointed to the archived skill; the rest of the inventory was not re-reviewed)
 > **Purpose**: Single source of truth for "what client-side components do we have, what's their status, when were they last updated, and ARE THEY ACTUALLY USED on forms?"
 
 ---
@@ -44,7 +45,7 @@
 | JS Web Resources (`src/solutions/webresources/`) | **6** | — | 6 |
 | Office Add-ins | **2** (Outlook, Word) | — | 2 |
 | External SPA | **1** (secure-project-workspace) | — | 1 |
-| Special solutions (not Code Pages) | **3** (CopilotAgent, SpaarkeCore, EventCommands) | — | 3 |
+| Special solutions (not Code Pages) | **2** (SpaarkeCore, EventCommands; the legacy agent retired 2026-11-25) | — | 2 |
 | **Icons / static assets** | _excluded from this inventory_ | — | — |
 
 ---
@@ -233,7 +234,6 @@
 | `sprk_kpiassessment_quickcreate.js` | 2026-03-23 | KPI assessment quick-create form |
 | `sprk_matter_kpi_refresh.js` | 2026-03-23 | Matter KPI refresh |
 | `sprk_subgrid_parent_rollup.js` | 2026-03-20 | Subgrid parent rollup |
-| `sprk_kpi_ribbon_actions.js` | 2026-02-13 | KPI ribbon actions |
 | `sprk_chartdefinition_form.js` | 2026-01-03 | Chart definition form script (oldest — verify still used) |
 
 ## 7. Office Add-ins (`src/client/office-addins/`)
@@ -250,7 +250,6 @@ Static Web App-deployed Microsoft 365 add-ins.
 
 | Folder | Type | Purpose |
 |---|---|---|
-| **CopilotAgent** | Declarative agent | `declarativeAgent.json` + `spaarke-api-plugin.json` + `spaarke-bff-openapi.yaml` + `cards/` + `appPackage/` — M365 Copilot declarative agent definition (NOT a React SPA) |
 | **SpaarkeCore** | Dataverse solution | `solution.xml`, `customizations.xml`, `entities/`, `security-roles/`, `environment-variables/` — core Dataverse schema solution (NOT a Code Page) |
 | **EventCommands** | Ribbon commands + dialogs | `EventRibbonDiffXml.xml` + `sprk_event_ribbon_commands.js` + `dialogs/` — event ribbon command bundle (not a Vite Code Page) |
 
@@ -258,9 +257,9 @@ Static Web App-deployed Microsoft 365 add-ins.
 
 | App | Purpose | Build |
 |---|---|---|
-| **secure-project-workspace** (`@spaarke/secure-project-workspace`) | Power Pages Code Page SPA for external user access to secure projects | Vite (`vite.config.ts` + `powerpages.config.json`) |
+| **secure-project-workspace** (`@spaarke/secure-project-workspace`) | SPA for external user access to secure projects, hosted on Azure Static Web Apps | Vite (`vite.config.ts`) |
 
-Deployment via `power-page-deploy` skill (not `code-page-deploy`).
+Deployment via `.github/workflows/deploy-external-spa.yml` (manual `workflow_dispatch`; not `code-page-deploy`). The Power Pages Code Site deploy is retired (2026-11-12).
 
 ## 10. Shared libraries (NOT independently deployable — referenced by the above)
 

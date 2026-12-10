@@ -15,7 +15,7 @@
  *      (`EmailReadingHeader`).
  *   3. TOOLBAR (shell's own `EmailToolbar`) — Reply / Reply All / Forward / New
  *      (icon+text, left) + a right-aligned icon-only group with tooltips: Save to
- *      SharePoint, Create Event, Create To Do, Link Invoice, Open full form. The
+ *      SharePoint, Create Event, Create To Do, Submit Invoice, Open full form. The
  *      create/save actions act on the email's resolved association.
  *   4-6. `renderBody` composes, in order:
  *      4. RECIPIENTS — From/To always; Cc/Bcc only when non-empty (`EmailRecipients`).
@@ -40,8 +40,16 @@
  * standard hooks only, no `as React.ComponentType` cast.
  */
 import * as React from 'react';
-import { makeStyles, tokens, Text, MessageBar, MessageBarBody } from '@fluentui/react-components';
-import type { ICommunicationAssociation } from '@spaarke/ui-components';
+import {
+  makeStyles,
+  tokens,
+  Text,
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+} from '@fluentui/react-components';
+import { resolveInitialInvoiceRecord, type ICommunicationAssociation } from '@spaarke/ui-components';
 import { EmailViewSelector, useEmailViews } from '../EmailViewSelector';
 import { EmailReadingPaneShell } from '../EmailReadingPaneShell';
 import { EmailBodyView } from '../EmailBody';
@@ -49,13 +57,32 @@ import { EmailReadingHeader, EmailReadingAttachments } from '../EmailReadingHead
 import { EmailRecipients } from '../EmailRecipients';
 import { EmailConnectionsReview, ConfirmedChip, useConnectionsReviewStyles } from '../EmailAssociationsAndTracking';
 import { useEmailComposeActions } from '../EmailComposeActions';
-import { derivePrimaryReview, summarizePrimaryReview, clearPrimaryRegarding, bffRefile } from '../../logic/connections';
-import { launchCreate, refusedAttachmentsNotice, type CreateKind, type IArchiveResult } from '../../logic/actions';
+import {
+  derivePrimaryReview,
+  summarizePrimaryReview,
+  clearPrimaryRegarding,
+  resetAssociationStatus,
+  leftBehindNotice,
+  STILL_FILING_WARNING,
+  bffRefile,
+  bffAssociationStatus,
+  type IResolverWriteContext,
+} from '../../logic/connections';
+import {
+  archiveFailureNotice,
+  launchCreate,
+  refusedAttachmentsNotice,
+  type CreateKind,
+  type IArchiveResult,
+} from '../../logic/actions';
+import { createEmailInvoiceSubmission } from '../../logic/invoice';
+import { SubmitInvoiceDialog } from '../SubmitInvoice';
 import { CollapsibleSection } from './CollapsibleSection';
 import {
   COMMUNICATION_ENTITY,
   mapRowToEmailCardItem,
   deriveEmailWorkspaceVisibleState,
+  replyParentAssociations,
 } from './EmailWorkspace.mapping';
 import { useEmailWorkspaceRecord } from './useEmailWorkspaceRecord';
 import type { EmailWorkspaceProps } from './EmailWorkspace.types';
@@ -217,10 +244,11 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
   }, [selectedId]);
 
   // Parent-email "Related to" inheritance: the selected record's typed regarding
-  // lookups are the parent's associations for Reply/Reply All/Forward.
+  // lookups are the parent's associations for Reply/Reply All/Forward — its denormalized
+  // primary FIRST, since the send signs the tracking footer from associations[0] (task 176 R3-2).
   const parentAssociations = React.useMemo<ICommunicationAssociation[]>(
     () =>
-      (record.recordState?.filedAssociations ?? []).map(a => ({
+      replyParentAssociations(record.recordState).map(a => ({
         entityType: a.entityType,
         entityId: a.recordId,
         entityName: a.recordName,
@@ -260,7 +288,14 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
 
   // PR #2248: the attachments the last archive of an email refused ("N attachment(s) could not be verified and
   // were not saved."), shown on THAT email only — never a silent success.
-  const [archiveNotice, setArchiveNotice] = React.useState<{ communicationId: string; message: string } | null>(null);
+  // ISS-010 part E (run 3): a refused save (any non-success answer) shows the server's detail on that email too; a 409
+  // archive_in_progress is an info line ("already being saved"), not a failure.
+  const [archiveNotice, setArchiveNotice] = React.useState<{
+    communicationId: string;
+    message: string;
+    intent: 'warning' | 'info' | 'error';
+    testId: string;
+  } | null>(null);
 
   // "Save to SharePoint" (archive) — mirrors the `CommunicationActions` PCF's
   // handleArchive: POST the existing archive endpoint, then re-read the record so
@@ -269,14 +304,37 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
     (communicationId: string): void => {
       void (async () => {
         setArchiveNotice(null);
+        const showFailure = (status: number | undefined, problem: unknown): void =>
+          setArchiveNotice({
+            communicationId,
+            ...archiveFailureNotice(status, problem),
+            testId: 'archive-failure-notice',
+          });
         try {
           const resp = await authenticatedFetch(`/communications/${communicationId}/archive`, { method: 'POST' });
           if (resp.ok) {
             const refused = refusedAttachmentsNotice((await resp.json()) as IArchiveResult);
-            if (refused) setArchiveNotice({ communicationId, message: refused });
+            if (refused)
+              setArchiveNotice({
+                communicationId,
+                message: refused,
+                intent: 'warning',
+                testId: 'archive-refused-notice',
+              });
             record.reload();
-          } else console.warn(`[EmailWorkspace] Save to SharePoint failed (${resp.status}).`);
+          } else {
+            showFailure(
+              resp.status,
+              await Promise.resolve()
+                .then(() => resp.json())
+                .catch(() => null)
+            );
+          }
         } catch (err) {
+          // `@spaarke/auth` throws a failed answer as an ApiError (status + problemDetails). Read structurally, never
+          // `instanceof`: a second bundled copy of the package fails `instanceof` silently.
+          const apiError = err as { status?: unknown; problemDetails?: unknown } | null;
+          showFailure(typeof apiError?.status === 'number' ? apiError.status : undefined, apiError?.problemDetails);
           console.warn('[EmailWorkspace] Save to SharePoint failed:', err);
         }
       })();
@@ -284,12 +342,47 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
     [authenticatedFetch, record.reload]
   );
 
-  // "Create from this email" (Event / To Do / Invoice) — routes through the single
+  // "Create from this email" (Event / To Do) — routes through the single
   // `launchCreate` seam (OOB `navigateTo` modal today; swappable later) so the
   // create form opens against the email's context / resolved association.
   const handleCreate = React.useCallback((kind: CreateKind): void => {
     launchCreate(kind, { onError: err => console.warn('[EmailWorkspace] create-from-email launch failed:', err) });
   }, []);
+
+  // "Submit Invoice" (ebilling-r1 task 118) — replaces "Link Invoice". Three entry points (this toolbar button, a
+  // flagged attachment's "Submit as invoice", the Email Review dialog's "Invoice" tab) run ONE flow, which submits
+  // through the BFF's from-document route; nothing in this UI creates an sprk_invoice directly.
+  const invoiceSubmission = React.useMemo(
+    () => createEmailInvoiceSubmission({ authenticatedFetch, dataService, bffBaseUrl }),
+    [authenticatedFetch, dataService, bffBaseUrl]
+  );
+  // The flow last shown, kept after the dialog closes: it is closed with `open={false}`, never unmounted while open, which
+  // would leave the page aria-hidden (#2658). `seq` keys each opening, so every opening starts fresh.
+  const [invoiceFlow, setInvoiceFlow] = React.useState<{
+    communicationId: string;
+    preMarkedInvoiceId?: string;
+    open: boolean;
+    seq: number;
+  } | null>(null);
+  const openInvoiceFlow = React.useCallback((communicationId: string, preMarkedInvoiceId?: string) => {
+    setInvoiceFlow(prev =>
+      prev?.open
+        ? { ...prev, communicationId, preMarkedInvoiceId }
+        : { communicationId, preMarkedInvoiceId, open: true, seq: (prev?.seq ?? 0) + 1 }
+    );
+  }, []);
+  const closeInvoiceFlow = React.useCallback(() => {
+    setInvoiceFlow(prev => (prev ? { ...prev, open: false } : prev));
+  }, []);
+  // The core record the selected email is already filed to (a Matter, Project or Work Assignment), if any: the
+  // flow starts with it chosen.
+  const invoiceInitialRecord = React.useMemo(() => {
+    for (const a of record.recordState?.filedAssociations ?? []) {
+      const core = resolveInitialInvoiceRecord(a);
+      if (core) return core;
+    }
+    return undefined;
+  }, [record.recordState]);
 
   const toolbarActions = React.useMemo(
     () => ({
@@ -300,12 +393,12 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
       onSaveToSharePoint: handleSaveToSharePoint,
       onCreateEvent: () => handleCreate('event'),
       onCreateTodo: () => handleCreate('todo'),
-      onLinkInvoice: () => handleCreate('invoice'),
+      onSubmitInvoice: (communicationId: string) => openInvoiceFlow(communicationId),
       onOpenFullForm: (communicationId: string) => {
         void openFullForm(communicationId);
       },
     }),
-    [composeActions, refetch, handleSaveToSharePoint, handleCreate, openFullForm]
+    [composeActions, refetch, handleSaveToSharePoint, handleCreate, openInvoiceFlow, openFullForm]
   );
 
   const filedAssociations = record.recordState?.filedAssociations ?? [];
@@ -323,6 +416,7 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
           recordName: record.recordState?.regardingRecordName,
           recordNumber: record.recordState?.regardingRecordNumber,
           recordTypeLabel: record.recordState?.regardingRecordType,
+          recordId: record.recordState?.regardingRecordId,
         }
       ),
     [record.recordState, filedAssociations]
@@ -330,33 +424,114 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
   const associationSummary = React.useMemo(() => summarizePrimaryReview(primaryModel), [primaryModel]);
   const connStyles = useConnectionsReviewStyles();
 
+  // Task 158 fix round 3 (item 1): what the confirmed chip's remove came to, shown on THAT email — a refusal, the defined
+  // "filing cleared, status not reset" outcome with its retry, or the documents the clear left behind. Never a silent result.
+  const [chipNotice, setChipNotice] = React.useState<{
+    communicationId: string;
+    intent: 'error' | 'success' | 'warning';
+    message: string;
+    retryStatusReset: boolean;
+  } | null>(null);
+
+  // The chip's write context. This chip does not know the status the email had before it was confirmed, so a status reset
+  // (the remove's second step, or its retry) is to null (the review panel's own Undo restores the prior one).
+  const chipWriteContext = React.useCallback(
+    (communicationId: string): IResolverWriteContext => ({
+      webApi,
+      hostEntity: COMMUNICATION_ENTITY,
+      hostRecordId: communicationId,
+      // UAC-r2 task 147 r1: a regarding write is a re-file — through the BFF.
+      refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
+      // Task 158 part 3c: the status reset too, alone, through the same route.
+      associationStatusThroughBff: bffAssociationStatus(authenticatedFetch, bffBaseUrl),
+    }),
+    // Task 158 part 3d: the fetch and the BFF URL too, so a host that swaps its fetch is used by the next remove.
+    [webApi, authenticatedFetch, bffBaseUrl]
+  );
+
   // Remove the confirmed primary from the header chip (nulls exactly that one
   // regarding lookup; every sibling association stays). `id` is the selected
   // communication (host record) — resolved per-selection in `renderBody`.
+  // Task 158 fix round 3 (item 1): `clearPrimaryRegarding` answers `{ success: false }` without throwing, so its result is
+  // read: a refusal is shown; "filing cleared, status not reset" is shown with a Retry of the status reset alone; a success
+  // shows the documents the clear left behind (and "still being filed" when the BFF said so).
   const removePrimary = React.useCallback(
     (entity: string, communicationId: string): void => {
       void (async () => {
+        setChipNotice(null);
         try {
           // Fully clear the single primary (denorm fields + typed lookup + status),
           // NOT just a typed-lookup unlink — a denorm-only primary has no typed
           // lookup to null, so plain unlink silently no-oped (owner UAT item 2).
-          await clearPrimaryRegarding(
-            {
-              webApi,
-              hostEntity: COMMUNICATION_ENTITY,
-              hostRecordId: communicationId,
-              // UAC-r2 task 147 r1: a regarding write is a re-file — through the BFF.
-              refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
-            },
-            entity
-          );
+          const res = await clearPrimaryRegarding(chipWriteContext(communicationId), entity);
+          if (!res.success) {
+            setChipNotice({
+              communicationId,
+              intent: 'error',
+              message: res.error ?? 'Could not remove this association.',
+              retryStatusReset: res.filingClearedStatusNotReset === true,
+            });
+            // The filing WAS cleared: show the email as it is now.
+            if (res.filingClearedStatusNotReset) record.reload();
+            return;
+          }
+          if (typeof res.documentsLeftBehind === 'number' && res.documentsLeftBehind > 0) {
+            setChipNotice({
+              communicationId,
+              intent: 'success',
+              message: leftBehindNotice(res.documentsLeftBehind, 'Undone'),
+              retryStatusReset: false,
+            });
+          } else if (res.documentsStillFiling) {
+            setChipNotice({
+              communicationId,
+              intent: 'warning',
+              message: `Undone. ${STILL_FILING_WARNING}`,
+              retryStatusReset: false,
+            });
+          }
           record.reload();
         } catch (err) {
-          console.warn('[EmailWorkspace] remove association failed:', err);
+          setChipNotice({
+            communicationId,
+            intent: 'error',
+            message: err instanceof Error ? err.message : 'Could not remove this association.',
+            retryStatusReset: false,
+          });
         }
       })();
     },
-    [webApi, record.reload]
+    [chipWriteContext, record.reload]
+  );
+
+  // The retry the chip offers when its remove cleared the filing but could not reset the status: the status reset alone.
+  const retryChipStatusReset = React.useCallback(
+    (communicationId: string): void => {
+      void (async () => {
+        const res = await resetAssociationStatus(chipWriteContext(communicationId), null);
+        if (!res.success) {
+          setChipNotice({
+            communicationId,
+            intent: 'error',
+            message: res.error ?? 'The review status was not reset.',
+            retryStatusReset: true,
+          });
+          return;
+        }
+        setChipNotice(
+          res.documentsStillFiling
+            ? {
+                communicationId,
+                intent: 'warning',
+                message: `Undone. ${STILL_FILING_WARNING}`,
+                retryStatusReset: false,
+              }
+            : null
+        );
+        record.reload();
+      })();
+    },
+    [chipWriteContext, record.reload]
   );
 
   return (
@@ -388,9 +563,27 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
           renderHeader={() => <EmailReadingHeader subject={record.recordState?.subject ?? null} />}
           renderBody={id => (
             <div className={s.bodyRegion}>
+              {chipNotice?.communicationId === id && (
+                <div className={s.archiveNotice}>
+                  <MessageBar intent={chipNotice.intent} data-testid="association-remove-notice">
+                    <MessageBarBody>{chipNotice.message}</MessageBarBody>
+                    {chipNotice.retryStatusReset && (
+                      <MessageBarActions>
+                        <Button
+                          size="small"
+                          onClick={() => retryChipStatusReset(id)}
+                          data-testid="association-remove-status-reset-retry"
+                        >
+                          Retry
+                        </Button>
+                      </MessageBarActions>
+                    )}
+                  </MessageBar>
+                </div>
+              )}
               {archiveNotice?.communicationId === id && (
                 <div className={s.archiveNotice}>
-                  <MessageBar intent="warning" data-testid="archive-refused-notice">
+                  <MessageBar intent={archiveNotice.intent} data-testid={archiveNotice.testId}>
                     <MessageBarBody>{archiveNotice.message}</MessageBarBody>
                   </MessageBar>
                 </div>
@@ -413,6 +606,7 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
                   navigation={navigationService}
                   apiBaseUrl={bffBaseUrl}
                   onCountChange={setAttachmentCount}
+                  onSubmitAsInvoice={documentId => openInvoiceFlow(id, documentId)}
                 />
               </CollapsibleSection>
 
@@ -458,6 +652,7 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
                   regardingRecordName={record.recordState?.regardingRecordName ?? null}
                   regardingRecordNumber={record.recordState?.regardingRecordNumber ?? null}
                   regardingRecordType={record.recordState?.regardingRecordType ?? null}
+                  regardingRecordId={record.recordState?.regardingRecordId ?? null}
                   filedAssociations={filedAssociations}
                   writeContext={{
                     webApi,
@@ -465,6 +660,8 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
                     hostRecordId: id,
                     // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
                     refileThroughBff: bffRefile(authenticatedFetch, bffBaseUrl),
+                    // Task 158 part 3c (owner ruling 2): the Confirm and Undo status changes, through the same route.
+                    associationStatusThroughBff: bffAssociationStatus(authenticatedFetch, bffBaseUrl),
                     // FR-A4 (R-1): after a human confirms, record affinity to the BFF so the AffinityRung
                     // learns this email's signals → this record. Fire-and-forget + best-effort — the .catch
                     // swallows failures so a learning signal never affects the confirmation (mirrors the
@@ -506,6 +703,20 @@ export const EmailWorkspace: React.FC<EmailWorkspaceProps> = ({
       </div>
 
       {composerDialog}
+
+      {invoiceFlow && (
+        <SubmitInvoiceDialog
+          key={invoiceFlow.seq}
+          open={invoiceFlow.open}
+          onClose={closeInvoiceFlow}
+          // Accepting files the email under the chosen record: re-read it so the Related-to and attachments show it.
+          onAccepted={record.reload}
+          communicationId={invoiceFlow.communicationId}
+          preMarkedInvoiceId={invoiceFlow.preMarkedInvoiceId}
+          submission={invoiceSubmission}
+          initialRecord={invoiceInitialRecord}
+        />
+      )}
     </div>
   );
 };

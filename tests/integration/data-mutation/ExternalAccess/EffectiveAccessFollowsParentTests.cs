@@ -108,7 +108,9 @@ public class EffectiveAccessFollowsParentTests
         };
         grants.AddRange(more.Select(id => new ExternalRootGrant
         {
-            RecordId = id, AccessLevel = ExternalAccessLevel.ViewOnly, DirectAccessLevel = ExternalAccessLevel.ViewOnly,
+            RecordId = id,
+            AccessLevel = ExternalAccessLevel.ViewOnly,
+            DirectAccessLevel = ExternalAccessLevel.ViewOnly,
         }));
         _participations.GrantSets[Contact] = new ExternalGrantSet
         {
@@ -633,4 +635,38 @@ public class EffectiveAccessFollowsParentTests
         access.InheritedFrom!.Table.Should().Be(Matter);
         access.InheritedFrom.Id.Should().Be(ParentMatter);
     }
+
+    // ── #3705: a parent Access Permission that is no known level ranks as Restricted ─────────────────────────────────
+
+    [Theory(DisplayName = "#3705: the parent's Access Permission reaches the filed child; an unknown value ranks as Restricted")]
+    //          parent value   restricted  limited
+    [InlineData(null, false, false)]
+    [InlineData(100000000, false, false)]
+    [InlineData(100000001, false, true)]
+    [InlineData(100000002, true, false)]
+    [InlineData(100000003, true, false)]
+    [InlineData(7, true, false)]
+    public async Task UnknownParentPermission_RanksAsRestricted(int? parentPermission, bool restricted, bool limited)
+    {
+        MatterRow(ParentMatter, secure: false, permission: parentPermission);
+        OpenWaUnder(ByDirectGrant, Matter, ParentMatter);
+
+        var access = await _participations.GetEffectiveRootAccessAsync(WorkAssignment, ByDirectGrant, CancellationToken.None);
+
+        access.Flags.IsUnreadable.Should().BeFalse();
+        access.Flags.IsRestricted.Should().Be(restricted);
+        access.Flags.IsLimited.Should().Be(limited);
+        (await EffectiveRootFlags.RestrictedThroughFilingAsync(Entities(), NullLogger.Instance, WorkAssignment, ByDirectGrant,
+            CancellationToken.None)).Should().Be(restricted);
+    }
+
+    [Theory(DisplayName = "#3705: FilingPermission.Rank — null/Standard 0, Limited 1, Restricted and any unknown value 2")]
+    [InlineData(null, 0)]
+    [InlineData(100000000, 0)]
+    [InlineData(100000001, 1)]
+    [InlineData(100000002, 2)]
+    [InlineData(100000003, 2)]
+    [InlineData(-1, 2)]
+    public void FilingPermissionRank_UnknownIsRestricted(int? value, int rank) =>
+        FilingPermission.Rank(value).Should().Be(rank);
 }

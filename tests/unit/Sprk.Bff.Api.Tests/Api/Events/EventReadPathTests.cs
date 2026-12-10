@@ -17,10 +17,12 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Events;
+using Sprk.Bff.Api.Services.Events;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Xunit;
-using DataverseCreateEventRequest = Spaarke.Dataverse.CreateEventRequest;
+using ApiCreateEventRequest = Sprk.Bff.Api.Api.Events.Dtos.CreateEventRequest;
 
 namespace Sprk.Bff.Api.Tests.Api.Events;
 
@@ -55,8 +57,8 @@ public class EventReadPathTests
     [Fact]
     public void CreatePayload_WritesTheLivePriorityValue()
     {
-        var payload = DataverseWebApiService.BuildCreateEventPayload(
-            new DataverseCreateEventRequest { Name = "Filing", Priority = EventPriority.High, OwningTeamId = TeamId });
+        var payload = EventsCapability.BuildCreatePayload(
+            new ApiCreateEventRequest("Filing", Priority: EventPriority.High), regarding: null, assignedToContactId: null);
 
         payload["sprk_priority"].Should().Be(100000002);
         DocumentedPriorities().Values.Should().Contain((int)payload["sprk_priority"]!);
@@ -161,8 +163,8 @@ public class EventReadPathTests
     public void ExternalCreateEventBody_WritesTheLiveColumns_AndDefaultsToOpen()
     {
         var projectId = Guid.NewGuid();
-        var body = ExternalDataService.BuildEventCreatePayload(projectId,
-            new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = "2026-10-20" }, TeamId);
+        var body = ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, projectId,
+            new CreateExternalEventRequest { SprkName = "Kick-off", SprkDuedate = "2026-10-20" }, TeamId, "Project", null);
 
         body["sprk_eventname"].Should().Be("Kick-off");
         body["statuscode"].Should().Be(EventStatusCode.Open, "omitted ⇒ Open, like POST /api/v1/events");
@@ -179,8 +181,8 @@ public class EventReadPathTests
     [InlineData(659490001)]  // Open — allowed
     public void ExternalCreateEventBody_AcceptsDraftOrOpen(int status)
     {
-        var body = ExternalDataService.BuildEventCreatePayload(Guid.NewGuid(),
-            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId);
+        var body = ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(),
+            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId, "Project", null);
 
         body["statuscode"].Should().Be(status);
         body["statecode"].Should().Be(0);
@@ -194,8 +196,8 @@ public class EventReadPathTests
     public void ExternalCreateEventBody_RefusesAnyOtherStatus(int status)
     {
         // Review F9: an external caller must not be able to write an arbitrary status integer.
-        var act = () => ExternalDataService.BuildEventCreatePayload(Guid.NewGuid(),
-            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId);
+        var act = () => ExternalDataService.BuildEventCreatePayload(ExternalDataService.TodoRootKind.Project, Guid.NewGuid(),
+            new CreateExternalEventRequest { SprkName = "Kick-off", SprkStatus = status }, TeamId, "Project", null);
 
         act.Should().Throw<ArgumentOutOfRangeException>();
     }
@@ -258,8 +260,11 @@ public class EventReadPathTests
 
         documented.Should().BeEquivalentTo(new Dictionary<string, int>
         {
-            ["Created"] = EventLogAction.Created, ["Updated"] = EventLogAction.Updated, ["Completed"] = EventLogAction.Completed,
-            ["Cancelled"] = EventLogAction.Cancelled, ["Deleted"] = EventLogAction.Deleted,
+            ["Created"] = EventLogAction.Created,
+            ["Updated"] = EventLogAction.Updated,
+            ["Completed"] = EventLogAction.Completed,
+            ["Cancelled"] = EventLogAction.Cancelled,
+            ["Deleted"] = EventLogAction.Deleted,
         });
     }
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────

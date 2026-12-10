@@ -106,28 +106,38 @@ public class ExternalDataServiceTests
     {
         PrincipalKind.SystemUser => new CallerPrincipal
         {
-            Plane = CallerPrincipalPlane.Workforce, SystemUserId = SystemUserA, ContactId = Guid.Empty,
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = SystemUserA,
+            ContactId = Guid.Empty,
             ProjectAccess = Array.Empty<CallerProjectAccess>(),
         },
         PrincipalKind.SystemUserWithLinkedContact => new CallerPrincipal
         {
-            Plane = CallerPrincipalPlane.Workforce, SystemUserId = SystemUserA, ContactId = ContactA,
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = SystemUserA,
+            ContactId = ContactA,
             ProjectAccess = Array.Empty<CallerProjectAccess>(),
         },
         PrincipalKind.WorkforceContact => new CallerPrincipal
         {
-            Plane = CallerPrincipalPlane.Workforce, ContactId = ContactA, ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = ContactA,
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
         },
         PrincipalKind.CiamContact => new CallerPrincipal
         {
-            Plane = CallerPrincipalPlane.CiamContact, ContactId = ContactA, ProjectAccess = Array.Empty<CallerProjectAccess>(),
+            Plane = CallerPrincipalPlane.CiamContact,
+            ContactId = ContactA,
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
         },
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
     private static CallerPrincipal NeitherKind() => new()
     {
-        Plane = CallerPrincipalPlane.Workforce, ContactId = Guid.Empty, ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        Plane = CallerPrincipalPlane.Workforce,
+        ContactId = Guid.Empty,
+        ProjectAccess = Array.Empty<CallerProjectAccess>(),
     };
 
     private static bool ExpectsPerson(PrincipalKind kind) =>
@@ -223,7 +233,9 @@ public class ExternalDataServiceTests
         ExternalDataService.CanStampCreator(NeitherKind()).Should().BeFalse();
         ExternalDataService.CanStampCreator(new CallerPrincipal
         {
-            Plane = CallerPrincipalPlane.Workforce, SystemUserId = Guid.Empty, ContactId = ContactA,
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = Guid.Empty,
+            ContactId = ContactA,
             ProjectAccess = Array.Empty<CallerProjectAccess>(),
         }).Should().BeFalse("an empty systemuser id is not a person");
     }
@@ -233,7 +245,9 @@ public class ExternalDataServiceTests
     {
         var emptyUser = new CallerPrincipal
         {
-            Plane = CallerPrincipalPlane.Workforce, SystemUserId = Guid.Empty, ContactId = ContactA,
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = Guid.Empty,
+            ContactId = ContactA,
             ProjectAccess = Array.Empty<CallerProjectAccess>(),
         };
 
@@ -307,9 +321,9 @@ public class ExternalDataServiceTests
                 ExternalDataService.TryGetRootBinding(ExternalDataService.TodoRootKind.Project)!, RootId, "Project", null,
                 TeamId, null),
             CreatePath.Event => ExternalDataService.BuildEventCreatePayload(
-                RootId, JsonSerializer.Deserialize<CreateExternalEventRequest>("{\"sprk_name\":\"Created\"}", web)!, TeamId),
+                ExternalDataService.TodoRootKind.Project, RootId, JsonSerializer.Deserialize<CreateExternalEventRequest>("{\"sprk_name\":\"Created\"}", web)!, TeamId, "Project", null),
             CreatePath.Document => ExternalDataService.BuildDocumentCreatePayload(
-                ExternalDataService.DocumentParentKind.Project, RootId,new ExternalUploadedFilePointers("drive-1", "item-1", "a.pdf", 10, null), TeamId),
+                ExternalDataService.DocumentParentKind.Project, RootId, new ExternalUploadedFilePointers("drive-1", "item-1", "a.pdf", 10, null), TeamId),
             _ => throw new ArgumentOutOfRangeException(nameof(path)),
         };
         body["sprk_CreatedByContact@odata.bind"] = $"/contacts({OtherContact:D})";
@@ -384,10 +398,10 @@ public class ExternalDataServiceTests
                 JsonSerializer.Deserialize<CreateExternalTodoRequest>(requestJson, web)!, TeamId,
                 creator.ContactId == Guid.Empty ? null : creator.ContactId, creator),
             CreatePath.Event => service.CreateEventAsync(
-                RootId, JsonSerializer.Deserialize<CreateExternalEventRequest>(requestJson, web)!, TeamId, creator),
+                ExternalDataService.TodoRootKind.Project, RootId, JsonSerializer.Deserialize<CreateExternalEventRequest>(requestJson, web)!, TeamId, creator),
             // The upload route's body is the file only; the pointers are built server-side from the SPE upload.
             CreatePath.Document => service.CreateDocumentAsync(
-                ExternalDataService.DocumentParentKind.Project, RootId,new ExternalUploadedFilePointers("drive-1", "item-1", "a.pdf", 10, null), TeamId, creator),
+                ExternalDataService.DocumentParentKind.Project, RootId, new ExternalUploadedFilePointers("drive-1", "item-1", "a.pdf", 10, null), TeamId, creator),
             _ => throw new ArgumentOutOfRangeException(nameof(path)),
         };
     }
@@ -570,10 +584,13 @@ public class ExternalDataServiceTests
     {
         var (service, handler) = NewService();
         Guid requesterA = Guid.NewGuid(), requesterB = Guid.NewGuid(), requestId = Guid.NewGuid(), unnamedId = Guid.NewGuid();
+        // F3b fix round 1 (F2): the read selects the request's invoice link columns; the Web API answers each selected lookup that is not
+        // set as an explicit null.
+        var noLinks = string.Concat(InvoiceLinks.Tables["sprk_servicerequest"].ValueColumns.Select(c => $",\"{c}\":null"));
         handler.GetResponder = _ => JsonOk(
             "{\"value\":[" +
-            $"{{\"sprk_servicerequestid\":\"{requestId}\",\"sprk_name\":\"Please review\",\"_sprk_requestedby_value\":\"{requesterA}\"}}," +
-            $"{{\"sprk_servicerequestid\":\"{unnamedId}\",\"_sprk_requestedby_value\":\"{requesterB}\"}}," +
+            $"{{\"sprk_servicerequestid\":\"{requestId}\",\"sprk_name\":\"Please review\",\"_sprk_requestedby_value\":\"{requesterA}\"{noLinks}}}," +
+            $"{{\"sprk_servicerequestid\":\"{unnamedId}\",\"_sprk_requestedby_value\":\"{requesterB}\"{noLinks}}}," +
             // No requester: not attributable to anyone, dropped.
             $"{{\"sprk_servicerequestid\":\"{Guid.NewGuid()}\",\"sprk_name\":\"orphan\"}}" +
             "]}");
@@ -591,8 +608,32 @@ public class ExternalDataServiceTests
         decoded.Should().Contain("$orderby=createdon desc");
         url.Should().NotContain("$top");
         read.Requests.Should().HaveCount(2);
-        read.Requests[0].Should().Be(new ExternalDataService.RequestedServiceRequest(requestId, "Please review", requesterA));
-        read.Requests[1].Should().Be(new ExternalDataService.RequestedServiceRequest(unnamedId, null, requesterB));
+        read.Requests[0].Should().Be(new ExternalDataService.RequestedServiceRequest(
+            requestId, "Please review", requesterA, read.Requests[0].InvoiceLinks));
+        read.Requests[1].Should().Be(new ExternalDataService.RequestedServiceRequest(unnamedId, null, requesterB, read.Requests[1].InvoiceLinks));
+        read.Requests.Should().OnlyContain(r => r.InvoiceLinks != null && r.InvoiceLinks.Count == 0, "explicit nulls are 'no invoice'");
+        foreach (var column in InvoiceLinks.Tables["sprk_servicerequest"].ValueColumns)
+            decoded.Should().Contain(column, "the feed decides the request by its invoice links (F2)");
+    }
+
+    [Fact(DisplayName = "F3b fix round 1 (F2): a requested service request carries its invoice link; an absent link column is unreadable")]
+    public async Task GetServiceRequestsRequestedBy_CarriesTheInvoiceLinks_AndAnAbsentColumnIsUnreadable()
+    {
+        var (service, handler) = NewService();
+        Guid requester = Guid.NewGuid(), linked = Guid.NewGuid(), absent = Guid.NewGuid(), invoice = Guid.NewGuid();
+        var columns = InvoiceLinks.Tables["sprk_servicerequest"].ValueColumns;
+        var linkedColumns = string.Concat(columns.Select((c, i) => i == 0 ? $",\"{c}\":\"{invoice}\"" : $",\"{c}\":null"));
+        handler.GetResponder = _ => JsonOk(
+            "{\"value\":[" +
+            $"{{\"sprk_servicerequestid\":\"{linked}\",\"_sprk_requestedby_value\":\"{requester}\"{linkedColumns}}}," +
+            // Must fire: the link column did not come back (masked or not read): never "no invoice".
+            $"{{\"sprk_servicerequestid\":\"{absent}\",\"_sprk_requestedby_value\":\"{requester}\"}}" +
+            "]}");
+
+        var read = await service.GetServiceRequestsRequestedByAsync(new[] { requester });
+
+        read.Requests.Single(r => r.Id == linked).InvoiceLinks.Should().Equal(invoice);
+        read.Requests.Single(r => r.Id == absent).InvoiceLinks.Should().Contain(ExternalDocumentNarrowing.UnreadableLink);
     }
 
     [Fact]
@@ -615,6 +656,7 @@ public class ExternalDataServiceTests
     [InlineData("sprk_project", "sprk_projects", "sprk_projectid", "sprk_projectname")]
     [InlineData("sprk_matter", "sprk_matters", "sprk_matterid", "sprk_mattername")]
     [InlineData("sprk_workassignment", "sprk_workassignments", "sprk_workassignmentid", "sprk_name")]
+    [InlineData("sprk_invoice", "sprk_invoices", "sprk_invoiceid", "sprk_name")]
     public async Task GetRecordNames_ReadsTheRightEntitySet_WithItsIdAndNameColumns(
         string entity, string entitySet, string idColumn, string nameColumn)
     {
@@ -679,7 +721,7 @@ public class ExternalDataServiceTests
     {
         var (service, handler) = NewService();
 
-        var unknown = await service.GetRecordNamesAsync("sprk_invoice", new[] { Guid.NewGuid() });
+        var unknown = await service.GetRecordNamesAsync("sprk_budget", new[] { Guid.NewGuid() });
         unknown.Names.Should().BeEmpty();
         unknown.Complete.Should().BeFalse("an entity the feed cannot title is not 'gone'");
 
@@ -710,7 +752,15 @@ public class ExternalDataServiceTests
     private static string DocumentRowJson(string id, string typeJson)
     {
         var typeProps = typeJson.Length == 0 ? "" : "," + typeJson;
-        return $"{{\"sprk_documentid\":\"{id}\",\"sprk_documentname\":\"Doc {id}\",\"_sprk_project_value\":\"{DocumentRoot}\"{typeProps}}}";
+        // Task 130-0 fix round 3b: the Web API returns every selected root link, an unset one as an explicit null; a root link
+        // column that is absent from a row reads as unreadable.
+        // Fix round 3c: the same for every live-parent lookup column.
+        // Fix round 3f: and the document narrowing's own Access Permission (an unset choice is an explicit null too).
+        var otherRoots = string.Concat(ExternalDataService.DocumentRootLinks.SelectColumns
+            .Concat(ExternalMultiRootRule.LiveParentSelect("sprk_document"))
+            .Concat(ExternalDocumentNarrowing.SelectColumns)
+            .Where(c => c != "_sprk_project_value").Distinct().Select(c => $",\"{c}\":null"));
+        return $"{{\"sprk_documentid\":\"{id}\",\"sprk_documentname\":\"Doc {id}\",\"_sprk_project_value\":\"{DocumentRoot}\"{otherRoots}{typeProps}}}";
     }
 
     private static HttpResponseMessage DocumentsOnly(string url, string body) =>
@@ -811,6 +861,167 @@ public class ExternalDataServiceTests
             "https://org.test/api/data/v9.2", ExternalDataService.DocumentParentKind.Project, DocumentRoot)).Split(',');
 
         select.Should().Contain(new[] { "sprk_graphdriveid", "sprk_graphitemid" });
+    }
+
+    // =========================================================================
+    // D-58 (#3744): each list row carries the delete-own facts (its stamps and every parent the delete route consults), parsed
+    // from the columns the list read already selected by the route's own ParseDeleteTarget, so the list's per-row canDelete asks
+    // the route's decision without reading the row again. Never on the wire.
+    // =========================================================================
+
+    [Fact]
+    public void BuildDocumentListUrl_SelectsEveryParentAndStampTheDeleteRouteConsults()
+    {
+        var select = Uri.UnescapeDataString(ExternalDataService.BuildDocumentListUrl(
+            "https://org.test/api/data/v9.2", ExternalDataService.DocumentParentKind.ServiceRequest, DocumentRoot))
+            .Split("$select=")[1].Split('&')[0].Split(',');
+
+        select.Should().Contain(ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents
+            .Select(p => p.LookupValueAttribute));
+        select.Should().Contain(new[] { "_sprk_createdbyperson_value", "_sprk_createdbycontact_value" });
+    }
+
+    [Fact]
+    public async Task DocumentList_ARowsDeleteTarget_IsItsStampsAndEveryParent_AsTheDeleteRouteParsesThem()
+    {
+        var (service, handler) = NewService();
+        var id = Guid.NewGuid().ToString();
+        var request = Guid.Parse("06400000-0000-0000-0000-0000000000d1");
+        var person = Guid.Parse("06400000-0000-0000-0000-0000000000e1");
+        var extra = $"\"_sprk_relatedservicerequest_value\":\"{request}\",\"_sprk_createdbyperson_value\":\"{person}\",\"_sprk_createdbycontact_value\":null";
+        var rowJson = DocumentRowJson(id, extra);
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":[" + rowJson + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        var target = list.Value.Should().ContainSingle().Subject.DeleteTarget;
+        target.Should().NotBeNull();
+        target!.CreatedByPerson.Should().Be(person);
+        target.CreatedByContact.Should().BeNull();
+        target.HasUnreadableParentLink.Should().BeFalse();
+        target.Parents.Should().BeEquivalentTo(new[]
+        {
+            new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.Project, DocumentRoot),
+            new ExternalDataService.DeleteTargetParent(ExternalDataService.DocumentParentKind.ServiceRequest, request),
+        }, "the list's own parent AND the request staff also filed it under");
+        var routeParse = ExternalDataService.ParseDeleteTarget(ExternalDataService.DeletableKind.Document,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(rowJson)!);
+        target.Parents.Should().Equal(routeParse.Parents, "the same parse as the delete route's own row read");
+        JsonSerializer.Serialize(list.Value).Should().NotContain(request.ToString(), "the delete-own facts never reach the client");
+    }
+
+    [Fact]
+    public async Task DocumentList_ARowWithoutAParentColumnTheDeleteRouteConsults_HasAnUnreadableParentLink()
+    {
+        // Fail closed: a parent column the read did not return is never "not filed there" (the list's per-row canDelete is false).
+        var (service, handler) = NewService();
+        var id = Guid.NewGuid().ToString();
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":[" + DocumentRowJson(id, "") + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        list.Value.Should().ContainSingle().Which.DeleteTarget!.HasUnreadableParentLink.Should().BeTrue(
+            "this row came back without _sprk_relatedservicerequest_value");
+    }
+
+    // D-58 (#3744) review F2 (item 4): the production list mapping (DeleteTargetOf over the typed DocumentRow) is pinned for EVERY
+    // parent column the delete route consults (project, matter, work assignment and their related twins, service request,
+    // invoice), so a test fixture that builds the target by hand cannot drift from it unnoticed.
+    public static TheoryData<string> DocumentDeleteParentColumns()
+    {
+        var data = new TheoryData<string>();
+        foreach (var lookup in ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents)
+            data.Add(lookup.LookupValueAttribute);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(DocumentDeleteParentColumns))]
+    public async Task DocumentList_EachDeleteParentColumn_MapsToTheParentTheDeleteRouteParses(string column)
+    {
+        var (service, handler) = NewOpenRootsService();
+        var id = Guid.NewGuid().ToString();
+        var parent = Guid.NewGuid();
+        var lookup = ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents
+            .Single(p => p.LookupValueAttribute == column);
+        // Every other delete parent column is an explicit null ("not filed there"); the asked one holds the parent.
+        var rowJson = DocumentRowJson(id, string.Join(",",
+            ExternalDataService.GetDeletableBinding(ExternalDataService.DeletableKind.Document).Parents
+                .Select(p => p.LookupValueAttribute == column ? $"\"{column}\":\"{parent}\"" : $"\"{p.LookupValueAttribute}\":null")));
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":[" + rowJson + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        var target = list.Value.Should().ContainSingle().Subject.DeleteTarget!;
+        target.HasUnreadableParentLink.Should().BeFalse();
+        target.Parents.Should().Contain(new ExternalDataService.DeleteTargetParent(lookup.Parent, parent));
+        var routeParse = ExternalDataService.ParseDeleteTarget(ExternalDataService.DeletableKind.Document,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(rowJson)!);
+        target.Parents.Should().BeEquivalentTo(routeParse.Parents, "the list maps the column exactly as the delete route parses it");
+        target.InvoiceLinks.Should().BeEquivalentTo(routeParse.InvoiceLinks);
+    }
+
+    [Fact]
+    public async Task DocumentList_ANonGuidRootLink_IsNeverOfferedAsNotFiled()
+    {
+        // Fail closed: a parent column holding something that is not a GUID (a root link or a live-parent lookup) withholds the
+        // row from the list altogether, so it never reaches the per-row canDelete as "not filed there". (An ABSENT column is
+        // pinned by DocumentList_ARowWithoutAParentColumnTheDeleteRouteConsults_HasAnUnreadableParentLink.)
+        var (service, handler) = NewOpenRootsService();
+        var invoiceRow = Guid.NewGuid().ToString();
+        var matterRow = Guid.NewGuid().ToString();
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":["
+            + DocumentRowJson(invoiceRow, "\"_sprk_relatedservicerequest_value\":null,\"_sprk_invoice_value\":\"not-a-guid\"") + ","
+            + DocumentRowJson(matterRow, "\"_sprk_relatedservicerequest_value\":null,\"_sprk_matter_value\":\"not-a-guid\"") + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        list.Value.Should().BeEmpty();
+        ExternalDataService.ParseDeleteTarget(ExternalDataService.DeletableKind.Document,
+                new Dictionary<string, JsonElement> { ["_sprk_invoice_value"] = JsonSerializer.SerializeToElement("not-a-guid") })
+            .HasUnreadableParentLink.Should().BeTrue("the delete route's own parse reads it as unreadable, never as not filed");
+    }
+
+    [Fact]
+    public async Task DocumentList_ARowCarriesTheRuleInputTheListDecidedItOn_NeverOnTheWire()
+    {
+        // D-58 review F1: the per-row canDelete re-decides the row for a different delete principal over THIS input; a row without
+        // it (default ChildRowRoots) is withheld, so a missing wiring fails closed and this test catches it.
+        var (service, handler) = NewOpenRootsService();
+        var id = Guid.NewGuid().ToString();
+        handler.GetResponder = url => DocumentsOnly(url, "{\"value\":["
+            + DocumentRowJson(id, "\"_sprk_relatedservicerequest_value\":null") + "]}");
+
+        var list = await service.GetDocumentsAsync(ExternalDataService.DocumentParentKind.Project, DocumentRoot, DocumentReader);
+
+        var row = list.Value.Should().ContainSingle().Subject;
+        row.RuleRoots.IsBuilt.Should().BeTrue();
+        row.RuleRoots.Should().Contain((ExternalGrantRootType.Project, DocumentRoot.ToString()));
+        JsonSerializer.Serialize(list.Value).Should().NotContain("RuleRoots").And.NotContain("ruleRoots");
+    }
+
+    /// <summary>Every root is known not to be secure and every live parent resolves to no roots, so no row is hidden by the
+    /// multi-root rule and the mapping alone is under test.</summary>
+    private static (ExternalDataService Service, CapturingHandler Handler) NewOpenRootsService()
+    {
+        var handler = new CapturingHandler();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = "https://org.test" })
+            .Build();
+        return (new OpenRootsService(new HttpClient(handler), config), handler);
+    }
+
+    private sealed class OpenRootsService(HttpClient http, IConfiguration config)
+        : ExternalDataService(http, config, new StubCredential(), NullLogger<ExternalDataService>.Instance)
+    {
+        public override Task<NonSecureRootsRead> GetNonSecureRootsAsync(
+            IReadOnlyCollection<(ExternalGrantRootType Root, Guid Id)> roots, CancellationToken ct = default) =>
+            Task.FromResult(new NonSecureRootsRead(roots.ToHashSet()));
+
+        public override Task<LiveParentRootsRead> GetLiveParentRootsAsync(
+            IReadOnlyCollection<(string Table, Guid Id)> parents, CancellationToken ct = default) =>
+            Task.FromResult(new LiveParentRootsRead(parents.Distinct().ToDictionary(
+                p => p, _ => (IReadOnlyList<(ExternalGrantRootType Root, Guid Id)>)Array.Empty<(ExternalGrantRootType, Guid)>())));
     }
 
     [Fact]

@@ -3,7 +3,7 @@
 > **Purpose**: Developer guide for the complete CI/CD pipeline — from local commits through automated testing, pull request workflow, and deployment to staging/production.
 >
 > **Last Updated**: 2026-10-14
-> **Last Reviewed**: 2026-10-14
+> **Last Reviewed**: 2026-12-09
 > **Reviewed By**: ci-cd-unit-test-remediation-r1 task 077 — `sdap-ci.yml` retired; "How CI problems are surfaced" added (earlier: customer-provisioning-orchestration-r1, plan gap G24)
 > **Status**: Current
 
@@ -20,6 +20,12 @@ This guide explains the full CI/CD workflow for Spaarke development. The pipelin
 - **Deployment is operator-driven**: every deploy workflow in this repo is either `workflow_dispatch`-only, or auto-deploys only to a non-production target (dev slot). Production always requires a manual trigger or a GitHub Environment reviewer approval
 - The legacy monolithic pipeline (`sdap-ci.yml` + its `sdap-ci-docs-only.yml` fallback) was **retired on 2026-10-14** (ci-cd-unit-test-remediation-r1 task 077) and archived at `docs/archive/workflows/`. Its checks with no Router equivalent moved to `ci-standalone-checks.yml` (advisory); where each job went: `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`
 - **CI failures are never silent**: see [How CI problems are surfaced](#how-ci-problems-are-surfaced)
+- **Actions minutes are billed** since the repo went private (2026-12-08). Owner-approved trim, 2026-12-09:
+  - **PR runs start after a 5-minute delay** (`PR_START_DELAY_SECONDS`: the Router's `classify` job, and a `start-delay` job in `ci-standalone-checks.yml` and `office-addins-tests.yml`). A newer push during the delay cancels the run while it is still cheap. Push to master starts at once.
+  - **The Tier 2 unit-test shards run on `ubuntu-latest`** (were `windows-latest`), on every PR and every master push as before. The nightly run uses the same filters on Linux.
+  - **Push to master runs classify + Tier 1 + the Tier 2 unit tests only.** Format, lint, ADR compliance, markdown, Last-Reviewed and plugin size already ran on the PR.
+  - **Draft PRs skip the heavy jobs**: Tier 1 and Tier 2 in the Router, and every job in `ci-standalone-checks.yml` and `office-addins-tests.yml`. This is optional: use `gh pr create --draft` when you know many pushes will follow, then `gh pr ready` when done, which starts the run that decides the required check. A draft's Router is green with Tier 1 skipped, but a draft cannot be merged.
+  - **Nightly alert `nightly-health/unit-tests`** reports tests that fail in every nightly run, and failing test projects other than `Sprk.Bff.Api.Tests`. `nightly-health/flake-hunt` reports only tests that pass in one run and fail in another.
 
 ---
 
@@ -53,7 +59,17 @@ The scheduled workflows (`nightly-health.yml`, `client-tests.yml`, `mutation-nig
 
 - The pinned issue **`📊 Issues & Quality Dashboard`** (`issues-dashboard.yml`) lists every open quality alert with its "failing since" date, and the last result of each scheduled workflow.
 - The open list `label:quality-alert is:open` ([issues](https://github.com/spaarke-dev/spaarke/issues?q=is%3Aissue+is%3Aopen+label%3Aquality-alert)) is the same information.
-- **Claude Code** shows the open alerts in its session-start banner, so every session starts knowing what is red.
+- **Claude Code** shows the open alerts in its session-start banner, so every session starts knowing what is red. Each line also names an open PR that mentions the alert (`#<n>` in its title or body) or, failing that, a claim comment from the last 24 hours.
+
+**Who fixes them.** One owner: the daily desktop scheduled task `quality-alert-triage` (05:00 local, after `mutation-nightly` and `client-tests` have reported). Each run:
+
+1. Skips an alert that already has an open fix PR or a fresh claim.
+2. Posts a claim comment containing `<!-- quality-alert-claim -->`.
+3. Fixes the real cause with tests in its own worktree.
+4. Opens a PR that names the alert.
+5. Merges the PR once every check on it is green (owner standing OK, 2026-12-06).
+
+Other sessions do not start on an alert unless asked; when asked, they check for a fix PR or claim first (the banner says this to the agent). This came out of 2026-12-05, when three sessions fixed the same alerts in parallel.
 
 Closing an alert by hand does not silence the check: the next failing run reopens it.
 
@@ -140,15 +156,14 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 │                               (admin uploads to the org catalog)     │
 │  deploy-external-spa.yml   — deploy the external SPA to an SWA       │
 │  publish-dataverse-solutions-manifest.yml — release-time only        │
-│  publish-copilot-agent-template.yml — release-time only (T257)       │
 └────────────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                          SCHEDULED                                    │
-│  mutation-nightly.yml (dispatch only; schedule pending #1870)         │
+│  mutation-nightly.yml (daily, 05:00 UTC; max_files cap a night)       │
 │  issues-dashboard.yml (every 6h + issue events)                       │
-│  nightly-health.yml (daily, 06:00 UTC)                                │
+│  nightly-health.yml (daily, 06:00 UTC; jscpd sweep Mon 07:00 UTC)     │
 │  client-tests.yml (nightly, 07:00 UTC)                                │
 │  pcf-build-prod-nightly.yml (daily, 08:00 UTC)                        │
 │  adr-audit.yml / report-workflow-health.yml (weekly, Mon 09:00 UTC)   │
@@ -175,9 +190,8 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-external-spa.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `publish-provisioning-arm-artifacts.yml` | Push to `master` (bicep paths), dispatch | n/a | N/A (publish) |
 | `publish-dataverse-solutions-manifest.yml` | Manual dispatch (release-time); PR dry run on the SpaarkeMaster source | n/a | N/A (publish) |
-| `publish-copilot-agent-template.yml` | Manual dispatch (release-time); PR dry run on the Copilot agent source | n/a | N/A (publish) |
 | `adr-audit.yml` | Weekly (Mon 09:00 UTC), dispatch | ~5 min | No (advisory; tracking issue) |
-| `nightly-health.yml` | Daily (06:00 UTC), dispatch | per-job timeouts 5-45 min | No (advisory; one quality alert per check) |
+| `nightly-health.yml` | Daily (06:00 UTC); weekly duplication sweep (Mon 07:00 UTC); dispatch | per-job timeouts 5-45 min | No (advisory; one quality alert per check) |
 | `client-tests.yml` | Nightly (07:00 UTC), dispatch | n/a | No (advisory baseline over 40 client packages) |
 | `report-workflow-health.yml` | Weekly (Mon 09:00 UTC), dispatch | n/a | No (advisory; tracking issue) |
 | `ci-standalone-checks.yml` | Push to `master` / PR (`paths-ignore`: docs/**, **.md, `.claude/**`, …), dispatch | per-job timeouts 15-30 min | No (advisory; quality alerts on master) |
@@ -194,7 +208,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `ci-router.yml` | CI (job: `Router`) | **Blocking — required check** | Single-gate router: classifies the diff, dispatches Tier 1 + Tier 2, aggregates into `CI / Router` |
 | `ci-standalone-checks.yml` | CI Standalone Checks | PR/push / advisory | Checks retired from `sdap-ci.yml` with no Router equivalent: dependency audit, Release build + BFF publish (`deployment-packages` artifact for `deploy-promote.yml`), Compose client gate, client typecheck, PCF ESLint; quality alerts on master |
 | `ci-tier1-blocking.yml` | CI Tier 1 (Blocking) | Blocking (reusable, called by the router) | Compile, full ArchTest suite, changed-surface smoke, auth smoke, eval gate, tenant isolation, Compose fidelity gate, Xrm capability guard; the DataGrid external-host gate is advisory until its flip |
-| `ci-tier2-advisory.yml` | CI Tier 2 (Advisory) | Advisory (reusable, called by the router) | Format, lint, full unit-test suite (every test project in `Spaarke.sln`; triggered by the Router's `dotnet_tests` filter), ADR compliance, markdown links, Last-Reviewed stamp, plugin size; posts one deduplicated PR comment |
+| `ci-tier2-advisory.yml` | CI Tier 2 (Advisory) | Advisory (reusable, called by the router) | Format, lint, full unit-test suite (every test project in `Spaarke.sln`; triggered by the Router's `dotnet_tests` filter; `ubuntu-latest` since 2026-12-09), ADR compliance, markdown links, Last-Reviewed stamp, plugin size; posts one deduplicated PR comment |
 | `client-tests.yml` | Client Tests | Scheduled / advisory | Nightly test baseline (jest, vitest, node:test) across every client package with a real `test` script (count discovered at runtime; 43 on 2026-10-12) |
 | `css-reset-gate.yml` | CSS Reset Gate | PR/push (scoped); reports only | Verifies every Code Page host `index.html` carries the box-sizing reset |
 | `deploy-bff-api.yml` | Deploy BFF API | Manual deploy | Build, test, publish a versioned artifact to blob storage (H9), deploy to staging slot, verify, swap to production, verify, auto-rollback |
@@ -206,11 +220,10 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-teams-app.yml` | Deploy Teams App Package | Manual | Build the external-spa Teams surface as a sanity gate, package the Teams manifest, publish it as a GitHub artifact |
 | `issues-dashboard.yml` | issues-dashboard | Scheduled + issue events / advisory | Regenerates the pinned Issues & Quality Dashboard issue (see Quality alerts) |
 | `master-ci-alert.yml` | Master CI Alert | `workflow_run` / advisory | Raises or clears the `router-master` and `tier2-master/full-unit-tests` quality alerts when `CI` completes on a master push |
-| `mutation-nightly.yml` | mutation-nightly | Dispatch only (schedule pending #1870) / advisory | Stryker.NET mutation run over the allowlisted security/contract BFF files changed in the last 24h; raises the `mutation-nightly` quality alert |
-| `nightly-health.yml` | nightly-health | Scheduled / advisory | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy filesystem scan, dependency audit, Graph app-role parity; one quality alert per check + rolling tracking issue |
+| `mutation-nightly.yml` | mutation-nightly | Schedule (daily 05:00 UTC) + dispatch / advisory | Stryker.NET mutation run over the allowlisted security/contract BFF files changed in the last 24h; raises the `mutation-nightly` quality alert |
+| `nightly-health.yml` | nightly-health | Scheduled / advisory | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy filesystem scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep; one quality alert per check + rolling tracking issue |
 | `office-addins-tests.yml` | Office Add-ins Tests (Gate) | PR/push (scoped); reports only | Gated jest ratchet (56 of 56 suites), production-only TypeScript typecheck, office-scope C# server suites, ESLint |
 | `publish-dataverse-solutions-manifest.yml` | Publish Dataverse Solutions Manifest | Manual publish (release-time); PR dry run | Packs SpaarkeMaster managed + unmanaged from `src/dataverse/solutions/SpaarkeMaster`, checks both, and publishes them with the `dataverse-solutions-latest.json` manifest H6 reads (T218d) |
-| `publish-copilot-agent-template.yml` | Publish Copilot Agent Template | Manual publish (release-time); PR dry run | Builds the per-customer Copilot agent template from `src/solutions/CopilotAgent`, renders a sample, validates it against Microsoft's schemas, and publishes it with `copilot-agent-template-latest.json` (T257) |
 | `publish-provisioning-arm-artifacts.yml` | Publish Provisioning ARM Artifacts | Auto publish (push, bicep paths) | Compiles `customer.bicep` to ARM JSON and publishes it for H2a (`model1-shared` retired by task 225a) |
 | `report-workflow-health.yml` | report-workflow-health | Scheduled / advisory | Weekly rolling 7-day per-workflow success-rate report (tracking issue) |
 | `workflows-validate.yml` | actionlint | PR; reports | Lints every workflow YAML file with `actionlint` |
@@ -224,7 +237,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 Husky pre-commit hooks run automatically on every `git commit`. They execute lint-staged, which:
 - **TypeScript/TSX files**: Formats with Prettier, then lints with ESLint (from the nearest `eslint.config.mjs` directory)
 - **JSON/YAML files**: Formats with Prettier
-- **C# files**: Formats with `dotnet format` (scoped to staged files only)
+- **C# files**: Whitespace-formats the staged files with `dotnet format whitespace --folder` (~2 s, no MSBuild workspace). Skipping the hook with `--no-verify` does not skip the check: Tier 1 `Format (changed C# files)` fails the PR
 
 Hooks complete in under 10 seconds. If a hook fails, the commit is blocked until the issue is fixed.
 
@@ -559,6 +572,7 @@ The required status check `CI / Router` (the ruleset also requires `Client lint 
 | `compose-fidelity-gate` | Corpus round-trip harness over every `.docx` under `tests/fixtures/compose-corpus/` (requires Git-LFS checkout) |
 | `datagrid-external-host-gate` | The shared DataGrid's jest folder; runs on `Spaarke.UI.Components` or workflow changes. **Advisory** (job-level `continue-on-error`) until its FLIP CONDITION; see the job |
 | `xrm-capability-guard` | The `getXrm` capability guard (`xrmCapabilityUsage.guard.test.ts`, an AST scan of all of `src/`, ~70 s); runs on `src/client/**`, `src/solutions/**` or workflow changes. **Blocking**. Added 2026-10-06 as an owner-approved §6.5 path-A exception to the header's scope list (ontology task 081, PR #1309) |
+| `format-changed-cs` | `scripts/quality/check-changed-cs-format.sh`: `dotnet format whitespace --folder --verify-no-changes` over the `*.cs` files under `src/` and `tests/` that the PR (or merge-queue group, or push) changed; every such file when there is no base. No restore, so under a minute, in parallel with `arch-tests`. **Blocking**. Added 2026-11-10 as an owner-approved §6.5 path-A exception (PR #2663) after master reached 2,569 violations behind the advisory Tier 2 `format` job |
 
 Spec budget: p95 ≤ 3 min (NFR-01). `eval-gate`, `tenant-isolation`, and `compose-fidelity-gate` run on `windows-latest` and were ported verbatim from `sdap-ci.yml` because they are fast, security/fidelity-critical gates that must never be advisory.
 
@@ -568,10 +582,10 @@ Spec budget: p95 ≤ 3 min (NFR-01). `eval-gate`, `tenant-isolation`, and `compo
 
 | Job | Purpose |
 |-----|---------|
-| `format` | `dotnet format whitespace --verify-no-changes` |
+| `format` | `dotnet format whitespace --verify-no-changes` over the whole solution: an advisory backstop; changed C# files are checked blocking by Tier 1 `format-changed-cs` |
 | `lint` | Prettier (`src/client/**/*.{ts,tsx}`) + ESLint (`src/client/pcf`) |
-| `full-unit-tests` | The repo's one full-suite run, as four parallel shards (`full-unit-tests-shard`: `api-office`, `api-insights-integration`, `api-seam`, `rest`; `rest` is the complement of the others, so every test runs exactly once). Each shard runs `dotnet test` over the whole `Spaarke.sln` with its namespace filter, so every test project in the solution (Bff.Api.Tests, ControlPlane.Tests, Core.Tests, Scheduling.Tests, Bff.Api.IntegrationTests, Spe.Integration.Tests, ...) runs in some shard. The job runs when the Router's `dotnet_tests` filter matches (see the Router section). Each shard is two-pass (all tests, then retry only pass-1 failures); the `full-unit-tests` job aggregates the shard verdicts, and a shard with no verdict counts as a failure. Debug only (`FR-B07`); 40-min timeout per shard as a runaway guard (expected ~18 min) |
-| `adr-compliance` | The full NetArchTest suite again (non-blocking copy of Tier 1's `arch-tests`) |
+| `full-unit-tests` | The repo's one full-suite run, as six parallel shards (`full-unit-tests-shard`: `api-office`, `api-insights-integration`, `office-version-save`, `api-ai-finance-external`, `api-seam`, `rest`; `rest` is the complement of the others, so every test runs exactly once). Each shard runs `dotnet test` over the whole `Spaarke.sln` with its namespace filter, so every test project in the solution (Bff.Api.Tests, ControlPlane.Tests, Core.Tests, Scheduling.Tests, Bff.Api.IntegrationTests, Spe.Integration.Tests, ...) runs in some shard. The job runs when the Router's `dotnet_tests` filter matches (see the Router section). Each shard is two-pass (all tests, then retry only pass-1 failures); the `full-unit-tests` job aggregates the shard verdicts, and a shard with no verdict counts as a failure. Debug only (`FR-B07`); 40-min timeout per shard as a runaway guard (expected ~18 min) |
+| `adr-compliance` | The full NetArchTest suite, advisory. **Not run by the Router since 2026-12-09**: Tier 1's `arch-tests` runs the same suite blocking, so the Tier 2 report row points there. Kept for a caller that sets `run-adr-compliance: 'true'` |
 | `markdown-link-validator` | `scripts/validate-markdown-links.ps1` (short-circuits with a notice if the script is absent) |
 | `last-reviewed-stamp` | Verifies touched `.claude/skills/*/SKILL.md`, `.claude/constraints/*.md`, `docs/standards/*.md`, `docs/architecture/*.md`, `docs/procedures/*.md` carry a `Last Reviewed` stamp ≤ 365 days old |
 | `plugin-size` | Builds `power-platform/plugins/Spaarke.Plugins` Release and checks it is < 1 MB (ADR-002) |
@@ -601,7 +615,7 @@ One job runs `node scripts/check-html-css-reset.mjs --all`, verifying every Code
 |-----|---------|
 | `gated-jest` | Runs an explicit, ratchet-only list of jest suites (`ci-gated-suites.txt`) — 56 of the package's 56 suites as of 2026-09-28; fails if a listed suite is missing or if jest runs a different count than the manifest declares (no vacuous green) |
 | `typecheck` | Production-only TypeScript typecheck — fails on any production `error TS`; a pinned, equality-checked count of accepted test-file debt (68 lines as of the last re-baseline) must also match exactly |
-| `server-tests` | A namespace-prefix-filtered slice of `Sprk.Bff.Api.Tests` (what the Office add-ins call: office, documents, record-search/visualization, rag send-to-index, communications send, file access, Office save auth; ~1,441 tests as of 2026-10-12, #1748/#1782) run as a 2-leg matrix (`api-office` / `rest`; checks `Server tests (office scope) (api-office)` and `(rest)`), each leg with its own floor assertion (`MIN_SELECTED_TESTS`) so a renamed namespace can't silently shrink coverage |
+| `server-tests` | A namespace-prefix-filtered slice of `Sprk.Bff.Api.Tests` (what the Office add-ins call: office, documents, record-search/visualization, rag send-to-index, communications send, file access, Office save auth; ~3,900 tests as of 2026-11-30, #1748/#1782) run as a 5-leg matrix (`api-office-create` / `api-office` / `office-email-save` / `office-version-save` / `rest`; checks `Server tests (office scope) (<leg>)`), split, not narrowed, when the 2-leg version ran past its 20-minute cap on every run (the Office save suite split again into `office-email-save` + `office-version-save` for the same reason, #3883), each leg with its own floor assertion (`MIN_SELECTED_TESTS`) so a renamed namespace can't silently shrink coverage |
 | `lint` | ESLint over `shared/`, `word/`, `outlook/` with `--max-warnings 0` |
 
 **This workflow DOES fail its own run on a red job. It does NOT block a merge** — master's ruleset names only `Router` as required (see the note under [Pipeline Summary](#pipeline-summary)); each job's summary says so explicitly. The companion nightly baseline for the other 39 of 40 client packages is `client-tests.yml`.
@@ -668,7 +682,7 @@ One job (`build_and_deploy`) builds `@spaarke/auth` from source first (its `dist
 
 **Triggers**: `workflow_dispatch` only (manual-only until a later phase adds a push/path trigger)
 
-**Inputs**: `environment` = `dev` (default) | `prod`. The job runs in the GitHub environment `external-spa-dev` / `external-spa-prod` (put required reviewers on `external-spa-prod`; the prod run is a deliberate human act). The first step rejects any value other than `dev`/`prod`, and a workflow-level `concurrency` group `deploy-external-spa-{environment}` (`cancel-in-progress: false`) queues overlapping runs for the same environment.
+**Inputs**: `environment` = `dev` (default) | `prod`. The job runs in the GitHub environment `external-spa-dev` / `external-spa-prod` (put required reviewers on `external-spa-prod`; the prod run is a deliberate human act). The first step rejects any value other than `dev`/`prod`, and a workflow-level `concurrency` group `deploy-external-spa-{environment}` (`cancel-in-progress: false`) queues overlapping runs for the same environment. **Ref**: dispatch only from tag `external-spa-<env>-<sha>` (or `external-spa-<env>-rollback-<sha>`) on the approved commit. The step after checkout (`scripts/quality/Assert-SpaDeployRef.ps1`) fails any other ref, and a tag whose SHA is not the checked-out commit; it writes the ref and SHA it builds to the run summary (`.claude/FAILURE-MODES.md` G-28; steps in `docs/guides/EXTERNAL-ACCESS-TEAMS-APP-GUIDE.md`).
 
 One job validates the environment's variables (a fail-closed preflight before the build: required values present; GUID, `api://{guid}/user_impersonation`, https and JSON-list formats; the authority must be an https URL whose path is one tenant GUID segment), builds the external Secure Project Workspace SPA (Vite production build; every `VITE_*` value is read from the environment's `vars.*` — nothing environment-specific is committed), stages `staticwebapp.config.json` into the build output, and deploys to Azure Static Web Apps: `dev` → `swa-spaarke-external-spa-dev`, `prod` → `swa-spaarke-external-spa-prod`. **Secrets**: `AZURE_SWA_TOKEN_EXTERNAL_SPA_DEV` (dev), `AZURE_SWA_TOKEN_EXTERNAL_SPA_PROD` (prod, an `external-spa-prod` environment secret; no fall-back to the dev token). **Variables**: see the task-043 notes section 3 (same list as `deploy-teams-app.yml`, minus `TEAMS_APP_ID`).
 
@@ -686,12 +700,6 @@ Installs the `az bicep` CLI, compiles `customer.bicep` to flattened ARM JSON (it
 
 Packs SpaarkeMaster managed + unmanaged from the committed source `src/dataverse/solutions/SpaarkeMaster` with the pac CLI, checks both zips (name, version, managed flag, no environment-variable values) and the source (no missing dependency on `solution="Active"`), writes the manifest with `New-SpaarkeMasterManifest`, and keeps everything as a run artifact. Only a manual run on `master` with `publish: true` uploads the versioned zips, a versioned manifest, the rollback pointer `dataverse-solutions-latest.previous.json` and the new `dataverse-solutions-latest.json` that H6 reads (T218d; ADR-027 §3-§4 amended 2026-10-07). A version publishes once. Runbook: [`SPAARKE-SOLUTION-RELEASE-PROCESS.md`](SPAARKE-SOLUTION-RELEASE-PROCESS.md). **Secrets/vars**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC), repo variable `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT`.
 
-#### `publish-copilot-agent-template.yml` — Publish Copilot Agent Template
-
-**Triggers**: `workflow_dispatch` (input `publish`, default false = dry run); `pull_request` on `src/solutions/CopilotAgent/**`, `scripts/copilot-agent/**`, `tests/scripts/CopilotAgentPackage.Tests.ps1` and the workflow itself (dry run only)
-
-Runs the package's Pester tests, then builds the per-customer Copilot agent template from `src/solutions/CopilotAgent` (`New-CopilotAgentTemplate` — refuses permissions, `webApplicationInfo`, a bot, a knowledge capability, hard-coded tenant/app/reference ids, or schema versions other than manifest v1.30 / DA v1.8 / plugin v2.4). It writes `copilot-agent-template-latest.json` with `New-CopilotAgentTemplateManifest`, renders a sample package and validates it against Microsoft's published JSON schemas (`scripts/copilot-agent/test_rendered_package.py`). Only a manual run on `master` with `publish: true` uploads the versioned template, a versioned manifest, the rollback pointer and the new latest manifest. A version publishes once (bump `version` in `appPackage/manifest.json`). The operator renders each customer's package from it (`scripts/copilot-agent/Render-CopilotAgentPackage.ps1`; [`SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`](../guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md) §7.12). **Secrets/vars**: as above.
-
 ### Standalone checks and master alerts
 
 #### `ci-standalone-checks.yml` — CI Standalone Checks
@@ -703,9 +711,9 @@ The checks from `sdap-ci.yml` that have no Router or nightly equivalent, run in 
 - `dependency-audit` — `dotnet list Spaarke.sln package --vulnerable --include-transitive`, failing on any package outside the accepted-risk list (empty since 2026-08-13; an entry is an ADR-029 accepted-risk decision). Also fails when the scan itself cannot run.
 - `release-build` — Release build of the whole solution (spec FR-B07) and the BFF Release publish. On master pushes it uploads the `deployment-packages` artifact (`api/` layout, 30-day retention) that `deploy-promote.yml` downloads.
 - `compose-client-gate` — the `@spaarke/compose-components` jest save-contract suite (builds its shared-lib `dist/` first).
-- `client-typecheck` — `tsc` builds of six shared client libraries in dependency order, then `Spaarke.AI.Widgets` `tsc --noEmit`.
+- `client-typecheck` — first the LegalWorkspace `tsc` ratchet, SemanticSearch `tsc --noEmit` and the external SPA's tests ratchet (`npm run typecheck:tests`: `src/**` and `tests/**`, baseline `src/client/external-spa/tsc-tests-baseline.json`, #2699); then `tsc` builds of the shared client libraries in dependency order, then `Spaarke.AI.Widgets` `tsc --noEmit`. The external SPA's vitest suite is not run here: it runs nightly in `client-tests.yml`.
 - `pcf-eslint` — `eslint .` in `src/client/pcf` (Tier 2 `lint` runs it only on SpaarkeAi/BFF changes and `client-lint.yml` does not cover PCF).
-- `verdict-script-tests` — Pester must-fire controls for `scripts/ci/master-ci-verdict.ps1` (fake `gh`, no network).
+- `verdict-script-tests` — Pester must-fire controls for `scripts/ci/master-ci-verdict.ps1` (fake `gh`, no network), and unittest controls for `scripts/ci/summarize-mutation-report.py` (the mutation-nightly verdict counts only mutants on changed lines).
 - `ontology-script-tests` — Pester controls for `scripts/Apply-DoLanePolicies.ps1` (policy lint, apply order, drift) `scripts/Invoke-OntologyStampBackfill.ps1` and the worklist-configuration phase (2b) of `scripts/Deploy-Release.ps1`; no Dataverse.
 - `trivy-fs` — the legacy per-change repository scan: Trivy `fs`, SARIF to the Security tab under the legacy category (`.github/workflows/sdap-ci.yml:security-scan`, so existing code-scanning alerts continue as one series). Reports only; it never fails on findings (the backlog is known), and raises `ci-standalone/trivy-fs` only if the scan itself errors. The upload step warns instead of failing on fork and Dependabot PRs, which cannot write `security-events`.
 
@@ -733,13 +741,13 @@ Runs the full NetArchTest suite (`continue-on-error: true` on the test step itse
 
 ## Scheduled Workflows
 
-Six workflows run on a `schedule:` trigger (`mutation-nightly.yml` is dispatch-only until #1870 proves a complete run). Two of them (`nightly-health.yml`, `client-tests.yml`), plus `mutation-nightly.yml`, also raise [quality alerts](#quality-alerts). There is no longer a single "nightly quality" or "weekly quality" workflow — those were deleted (see [`.claude/CHANGELOG.md`](../../.claude/CHANGELOG.md) history and the `github-actions-rationalization-r1` project) and their responsibilities now live across the workflows below.
+Seven workflows run on a `schedule:` trigger (`mutation-nightly.yml` was re-enabled when #1870 closed, with a per-night file cap). Two of them (`nightly-health.yml`, `client-tests.yml`), plus `mutation-nightly.yml`, also raise [quality alerts](#quality-alerts). There is no longer a single "nightly quality" or "weekly quality" workflow — those were deleted (see [`.claude/CHANGELOG.md`](../../.claude/CHANGELOG.md) history and the `github-actions-rationalization-r1` project) and their responsibilities now live across the workflows below.
 
 | Workflow | Schedule | What it reports | Blocking |
 |---|---|---|---|
 | `issues-dashboard.yml` | Every 6 hours (also on issue open/close/label events) | Regenerates the pinned `📊 Issues & Quality Dashboard` issue: open quality alerts, last result of each nightly, new / stale issues, totals | No — edits one issue body in place, never comments |
-| `mutation-nightly.yml` | **Dispatch only** (daily 05:00 UTC once #1870 is closed) | Stryker.NET mutation run over the allowlisted security/contract BFF files that changed in the last 24h (since-mode: changed lines only) | No — quality alert `mutation-nightly` + `mutation-report` artifact |
-| `nightly-health.yml` | Daily, 06:00 UTC | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy fs scan, dependency audit, Graph app-role parity | No — one quality alert per check + rolling tracking issue |
+| `mutation-nightly.yml` | Daily 05:00 UTC (+ dispatch) | Stryker.NET mutation run over the allowlisted security/contract BFF files that changed in the last 24h (Stryker since-mode also re-tests code a changed test covers; the alert counts only mutants on changed lines, #1821) | No — quality alert `mutation-nightly` + `mutation-report` artifact |
+| `nightly-health.yml` | Daily, 06:00 UTC; Mondays 07:00 UTC (duplication sweep only) | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy fs scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep | No — one quality alert per check + rolling tracking issue |
 | `client-tests.yml` | Nightly, 07:00 UTC | test baseline (jest, vitest, node:test) across the client packages (pass/fail/install-failed/deps-build-failed table) | No — quality alert `client-tests` + job summary + `client-test-baseline` artifact |
 | `adr-audit.yml` | Weekly, Monday 09:00 UTC | Full ADR NetArchTest compliance | No — tracking issue (see [above](#weekly-adr-audit)) |
 | `report-workflow-health.yml` | Weekly, Monday 09:00 UTC | Rolling 7-day per-workflow success rate across every `.github/workflows/*.yml` | No — tracking issue |
@@ -761,8 +769,9 @@ Six workflows run on a `schedule:` trigger (`mutation-nightly.yml` is dispatch-o
 | `graph-app-role-parity` | Compares a customer UAMI service principal's Graph app roles against `GraphAppRoles.cs`; its steps (not the job) are `continue-on-error`, and a `verdict` step exposes the job output `failed` that the alerts leg reads; **self-skips today** because the four `NIGHTLY_*` secrets it needs (`NIGHTLY_GRAPH_READER_CLIENT_ID`, `NIGHTLY_AZURE_TENANT_ID`, `NIGHTLY_SUBSCRIPTION_ID`, `NIGHTLY_UAMI_SP_OBJECT_ID`) have never been populated | n/a |
 | `report` | Legacy log: appends a comment to the rolling issue "Nightly Health — {date}". **Off by default** (the alerts and the [dashboard](#quality-alerts) replaced it; rolling issue #408 is to be closed with a pointer to the dashboard right after this change merges; closing it earlier would let the next master run open a fresh one). Restore with `-f post_tracking_comment=true` | 10 min |
 | `alerts` | One [quality alert](#quality-alerts) per check above (matrix); a job that is cancelled, timed out or skipped is a failing check | 5 min |
+| `duplication-sweep` | **Weekly** (Mon 07:00 UTC cron) and on every dispatch. Runs `jscpd@5.4.2` via `npx` over `src/` (TS, TSX, C#) with the shared `.jscpd.json` (excludes `node_modules`, build output, generated code, tests and `.claude/worktrees/agent-*`), exit 0; uploads the `jscpd-report` artifact (JSON + Markdown, jscpd defaults 50 tokens / 5 lines); raises its own `weekly/duplication-sweep` alert. Observation only: it never fails the workflow. The daily jobs, `report` and `alerts` are skipped on the weekly cron (`if: github.event.schedule != '0 7 * * 1'`) | 20 min |
 
-**Manual dispatch**: `gh workflow run nightly-health.yml -f update_baseline=true` (commits the current bundle sizes as the new baseline). Other inputs: `dry_run_alerts=true` (print the alert decisions instead of posting them) and `post_tracking_comment=true` (restore the legacy per-night comment).
+**Manual dispatch**: `gh workflow run nightly-health.yml -f update_baseline=true` (commits the current bundle sizes as the new baseline). Other inputs: `dry_run_alerts=true` (print the alert decisions instead of posting them), `post_tracking_comment=true` (restore the legacy per-night comment) and `duplication_sweep_only=true` (run only the duplication sweep, as the weekly cron does). Run jscpd locally with the same config: `npx --yes jscpd@5.4.2 --config .jscpd.json` (report in `jscpd-report/`, gitignored).
 
 Both unit-test jobs check out with `lfs: true`: `tests/fixtures/compose-corpus/*.docx` are Git-LFS pointers, and without the smudge ~1,084 Compose seam tests failed every night on 129-byte fixtures (the PR run has had `lfs: true` since 2026-08-13).
 
@@ -784,10 +793,10 @@ Stryker.NET 5.0.0 (installed with `dotnet tool install --tool-path`, pinned) ove
 |---|---|
 | Allowlist | `src/server/api/Sprk.Bff.Api/{Api/Filters, Infrastructure/Errors, Infrastructure/Authentication, Services/Access}/**` and `src/server/shared/Spaarke.Dataverse/**AccessRights*` (the latter is a second Stryker run, `project=Spaarke.Dataverse.csproj`). Edit the pathspecs in the `Resolve scope` step to widen it. |
 | Window | Commits from the last 24h, or `-f since=<git ref>` on dispatch. Stryker `since` mode then mutates only the changed lines. No allowlisted file changed: the job succeeds in about a minute and the alert is `ok`. |
-| Tests that may kill a mutant | Derived per run by `scripts/ci/run-stryker.sh` from the files being mutated: the dedicated suites `Filters.`, `Services.Access.`, `Infrastructure.Authentication.`, `Infrastructure.Errors.` plus every test class in `tests/**` that names a type declared in a mutated file (worst case, all 52 files: 4,661 tests; 14 files: 2,746). Compose tests are excluded (Git-LFS fixtures). The broad ADR-038 KEEP set (9,667 tests, with Api.Office / Api.Insights / Api.Documents already excluded) took 71 min for the initial run alone and was dropped. A test that reaches a mutated type without naming it is not selected. |
-| Output | `mutation-report` artifact (HTML + JSON), a per-file table (killed / survived / no-coverage / score) and every surviving mutant with `file:line` in the job summary (`scripts/ci/summarize-mutation-report.py`). |
+| Tests that may kill a mutant | Derived per run by `scripts/ci/run-stryker.sh` from the files being mutated: the dedicated suites `Filters.`, `Services.Access.`, `Infrastructure.Authentication.`, `Infrastructure.Errors.` plus every test class in `tests/**` that names a type declared in a mutated file (worst case, all 52 files: 4,661 tests; 14 files: 2,746). Compose tests are excluded (Git-LFS fixtures). Classes under `tests/integration/contract/` and `tests/integration/seam/RecordCreation/` are not picked up by name: they boot the API host or run the create pipeline over every table, and either pushed the initial run past the 190-min cap (#1821). The broad ADR-038 KEEP set (9,667 tests, with Api.Office / Api.Insights / Api.Documents already excluded) took 71 min for the initial run alone and was dropped. A test that reaches a mutated type without naming it is not selected. |
+| Output | `mutation-report` artifact (HTML + JSON), a per-file table (killed / survived / no-coverage / score) and every surviving mutant with `file:line` in the job summary (`scripts/ci/summarize-mutation-report.py`). Stryker keys files by absolute runner path; the script makes them repo-relative (`--repo-root`, default `$GITHUB_WORKSPACE`) and lists only files with an active mutant, counting the rest in one line (#1821 fix: paths were printed twice and ~1,900 inactive rows crowded the alert). |
 | Alert | `mutation-nightly`: `failing` when a changed file has surviving or no-coverage mutants, or the run errors or hits its cap; `ok` otherwise. |
-| Timeout / duration | 190 min (~1.5x the one complete run). **One run has completed end to end** (run 38601727169, 2 changed files, 1,390 mutants, 1,259 tests: 124 min = ~21 min build and instrumentation of the 165,676-mutant assembly + ~79 min at ~3.4 s per mutant). A 14-file window (3,448 mutants) did not finish in 240 min, so a heavy night cannot finish. That is why the schedule is off until #1870 decides how to bound a night. |
+| Timeout / duration | 190 min (~1.5x the one complete run). **One run has completed end to end** (run 38601727169, 2 changed files, 1,390 mutants, 1,259 tests: 124 min = ~21 min build and instrumentation of the 165,676-mutant assembly + ~79 min at ~3.4 s per mutant). A 14-file window (3,448 mutants) did not finish in 240 min, so a heavy night cannot finish. So a night mutates at most `max_files` allowlisted files (default 2, smallest first; the rest are listed as deferred in the run summary — cover them with a dispatch run using `since` + `max_files`). |
 
 **Manual dispatch**: `gh workflow run mutation-nightly.yml -f since=<ref>` (optionally `-f dry_run_alert=true` to print the alert decision instead of posting it). Use a `since` ref that predates the file you want mutated, otherwise the window is empty.
 
@@ -809,6 +818,8 @@ The action never fails the calling job: if it cannot post it prints a `::warning
 | Check | Raised by | `failing` when |
 |---|---|---|
 | `nightly-health/flake-hunt`, `/bundle-size`, `/vuln-scan`, `/full-integration`, `/coverage-observation`, `/trivy-fs`, `/dep-audit`, `/graph-app-role-parity` | `nightly-health.yml` job `alerts` | the job is **not `success`** (failure, cancelled, which is how a job that hits its `timeout-minutes` reports, or skipped). Additionally: `flake-hunt` when a flake is found or a run/shard result is missing; `full-integration` when any test failed or when 0 tests passed (it did not run; its job stays green by design); `coverage-observation` when no shard produced a coverage file; `graph-app-role-parity` when a configured step failed (steps are `continue-on-error`, so the job reports success; the alert reads the job's `failed` output). Vulnerability and Trivy *counts* are not alerted: they are a standing backlog, and an alert that can never close gets ignored. So `vuln-scan`, `trivy-fs` and `dep-audit` raise their alert only if the job itself fails (crash, timeout, skipped), which they are built not to do on findings. |
+| `monthly/knowledge-refresh` | `nightly-health.yml` job `alerts` (decided from a file, not a job result) | the newest `## YYYY-MM-DD` heading of any kind in `knowledge/REFRESH-LOG.md` is more than 35 days old, or the log has no parsable dated heading. It never fails the workflow. Closes on the first run after a newer entry is on master (see `knowledge/REFRESH-PROCEDURE.md`). |
+| `weekly/duplication-sweep` | `nightly-health.yml` job `duplication-sweep` (decided from the jscpd report, not a job result) | a **new** duplicate cluster is at or above the floor (>= 100 tokens **and** >= 10 lines, OQ-8) with its two files in different top-level areas (first 4 path segments under `src/client/` and `src/server/`, else the first 3). New = either file landed on master in the last 7 days (`git log --since=7.days --first-parent -m`, so merge-commit landings count); there is no baseline file. A reviewed pair listed in `.github/duplication-accepted.txt` (`<path A> | <path B> | <#issue or ADR-NNN> | <reason>`, either order) is skipped; the log lists the clusters it skipped and entries that no longer match (delete those). Also failing when jscpd produced no readable report, when that list has a malformed line (the line is skipped, the rest applied), or when the filter fails its inline must-fire / must-not-fire self-test (#2866). The summary lists each new cluster's two paths and its most likely `.claude/patterns/CAPABILITY-INDEX.md` row. It never fails the workflow. Closes on the first weekly run with no new cluster. Tune the floor only after four weekly reports. |
 | `client-tests` | `client-tests.yml` job `alert` | any package is `fail`, `install-failed` or `deps-build-failed`, or the baseline is incomplete. The alert lists the packages and links the known issues (#1788-#1793). |
 | `mutation-nightly` | `mutation-nightly.yml` job `alert` | surviving or no-coverage mutants on changed lines, or the run errors, is cancelled or times out. |
 
@@ -938,7 +949,7 @@ gh run rerun {previous-run-id}
 | Failure | Where | Cause | Fix |
 |---------|-------|-------|-----|
 | `compile` (Tier 1) | `ci-tier1-blocking.yml` | Code error anywhere in the solution (whole-solution build, not just the BFF csproj) | Fix locally, push update |
-| `arch-tests` / `adr-compliance` | Tier 1 (blocking) / Tier 2 (advisory) | Architecture violation | Run `/adr-check`, fix violations |
+| `arch-tests` | Tier 1 (blocking) | Architecture violation | Run `/adr-check`, fix violations |
 | `changed-surface-smoke` / `auth-smoke` | Tier 1 | Integration regression in the changed BFF surface | Check the uploaded TRX artifact; fix locally |
 | `eval-gate` | Tier 1 | A `Category=GoldenUtteranceEval` test regressed | Run `dotnet test ... --filter "Category=GoldenUtteranceEval"` locally |
 | `tenant-isolation` | Tier 1 | An I1–I5 invariant broke (treat as a security incident, not a flake) | Run `dotnet test ... --filter "FullyQualifiedName~Spaarke.ArchTests.TenantIsolation"` locally |
@@ -996,8 +1007,8 @@ ADR violations appear in two places (Tier 1 `arch-tests` also blocks the merge o
 # View the Tier 1 full ArchTests run
 gh run view {run-id} --log --job="Arch Tests (full suite, blocking)"
 
-# Download the Tier 2 (advisory) ADR results artifact
-gh run download {run-id} --name tier2-adr-results
+# Download the Tier 1 full ArchTests results artifact
+gh run download {run-id} --name tier1-arch-full-results
 
 ```
 
@@ -1112,10 +1123,10 @@ This CI/CD workflow integrates with the [Testing and Code Quality Procedures](te
 |-------|-------|----------------------------------|-----------|
 | Prettier | Pre-commit hook | Tier 2 `lint` job | — |
 | ESLint | Pre-commit hook | Tier 2 `lint` job | `client-tests.yml` (full suite, nightly) |
-| dotnet format | Pre-commit hook | Tier 2 `format` job | — |
+| dotnet format | Pre-commit hook | Tier 1 `format-changed-cs` (blocking, changed files) + Tier 2 `format` job (advisory, whole solution) | — |
 | Tests (compile + smoke) | During implementation | Tier 1 `compile` / `changed-surface-smoke` / `auth-smoke` | `nightly-health.yml` `full-integration` |
 | Full unit-test suite | — | Tier 2 `full-unit-tests` (advisory) | — |
-| ADR Tests | Step 9.5: `/adr-check` | Tier 1 `arch-tests` (blocking) + Tier 2 `adr-compliance` (advisory copy) | `adr-audit.yml` (weekly) |
+| ADR Tests | Step 9.5: `/adr-check` | Tier 1 `arch-tests` (blocking, the one full run per PR) | `adr-audit.yml` (weekly) |
 | Eval gate / tenant isolation / Compose fidelity | — | Tier 1 (blocking) | — |
 | Coverage | — | — | `nightly-health.yml` `coverage-observation` (**observation only — never a gate, per ADR-038**) |
 | Dependency / vulnerability audit | — | — | `nightly-health.yml` `vuln-scan` + `dep-audit` + `trivy-fs` |
@@ -1173,7 +1184,7 @@ stages until task 249, 2026-10-02 retired them.)*
 | Workflow | Secret / Variable |
 |---|---|
 | `build-provisioning-sidecar.yml` | `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); repo variable `SIDECAR_ACR_LOGIN_SERVER` |
-| `publish-provisioning-arm-artifacts.yml`, `publish-dataverse-solutions-manifest.yml`, `publish-copilot-agent-template.yml` | `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); repo variable `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT` |
+| `publish-provisioning-arm-artifacts.yml`, `publish-dataverse-solutions-manifest.yml` | `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); repo variable `PROVISIONING_ARTIFACTS_STORAGE_ACCOUNT` |
 
 ### Nightly Health — Graph App-Role Parity (currently unconfigured)
 

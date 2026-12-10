@@ -132,6 +132,16 @@ public class DocumentContainerRelocatorTests
             Calls.Add(request);
             return Task.FromResult(Answer(request));
         }
+
+        /// <summary>The email-document filing mirror's method (task 154); the relocator never calls it.</summary>
+        public Task<RelocatedFileIndexOutcome> RefreshRefiledDocumentIndexAsync(
+            RefiledDocumentIndexRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("The relocator re-keys a MOVED file; it never refreshes a re-filed document's index.");
+
+        /// <summary>The BFF app-only upload follow-up's method; the relocator never calls it.</summary>
+        public Task<RelocatedFileIndexOutcome> IndexBffUploadedDocumentAsync(
+            UploadedDocumentIndexRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException("The relocator re-keys a MOVED file; it never indexes a BFF-uploaded document.");
     }
 
     /// <summary>The relocator over the world (sharing its entity service), a recording SPE facade and indexing facade.</summary>
@@ -265,9 +275,9 @@ public class DocumentContainerRelocatorTests
         /// <summary>A relocator over this rig's world, SPE facade and indexing — with another lock store, access source, clock or logger.</summary>
         public DocumentContainerRelocator NewRelocator(
             Sprk.Bff.Api.Services.Jobs.IIdempotencyService? locks = null, IAccessDataSource? access = null, TimeProvider? time = null,
-            ILogger<DocumentContainerRelocator>? logger = null)
+            ILogger<DocumentContainerRelocator>? logger = null, Spaarke.Dataverse.DocumentModifierPersonAvailability? modifierColumn = null)
             => new(Resolver, World.EntityService!, Spe.Object, Indexing, locks ?? Locks, access ?? Access,
-                logger ?? NullLogger<DocumentContainerRelocator>.Instance, Configuration, time, Attribution, JobServices);
+                logger ?? NullLogger<DocumentContainerRelocator>.Instance, Configuration, time, Attribution, JobServices, modifierColumn);
 
         /// <summary>
         /// #2159 fix round: the jobs the relocator queued (a release retry), on a <see cref="JobSubmissionService"/> that
@@ -558,6 +568,110 @@ public class DocumentContainerRelocatorTests
         stamp.Fields["sprk_hasfile"].Should().Be(true, "'has a file' and 'points at a file' are written together");
         stamp.Fields["sprk_filepath"].Should().Be("https://contoso/brief.docx", "the web URL is read from Graph, not taken from the client");
         stamp.Fields.Should().NotContainKey(Ledger, "a first attach owes nothing");
+    }
+
+    // ── GitHub #3677: attaching the file is the caller's change — "Modified by" is stamped with the caller's systemuser ──────────
+
+    private static readonly Guid AttachingPerson = Guid.Parse("3677aaaa-0000-4000-8000-0000000000a9");
+
+    private static World AttachableWorld()
+    {
+        var world = Environment();
+        world.Rows[("sprk_document", DocumentId)] = Doc();
+        world.Items[(CustomerA1Container, Item)] = new SpeItemCreator("brief.docx", Creator, null, 10, null, "https://contoso/brief.docx");
+        return world;
+    }
+
+    [Fact]
+    public async Task Attach_ForAKnownCaller_StampsThatPersonAsTheModifier_InTheSameUpdate()
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+
+        var result = await rig.Relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item, callerSystemUserId: AttachingPerson);
+
+        result.Outcome.Should().Be(PointerAttachOutcome.Attached);
+        var stamp = world.Updates.Should().ContainSingle().Subject;
+        stamp.Fields[Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName]
+            .Should().Be(new EntityReference("systemuser", AttachingPerson));
+        stamp.Fields["sprk_graphitemid"].Should().Be(Item);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostDocumentFileRoute_ResolvesTheCaller_AndStampsThemOnlyWhenTheyResolve(bool callerResolves)
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+        var resolver = new Mock<Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver>();
+        resolver.Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(callerResolves
+                ? Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolution.Resolved(AttachingPerson.ToString("D"))
+                : Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("oid", Creator)], "test")),
+        };
+
+        await Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
+            DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
+            rig.Relocator, NullLogger<Program>.Instance, context, CancellationToken.None, resolver.Object);
+
+        var fields = world.Updates.Should().ContainSingle().Subject.Fields;
+        if (callerResolves)
+        {
+            fields[Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName].Should().Be(new EntityReference("systemuser", AttachingPerson));
+        }
+        else
+        {
+            fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName, "an unresolved caller records nobody");
+        }
+    }
+
+    [Fact]
+    public async Task Attach_ForAnUnresolvedCaller_StampsNoModifier()
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+
+        var result = await rig.Relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item);
+
+        result.Outcome.Should().Be(PointerAttachOutcome.Attached);
+        world.Updates.Should().ContainSingle().Which.Fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName);
+    }
+
+    [Fact]
+    public async Task Attach_WhenTheEnvironmentLacksTheModifierColumn_StillAttachesTheFile_WithoutIt()
+    {
+        var world = AttachableWorld();
+        world.UpdateFaultFor = fields => fields.ContainsKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName)
+            ? new InvalidOperationException(
+                "Failed to update sprk_document record: 'sprk_Document' entity doesn't contain attribute with Name = 'sprk_modifiedbyperson' and NameMapping = 'Logical'.")
+            : null;
+        var rig = new Rig(world);
+        var relocator = rig.NewRelocator(modifierColumn: new Spaarke.Dataverse.DocumentModifierPersonAvailability());
+
+        var result = await relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item, callerSystemUserId: AttachingPerson);
+
+        result.Outcome.Should().Be(PointerAttachOutcome.Attached);
+        var stamp = world.Updates.Should().ContainSingle("the first write faulted and recorded nothing; the retry is the only one that landed").Subject;
+        stamp.Fields["sprk_graphitemid"].Should().Be(Item);
+        stamp.Fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName);
+    }
+
+    [Fact]
+    public async Task Attach_WhenTheWriteFailsForAnotherReason_TheFaultPropagates()
+    {
+        var world = AttachableWorld();
+        world.UpdateFaultFor = _ => new InvalidOperationException("Failed to update sprk_document record: a plugin refused the write.");
+        var rig = new Rig(world);
+        var relocator = rig.NewRelocator(modifierColumn: new Spaarke.Dataverse.DocumentModifierPersonAvailability());
+
+        var act = () => relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item, callerSystemUserId: AttachingPerson);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*refused the write*");
     }
 
     // ── Task 171 attach fix: an APP-ONLY upload is attached only for the person the BFF uploaded it for ──────────────
@@ -1644,7 +1758,8 @@ public class DocumentContainerRelocatorTests
     {
         DocumentRelocationBatchResult.IsSettledState(state).Should().Be(settled);
         DocumentRelocationBatchResult.IsSettled(DocumentRelocationOutcome.Of(DocumentId, state, null, null, null, null, "x")
-            with { Pending = ["index-pending: x"] }).Should().BeFalse("a row that still owes anything is never settled");
+            with
+        { Pending = ["index-pending: x"] }).Should().BeFalse("a row that still owes anything is never settled");
     }
 
     [Fact]

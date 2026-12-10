@@ -500,6 +500,17 @@ public sealed class CoreAncestorResolver
             : new StampSourceDecision(StampSourceKind.AmbiguousSource, null, setSources);
     }
 
+    /// <summary>
+    /// fm task 056 (owner 2026-11-22: a private message is never filed; UAC-r2: fail closed wherever a filing is read): whether
+    /// <paramref name="row"/> of <paramref name="entityLogicalName"/> is a private message, which holds NO core ancestor. As a
+    /// target it derives none (<see cref="ResolveStampsAsync"/>), and as a stamped child its copy is planned against no root, so a
+    /// held copy is cleared (<see cref="CoreAncestorRestamper.RestampChildAsync"/>, <see cref="CoreAncestorStampReconciliationJob"/>).
+    /// The row must be read with the reference columns the table has (<c>PrivateContextColumns.PresentColumnsOf</c>).
+    /// </summary>
+    internal static bool IsPrivateMessage(string entityLogicalName, Entity row) =>
+        string.Equals(entityLogicalName, "sprk_communication", StringComparison.OrdinalIgnoreCase)
+        && Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.IsPrivate(row);
+
     /// <summary>True when the entity is a CORE record (direct grants required).</summary>
     public static bool IsCoreRecordEntity(string entityLogicalName) =>
         !string.IsNullOrWhiteSpace(entityLogicalName) && CoreSet.Contains(entityLogicalName);
@@ -610,7 +621,8 @@ public sealed class CoreAncestorResolver
         // Ontology task 042 (uac-r2 re-check F1): the result records the target it was derived for, so a caller that hands it back to
         // StampAsync can only have it reused for the SAME target. Set here, in the one public derivation, and nowhere else.
         (await DeriveStampsAsync(targetEntityLogicalName, targetRecordId, ct, intent).ConfigureAwait(false))
-            with { For = (targetEntityLogicalName, targetRecordId) };
+            with
+        { For = (targetEntityLogicalName, targetRecordId) };
 
     private async Task<CoreAncestorResult> DeriveStampsAsync(
         string targetEntityLogicalName,
@@ -685,8 +697,15 @@ public sealed class CoreAncestorResolver
         Entity row;
         try
         {
+            // fm task 056: with the private-message reference columns the target has, so a private message derives no ancestor.
             row = await _entityService
-                .RetrieveAsync(targetEntityLogicalName, targetRecordId, applicable.Select(c => c.Column).ToArray(), ct)
+                .RetrieveAsync(
+                    targetEntityLogicalName,
+                    targetRecordId,
+                    applicable.Select(c => c.Column)
+                        .Concat(Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.PresentColumnsOf(targetEntityLogicalName, columns))
+                        .ToArray(),
+                    ct)
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -706,6 +725,15 @@ public sealed class CoreAncestorResolver
             return CoreAncestorResult.Refused(
                 $"Core-ancestor read returned no row for {targetEntityLogicalName}({targetRecordId}).",
                 CoreAncestorRefusalKind.NotFound);
+        }
+
+        if (IsPrivateMessage(targetEntityLogicalName, row))
+        {
+            // fm task 056: a private message holds no filing, so a record filed under it outside the BFF reaches no core record.
+            _logger.LogWarning(
+                "{Entity}({Id}) is a private message: it is never filed, so it has no core ancestor and nothing is derived from it.",
+                targetEntityLogicalName, targetRecordId);
+            return new CoreAncestorResult(CoreAncestorStatus.NoAncestor, [], null);
         }
 
         var stamps = new List<CoreAncestorStamp>();
@@ -839,15 +867,7 @@ public sealed class CoreAncestorResolver
 
     /// <summary>A read that failed because the row does not exist (<c>0x80040217</c> anywhere in the chain).</summary>
     private static bool IsRecordNotFound(Exception ex)
-    {
-        for (var e = ex; e is not null; e = e.InnerException)
-        {
-            if (Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFound(e))
-                return true;
-        }
-
-        return false;
-    }
+        => Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex);
 
     /// <summary>
     /// Apply derived ancestor stamps to a child entity being written, skipping any the host cannot store.
@@ -1153,6 +1173,157 @@ public sealed class CoreAncestorResolver
     }
 
     /// <summary>
+    /// field-mapping-server-write-path-r1 task 022b: what the parents named in <paramref name="fields"/> give a NEW row of
+    /// <paramref name="hostEntityLogicalName"/> (To Do, Event, Communication), with the three states kept apart:
+    /// <see cref="ParentTopsStatus.NoParent"/> (no parent), <see cref="ParentTopsStatus.Found"/> with the value (every parent
+    /// read), or <see cref="ParentTopsStatus.Undetermined"/> (a parent that cannot be read, a fault, a host without the column).
+    /// The same answer <see cref="ResolveInheritedAccessPermissionAsync"/> collapses to a value; a document gets none here
+    /// (the fence: <see cref="DecideNewDocumentAccessPermissionAsync"/> decides it). Never throws (cancellation aside).
+    /// </summary>
+    internal async Task<InheritedAccessPermission.Answer> ResolveNewRowInheritedAccessPermissionAsync(
+        string hostEntityLogicalName, IReadOnlyDictionary<string, object> fields, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var parents = ParentLineage.ParentsIn(hostEntityLogicalName, column =>
+            fields.TryGetValue(column, out var value) ? value as EntityReference : null);
+        return await InheritedAccessPermissionAnswerAsync(hostEntityLogicalName, parents, null, Guid.Empty, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Task 022b: a new document's Access Permission as <see cref="DecideNewDocumentAccessPermissionAsync"/> decided it.</summary>
+    /// <param name="Target">The value the row holds once created, or <see langword="null"/> when it could not be decided.</param>
+    /// <param name="Write">The value the create writes, or <see langword="null"/> when it writes none (the row keeps what its
+    /// payload carries).</param>
+    /// <param name="Record">The own-narrowing record (<see cref="AccessInheritance.Column"/>) the create writes with it, or
+    /// <see langword="null"/>.</param>
+    internal sealed record NewDocumentAccessPermission(int? Target, int? Write, string? Record)
+    {
+        /// <summary>Nothing decided: nothing is written in the create.</summary>
+        internal static NewDocumentAccessPermission Undecided { get; } = new(null, null, null);
+    }
+
+    /// <summary>
+    /// field-mapping-server-write-path-r1 task 022b: <see cref="RefreshDocumentAccessPermissionAsync"/> for a document that does
+    /// not exist yet — its Access Permission and its record decided for the create payload itself, by the SAME decision
+    /// (<see cref="InheritedAccessPermission.DecideDocument"/>, or <see cref="InheritedAccessPermission.DecideDocumentRaiseOnly"/>
+    /// where this environment has no record column) from the parents <paramref name="fields"/> names
+    /// (<see cref="InheritedAccessPermission.ResolveAsync"/>). The value its payload carries is the stored value
+    /// (<paramref name="own"/>); there is no record yet. The value and its record are returned together, for one create.
+    /// Fail closed, as the refresh: parents that cannot be decided, a stored level that is not known, a host without the
+    /// column or a fault decide nothing (<see cref="NewDocumentAccessPermission.Target"/> is <see langword="null"/>), and
+    /// nothing is written. Never throws (cancellation aside).
+    /// </summary>
+    internal async Task<NewDocumentAccessPermission> DecideNewDocumentAccessPermissionAsync(
+        string table, IReadOnlyDictionary<string, object> fields, int? own, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (!InheritedAccessPermission.RecordsOwnNarrowing(table))
+            throw new ArgumentException($"{table} does not record its own narrowing.", nameof(table));
+
+        try
+        {
+            var columns = await _columnProbe(table, ct).ConfigureAwait(false);
+            if (!columns.Contains(InheritedAccessPermission.Column))
+            {
+                _logger.LogWarning(
+                    "{Host} has no {Column} column in this environment; its Access Permission is not written in the create.",
+                    table, InheritedAccessPermission.Column);
+                return NewDocumentAccessPermission.Undecided;
+            }
+
+            var parents = ParentLineage.ParentsIn(table, column =>
+                fields.TryGetValue(column, out var value) ? value as EntityReference : null);
+            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var decision = await DecideDocumentAsync(
+                    table, NewDocumentForLog, await DocumentRecordColumnAsync(table, NewDocumentForLog, ct).ConfigureAwait(false),
+                    walk, parents, own, storedRecord: null, self: null, ct)
+                .ConfigureAwait(false);
+            return decision is null
+                ? NewDocumentAccessPermission.Undecided
+                : new NewDocumentAccessPermission(
+                    decision.Target, decision.WriteValue ? decision.Target : null, decision.Record?.Serialize());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "[INHERITED-ACCESS-PERMISSION] A new {Table}'s Access Permission could not be decided; nothing is written in the " +
+                "create, and the refresh after it and the reconciliation job look at it again.", table);
+            return NewDocumentAccessPermission.Undecided;
+        }
+    }
+
+    /// <summary>What the shared document steps log in place of a record id for a document that does not exist yet.</summary>
+    private const string NewDocumentForLog = "(new, in its create)";
+
+    /// <summary>
+    /// Task 022b (review F2): whether this environment has the document's own-narrowing record column — the one probe the
+    /// create's decision and the refresh share. Fix round C (K2): without it the own narrowing cannot be known, so the value
+    /// is only raised to what the parents give, and no record is read or written.
+    /// </summary>
+    private async Task<bool> DocumentRecordColumnAsync(string table, object recordForLog, CancellationToken ct)
+    {
+        var recordColumn = (await _columnProbe(table, ct).ConfigureAwait(false)).Contains(AccessInheritance.Column);
+        if (!recordColumn)
+        {
+            _logger.LogWarning(
+                "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: this environment has no {Column} (the own-narrowing record), so " +
+                "its value is only raised to what its parents give, never lowered, and no record is written.",
+                table, recordForLog, AccessInheritance.Column);
+        }
+
+        return recordColumn;
+    }
+
+    /// <summary>
+    /// Task 022b (review F2): the document decision the create (<see cref="DecideNewDocumentAccessPermissionAsync"/>) and the
+    /// refresh (<see cref="RefreshDocumentAccessPermissionAsync"/>) share — what the parents give
+    /// (<see cref="InheritedAccessPermission.ResolveAsync"/>, a parentless row none), then
+    /// <see cref="InheritedAccessPermission.DecideDocument"/>, or <see cref="InheritedAccessPermission.DecideDocumentRaiseOnly"/>
+    /// without the record column. <see langword="null"/>: nothing is written (fail closed) — parents that cannot be decided,
+    /// or an undecided row whose value would not be raised. An undecided row whose value is raised is returned (its record is
+    /// never written). Every reason is logged.
+    /// </summary>
+    private async Task<InheritedAccessPermission.DocumentDecision?> DecideDocumentAsync(
+        string table, object recordForLog, bool recordColumn, ParentLineageWalk walk, IReadOnlyList<(string Table, Guid Id)> parents,
+        int? stored, string? storedRecord, (string Table, Guid Id)? self, CancellationToken ct)
+    {
+        int? inherited = null;
+        if (parents.Count > 0)
+        {
+            var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, self).ConfigureAwait(false);
+            if (answer.Status != ParentTopsStatus.Found || answer.Value is null)
+            {
+                _logger.LogWarning(
+                    "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
+                    "nothing is written to it, and the secure-child reconciliation job looks at it again.",
+                    table, recordForLog, answer.Reason);
+                return null;
+            }
+
+            inherited = answer.Value;
+        }
+
+        var decision = recordColumn
+            ? InheritedAccessPermission.DecideDocument(stored, storedRecord, parents, inherited)
+            : InheritedAccessPermission.DecideDocumentRaiseOnly(stored, parents, inherited, undecided: null);
+        if (decision.Undetermined is { } why)
+        {
+            if (!decision.WriteValue)
+            {
+                _logger.LogWarning(
+                    "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: {Reason}; nothing is written to it (fail closed), and the " +
+                    "secure-child reconciliation job looks at it again.", table, recordForLog, why);
+                return null;
+            }
+
+            _logger.LogWarning(
+                "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: {Reason}; its record is left as it is, its value is only raised " +
+                "to what its parents give, and the secure-child reconciliation job looks at it again.", table, recordForLog, why);
+        }
+
+        return decision;
+    }
+
+    /// <summary>
     /// Task 173 (owner round 81): set the inherited Access Permission on a payload from EVERY filing parent it names now —
     /// for a writer that adds a parent after its <c>StampAsync</c> call (the Office To Do's carrier, set after the record
     /// regarding was stamped). Leaves the payload as it is when the row is parentless or the parents cannot be decided.
@@ -1243,53 +1414,18 @@ public sealed class CoreAncestorResolver
     private async Task<int?> RefreshDocumentAccessPermissionAsync(
         string table, Guid recordId, ParentLineageWalk walk, IReadOnlyList<string> columns, CancellationToken ct)
     {
-        // Fix round C (K2): without the record column the document's own narrowing cannot be known, so its value is only
-        // raised to what its parents give (never lowered), and the record column is neither read nor written.
-        var recordColumn = (await _columnProbe(table, ct).ConfigureAwait(false)).Contains(AccessInheritance.Column);
-        if (!recordColumn)
-        {
-            _logger.LogWarning(
-                "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: this environment has no {Column} (the own-narrowing record), so " +
-                "its value is only raised to what its parents give, never lowered, and no record is written.",
-                table, recordId, AccessInheritance.Column);
-        }
-
+        var recordColumn = await DocumentRecordColumnAsync(table, recordId, ct).ConfigureAwait(false);
         var row = await _entityService.RetrieveAsync(
                 table, recordId, recordColumn ? [.. columns, AccessInheritance.Column] : [.. columns], ct)
             .ConfigureAwait(false);
         var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
-        InheritedAccessPermission.Answer? answer = null;
-        if (parents.Count > 0)
-        {
-            answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (table, recordId)).ConfigureAwait(false);
-            if (answer.Status != ParentTopsStatus.Found || answer.Value is null)
-            {
-                _logger.LogWarning(
-                    "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: its inherited Access Permission cannot be decided ({Reason}); " +
-                    "left as it is, and the secure-child reconciliation job looks at it again.", table, recordId, answer.Reason);
-                return null;
-            }
-        }
-
-        var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
-        var decision = recordColumn
-            ? InheritedAccessPermission.DecideDocument(
-                stored, row.GetAttributeValue<string>(AccessInheritance.Column), parents, answer?.Value)
-            : InheritedAccessPermission.DecideDocumentRaiseOnly(stored, parents, answer?.Value, undecided: null);
-        if (decision.Undetermined is { } why)
-        {
-            if (!decision.WriteValue)
-            {
-                _logger.LogWarning(
-                    "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: {Reason}; nothing is written to it (fail closed), and the " +
-                    "secure-child reconciliation job looks at it again.", table, recordId, why);
-                return null;
-            }
-
-            _logger.LogWarning(
-                "[INHERITED-ACCESS-PERMISSION] {Table} {Id}: {Reason}; its record is left as it is, its value is only raised " +
-                "to what its parents give, and the secure-child reconciliation job looks at it again.", table, recordId, why);
-        }
+        var decision = await DecideDocumentAsync(
+                table, recordId, recordColumn, walk, parents,
+                row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value,
+                recordColumn ? row.GetAttributeValue<string>(AccessInheritance.Column) : null, (table, recordId), ct)
+            .ConfigureAwait(false);
+        if (decision is null)
+            return null;
 
         var fields = new Dictionary<string, object>();
         if (decision.WriteValue)
@@ -1302,6 +1438,203 @@ public sealed class CoreAncestorResolver
         return parents.Count == 0 ? null : decision.Target;
     }
 
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // THE RETURN RELEASE (spaarke-intake-pipeline-r1 task 021b; uac-r2's release shape, notes/021b-release-shape-uac-r2.md)
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    /// <summary>Task 021b: what the Return release does with one output document.</summary>
+    internal enum ReturnReleaseKind
+    {
+        /// <summary>The until-return hold is on the row, untouched: lift it (value and record in one update, at the version read).</summary>
+        Release,
+
+        /// <summary>No hold and no own narrowing on the row: a release already landed (a re-run counts it as done). Nothing written.</summary>
+        AlreadyReleased,
+
+        /// <summary>An own narrowing without the marker, or the marked value changed by hand: a person's narrowing stays (round 87).
+        /// Nothing written.</summary>
+        KeptByHand,
+    }
+
+    /// <summary>Task 021b: one document of a <see cref="ReturnReleasePlan"/>. <see cref="Target"/>, <see cref="Record"/> and
+    /// <see cref="RowVersion"/> are set only for <see cref="ReturnReleaseKind.Release"/>.</summary>
+    internal sealed record ReturnReleaseRow(
+        Guid DocumentId, ReturnReleaseKind Kind, string? RowVersion = null, int Target = 0, AccessInheritance? Record = null);
+
+    /// <summary>
+    /// Task 021b: the typed plan the Return release writer (<see cref="ExecuteReturnReleaseAsync"/>) executes. <see cref="Held"/>
+    /// set (a closed <see cref="ReturnReleaseHoldCodes"/> value): nothing may be written, for ANY of the documents, and the caller
+    /// holds the run (fail closed).
+    /// </summary>
+    internal sealed record ReturnReleasePlan
+    {
+        public string? Held { get; init; }
+        public IReadOnlyList<ReturnReleaseRow> Rows { get; init; } = Array.Empty<ReturnReleaseRow>();
+        public bool IsHeld => Held is not null;
+    }
+
+    /// <summary>Task 021b: why a Return release plan holds. Closed; logged with ids only.</summary>
+    internal static class ReturnReleaseHoldCodes
+    {
+        public const string NoColumns = "release_columns_missing";
+        public const string NotFound = "release_document_not_found";
+        public const string ReadFailed = "release_read_failed";
+        public const string StoredLevelUnknown = "release_stored_level_unknown";
+        public const string RecordUnreadable = "release_record_unreadable";
+        public const string NoRowVersion = "release_no_row_version";
+        public const string ParentsUndetermined = "release_parents_undetermined";
+        public const string DecisionUndetermined = "release_decision_undetermined";
+    }
+
+    private const string VersionNumberColumn = "versionnumber";
+
+    /// <summary>
+    /// Task 021b (uac-r2's release shape, points 1–3): the Return release decision for <paramref name="documentIds"/> (the run's
+    /// ReturnRoles outputs; the caller has checked their ids and provenance). Reads each document app-only and decides, with no
+    /// write:
+    /// <list type="bullet">
+    /// <item><b>The marker gates the lift.</b> Only a row whose record still carries the until-return hold
+    /// (<see cref="AccessInheritance.OwnUntilReturn"/>) with its stored value untouched since the record was written is released.
+    /// An own narrowing without the marker, or a marked row whose value a person changed, is <see cref="ReturnReleaseKind.KeptByHand"/>
+    /// (round 87: a value set on the row stays). A row with neither marker nor own narrowing is <see cref="ReturnReleaseKind.AlreadyReleased"/>.</item>
+    /// <item><b>One decision.</b> The new value and record are <see cref="InheritedAccessPermission.DecideDocument"/> on the row's
+    /// record with the own narrowing removed (<see cref="AccessInheritance.WithoutOwnNarrowing"/>), whose stored value is that
+    /// record's last floor: the parents' live floor (most restrictive across parents), never lower; a parentless row keeps the
+    /// floor its record holds. It is exactly what the reconciler decides for the released row next, so nothing flips back.</item>
+    /// <item><b>Fail closed.</b> A missing column, an unreadable row or record, an unknown level, a missing row version, a parent walk
+    /// that is not <see cref="ParentTopsStatus.Found"/> or an undetermined decision on ANY document holds the whole plan
+    /// (<see cref="ReturnReleasePlan.Held"/>): nothing is written for any of them.</item>
+    /// </list>
+    /// Never throws (cancellation aside): a fault is <see cref="ReturnReleaseHoldCodes.ReadFailed"/>.
+    /// </summary>
+    internal async Task<ReturnReleasePlan> PlanReturnReleaseAsync(IReadOnlyCollection<Guid> documentIds, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(documentIds);
+        const string releaseTable = "sprk_document";
+        try
+        {
+            var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
+            var columns = await walk.ColumnsForAsync(releaseTable, ct).ConfigureAwait(false);
+            if (!columns.Contains(InheritedAccessPermission.Column)
+                || !(await _columnProbe(releaseTable, ct).ConfigureAwait(false)).Contains(AccessInheritance.Column))
+                return HoldRelease(ReturnReleaseHoldCodes.NoColumns, null);
+
+            var rows = new List<ReturnReleaseRow>();
+            foreach (var documentId in documentIds.Distinct())
+            {
+                Entity row;
+                try
+                {
+                    row = await _entityService.RetrieveAsync(
+                            releaseTable, documentId, [.. columns, AccessInheritance.Column, VersionNumberColumn], ct)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (Infrastructure.Dataverse.RecordContainerResolver.IsRecordNotFoundInChain(ex))
+                {
+                    return HoldRelease(ReturnReleaseHoldCodes.NotFound, documentId);
+                }
+
+                var stored = row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+                var storedRank = SecureRootInheritance.RankOf(stored);
+                if (storedRank < 0)
+                    return HoldRelease(ReturnReleaseHoldCodes.StoredLevelUnknown, documentId);
+
+                var (record, unreadable) = AccessInheritance.Parse(row.GetAttributeValue<string>(AccessInheritance.Column));
+                if (unreadable)
+                    return HoldRelease(ReturnReleaseHoldCodes.RecordUnreadable, documentId);
+
+                if (record is not { OwnUntilReturn: true })
+                {
+                    rows.Add(new ReturnReleaseRow(documentId,
+                        record is { OwnPermission: null } || (record is null && storedRank == 0)
+                            ? ReturnReleaseKind.AlreadyReleased
+                            : ReturnReleaseKind.KeptByHand));
+                    continue;
+                }
+
+                var untouched = storedRank == Math.Max(
+                    SecureRootInheritance.RankOf(record.OwnPermission), SecureRootInheritance.RankOf(record.FloorPermission));
+                if (!untouched)
+                {
+                    rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.KeptByHand));
+                    continue;
+                }
+
+                if (RowVersionOf(row) is not { } version)
+                    return HoldRelease(ReturnReleaseHoldCodes.NoRowVersion, documentId);
+
+                var parents = await walk.ParentsOfAsync(row, ct).ConfigureAwait(false);
+                int? inherited = null;
+                if (parents.Count > 0)
+                {
+                    var answer = await InheritedAccessPermission.ResolveAsync(walk, parents, ct, (releaseTable, documentId)).ConfigureAwait(false);
+                    if (answer.Status != ParentTopsStatus.Found || answer.Value is null)
+                        return HoldRelease(ReturnReleaseHoldCodes.ParentsUndetermined, documentId);
+                    inherited = answer.Value;
+                }
+
+                var released = record.WithoutOwnNarrowing();
+                var decision = InheritedAccessPermission.DecideDocument(released.FloorPermission, released.Serialize(), parents, inherited);
+                if (decision.Undetermined is not null || decision.Own is not null)
+                    return HoldRelease(ReturnReleaseHoldCodes.DecisionUndetermined, documentId);
+
+                rows.Add(new ReturnReleaseRow(documentId, ReturnReleaseKind.Release, version, decision.Target, decision.Record ?? released));
+            }
+
+            return new ReturnReleasePlan { Rows = rows };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "[RETURN-RELEASE] The Return release could not be decided ({ExceptionType}); nothing is released.", ex.GetType().Name);
+            return new ReturnReleasePlan { Held = ReturnReleaseHoldCodes.ReadFailed };
+        }
+    }
+
+    private ReturnReleasePlan HoldRelease(string code, Guid? documentId)
+    {
+        _logger.LogWarning(
+            "[RETURN-RELEASE] Document {DocumentId}: the Return release holds ({ReasonCode}); nothing is released.", documentId, code);
+        return new ReturnReleasePlan { Held = code };
+    }
+
+    private static string? RowVersionOf(Entity row) =>
+        row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
+            ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : string.IsNullOrWhiteSpace(row.RowVersion) ? null : row.RowVersion;
+
+    /// <summary>
+    /// Task 021b (uac-r2's release shape, point 5): THE Return release writer. Executes <paramref name="plan"/>'s
+    /// <see cref="ReturnReleaseKind.Release"/> rows in ONE <c>ExecuteTransaction</c>, each update carrying the value and its record
+    /// together, conditional on the row version the plan read (<c>IfRowVersionMatches</c>): all or nothing. A conflict (the
+    /// reconciler or a person wrote the row since) or any other failure THROWS and nothing is released; the caller holds the run,
+    /// and a re-run plans again (rows that landed read as <see cref="ReturnReleaseKind.AlreadyReleased"/>). App-only; no grant,
+    /// share or SPE permission is written. Returns how many documents were released (0: nothing to write, no call).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The plan is held.</exception>
+    internal async Task<int> ExecuteReturnReleaseAsync(ReturnReleasePlan plan, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        if (plan.IsHeld)
+            throw new InvalidOperationException("A held Return release plan is never executed.");
+
+        var updates = plan.Rows.Where(r => r.Kind == ReturnReleaseKind.Release).Select(BuildReturnReleaseUpdate).ToList();
+        if (updates.Count == 0)
+            return 0;
+
+        await _entityService.ExecuteTransactionAsync(updates, ct).ConfigureAwait(false);
+        return updates.Count;
+    }
+
+    /// <summary>Task 021b: one release update, the value and its record together, at the version the plan read.</summary>
+    private static Microsoft.Xrm.Sdk.Messages.UpdateRequest BuildReturnReleaseUpdate(ReturnReleaseRow row)
+    {
+        var update = new Entity("sprk_document", row.DocumentId) { RowVersion = row.RowVersion };
+        update[InheritedAccessPermission.Column] = new OptionSetValue(row.Target);
+        update[AccessInheritance.Column] = row.Record!.Serialize();
+        return new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = update, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+    }
+
     private async Task<int?> InheritedAccessPermissionAsync(
         string hostEntityLogicalName,
         IReadOnlyList<(string Table, Guid Id)> payloadParents,
@@ -1310,8 +1643,28 @@ public sealed class CoreAncestorResolver
         CancellationToken ct,
         Guid self = default)
     {
+        var answer = await InheritedAccessPermissionAnswerAsync(
+            hostEntityLogicalName, payloadParents, targetEntityLogicalName, targetRecordId, ct, self).ConfigureAwait(false);
+        return answer.Status == ParentTopsStatus.Found ? answer.Value : null;
+    }
+
+    /// <summary>
+    /// The parents' answer behind <see cref="InheritedAccessPermissionAsync"/> (field-mapping task 022b: unchanged, with the
+    /// three states kept apart): <see cref="ParentTopsStatus.NoParent"/> for a parentless row,
+    /// <see cref="ParentTopsStatus.Found"/> with the value, or <see cref="ParentTopsStatus.Undetermined"/> — a parent that
+    /// cannot be read, a value that is no known level, a host without the column, a fault, or a table this path does not give
+    /// a value to (a document: the fence). Never throws (cancellation aside).
+    /// </summary>
+    private async Task<InheritedAccessPermission.Answer> InheritedAccessPermissionAnswerAsync(
+        string hostEntityLogicalName,
+        IReadOnlyList<(string Table, Guid Id)> payloadParents,
+        string? targetEntityLogicalName,
+        Guid targetRecordId,
+        CancellationToken ct,
+        Guid self = default)
+    {
         if (!InheritedAccessPermission.AppliesTo(hostEntityLogicalName))
-            return null;
+            return InheritedAccessPermission.Answer.Undetermined("the table takes no inherited Access Permission");
 
         // Task 189 (D7 T7a): the fence. A document holds max(own narrowing, inherited), and only
         // InheritedAccessPermission.DecideDocument's writers write it (the reconcile job and
@@ -1319,7 +1672,7 @@ public sealed class CoreAncestorResolver
         // value, so a document gets none: StampAsync, DeriveForHostAsync, ApplyInheritedAccessPermissionAsync and
         // ResolveInheritedAccessPermissionAsync never write one, whoever calls them for a document.
         if (InheritedAccessPermission.RecordsOwnNarrowing(hostEntityLogicalName))
-            return null;
+            return InheritedAccessPermission.Answer.Undetermined("a document's value is decided with its own narrowing");
 
         // The writer's target is a parent when the host can be filed under its table (a contact, an organization or a
         // service request is not: the lineage says so).
@@ -1331,7 +1684,7 @@ public sealed class CoreAncestorResolver
         }
 
         if (parents.Count == 0)
-            return null; // parentless: the row's own value is the user's (round 81)
+            return InheritedAccessPermission.Answer.NoParent; // parentless: the row's own value is the user's (round 81)
 
         try
         {
@@ -1342,15 +1695,12 @@ public sealed class CoreAncestorResolver
                 _logger.LogWarning(
                     "{Host} has no {Column} column in this environment; its inherited Access Permission is not written.",
                     hostEntityLogicalName, InheritedAccessPermission.Column);
-                return null;
+                return InheritedAccessPermission.Answer.Undetermined("the table has no such column in this environment");
             }
 
             var walk = new ParentLineageWalk(_entityService, _columnProbe, [InheritedAccessPermission.Column]);
             var answer = await InheritedAccessPermission.ResolveAsync(
                 walk, parents, ct, self == Guid.Empty ? null : (hostEntityLogicalName, self)).ConfigureAwait(false);
-            if (answer.Status == ParentTopsStatus.Found)
-                return answer.Value;
-
             if (answer.Status == ParentTopsStatus.Undetermined)
             {
                 _logger.LogWarning(
@@ -1359,14 +1709,14 @@ public sealed class CoreAncestorResolver
                     hostEntityLogicalName, string.Join(", ", parents.Select(p => $"{p.Table} {p.Id:D}")), answer.Reason);
             }
 
-            return null;
+            return answer;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
                 "[INHERITED-ACCESS-PERMISSION] A {Host}'s inherited Access Permission could not be resolved; it is written " +
                 "without it, and the secure-child reconciliation job corrects it within its cycle.", hostEntityLogicalName);
-            return null;
+            return InheritedAccessPermission.Answer.Undetermined("its parents could not be read (a fault)");
         }
     }
 

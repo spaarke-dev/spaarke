@@ -54,6 +54,7 @@ import {
 import { fetchAndAggregate, AggregationError } from '../services/DataAggregationService';
 import { parseFieldPivotConfig, fetchAndPivot } from '../services/FieldPivotService';
 import { executeClickAction, hasClickAction } from '../services/ClickActionHandler';
+import { openCreateWizard } from '../services/inAppWizardHandOff';
 import { getEffectiveDarkMode } from '../providers/ThemeProvider';
 
 // ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ import { getEffectiveDarkMode } from '../providers/ThemeProvider';
 // pattern `src/client/webresources/js/sprk_wizard_commands.js` uses for every
 // other ribbon-launched Create wizard. This REPLACES the previous inline
 // `React.lazy` embedding, which dragged the shared-lib wizard components (and
-// their `@spaarke/auth` / `@spaarke/sdap-client` transitive deps + the React
+// their `@spaarke/auth` / SDAP-client transitive deps + the React
 // 18/19 types skew) into the PCF bundle. The Code Page owns auth (ADR-028);
 // the PCF only marshals the launch envelope.
 //
@@ -87,6 +88,16 @@ const WIZARD_KEY_TO_PAGE: Readonly<Record<string, string>> = {
   event: 'sprk_createeventwizard',
   invoice: 'sprk_createinvoicewizard',
   'report-card': 'sprk_createreportcardwizard',
+};
+
+// Dialog frame title per wizard page, so the "+" shows the same title as the ribbon launches
+// (`sprk_secure_child_ribbon.js` `ns.WIZARDS`, `sprk_wizard_commands.js`). Keyed by the same page names as
+// WIZARD_KEY_TO_PAGE. The ribbon scripts are plain JS and cannot share this constant; `wizardDialogTitles.test.ts`
+// fails when the two drift (spec FR-17). The test reads this file as text.
+const WIZARD_PAGE_TO_TITLE: Readonly<Record<string, string>> = {
+  sprk_createeventwizard: 'Create New Event',
+  sprk_createinvoicewizard: 'Create New Invoice',
+  sprk_createreportcardwizard: 'Create New Report Card',
 };
 
 const ENTITY_TO_WIZARD_KEY: Readonly<Record<string, string>> = {
@@ -369,7 +380,8 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
    * "+" button click handler — shared by both the CardChrome slot and the
    * legacy toolbar path (design.md §5.2). Resolves the target wizard Code Page
    * and opens it via `Xrm.Navigation.navigateTo` as a webresource dialog
-   * (60% × 70%, matching `sprk_wizard_commands.js`). An unregistered key shows
+   * (60% × 70%, matching `sprk_wizard_commands.js`), after offering it to the
+   * form-level wizard host first (`openCreateWizard`, task 061). An unregistered key shows
    * a toast (FR-03) instead of navigating. The Code Page owns auth (ADR-028) —
    * no MSAL/token wiring happens here.
    */
@@ -433,10 +445,14 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
       position: 1 as const,
       width: OOB_MODAL_SIZES.wizard.width,
       height: OOB_MODAL_SIZES.wizard.height,
+      // Frame title, same string the ribbon launch passes for this wizard (FR-17). The only frame property set.
+      title: WIZARD_PAGE_TO_TITLE[page],
     };
 
     try {
-      await xrm.Navigation.navigateTo(pageInput, navOptions);
+      // Task 061 (FR-20): the form-level wizard host opens it in SprkModal when the form carries one; otherwise (or when
+      // the host reports not-handled) the same navigateTo call as before. Nothing runs after either close, as before.
+      await openCreateWizard(page, data, () => xrm.Navigation.navigateTo(pageInput, navOptions));
     } catch (err) {
       // navigateTo rejects on user-cancel too — log at info, no error toast.
       logger.info('VisualHostRoot', 'Create wizard dialog closed/cancelled', err);
@@ -1022,7 +1038,7 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
         ))}
 
       {/* Version badge - lower left, unobtrusive (controlled by showVersion PCF prop) */}
-      {showVersion && <span className={styles.versionBadge}>v1.4.40 • 2026-10-09</span>}
+      {showVersion && <span className={styles.versionBadge}>v1.4.44 • 2026-12-08</span>}
 
       {/* Main chart area */}
       <div className={styles.chartContainer}>

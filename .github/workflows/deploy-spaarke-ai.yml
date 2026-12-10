@@ -34,14 +34,21 @@ on:
       - 'src/solutions/SpaarkeAi/**'
       - 'src/client/shared/Spaarke.UI.Components/**'
       - 'src/client/shared/Spaarke.AI.Widgets/**'
-      - 'src/client/shared/Spaarke.AI.Outputs/**'
-      - 'src/client/shared/Spaarke.AI.Context/**'
       - 'src/client/shared/Spaarke.Events.Components/**'
       - 'src/client/shared/Spaarke.SmartTodo.Components/**'
       - 'src/client/shared/Spaarke.DailyBriefing.Components/**'
       - 'src/client/shared/Spaarke.Auth/**'
-      - 'src/client/shared/Spaarke.SdapClient/**'
+      # Keep in step with the source roots in src/solutions/SpaarkeAi/vite.config.ts:
+      # a folder missing here means a merged fix to it never reaches the Console (ISS-006).
+      - 'src/client/shared/Spaarke.Communication.Components/**'
+      - 'src/client/shared/Spaarke.Compose.Components/**'
+      - 'src/client/shared/Spaarke.Notifications/**'
       - 'src/solutions/LegalWorkspace/**'
+      - 'src/solutions/DocumentUploadWizard/**'
+      - 'src/solutions/FindSimilarCodePage/**'
+      - 'src/solutions/WorkspaceLayoutWizard/**'
+      # The page's vite.config.ts is built by this shared factory (#3052): a change to it changes the Console bundle.
+      - 'src/solutions/vite.wizard.shared.ts'
       - '.github/workflows/deploy-spaarke-ai.yml'
   workflow_dispatch:
     inputs:
@@ -199,6 +206,11 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Check sign-in redirect pages exist (#3691)
+        shell: pwsh
+        run: |
+          ./scripts/Assert-AuthRedirectPages.ps1 -DataverseUrl '${{ env.DATAVERSE_URL }}'
+
       - name: Deploy web resource to Dataverse
         shell: pwsh
         run: |
@@ -280,6 +292,11 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check sign-in redirect pages exist (#3691)
+        shell: pwsh
+        run: |
+          ./scripts/Assert-AuthRedirectPages.ps1 -DataverseUrl '${{ env.DATAVERSE_URL }}'
 
       - name: Deploy web resource to production Dataverse
         shell: pwsh

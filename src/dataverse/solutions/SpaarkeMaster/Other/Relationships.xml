@@ -563,6 +563,8 @@
   <EntityRelationship Name="sprk_analysis_tool" />
   <EntityRelationship Name="sprk_analysis_workingversion_analysis" />
   <EntityRelationship Name="sprk_analysisaction_analysis_action" />
+  <EntityRelationship Name="sprk_analysisaction_playbooknoderun_analysisactionid" />
+  <EntityRelationship Name="sprk_analysisaction_playbookrun_analysisactionid" />
   <EntityRelationship Name="sprk_analysisplaybook_action" />
   <EntityRelationship Name="sprk_analysisplaybook_analysisoutput" />
   <EntityRelationship Name="sprk_analysisplaybook_mattertype_nn" />
@@ -675,6 +677,7 @@
   <EntityRelationship Name="sprk_document_Email_email" />
   <EntityRelationship Name="sprk_document_Invoice_n1" />
   <EntityRelationship Name="sprk_document_ParentDocument" />
+  <EntityRelationship Name="sprk_document_processingjob_outputdocument" />
   <EntityRelationship Name="sprk_document_ratecard_sourcedocument" />
   <EntityRelationship Name="sprk_document_RelatedAgreement_sprk_agreement" />
   <EntityRelationship Name="sprk_document_RelatedCommunication_sprk_communication" />
@@ -805,10 +808,10 @@
   <EntityRelationship Name="sprk_matter_MatterType_n1" />
   <EntityRelationship Name="sprk_matter_PracticeArea_r1" />
   <EntityRelationship Name="sprk_matter_procedureassignment_matter" />
-  <EntityRelationship Name="sprk_matter_ratecard_matter" />
   <EntityRelationship Name="sprk_matter_RegardingRecordType_recordtype_n1" />
   <EntityRelationship Name="sprk_matter_ruleset_matter" />
   <EntityRelationship Name="sprk_matter_SecurityBU_businessunit_n1" />
+  <EntityRelationship Name="sprk_matter_sprk_communication_privatecontext" />
   <EntityRelationship Name="sprk_Matter_sprk_Organization_Organization_nn" />
   <EntityRelationship Name="sprk_memo_RegardingAgreement_sprk_agreement" />
   <EntityRelationship Name="sprk_memo_RegardingAnalysis_n1" />
@@ -838,10 +841,12 @@
   <EntityRelationship Name="sprk_playbook_skill" />
   <EntityRelationship Name="sprk_playbook_tool" />
   <EntityRelationship Name="sprk_playbookconsumer_Playbook_sprk_analysisplaybook" />
+  <EntityRelationship Name="sprk_playbookconsumer_playbookrun_playbookconsumerid" />
   <EntityRelationship Name="sprk_playbooknode_knowledge" />
   <EntityRelationship Name="sprk_playbooknode_skill" />
   <EntityRelationship Name="sprk_playbooknode_tool" />
   <EntityRelationship Name="sprk_playbookrun_playbooknoderun_runid" />
+  <EntityRelationship Name="sprk_playbookrun_playbookrun_parentrunid" />
   <EntityRelationship Name="sprk_policy_currentversion" />
   <EntityRelationship Name="sprk_policy_matter" />
   <EntityRelationship Name="sprk_policyversion_authoredby" />
@@ -864,6 +869,7 @@
   <EntityRelationship Name="sprk_procedureversion_procedure_procedure" />
   <EntityRelationship Name="sprk_processingjob_Document_1n" />
   <EntityRelationship Name="sprk_processingjob_InitiatedBy_1n" />
+  <EntityRelationship Name="sprk_processingjob_servicerequest_currentrun" />
   <EntityRelationship Name="sprk_project_AssignedAttorney1_contact_n1" />
   <EntityRelationship Name="sprk_project_AssignedAttorney2_contact_n1" />
   <EntityRelationship Name="sprk_project_AssignedLawFirm1_sprk_organization_n1" />
@@ -883,10 +889,10 @@
   <EntityRelationship Name="sprk_project_PracticeArea_n1" />
   <EntityRelationship Name="sprk_project_procedureassignment_project" />
   <EntityRelationship Name="sprk_project_ProjectType_n1" />
-  <EntityRelationship Name="sprk_project_ratecard_project" />
   <EntityRelationship Name="sprk_project_RegardingRecordType_sprk_recordtype_ref" />
   <EntityRelationship Name="sprk_project_ruleset_project" />
   <EntityRelationship Name="sprk_project_SecurityBU_businessunit_n1" />
+  <EntityRelationship Name="sprk_project_sprk_communication_privatecontext" />
   <EntityRelationship Name="sprk_Project_sprk_Organization_Organization_nn" />
   <EntityRelationship Name="sprk_ratecard_procedureversion_procedureversion" />
   <EntityRelationship Name="sprk_ratecard_ratecardrate_ratecard" />
@@ -907,6 +913,7 @@
   <EntityRelationship Name="sprk_ruleset_procedure_procedure" />
   <EntityRelationship Name="sprk_servicerequest_AssignedToExternal_contact" />
   <EntityRelationship Name="sprk_servicerequest_AssignedToInternal_contact" />
+  <EntityRelationship Name="sprk_servicerequest_processingjob_servicerequest" />
   <EntityRelationship Name="sprk_servicerequest_RegardingAccount_account" />
   <EntityRelationship Name="sprk_servicerequest_RegardingCommunication_sprk_communication" />
   <EntityRelationship Name="sprk_servicerequest_RegardingContact_contact" />
@@ -1016,6 +1023,7 @@
   <EntityRelationship Name="sprk_systemuser_sprk_billingevent_sprk_reviewedby" />
   <EntityRelationship Name="sprk_systemuser_sprk_budget_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communication_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_communication_directrecipient" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationattachment_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationparticipant_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_communicationthread_createdbyperson" />
@@ -1026,6 +1034,7 @@
   <EntityRelationship Name="sprk_systemuser_sprk_event_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_eventlog_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_externalidentifier_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_externalrecordaccess_pairedsystemuser" />
   <EntityRelationship Name="sprk_systemuser_sprk_fileversion_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoice_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_invoiceapproval_createdbyperson" />
@@ -1042,6 +1051,7 @@
   <EntityRelationship Name="sprk_systemuser_sprk_procedure_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_procedureassignment_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_procedureversion_createdbyperson" />
+  <EntityRelationship Name="sprk_systemuser_sprk_processingjob_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_project_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_reportcard_createdbyperson" />
   <EntityRelationship Name="sprk_systemuser_sprk_ruleset_createdbyperson" />
@@ -1080,7 +1090,6 @@
   <EntityRelationship Name="sprk_workassignment_MatterType_sprk_mattertype_ref" />
   <EntityRelationship Name="sprk_workassignment_PracticeArea_sprk_practicearea_ref" />
   <EntityRelationship Name="sprk_workassignment_procedureassignment_workassignment" />
-  <EntityRelationship Name="sprk_workassignment_ratecard_workassignment" />
   <EntityRelationship Name="sprk_workassignment_RegardingCommunication_sprk_communication_n1" />
   <EntityRelationship Name="sprk_workassignment_RegardingEvent_sprk_event_n1" />
   <EntityRelationship Name="sprk_workassignment_RegardingInvoice_sprk_invoice_n1" />
@@ -1089,6 +1098,7 @@
   <EntityRelationship Name="sprk_workassignment_RegardingRecordType_sprk_recordtype_ref_n1" />
   <EntityRelationship Name="sprk_workassignment_ruleset_workassignment" />
   <EntityRelationship Name="sprk_workassignment_SecurityBU_businessunit_n1" />
+  <EntityRelationship Name="sprk_workassignment_sprk_communication_privatecontext" />
   <EntityRelationship Name="team_sprk_agreement" />
   <EntityRelationship Name="team_sprk_aichatcontextmap" />
   <EntityRelationship Name="team_sprk_aichatmessage" />

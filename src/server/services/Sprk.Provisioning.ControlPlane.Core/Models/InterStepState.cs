@@ -80,6 +80,18 @@ public sealed class InterStepState
     [ProducedBy(HandlerIds.H5)]
     public string? DataverseEnvUrl { get; set; }
 
+    /// <summary>
+    /// The Dataverse ORGANIZATION id of the environment H5 adopted ("D"-format GUID — the <c>organizations</c> row id from
+    /// H5's WhoAmI answer, NOT the Entra tenant) — H5 output. H4b sets it as the BFF's <c>Finance__FileStore__TenantId</c>
+    /// on an eBilling stamp (the file store's per-environment key). Null when WhoAmI carried none; H5 fails an eBilling
+    /// stamp in that case.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (eBilling provisioning, #2232).</remarks>
+    [JsonPropertyName("dataverseOrganizationId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H5)]
+    public string? DataverseOrganizationId { get; set; }
+
     /// <summary>Azure OpenAI endpoint URI for the customer's deployment (H2a output).</summary>
     [JsonPropertyName("openAiEndpoint")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -185,11 +197,79 @@ public sealed class InterStepState
     public string? StorageBlobEndpoint { get; set; }
 
     /// <summary>
+    /// Host name of the stamp's Azure SignalR Service (H2a output — ARM output <c>signalrHostName</c>,
+    /// <c>{name}.service.signalr.net</c>), set ONLY when SignalR was deployed (<c>signalrEnabled</c>); null otherwise.
+    /// H4b builds the keyless managed-identity <c>Notifications__SignalR__ConnectionString</c> from it
+    /// (<see cref="StampSignalRConnection"/>). The resource has local auth disabled, so there is no key to carry.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (ISS-022, plan D36).</remarks>
+    [JsonPropertyName("signalrHostName")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public string? SignalRHostName { get; set; }
+
+    /// <summary>
+    /// Whether H2a deployed the stamp's eBilling resources (ARM output <c>ebillingDeployed</c>; intake <c>ebillingEnabled</c>,
+    /// #2232 / #1915). Null on a run whose H2a predates eBilling. Only when true does H4b set up the Content Understanding
+    /// analyzers and then write the eBilling settings.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (eBilling provisioning, 2026-12-01).</remarks>
+    [JsonPropertyName("ebillingDeployed")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public bool? EbillingDeployed { get; set; }
+
+    /// <summary>
+    /// The eBilling file store's blob endpoint (H2a output — ARM output <c>ebillingFileStoreBlobEndpoint</c>,
+    /// <c>https://{account}.blob.core.windows.net/</c>), set ONLY when eBilling was deployed. H4b sets it as the BFF's
+    /// <c>Finance__FileStore__BlobEndpoint</c> (managed identity only — the stamp UAMI holds the file-store role per container).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (eBilling provisioning, #2232).</remarks>
+    [JsonPropertyName("ebillingFileStoreBlobEndpoint")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public string? EbillingFileStoreBlobEndpoint { get; set; }
+
+    /// <summary>
+    /// The stamp's Azure Content Understanding endpoint (H2a output — ARM output <c>contentUnderstandingEndpoint</c>), set
+    /// ONLY when eBilling was deployed. H4b sets the model defaults and creates the analyzers on it, then sets it as the
+    /// BFF's <c>ContentUnderstanding__Endpoint</c>. Not a secret: local auth is disabled.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (eBilling provisioning, #1915 / ebilling-r1 DEF-001).</remarks>
+    [JsonPropertyName("contentUnderstandingEndpoint")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public string? ContentUnderstandingEndpoint { get; set; }
+
+    /// <summary>
+    /// Client id of the stamp's ontology writer UAMI (H2a output — ARM output <c>ontologyWriterIdentityClientId</c>,
+    /// task 266 / #2605). The BFF's Signal and Decision Record writers authenticate only as this identity
+    /// (<c>Ontology__Writer__ManagedIdentityClientId</c>, written by H4b); H10 creates its Dataverse application user
+    /// and H7b S24 gives that user exactly the writer grants. Never the stamp UAMI (<see cref="MiClientId"/>).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (task 266).</remarks>
+    [JsonPropertyName("ontologyWriterClientId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public string? OntologyWriterClientId { get; set; }
+
+    /// <summary>
+    /// Principal (object) id of the ontology writer UAMI (H2a output — ARM output <c>ontologyWriterIdentityObjectId</c>,
+    /// task 266). H10 writes it as the writer application user's <c>azureactivedirectoryobjectid</c> (auth-v4 §10.4).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (task 266).</remarks>
+    [JsonPropertyName("ontologyWriterObjectId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H2a)]
+    public string? OntologyWriterObjectId { get; set; }
+
+    /// <summary>
     /// The AI Search indexes H2b built AND verified present on the stamp's own search service, in canonical-catalog
     /// order (H2b output — <c>ICanonicalIndexCatalog.CanonicalIndexNames</c>, the set its verifier checked). H4b sets
-    /// it as the BFF's <c>AiSearch__AllowedIndexes__N</c> on both slots: customer environments have no
-    /// <c>sprk_aisearchindex</c> rows, so without it the BFF's allow-list is empty and every index-naming call is
-    /// refused with INDEX_NOT_ALLOWED. Null until H2b succeeds; never set on a failure.
+    /// it as the BFF's <c>AiSearch__AllowedIndexes__N</c> on both slots (the BFF allows those names plus any active
+    /// <c>sprk_aisearchindex</c> row's; without it a stamp's allow-list holds only the rows and every other
+    /// index-naming call is refused with INDEX_NOT_ALLOWED), and H12b seeds the Semantic Search picker rows only for
+    /// indexes in it (#3515). Null until H2b succeeds; never set on a failure.
     /// </summary>
     /// <remarks>CONTROLLED SCHEMA EXTENSION (T186 follow-up — AiSearch allow-list).</remarks>
     [JsonPropertyName("aiSearchIndexNames")]
@@ -236,6 +316,53 @@ public sealed class InterStepState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [ProducedBy(HandlerIds.H10)]
     public string? CustomerBusinessUnitId { get; set; }
+
+    /// <summary>
+    /// Task 266 (#2605): the Dataverse <c>systemuser</c> id of the ontology writer UAMI's application user, which H10
+    /// found (by applicationid) or created with NO security role — since task 267 IN its own business unit
+    /// (<see cref="OntologyWriterBusinessUnitId"/>). H7b S24 gives it exactly the writer role and the writer field-security
+    /// profiles. Canonical lowercase GUID (ADR-044).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (task 266).</remarks>
+    [JsonPropertyName("ontologyWriterSystemUserId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H10)]
+    public string? OntologyWriterSystemUserId { get; set; }
+
+    /// <summary>
+    /// Task 267 (#2618): the Dataverse <c>businessunit</c> id of the ontology writer's own unit ("Spaarke Ontology Writer"),
+    /// which H10 found or created directly under the root, holding the writer's application user only. H7b S24 checks it
+    /// by id (direct child of the root, neither the customer's nor the Secure Record unit, no other user) and assigns the
+    /// writer the copy of "Spaarke Ontology Service" in it. Canonical lowercase GUID (ADR-044).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (task 267). A run whose H10 completed before task 267 lacks it: H7b refuses.</remarks>
+    [JsonPropertyName("ontologyWriterBusinessUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H10)]
+    public string? OntologyWriterBusinessUnitId { get; set; }
+
+    /// <summary>
+    /// #2429 (H7c): the memberless Owner team "Spaarke Restricted Content Owners" in the customer's top business unit
+    /// (<see cref="CustomerBusinessUnitId"/>), holding that unit's copy of "Restricted Content Owner". Canonical "D" GUID.
+    /// Written only once H7c has verified both teams.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="CustomerBusinessUnitId"/>).</remarks>
+    [JsonPropertyName("restrictedContentOwnerTeamId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? RestrictedContentOwnerTeamId { get; set; }
+
+    /// <summary>
+    /// #2429 (H7c): the memberless Owner team "Spaarke Customer Configuration Owners" in the customer's top business unit,
+    /// holding that unit's copy of "Customer Configuration Owner". Canonical "D" GUID. H12b binds the owner of the
+    /// customer configuration rows it creates to it (field-mapping FR-39: the field-mapping profiles and rules, and the
+    /// <c>sprk_aisearchindex</c> picker rows, #3515). Written only once H7c has verified both teams.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="CustomerBusinessUnitId"/>).</remarks>
+    [JsonPropertyName("customerConfigurationOwnerTeamId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7c)]
+    public string? CustomerConfigurationOwnerTeamId { get; set; }
 
     /// <summary>Correlation ID for the SPE consent flow (design intent: H0.5 output). No handler writes it today.</summary>
     [JsonPropertyName("speConsentCorrelationId")]

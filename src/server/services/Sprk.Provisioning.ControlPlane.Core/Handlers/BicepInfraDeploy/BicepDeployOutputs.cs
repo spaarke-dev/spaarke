@@ -89,6 +89,51 @@ public sealed class BicepDeployOutputs
     /// </summary>
     public required string StorageBlobEndpoint { get; init; }
 
+    /// <summary>
+    /// Client id of the stamp's ontology writer UAMI (ARM output <c>ontologyWriterIdentityClientId</c>, task 266 / #2605) —
+    /// written to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.OntologyWriterClientId"/>. H4b sets it as
+    /// the BFF's <c>Ontology__Writer__ManagedIdentityClientId</c>; H10 creates its Dataverse application user.
+    /// </summary>
+    public required string OntologyWriterClientId { get; init; }
+
+    /// <summary>
+    /// Principal (object) id of the ontology writer UAMI (ARM output <c>ontologyWriterIdentityObjectId</c>, task 266) —
+    /// written to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.OntologyWriterObjectId"/>. H10 writes it
+    /// as the writer application user's <c>azureactivedirectoryobjectid</c> (auth-v4 §10.4: never the client id).
+    /// </summary>
+    public required string OntologyWriterObjectId { get; init; }
+
     /// <summary>Whether SignalR was deployed this run (mirrors <see cref="BicepDeployRequest.SignalREnabled"/>; downstream handlers may read to skip SignalR-touching steps when off).</summary>
     public required bool SignalRDeployed { get; init; }
+
+    /// <summary>
+    /// SignalR Service host name (ARM output <c>signalrHostName</c>, <c>{name}.service.signalr.net</c>) — blank unless
+    /// <see cref="SignalRDeployed"/>. Optional by design (a default stamp deploys no SignalR); H2a requires it only when
+    /// SignalR was deployed, and persists it to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.SignalRHostName"/>
+    /// for H4b's keyless connection string (ISS-022).
+    /// </summary>
+    public string SignalRHostName { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Whether the eBilling resources were deployed this run (ARM output <c>ebillingDeployed</c>, customer.bicep
+    /// <c>deployEbilling</c>; #2232 / #1915). When true, H2a requires the three eBilling strings below and persists them.
+    /// </summary>
+    public bool EbillingDeployed { get; init; }
+
+    /// <summary>
+    /// The eBilling file store's blob endpoint (ARM output <c>ebillingFileStoreBlobEndpoint</c>) — blank unless
+    /// <see cref="EbillingDeployed"/>. Persisted to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.EbillingFileStoreBlobEndpoint"/>
+    /// for H4b's <c>Finance__FileStore__BlobEndpoint</c>. Not a secret: managed identity only.
+    /// </summary>
+    public string EbillingFileStoreBlobEndpoint { get; init; } = string.Empty;
+
+    /// <summary>
+    /// The stamp's Azure Content Understanding endpoint (ARM output <c>contentUnderstandingEndpoint</c>) — blank unless
+    /// <see cref="EbillingDeployed"/>. Persisted to <see cref="Sprk.Provisioning.ControlPlane.Models.InterStepState.ContentUnderstandingEndpoint"/>
+    /// for H4b's analyzer setup (step 5b) and H4b's <c>ContentUnderstanding__Endpoint</c>. Not a secret: local auth is disabled.
+    /// </summary>
+    public string ContentUnderstandingEndpoint { get; init; } = string.Empty;
+
+    /// <summary>The Content Understanding account name (ARM output <c>contentUnderstandingName</c>) — blank unless <see cref="EbillingDeployed"/>; logged.</summary>
+    public string ContentUnderstandingName { get; init; } = string.Empty;
 }

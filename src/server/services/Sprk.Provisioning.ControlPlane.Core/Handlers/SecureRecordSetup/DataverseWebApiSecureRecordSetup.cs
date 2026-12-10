@@ -154,6 +154,34 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
         => Session(target).FindRolesAsync(name, businessUnitId, cancellationToken);
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupRole>> FindRoleCopiesAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
+        => Session(target).FindRoleCopiesAsync(name, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupRoleUser>> ListRoleUsersAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+        => Session(target).ListRoleUsersAsync(roleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupRole>> ListUserRolesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+        => Session(target).ListUserRolesAsync(systemUserId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupTeam>> ListUserTeamsAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+        => Session(target).ListUserTeamsAsync(systemUserId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<Guid>> ListUserProfilesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+        => Session(target).ListUserProfilesAsync(systemUserId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<Guid>> ListTeamProfilesAsync(SecureRecordSetupTarget target, Guid teamId, CancellationToken cancellationToken)
+        => Session(target).ListTeamProfilesAsync(teamId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task AssociateUserRoleAsync(SecureRecordSetupTarget target, Guid systemUserId, Guid roleId, CancellationToken cancellationToken)
+        => Session(target).AssociateUserRoleAsync(systemUserId, roleId, cancellationToken);
+
+    /// <inheritdoc/>
     public Task<IReadOnlyList<SecureSetupRole>> ListTeamRolesAsync(SecureRecordSetupTarget target, Guid teamId, CancellationToken cancellationToken)
         => Session(target).ListTeamRolesAsync(teamId, cancellationToken);
 
@@ -192,6 +220,10 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
     /// <inheritdoc/>
     public Task<bool?> IsAttributeSecuredAsync(SecureRecordSetupTarget target, string tableLogicalName, string attributeLogicalName, CancellationToken cancellationToken)
         => Session(target).IsAttributeSecuredAsync(tableLogicalName, attributeLogicalName, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<SecureSetupAttributeExposure?> GetAttributeExposureAsync(SecureRecordSetupTarget target, string tableLogicalName, string attributeLogicalName, CancellationToken cancellationToken)
+        => Session(target).GetAttributeExposureAsync(tableLogicalName, attributeLogicalName, cancellationToken);
 
     /// <inheritdoc/>
     public Task<SecureSetupTableIdentity> GetTableIdentityAsync(SecureRecordSetupTarget target, string tableLogicalName, CancellationToken cancellationToken)
@@ -240,6 +272,62 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
     /// <inheritdoc/>
     public Task SetColumnFalseAsync(SecureRecordSetupTarget target, SecureSetupTableIdentity table, Guid rowId, string attributeLogicalName, CancellationToken cancellationToken)
         => Session(target).SetColumnFalseAsync(table, rowId, attributeLogicalName, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupTypedTeam>> FindTeamsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
+        => Session(target).FindTeamsByNameAsync(name, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupBusinessUnit>> ListBusinessUnitsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken)
+        => Session(target).ListBusinessUnitsAsync(cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupBusinessUnit>> FindAllBusinessUnitsByNameAsync(SecureRecordSetupTarget target, string name, CancellationToken cancellationToken)
+        => Session(target).FindAllBusinessUnitsByNameAsync(name, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupTeam>> ListRoleTeamsAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+        => Session(target).ListRoleTeamsAsync(roleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupRoleInheritance>> ListRoleInheritanceAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken)
+        => Session(target).ListRoleInheritanceAsync(rootRoleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupRoleHolder>> ListRoleUserHomesAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+        => Session(target).ListRoleUserHomesAsync(roleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<string>> GetUserPrivilegeNamesAsync(SecureRecordSetupTarget target, Guid systemUserId, CancellationToken cancellationToken)
+        => Session(target).GetUserPrivilegeNamesAsync(systemUserId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<SecureSetupOrganizationSettings> ReadOrganizationSettingsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken)
+        => Session(target).ReadOrganizationSettingsAsync(cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<Guid> CreateRoleWithIsInheritedAsync(SecureRecordSetupTarget target, Guid businessUnitId, string name, string description, int isInherited, CancellationToken cancellationToken)
+        => Session(target).CreateRoleWithIsInheritedAsync(businessUnitId, name, description, isInherited, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task SetRoleIsInheritedAsync(SecureRecordSetupTarget target, Guid roleId, int isInherited, CancellationToken cancellationToken)
+        => Session(target).SetRoleIsInheritedAsync(roleId, isInherited, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task AddPrivilegesAsync(SecureRecordSetupTarget target, Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, string depth, CancellationToken cancellationToken)
+        => Session(target).AddPrivilegesAsync(roleId, businessUnitId, privileges, depth, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task WriteOrgDbOrgSettingsAsync(SecureRecordSetupTarget target, Guid organizationId, string orgDbOrgSettings, CancellationToken cancellationToken)
+        => Session(target).WriteOrgDbOrgSettingsAsync(organizationId, orgDbOrgSettings, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupRole>> ListRoleCopiesAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken)
+        => Session(target).ListRoleCopiesAsync(rootRoleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task RemoveTeamMembersAsync(SecureRecordSetupTarget target, Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken cancellationToken)
+        => Session(target).RemoveTeamMembersAsync(teamId, userIds, cancellationToken);
 }
 
 /// <summary>
@@ -376,6 +464,42 @@ internal sealed class SecureRecordSetupWebApi
                 $"Reading role '{name}'", ct).ConfigureAwait(false))
             .Select(Role).ToArray();
 
+    internal async Task<IReadOnlyList<SecureSetupRole>> FindRoleCopiesAsync(string name, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"roles?$filter=name eq '{Literal(name)}'" +
+                "&$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value",
+                $"Reading every copy of role '{name}'", ct).ConfigureAwait(false))
+            .Select(Role).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupRoleUser>> ListRoleUsersAsync(Guid roleId, CancellationToken ct)
+        => (await GetAllValuesAsync($"roles({roleId})/systemuserroles_association?$select=systemuserid,applicationid",
+                "Reading the role's users", ct).ConfigureAwait(false))
+            .Select(r => new SecureSetupRoleUser(Id(r, "systemuserid"), OptionalId(r, "applicationid"))).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupRole>> ListUserRolesAsync(Guid systemUserId, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"systemusers({systemUserId})/systemuserroles_association?$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value",
+                "Reading the user's roles", ct).ConfigureAwait(false))
+            .Select(Role).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupTeam>> ListUserTeamsAsync(Guid systemUserId, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"systemusers({systemUserId})/teammembership_association?$select=teamid,name,_businessunitid_value,isdefault",
+                "Reading the user's teams", ct).ConfigureAwait(false))
+            .Select(Team).ToArray();
+
+    internal async Task<IReadOnlyList<Guid>> ListUserProfilesAsync(Guid systemUserId, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"systemusers({systemUserId})/systemuserprofiles_association?$select=fieldsecurityprofileid",
+                "Reading the user's field-security profiles", ct).ConfigureAwait(false))
+            .Select(r => Id(r, "fieldsecurityprofileid")).ToArray();
+
+    internal async Task<IReadOnlyList<Guid>> ListTeamProfilesAsync(Guid teamId, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"teams({teamId})/teamprofiles_association?$select=fieldsecurityprofileid",
+                "Reading the team's field-security profiles", ct).ConfigureAwait(false))
+            .Select(r => Id(r, "fieldsecurityprofileid")).ToArray();
+
     internal async Task<IReadOnlyList<SecureSetupRole>> ListTeamRolesAsync(Guid teamId, CancellationToken ct)
         => (await GetAllValuesAsync(
                 $"teams({teamId})/teamroles_association?$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value",
@@ -463,6 +587,37 @@ internal sealed class SecureRecordSetupWebApi
         return document.RootElement.TryGetProperty("IsSecured", out var secured) && secured.ValueKind == JsonValueKind.True;
     }
 
+    /// <summary>
+    /// <c>IsAuditEnabled</c> and <c>IsValidForAdvancedFind</c> are managed properties (<c>{"Value":false,"CanBeChanged":..}</c>); the
+    /// <c>Value</c> is read. A property that is missing or not a boolean throws: an unreadable answer is never "off".
+    /// </summary>
+    internal async Task<SecureSetupAttributeExposure?> GetAttributeExposureAsync(string tableLogicalName, string attributeLogicalName, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get,
+            $"EntityDefinitions(LogicalName='{Literal(tableLogicalName)}')/Attributes(LogicalName='{Literal(attributeLogicalName)}')?$select=IsAuditEnabled,IsValidForAdvancedFind",
+            null, ct).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        EnsureSuccess(response, $"Reading the audit and Advanced Find settings of {tableLogicalName}.{attributeLogicalName}");
+        using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
+        return new SecureSetupAttributeExposure(
+            ManagedBoolean(document.RootElement, "IsAuditEnabled", tableLogicalName, attributeLogicalName),
+            ManagedBoolean(document.RootElement, "IsValidForAdvancedFind", tableLogicalName, attributeLogicalName));
+    }
+
+    private static bool ManagedBoolean(JsonElement attribute, string property, string table, string column)
+    {
+        if (attribute.TryGetProperty(property, out var managed) && managed.ValueKind == JsonValueKind.Object
+            && managed.TryGetProperty("Value", out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+        {
+            return value.GetBoolean();
+        }
+        throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
+            $"The attribute metadata of {table}.{column} carries no readable {property} value.");
+    }
+
     internal async Task<SecureSetupTableIdentity> GetTableIdentityAsync(string tableLogicalName, CancellationToken ct)
     {
         using var response = await SendAsync(HttpMethod.Get,
@@ -484,6 +639,76 @@ internal sealed class SecureRecordSetupWebApi
         => (await GetValuesAsync($"{table.EntitySetName}?$filter={attributeLogicalName} eq null&$select={table.PrimaryIdAttribute}&$top={top}",
                 $"Reading {table.LogicalName} rows with {attributeLogicalName} NULL", ct).ConfigureAwait(false))
             .Select(r => Id(r, table.PrimaryIdAttribute)).ToArray();
+
+    // #2429 (H7c) — the reads scripts/Set-CustomerOwnerTeams.ps1 makes that H7b does not (every page: fail closed).
+
+    internal async Task<IReadOnlyList<SecureSetupTypedTeam>> FindTeamsByNameAsync(string name, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"teams?$filter=name eq '{Literal(name)}'&$select=teamid,name,teamtype,isdefault,_businessunitid_value",
+                $"Reading the teams named '{name}'", ct).ConfigureAwait(false))
+            .Select(TypedTeam).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupBusinessUnit>> ListBusinessUnitsAsync(CancellationToken ct)
+        => (await GetAllValuesAsync("businessunits?$select=businessunitid,name,_parentbusinessunitid_value",
+                "Reading the business units", ct).ConfigureAwait(false))
+            .Select(BusinessUnit).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupBusinessUnit>> FindAllBusinessUnitsByNameAsync(string name, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"businessunits?$filter=name eq '{Literal(name)}'&$select=businessunitid,name,_parentbusinessunitid_value",
+                $"Reading every business unit named '{name}'", ct).ConfigureAwait(false))
+            .Select(BusinessUnit).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupTeam>> ListRoleTeamsAsync(Guid roleId, CancellationToken ct)
+        => (await GetAllValuesAsync($"roles({roleId})/teamroles_association?$select=teamid,name,_businessunitid_value,isdefault",
+                "Reading the role's teams and their business units", ct).ConfigureAwait(false))
+            .Select(Team).ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupRoleInheritance>> ListRoleInheritanceAsync(Guid rootRoleId, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"roles?$filter=roleid eq {rootRoleId} or _parentrootroleid_value eq {rootRoleId}&$select=roleid,isinherited,_businessunitid_value",
+                "Reading the role's copies and their isinherited", ct).ConfigureAwait(false))
+            .Select(r => new SecureSetupRoleInheritance(Id(r, "roleid"), Id(r, "_businessunitid_value"), OptionalInt(r, "isinherited")))
+            .ToArray();
+
+    internal async Task<IReadOnlyList<SecureSetupRoleHolder>> ListRoleUserHomesAsync(Guid roleId, CancellationToken ct)
+        => (await GetAllValuesAsync($"roles({roleId})/systemuserroles_association?$select=systemuserid,_businessunitid_value",
+                "Reading the role's users and their business units", ct).ConfigureAwait(false))
+            .Select(r => new SecureSetupRoleHolder(Id(r, "systemuserid"), OptionalId(r, "_businessunitid_value"))).ToArray();
+
+    internal async Task<IReadOnlyList<string>> GetUserPrivilegeNamesAsync(Guid systemUserId, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get, $"systemusers({systemUserId})/Microsoft.Dynamics.CRM.RetrieveUserPrivileges()", null, ct)
+            .ConfigureAwait(false);
+        EnsureSuccess(response, "Reading the user's privileges");
+        using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
+        if (!document.RootElement.TryGetProperty("RolePrivileges", out var privileges) || privileges.ValueKind != JsonValueKind.Array)
+        {
+            throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
+                "RetrieveUserPrivileges returned no RolePrivileges array.");
+        }
+        return privileges.EnumerateArray().Select(p => Text(p, "PrivilegeName") ?? string.Empty).ToArray();
+    }
+
+    internal async Task<SecureSetupOrganizationSettings> ReadOrganizationSettingsAsync(CancellationToken ct)
+    {
+        var rows = await GetValuesAsync("organizations?$select=organizationid,name,orgdborgsettings", "Reading the organization", ct)
+            .ConfigureAwait(false);
+        if (rows.Count != 1)
+        {
+            throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
+                $"Reading the organization returned {rows.Count} rows (expected one).");
+        }
+        return new SecureSetupOrganizationSettings(Id(rows[0], "organizationid"), Text(rows[0], "name") ?? string.Empty,
+            Text(rows[0], "orgdborgsettings"));
+    }
+
+    internal async Task<IReadOnlyList<SecureSetupRole>> ListRoleCopiesAsync(Guid rootRoleId, CancellationToken ct)
+        => (await GetAllValuesAsync(
+                $"roles?$filter=_parentrootroleid_value eq {rootRoleId}" +
+                "&$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value",
+                "Reading the role's copies", ct).ConfigureAwait(false))
+            .Select(Role).ToArray();
 
     // ------------------------------------------------------------ writes
 
@@ -511,13 +736,33 @@ internal sealed class SecureRecordSetupWebApi
             ["description"] = description,
         }, $"Creating role '{name}'", ct);
 
+    internal Task<Guid> CreateRoleWithIsInheritedAsync(Guid businessUnitId, string name, string description, int isInherited, CancellationToken ct)
+        => CreateAsync("roles", new Dictionary<string, object?>
+        {
+            ["name"] = name,
+            ["businessunitid@odata.bind"] = $"/businessunits({businessUnitId})",
+            ["isinherited"] = isInherited,
+            ["description"] = description,
+        }, $"Creating role '{name}'", ct);
+
+    internal Task SetRoleIsInheritedAsync(Guid roleId, int isInherited, CancellationToken ct)
+        => WriteAsync(HttpMethod.Patch, $"roles({roleId})", new Dictionary<string, object?> { ["isinherited"] = isInherited },
+            "Setting the role's isinherited", ct, ifMatchAny: true);
+
+    internal Task WriteOrgDbOrgSettingsAsync(Guid organizationId, string orgDbOrgSettings, CancellationToken ct)
+        => WriteAsync(HttpMethod.Patch, $"organizations({organizationId})", new Dictionary<string, object?> { ["orgdborgsettings"] = orgDbOrgSettings },
+            "Writing the organization's orgdborgsettings", ct, ifMatchAny: true);
+
     internal Task AddBasicPrivilegesAsync(Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, CancellationToken ct)
+        => AddPrivilegesAsync(roleId, businessUnitId, privileges, SecureRecordSetupProcedure.BasicDepth, ct);
+
+    internal Task AddPrivilegesAsync(Guid roleId, Guid businessUnitId, IReadOnlyList<SecureSetupPrivilege> privileges, string depth, CancellationToken ct)
         => WriteAsync(HttpMethod.Post, $"roles({roleId})/Microsoft.Dynamics.CRM.AddPrivilegesRole", new Dictionary<string, object?>
         {
             ["Privileges"] = privileges.Select(p => new Dictionary<string, object?>
             {
                 ["@odata.type"] = "Microsoft.Dynamics.CRM.RolePrivilege",
-                ["Depth"] = SecureRecordSetupProcedure.BasicDepth,
+                ["Depth"] = depth,
                 ["PrivilegeId"] = p.Id,
                 ["PrivilegeName"] = p.Name,
                 ["BusinessUnitId"] = businessUnitId,
@@ -538,6 +783,10 @@ internal sealed class SecureRecordSetupWebApi
     internal Task AssociateTeamRoleAsync(Guid teamId, Guid roleId, CancellationToken ct)
         => WriteAsync(HttpMethod.Post, $"teams({teamId})/teamroles_association/$ref", Reference("roles", roleId), "Giving the team the role", ct);
 
+    internal Task AssociateUserRoleAsync(Guid systemUserId, Guid roleId, CancellationToken ct)
+        => WriteAsync(HttpMethod.Post, $"systemusers({systemUserId})/systemuserroles_association/$ref", Reference("roles", roleId),
+            "Giving the user the role", ct);
+
     internal Task DisassociateTeamRoleAsync(Guid teamId, Guid roleId, CancellationToken ct)
         => WriteAsync(HttpMethod.Delete, $"teams({teamId})/teamroles_association({roleId})/$ref", null, "Taking the role from the team", ct);
 
@@ -552,6 +801,16 @@ internal sealed class SecureRecordSetupWebApi
     internal Task SetColumnFalseAsync(SecureSetupTableIdentity table, Guid rowId, string attributeLogicalName, CancellationToken ct)
         => WriteAsync(HttpMethod.Patch, $"{table.EntitySetName}({rowId})", new Dictionary<string, object?> { [attributeLogicalName] = false },
             $"Setting {table.LogicalName}.{attributeLogicalName}", ct, ifMatchAny: true);
+
+    internal Task RemoveTeamMembersAsync(Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken ct)
+        => WriteAsync(HttpMethod.Post, $"teams({teamId})/Microsoft.Dynamics.CRM.RemoveMembersTeam", new Dictionary<string, object?>
+        {
+            ["Members"] = userIds.Select(id => new Dictionary<string, object?>
+            {
+                ["@odata.type"] = "Microsoft.Dynamics.CRM.systemuser",
+                ["systemuserid"] = id,
+            }).ToArray(),
+        }, "RemoveMembersTeam", ct);
 
     // ------------------------------------------------------------ plumbing
 
@@ -692,6 +951,12 @@ internal sealed class SecureRecordSetupWebApi
         => new(Id(e, "teamid"), Text(e, "name") ?? string.Empty, Id(e, "_businessunitid_value"),
             e.TryGetProperty("isdefault", out var d) && d.ValueKind == JsonValueKind.True);
 
+    /// <summary>#2429 (H7c): a missing or non-numeric teamtype reads as -1, never as 0 (Owner) — fail closed.</summary>
+    private static SecureSetupTypedTeam TypedTeam(JsonElement e)
+        => new(Id(e, "teamid"), Text(e, "name") ?? string.Empty, Id(e, "_businessunitid_value"),
+            e.TryGetProperty("isdefault", out var d) && d.ValueKind == JsonValueKind.True,
+            e.TryGetProperty("teamtype", out var type) && type.ValueKind == JsonValueKind.Number && type.TryGetInt32(out var value) ? value : -1);
+
     private static SecureSetupRole Role(JsonElement e)
         => new(Id(e, "roleid"), Text(e, "name") ?? string.Empty, Id(e, "_businessunitid_value"), OptionalId(e, "_parentrootroleid_value"),
             OptionalId(e, "_roletemplateid_value"));
@@ -701,6 +966,10 @@ internal sealed class SecureRecordSetupWebApi
 
     private static int Int(JsonElement e, string property)
         => e.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : 0;
+
+    /// <summary>#2429 (H7c): a whole-number column, or null when the row carries none (never read as 0: fail closed).</summary>
+    private static int? OptionalInt(JsonElement e, string property)
+        => e.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
 
     private static Guid Id(JsonElement e, string property)
         => OptionalId(e, property)
