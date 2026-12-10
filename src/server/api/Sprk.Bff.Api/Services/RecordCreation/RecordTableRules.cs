@@ -531,6 +531,22 @@ internal static partial class RecordTableRules
             MappingExclusion = OntologyContentIsNotMapped,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── The job and run record: written only by its typed writers (uac-r2 access review of spaarke-rules-engine-r1 task 401) ──────────
+        // A sprk_processingjob row is an Office job (types 0-6), an intake run (7), an onboarding stage run (8) or a rules run (9). Each has a
+        // typed writer that sends its rows through IGenericEntityService / IProcessingJobService (OfficeJobStatusService, the Office workers,
+        // IntakeRunStore, RunRecorder, OnboardingStageRunCreator), none of which asks a generic refusal. The generic update paths take the
+        // table and id from caller, model or playbook configuration, and a system-started playbook run (PlaybookSchedulerJob, AppOnlyAnalysisService,
+        // InsightsOrchestrator) reaches them app-only; an app-only write there resets modifiedby to the BFF user, which would defeat the rules run
+        // row's identity check (RunRecorder.IntegrityOf: created and last modified by the BFF app user). So every generic create, update and delete
+        // of the table is refused (CreatedOnlyByItsWriter), for every identity. Nothing else about the table is declared: it is not mapped, owned or
+        // repaired here (the repair pass skips a writer-only table).
+        new RecordTableRule
+        {
+            Table = "sprk_processingjob",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =

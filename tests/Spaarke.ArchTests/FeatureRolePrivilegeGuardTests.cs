@@ -1603,6 +1603,15 @@ public class FeatureRolePrivilegeGuardTests
         // Owner-ruled, ontology D-160/D-162 and D-204, reaffirmed 2026-11-05 (designated cleanup role).
         (OntologyAdmin, "prvDeletesprk_BudgetRevision", "Deep"),
         (OntologyAdmin, "prvWritesprk_BudgetRevision", "Deep"),
+        // OPEN, NOT RULED (uac-r2 access review of spaarke-rules-engine-r1 task 401): sprk_processingjob became writer-only, and the Office Add In
+        // User role still holds these four from the Office integration (Spaarke Office Add In User.xml). Every typed writer of the table
+        // (Office job store, intake run store, rules run recorder) writes app-only, so nothing in the BFF needs them; removing them is a LIVE role
+        // change (scripts/Set-FeatureRolePrivileges.ps1 -Remove, then the role file) that the owner and uac-r2 decide: uac-r2 PR #4025 removes them. Until then they are
+        // listed here so the debt stays visible and cannot deepen; delete these four entries WITH the removal (the ratchet fails stale otherwise).
+        (Office, "prvCreatesprk_ProcessingJob", "Basic"),
+        (Office, "prvDeletesprk_ProcessingJob", "Basic"),
+        (Office, "prvSharesprk_ProcessingJob", "Basic"),
+        (Office, "prvWritesprk_ProcessingJob", "Basic"),
     ];
 
     /// <summary>The gap of the config's removals for this section (<c>scripts/Set-FeatureRolePrivileges.ps1 -Remove -Gap ISS028</c>).</summary>

@@ -311,7 +311,23 @@ public class RecordTableRulesTests
     public void CreatedOnlyByItsWriter_IsTheThreeOntologyWriterTables_AndTheInvoiceCorrection()
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob");
+    }
+
+    [Fact]
+    public void ProcessingJob_IsWriterOnly_SoEveryGenericCreateUpdateAndDeleteIsRefused()
+    {
+        // uac-r2 access review of spaarke-rules-engine-r1 task 401: a system-started playbook run reaches the generic update paths with the
+        // table and id from its config; an app-only write there resets modifiedby to the BFF user and would defeat the rules run row's identity
+        // check. The typed writers (Office job store, intake run store, rules run recorder) never use these paths.
+        var rule = RecordTableRules.Get("sprk_processingjob");
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.GenericCreateRefused.Should().BeTrue();
+
+        RecordTableRules.RefuseWriterOnlyTableUpdate(" SPRK_ProcessingJob ")!.RefusalCode
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        RecordTableRules.RefuseWriterOnlyTableDelete("sprk_processingjob")!.RefusalCode
+            .Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
     }
 
     [Fact]
@@ -321,7 +337,7 @@ public class RecordTableRulesTests
         // ebilling-r1 DEF-061: and a Procedure Version, which only ProcedureService creates (registered for its writer-only publish stamp).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table).Should().Equal("sprk_billingevent", "sprk_procedureversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_billingevent", "sprk_procedureversion");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_billingevent", "sprk_procedureversion");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");

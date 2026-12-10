@@ -4,7 +4,7 @@ Status: built and tested. Not committed (the main session commits by path). The 
 
 ## What it does
 
-`rules.evaluate` (ADR-004 `IJobHandler`, `EvaluateActionJobHandler`) evaluates one Action of one right with the applied release and records the run in one `sprk_processingjob` row (job type `RulesEvaluation = 8`, `RunRecorder`). Flow: payload (ids only) -> read the Action row (`sprk_eventtypecode`, `sprk_basedate`) -> `RunRecorder.StartAsync` (deterministic run id, owner from `IRecordOwnershipResolver` over the Action) -> facts (`IFactResolver`, `FactCaller.ForBackgroundRun()`) -> `RuleStore.LoadCurrentAsync("environment", "none")` -> `Evaluator.Evaluate` (all rules of the release, `Catalog` set) -> plan hash + canonical plan + compact diagnostics -> `IPlanExecutor` (null until task 402) -> `FinishAsync` (terminal status last).
+`rules.evaluate` (ADR-004 `IJobHandler`, `EvaluateActionJobHandler`) evaluates one Action of one right with the applied release and records the run in one `sprk_processingjob` row (job type `RulesEvaluation = 9`, `RunRecorder`; 8 is the onboarding stage run). Flow: payload (ids only) -> read the Action row (`sprk_eventtypecode`, `sprk_basedate`) -> `RunRecorder.StartAsync` (deterministic run id, owner from `IRecordOwnershipResolver` over the Action) -> facts (`IFactResolver`, `FactCaller.ForBackgroundRun()`) -> `RuleStore.LoadCurrentAsync("environment", "none")` -> `Evaluator.Evaluate` (all rules of the release, `Catalog` set) -> plan hash + canonical plan + compact diagnostics -> `IPlanExecutor` (null until task 402) -> `FinishAsync` (terminal status last).
 
 ## Placement and section 11 (BFF hygiene)
 
@@ -29,12 +29,12 @@ Status: built and tested. Not committed (the main session commits by path). The 
 
 ## Shared-file edits (minimal; list in the report)
 
-- `src/server/api/Sprk.Bff.Api/Models/ProcessingJob.cs`: `ProcessingJobType.RulesEvaluation = 8`.
+- `src/server/api/Sprk.Bff.Api/Models/ProcessingJob.cs`: `ProcessingJobType.RulesEvaluation = 9`.
 - `tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs`: entries for `RunRecorder.cs` (census, owner write, person-less writer) - see the report for exact lines.
 
 ## Hand-offs
 
-- **Task 700 / main session (schema dependency, blocks the first run):** `sprk_jobtype` has options 0-7 only. Add option value **8 "Rules evaluation"** to `sprk_processingjob.sprk_jobtype` before any run is written (a create with an unknown option value fails). All other columns exist. Also set `Rules:Facts:FixtureDirectory` (Development/Testing) and decide the DEV fact source: a deployed environment is not Development/Testing, so the selector refuses to be built there until `Rules:Facts:IpAdapterEnabled=true` with a real `IIpFactSource` (IP 061) exists; until then runs end Failed `rules.facts.not_configured` (other job types are unaffected). **Owner decision for the DEV vertical slice:** either set the environment name/flag for the slice, or wait for IP 061.
+- **Task 700 / main session (schema dependency, blocks the first run):** `sprk_jobtype` had options 0-7 when this was written (8 "Onboarding stage" has since landed on DEV). Add option value **9 "Rules evaluation"** (8 is "Onboarding stage", already on DEV) to `sprk_processingjob.sprk_jobtype` before any run is written (a create with an unknown option value fails). All other columns exist. Also set `Rules:Facts:FixtureDirectory` (Development/Testing) and decide the DEV fact source: a deployed environment is not Development/Testing, so the selector refuses to be built there until `Rules:Facts:IpAdapterEnabled=true` with a real `IIpFactSource` (IP 061) exists; until then runs end Failed `rules.facts.not_configured` (other job types are unaffected). **Owner decision for the DEV vertical slice:** either set the environment name/flag for the slice, or wait for IP 061.
 - **Task 402:** register the real `IPlanExecutor` after `AddEvaluation`. The job calls it once per delivery of a non-complete run; it must be idempotent (atomic claims). A run completed while `NotExecuted` is not re-run by this job (decide the re-drive policy: a new `PassKey`, or clear the run).
 - **Task 403:** supplies open blocks (`OpenBlocks = []` today, one line in the handler), so remedy/close rules need it.
 - **Task 418:** supplies the real settings version in place of `UnversionedSettings` (`SettingsVersionOf`).
@@ -62,7 +62,7 @@ Known limits (K-class, for the independent pass or the owner):
 - **K** Two truly concurrent deliveries of the same run both evaluate and both call the executor; safety there is task 402's atomic claims, not this job.
 - **K** A run completed as "facts unavailable" is Completed and is not re-run by a redelivery; recalculate with a new `PassKey`. Likewise a run completed `NotExecuted` (null executor).
 - **K** The payload's `RightId` is trusted from the producer (the run is owned over the Action, the facts are about the payload's right); IP 050 should verify the Action's right equals it.
-- **K** `ProcessAsync` for a run row whose id exists but is not job type 8 throws (reported as Failure each delivery until dead-lettered); cannot occur with a deterministic name-based id except by hand.
+- **K** `ProcessAsync` for a run row whose id exists but is not job type 9 throws (reported as Failure each delivery until dead-lettered); cannot occur with a deterministic name-based id except by hand.
 
 ## Review fixes (adversarial review of 60f1b380b0)
 
@@ -75,7 +75,7 @@ Known limits (K-class, for the independent pass or the owner):
 
 ## Access review F1 (uac-r2): the run row is not trusted
 
-**Threat.** Run rows (`sprk_processingjob`, job type 8) are owned by the source Action's team, and "Spaarke Office Add In User" grants Create, Read, Write, Delete and Share at Basic depth on that table. The run id is predictable (`RunIdFor`: Action + right + pass key). A team member could (a) pre-create the run as Completed, (b) edit `asOf`/`evaluatedAt` on an open or Failed run, (c) edit `runId` so the job wrote its result onto another run, or (d) delete the row.
+**Threat.** Run rows (`sprk_processingjob`, job type 9) are owned by the source Action's team, and "Spaarke Office Add In User" grants Create, Read, Write, Delete and Share at Basic depth on that table. The run id is predictable (`RunIdFor`: Action + right + pass key). A team member could (a) pre-create the run as Completed, (b) edit `asOf`/`evaluatedAt` on an open or Failed run, (c) edit `runId` so the job wrote its result onto another run, or (d) delete the row.
 
 **Fix.**
 - **The payload is trusted; the row is not.** `RunRecorder.Verify` runs on every stored run `StartAsync`/`ResumeAsync` takes up (and in `ActionGoneAsync`). It refuses the run unless all of these hold:
@@ -103,4 +103,6 @@ Known limits (K-class, for the independent pass or the owner):
 - **K** Anyone with Create on the table can block an evaluation by creating a row at the predicted id. The run is marked Failed and Poisoned for good, and the row stays the creator's. This fails closed. An HMAC run id or delete-and-recreate would lift it.
 - **K** Deleting the row moves `asOf`/`evaluatedAt` forward to the re-creating delivery's date when the payload names no `AsOfDate`. The only producer, `CompletionActionEnqueuer`, names none; stamping `AsOfDate` when it is wired closes this.
 - **K** `evaluatedAt` is not in the payload. It is protected by provenance and a parse check, not compared. The stored `FamilyId` is not compared either; it is not part of the run id, and the job uses the payload's.
-- **K** Generic app-only update paths (`UpdateRecordActionCore`, the playbook output mapping) do not refuse `sprk_processingjob`. An app-only write there would re-stamp `modifiedby`. No path a team member can reach was found. Registering the table writer-only in `RecordTableRules` would close it (defence in depth; not done here).
+- **K** Generic app-only update paths (`UpdateRecordActionCore`, the playbook output mapping) do not refuse `sprk_processingjob`. An app-only write there would re-stamp `modifiedby`. No path a team member can reach was found. CLOSED (uac-r2 access review, follow-up): `sprk_processingjob` is registered writer-only in `RecordTableRules` (`CreatedOnlyByItsWriter`), so `RefuseWriterOnlyTableUpdate` refuses it on the node executor, `DataverseUpdateHandler`, `UpdateRecordActionCore`, the chat update tool and the field-mapping push, app-only included; a generic create and delete are refused too. The typed writers (Office job store and workers, `IntakeRunStore`, `RunRecorder`) write through `IProcessingJobService` or `IGenericEntityService` and are pinned by `WriterOnlyTablesWritersGuardTests`.
+- **K** A deleted COMPLETED run row leaves Undo Pending for good. `UndoService` answers Pending while the row is gone, and the job never re-creates a row for a completion that already finished (the redelivery that would re-create it does not happen), so nothing returns it to Ready. This fails closed (no undo of an unverifiable run); recovery is an operator re-running the evaluation with a new `PassKey`.
+- **K** The permanent tamper block has no operator surface. A run marked `rules.run.tampered` is Failed and Poisoned for good, and the only signal is the log: `RunRefused`, event 50508, at Error level (`EvaluateActionJobHandler`). There is no admin list, alert or reset; an operator finds it by that log event or by querying the run row's error code.

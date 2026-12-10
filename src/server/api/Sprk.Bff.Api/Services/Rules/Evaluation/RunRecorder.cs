@@ -93,7 +93,7 @@ public sealed class RulesRunOwnerRefusedException(Guid runId, string refusalCode
 /// makes a second one.
 /// </summary>
 /// <remarks>
-/// <para><b>Columns used, none overloaded.</b> <c>sprk_name</c> (ids only), <c>sprk_jobtype</c> (8), <c>sprk_status</c>, <c>sprk_starteddate</c>,
+/// <para><b>Columns used, none overloaded.</b> <c>sprk_name</c> (ids only), <c>sprk_jobtype</c> (9), <c>sprk_status</c>, <c>sprk_starteddate</c>,
 /// <c>sprk_completeddate</c>, <c>sprk_progress</c>, <c>sprk_correlationid</c>, <c>sprk_idempotencykey</c>, <c>sprk_errorcode</c>,
 /// <c>sprk_payload</c> (the ids the job carried) and <c>sprk_result</c> (the run's own JSON document, <see cref="RulesRunState"/>: release,
 /// settings version, plan hash and plan, diagnostics, execution). The run records no initiator: the actor is the rules engine, never a

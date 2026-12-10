@@ -205,7 +205,7 @@ public sealed class UndoServiceTests
         new(_dataverse.Object, new RunRecorder(_runRows.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
             NullLogger<UndoService>.Instance);
 
-    /// <summary>The completion's run row as the job writes it (job type 8, the run document, the application as creator and modifier).</summary>
+    /// <summary>The completion's run row as the job writes it (job type 9, the run document, the application as creator and modifier).</summary>
     private static Entity RunRow(RulesRunStatus status, Guid? createdBy = null, Guid? modifiedBy = null, Guid? stateRunId = null, string? errorCode = null)
     {
         var state = new RulesRunState
