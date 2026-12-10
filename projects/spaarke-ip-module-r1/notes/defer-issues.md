@@ -17,7 +17,7 @@
 | DEF-11 | Atomic family + right create (E2) not built; needs a decision on deciding a right over a family not yet created (task 030) | to file | OPEN: owner decision; option (c) compensation stands meanwhile |
 | DEF-12 | Field security on the family's and right's access columns not applied in dev (task 030) | to file | OPEN: task 046, then a uac-r2-agreed lock-script extension; before task 031 |
 | DEF-13 | Core User linking ratchet and AccessPermissionTablesGuard fail until the IP tables are in SpaarkeMaster (task 030) | [#3954](https://github.com/spaarke-dev/spaarke/issues/3954) | OPEN: task 046 (same cause as DEF-4) |
-| DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | PLANNED: task 032 |
+| DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 
@@ -231,6 +231,10 @@ Same cause as DEF-4; tracked under [#3954](https://github.com/spaarke-dev/spaark
 ## DEF-14 — Storage under a family or right; documents regarding a right
 
 **Update 2026-12-09 (task 032):** options and recommendation in `notes/task-032-storage-proposal.md` (1a: the family's business-unit container now; 2b: a secure family's own container with task 031). Sent to uac-r2 first, then the owner.
+
+**Update 2026-12-09 (task 032c, branch `ip-r1/task-032c`):** option 1a implemented (owner decision, `decisions.md` 2026-12-09; uac-r2 conditions (a)-(d)). An ordinary family is an ordinary root in `RecordContainerResolver`: it resolves to its own business unit's container, and rows under it resolve exactly as rows under an ordinary matter. A secure family or right is refused (`container_ip_secure_family_not_supported`) until 2b. Evidence and tests: `notes/task-032c-notes.md`. 2b stays open, with task 031 and DEF-12.
+
+**Release-notes line (uac-r2 condition (c)):** "IP families store their files the same way as ordinary matters: in the family's business-unit SharePoint Embedded container. An ethical wall on an IP family restricts the family's records in Spaarke (Dataverse and the BFF), but it does not restrict file access inside that business-unit container. File-level isolation for a family needs a secure family with its own container, which is not available in this release."
 
 **Found**: 2026-12-08, task 030. **GitHub Issue**: to be filed by the main session.
 
