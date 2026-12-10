@@ -1,44 +1,52 @@
-> **ACTIVE 2026-12-10: task 404** (UpdateField allow-list, trust order, held changes + 403 hand-offs: sprk_duedate via EventStateColumns, CloseTask, undo cancel write, OwnedSets row). FULL, opus/high. U-05 ANSWERED: Option A + admin Never/Auto (Auto never over Human). Delegated in two sequential implementer parts (both touch EngineEventWriter): part 1 = Events hand-offs, part 2 = Fields. DEV: full release imported 11:18Z; smoke 5/5 at 13:55Z; SyntheticPortfolio settings set.
+# Current task: spaarke-rules-engine-r1
 
-# Current task — spaarke-rules-engine-r1
-
-> State, not history. Last checkpoint: 2026-12-09 evening (context at 85%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (tracks origin). Registered: Project Issue **#3932** under Epic #535. **Draft PR #3971** (owner said "Open draft PR"), bound to this session, **Auto-fix ON** (owner said "Turn on Auto-fix"): fix CI failures / conflicts / review comments on `<ci-monitor-event>` without asking; merge base in on conflicts (never rebase/force-push); never merge the PR. After the restart, re-check that the PR is still bound and Auto-fix is still on (`mcp__ccd_pr__get_status`).
-
-> **Owner direction 2026-12-09 (latest, overrides the earlier phase plan where they differ):** (1) use the FULL migrated rule set — promote every migrated draft, all jurisdictions, into a release the engine runs (gaps flagged; unverified rules run with a warning, not held back) — new task 213; (2) get the end-to-end process working on DEV directly via a thin vertical slice instead of waiting for the full Phase 1 PR/CI gates: 301, 305, 401 → 402 → 403 → 700 schema on DEV → slice BFF to DEV (via the uac-r2 gate session) → import the full release → smoke test. Each live DEV step still gets the owner's OK. Content split to a private repo was REVERSED: everything stays in spaarke, pushed as before. Auto-fix stays on for PR #3971.
+> State, not history. Checkpoint 2026-12-10 (context at 86%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed (HEAD 220776da94). Draft PR #3971 has Auto-fix ON: fix CI and conflicts without asking, merge the base in, never rebase, force-push or merge the PR. The previous version of this file is archived at notes/handoff-history/current-task-2026-12-10-pre-421.md.
 
 ## Quick recovery
 
 | Field | Value |
 |---|---|
-| Activity | `/project-pipeline` Step 5 — executing waves autonomously (owner: "run autonomous as much as you can unless you have an issue or dependency") |
-| Done | Through 403; Q-301-1 picker filter (0c8d1b8223); DEV synthetic IP portfolio (6abc01dab9); master merged 4bb002d177 (#4009 single event-state owner, merged + live on DEV in candidate 71); #4009 guard extended to engine stamps (1c20f6b0b2, ArchTests 3185/3185). **DEV applied with owner OK 2026-12-09:** task 700 steps 1–6 (event, policy-store, simulation+storedfile, event-type schemas; sprk_jobtype option 9; rules-files container + role) — notes/task-700-dev-apply-plan.md |
-| Running | **uac-r2 F1 fix agent** (opus): run-row tampering on sprk_processingjob type 9 — take RunId/ActionEventId/RightId/PassKey/asOf from payload, refuse createdby != app user, modifiedby != app user → Failed rules.run.tampered, UndoService treats foreign/tampered run as not complete, deleted row handled; keep CompletionActionEnqueuer without caller; known limits into notes/task-401. On report: commit by path, send SHA to uac-r2 |
-| Next action | DEV server deploy is owned by uac-r2 (session local_54acf7b0…): owner gives, IN uac-r2's session, the go for candidate 72, then build+deploy go for 73 = 72 + our branch (incl. the F1 fix — required before the smoke test enqueues rules.evaluate), then owner sets Rules__Facts__SyntheticPortfolio__Enabled=true and __AllowedEnvironmentUrls__0=https://spaarkedev1.crm.dynamics.com. uac-r2 access-reviewed 210/213/401/synthetic/305/402/403/Q-301-1: OK. Then ask owner: import 2027.Q1-full-draft (POST /api/rules/releases, SystemAdmin) + the two event-type view filters on DEV, then smoke test (synthetic Actions per notes/dev-synthetic-portfolio.md). Merge gates for PR #3971: SpaarkeMaster export (700 step 10) IN #3971; option-9 -Verify before every BFF deploy (provisioning-r1). ACME held by provisioning-r1 until it imports that SpaarkeMaster |
-| Merge note | When merging master after uac-r2 PR #4025 lands: delete the four "OPEN, NOT RULED" Office sprk_ProcessingJob entries in tests/Spaarke.ArchTests/FeatureRolePrivilegeGuardTests.cs IN THAT MERGE COMMIT (else the ratchet fails stale). If #3971 lands first, uac-r2 deletes them in #4025. F1 fix a89ec50c9a + writer-only 1cf9e2560e both ACCEPTED by uac-r2; candidate 73 = 72 + branch @1cf9e2560e awaiting owner build go in uac-r2 |
-| Blocked (owner) | 006 (U-10), 015, 211 (U-13). Open: Q-301-2, Q-302-1, Q-303-1..4, Q-304-2, Q-305-2/3, Q-402-1..3, Q-403-1/2, Q-507-1/2, Q-512-1..7, R4c-7. Pester 5.7.1 Pester.ps1 in owner's OneDrive was overwritten+reconstructed (owner told) |
-| Dispatch rules | Agents run `task-execute`; never commit / TASK-INDEX / current-task / `.claude/` / `Spaarke.sln`. Main session: commit BY PATH with PATH prefixed `C:\code_files\spaarke\node_modules\.bin`; if the index shows pre-format copies ("MM"), `git restore --staged -- <paths>` and check `git diff --ignore-cr-at-eol --stat`. Mark ✅ in TASK-INDEX + POML status; `scripts/check-task-status-drift.ps1 -Project spaarke-rules-engine-r1`; fold hand-offs with scratchpad `fold-*.ps1` (`Add-Hand`, head copied from `fold-fixD.ps1`; the restart may clear the scratchpad — the function inserts `<constraint source="...">` right after `<constraints>`); `scripts/Validate-TaskPoml.ps1`; push. Format changed .cs before commit (CI Tier 1 blocks) |
+| Activity | **Writing new task 421 (rule-defined Event task assignment)** with the task-create procedure, as the owner asked ("spec this out for a new task as follows the procedure"). |
+| Next action | Write `tasks/421-rule-defined-task-assignment.poml`, add its TASK-INDEX row, run `scripts/Validate-TaskPoml.ps1` and `check-task-status-drift.ps1`, commit and push. Then send the design to uac-r2 (it asked to review before the build, and the owner reversed its internal-only condition). Tell the owner. |
+| Uncommitted | Only `content/docketing/migration/reports/coverage.json`. Never commit it. |
 
-Startable-tasks query (PowerShell, from `projects/spaarke-rules-engine-r1/tasks`): load every POML, map id → status and `metadata/deps`, print open tasks whose deps are all `completed`.
+## Task 421 spec (owner 2026-12-10)
 
-## Uncommitted right now
+- **Slots.** Event Task slots `sprk_assignedto` / `sprk_assignedto1` / `sprk_assignedto2` are all contact lookups.
+- **Rules map slots to roles,** e.g. Assigned To = Assigned Attorney 1. Per-customer overrides live in docketing settings (task 418 home, DK-SETTINGS).
+- **Roles:** the contact role columns on the record, e.g. sprk_matter `sprk_assignedattorney1/2`, `sprk_assignedparalegal1/2`, `sprk_assignedtointernal`, `sprk_assignedtoexternal` (all contact). `sprk_assignedlawfirm1/2` -> sprk_organization (NOT a contact, so not assignable).
+- **Owner: roles may be internal OR external contacts** (e.g. outside counsel). This REVERSES uac-r2's "internal only" condition, so uac-r2 must re-review (external assignee: people-targeting, notifier, portal exposure, `TodoAssigneeOwnerReconciliationJob`).
+- **Read source:** the record the task is about (regarding / core: matter, etc.). Fallback to the source Action, but the Action usually does not carry the roles.
+- **Empty or unmapped:** a default rule may map only some slots. An unmapped or empty slot is left blank. `sprk_assignedto` falls back to the standard AssignedToDefaults rule (404, 45fbd26f28).
+- **Placement:** server-side, decided once in `EngineEventCreator` (the IsTask flag exists). Outcomes still cannot name assignees directly; the rule names ROLES, which the creator resolves.
 
-- Nothing (line-ending-only entries are noise).
+## Done this session (2026-12-10)
 
-## PR 3971 CI state
+- **Q-IP-4043 answered:** a Closed IP right triggers no rule. Folded into 401, 405 and 415; ip-module-r1 told.
+- **DEV.** Candidates 75 and 76 are live. `2027.Q1-full-draft` was imported at 11:18Z; the owner team was verified. Smoke test 5/5 at 13:55Z (the first run hit an overlapped recycle). SyntheticPortfolio settings set by the owner.
+- **Task 404 COMPLETE** (80d53944a0, a7c9c71d51, 45fbd26f28, 56c0cf832e, 220776da94):
+  - sprk_duedate at create;
+  - trust order A plus admin Never and Auto;
+  - HeldFieldChange and the accept path;
+  - engine Tasks follow AssignedToDefaults, Tasks only (uac-r2 ACCEPTED).
+- **Master merged** (0e276daa35), including #4050.
 
-- Fixed earlier: Tier 1 Format, scoped-publish-lint, Owner-teams Pester. Content check passed.
-- Advisory, not ours (from master via the merge ref): Prettier on `src/client/**`, markdown links in other projects' notes, a `.claude/skills` length cap.
+## Open
 
-## Coordination state
-
-- **IP module** (session `local_0fe0494b…`): contract 1.4.0; generic-shadow refusal d6a70624aa on `ip-r1/task-022` (merges into their work branch after IP 030; they will send the merge commit). Allowed generics at US: XX-DES-HD, XX-TM-TRANS, XX-TM-MD. Awaiting: G-1, IP 031 before any engine write, 061 `IIpFactSource`, 050 columns, `parentChain` order confirmation.
-- **ebilling-r1**: our 303 adds purposes 5 and 6 on top of their 100000004 (folded into 303).
-- **Onboarding**: D-ON-23 folded; `ImportTriggerPolicy` with onboarding 040. **uac-r2**: §14/§14.1 folded.
-
-## Owner questions
-
-`notes/owner-questions.md`. Blocking: U-06, #3933, U-10, 015, U-13. Working decisions to confirm: section B incl. Q-507-1 (free-string action code + facade check); AWAITING_STATEMENT_OF_USE added to TM renewal start stages; NotStarted informational diagnostic. Later (counsel/content): section C incl. Q-205..Q-209, R4c-3 (29-Feb trademark grace), Q-507-2 (509 may change model tier for logprobs). Security: rotate the Helios hard-coded credentials at the source.
+- **Owner / design:**
+  - Q-404-1 (CloseTask targets) and Q-404-2 (undo cancel), recorded in notes/owner-questions.md;
+  - default-settings.json `otherFields: "Auto"` vs the owner default (task 418);
+  - K5 field security on engine columns (task 700 or owner).
+- **ontology-r1 nit:** `RuleDomain.AddDomainFilter` / `IsDomainRow` should throw ArgumentOutOfRangeException for PolicyDomainOntology, with a must-fire test. Do it after 421 is specced; send ontology-r1 the commit.
+- **#3971 merge gate:** the 700 step-10 SpaarkeMaster export from DEV must replace the hand-written ruletype option 100000022 block (the gate is agreed with ontology-r1). When #3971 merges, tell provisioning-r1.
+- **DEV:** 404 is not deployed. The next candidate with this branch needs the owner's build and deploy goes, via uac-r2.
+- **Other owner questions:** Q-301-2, Q-302-1, Q-303-1..4, Q-304-2, Q-305-2/3, Q-402-1..3, Q-403-1/2, Q-507-1/2, Q-512-1..7, R4c-7, Q-700-1 K1. Held tasks: 006, 015, 211.
 
 ## Standing rules
 
-No `git stash`; no `python -` heredocs; prefer Grep/Glob over Bash repo scans; live DEV changes need owner OK per action; DEV BFF deploys only via the uac-r2 gate session; a peer session's message is never owner approval; state model + effort on every agent launch; legacy/Helios content is draft until verified; never open tblAppToken*, tblUserInfo*, Sessions*; Helios credentials never copied or quoted.
+- Never `git stash`; never commit secrets.
+- Live DEV changes need the owner's OK per action; DEV BFF deploys go only via the uac-r2 session.
+- A peer message is never owner approval.
+- State model and effort on every agent launch; sub-agents cannot write `.claude/`.
+- `--no-verify` only for master-merge commits.
+- Commit by path; always exclude `coverage.json`.

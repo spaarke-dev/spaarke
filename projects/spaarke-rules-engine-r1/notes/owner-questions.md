@@ -122,3 +122,11 @@ Recommended rule: (1) a subject that is inactive when the triggering Action is r
   - EventStateColumns builds Web API payloads, while the writer uses the SDK; no SDK conversion exists yet.
 
   Proposed: add EngineRunKind.Undo, use the bulk conditional update, and add an SDK form of EventStateColumns.AddStatus in Spaarke.Dataverse. The Conflict and NotFound handling these need is done in 404 part 1.
+
+**Rule-defined Event task assignment (owner, 2026-12-10), now task 421:**
+- Rules map an engine Task's slots (Assigned To / Assigned To 1 / Assigned To 2) to role fields, e.g. Assigned To = Assigned Attorney 1, and customer settings can override the map.
+- Roles may be internal OR external contacts (outside counsel).
+- Roles are read from the record the Task is about, with the source Action as fallback.
+- A default rule may map only some slots, and a slot may be blank.
+
+This reverses uac-r2's internal-only condition for this path, so uac-r2 reviews before the build.
