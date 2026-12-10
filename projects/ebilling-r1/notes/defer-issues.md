@@ -3343,7 +3343,7 @@ An invoice's core record (`sprk_matter` / `sprk_project`) can change after creat
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Done (PR #4028 merged 51703fa006: Microsoft.Identity.Web 4.16.1; on dev in uac-r2 candidate 74) |
 | **Urgency** | now |
 | **Filed** | 2026-12-09 |
 | **Source** | PR #4004 CI, job "Dependencies audit (dotnet, transitive)", run 48384453272 (2026-12-09 19:25Z) |
