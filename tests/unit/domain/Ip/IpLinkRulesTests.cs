@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using IpFilingType = Spaarke.Dataverse.Ip.IpFilingType;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;

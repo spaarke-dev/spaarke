@@ -37,3 +37,21 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
 
 - None from 029a.
 
+
+## Slice 029b — family, identity, classification
+
+### Moved cores (registry shape, `Spaarke.Dataverse.Ip`)
+
+| Registration name | Kind | Table (order) | Snapshot facts (`IpRuleFacts`, keyed by the row's own lookups) | Codes |
+|---|---|---|---|---|
+| `IP-identity` (`IpIdentityDerivation`) | Derive | `sprk_ipright` (200) | `ip.filing-type-discriminator` (filing type), `ip.office` (office) | not-found = `ip_record_not_found`, unreadable = `ip_check_failed`, `ip_identity_invalid` (a supplied identity column differs from the derived one), `ip_identity_undecided` (fact not loaded) |
+| `IP-family-required` (`IpFamilyRequiredCheck`) | Check | `sprk_ipright` (200) | none | `ip_family_missing` |
+| `IP-classification` (`IpClassificationCheck`) | Check | `sprk_ipright` (300) | `ip.filing-type`, `ip.office`, `ip.filing-type-siblings` (keyed by the filing type), `ip.parent-right` (parent plus its filing type's code), `ip.stage-lifecycle` | today's classification codes; not-found = `ip_record_not_found`; unreadable = `ip_check_failed`; `ip_classification_undecided` (fact not loaded) |
+
+- The decisions are `IpFamilyRules.Check`, `IpIdentityRules.Derive`/`Plan` and `IpClassification.Evaluate`/`Plan` (plus the five rule functions). A staged `Plan` returns `IpRuleStep.Pending` for the next fact it needs, so the BFF (`IpRuleFactLoaders.RunAsync`) reads exactly what the rule read before the move, one record at a time, in the same order. A fixed-snapshot host asks for every fact up front (`FactsNeeded`) and treats `Pending` as undecided.
+- Decision 1: each fact value is `IpCallerRead<T>` (read state + value). Missing = absent fact (or `Missing` inside the parent fact for the parent's filing-type code); unreadable = `IpReadState.Unreadable`. The BFF maps not-found to `PreWriteRefusal.NotFound()` and unreadable to `ip_check_failed` (undecided) with the same words as before.
+- The parent's filing-type code is folded into the parent fact (one key, the parent id) so the registry can ask for it up front; the BFF loader reads the parent and then its code, as before. The siblings list is keyed by the generic filing type's id for the same reason.
+- Identity: the shared `IpNumberNormalizer.IdentityNumber` (DEF-27). The BFF still REPLACES a caller's identity columns; the registry derivation is fill-only, so a supplied differing value is refused `ip_identity_invalid`.
+- Required links: the BFF still runs them inside the classification (`IpClassificationScope.All`, over `IpRuleRow.LinkTypeCodes`). The registry check runs `AllButLinks`; the link core over existing plus staged links is 029c.
+- BFF: `IpFamilyInvariant.CheckAsync`, `IpIdentity.DeriveAsync`/`Derive`, `IpClassificationRules` (all rule functions, `CheckAsync`, `CheckParentAsync`) now forward to the shared cores; `IpRightChecks` order and the key-field change (`IpKeyFieldChange`, including its parent-as-it-will-be reader for children) are unchanged and run the shared cores through them. `IpOffice`, `IpFilingType`, `IpTreatyGroup` and `IpParentRule` moved to `Spaarke.Dataverse.Ip` (public); `IpIdentity.Values` became the shared `IpIdentityValues`. New BFF class `IpRuleFactLoaders` (caller-read loaders over the existing `IpFilingTypeReader` reads).
+- Tests: two domain test files gained a namespace import only (`IpClassificationRulesTests`: `using Spaarke.Dataverse.Ip;`; `IpLinkRulesTests`: an alias for `IpFilingType`, because a plain import makes `IpNumberNormalizer` ambiguous there). New `IpRightCoreTests`; `IpRuleCoreGuardTests` gains the scoped forwarding guard over `IpClassificationRules` and `IpIdentity.Derive` with must-fire/must-not-fire controls. Purity and order scans pick the new cores up by namespace and entries.

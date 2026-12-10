@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -25,16 +26,16 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFamilyInvariant
 {
     /// <summary>The right table.</summary>
-    internal const string RightTable = "sprk_ipright";
+    internal const string RightTable = IpNumbering.RightTable;
 
     /// <summary>The family table.</summary>
-    internal const string FamilyTable = "sprk_ipfamily";
+    internal const string FamilyTable = IpNumbering.FamilyTable;
 
     /// <summary>The family table's entity set.</summary>
     internal const string FamilyEntitySet = "sprk_ipfamilies";
 
     /// <summary>The right's family lookup.</summary>
-    internal const string FamilyColumn = "sprk_familyid";
+    internal const string FamilyColumn = IpFamilyRules.FamilyColumn;
 
     /// <summary>The right's family navigation property (schema-cased; <c>scripts/Set-IpRecordSchema.ps1</c>).</summary>
     internal const string FamilyNavigationProperty = "sprk_FamilyId";
@@ -62,11 +63,8 @@ internal static class IpFamilyInvariant
     internal static Task<PreWriteResult> CheckAsync(IpRuleRow row, InvoiceFamilyCoreRecordGuard.RecordLookup? read, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(row);
-        if (!string.Equals(row.Table, RightTable, StringComparison.OrdinalIgnoreCase) || row.Lookup(FamilyColumn) is not null)
-            return Task.FromResult(PreWriteResult.Admit);
-
-        return Task.FromResult(PreWriteResult.Refuse(PreWriteRefusal.Refused(IpErrorCodes.FamilyMissing,
-            "every IP right belongs to exactly one family, and this one names none")));
+        // Task 029b: the rule is the shared core's (Spaarke.Dataverse.Ip.IpFamilyRules), which onboarding's import runs too.
+        return Task.FromResult(IpRuleFactLoaders.ToResult(IpFamilyRules.Check(row.Table, row.Lookup(FamilyColumn))));
     }
 
     /// <summary>
