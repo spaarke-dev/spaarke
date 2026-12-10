@@ -24,9 +24,12 @@ namespace Spaarke.ArchTests;
 /// <item><b>Fixture construction</b> (allowed): the constructor, <c>InitializeAsync</c> or a field initialiser of a class or
 /// collection fixture, or a <c>??=</c> cache in one; or a static field initialiser, static constructor or static <c>??=</c>
 /// cache anywhere. These run once per fixture (or process), not once per test. A fixture type is one named as the type argument
-/// of <c>IClassFixture&lt;T&gt;</c> or <c>ICollectionFixture&lt;T&gt;</c> anywhere in the scanned folders, matched on its
-/// nested type path (<c>Outer.Host</c>), so a nested <c>Host</c> built per test in one file is not taken for a fixture
-/// <c>Host</c> in another.</item>
+/// of <c>IClassFixture&lt;T&gt;</c> or <c>ICollectionFixture&lt;T&gt;</c> anywhere in the scanned folders. The argument is
+/// resolved against the types its own file declares (enclosing types' nested types from the inside out, then the file's
+/// top-level types) and then matched on that exact nested type path: <c>IClassFixture&lt;Fixture&gt;</c> inside
+/// <c>ExternalDeleteOwnTests</c> is <c>ExternalDeleteOwnTests.Fixture</c>, so a nested <c>Fixture</c> or <c>Host</c> built per
+/// test in another file is not taken for it. An argument its file does not declare (a fixture in a file of its own) is matched
+/// as written, as a suffix of the nested type path (<c>Outer.Host</c> matches <c>Outer.Host</c> and <c>Ns.Outer.Host</c>).</item>
 /// <item><b>Per-test</b> (ratcheted): anything else: a test method, a helper a test calls, the constructor of a class built
 /// per test (a test class, or a <c>Host</c> made with <c>new</c> in each test), and any site inside a lambda or local function
 /// (deferred, so it can run per call even in a fixture).</item>
@@ -38,9 +41,10 @@ namespace Spaarke.ArchTests;
 /// <para><b>Scope.</b> <c>tests/unit/Sprk.Bff.Api.Tests</c>, <c>tests/integration/{auth,regression,data-mutation,tenant,contract,seam}</c>
 /// and <c>tests/unit/domain</c> (spec FR-12). <c>Spe.Integration.Tests</c> and <c>Sprk.Bff.Api.IntegrationTests</c> are out of
 /// project scope and not scanned.</para>
-/// <para><b>Known limits.</b> Fixture types are matched by name, not resolved: a fixture class that is also built per test
-/// somewhere is treated as a fixture, and a site in a base class of a fixture is treated as per-test (it fires; list the base
-/// type as a fixture or move the call). A <c>Lazy&lt;T&gt;</c> built in a fixture is a deferred site and fires. Granularity is
+/// <para><b>Known limits.</b> Fixture types are resolved within their own file only (no semantic model): an argument declared in
+/// another file, or inherited as a nested type of a base class, is matched by its written name as a suffix, so a same-named nested
+/// type elsewhere is treated as a fixture too. A fixture class that is also built per test somewhere is treated as a fixture,
+/// and a site in a base class of a fixture is treated as per-test (it fires; list the base type as a fixture or move the call). A <c>Lazy&lt;T&gt;</c> built in a fixture is a deferred site and fires. Granularity is
 /// per file: moving a site within a file, or swapping one per-test site for another, is not seen.</para>
 /// <para><b>Maintenance procedure.</b></para>
 /// <list type="number">
@@ -344,17 +348,61 @@ public sealed class WithWebHostBuilderRatchetTests
         CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
 
     /// <summary>
-    /// The nested type paths named as the type argument of <c>IClassFixture&lt;T&gt;</c> or <c>ICollectionFixture&lt;T&gt;</c>
-    /// in the given sources, each as its name segments (<c>MeFilesUploadAttributionTests.Host</c> gives [MeFilesUploadAttributionTests, Host]).
+    /// A type named as the argument of <c>IClassFixture&lt;T&gt;</c> or <c>ICollectionFixture&lt;T&gt;</c>, as name segments.
+    /// <paramref name="Resolved"/>: the name was found among the types its own file declares, and <paramref name="Path"/> is that
+    /// type's full nested path (matched exactly); otherwise <paramref name="Path"/> is the name as written (matched as a suffix).
     /// </summary>
-    internal static IReadOnlyList<string[]> FixtureTypes(IEnumerable<string> sources) =>
+    internal sealed record FixtureType(string[] Path, bool Resolved)
+    {
+        public override string ToString() => $"{string.Join('.', Path)}{(Resolved ? "" : " (unresolved)")}";
+    }
+
+    /// <summary>
+    /// The fixture types named as the type argument of <c>IClassFixture&lt;T&gt;</c> or <c>ICollectionFixture&lt;T&gt;</c> in the
+    /// given sources. A name is resolved, as the compiler would, against the types declared in its own file: the nested types of
+    /// each enclosing type from the inside out, then the file's top-level types. So <c>IClassFixture&lt;Fixture&gt;</c> inside
+    /// <c>ExternalDeleteOwnTests</c> gives [ExternalDeleteOwnTests, Fixture], not a bare <c>Fixture</c> that every nested
+    /// <c>Fixture</c> of every other file would match. A name declared in no type of its file (a fixture in a file of its own, or
+    /// namespace-qualified) stays as written.
+    /// </summary>
+    internal static IReadOnlyList<FixtureType> FixtureTypes(IEnumerable<string> sources) =>
         sources
             .Where(s => s.Contains("ClassFixture<", StringComparison.Ordinal) || s.Contains("CollectionFixture<", StringComparison.Ordinal))
             .SelectMany(s => Parse(s).DescendantNodes().OfType<GenericNameSyntax>())
             .Where(g => g.Identifier.ValueText is "IClassFixture" or "ICollectionFixture" && g.TypeArgumentList.Arguments.Count == 1)
-            .Select(g => Segments(g.TypeArgumentList.Arguments[0]))
-            .Where(s => s.Length > 0)
+            .Select(g => Resolve(g, Segments(g.TypeArgumentList.Arguments[0])))
+            .Where(f => f.Path.Length > 0)
             .ToList();
+
+    /// <summary>Resolves the first segment of a fixture argument against the types declared in the argument's own file.</summary>
+    private static FixtureType Resolve(SyntaxNode at, string[] segments)
+    {
+        if (segments.Length == 0)
+        {
+            return new FixtureType(segments, Resolved: false);
+        }
+
+        // Nested types of each enclosing type, innermost first (a base list sees the nested types of its own class).
+        foreach (var enclosing in at.Ancestors().OfType<BaseTypeDeclarationSyntax>())
+        {
+            if (enclosing is TypeDeclarationSyntax type
+                && type.Members.OfType<BaseTypeDeclarationSyntax>().Any(m => m.Identifier.ValueText == segments[0]))
+            {
+                return new FixtureType([.. TypePath(enclosing), .. segments], Resolved: true);
+            }
+        }
+
+        // Then the file's top-level types.
+        var topLevel = at.SyntaxTree.GetRoot().DescendantNodes(n => n is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+            .OfType<BaseTypeDeclarationSyntax>();
+        return topLevel.Any(t => t.Identifier.ValueText == segments[0])
+            ? new FixtureType(segments, Resolved: true)
+            : new FixtureType(segments, Resolved: false);
+    }
+
+    /// <summary>The nested type path of a declaration (outermost first, no namespace), as <see cref="Classify"/> computes it.</summary>
+    private static List<string> TypePath(SyntaxNode node) =>
+        node.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>().Reverse().Select(t => t.Identifier.ValueText).ToList();
 
     private static string[] Segments(TypeSyntax type) => type switch
     {
@@ -380,7 +428,7 @@ public sealed class WithWebHostBuilderRatchetTests
     }
 
     /// <summary>Every <c>WithWebHostBuilder</c> call in the source, classified as per-test or fixture construction.</summary>
-    internal static IReadOnlyList<Site> Sites(string source, IReadOnlyList<string[]> fixtureTypes)
+    internal static IReadOnlyList<Site> Sites(string source, IReadOnlyList<FixtureType> fixtureTypes)
     {
         if (!source.Contains(MethodName, StringComparison.Ordinal))
         {
@@ -403,7 +451,7 @@ public sealed class WithWebHostBuilderRatchetTests
         _ => null,
     };
 
-    private static Site Classify(InvocationExpressionSyntax call, IReadOnlyList<string[]> fixtureTypes)
+    private static Site Classify(InvocationExpressionSyntax call, IReadOnlyList<FixtureType> fixtureTypes)
     {
         var line = call.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
         var member = call.Ancestors().OfType<MemberDeclarationSyntax>().FirstOrDefault(m => m is not BaseNamespaceDeclarationSyntax);
@@ -417,8 +465,9 @@ public sealed class WithWebHostBuilderRatchetTests
         var cached = between.OfType<AssignmentExpressionSyntax>()
             .Any(a => a.IsKind(SyntaxKind.CoalesceAssignmentExpression) && a.Right.Span.Contains(call.Span));
         var isStatic = member.Modifiers.Any(SyntaxKind.StaticKeyword);
-        var typePath = call.Ancestors().OfType<BaseTypeDeclarationSyntax>().Reverse().Select(t => t.Identifier.ValueText).ToList();
-        var isFixtureType = typePath.Count > 0 && fixtureTypes.Any(f => SamePath(typePath, f));
+        var typePath = TypePath(call);
+        var isFixtureType = typePath.Count > 0
+            && fixtureTypes.Any(f => f.Resolved ? typePath.SequenceEqual(f.Path, StringComparer.Ordinal) : SamePath(typePath, f.Path));
         var name = MemberName(member);
 
         var construction = !deferred && (
@@ -632,6 +681,52 @@ public sealed class WithWebHostBuilderRatchetTests
         Assert.Empty(Problems(
             new Dictionary<string, IReadOnlyList<Site>> { ["tests/unit/Sprk.Bff.Api.Tests/Planted.cs"] = perTest },
             new Dictionary<string, (int Sites, string Owner)>()));
+    }
+
+    // Two planted files (task 008 fix round 1): A names its nested Fixture unqualified (ExternalDeleteOwnTests shape); B has a
+    // nested Fixture of the same name that each test builds with new. Matched by the bare name, A's argument made B's constructor
+    // look like fixture construction and hid B's per-test host.
+    private const string FileAWithUnqualifiedFixture = """
+        namespace PlantedA;
+        public sealed class OwnerTests
+        {
+            public sealed class Fixture : PlantedFactoryBase
+            {
+                public WebApplicationFactory<Program> Derived { get; }
+                public Fixture() { Derived = new CustomWebAppFactory().WithWebHostBuilder(b => { }); }
+            }
+            public sealed class InterimRule : IClassFixture<Fixture> { }
+        }
+        """;
+
+    private const string FileBWithPerTestFixture = """
+        namespace PlantedB;
+        public sealed class OtherTests
+        {
+            public sealed class Fixture : IDisposable
+            {
+                private readonly WebApplicationFactory<Program> _factory;
+                public Fixture() { _factory = new CustomWebAppFactory().WithWebHostBuilder(b => { }); }
+                public void Dispose() => _factory.Dispose();
+            }
+            [Fact]
+            public void Planted() { using var fixture = new Fixture(); }
+        }
+        """;
+
+    [Fact(DisplayName = "FR-12: an unqualified IClassFixture<Fixture> is resolved in its own file and does not hide a per-test new Fixture() in another file (must-fire and must-not-fire control)")]
+    public void AnUnqualifiedFixtureArgument_IsResolvedInItsOwnFile()
+    {
+        var fixtures = FixtureTypes([FileAWithUnqualifiedFixture, FileBWithPerTestFixture]);
+
+        // Must fire: B's Fixture is built per test.
+        var b = Assert.Single(Sites(FileBWithPerTestFixture, fixtures));
+        Assert.True(b.PerTest, $"file B: {b} was taken for fixture construction; fixture types: {string.Join(", ", fixtures)}");
+
+        // Must not fire: A's own Fixture is a class fixture.
+        var a = Assert.Single(Sites(FileAWithUnqualifiedFixture, fixtures));
+        Assert.False(a.PerTest, $"file A: {a} was taken for a per-test site; fixture types: {string.Join(", ", fixtures)}");
+        Assert.Contains(fixtures, f => f.Resolved && f.Path.SequenceEqual(["OwnerTests", "Fixture"], StringComparer.Ordinal));
     }
 
     [Fact(DisplayName = "FR-12: a baseline-listed site passes, and one more site in the same file fails (must-not-fire and must-fire control)")]
