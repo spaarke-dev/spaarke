@@ -1,0 +1,145 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
+
+namespace Sprk.Bff.Api.Api.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27): the IP administrator routes, <c>/api/ip/admin</c>, its own route group (ADR-001) behind authorization AND the IP Administrator role (<see cref="IpAdministratorAuthorizationFilter"/>, ADR-008). A
+/// caller without the role is 403, an unauthenticated call is 401. What an administrator may change is decided in
+/// <see cref="IpAdminService"/>.
+/// </summary>
+/// <remarks>
+/// <para><b>Routes.</b> <c>PATCH /api/ip/admin/filing-types/{id}</c> (a firm's name, hidden flag and suffix only; nothing else, no create);
+/// <c>GET</c> and <c>PUT /api/ip/admin/numbering</c> (the family pattern and scope); <c>POST /api/ip/admin/families/{id}/renumber</c> and
+/// <c>POST /api/ip/admin/rights/{id}/renumber</c> (an audited renumber that keeps the old number as an alias).</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (the IP group; its routes are typed record changes by
+/// ordinary IP users) and <c>PersonAccessAdministrationEndpoints</c> (the role-gated admin route-group shape). Extension: a separate file
+/// so the administrator gate sits on one group and no ordinary route can inherit it by accident, and so parallel IP tasks do not edit
+/// one file. Cost of doing nothing: no way to rename, hide or re-suffix a filing type, set the numbering or correct a number (FR-04,
+/// FR-15, FR-27).</para>
+/// </remarks>
+public static class IpAdminEndpoints
+{
+    /// <summary>Maps the administrator routes: their own group, <c>/api/ip/admin</c>, authorized, rate limited and behind the IP Administrator role.</summary>
+    public static void MapIpAdminEndpoints(this WebApplication app)
+    {
+        var admin = app.MapGroup("/api/ip/admin")
+            .WithTags("IP administration")
+            .RequireRateLimiting("dataverse-query")
+            .RequireAuthorization()
+            .AddIpAdministratorAuthorizationFilter();
+
+        admin.MapPatch("/filing-types/{id:guid}", ChangeFilingTypeAsync)
+            .WithName("ChangeIpFilingTypeFirmColumns")
+            .WithSummary("Rename, hide or re-suffix a filing type")
+            .WithDescription("Changes the firm's name (sprk_firmnameoverride), hidden flag (sprk_ishidden) and number suffix " +
+                "(sprk_firmsuffixoverride) of a filing type, as the caller; a blank name or suffix clears the override. Any other column is " +
+                "Spaarke reference data and is refused 400 ip_reference_row_protected before anything is read. No route creates a filing type.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapGet("/numbering", GetNumberingAsync)
+            .WithName("GetIpFamilyNumbering")
+            .WithSummary("Read the family numbering pattern and scope")
+            .WithDescription("The firm's pattern and scope for new family reference numbers (the default when none is set). A stored value " +
+                "that does not parse is reported in 'problem'.")
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
+
+        admin.MapPut("/numbering", SetNumberingAsync)
+            .WithName("SetIpFamilyNumbering")
+            .WithSummary("Set the family numbering pattern and scope")
+            .WithDescription("Body: pattern (tokens {client}, {type}, {yy}, {yyyy} and exactly one {seq:n}) and scope (firm, client or type; " +
+                "default firm). An invalid pattern is 400 ip_key_change_invalid. The pattern numbers families created afterwards; no existing " +
+                "number changes.")
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        admin.MapPost("/families/{id:guid}/renumber", RenumberFamilyAsync)
+            .WithName("RenumberIpFamily")
+            .WithSummary("Renumber an IP family")
+            .WithDescription(RenumberDescription("family"))
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        admin.MapPost("/rights/{id:guid}/renumber", RenumberRightAsync)
+            .WithName("RenumberIpRight")
+            .WithSummary("Renumber an IP right")
+            .WithDescription(RenumberDescription("right"))
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+    }
+
+    private static string RenumberDescription(string noun) =>
+        $"Body: number. Writes the new reference number and its key copy, appends the old number to the alias and records the change in " +
+        $"the audit history (the write is the administrator's own). A number another {noun} holds is 409 ip_number_collision; a {noun} " +
+        "the caller cannot read is 404. Numbers of rights under a renumbered family do not change.";
+
+    internal static Task<IResult> ChangeFilingTypeAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IDataverseUserClient user,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpAdminService.ChangeFilingTypeAsync(id, body, user, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> GetNumberingAsync(
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpAdminService.ReadNumberingAsync(entities, logger, httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> SetNumberingAsync(
+        [FromBody] JsonElement body,
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpAdminService.SetNumberingAsync(body, entities, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> RenumberFamilyAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpAdminService.RenumberAsync(IpFamilyInvariant.FamilyTable, id, body, user, entities, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+
+    internal static Task<IResult> RenumberRightAsync(
+        Guid id,
+        [FromBody] JsonElement body,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IGenericEntityService entities,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct) =>
+        IpAdminService.RenumberAsync(IpFamilyInvariant.RightTable, id, body, user, entities, Actor(httpContext), logger, httpContext.TraceIdentifier, ct);
+
+    /// <summary>The acting administrator's systemuserid, as the authorization filter established it (for the audit line).</summary>
+    private static Guid? Actor(HttpContext httpContext) => IpAdministratorAuthorizationFilter.DecisionOf(httpContext)?.SystemUserId;
+}

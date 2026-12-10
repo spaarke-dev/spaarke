@@ -95,6 +95,12 @@ public class CoreRecordPairUpdateCheckGuardTests
         (typeof(Sprk.Bff.Api.Services.Ip.IpKeyFieldChange), "MoveFamilyAsync",
             "Task 030: the same typed change's family move, the caller's write run inside the ONE reparent; the body is the one " +
             "ApplyAsync built (its closed key-field set plus the family stamp). Not a generic update."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "ChangeFilingTypeAsync",
+            "spaarke-ip-module-r1 task 027: PATCHes a sprk_ipfilingtype_ref row's three firm columns only (ParseFilingTypeChange refuses any other " +
+            "column as ip_reference_row_protected before any read), as the caller, version-conditional. A reference row, not a core record pair."),
+        (typeof(Sprk.Bff.Api.Services.Ip.IpAdminService), "RenumberAsync",
+            "spaarke-ip-module-r1 task 027: the ONE audited writer of a family's or right's reference number, key copy and alias, the columns every " +
+            "generic update refuses; a fixed three-column body, as the caller, version-conditional. Not a generic update."),
 
         // A create, not an update.
         (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "CreateAsync",
