@@ -307,3 +307,11 @@ Task 042's plan was 50 live calls per tool as the test user. The owner chose ins
 - **Delegation:** the owner wrote "you can proceed with these" to the open list, which included "whether runs A/B count". mcp-r2 decided; the owner can override.
 - **Decision:** run C (2026-12-03) offered every tool, a superset of what runs A (about 9 tools) and B (about 18) would have offered. Routing that holds with more competing tools also holds with fewer, so A and B are not run separately. Run D re-tests C's misses after the D1 description fixes.
 - **Effect:** tasks 029 and 039 do not produce `notes/routing-eval-A.md` / `-B.md`; the eval evidence is `notes/routing-eval-summary.md` (run C) plus run D.
+
+## D-041-close — routing known limits accepted; task 041 closed (2026-12-10)
+- **Owner:** "Yes record and close 041" (after run H).
+- **Known limits:**
+  - Prompts that name neither Spaarke nor a matter go to Copilot's built-in Microsoft 365 features for email drafts, briefing ("due or overdue"), task lists and file search.
+  - `run_playbook` asks which playbook to run when the prompt names none.
+- **User guidance (090 docs pass):** say "from Spaarke" or "in Spaarke", and name the playbook.
+- **Evidence:** `notes/routing-eval-summary.md`, runs C–H.

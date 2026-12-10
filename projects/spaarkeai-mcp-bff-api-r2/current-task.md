@@ -1,7 +1,7 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
-> **Last Updated**: 2026-12-10 (run G done: skills route briefing and tasks; email still to Outlook)
-> **Phase**: Build phases 0–3 are merged and live on dev; 31 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 041 (run D), 043 (E2E), 090 (wrap-up).
+> **Last Updated**: 2026-12-10 (task 041 closed after run H; owner accepted the routing known limits)
+> **Phase**: Build phases 0–3 are merged and live on dev; 32 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 043 (E2E), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
 ## State: nothing in flight
@@ -11,14 +11,14 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
-## Task 041: run G done; skills help briefing and tasks, not email (2026-12-10)
+## Task 041: CLOSED 2026-12-10 (owner "Yes record and close 041"; D-041-close)
 - Scores so far: get_matter_summary 7/8 ✅ (run E); list_tasks 7/8 ✅, create_task 8/8 ✅ (run F, after the F6 fix #4017). Run D: list_playbooks 7/8, get_matter_finance 2/2, get_portfolio 1/1.
 - **Package 1.2.0** (PR #4026, 65d9873b9a: `spaarke-briefing`, `spaarke-tasks`, wider `spaarke-email` trigger). The owner's first upload (~01:10Z) did not land; the second (~02:55Z) did. Copilot served it by 04:02Z (still v1.1.0 at 03:21Z). Consolidation marked row C3 live (PR #4033). R7 answered by the owner 2026-12-10: installed for All users ("dev environment and nobody else is using it"); consolidation told to record it in C3.
 - **Run G** 04:02–04:10Z, candidate 73 (98b63bd83c): P1 ✅ list_tasks; get_briefing **3/4** (B1, B2, B4 ✅; B3 → M365); compose_email **1/4** (T2 ✅; T1, T3, T4 → Outlook drafts). Table: `notes/routing-eval-summary.md` "Run G".
 - **"From Spaarke" wording** (owner idea, 2026-12-10): T1/T3/T4 re-run with "send it from Spaarke" on candidate 74 → compose_email **3/3**. Recorded as a known limit for email prompts without Spaarke, with "from Spaarke" as the user guidance (`routing-eval-summary.md`). Optional follow-up not started: filing sent Outlook mail to the matter by the subject's matter number.
 - **Run H done** 05:06–05:37Z, candidate 74: get_portfolio **8/8** ✅, start_analysis **7/8** ✅, search_documents 4/8 (unnamed → M365, known-limit pattern), run_playbook **5/8** (K1/K3/K5 asked which playbook; no named JPS playbook in the prompt). Table: `routing-eval-summary.md` "Run H". **Owner question:** accept search_documents (unnamed) and run_playbook (asks to choose a playbook) as known limits, then close 041.
 - Skill-picker check: type `/spaarke-` in the message box, click "Agents & Skills", read `[role=option]`; clear the box afterwards. Row method: `notes/routing-eval-D.md`; javascript_tool waits stay under 45 s (18 × 2 s).
-- **Next:** close task 041 through task-execute (status, TASK-INDEX); then A4 (task 043 E2E), F5 (briefing timeout), 090 wrap-up. User guide text "send it from Spaarke" belongs in the 090 docs pass.
+- **Next:** A4 (task 043 E2E), F5 (briefing timeout), 090 wrap-up. The 090 docs pass carries the user guidance: "from Spaarke" / "in Spaarke", and name the playbook (D-041-close).
 - Consolidation-r1 PR #3944 (tasks 010–013) includes the cancel-as-starter change that I agreed to. DEF-001 #3941 is deferred to the owner (conditions: isError AuthUnavailable, no run row, contract test, same rule on REST).
 
 ## Task 041 history: run D done and scored (A5)

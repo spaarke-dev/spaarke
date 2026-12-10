@@ -201,3 +201,9 @@ The owner chose "Add skills". PR #4026 (merged `65d9873b9a`) is package 1.2.0: n
 **Reading.** `get_portfolio` and `start_analysis` now pass. `search_documents` misses only unnamed prompts, the same Microsoft 365 pattern the owner accepted for email ("from Spaarke" / "in Spaarke" wording). `run_playbook`'s three misses are not wrong routing: each prompt names no specific JPS playbook, so Copilot found the matter, listed the playbooks and asked the person to choose before starting a run. K1 and K3 name a "contract review" or "NDA review" playbook, which under D-209 is a legal playbook document, not a JPS playbook.
 
 Runs A and B (≈10 and ≈15 tools) were never run separately; runs C–H cover every model-visible tool.
+
+**Decision (owner, 2026-12-10: "Yes record and close 041").** Two more known limits, and task 041 closes.
+- `search_documents` on prompts that do not say Spaarke: Copilot's own Microsoft 365 file search wins (E1–E4, run C and run H). Prompts that say Spaarke route 4/4. User guidance: "search Spaarke for …" / "in Spaarke, find …".
+- `run_playbook` when the prompt names no Spaarke playbook: every row reached Spaarke (find_records, list_documents, and in most rows list_playbooks), and three asked which playbook to run instead of starting one (K1 "contract review playbook", K3 "NDA review playbook", K5 "a Spaarke playbook"). Asking before a write is acceptable. User guidance: name the playbook. Not taken: a description line "if only one playbook applies, start it". #3614 (Quick Document Review's AI node has no Action) stays open; it affects run results, not routing.
+
+**Final FR-17 standing.** Every tool is ≥ 80% or has a recorded owner decision: the `compose_email`, `get_briefing` (B3) and `list_tasks` (P1) unnamed-prompt limits, and the `search_documents` and `run_playbook` limits above.
