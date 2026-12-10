@@ -1398,3 +1398,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: intake #4038 (b6eba72b3e) ACCEPTED for candidate 75.** The submit body's ids are now strings, parsed as N or D; empty or bad ids get the same 404; the oid session-ownership gate is unchanged.
 - **2026-12-10: rules-engine ad658bb682** (Official release root owner, "Spaarke Product Content Owners" plus the "Product Content Owner" role, Read Basic on two tables). Two Opus passes are queued after IP 023's. No DEV script run or import before they're back.
 - **2026-12-10: IP 032c K1 closed by the owner's answer**, relayed from ip-module-r1's session: "IP Rights are just another core record like Matters, Project, Work Assignments, etc. so handle them the same." Ordinary IP email files go to the archive container like matters'; secure records keep their own (2b for families). No code change; any future email-container change applies to all core records together.
+- **2026-12-10: IP 023 pass 2** (slice A, grant, call-site guard): no live defect; the 6 privileges are minimal.
+  - Fix now:
+    - F4: the Decision Record one-create-site guard misses the transaction's CreateRequest. Require an internal constructor, a table and id check in Commit, and a guard extension.
+    - F3: the call-site guard is a bypassable text scan. Replace it with an IL scan.
+  - Also asked: K1, Commit refuses columns outside NonRoutineCloseColumns; K2, a grant-script -Rollback.
+  - Recorded: K3, the role pin is exact only for sprk_ip*; K4, Read on the right is likely unneeded, to be proved by one real close on DEV.
+  - Rules ad658bb682 pass 1 started (the slot freed up).
