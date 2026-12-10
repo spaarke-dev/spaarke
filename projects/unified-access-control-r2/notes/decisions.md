@@ -1387,3 +1387,5 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - Dry run PASS, then -Apply at 04:40:09–13Z: 6 privileges off the root Spaarke Office Add In User; 544 → 538 on root and all 7 BU copies; nothing added, no depth change.
   - -Verify PASS (U1–U3). Plain Set-FeatureRolePrivileges -Verify PASS on dev, with no removals pending; the PROCESSINGJOB-4025 and APPONLY-AI-4013 gaps are now live on dev and ACME.
   - Evidence in the private folder (not committed). Rules-engine, onboarding and provisioning told.
+- **2026-12-10: PR #4037 opened** (fix/membership-sync-ip-tables, C:/wtmsync): the membership sync JIT pass lists only container-owning securable tables and logs the tables it skips. Two Opus passes, no F findings. Ks: no container-owning tables means a JIT fault every run (fail closed); shared 6h catalog cache.
+  - Merge and the next candidate need the owner's go.
