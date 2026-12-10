@@ -806,6 +806,7 @@ internal sealed partial class DetachedPlaybookRunner : IPlaybookRunAi
                     CompletedAt = completedAt,
                     ErrorCode = errorCode,
                     TriggeredBy = target.SystemUserId,
+                    OnBehalfOf = target.SystemUserId, // FR-24a (task 062): the caller, the same verified user as the starter; never a request value
                     CorrelationId = launch.CorrelationId,
                     Regarding = new PlaybookRunRegarding(target.HostEntity, target.RecordId),
                     ActionId = target.Binding.ActionId,

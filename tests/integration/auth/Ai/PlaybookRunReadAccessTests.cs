@@ -448,10 +448,10 @@ public sealed class PlaybookRunReadAccessTests
         PlaybookRunRecordStore.SubjectOf(Row("not json")).Should().BeNull();
     }
 
-    [Fact(DisplayName = "031 seam for 062: the people who read as the starter are named by sprk_triggeredby only; no on-behalf-of column is read yet")]
-    public void OnBehalfOfSeam_AddsNoColumn() =>
-        // Beyond the stated contract: pins the 062 seam so the "no column" constraint cannot drift silently.
-        PlaybookRunRecordStore.PersonReaderColumns.Should().Equal(PlaybookRunRecordStore.TriggeredByColumn);
+    [Fact(DisplayName = "031 seam, filled by 062: the people who read as the starter are named by sprk_triggeredby and sprk_onbehalfofuser, and no other column")]
+    public void OnBehalfOfSeam_NamesTheStarterAndOnBehalfOfColumnsOnly() =>
+        // Beyond the stated contract: pins the seam so another reader column cannot be added silently (task 062 filled it).
+        PlaybookRunRecordStore.PersonReaderColumns.Should().Equal(PlaybookRunRecordStore.TriggeredByColumn, PlaybookRunRecordStore.OnBehalfOfColumn);
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
