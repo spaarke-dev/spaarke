@@ -4,7 +4,8 @@
  *
  * One click opens a confirm dialog ("Submit for legal review": the file's name and a request-type Dropdown,
  * "NDA review" by default, or "Let Spaarke classify", which sends no type and lets the run infer it; owner
- * decision 2026-12-10); Submit calls `POST /api/intake/requests`
+ * decision 2026-12-10; a file that is not a Word .docx defaults to "Let Spaarke classify" with "NDA review"
+ * disabled, since NDA review reads .docx only); Submit calls `POST /api/intake/requests`
  * (`intakeSubmitService.ts`) and the action then shows the request it created (`MessageBar` intent="success",
  * "Request {number} submitted", with a link to the request) or, per the route's stable `errorCode`, why not.
  *
@@ -59,6 +60,7 @@ import { buildRecordUrl } from '@spaarke/ui-components';
 import {
   INTAKE_ERROR,
   NDA_REQUEST_TYPE,
+  isNdaReviewableFileName,
   newIdempotencyKey,
   submitIntakeRequest,
   type IntakeSubmitSuccess,
@@ -85,6 +87,8 @@ export const INTAKE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   [INTAKE_ERROR.ownerUnresolved]: 'The owning team could not be determined. Nothing was submitted. Contact your administrator.',
   [INTAKE_ERROR.unavailable]: 'The request could not be submitted right now. Try again.',
   [INTAKE_ERROR.disabled]: 'Submitting requests from the Console is not available right now.',
+  [INTAKE_ERROR.notReviewable]:
+    "Only Word (.docx) NDAs can be reviewed. Choose 'Let Spaarke classify' to send it to the legal team.",
 };
 
 /** The refusals after which the request already exists server-side: the click's key is kept so a retry resumes it. */
@@ -201,6 +205,11 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
   // Synchronous guard: two quick presses before the disabled state paints are still one click.
   const sending = React.useRef(false);
 
+  // NDA review reads Word (.docx) files only: any other file is offered "Let Spaarke classify" (preselected) and NDA review is
+  // disabled for it. With no file name the choice is left to the server, which refuses with INTAKE_NOT_REVIEWABLE.
+  const ndaAllowed = fileName == null || isNdaReviewableFileName(fileName);
+  const effectiveChoice: (typeof REQUEST_TYPES)[number]['value'] = !ndaAllowed && choice === 'nda' ? 'classify' : choice;
+
   const handleOpen = React.useCallback(() => {
     if (!pending.current?.resumable) pending.current = null; // a new click, unless the last one left a request to resume
     setError(null);
@@ -217,7 +226,7 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
 
   const handleSubmit = React.useCallback(async () => {
     if (sending.current || !sessionId || !sessionFileId) return;
-    const requestType = REQUEST_TYPES.find(t => t.value === choice)?.requestType ?? null;
+    const requestType = REQUEST_TYPES.find(t => t.value === effectiveChoice)?.requestType ?? null;
     // The same click keeps its key across a transient failure; a changed type is another click.
     if (!pending.current || pending.current.requestType !== requestType) {
       pending.current = { key: newIdempotencyKey(), requestType, resumable: false };
@@ -264,7 +273,7 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
       sending.current = false;
       setInFlight(false);
     }
-  }, [authenticatedFetch, bffBaseUrl, choice, sessionFileId, sessionId]);
+  }, [authenticatedFetch, bffBaseUrl, effectiveChoice, sessionFileId, sessionId]);
 
   if (!sessionId || !sessionFileId) return null;
 
@@ -328,18 +337,18 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
               ) : null}
               <Field label="Request type">
                 <Dropdown
-                  value={REQUEST_TYPES.find(t => t.value === choice)?.label}
-                  selectedOptions={[choice]}
+                  value={REQUEST_TYPES.find(t => t.value === effectiveChoice)?.label}
+                  selectedOptions={[effectiveChoice]}
                   disabled={inFlight || typeLocked}
                   inlinePopup
                   onOptionSelect={(_event, data) => {
                     const next = REQUEST_TYPES.find(t => t.value === data.optionValue);
-                    if (next) setChoice(next.value);
+                    if (next && (next.value !== 'nda' || ndaAllowed)) setChoice(next.value);
                   }}
                   data-testid="submit-as-request-type"
                 >
                   {REQUEST_TYPES.map(t => (
-                    <Option key={t.value} value={t.value}>
+                    <Option key={t.value} value={t.value} disabled={t.value === 'nda' && !ndaAllowed}>
                       {t.label}
                     </Option>
                   ))}

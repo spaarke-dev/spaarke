@@ -55,7 +55,12 @@ function refused(status: number, errorCode: string): ApiError {
 
 type FetchMock = jest.MockedFunction<AuthenticatedFetchFn>;
 
-function renderAction(fetchMock: FetchMock, sessionId: string | null = nextSession(), sessionFileId: string | null = FILE_ID) {
+function renderAction(
+  fetchMock: FetchMock,
+  sessionId: string | null = nextSession(),
+  sessionFileId: string | null = FILE_ID,
+  fileName: string | null = FILE_NAME,
+) {
   const view = (id: string | null) => (
     <FluentProvider theme={webLightTheme}>
       <SubmitAsRequestAction
@@ -63,7 +68,7 @@ function renderAction(fetchMock: FetchMock, sessionId: string | null = nextSessi
         bffBaseUrl="https://bff.test"
         sessionId={id}
         sessionFileId={sessionFileId}
-        fileName={FILE_NAME}
+        fileName={fileName}
       />
     </FluentProvider>
   );
@@ -184,6 +189,47 @@ describe('SubmitAsRequestAction', () => {
     await screen.findByTestId('submit-as-request-success');
 
     expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).not.toHaveProperty('requestType');
+  });
+
+  it('preselects "Let Spaarke classify" for a file that is not a .docx, disables "NDA review", and sends no request type', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue(accepted());
+    renderAction(fetchMock, nextSession(), FILE_ID, 'Acme NDA.pdf');
+
+    await openDialog(user);
+    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
+    fireEvent.click(screen.getByRole('combobox'));
+    const nda = await screen.findByRole('option', { name: 'NDA review' });
+    expect(nda).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(nda);
+    expect(screen.getByRole('combobox')).toHaveValue('Let Spaarke classify');
+
+    await user.click(submitButton());
+    await screen.findByTestId('submit-as-request-success');
+    expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).not.toHaveProperty('requestType');
+  });
+
+  it('keeps "NDA review" preselected and enabled for a .docx file, whatever the case of its extension', async () => {
+    const user = userEvent.setup();
+    renderAction(fetchMock, nextSession(), FILE_ID, 'ACME NDA.DOCX');
+
+    await openDialog(user);
+    expect(screen.getByRole('combobox')).toHaveValue('NDA review');
+    fireEvent.click(screen.getByRole('combobox'));
+    expect(await screen.findByRole('option', { name: 'NDA review' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('explains a 400 INTAKE_NOT_REVIEWABLE: only Word (.docx) NDAs can be reviewed, choose "Let Spaarke classify"', async () => {
+    const user = userEvent.setup();
+    fetchMock.mockRejectedValue(refused(400, INTAKE_ERROR.notReviewable));
+    renderAction(fetchMock);
+
+    await openDialog(user);
+    await user.click(submitButton());
+
+    expect(await screen.findByTestId('submit-as-request-error')).toHaveTextContent(
+      "Only Word (.docx) NDAs can be reviewed. Choose 'Let Spaarke classify' to send it to the legal team.",
+    );
   });
 
   it('shows "Request {number} submitted" with a link to the request, and closes the dialog', async () => {
@@ -317,6 +363,7 @@ describe('SubmitAsRequestAction', () => {
     [INTAKE_ERROR.containerRefused, 422],
     [INTAKE_ERROR.ownerUnresolved, 500],
     [INTAKE_ERROR.unavailable, 503],
+    [INTAKE_ERROR.notReviewable, 400],
   ];
 
   it.each(refusals)('shows an error MessageBar for %s (HTTP %i), keeps the dialog open and the action visible', async (code, status) => {
