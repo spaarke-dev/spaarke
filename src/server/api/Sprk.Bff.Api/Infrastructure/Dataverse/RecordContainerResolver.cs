@@ -537,6 +537,8 @@ public sealed partial class RecordContainerResolver
             throw IpSecureFamilyNotSupported(normalizedEntity, recordId, via: null);
         }
 
+        // spaarke-ip-module-r1 task 030: the family is a non-grant root; ResolveCoreAsync added its owning business unit to the read.
+        var isIpFamily = Sprk.Bff.Api.Services.Access.SecureChildLineage.IsNonGrantRoot(normalizedEntity);
         if (isIpFamily && !HasOwningBusinessUnit(record))
         {
             throw IpFamilyBusinessUnitUnreadable(normalizedEntity, recordId, via: null);
