@@ -607,3 +607,8 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 
 **Open, owner-level.** Does a historic non-routine close need one Decision Record per right (possibly thousands) or one record per batch?
 - **2026-12-10 update:** ip-module-r1 reopened DEF-18 as DEF-24, #4043, carrying our three points and (a)/(b)/(c). They agree (a) is the ADR-002 shape and will write the design note before our task 070. They are asking the owner about (b), and taking (c) to uac-r2: per the owner and uac-r2 (2026-12-09), only the ontology writer creates Decision Records, so a historic close may need that writer's identity even inside our job. Task 070 now holds on #4043 (POML dependency and TASK-INDEX row).
+- **2026-12-10, (b) resolved** (the owner's answer, relayed by ip-module-r1 and recorded in their decisions.md and on #4043): no historical Decision Records.
+  - A right imported already closed for a non-routine reason carries no Decision Record. The real reason is usually unknown, one record per right would double the volume, and Decision Records record decisions made in Spaarke.
+  - Rules raise no signals on inactive records.
+  - Only the import path may create a right already closed, without the stage route; rows on that path are identified by their batch and source landing columns. The user create path still refuses.
+  - Still open on #4043: (a) numbering in `Spaarke.Dataverse`, and (c) uac-r2's ruling on the migration identity writing IP tables.
