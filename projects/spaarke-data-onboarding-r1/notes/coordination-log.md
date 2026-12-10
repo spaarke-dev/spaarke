@@ -612,3 +612,9 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   - Rules raise no signals on inactive records.
   - Only the import path may create a right already closed, without the stage route; rows on that path are identified by their batch and source landing columns. The user create path still refuses.
   - Still open on #4043: (a) numbering in `Spaarke.Dataverse`, and (c) uac-r2's ruling on the migration identity writing IP tables.
+- **2026-12-10, #4043 design note** (ip-module branch, d6e57ecbb7, `projects/spaarke-ip-module-r1/notes/design-4043-onboarding-import.md`): we confirmed **option A** (the IP rule cores and the numbering plan move into `Spaarke.Dataverse`; our typed job writer calls them), on four conditions:
+  1. The cores take the registry contract shapes (§2.1–2.3): pure Check/Derive over a pre-loaded `IReferenceSnapshot`, no I/O during a check, fail closed as `undecided`, derivations in `RecordCreationService` order.
+  2. Numbering: no async `HoldsAsync` inside a check. A snapshot read of the held normalised numbers feeds a pure collision core; the alternate key is the write-time backstop; in-batch duplicates are ours at validation (task 034), keyed on the public `IpNumberNormalizer`.
+  3. Ownership: `RecordOwnershipResolver` stays in the BFF. Our batch owner-resolution admin route (contract §4 row 5) serves IP lineage too, refusing secure families in R1. uac-r2 rules.
+  4. The closed-on-import exception is keyed on the Migration `WriteContext` principal plus the landing columns, never on landing columns alone.
+  - Plan order (families → rights → links) comes from our descriptor load order. Still waiting on: ip-module's extraction task and uac-r2's §5 ruling.
