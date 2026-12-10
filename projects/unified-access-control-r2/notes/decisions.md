@@ -1368,3 +1368,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     5. Test gap: secure right under an ordinary family.
     6. The #3980 branch is now unasserted.
   - 2, 4 and 5 requested as cheap fixes.
+- **2026-12-10: IP 032 F1 fix (0c3105499e) and the f6cb610686 stage-change reclassification ACCEPTED.**
+  - Asked as cheap fixes:
+    1. F3: a stray negative-control entry (RecordOwnerAssignmentCensusTests:3214-3217).
+    2. Move the TryResolve gate before every create, since a Person run with no user can still create an unfiled task app-only.
+  - To file (pre-existing): the task subject logged at Debug; an unparseable regarding silently creates an unfiled task.
+  - The 3 branch ArchTest failures are #3954 (IP tables not yet in solution source; the branch can't merge to master until task 046).
