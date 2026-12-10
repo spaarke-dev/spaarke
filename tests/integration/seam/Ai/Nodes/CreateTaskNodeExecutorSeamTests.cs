@@ -64,9 +64,8 @@ public class CreateTaskNodeExecutorSeamTests
           "ownerId": "{{ownerId}}"
         }
         """;
-        // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user is refused, so this field-set
-        // pin is a system run (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
-        var context = CreateContext(config) with { StartedBy = PlaybookRunStartedBy.System };
+        var context = CreateContext(config);
+
         Entity? captured = null;
         _entityServiceMock
             .Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -183,10 +182,13 @@ public class CreateTaskNodeExecutorSeamTests
     private static NodeExecutionContext CreateContext(string? configJson)
     {
         var actionId = Guid.NewGuid();
+        // spaarke-ip-module-r1 task 032 (uac-r2 review F1): a person's run with no resolved user writes nothing, so these
+        // mapping tests are system runs (no acting person); the identity cases are CreateTaskNodeExecutorRegardingAccessTests.
         return new NodeExecutionContext
         {
             RunId = Guid.NewGuid(),
             PlaybookId = Guid.NewGuid(),
+            StartedBy = PlaybookRunStartedBy.System,
             Node = new PlaybookNodeDto
             {
                 Id = Guid.NewGuid(),
