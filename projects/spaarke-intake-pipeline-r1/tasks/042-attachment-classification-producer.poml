@@ -37,7 +37,7 @@
     <dependencies>
       <dependency task="012" status="done">Routing key / harness registry.</dependency>
       <dependency task="040" status="pending">Intake flag and the intake step in the same processor.</dependency>
-      <dependency task="external" status="pending">ebilling-r1 lands `InvoiceAttachmentClassificationJobHandler` on master (task 208) and messages the SHA; its handler is registered only when the real IInvoiceAi is bound. Do not start before; do not ship the enqueue with the registration check off.</dependency>
+      <dependency task="external" status="pending">ebilling-r1 lands `InvoiceAttachmentClassificationJobHandler` on master (task 208) and messages the SHA; its handler is registered only when the real IInvoiceAi is bound (DocumentIntelligence:Enabled and Analysis:Enabled); with Ebilling:Enabled false the job completes as a logged skip. Do not start before; do not ship the enqueue with the registration check off.</dependency>
     </dependencies>
   </context>
 
@@ -45,7 +45,7 @@
     <constraint source="project">SCOPE = eBilling code. No edit to `Services/Finance/**` or `FinanceModule.cs`; never re-add `AttachmentClassificationJobHandler` (deleted by consolidation task 032; the architecture guards forbid a new node-engine caller and a third durable host).</constraint>
     <constraint source="ADR-004">SCOPE = the enqueue. Job type `InvoiceAttachmentClassificationJobHandler.JobTypeName` (reference the constant, never a string literal); payload `{ "DocumentId": "&lt;guid&gt;" }` only (no drive/item ids, no file name); CorrelationId = the communication id; IdempotencyKey `InvoiceClassification:{documentId}` (no Action version); SubjectId = the document id; a redelivered mail enqueues no second job for the same document.</constraint>
     <constraint source="ADR-032">SCOPE = when to enqueue. All of: (1) the receiving mailbox is an intake mailbox (040's flag, NOT `sprk_autocreaterecords`) and the intake email door switch is on; (2) the document was created (file handle id present, document id non-null); (3) the job type is present in the handler set ServiceBusJobProcessor dispatches from (keyed on registration, not on a config flag, so it follows eBilling's module condition); otherwise no enqueue and no error.</constraint>
-    <constraint source="project">SCOPE = which attachments. Closed extension list only: .pdf .png .jpg .jpeg .tif .tiff (agreed with ebilling-r1 2026-12-10; no MIME check); never by reading content; inline and signature images excluded the same way the filing step excludes them.</constraint>
+    <constraint source="project">SCOPE = which attachments. Closed extension list only: .pdf (ebilling-r1 2026-12-10: the job's app-only text reader returns no text for image types, so images would flood the review queue as Unknown; add image types only if the reader gains OCR; no MIME check); never by reading content; inline and signature images excluded the same way the filing step excludes them.</constraint>
     <constraint source="consolidation-r1 durable-host guard (2026-12-10)">SCOPE = the private enqueue method's body. It does only the gate checks (on intake's own types) and the submit; it calls nothing on any BFF-assembly constructor dependency of `InvoiceAttachmentClassificationJobHandler` (e.g. `IDocumentTextSource`, `IIdempotencyService`, a finance store) — the guard reads "send a named job type + touch that handler's collaborator in the same method" as a continuation and fails closed. If the loop needs such a collaborator, call it in the loop, not in the enqueue method. Metrics/logging-only dependencies are fine once #4050 is merged.</constraint>
     <constraint source="project">SCOPE = failure. Best effort: an enqueue failure is logged by ids only and never fails or skips filing or the other enqueues.</constraint>
     <constraint source="ADR-015">SCOPE = logs and messages. Ids and job type only; no file names, subjects or content.</constraint>
@@ -105,9 +105,9 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">An attachment with a listed extension, filed from a mail at an intake mailbox, enqueues exactly one job of type `InvoiceAttachmentClassificationJobHandler.JobTypeName` with payload exactly `{ DocumentId }`, key `InvoiceClassification:{documentId}`, CorrelationId = the communication id and SubjectId = the document id (FR-19 a).</criterion>
+    <criterion testable="true">A .pdf attachment, filed from a mail at an intake mailbox, enqueues exactly one job of type `InvoiceAttachmentClassificationJobHandler.JobTypeName` with payload exactly `{ DocumentId }`, key `InvoiceClassification:{documentId}`, CorrelationId = the communication id and SubjectId = the document id (FR-19 a).</criterion>
     <criterion testable="true">Redelivering the same mail enqueues no second job for that document.</criterion>
-    <criterion testable="true">Negative: no enqueue when the job type is not registered, when the mailbox is not an intake mailbox, when the intake email door switch is off, when the upload or document creation failed, or for an unlisted extension (e.g. .docx, .xlsx, .eml).</criterion>
+    <criterion testable="true">Negative: no enqueue when the job type is not registered, when the mailbox is not an intake mailbox, when the intake email door switch is off, when the upload or document creation failed, or for an unlisted extension (e.g. .png, .jpg, .tiff, .docx, .xlsx, .eml).</criterion>
     <criterion testable="true">An enqueue failure is logged by ids only and does not fail or skip filing or the DocAnalysis/RAG enqueues.</criterion>
     <criterion testable="true">The message and the log lines carry no file name, subject or content.</criterion>
     <criterion testable="true">No file under `Services/Finance/**` or `FinanceModule.cs` changed, and no `AttachmentClassificationJobHandler` exists (FR-19 b).</criterion>
