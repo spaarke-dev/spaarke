@@ -34,7 +34,7 @@
 ## NEXT ACTIONS
 0b. **Candidate 69 LIVE on dev (2026-12-09, gate PASS):** 87838be08e = live 4db44d0870 + master e5c2fe84e9; range d2b48b089e..e5c2fe84e9 has no Office/communication/finance/Dataverse-model server change; rollback 4db44d0870. Our signed-in probe 01:46Z: /healthz 200, /api/office/search/matter-types 200.
 0a. **Candidate 68 LIVE on dev (2026-12-08 ~22:02Z, gate PASS):** 4db44d0870 = live 875882bc14 + master d2b48b089e; range 20dc923205..d2b48b089e has no Office/communication/Dataverse-model server change; rollback 875882bc14. Our signed-in probe 22:15Z: /healthz 200, /api/office/search/matter-types 200. Task 155 is not in it.
-0. **Candidate 71 LIVE on dev (2026-12-09 22:37Z, uac-r2 gate PASS):** 5665e73d58 = live b929f9c416 + master 9e02a350e9; range touches CommunicationCreateTaskApplyService, DataverseWebApiService, EventStateColumns (none on the Office save/worker/document-create path). Our signed-in probe: /healthz 200, /api/office/search/matter-types 200. #3987 not merged, so not on dev. WritesEnabled still OFF.
+0. **Candidate 72 LIVE on dev (2026-12-10 00:26Z, uac-r2 gate PASS):** 0830dc898e = live 5665e73d58 + master 27936c9f03; no Office/Communication/Spaarke.Dataverse server changes in the range. Our signed-in probe: /healthz 200, /api/office/search/matter-types 200. #3987 not merged, so not on dev. WritesEnabled still OFF.
 1. **Deploys (owner go each):**
    - BFF candidate 67 via uac-r2. The owner gives the go per exact SHA in uac-r2's session. After the LIVE notice: run our own signed-in probe (`/healthz`, `/api/office/search/matter-types`) and record it.
    - `EmailDocumentFilingAlignment__WritesEnabled=true` on dev: a SEPARATE owner go, after 67's gate passes.
