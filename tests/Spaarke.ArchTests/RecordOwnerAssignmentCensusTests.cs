@@ -304,7 +304,7 @@ public class RecordOwnerAssignmentCensusTests
             + "communication, handed to the filing walk, which reads its columns; it is never written, so there is no row to own.",
             WaiverKind.Permanent),
         new CensusEntry("EngineEventCreator.cs", "sprk_event", 1, Disposition.Waived,
-            "spaarke-rules-engine-r1 task 404: DecideAssigneeAsync's in-memory row handed to AssignedToDefaults.ApplyAsync, which only "
+            "spaarke-rules-engine-r1 task 404 (uac-r2 accepted 2026-12-10): probe passed to AssignedToDefaults, never written. DecideAssigneeAsync's in-memory row handed to AssignedToDefaults.ApplyAsync, which only "
             + "sets sprk_assignedto on it; it is never written, so there is no row to own. The engine row itself is created through "
             + "RecordCreationService (the ownership resolver over the source Action).",
             WaiverKind.Permanent),
