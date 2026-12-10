@@ -516,7 +516,10 @@ public sealed class IncomingAssociationResolver
              // AI cost), so it runs in the deterministic pass to surface a learned suggestion — even though the
              // mapper keeps it OUT of auto-file AND deterministic-write eligibility (SUGGEST-ONLY, never
              // auto-file), exactly like RecordNameMatch / ContactNameMatch.
-             or RungKind.Affinity;
+             or RungKind.Affinity
+             // IpOfficeNumber (spaarke-ip-module-r1 task 033, FR-18) is an exact office + normalised-number match to an existing right
+             // (a Dataverse equality query, no AI cost), an explicit-identifier-tier signal that the mapper lists as auto-file eligible.
+             or RungKind.IpOfficeNumber;
 
     // ═════════════════════════════════════════════════════════════════════════════
     // Apply the ladder decision to the communication record
@@ -1003,6 +1006,21 @@ public sealed class IncomingAssociationResolver
         "sprk_regardingaccount",      // account
     };
 
+    /// <summary>
+    /// The regarding lookups the INBOUND write can name beyond <see cref="RegardingFieldMap.All"/>: the IP right (spaarke-ip-module-r1
+    /// task 033). Appended last, so no existing primary changes: a matter, project or other target written beside a right still headlines.
+    /// This is the one place the IP right is known to the pair; task 032b (DEF-21, #4023) puts the IP targets in
+    /// <see cref="RegardingFieldMap.All"/> after the reader audit and the SpaarkeMaster columns land, and this list is then deleted.
+    /// </summary>
+    private static readonly IReadOnlyList<(string EntityLogicalName, string RegardingField)> IpRegardingEntries =
+    [
+        ("sprk_ipright", "sprk_regardingipright"),
+    ];
+
+    /// <summary>The order the primary regarding is chosen in: <see cref="RegardingFieldMap.All"/>, then <see cref="IpRegardingEntries"/>.</summary>
+    private static readonly IReadOnlyList<(string EntityLogicalName, string RegardingField)> PrimaryRegardingEntries =
+        RegardingFieldMap.All.Concat(IpRegardingEntries).ToArray();
+
     private async Task PopulateResolverFieldsAsync(
         Dictionary<string, object> fields,
         string? preferredPrimaryField,
@@ -1076,9 +1094,10 @@ public sealed class IncomingAssociationResolver
                 };
             }
 
+            // ADR-015: no record name in a log (for an IP right it is the invention's title); the entity and the id say which record.
             _logger.LogDebug(
-                "Populated resolver fields: Entity={Entity}, Name={Name}, RecordType={RecordType}",
-                primaryEntityLogicalName, recordName ?? "(unknown)",
+                "Populated resolver fields: Entity={Entity}, RecordId={RecordId}, RecordType={RecordType}",
+                primaryEntityLogicalName, cleanId,
                 recordTypeRef?.DisplayName ?? "(not found)");
         }
         catch (Exception ex)
@@ -1101,13 +1120,13 @@ public sealed class IncomingAssociationResolver
         if (preferredField is not null
             && !FallbackRegardingFields.Contains(preferredField)
             && fields.TryGetValue(preferredField, out var preferredValue) && preferredValue is EntityReference preferredRef
-            && RegardingFieldMap.All.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
+            && PrimaryRegardingEntries.FirstOrDefault(m => string.Equals(m.RegardingField, preferredField, StringComparison.OrdinalIgnoreCase))
                 is { EntityLogicalName: { } preferredEntity })
         {
             return (preferredRef, preferredEntity);
         }
 
-        foreach (var (entityLogicalName, fieldName) in RegardingFieldMap.All)
+        foreach (var (entityLogicalName, fieldName) in PrimaryRegardingEntries)
         {
             if (FallbackRegardingFields.Contains(fieldName))
                 continue;

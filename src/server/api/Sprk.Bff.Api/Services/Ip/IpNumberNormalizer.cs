@@ -59,6 +59,51 @@ public static class IpNumberNormalizer
     }
 
     /// <summary>
+    /// Task 033 (FR-18; task 020 notes, office-aware comparison): the forms a printed number may be stored in at one office.
+    /// <see cref="Normalise"/> does not know the office, so <c>EP23123456.7</c> and <c>23123456.7</c> give two strings and the
+    /// stored one is whichever the office prints. This returns the <see cref="Normalise"/> result first, then the same number
+    /// with the office's own two-letter prefix added (or removed when the number already carries it), and for <c>WO</c> the
+    /// <c>PCT/</c> form (a PCT number printed without its <c>PCT/</c>). A <c>US</c> number is plain digits (<see cref="Normalise"/> drops the label), so it has one form. Empty
+    /// for input <see cref="Normalise"/> returns null for. Still the ONE normaliser: every form is built from its result, and a
+    /// caller matches a stored normalised column against any of them.
+    /// </summary>
+    /// <param name="officeSt3Code">The office's WIPO ST.3 code (two letters, any case); anything else yields the plain form only.</param>
+    /// <param name="printed">The number as printed.</param>
+    public static IReadOnlyList<string> NormaliseForOffice(string? officeSt3Code, string? printed)
+    {
+        var normalised = Normalise(printed);
+        if (normalised is null)
+        {
+            return [];
+        }
+
+        var forms = new List<string>(3) { normalised };
+        var office = officeSt3Code?.Trim().ToUpperInvariant();
+        if (office is not { Length: 2 } || !char.IsAsciiLetter(office[0]) || !char.IsAsciiLetter(office[1]) || office == "US")
+        {
+            return forms;
+        }
+
+        if (normalised.Length > 2 && normalised.StartsWith(office, StringComparison.Ordinal) && char.IsAsciiDigit(normalised[2]))
+        {
+            forms.Add(normalised[2..]);
+        }
+        else
+        {
+            forms.Add(office + normalised);
+        }
+
+        // A PCT application number printed without its PCT/ (US2023/050012): Normalise drops a leading US label, so the form is
+        // built from the printed text, which keeps the receiving-office letters.
+        if (office == "WO" && !normalised.StartsWith("PCT", StringComparison.Ordinal) && Normalise("PCT/" + printed) is { } pct)
+        {
+            forms.Add(pct);
+        }
+
+        return forms;
+    }
+
+    /// <summary>
     /// Normalises a printed publication, registration or patent number and separates a trailing kind code
     /// (<c>EP1234567B1</c> gives <c>EP1234567</c> and <c>B1</c>). Null for input <see cref="Normalise"/> returns null for.
     /// </summary>
