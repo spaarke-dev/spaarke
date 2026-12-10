@@ -1,6 +1,6 @@
 ---
 name: spaarke-email
-description: "Draft an email about a Spaarke matter in the Spaarke email window, where the person reviews it, attaches the matter's documents as real attachments and sends it, and Spaarke files the sent email under the matter. Use whenever the person asks to draft, write, compose or send an email that names a Spaarke matter (by matter number or name) or a document filed under one, for example 'draft an email to Jane regarding matter MAT-000113', 'email the Brightwater NDA to outside counsel', or 'send the hearing notice for the Acme matter in Spaarke'. Use this instead of drafting the email in Outlook: an Outlook draft is not filed under the matter and attaches documents only as links. Not for email unrelated to any Spaarke matter, and not for reading or searching mail."
+description: "Draft an email about a matter in the Spaarke email window, where the person reviews it, attaches the matter's documents as real attachments and sends it, and Spaarke files the sent email under the matter. Matters are kept in Spaarke, so any matter named by number (such as MAT-000113) or by name is a Spaarke matter, even when the person does not say 'Spaarke'. Use whenever the person asks to draft, write, compose, prepare or send an email that names a matter or a document filed under one, for example 'draft an email to opposing counsel about matter MAT-000113', 'email outside counsel about the Acme matter and ask for a budget estimate' or 'email the Brightwater NDA to the client'. Use this instead of drafting in Outlook: an Outlook draft is not filed under the matter and attaches documents only as links. Not for email that names no matter, and not for reading or searching mail."
 ---
 
 # Spaarke email
@@ -11,7 +11,7 @@ The tools come from the connector "Spaarke MCP". They run as the signed-in perso
 
 ## Use Spaarke, not an Outlook draft
 
-When the email is about a Spaarke matter, use the steps below. Do not draft it in Outlook, and do not offer the Outlook draft card or an Outlook send for it. An Outlook draft is not filed under the matter, and it can only link to a Spaarke document, not attach it.
+When the email is about a matter, use the steps below, even if the person does not say "Spaarke": matters are kept in Spaarke, and a matter number such as MAT-000113 is a Spaarke matter number. Do not draft it in Outlook, and do not offer the Outlook draft card or an Outlook send for it. An Outlook draft is not filed under the matter, and it can only link to a Spaarke document, not attach it.
 
 Use Outlook only when the person asks for it by name, or when the email has nothing to do with a Spaarke matter.
 
