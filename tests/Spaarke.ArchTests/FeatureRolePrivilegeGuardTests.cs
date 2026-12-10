@@ -2538,7 +2538,7 @@ public class FeatureRolePrivilegeGuardTests
         // must-not-fire: the real files and list (APPONLY-AI-4013 and PROCESSINGJOB-4025 are pending, raised against the newest file)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
-        // The controls below replay ISS028's history, so they keep firing while no gap is pending: raised against 1.3.1.0, before
+        // The controls below replay ISS028's history, whatever gaps are pending now: raised against 1.3.1.0, before
         // 1.3.2.0 carried it. Only the files up to the raised-against version count as the releases of that moment.
         var raised = new Version(1, 3, 1, 0);
         var pendingGaps = new Dictionary<string, Version>(StringComparer.Ordinal) { [WriterOnlyRemovalGap] = raised };

@@ -309,6 +309,9 @@ if ($Mode -ne 'verify') {
         $roots = @($before[$r.Role] | Where-Object IsRoot)
         if ($roots.Count -ne 1) { throw "Role '$($r.Role)': expected exactly one root copy (no parent role), found $($roots.Count)." }
         $c = $roots[0]
+        # Copied from Set-FeatureRolePrivileges.ps1: a root role outside the root business unit is never acted on.
+        if (-not $script:RootBuId) { $script:RootBuId = @((Invoke-DvGet "businessunits?`$select=businessunitid&`$filter=_parentbusinessunitid_value eq null").value) | ForEach-Object businessunitid; if (@($script:RootBuId).Count -ne 1) { throw "Expected exactly one root business unit; found $(@($script:RootBuId).Count). Nothing was changed." } }
+        if ($c.BuId -ne $script:RootBuId) { throw "Role $($r.Role): the root copy is not in the root business unit. Nothing was changed." }
         $held = @($c.Privileges | Where-Object Id -eq $pid_)
         if ($Restore) {
             # The rollback puts back only what the root lacks, at ExpectedDepth. A root holding it at another depth stops the run here,
