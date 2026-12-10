@@ -1410,3 +1410,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - No live close run yet (023b isn't deployed).
 - **IP 032 F3** fixed in 4fb6ef9071.
 - **Pre-existing CreateTask items** filed as #4039.
+- **2026-12-10: IP 023 pass 1** (slice B close path): conditions 1–6 hold in code.
+  - F3: the call-site guard exempts DecisionRecordWriter, so an UpdateIfRowVersionMatchesAsync(IpRightTable) there would pass; the IL scan must cover writer-client updates and delegate references.
+  - F3: a vacuous sprk_createdbyperson assertion.
+  - Asked: K1, a stray Decision Record id gets its own 500 code.
+  - Recorded: K2, a 204 re-send without a record (ADR-002); K3, the wall hook is empty until 031 (tie it with a test or issue); K4, the field-security guard is inert until 046.
+  - One combined fix round with pass 2, after slice C commits.
+- **2026-12-10: rules product content owner team and role created on DEV** by rules-engine on the owner's go in their session, before my passes (my hold arrived after). Verified read-only here: root, teamtype 0, non-default, 0 members, role exactly Read Basic on ruleset and storedfile, unique name. Inert until the code is live. Pass 2 started; pass 1 running. The import stays held.
