@@ -4,7 +4,7 @@
     <title>Process-local and derivation ArchTest guards</title>
     <phase>0 Building blocks and guards</phase>
     <gate>after 001 completes (needs the SharedHostFixture/SharedHostTest type names)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New C# fitness-function code under tests/Spaarke.ArchTests (KEEP path; root CLAUDE.md section 8)</rigor-reason>
     <model-tier>sonnet</model-tier>

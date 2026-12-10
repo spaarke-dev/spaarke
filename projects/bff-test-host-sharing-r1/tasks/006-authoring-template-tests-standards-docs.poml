@@ -4,7 +4,7 @@
     <title>Authoring template in tests and standards docs</title>
     <phase>0 Building blocks and guards</phase>
     <gate>after 001 and 002 complete (documents their API)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies tests/CLAUDE.md under tests/** (the user brief: tasks touching tests/** run FULL; code-review and adr-check apply)</rigor-reason>
     <model-tier>sonnet</model-tier>

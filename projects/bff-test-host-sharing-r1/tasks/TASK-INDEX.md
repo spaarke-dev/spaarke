@@ -9,8 +9,8 @@
 | 001 | SharedHost building blocks with control tests | 0 | ✅ [done] | none | Group A | FULL | opus / high |
 | 002 | Reverse-order orderer and leak-check runner | 0 | ✅ [done] | none | Group A | FULL | sonnet / high |
 | 004 | WithWebHostBuilder ratchet with baseline | 0 | ✅ [done] | none | Group A | FULL | opus / high |
-| 003 | Process-local and derivation ArchTest guards | 0 | 🔲 [open] | 001 | Group B | FULL | sonnet / high |
-| 006 | Authoring template in tests and standards docs | 0 | 🔲 [open] | 001, 002 | Group B | FULL | sonnet / high |
+| 003 | Process-local and derivation ArchTest guards | 0 | ✅ [done] | 001 | Group B | FULL | sonnet / high |
+| 006 | Authoring template in tests and standards docs | 0 | ✅ [done] | 001, 002 | Group B | FULL | sonnet / high |
 | 005 | Host budget file and nightly comparison | 0 | 🔲 [open] | 001, 002, 003, 004 | serial (workflow, host-budget.json) | FULL | sonnet / high |
 | 007 | Template and capability index in .claude files | 0 | 🔲 [open] | 001, 002, 006 | serial (main session only, .claude/) | STANDARD | sonnet / high |
 | 008 | Phase 0 verification and PR | 0 | 🔲 [open] | 001–007 | serial | STANDARD | sonnet / high |

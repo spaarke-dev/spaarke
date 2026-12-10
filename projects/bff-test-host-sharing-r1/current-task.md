@@ -24,8 +24,8 @@ fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
 ## Parallel Execution (2026-12-09)
-Registered: Project #4018 under Epic #425 (README pointer committed). Wave 0-1 running: 001 (opus), 002 (sonnet), 004 (opus),
-each in sibling worktree C:/code_files/spaarke-worktrees/ths-p0-{001,002,004} on branch claude/ths-p0-{id} off the project branch.
-Agents commit there and do NOT touch TASK-INDEX/current-task. Next: merge the three branches into claude/test-host-sharing-bfdc65,
-build tests/unit/Sprk.Bff.Api.Tests + ArchTests, mark ✅ [done] in TASK-INDEX, then wave 0-2 (003, 006). Remove sibling worktrees only via
-scripts/worktree/Remove-WorktreeSafe.ps1.
+Registered: Project #4018 under Epic #425. Wave 0-1 DONE and merged (001 aabd081c45, 002 ac6e5a912c, 004 7f4ec01dc7;
+verified 21 + 25 tests pass; pushed bbc2cf7fb3; sibling worktrees removed). Wave 0-2 RUNNING: 003 and 006 in
+C:/code_files/spaarke-worktrees/ths-p0-{003,006} (branches claude/ths-p0-{id}). Agents do not touch TASK-INDEX/current-task.
+Next: merge both, verify, mark done; then 005 (serial: nightly workflow + host-budget.json), 007 (main session, .claude/),
+008 (Phase 0 PR incl. one adversarial review — 002's gates were a manual pass, so the PR review must cover it).
