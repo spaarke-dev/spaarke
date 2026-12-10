@@ -35,8 +35,9 @@ LETTER = {"RED": "R", "YELLOW": "Y", "GREEN": "G", "N/A": "–"}
 
 
 def norm(s):
-    s = unicodedata.normalize("NFKC", s or "").lower()
-    s = re.sub(r"[‘’‚‛`´]", "'", s)
+    # the acute accent is folded before NFKC, which would turn it into a space and a combining accent
+    s = unicodedata.normalize("NFKC", (s or "").replace("´", "'")).lower()
+    s = re.sub(r"[‘’‚‛`]", "'", s)
     s = re.sub(r"[“”„‟]", '"', s)
     s = re.sub(r"[‐-―−]", "-", s)
     return re.sub(r"\s+", " ", s).strip()
