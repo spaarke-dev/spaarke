@@ -91,7 +91,9 @@ public static class CommunicationPostSendEvents
 /// the participant indexer is idempotent per (role, address); communication-arrived runs once per <c>:arrived</c> marker (known limit:
 /// a crash between the emit and the mark can repeat one outbox row; the bell inside is deduplicated per thread).</para>
 /// <para><b>Outcomes.</b> Success: done, or the row is gone (nothing to fix). Poisoned: an unreadable payload, and an archive fault no
-/// retry can fix (the owner refusal 409, <c>ARCHIVE_NOT_CONFIGURED</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
+/// retry can fix (a 409 refusal other than <c>archive_in_progress</c>: the owner refusal, a sent attachment whose recorded version or
+/// drive item can no longer be read or verified; and <c>ARCHIVE_NOT_CONFIGURED</c>, <c>ATTACHMENT_NOT_FOUND</c>,
+/// <c>ATTACHMENT_MISSING_SPE_REF</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
 /// <see cref="JobContract.MaxDeliveryCount"/>) then dead-lettered: a refused lock, a failed row read, any other archive fault. A
 /// non-final archive failure skips enrichment for that delivery (RAG indexing needs the document); the participant index and arrived
 /// still run. On the final delivery, or when poisoned, enrichment runs without a document (the inline behaviour after a failed archive)
