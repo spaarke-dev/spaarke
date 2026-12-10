@@ -1,16 +1,16 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-09 (005 done and gated PASS by uac-r2; opening the PR)
+> **Last Updated**: 2026-12-09 late (PR #4010 open, lint fixed; Identity.Web upgrade PR #4028 accepted by uac-r2)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **Opening the PR** for everything done on the branch (001–005, 010–013, 020, 021; plus #3924). Branch HEAD `f99191840a` (master `9ad51dddfe` merged; 12491 tests pass). uac-r2 scoped re-check **PASS** at `db1c3459ae`; PR line: `UAC-r2 review: uac-r2, 2026-12-09 (task 005 gate; scoped re-check of fixes)`. Owner decisions 2026-12-09: the PR no longer waits for #3880 (the Attach button stays off through the `messageAttachments` flag in `GET /api/config` until #3880 is live), and r4 owns #3924 (fixed, 6f115e2d96). word-add-in-r1 has agreed to rebase #3880 onto the `OwnAccessPermission` line. **In flight:** publish-size measurement, run in the background from worktrees `C:\r4m6` (master 9ad51dddfe) and `C:\r4b6` (branch f99191840a), plus the CVE check. Overlap: #3999 `services/index.ts`, #3973 `DocumentAccessPermissionWriterGuardTests.cs` (small). |
-| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; pushed; PR being opened |
+| **Active task** | **Two PRs waiting on the owner's merge go.** (1) **PR #4010** (branch `work/messaging-communication-app-r4`, HEAD `d5f16eb913`): tasks 001–005, 010–013, 020, 021 + #3924; uac-r2 PASS; publish +0.01 MB. CI: the required "Client lint (type-aware ratchet)" failure was ours and is fixed (`7d2890ae5d` ref type for the decisions widget, `d5f16eb913` 11 no-unnecessary-condition findings; local lint/tsc/jest green). The "Dependencies audit" failure was master-wide (GHSA-699m on Microsoft.Identity.Web 4.14.2) and is fixed by (2). Re-read #4010's CI, including the Tier 2 shard annotations, before calling it green. (2) **PR #4028** (branch `fix/identity-web-4.16.1`, HEAD `3a80cb8d08`, closes #4006): Identity.Web 4.16.1, MSAL 4.90.1 (BFF + Spaarke.Dataverse), ControlPlane.Api Identity.Web 4.16.1, Spe.Integration.Tests Jwt 8.23.0, plus the uac-r2-requested guard test `tests/integration/auth/Identity/WorkforceSchemeScopeOrRoleRequirementTests.cs` (no scp/roles → 401 IDW10201; +roles/+scp → 200; seeded with the ACL switch). uac-r2 ACCEPTED (no findings); publish −0.01 MB (KeyAttestation.dll dropped, unused); audit clean; ArchTests 3163/3163. The owner said "yes let's do it" to the upgrade; the merge go is still open. The dev deploy needs the owner's go IN uac-r2's session. No worktrees left open (C:\idw/idm/idv/idt, C:\r4m6/r4b6 removed). |
+| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; pushed; PR #4010 open (bound to this session) |
 | **Portfolio** | Project Issue #3887, Board #2 (Tasks Completed kept in sync by hand), Epic #431 |
-| **Next action** | Read the publish result (task output, or re-run: publish both worktrees `-c Release -r linux-x64 --self-contained false`, `Compress-Archive`). Open the PR (Placement Justification, publish size, uac-r2 line, closes #3881 and #3924, see #3880 / #3885; it also closes the email-attachment name gap). Read the Tier 1 ArchTests and the Tier 2 shard annotations. Remove `C:\r4m6` / `C:\r4b6` with `scripts/worktree/Remove-WorktreeSafe.ps1`. Ask the owner for the merge go. Then 022. |
+| **Next action** | Ask the owner: merge #4028 when CI is green? (and #4010 when CI is green; #4010 needs a master merge after #4028 lands for its audit to pass). Before any merge, read each PR's CI including the Tier 2 shard annotations. After the merges, task 022 (native Message sender behind ICommunicationChannelSender). |
 
 ## Inputs for task 004 (do not re-derive)
 
