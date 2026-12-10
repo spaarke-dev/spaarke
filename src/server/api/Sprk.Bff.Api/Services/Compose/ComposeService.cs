@@ -99,7 +99,7 @@ public class ComposeService : IComposeService
     // every non-empty lookup from the source PDF's record onto the new Word document's record so the
     // two file side-by-side under the same matter/project/….
     // spaarke-ip-module-r1 task 030, uac-r2 C1: that includes the IP links (sprk_relatedipfamily, sprk_relatedipright), on
-    // purpose. A copy of content filed under an IP family stays filed under it (never external, its container undecided);
+    // purpose. A copy of content filed under an IP family stays filed under it (never external, stored like the source);
     // dropping the link would leave the copy decided by its matter alone, visible where the source is not.
     internal static readonly string[] DocumentAssociationLookupAttributes =
         DocumentLinkFields.LogicalNames.ToArray();

@@ -758,7 +758,7 @@ public static class DocumentLinkFields
         // sprk_document_RelatedIPRight_sprk_ipright (docs/data-model/sprk_ipright.md). The BFF writes neither column, but a
         // family or right form's Related > Documents grid ("Add Existing") sets them, so every reader must see them: a
         // document filed under a family, directly or through a right, is never external (the family is a non-grant root) and
-        // its container is not decided (container_ip_storage_not_decided, task 032). Appended LAST so no existing order (the
+        // its container is the family's business unit's, like a matter's (task 032c, option 1a). Appended LAST so no existing order (the
         // document's primary order, the derivation's primary container) changes. SchemaName as the script created it.
         new("sprk_relatedipfamily", "sprk_RelatedIPFamily", "sprk_ipfamily"),
         new("sprk_relatedipright", "sprk_RelatedIPRight", "sprk_ipright"),

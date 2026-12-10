@@ -966,8 +966,10 @@ public class RecordContainerResolverTests
 
         var ex = await act.Should().ThrowAsync<SdapProblemException>(
             "a secure record with no container of its own is refused; a shared fallback must never be used");
-        ex.Which.Code.Should().Be("secure_record_container_missing");
-        ex.Which.Detail.Should().Contain("cannot hold stored content").And.NotContain("Provision");
+        // spaarke-ip-module-r1 task 032c: the table is an IP table (the right), so the refusal names the secure IP family case;
+        // it still never sends the caller to provision a container that cannot exist.
+        ex.Which.Code.Should().Be(RecordContainerResolver.IpSecureFamilyNotSupportedCode);
+        ex.Which.Detail.Should().NotContain("Provision");
         reads.Should().NotBeEmpty().And.OnlyContain(columns => !columns.Contains("sprk_containerid"));
 
         var own = await resolver.ResolveOwnContainerAsync(NoContainerTable, RecordId);
@@ -978,10 +980,19 @@ public class RecordContainerResolverTests
     [Fact(DisplayName = "#3980 forward control: a NON-secure record on a table without sprk_containerid takes its fallback")]
     public async Task Forward_NonSecureRecordOnATableWithoutTheColumn_TakesTheFallback()
     {
-        var record = new Entity(NoContainerTable, RecordId) { ["sprk_issecure"] = false };
+        // spaarke-ip-module-r1 task 032c: a right names its family (FR-09), and the walk reads that family (also without the
+        // column) for its flag and business unit; this double answers every read with the same row.
+        var family = Guid.Parse("032c0000-0000-4000-8000-000000003980");
+        var record = new Entity(NoContainerTable, RecordId)
+        {
+            ["sprk_issecure"] = false,
+            ["owningbusinessunit"] = new EntityReference("businessunit", Guid.Parse("032c0000-0000-4000-8000-000000003981")),
+            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", family),
+            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", family),
+        };
         var resolver = Build(
-            securable: [SecureProjectEntity, NoContainerTable],
-            noContainerColumn: [NoContainerTable],
+            securable: [SecureProjectEntity, NoContainerTable, "sprk_ipfamily"],
+            noContainerColumn: [NoContainerTable, "sprk_ipfamily"],
             entityService: FaultingWithoutTheColumn([], [], record).Object);
 
         var decision = await resolver.ResolveForRecordAsync(
