@@ -3,7 +3,7 @@
   <metadata>
     <title>FR-19 (#1920, §10.1 item 1a): invoice-classification producer — the email door enqueues eBilling's InvoiceAttachmentClassification job once per invoice-candidate attachment at an intake mailbox</title>
     <phase>2 Email and Copilot doors</phase>
-    <gate>after:012,040 AND ebilling-r1's InvoiceAttachmentClassificationJobHandler on master (after eBilling UAT)</gate>
+    <gate>after:012,040 AND ebilling-r1's InvoiceAttachmentClassificationJobHandler on master (ebilling task 208, owner EB-D-281, building now)</gate>
     <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; modifies the inbound email processor (.cs) to enqueue background work.</rigor-reason>
@@ -25,7 +25,7 @@
   <context>
     <background>
       Spec FR-19 (a–c); owner §10.1 decision: item 1a in Phase 2. Issue #1920 (open, re-scoped 2026-12-10 to "producer at intake mailboxes through IInvoiceAi.ClassifyAsync", linked to #3970).
-      REDESIGNED 2026-12-10 (intake + consolidation-r1 + ebilling-r1; decisions.md): consolidation task 032 (f359ab1972, #4019) deleted the never-enqueued `AttachmentClassificationJobHandler` wrapper — do NOT re-add it. ebilling-r1 writes a fresh single-delivery finance job, `InvoiceAttachmentClassificationJobHandler` in `Services/Finance` after its UAT: it reads text through the shared `IDocumentTextSource`, calls `IInvoiceAi.ClassifyAsync` (INVOICE-CLASSIFY@v1), writes `sprk_classification`, `sprk_classificationconfidence`, the four hint columns, and `sprk_invoicereviewstatus` = ToReview only when empty; it owns the skip-on-existing-decision logic; no matter suggestion (RecordMatchService goes in #3970). This task is ONLY the enqueue at the intake mailbox.
+      REDESIGNED 2026-12-10 (intake + consolidation-r1 + ebilling-r1; decisions.md): consolidation task 032 (f359ab1972, #4019) deleted the never-enqueued `AttachmentClassificationJobHandler` wrapper — do NOT re-add it. ebilling-r1 writes a fresh single-delivery finance job, `InvoiceAttachmentClassificationJobHandler` in `Services/Finance` (ebilling task 208, branch feat/ebilling-attachment-classification-job; owner EB-D-281 2026-12-10: built now, not after UAT): it reads text app-only through an existing primitive (not `IDocumentTextSource`, which needs OBO), calls `IInvoiceAi.ClassifyAsync` (INVOICE-CLASSIFY@v1), writes `sprk_classification`, `sprk_classificationconfidence`, the four hint columns, and `sprk_invoicereviewstatus` = ToReview only when empty; it owns the skip-on-existing-decision logic; no matter suggestion (RecordMatchService goes in #3970). This task is ONLY the enqueue at the intake mailbox.
       Enqueue point (master 2026-12-10): `IncomingCommunicationProcessor` attachment-filing loop, right after `attachmentDocumentId = await CreateEmailDocumentAsync(...)` and beside `EnqueueDocumentAnalysisAsync(attachmentDocumentId.Value, communicationId, ct)` (~:1352-1381; re-locate by symbol, not line).
     </background>
     <relevant-files>
@@ -37,7 +37,7 @@
     <dependencies>
       <dependency task="012" status="done">Routing key / harness registry.</dependency>
       <dependency task="040" status="pending">Intake flag and the intake step in the same processor.</dependency>
-      <dependency task="external" status="pending">ebilling-r1 lands `InvoiceAttachmentClassificationJobHandler` on master (after eBilling UAT) and messages the SHA. Do not start before; do not ship the enqueue with the registration check off.</dependency>
+      <dependency task="external" status="pending">ebilling-r1 lands `InvoiceAttachmentClassificationJobHandler` on master (task 208) and messages the SHA; its handler is registered only when the real IInvoiceAi is bound. Do not start before; do not ship the enqueue with the registration check off.</dependency>
     </dependencies>
   </context>
 

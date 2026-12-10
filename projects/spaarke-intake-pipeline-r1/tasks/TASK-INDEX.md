@@ -36,7 +36,7 @@
 | 029 | Phase 1 dev deploy + end-to-end (owner OK per live action) | 1 | 🔲 [open] | 010–024 | P1-H | opus / high |
 | 040 | Intake mailbox: intake flag + default type, any sender, per-sender cap (FR-17) | 2 | 🔲 [open] | 029 | P2-A | opus / high |
 | 041 | Job B "Submit as request" proposal, suggest-only (FR-18) | 2 | 🔲 [open] | 029, 040 | P2-B | opus / high |
-| 042 | Invoice-classification producer at intake mailboxes, enqueue-only (FR-19, #1920; redesigned 2026-12-10) | 2 | 🔲 [blocked: ebilling-r1 job on master, after eBilling UAT] | 012, 040, ext |  P2-C | sonnet / high |
+| 042 | Invoice-classification producer at intake mailboxes, enqueue-only (FR-19, #1920; redesigned 2026-12-10) | 2 | 🔲 [blocked: ebilling-r1 task 208 job on master] | 012, 040, ext |  P2-C | sonnet / high |
 | 043 | Email return: threaded reply from the shared legal mailbox (FR-20) | 2 | 🔲 [open] | 029, 006, 040 | P2-B | sonnet / high |
 | 044 | MCP submit + request-status tools (FR-21) | 2 | 🔲 [open] | 029 | P2-A | sonnet / high |
 | 049 | Phase 2 dev deploy + E2E | 2 | 🔲 [open] | 040–044 | P2-D | opus / high |
