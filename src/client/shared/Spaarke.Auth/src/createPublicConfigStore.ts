@@ -53,14 +53,26 @@ export interface PublicConfigStore {
 
 export function createPublicConfigStore({ logLabel }: PublicConfigStoreOptions): PublicConfigStore {
   let cached: IPublicConfig | null = null;
+  // The request in flight, shared by every caller until it settles (#3894): the page starts it in the background, and a feature that
+  // needs the real flags at startup calls fetchPublicConfig again and awaits the SAME request rather than sending a second one.
+  let inFlight: Promise<IPublicConfig | null> | null = null;
 
-  async function fetchPublicConfig(bffBaseUrl: string): Promise<IPublicConfig | null> {
+  function fetchPublicConfig(bffBaseUrl: string): Promise<IPublicConfig | null> {
     if (cached) {
-      return cached;
+      return Promise.resolve(cached);
     }
+    if (!inFlight) {
+      inFlight = load(bffBaseUrl).finally(() => {
+        inFlight = null;
+      });
+    }
+    return inFlight;
+  }
 
-    const url = `${bffBaseUrl.replace(/\/$/, '')}/api/config`;
+  async function load(bffBaseUrl: string): Promise<IPublicConfig | null> {
+    let url = '/api/config';
     try {
+      url = `${bffBaseUrl.replace(/\/$/, '')}/api/config`;
       // Anonymous endpoint — no credentials required.
       const response = await fetch(url, {
         method: 'GET',

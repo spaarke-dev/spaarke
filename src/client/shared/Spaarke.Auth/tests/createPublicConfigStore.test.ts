@@ -159,16 +159,36 @@ describe('createPublicConfigStore', () => {
     expect(store.getFeatureFlag('off', true)).toBe(false);
   });
 
-  it('a fetch that never settles leaves every flag at the caller default', async () => {
-    (globalThis as any).fetch = jest.fn(() => new Promise(() => {})); // eslint-disable-line @typescript-eslint/no-explicit-any
+  it('shares the request in flight: a second caller awaits the background fetch instead of sending another (#3894)', async () => {
+    let release!: (reply: unknown) => void;
+    const fetchMock = jest.fn(() => new Promise(resolve => (release = resolve)));
+    (globalThis as any).fetch = fetchMock; // eslint-disable-line @typescript-eslint/no-explicit-any
     const store = createPublicConfigStore({ logLabel: 'PageA' });
 
-    void store.fetchPublicConfig(BFF);
-    await Promise.resolve();
+    const background = store.fetchPublicConfig(BFF);
+    const feature = store.fetchPublicConfig(BFF);
 
-    expect(store.getPublicConfig()).toBeNull();
-    expect(store.getFeatureFlag('on')).toBe(false);
-    expect(store.getFeatureFlag('on', true)).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    release({ ok: true, status: 200, statusText: 'OK', json: async () => BUNDLE });
+    await expect(feature).resolves.toEqual(BUNDLE);
+    await expect(background).resolves.toEqual(BUNDLE);
+  });
+
+  it('a failed request in flight is not kept: the next call sends a new one', async () => {
+    installFetch('throw');
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+    await expect(store.fetchPublicConfig(BFF)).resolves.toBeNull();
+
+    const fetchMock = installFetch({ status: 200, body: BUNDLE });
+    await expect(store.fetchPublicConfig(BFF)).resolves.toEqual(BUNDLE);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('never rejects, even when the BFF URL is not a string', async () => {
+    const store = createPublicConfigStore({ logLabel: 'PageA' });
+
+    await expect(store.fetchPublicConfig(undefined as unknown as string)).resolves.toBeNull();
+    expect(warn).toHaveBeenCalled();
   });
 
   it('keeps one cache per store (two pages in one bundle do not share flags)', async () => {

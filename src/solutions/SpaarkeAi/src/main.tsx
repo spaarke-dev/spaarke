@@ -46,9 +46,10 @@ import {
 import { getBffBaseUrl, setRuntimeConfig } from "./config/runtimeConfig";
 // customer-provisioning-orchestration-r1 task 087 (FR-36 close-pattern): fetch the
 // per-env public config bundle (bffUrl / msalClientId / tenantId / featureFlags) from
-// the BFF at bootstrap BEFORE MSAL init. The endpoint is short-cached (60s + ETag)
-// and anonymous, so it does NOT block the auth path — its purpose is to make feature
-// flags flow at runtime instead of being baked at build time (one build, N envs).
+// the BFF at bootstrap. It is started before MSAL init but not awaited (#3894), so it
+// never delays load or sign-in; the endpoint is anonymous and short-cached (60s + ETag).
+// Its purpose is to make feature flags flow at runtime instead of being baked at build
+// time (one build, N envs).
 import { fetchPublicConfig } from "./config/publicConfig";
 import { authenticatedFetch, ensureAuthInitialized } from "./services/authInit";
 // spaarke-ontology-platform-r1 task 104 (D-22): the Ontology admin tab is registered only when the BFF

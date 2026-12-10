@@ -320,7 +320,7 @@ sequenceDiagram
 Notes:
 - **Authority** is always `https://login.microsoftonline.com/{tenant}`. On a Dataverse host an unresolved tenant throws `tenant_unresolved` instead of falling back to `/organizations` (`LIB/config.ts:134-140`).
 - **Scope** is `api://{sprk_BffApiAppId}/user_impersonation`; the MSAL client is `sprk_MsalClientId`.
-- Before MSAL, SpaarkeAi and LegalWorkspace call two anonymous endpoints: `GET /api/config` (public bundle from `PublicConfig:*`) and `GET /api/config/client` (`msalClientId = AzureAd:ClientId`, authority, scope) — `BFF/Api/ConfigEndpoints.cs:60-167`.
+- SpaarkeAi and LegalWorkspace call two anonymous endpoints: `GET /api/config/client` (`msalClientId = AzureAd:ClientId`, authority, scope) before MSAL when they need it, and `GET /api/config` (public bundle from `PublicConfig:*`, feature flags), which they start in the background without awaiting it (#3894) — `BFF/Api/ConfigEndpoints.cs:60-167`.
 - Popup-hosted pages set `requireSilentOnly: true`.
 - `logout()` does not invalidate the server-side OBO caches.
 - That Dataverse honours the session cookie from a web-resource iframe for the env-var read is ⚠ Unproven (D7).
