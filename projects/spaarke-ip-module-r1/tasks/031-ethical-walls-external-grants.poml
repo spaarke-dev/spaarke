@@ -44,6 +44,7 @@
     <constraint source="ADR-038">Scope: tests. Integration tests in the uac-r2 harness; one seeding proof for the ethical-wall guard on a right (break, fail, restore).</constraint>
     <constraint source="CLAUDE.md §10">Scope: every change under src/server/api/Sprk.Bff.Api/. Placement Justification in the PR; publish-size delta recorded (≤ 60 MB total); /conflict-check before the PR.</constraint>
     <constraint source="project">Scope: coordination. unified-access-control-r2 owns these files; agree the change before the PR. Two adversarial-verifier passes (root CLAUDE.md §8.5).</constraint>
+    <constraint source="uac-r2 K1 2026-12-10 (task 050 review), BLOCKING">Scope: walls on IP families. Spaarke IP User is held by the team "Spaarke IP Users" in the ROOT business unit at Deep (isinherited=1), which reaches the "Secure Record" BU, so every member could read Secure Record Owners-owned IP rows natively in Dataverse (census class HumanPrincipalReachesSecureBusinessUnit). Do NOT ship walls until IP role holders cannot reach the Secure Record BU (child-BU teams, users holding the role in their own BU, or the depth model matter and project tables use). Bring the design to uac-r2 BEFORE building; the census must show no IP reach after it.</constraint>
   </constraints>
 
   <knowledge>

@@ -20,6 +20,7 @@
 | DEF-14 | Storage under a family or right; documents regarding a right (task 030) | none: planned in task 032 | 1a BUILT (task 032c, notes/task-032c-notes.md); 2b open with task 031 |
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
+| DEF-29 | Spaarke IP User held by a root-BU team at Deep reaches the Secure Record BU; walled IP rows would be natively readable (uac-r2 K1 on task 050). BLOCKS task 031 walls | IP module task 031 + uac-r2: design before build; census shows no IP reach | #4060 |
 | DEF-28 | Office-mail rung follow-ups (task 033): review-UI label, CoreWritableEntities App Settings override, Ambiguous on two-right matter replies, extraction gaps, scale | Communication owners / deployment / IP module | #4058 |
 | DEF-27 | Identity key is office-blind: EP23123456.7 and 23123456.7 key differently, so duplicate rights pass the alternate key (found in task 033 review) | IP module: office-canonical identity number in the one normaliser, before task 029 / onboarding 070; re-key DEV | #4057 |
 | DEF-26 | Console IP section and its seeded grid row reach every stamp; where the IP tables are absent the layout wizard still offers IP and the grid shows a load failure (task 041) | Owner/release: gate on module presence before customer release (task 048/090) | #4056 |
