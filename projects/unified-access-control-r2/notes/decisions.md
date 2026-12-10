@@ -1440,3 +1440,13 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: #4044 fix** (bff-performance task 022, 6edc0baee4 + 99b045ccb0 on PR #4040) ACCEPTED.
   - The item compare runs after the container check and before any read; a mismatch or a missing id gives the permanent 409 (no label fallback). The exception text is out of the four details.
   - Known limits accepted: compare by item id only; a partial redelivery stops; queued jobs refused once at deploy.
+- **2026-12-10: #4043 IP import from the onboarding job** (ip-module design note d6e57ecbb7): option A (shared IP rule cores and numbering in Spaarke.Dataverse, one owner) ACCEPTED from the access side.
+  - **Migration identity:** OK in principle on ipfamily/ipright/iprightlink plus AppendTo on the ref tables.
+    - Create/Append/AppendTo; Read only as needed; no Delete.
+    - No Write or Assign unless proven necessary.
+    - A role script with dry-run/Apply/Verify/Rollback, a guard, and back to me.
+    - The BFF system-principal refusal stays; the exception is only in the job's IP writer behind MigrationGuard and a Released batch, with an IL caller guard.
+  - **Ownership:** the same resolver rule, fail closed, never owned by the migration identity.
+  - **Secure families:** refused on import in R1 (a row refusal, no partial family).
+  - **Files:** the core-record rule.
+  - **Import-only closed rights:** accepted with conditions (a)–(e): migration identity plus landing columns plus a Released batch; the user paths still refuse; a guard; landing columns never from a body; HoldsAsync and the alternate key, a collision refuses.
