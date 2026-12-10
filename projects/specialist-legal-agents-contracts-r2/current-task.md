@@ -20,7 +20,7 @@
 - Owner, relayed by consolidation-r1: "If we are eventually consolidating to one shared runner and still agree that having one runner is the right technical approach then let's wait because we don't need this feature urgently."
 - So: NO third kind "key-terms" on `ContractReviewJobHandler`; its 2026-12-09 exception stays at two kinds (review-segment plan, markup redline summary).
 - 022 runs later as a workflow on the shared runner core (consolidation task 063), keeping the design: a run row through `PlaybookRunRecordStore`, the OBO text read at start, facade extraction, the quote check. 063 waits on intake-r1's Phase 1 closing (their task 029) and consolidation's tasks 061 and 062. Consolidation will tell us when 063 is done.
-- Already built and committed (865236b573): `IAgreementAi.ExtractKeyTermsAsync`, `AgreementKeyTermsContracts.cs`, `AgreementAi.KeyTerms.cs`, the `agreement-key-terms` Action and schemas, `AgreementQuoteCheck` plus the `tests/fixtures/check-quote-parity` fixture. Intake reviewed the diff; the facade is NOT approved for PR or merge until the owner answers intake's method-shape question.
+- Already built and committed (865236b573): `IAgreementAi.ExtractKeyTermsAsync`, `AgreementKeyTermsContracts.cs`, `AgreementAi.KeyTerms.cs`, the `agreement-key-terms` Action and schemas, `AgreementQuoteCheck` plus the `tests/fixtures/check-quote-parity` fixture. Intake APPROVED the facade at 865236b573 (2026-12-10, under the owner's portable-work rule); merging still needs the owner's go. Portable remainder that may proceed now: the cell-row writer and the starter-only status read. Waits for 063: job kind, run-start plumbing, the MCP tool's start call.
 - Still to build when unblocked: the 063 workflow (batching with `AgreementKeyTermsLimits.MaxColumnsPerRunFor(text)`), the MCP tool `CompareKeyTermsTool`, where the practice columns come from (key-terms.yaml), and the FR-19 wording in spec.md.
 
 ### Critical Context
@@ -38,7 +38,6 @@
 | From | What | Since |
 |---|---|---|
 | Owner | #4042 merge decision (audit red is master-wide, #3950) | 2026-12-10 |
-| Owner via intake-r1 (`local_9e0e5cb3-a0cf-483b-a2be-4dc192253bb1`) | Approval of the `ExtractKeyTermsAsync` method shape (intake checked 865236b573: additive, matches) | 2026-12-10 |
 | consolidation-r1 (`local_eb6b8a72-956c-4807-9ba2-543f707c39e9`) | #4050 (false NEW RUNNER fix); notice when task 063 is done | 2026-12-10 |
 | acclerator-r1 (`local_64a7776f-8f89-4df6-81b8-9bd990288b0d`) | Opens their check_quote parity PR once #4042's master SHA is sent | 2026-12-10 |
 | Owner | Task 040 remainder: position-plan consumer row after 041's deploy; Action rows for 021 and 023 (a new go) | 2026-12-08 |
@@ -46,7 +45,6 @@
 ## Open owner questions
 
 - Merge #4042 now, or wait for the #3950 fix?
-- `ExtractKeyTermsAsync` method shape (asked in intake's session).
 
 ---
 
