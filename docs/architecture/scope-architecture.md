@@ -101,7 +101,7 @@ The key design decision is the **SYS-/CUST- ownership split**: system-provided s
 - **Dataverse entity scaffolding**: Several operations in `ScopeManagementService`, `ScopeInheritanceService`, and `ScopeCopyService` return stub/in-memory data pending full Dataverse Web API integration. The service structure and contracts are production-ready, but actual persistence calls are tracked for completion.
 - **Parent change propagation**: When a parent scope is updated, non-overridden child fields should reflect the new parent values. This works automatically because `GetEffectiveScopeAsync` reads parent values at resolution time, but there is no push notification to child scopes.
 - **System prompt token budget**: Inline knowledge and skill prompt fragments share the 8,000-token system prompt budget. Large inline knowledge sources can crowd out other context. The `PlaybookChatContextProvider` does not currently enforce a per-section budget.
-- **Scope capability option set values**: The `sprk_capabilities` multi-select option set values (100000000-100000006) are hardcoded in both `DynamicCommandResolver` and `AnalysisChatContextResolver`. Changes to the Dataverse global choice definition require code updates in both locations.
+- **Playbook capability option set values**: The `sprk_playbookcapabilities` multi-select option set values are hardcoded in `AnalysisChatContextResolver` (`CapabilityToActionMap`). Changes to the Dataverse global choice definition require a code update there. (Scope-level `sprk_capabilities` commands and scope search guidance were removed: they read a `sprk_scope` table that does not exist in Dataverse, so they never produced data.)
 
 ## Related
 

@@ -83,6 +83,7 @@ public sealed class RunContextContractTests
         ["BffDeploy"] = HandlerIds.H9,
         ["DataverseAppUserGraphParity"] = HandlerIds.H10,
         ["UserProvisioning"] = HandlerIds.H11,
+        ["GuestExternalFlag"] = HandlerIds.H11b,   // P2 B (H11b)
         ["AiSeedChain"] = HandlerIds.H12a,
         ["AppConfigSeed"] = HandlerIds.H12b,
         ["RuntimeReferences"] = HandlerIds.H12c,

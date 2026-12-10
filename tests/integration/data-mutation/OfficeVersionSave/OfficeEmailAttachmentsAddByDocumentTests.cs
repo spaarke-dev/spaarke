@@ -7,6 +7,7 @@ using FluentAssertions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -27,7 +28,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddByDocumentTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeEmailAttachmentsAddByDocumentTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-141-add@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -42,9 +51,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_NamingTheSavedEmail_WithNoJobUnderTheKey_QueuesExactlyTheTickedOnes_UnderTheExistingEml()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Add(emlId, new[] { B, C }, "add-bc"));
@@ -65,9 +73,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_NamingASavedNameAndAnUnsavedOne_QueuesOnlyTheUnsavedOne_NeverASecondChild()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Add(emlId, new[] { A, B }, "add-ab"));
@@ -80,9 +87,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_NamingOnlySavedNames_AddsNothing_AndAnswersWithTheSavedEmail_WritingNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
 
@@ -101,9 +107,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_NamingAFileTheStoredEmailDoesNotHold_ReportsItNotStored_AndNeverCreatesItFromTheRequest()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         var response = await client.SendAsync(Add(emlId, new[] { B, "Not in the email.pdf" }, "add-not-stored"));
@@ -123,9 +128,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_ByACallerWithoutWriteOnTheSavedEmail_Is403_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read;
         var jobsBefore = world.Jobs.Count;
@@ -142,9 +146,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_ToAnEmailNotFiledToTheNamedRecord_IsRefused_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
         var otherMatter = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
@@ -160,9 +163,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_NamingADocumentThatIsNotASavedEmail_IsRefused_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var (docId, _) = world.SeedDocument("drive-141", "Brief.docx", Encoding.UTF8.GetBytes("word"), matterId: Matter.EntityId);
 
         var response = await client.SendAsync(Add(docId, new[] { B }, "add-not-email"));
@@ -174,9 +176,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_WhenTheStoredEmailCannotBeRead_IsARetryableRefusal_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
         world.FailDownloads = true;
@@ -191,9 +192,8 @@ public class OfficeEmailAttachmentsAddByDocumentTests
     [Fact]
     public async Task Add_WithoutNames_Is400_AndWithoutARecordUnderAFiledEml_IsRefused_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
 

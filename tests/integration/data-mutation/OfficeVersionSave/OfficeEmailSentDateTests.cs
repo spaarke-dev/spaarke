@@ -4,10 +4,6 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Graph;
 using MimeKit;
@@ -16,6 +12,7 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -34,7 +31,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-132-word-add-in-r1")]
 public class OfficeEmailSentDateTests
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailSentDateTests(OfficeVersionSaveOptionalSwapsHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string ItemId = "AAMkAGI2TG93-132=";
     private const string RfcId = "<CAF0-132@mail.example.com>";
     private const string Subject = "Fw PAT-942665";
@@ -49,7 +54,7 @@ public class OfficeEmailSentDateTests
     {
         var world = new OfficeVersionSaveWorld();
         var graph = new MessageGraph(SentInTheMailbox);
-        using var factory = Host(world, graph.Factory);
+        var factory = Host(world, graph.Factory);
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave());
 
@@ -65,7 +70,7 @@ public class OfficeEmailSentDateTests
         // sentDateTime read is what dates the row, the .eml and the names (review F4).
         var world = new OfficeVersionSaveWorld();
         var graph = new MessageGraph(SentInTheMailbox, withBody: false);
-        using var factory = Host(world, graph.Factory);
+        var factory = Host(world, graph.Factory);
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave(body: "<p>The email text</p>"));
 
@@ -81,7 +86,7 @@ public class OfficeEmailSentDateTests
         var unreachable = new Mock<IGraphClientFactory>();
         unreachable.Setup(g => g.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("mailbox not reachable"));
-        using var factory = Host(world, unreachable.Object);
+        var factory = Host(world, unreachable.Object);
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave());
 
@@ -159,12 +164,14 @@ public class OfficeEmailSentDateTests
         },
     };
 
-    private static WebApplicationFactory<Program> Host(OfficeVersionSaveWorld world, IGraphClientFactory graph)
-        => new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<OfficeEmailEnricher>();
-            services.AddScoped(_ => new OfficeEmailEnricher(graph, NullLogger<OfficeEmailEnricher>.Instance));
-        }));
+    /// <remarks>bff-test-host-sharing-r1 task 012: the class's one host, with this test's world and the Graph its enricher reads
+    /// through set on it. The returned factory is the class fixture: do not dispose it.</remarks>
+    private OfficeVersionSaveOptionalSwapsHost Host(OfficeVersionSaveWorld world, IGraphClientFactory graph)
+    {
+        Fixture.UseWorld(world);
+        Fixture.EnricherGraph.Set(graph);
+        return Fixture;
+    }
 
     /// <summary>Graph answering every message read with the email, its <c>sentDateTime</c> as given.</summary>
     private sealed class MessageGraph : HttpMessageHandler

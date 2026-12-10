@@ -284,7 +284,9 @@ export interface AttachmentsOnlyOutcome {
  */
 export function existingDocumentOf(responseData: unknown): { id: string; name: string } | undefined {
   const existing = (responseData as { existingDocument?: unknown } | null | undefined)?.existingDocument as
-    { id?: unknown; name?: unknown } | null | undefined;
+    | { id?: unknown; name?: unknown }
+    | null
+    | undefined;
   return typeof existing?.id === 'string' && existing.id && typeof existing.name === 'string' && existing.name
     ? { id: existing.id, name: existing.name }
     : undefined;
