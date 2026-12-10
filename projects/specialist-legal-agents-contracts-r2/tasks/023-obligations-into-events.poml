@@ -4,7 +4,7 @@
     <title>Obligations and deadlines into events after confirmation</title>
     <phase>3 Functions</phase>
     <gate>after 012 and 013</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code with a side effect; tags include bff-api</rigor-reason>
     <model-tier>sonnet</model-tier>
