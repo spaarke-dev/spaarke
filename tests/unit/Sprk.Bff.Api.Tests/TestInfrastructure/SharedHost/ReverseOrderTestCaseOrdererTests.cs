@@ -79,9 +79,14 @@ public sealed class ReverseOrderTestCaseOrdererTests
         var registration = typeof(ReverseOrderTestCaseOrderer).Assembly
             .GetCustomAttributesData()
             .Where(a => a.AttributeType == typeof(TestCaseOrdererAttribute))
-            .Select(a => (string?)a.ConstructorArguments[0].Value)
+            .Select(a => (Type: (string?)a.ConstructorArguments[0].Value, Assembly: (string?)a.ConstructorArguments[1].Value))
             .ToArray();
 
-        registration.Should().Contain(typeof(ReverseOrderTestCaseOrderer).FullName);
+        registration.Select(r => r.Type).Should().Contain(typeof(ReverseOrderTestCaseOrderer).FullName);
+
+        // xUnit loads the orderer by type name from the named assembly: with a wrong assembly name it is not loaded, and the
+        // reversed leg of the leak check would run in the default order.
+        registration.Should().Contain(r => r.Type == typeof(ReverseOrderTestCaseOrderer).FullName
+            && r.Assembly == typeof(ReverseOrderTestCaseOrderer).Assembly.GetName().Name);
     }
 }
