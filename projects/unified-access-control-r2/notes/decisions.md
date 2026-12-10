@@ -1521,3 +1521,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **K1 (asked to fix):** a container-check failure isn't permanent in RagIndexingJobHandler, so it retries pointlessly.
   - **Recorded:** K2, the records index has stale party names after a rename; K3, the as-caller similar-documents method is unused.
   - The empty C:/wtrev-4019 folder remains (owner may delete).
+- **2026-12-10: candidate 76 HELD.**
+  - (1) DEV spaarke-files-index lacks organizations and people (consolidation read it). Consolidation is asking the owner for the go to push the index (additive, DryRun first) and will send the field list.
+  - (2) The .NET runtime 10.0.16+ is a hard requirement (the advisory covers the shared runtime). The owner checks via App Service SSH with `dotnet --list-runtimes` (NETCore.App and AspNetCore.App ≥ 10.0.16). Consolidation proposes a startup log of FrameworkDescription for future LIVE notices.
+  - (3) K1 fix plus the runtime log line: a small consolidation PR (owner go in their session).
