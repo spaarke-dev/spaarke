@@ -11,10 +11,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | None active. 030 ✅ 2026-12-10 |
+| **Task** | None active. 030 ✅; 031 built and reviewed (live checks wait for deploys 041/042) |
 | **Step** | Branch `work/specialist-legal-agents-contracts-r2` at 9da9bade70: BFF build 0 warnings, format clean, 1456 targeted unit tests and ArchTests 3397/3397 green |
-| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 ⛔ (portable parts built); 030 ✅; 024, 031–033 🔲; 040 🔄 |
-| **Next Action** | Next task: 031 (profile Code Page, unblocked by 030). Open authority question for 031: who may write Firm/Role layers and set the role link (ADR-028) |
+| **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 ⛔ (portable parts built); 030 ✅; 031 🔄 (built; live checks at 041/042); 024, 032, 033 🔲; 040 🔄 |
+| **Next Action** | Next: 032 (Contracts agent in the one plugin; coordinate with mcp-r2) or 033 (routing eval). Task 042 must add the `sprk_agentprofile` row (`src\solutions\AgentProfile\dist\sprk_agentprofile.html`) to the deploy script. Open authority question: who may write Firm/Role layers and set the role link (ADR-028) |
 
 ### Task 030 state
 - Built: 1e620e0434. First-review fixes: 4c2de74c33 (merged 9da9bade70). Both Opus passes (auth-relevant, so two) found no auth or ratchet hole.
@@ -29,7 +29,7 @@
 
 ### Critical Context
 - **Merge gate.** No BFF code merges to master before umbrella task 031 is done; nothing under `Services/Intake/**` before intake's Phase 1 closes. Intake-approved facade changes still need the owner's merge go.
-- **Consolidation PR #4074** (their 030 + 061, not merged; waits on the run-row column on dev). Once on master: merge master here; in `PlaybookRunRecordStore.cs` write review rows through `DurableWorkflows.RunInputContext.Serialize(...)` (review fields stay top-level camelCase `reviewType`/`reviewSide`/`reviewOperation`) and make `ReadInputContext` call `RunInputContext.Read`. Tell consolidation before adding any field to sprk_inputcontextjson.
+- **Master merged 2026-12-10 (92a921e35c, consolidation #4074).** Review rows serialise and read through `RunInputContext`. Our golden utterances are GU-158..161. Consolidation's schema test renamed `TheSolutionSchema_HasTheAgreedColumns` (Entity.xml specialist-column assertion dropped, agreed with them). Tell consolidation before adding any field to sprk_inputcontextjson.
 - **Consolidation's task 031 PR** (after #4074; number to come): `GetOwnedRunAsync`, `GetOwnedRunLinkAsync` and `GetOwnedCodedRunAsync` take a `ClaimsPrincipal caller` instead of the oid string. On that master merge, update the 7 calls in `EngineNodeRunStoreTests`. Our review reads (`GetOwnedReviewRunAsync`, route-code and conversation finders) are untouched and stay starter-only.
 - **Owner gates.** Every DEV write or deploy needs the owner's go; dev BFF deploys only through uac-r2.
 - **Pre-commit scan.** Run `pwsh projects/specialist-legal-agents-contracts-r2/tools/Test-RestrictedDiff.ps1` before every commit.

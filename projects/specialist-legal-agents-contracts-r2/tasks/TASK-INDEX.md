@@ -25,7 +25,7 @@
 | 025 | Four-column Word playbook export (portable part proceeds: profile-to-playbook mapper and validation; start, completion, tool and file delivery wait: owner 2026-12-10) | 3 | ⛔ [blocked] | 011, 014; consolidation 063 | W3b | sonnet / high | FULL |
 | 030 | Profile endpoints: view, edit person/matter layers, rollback, import | 4 | ✅ [done] 2026-12-10 (1e620e0434 + review fixes 4c2de74c33, b050e7060f; two Opus passes, no auth hole) | 003, 011, 012 | W4 | sonnet / xhigh | FULL |
 | 032 | Contracts area agent in the plugin, plus package gates | 4 | 🔲 [open] | 020–025 | W4 | sonnet / high | FULL |
-| 031 | Profile Code Page | 4 | 🔲 [open] | 030 | W4b | sonnet / high | FULL |
+| 031 | Profile Code Page | 4 | 🔄 [in-progress] built and reviewed 2026-12-10 (cb21b60d88, 6f547f5556); SSO load and end-to-end checks wait for the 041 BFF deploy and the 042 page deploy | 030 | W4b | sonnet / high | FULL |
 | 033 | Routing eval: three hard rules plus the call rate | 4 | 🔲 [open] | 012, 032 | W4b | sonnet / high | STANDARD |
 | 040 | Dataverse deploy to DEV: tables, columns, rows, Actions | 5 | 🔄 [wip] | 002, 010, 021, 022, 023 | alone (owner go) | sonnet / high | STANDARD |
 | 041 | BFF and engine-job dev deploy through uac-r2 | 5 | 🔲 [open] | 020–025, 030, 040; umbrella 031 | alone (owner per-SHA go) | sonnet / high | STANDARD |

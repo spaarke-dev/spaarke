@@ -454,8 +454,8 @@ public sealed class PlaybookRunEveryKindTests
 
     // ── The solution schema ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "030 schema: Entity.xml has sprk_triggeredby RequiredLevel none and the sprk_triggersource choice, and none of the six specialist columns; the script adds the same")]
-    public void TheSolutionSchema_HasTheAgreedColumns_AndNoSpecialistColumn()
+    [Fact(DisplayName = "030 schema: Entity.xml has sprk_triggeredby RequiredLevel none and the sprk_triggersource choice; the script adds the same and none of the six specialist columns")]
+    public void TheSolutionSchema_HasTheAgreedColumns()
     {
         var entityXml = Path.Combine(RepoRoot(), "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_playbookrun", "Entity.xml");
         var attributes = XDocument.Load(entityXml).Descendants("attribute").ToDictionary(a => (string)a.Attribute("PhysicalName")!, StringComparer.OrdinalIgnoreCase);
@@ -467,7 +467,6 @@ public sealed class PlaybookRunEveryKindTests
         source.Descendants("option")
             .Select(o => ((int)o.Attribute("value")!, (string)o.Descendants("label").First().Attribute("description")!))
             .Should().Equal(Enum.GetValues<PlaybookRunTriggerSource>().Select(s => ((int)s, s.ToString())), "the choice and the enum are one list");
-        attributes.Keys.Should().NotContain(SpecialistColumns);
 
         var script = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "dataverse", "Add-PlaybookRunColumns.ps1"));
         script.Should().Contain("New-PicklistColumn \"sprk_triggersource\"");
