@@ -1,0 +1,571 @@
+{
+  "version": 1,
+  "defaultMaxHosts": 1,
+  "classes": [
+    {
+      "class": "Sprk.Bff.Api.Tests.AccessControl.AccessCacheInvalidationTests",
+      "maxHosts": 8,
+      "reason": "baseline 2026-12-09, converted in task 041"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.AccessControl.EndpointAuthorizationCharacterizationTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 041"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.AccessControl.ExternalWorkforceLinkEndpointsTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 041"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Ai.AiSpendLimitContractTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.CatalogHealthMemoContractTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Communication.CommunicationSendContractBaselineTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.ContentUnderstandingHostContractTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentCreateOwnershipContractTests",
+      "maxHosts": 8,
+      "reason": "baseline 2026-12-09, converted in task 032"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentityContractTests",
+      "maxHosts": 26,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySameNameDocumentNamesContractTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentCountsContractTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentsBatchTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentitySavedAttachmentsContractTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailIdentityStandaloneAttachmentsContractTests",
+      "maxHosts": 20,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentEmailOwnSlotReadCheckContractTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 031"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentIdentityByIdContractTests",
+      "maxHosts": 11,
+      "reason": "baseline 2026-12-09, converted in task 032"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentIdentityContractTests",
+      "maxHosts": 11,
+      "reason": "baseline 2026-12-09, converted in task 032"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.DocumentProfileContractTests",
+      "maxHosts": 10,
+      "reason": "baseline 2026-12-09, converted in task 032"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Documents.RelatedRecordCardContractTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 032"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightEndpointsContractTests",
+      "maxHosts": 21,
+      "reason": "baseline 2026-12-09, converted in task 030"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightsAssistantEndpointContractTests",
+      "maxHosts": 15,
+      "reason": "baseline 2026-12-09, converted in task 030"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightsAssistantEndpointStreamingContractTests",
+      "maxHosts": 8,
+      "reason": "baseline 2026-12-09, converted in task 030"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Insights.InsightsSearchEndpointContractTests",
+      "maxHosts": 23,
+      "reason": "baseline 2026-12-09, converted in task 030"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Mcp.Briefing.GetBriefingToolTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Mcp.FinanceTool.GetMatterFinanceToolContractTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Mcp.McpHostContractTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Mcp.Portfolio.GetPortfolioToolTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 036"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Memory.PinnedMemoryEndpointsContractTests",
+      "maxHosts": 15,
+      "reason": "baseline 2026-12-09, converted in task 033"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.CommunicationsEndpointsContractTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 025"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEndpointAuthorizationContractTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 025"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEndpointsContractTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 010"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEntitySearchAuthorizationContractTests",
+      "maxHosts": 14,
+      "reason": "baseline 2026-12-09, converted in task 024"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeGenerateProfileContractTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 025"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeInvoiceTargetRefusalContractTests",
+      "maxHosts": 17,
+      "reason": "baseline 2026-12-09, converted in task 021"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeMatterTypeLookupContractTests",
+      "maxHosts": 7,
+      "reason": "baseline 2026-12-09, converted in task 024"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateAdapterContractTests",
+      "maxHosts": 27,
+      "reason": "baseline 2026-12-09, converted in task 021"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateContractTests",
+      "maxHosts": 35,
+      "reason": "baseline 2026-12-09, converted in task 020"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateFieldsContractTests",
+      "maxHosts": 18,
+      "reason": "baseline 2026-12-09, converted in task 021"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateMembershipPublishTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 020"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateProjectContractTests",
+      "maxHosts": 17,
+      "reason": "baseline 2026-12-09, converted in task 021"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveAddInWireContractTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 023"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveDocumentStampContractTests",
+      "maxHosts": 9,
+      "reason": "baseline 2026-12-09, converted in task 023"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveNoTargetContainerContractTests",
+      "maxHosts": 16,
+      "reason": "baseline 2026-12-09, converted in task 024"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveSpineIdempotencyContractTests",
+      "maxHosts": 11,
+      "reason": "baseline 2026-12-09, converted in task 023"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSubmissionEmailSaveContractTests",
+      "maxHosts": 10,
+      "reason": "baseline 2026-12-09, converted in task 023"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTestHostHermeticityTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 025"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoCreateThroughServiceContractTests",
+      "maxHosts": 23,
+      "reason": "baseline 2026-12-09, converted in task 022"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoRegardingContractTests",
+      "maxHosts": 15,
+      "reason": "baseline 2026-12-09, converted in task 022"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoSourceAuthorizationContractTests",
+      "maxHosts": 12,
+      "reason": "baseline 2026-12-09, converted in task 022"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeVersionSaveContractTests",
+      "maxHosts": 13,
+      "reason": "baseline 2026-12-09, converted in task 023"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Auth.Mcp.McpCallerPathTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 041"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Auth.Office.OfficeQuickCreateSourceFieldSecurityTests",
+      "maxHosts": 17,
+      "reason": "baseline 2026-12-09, converted in task 020"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Auth.UnifiedAccessControl.WorkspaceLayoutOwnershipIsolationTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 041"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.AssignedAccessWriterTriggerTests",
+      "maxHosts": 23,
+      "reason": "baseline 2026-12-09, converted in task 020"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.ProvisionAssignCascadeChildOwnerTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 040"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.ProvisionProjectIdempotencyTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 040"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildTransitionTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 040"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.EndToEnd.Phase1SmokeTest",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 042"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Eval.PredictMatterCostEvalHarnessTests",
+      "maxHosts": 15,
+      "reason": "baseline 2026-12-09, converted in task 042"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Infrastructure.DI.AssignTaskNotifierRegistrationTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 051"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Infrastructure.DI.EmailDocumentCreateShareeMirrorRegistrationTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 051"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Infrastructure.DI.GateDecisionRecordSharingRegistrationTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 051"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Infrastructure.DI.RefileWriterReconcilerRegistrationTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 051"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Auth.ExternalAccess.BinderFaultStatusTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 035"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email.SendEmailToolAuthTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 035"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.CreatorPerson.RecordCreatorPersonStampTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 020"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.DocumentModifiedByPerson.OfficeVersionSavePersonWiringTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 034"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeAttachmentContentDuplicateTests",
+      "maxHosts": 14,
+      "reason": "baseline 2026-12-09, converted in task 010"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeAttachmentSaveNamingTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeCollisionDocumentNarrowingTests",
+      "maxHosts": 8,
+      "reason": "baseline 2026-12-09, converted in task 013"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeContentDuplicateJobStatusTests",
+      "maxHosts": 24,
+      "reason": "baseline 2026-12-09, converted in task 010"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeCopyOfCanonicalOwnershipTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeCreateCollisionTests",
+      "maxHosts": 9,
+      "reason": "baseline 2026-12-09, converted in task 013"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddByDocumentTests",
+      "maxHosts": 9,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddCommunicationFilingTests",
+      "maxHosts": 7,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddContainerRefusalTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddNamedEmlTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddQueueOrderTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddReviewTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddSameNameTests",
+      "maxHosts": 7,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddUnfiledEmlTests",
+      "maxHosts": 8,
+      "reason": "baseline 2026-12-09, converted in task 011"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailDocumentCommunicationLinkTests",
+      "maxHosts": 33,
+      "reason": "baseline 2026-12-09, converted in task 010"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveAddsAttachmentsTests",
+      "maxHosts": 8,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveFailClosedTests",
+      "maxHosts": 12,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveFinalizationPendingTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveNotStoredTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveReadsNoBytesTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailSaveMessageKeyTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailSaveNamingTests",
+      "maxHosts": 7,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailSentDateTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 012"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeImmutableSaveFileSafetyTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSaveAsNewDocumentLinkGraduateTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSaveConfirmsSuggestedFilingTests",
+      "maxHosts": 33,
+      "reason": "baseline 2026-12-09, converted in task 013"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSavePointerCheckTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSaveSpineIdempotencyTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeTypedNameCollisionTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 013"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeVersionSaveAiRefreshPayloadTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeVersionSaveOneRowTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeVersionSaveRevertTests",
+      "maxHosts": 9,
+      "reason": "baseline 2026-12-09, converted in task 010"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.OfficeRecordOwnershipTests",
+      "maxHosts": 15,
+      "reason": "baseline 2026-12-09, converted in task 034"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.TodoOwnershipParityTests",
+      "maxHosts": 5,
+      "reason": "baseline 2026-12-09, converted in task 034"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue2762_AuthFailureLogTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 035"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue3232_BriefingAppliesSavedPreferencesTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 035"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Regression.Issue975_ProblemJsonContentTypeTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 035"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Regression.PreAuthTokenClaimLoggingRetirementTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 035"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Workspace.WorkspaceEndpointsContractTests",
+      "maxHosts": 6,
+      "reason": "baseline 2026-12-09, converted in task 033"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Integration.Workspace.WorkspaceLayoutEndpointContractTests",
+      "maxHosts": 14,
+      "reason": "baseline 2026-12-09, converted in task 033"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.OfficeInvoiceLegsRouteRetirementTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 020"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Regression.Issue1084_OfficeJobRecordDurabilityTests",
+      "maxHosts": 12,
+      "reason": "baseline 2026-12-09, converted in task 042"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Regression.Issue1086_OfficeBackgroundWorkRestartTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 042"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.Regression.Issue2158_RequestFirstSamplerTests",
+      "maxHosts": 2,
+      "reason": "baseline 2026-12-09, converted in task 042"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.TestInfrastructure.OfficeVersionSaveFactoryTests",
+      "maxHosts": 3,
+      "reason": "baseline 2026-12-09, converted in task 014"
+    },
+    {
+      "class": "Sprk.Bff.Api.Tests.TestInfrastructure.TestHostReleaseTests",
+      "maxHosts": 4,
+      "reason": "baseline 2026-12-09, keeps its own hosts by design (start-up behaviour, FR-05; task 051)"
+    }
+  ]
+}
