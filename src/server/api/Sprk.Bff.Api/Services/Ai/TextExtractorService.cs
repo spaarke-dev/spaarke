@@ -60,8 +60,30 @@ public class TextExtractorService : ITextExtractor
     /// <summary>Managed-identity credential (Program.cs singleton) for the Entra auth path.</summary>
     private readonly Azure.Core.TokenCredential? _managedIdentityCredential;
 
-    /// <summary>1 once the managed-identity notice has been logged (the client is built per call; log it once).</summary>
+    /// <summary>1 once the managed-identity notice has been logged (log it once per service instance).</summary>
     private int _managedIdentityAuthLogged;
+
+    /// <summary>
+    /// The held Document Intelligence client and the configuration it was built for. The SDK client is
+    /// thread-safe and meant to be shared (it owns the HTTP pipeline and caches the managed-identity token),
+    /// so one instance serves every extraction instead of one per call. Rebuilt only if the endpoint or key
+    /// seen by the options changes.
+    /// </summary>
+    private sealed record DocIntelClientHolder(string Endpoint, string? Key, DocumentIntelligenceClient Client);
+
+    private DocIntelClientHolder? _docIntelClientHolder;
+
+    /// <summary>First poll interval while a Document Intelligence analysis is young (see <see cref="NextDocIntelPollDelay"/>).</summary>
+    internal static readonly TimeSpan DocIntelFastPollInterval = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>How long the short fixed interval is used before the poll loop follows the service's <c>Retry-After</c>.</summary>
+    internal static readonly TimeSpan DocIntelFastPollWindow = TimeSpan.FromSeconds(3);
+
+    /// <summary>Interval after the fast window when the service sent no usable <c>Retry-After</c> (the SDK's own default).</summary>
+    private static readonly TimeSpan DocIntelFallbackPollInterval = TimeSpan.FromSeconds(1);
+
+    /// <summary>Upper bound on an honoured <c>Retry-After</c>; the overall timeout still ends the wait.</summary>
+    private static readonly TimeSpan DocIntelMaxRetryAfter = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Document Intelligence is usable when the endpoint is set AND there is a credential: the API key, or the
@@ -102,6 +124,7 @@ public class TextExtractorService : ITextExtractor
     /// </remarks>
     private DocumentIntelligenceClient CreateDocIntelClient()
     {
+        // Callers use GetDocIntelClient(), which builds this once and holds it.
         var endpoint = new Uri(_options.DocIntelEndpoint!);
 
         if (!string.IsNullOrWhiteSpace(_options.DocIntelKey))
@@ -126,6 +149,91 @@ public class TextExtractorService : ITextExtractor
         }
         return new DocumentIntelligenceClient(endpoint, _managedIdentityCredential);
     }
+
+    /// <summary>
+    /// Returns the held Document Intelligence client, building it on first use. The credential choice (key if
+    /// configured, else managed identity) and the endpoint are exactly those of <see cref="CreateDocIntelClient"/>;
+    /// a changed endpoint or key yields a freshly built client. Internal so tests can assert reuse.
+    /// </summary>
+    internal DocumentIntelligenceClient GetDocIntelClient()
+    {
+        var endpoint = _options.DocIntelEndpoint!;
+        var key = string.IsNullOrWhiteSpace(_options.DocIntelKey) ? null : _options.DocIntelKey;
+
+        while (true)
+        {
+            var held = Volatile.Read(ref _docIntelClientHolder);
+            if (held is not null && held.Endpoint == endpoint && held.Key == key)
+            {
+                return held.Client;
+            }
+
+            // Two racing first calls may each build a client; only the one that publishes is used (a client
+            // sends nothing until an operation starts), so every caller ends up on the same holder.
+            var created = new DocIntelClientHolder(endpoint, key, CreateDocIntelClient());
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _docIntelClientHolder, created, held), held))
+            {
+                return created.Client;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Delay before the next status poll. A short fixed interval while the analysis is young (most extractions
+    /// finish inside it, and the SDK's own first wait is a full second); afterwards the service's
+    /// <c>Retry-After</c> (whole seconds, capped), else the SDK's one-second default.
+    /// </summary>
+    /// <param name="waited">Total delay already spent waiting on this analysis.</param>
+    /// <param name="retryAfterHeader">The <c>Retry-After</c> value of the latest status response, if any.</param>
+    internal static TimeSpan NextDocIntelPollDelay(TimeSpan waited, string? retryAfterHeader)
+    {
+        if (waited < DocIntelFastPollWindow)
+        {
+            return DocIntelFastPollInterval;
+        }
+
+        if (int.TryParse(retryAfterHeader, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0)
+        {
+            var requested = TimeSpan.FromSeconds(seconds);
+            return requested < DocIntelMaxRetryAfter ? requested : DocIntelMaxRetryAfter;
+        }
+
+        return DocIntelFallbackPollInterval;
+    }
+
+    /// <summary>
+    /// Waits for a started analysis to finish by polling its status (replaces the SDK's
+    /// <c>WaitUntil.Completed</c>, whose fixed first wait and <c>Retry-After</c> handling delayed results the
+    /// service already had). Cancellation (caller or the DocIntelTimeoutSeconds token) ends the wait with an
+    /// <see cref="OperationCanceledException"/>; a failed analysis surfaces as the same
+    /// <see cref="RequestFailedException"/> the SDK wait threw.
+    /// </summary>
+    /// <param name="operation">An operation started with <c>WaitUntil.Started</c>.</param>
+    /// <param name="delay">Wait function; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> when null (tests pass a fake).</param>
+    /// <param name="cancellationToken">The linked caller/timeout token.</param>
+    internal static async Task<AnalyzeResult> WaitForAnalysisAsync(
+        Operation<AnalyzeResult> operation,
+        Func<TimeSpan, CancellationToken, Task>? delay,
+        CancellationToken cancellationToken)
+    {
+        delay ??= static (interval, ct) => Task.Delay(interval, ct);
+
+        var waited = TimeSpan.Zero;
+        while (!operation.HasCompleted)
+        {
+            var interval = NextDocIntelPollDelay(waited, ReadRetryAfter(operation));
+            await delay(interval, cancellationToken).ConfigureAwait(false);
+            waited += interval;
+            await operation.UpdateStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        // Throws the analysis's RequestFailedException when it ended in failure.
+        return operation.Value;
+    }
+
+    private static string? ReadRetryAfter(Operation<AnalyzeResult> operation) =>
+        operation.GetRawResponse().Headers.TryGetValue("Retry-After", out var value) ? value : null;
 
     public TextExtractorService(
         IOptions<DocumentIntelligenceOptions> options,
@@ -847,8 +955,8 @@ public class TextExtractorService : ITextExtractor
                 "Starting Document Intelligence extraction for a {FileExtension} file (timeout: {Timeout}s)",
                 FileKind(fileName), _options.DocIntelTimeoutSeconds);
 
-            // Create client (auth-v4 task 054: key-or-managed-identity, see CreateDocIntelClient)
-            var client = CreateDocIntelClient();
+            // Held client (auth-v4 task 054: key-or-managed-identity, see CreateDocIntelClient / GetDocIntelClient)
+            var client = GetDocIntelClient();
 
             // Read stream to BinaryData (required by SDK)
             using var memoryStream = new MemoryStream();
@@ -863,12 +971,12 @@ public class TextExtractorService : ITextExtractor
 
             // Analyze document using prebuilt-read model with timeout-protected token
             var operation = await client.AnalyzeDocumentAsync(
-                WaitUntil.Completed,
+                WaitUntil.Started,
                 "prebuilt-read",
                 binaryData,
                 cancellationToken: linkedCts.Token);
 
-            var result = operation.Value;
+            var result = await WaitForAnalysisAsync(operation, delay: null, linkedCts.Token);
 
             // Record success with circuit breaker registry
             _circuitRegistry?.RecordSuccess(CircuitBreakerRegistry.DocumentIntelligence);
@@ -1081,7 +1189,7 @@ public class TextExtractorService : ITextExtractor
                 "Starting Document Intelligence layout extraction for a {FileExtension} file (timeout: {Timeout}s)",
                 FileKind(fileName), _options.DocIntelTimeoutSeconds);
 
-            var client = CreateDocIntelClient();
+            var client = GetDocIntelClient();
 
             using var memoryStream = new MemoryStream();
             await fileStream.CopyToAsync(memoryStream, cancellationToken);
@@ -1093,12 +1201,12 @@ public class TextExtractorService : ITextExtractor
                 cancellationToken, timeoutCts.Token);
 
             var operation = await client.AnalyzeDocumentAsync(
-                WaitUntil.Completed,
+                WaitUntil.Started,
                 "prebuilt-layout",
                 binaryData,
                 cancellationToken: linkedCts.Token);
 
-            var result = operation.Value;
+            var result = await WaitForAnalysisAsync(operation, delay: null, linkedCts.Token);
             _circuitRegistry?.RecordSuccess(CircuitBreakerRegistry.DocumentIntelligence);
 
             var layout = MapAnalyzeResultToLayout(result);

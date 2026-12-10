@@ -91,6 +91,11 @@ public static class TelemetryModule
                 // meter is silently dropped from the App Insights export (the same trap the two comments
                 // above this one each record for a different meter).
                 metrics.AddMeter(Sprk.Bff.Api.Telemetry.OntologyWriterTelemetry.MeterName);
+                // Step timings (bff-performance-r1 task 004, FR-08): bff.step.duration{route,step,outcome} for the record-create steps,
+                // the email send's stages and the post-send job's stages. The communication meter was never registered, so its
+                // instruments (this one and the older communication.* counters) were dropped from the App Insights export.
+                // MUST stay registered: an unregistered meter is silently dropped (the trap the registrations above record).
+                metrics.AddMeter(Sprk.Bff.Api.Telemetry.CommunicationTelemetry.MeterName);
             })
             .WithTracing(tracing =>
             {

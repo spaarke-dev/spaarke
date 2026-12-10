@@ -297,6 +297,14 @@ internal sealed record UnfiledCommunicationFacts(Guid CommunicationId, Guid? Cre
 /// asks by system user id, so an object-id key never fired).
 /// The restricted-content and communication-filing answers a pass keeps are NOT kept per request
 /// (<see cref="RequestScoped"/>): a request may write communications, and neither was reviewed for request scope.</para>
+/// <para><b>bff-performance-r1 task 010 (FR-06): one per email send, one per post-send job run.</b> <c>POST /api/communications/send</c>
+/// builds the request's instance too (<see cref="ForRequest"/>, handed to the send as
+/// <c>SendCommunicationRequest.OwnerConfigurationReads</c>), and its owner questions in the request read through it: the
+/// communication, its thread and its attachment rows (and the .eml if the job cannot be queued). Each run of the
+/// <c>CommunicationPostSend</c> job builds one (<see cref="ForJobRun"/>) for its thread, archive, attachment documents, share sync,
+/// enrichment rows and participant index, and drops it when the run ends. Both follow the request rule below: the same three
+/// configuration reads, only a found answer kept. The send and the job write no team or business unit either
+/// (<c>DecisionCommitTeamWriteGuardTests</c> covers the whole BFF).</para>
 /// <para><b>What is kept.</b> In a request's instance, only a successful, non-empty answer: a fault, a cancellation, "not found", "ambiguous" and a
 /// refusal are removed (the exact entry, <c>TryRemove</c> of that key and instance) before the reader returns or rethrows, so the
 /// next read goes to the wire and a misconfiguration refuses the same way on every create. A pass keeps every R1 and R4 answer
@@ -329,7 +337,8 @@ public sealed class RecordOwnerLookupCache
 
     /// <summary>
     /// ISS-010 D1: the request's instance, created on first use; <see langword="null"/> without a request or once it has ended
-    /// (each owner question then reads as before). Called by <c>ChildRecordEndpoints.CreateAsync</c> and nowhere else
+    /// (each owner question then reads as before). Called by <c>ChildRecordEndpoints.CreateAsync</c> and, since bff-performance-r1
+    /// task 010, the email send route (<c>CommunicationEndpoints</c>), and nowhere else
     /// (<c>RequestOwnerLookupCacheCallerGuardTests</c>). Locks the request, then its <c>Items</c>, in the order
     /// <c>CallerMetadataReadMemo.RequestScope.Of</c> does (#2851).
     /// </summary>
@@ -359,7 +368,16 @@ public sealed class RecordOwnerLookupCache
         }
     }
 
-    /// <summary>True for a request's instance (<see cref="ForRequest"/>): only the R1, R2 and R4 configuration reads are kept, by the
+    /// <summary>
+    /// bff-performance-r1 task 010 (FR-06): one <c>CommunicationPostSend</c> job run's instance, under the REQUEST rule
+    /// (<see cref="RequestScoped"/>): the R1, R2 and R4 configuration reads only, and only a found answer kept ("not found",
+    /// "ambiguous", a refusal and a fault are read again). Not a pass's cache (<c>new RecordOwnerLookupCache()</c>), which keeps
+    /// "not found" and the restricted-content and communication-filing answers. The run creates it and drops it when it ends.
+    /// Called by <c>CommunicationPostSendJobHandler</c> only (<c>RequestOwnerLookupCacheCallerGuardTests</c>).
+    /// </summary>
+    internal static RecordOwnerLookupCache ForJobRun() => new(requestScoped: true);
+
+    /// <summary>True for a request's instance (<see cref="ForRequest"/>, or a job run's, <see cref="ForJobRun"/>): only the R1, R2 and R4 configuration reads are kept, by the
     /// request rule; the acting user's own path (<c>ResolveFromUserAsync</c>) takes R1 and R4 from a request's instance only.</summary>
     internal bool RequestScoped { get; }
 

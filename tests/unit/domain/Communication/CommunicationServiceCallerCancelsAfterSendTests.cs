@@ -93,8 +93,10 @@ public class CommunicationServiceCallerCancelsAfterSendTests
                 return Task.FromResult<Guid?>(null);
             });
         _enrichment
-            .Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .Returns<Guid, CommunicationDirection, NormalizedMessage, Guid?, CancellationToken>((id, _, _, _, ct) =>
+            // bff-performance-r1 task 010: the send calls the overload that carries the request's owner lookups.
+            .Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
+                It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()))
+            .Returns<Guid, CommunicationDirection, NormalizedMessage, Guid?, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?, CancellationToken>((id, _, _, _, _, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
                 _enriched.Add(id);

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="bff-performance-r1">
+  <metadata>
+    <title>Measure the dev baseline after candidate 66</title>
+    <phase>0 Baseline and guard</phase>
+    <gate>startable once candidate 66 is live on dev</gate>
+    <status>completed</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Read-only measurement and a notes file; no code change</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified App Insights queries against a known trace shape</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>azure, testing, documentation</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Record the measured starting point for every spec target on dev, after DEV BFF candidate 66 (5e9f2c610c) is live, so later tasks and task 041 compare against measured numbers, not the pre-fix assessment.</prompt>
+  <role>SPAARKE platform developer. Expert in Azure Monitor / App Insights KQL and the BFF request and dependency telemetry.</role>
+  <goal>`projects/bff-performance-r1/notes/baseline-2026-12.md` exists with: the Create Matter Finish wall and per-call server times (two files + email), with and without attachments; the send's stage breakdown; the `by-regarding` 7-day calls, p50, p95 and server-minutes, with the top-5 route table; the Service Bus "Creating a ServiceBusSender" count per Finish; and the exact KQL used.</goal>
+
+  <context>
+    <background>Spec § Dependencies: the baseline is candidate 66 (create-latency fix 8489a2081b + sender cache 3c611e76a2). The assessment's numbers (51 s, send 19.2 s) were measured before that deploy. field-mapping-server-write-path-r1 re-times the create on dev after the deploy; reuse its figures if they are already in its notes.</background>
+    <relevant-files>
+      <file role="canonical-reference">docs/assessments/bff-performance-2026-12.md</file>
+      <file role="canonical-reference">projects/field-mapping-server-write-path-r1/notes/create-latency-design-2026-12-07.md</file>
+      <file role="output">projects/bff-performance-r1/notes/baseline-2026-12.md (project notes, not product surface)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every query in this task is read-only App Insights (`az monitor app-insights query`, run from PowerShell with single-quoted KQL and an explicit `--offset`); this task changes nothing on dev.</constraint>
+    <constraint source="project">A Finish run that creates records on dev (the with-attachments run) is done by the owner or only with the owner's explicit OK in chat; do not create dev records unasked.</constraint>
+    <constraint source="project">The notes file describes timings and behaviour only, no security detail (public repo, NFR-08).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/bff-performance-r1/CLAUDE.md</file>
+      <file>projects/bff-performance-r1/spec.md</file>
+      <file>docs/assessments/bff-performance-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="assessment trace method" location="docs/assessments/bff-performance-2026-12.md">§2 and §3.1 tables: reproduce the same shape so numbers compare one to one.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm candidate 66 is live on dev (ask the uac-r2 session or read the deployed version); if it is not, record that and stop with status blocked.</step>
+    <step order="2">Find the most recent Create Matter Finish on dev after the deploy (two files + email); if none exists, ask the owner to run one (without and with attachments) and give the timestamps.</step>
+    <step order="3">Query per-call server times for the Finish window, the send's dependency timeline (stage breakdown as assessment §2.1), and the sender-creation log count.</step>
+    <step order="4">Query 7-day route statistics (calls, p50, p95, server-minutes) for the top 5 routes.</step>
+    <step order="5">Write notes/baseline-2026-12.md with tables, the KQL used, and the deltas against the assessment.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If candidate 66 is not live on dev, or no post-deploy Finish exists and the owner has not run one, STOP and report; do not measure against the pre-fix build.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">az monitor app-insights query (PowerShell)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/bff-performance-r1/notes/baseline-2026-12.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The notes file has the Finish wall time and per-call server times for a post-candidate-66 Finish without attachments.</criterion>
+    <criterion testable="true">The notes file has the same for a Finish whose email attaches the wizard files, or an explicit "not yet run" line naming who will run it.</criterion>
+    <criterion testable="true">The notes file has the send stage breakdown and the 7-day top-5 route table, including `by-regarding`.</criterion>
+    <criterion testable="true">Every number names its query (KQL included) and time window.</criterion>
+    <criterion testable="true">Negative: no dev record is created by this task without the owner's OK.</criterion>
+  </acceptance-criteria>
+
+  <notes>Gotcha: `az monitor app-insights query` defaults to the last hour; pass `--offset`. From Git Bash every query fails on `|`; use PowerShell.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

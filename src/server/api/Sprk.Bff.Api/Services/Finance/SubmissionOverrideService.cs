@@ -1591,7 +1591,7 @@ public sealed class SubmissionOverrideService
         // that), so the index document is rebuilt here. The change is the override's decision id (one per submission). Best effort; never fails the decision.
         if (verb == Verb.Override)
         {
-            await InvoiceIndexingJobHandler.TryEnqueueAsync(
+            await InvoiceChangeJobs.TryEnqueueAsync(
                 _jobs, _logger, invoiceId, $"o{decisionId.ToString("N", CultureInfo.InvariantCulture)}").ConfigureAwait(false);
         }
 

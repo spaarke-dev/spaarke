@@ -86,7 +86,7 @@ public class WriterCreatedRecordSingleSourceGuardTests
             .Where(f => f.StartsWith(BffRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .Select(f => (File: RelativeToBff(f), Path: f))
             .Where(f => ScannedFolders.Any(folder => f.File.StartsWith(folder, StringComparison.Ordinal)) && f.File != HelperFile)
-            .Select(f => (f.File, Lines: ConditionLines(File.ReadAllText(f.Path)).ToList()))
+            .Select(f => (f.File, Lines: ConditionLines(SourceScan.ReadText(f.Path)).ToList()))
             .Where(f => f.Lines.Count > 0)
             .ToDictionary(f => f.File, f => f.Lines, StringComparer.Ordinal);
 
@@ -120,7 +120,7 @@ public class WriterCreatedRecordSingleSourceGuardTests
     {
         var path = Path.Combine(BffRoot, HelperFile);
         Assert.True(File.Exists(path), HelperFile);
-        Assert.NotEmpty(ConditionLines(File.ReadAllText(path)));
+        Assert.NotEmpty(ConditionLines(SourceScan.ReadText(path)));
     }
 
     [Fact(DisplayName = "165b-3 control: every baseline entry carries its own reason and an ADR citation (tests/CLAUDE.md)")]

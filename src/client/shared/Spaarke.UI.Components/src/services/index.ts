@@ -69,8 +69,6 @@ export type {
   SdapClientConfig,
   DriveItem,
   ParentEntityContext,
-  IndexFileRequest,
-  IndexFileResult,
   AttachDocumentFileResult,
 } from './sdap';
 

@@ -1,22 +1,21 @@
 /**
- * EntityCreationService business-unit defaults and index-file call - Unit Tests
+ * EntityCreationService business-unit defaults - Unit Tests
  *
- * Scope: what the client reads from the business unit and what it sends when it indexes an uploaded file
- * (field-mapping-server-write-path-r1, FR-40, task 035).
+ * Scope: what the client reads from the business unit (field-mapping-server-write-path-r1, FR-40, task 035).
  *
  * Covered:
  *   - resolveUserBuDefaults: systemuser -> BU chain; returns the container and the BU id; normalizes empty strings
  *     to undefined; leaves a field undefined when the BU does not set it (no throw); and selects NO search-index
  *     column from the business unit, whatever the BU holds (the server owns the index)
- *   - indexUploadedFiles: the `POST /api/ai/rag/index-file` body carries no `searchIndexName` key
  *
- * Removed with the helpers they covered: `applyDefaultSearchIndexName` and `applyUserBuDefaults` (task 035, FR-40: no
+ * Removed with the code they covered: `indexUploadedFiles` (bff-performance-r1, FR-02: the server queues indexing when a file
+ * is attached, so no wizard posts `index-file`), `applyDefaultSearchIndexName` and `applyUserBuDefaults` (task 035, FR-40: no
  * client stamps a search index onto a create payload) and, earlier, `applyDefaultContainerId` (task 076: a client may
  * not choose a record's storage location). Their tests had no subject; do not re-add them.
  */
 
 import { EntityCreationService } from '../EntityCreationService';
-import type { IWebApiLike, IWebApiWithCreate } from '../../types/WebApiLike';
+import type { IWebApiLike } from '../../types/WebApiLike';
 
 // ---------------------------------------------------------------------------
 // resolveUserBuDefaults
@@ -84,35 +83,5 @@ describe('EntityCreationService.resolveUserBuDefaults', () => {
     const webApi = makeWebApi('bu-guid-1', { sprk_containerid: '   ' });
     const result = await EntityCreationService.resolveUserBuDefaults(webApi, 'user-guid-1');
     expect(result).toEqual({ businessUnitId: 'bu-guid-1', containerId: undefined });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// indexUploadedFiles
-// ---------------------------------------------------------------------------
-
-describe('EntityCreationService.indexUploadedFiles', () => {
-  it('sends an index-file body with no searchIndexName key (the index follows the content type, FR-40)', async () => {
-    const bodies: Array<Record<string, unknown>> = [];
-    const fetchMock = jest.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
-      bodies.push(JSON.parse(String(init?.body)));
-      return { ok: true, status: 200, json: async () => ({ success: true, chunksIndexed: 3 }) } as unknown as Response;
-    });
-    const service = new EntityCreationService({} as IWebApiWithCreate, fetchMock, 'https://bff.example.test');
-
-    const warnings = await service.indexUploadedFiles(
-      [{ id: '01ITEM', name: 'a.docx', size: 10, driveId: 'b!drive', clientFileId: 'f-a' }],
-      'tenant-1',
-      { entityType: 'sprk_matter', entityId: 'matter-1', entityName: 'M' },
-      { 'f-a': 'doc-1' }
-    );
-
-    expect(warnings).toEqual([]);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('https://bff.example.test/api/ai/rag/index-file');
-    expect(Object.keys(bodies[0]).sort()).toEqual(
-      ['documentId', 'driveId', 'fileName', 'itemId', 'parentEntity', 'tenantId'].sort()
-    );
-    expect(bodies[0]).not.toHaveProperty('searchIndexName');
   });
 });

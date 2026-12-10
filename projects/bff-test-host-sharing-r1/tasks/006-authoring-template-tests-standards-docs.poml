@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="006" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Authoring template in tests and standards docs</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>after 001 and 002 complete (documents their API)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies tests/CLAUDE.md under tests/** (the user brief: tasks touching tests/** run FULL; code-review and adr-check apply)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation update with exact replacement text from the spec</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001, 002</deps>
+    <tags>testing</tags>
+    <estimated-effort>2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Replace the per-test 'using var factory = new TestWebApplicationFactory()' authoring template in tests/CLAUDE.md and add the same rule to docs/standards/TEST-ARCHITECTURE.md: one host per class; per-test state through the fixture's reset (FR-16).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Technical writer for Spaarke's test authoring rules.</role>
+  <goal>Both documents show the class-fixture template using SharedHostTest&lt;TFixture&gt; and the fixture reset, explain keeps-own-host exceptions and the leak check, and carry updated Last Reviewed stamps.</goal>
+
+  <context>
+    <background>FR-16; ADR tension row 3 (Path C, template change). tests/CLAUDE.md heading 'Authoring Template — Integration-First' is cited by name elsewhere: do not rename it. tests/CLAUDE.md size target ~12 KB.</background>
+    <relevant-files>
+      <file role="modify">tests/CLAUDE.md</file>
+      <file role="modify">docs/standards/TEST-ARCHITECTURE.md</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostTest.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">SharedHost API</dependency>
+      <dependency task="002" status="pending">leak-check script name and usage</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The heading 'Authoring Template — Integration-First (PREFERRED)' in tests/CLAUDE.md keeps its exact name; only the example and its explanation change.</constraint>
+    <constraint source="project">The template shows: IClassFixture&lt;XFactory&gt;, a class deriving from SharedHostTest&lt;XFactory&gt;, per-test state through the fixture (slot/world/identity), no per-test factory; plus one line on keeps-own-host exceptions (FR-05) and one on Invoke-TestLeakCheck.ps1.</constraint>
+    <constraint source="project">tests/CLAUDE.md maintainer-notes comment is kept; the file stays near its ~12 KB target (state the size in the PR).</constraint>
+    <constraint source="project">.claude/constraints/testing.md is NOT edited here (task 007, main session).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>tests/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="one host per class with a fixture reset" location="tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs">Class fixture owns one host; Reset() (line 86) restores per-test state before each test.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Replace the integration-first example in tests/CLAUDE.md with the class-fixture template; keep the following paragraph about real fixtures, adding SharedHost pointers.</step>
+    <step order="2">Add a short 'One host per class' subsection to docs/standards/TEST-ARCHITECTURE.md (where integration tests are described) with the same rule, the keeps-own-host exceptions and the leak check; update its Last Reviewed / Last Updated stamp and reviewer line.</step>
+    <step order="3">Check every code identifier in the new text exists (SharedHostTest, SharedHostFixture, Slot, Invoke-TestLeakCheck.ps1).</step>
+    <step order="4">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="5">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the new template conflicts with a rule elsewhere in tests/CLAUDE.md or TEST-ARCHITECTURE.md, STOP and report both texts rather than editing the other rule.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">grep for identifiers and file sizes</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">tests/CLAUDE.md</output>
+    <output type="docs">docs/standards/TEST-ARCHITECTURE.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">tests/CLAUDE.md no longer shows 'using var factory = new' in its authoring template; it shows the class-fixture form with SharedHostTest and per-test state through the fixture.</criterion>
+    <criterion testable="true">docs/standards/TEST-ARCHITECTURE.md states 'one host per class; per-test state through the fixture's reset', the keeps-own-host exceptions and the leak check, with an updated Last Reviewed stamp.</criterion>
+    <criterion testable="true">Negative: the heading names cited elsewhere are unchanged; .claude/constraints/testing.md is unchanged by this task.</criterion>
+    <criterion testable="true">Every identifier in the new text resolves to a file or type that exists on the branch.</criterion>
+  </acceptance-criteria>
+
+  <notes>Task 007 mirrors the template into .claude/constraints/testing.md in the main session.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

@@ -41,13 +41,14 @@ jest.mock('../../WizardFollowOns', () => ({
 }));
 
 const mockSendEmail = jest.fn();
+const mockCreateWorkAssignment = jest.fn();
 jest.mock('../workAssignmentService', () => {
   const actual = jest.requireActual('../workAssignmentService');
   return {
     ...actual,
     searchUsersAsLookup: jest.fn(),
     WorkAssignmentService: jest.fn().mockImplementation(() => ({
-      createWorkAssignment: jest.fn().mockResolvedValue({ status: 'ok', workAssignmentId: 'wa-1', warnings: [] }),
+      createWorkAssignment: (...args: unknown[]) => mockCreateWorkAssignment(...args),
       sendEmail: (...args: unknown[]) => mockSendEmail(...args),
     })),
     RealWorkAssignmentService: actual.WorkAssignmentService,
@@ -76,6 +77,9 @@ describe('WorkAssignmentWizardDialog — Finish sends the composed email (task 1
     mockGrid.props = null;
     mockEmail.props = null;
     mockSendEmail.mockReset().mockResolvedValue({ success: true });
+    mockCreateWorkAssignment
+      .mockReset()
+      .mockResolvedValue({ status: 'ok', workAssignmentId: 'wa-1', warnings: [], emailWarnings: [] });
   });
 
   it('passes what the Send Email step composed to the service, for the created work assignment', async () => {
@@ -122,8 +126,39 @@ describe('WorkAssignmentWizardDialog — Finish sends the composed email (task 1
       await mockShell.props.onFinish();
     });
 
-    expect(mockSendEmail).toHaveBeenCalledTimes(1);
-    expect(mockSendEmail).toHaveBeenCalledWith('wa-1', 'WA-1', COMPOSED, undefined);
+    // bff-performance-r1 FR-03 (task 033): the dialog hands the composed email to the create, which sends it as soon as
+    // its inputs exist (through `sendEmail`, pinned by the service tests); the dialog no longer sends it afterwards.
+    expect(mockCreateWorkAssignment).toHaveBeenCalledTimes(1);
+    expect(mockCreateWorkAssignment.mock.calls[0][5]).toEqual({ email: COMPOSED, onResolveShareLink: undefined });
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it('shows the email warnings the create returned after its own, as before', async () => {
+    mockCreateWorkAssignment.mockResolvedValue({
+      status: 'partial',
+      workAssignmentId: 'wa-1',
+      warnings: ['create warning'],
+      emailWarnings: ['Not attached to the email: a.pdf. The file was not uploaded or filed as a document.'],
+    });
+    render(
+      <WorkAssignmentWizardDialog
+        open
+        onClose={jest.fn()}
+        dataService={{} as never}
+        authenticatedFetch={jest.fn() as never}
+        bffBaseUrl="https://bff.example"
+      />
+    );
+
+    let result: { warnings?: string[] } | undefined;
+    await act(async () => {
+      result = await mockShell.props.onFinish();
+    });
+
+    expect(result?.warnings).toEqual([
+      'create warning',
+      'Not attached to the email: a.pdf. The file was not uploaded or filed as a document.',
+    ]);
   });
 });
 
