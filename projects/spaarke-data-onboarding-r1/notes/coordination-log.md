@@ -658,3 +658,4 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   - **What exists:** only the task 014 seam (`IRecordInvariantRegistry`, `InvariantRow`, `InvariantOperation`, `InvariantWriteContext`, `InvariantRowDecision`), on our branch only.
   - **What does not exist yet:** the Check/Derive shapes and `IReferenceSnapshot` are task 015 work, not started.
   - **Proposed, pending the owner:** 015 step 1 defines those shapes and lands them, with the seam types, on master in a small types-only PR. Meanwhile ip-module builds against the contract §2.
+  - ip-module agreed (2026-12-10): 029 waits on our types-only PR (015 step 1) and will NOT start against the contract doc. Tell them when the owner decides and when the PR merges.
