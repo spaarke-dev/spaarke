@@ -71,6 +71,66 @@ public class IpNumberNormalizerTests
         }
     }
 
+    // DEF-27 (#4057): the office-canonical identity number.
+    [Theory]
+    [InlineData("EP", "EP23123456.7", "231234567")]           // own prefix removed
+    [InlineData("EP", "23123456.7", "231234567")]             // no prefix: unchanged
+    [InlineData("ep", " ep 23-123-456.7 ", "231234567")]      // any case
+    [InlineData("WO", "PCT/US2023/050012", "US2023050012")]   // PCT marker removed, receiving office kept
+    [InlineData("WO", "US2023/050012", "US2023050012")]       // the bare form keeps its US receiving office
+    [InlineData("wo", "pct/us2023/050012", "US2023050012")]
+    [InlineData("WO", "PCT/IB2023/050012", "IB2023050012")]
+    [InlineData("WO", "PCT/2023/050012", "2023050012")]       // a marker with no receiving office
+    [InlineData("WO", "WO 2023/123456", "2023123456")]         // own prefix removed at WO too
+    [InlineData("WO", "IR 1 234 567", "IR1234567")]           // a Madrid IR label is not a receiving office marker: unchanged
+    [InlineData("US", "US 17/123,456", "17123456")]
+    [InlineData("US", "17/123,456", "17123456")]
+    public void IdentityNumber_BothSpellingsOfOneNumber_GiveOneForm(string office, string printed, string expected) =>
+        IpNumberNormalizer.IdentityNumber(office, printed).Should().Be(expected);
+
+    [Theory]
+    [InlineData("EP", "DE 10 2023 123 456.7", "DE1020231234567")]   // another office's prefix is never removed
+    [InlineData("DE", "EP23123456.7", "EP231234567")]
+    [InlineData("WO", "EP 2023/050012", "EP2023050012")]            // at WO, EP reads as the receiving office: kept
+    [InlineData("EP", "PCT/US2023/050012", "PCTUS2023050012")]      // the PCT marker is removed only at WO
+    [InlineData(null, "EP23123456.7", "EP231234567")]                // no office: the plain form
+    [InlineData("E", "EP23123456.7", "EP231234567")]                 // not an ST.3 code: the plain form
+    [InlineData("EP", "EPX123", "EPX123")]                           // own code not followed by a digit: kept
+    public void IdentityNumber_ForeignPrefixesAndUnknownOffices_AreNotStripped(string? office, string printed, string expected) =>
+        IpNumberNormalizer.IdentityNumber(office, printed).Should().Be(expected);
+
+    [Fact]
+    public void IdentityNumber_TwoDifferentNumbers_StayDifferent()
+    {
+        IpNumberNormalizer.IdentityNumber("EP", "EP23123456.7").Should().NotBe(IpNumberNormalizer.IdentityNumber("EP", "EP23123457.7"));
+        IpNumberNormalizer.IdentityNumber("WO", "PCT/US2023/050012").Should().NotBe(IpNumberNormalizer.IdentityNumber("WO", "PCT/IR2023/050012"));
+        IpNumberNormalizer.IdentityNumber("WO", "US2023/050012").Should().NotBe(IpNumberNormalizer.IdentityNumber("WO", "2023/050012"));
+    }
+
+    [Theory]
+    [InlineData("EP", null)]
+    [InlineData("WO", "   ")]
+    [InlineData(null, "/ - . ,")]
+    public void IdentityNumber_NoNumber_IsNull_SoTheRightIsNotKeyed(string? office, string? printed) =>
+        IpNumberNormalizer.IdentityNumber(office, printed).Should().BeNull();
+
+    [Theory]
+    [InlineData("EP", "EP23123456.7")]
+    [InlineData("EP", "23123456.7")]
+    [InlineData("WO", "PCT/US2023/050012")]
+    [InlineData("WO", "US2023/050012")]
+    [InlineData("WO", "WO 2023/123456")]
+    [InlineData("US", "US 17/123,456")]
+    [InlineData("DE", "EP23123456.7")]
+    [InlineData(null, "17/123,456")]
+    public void IdentityNumber_IsIdempotent_AndIsAlwaysOneOfTheFormsNormaliseForOfficeReturns(string? office, string printed)
+    {
+        var identity = IpNumberNormalizer.IdentityNumber(office, printed);
+
+        IpNumberNormalizer.IdentityNumber(office, identity).Should().Be(identity);
+        IpNumberNormalizer.NormaliseForOffice(office, printed).Should().Contain(identity!, "a mail match finds a right by its identity number");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

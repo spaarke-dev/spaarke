@@ -11,14 +11,16 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// identity columns on every right save; a caller never sets them (a value it sends is replaced).
 /// </summary>
 /// <remarks>
-/// <para><b>Identity number</b>: the normalised application number, else the normalised international number, through the ONE
-/// normaliser (<see cref="IpNumberNormalizer"/>); null when the right has neither, and a right with no number is not keyed (two
+/// <para><b>Identity number</b>: the office-canonical application number, else the office-canonical international number, through the
+/// ONE normaliser (<see cref="IpNumberNormalizer.IdentityNumber"/>, at the right's office); null when the right has neither, and a right with no number is not keyed (two
 /// Planned rights at one office with no number are both accepted). <b>Discriminator</b>: the filing type's discriminator part
 /// (<c>UP</c> on <c>EP-PAT-UP</c>), else <c>BASE</c>; never null. Tasks 052 and 053 extend <see cref="DeriveAsync"/> with the
 /// class, design and repeat parts, so the create and the key-field change keep one derive.</para>
-/// <para><b>Office-aware comparison (task 020 notes; acceptance criterion 11).</b> The normaliser does not know the office, so
-/// <c>EP23123456.7</c> and <c>23123456.7</c> give two strings. Task 021 takes the first option of the criterion: matching
-/// compares the form the office prints, as the fixtures store it. No second normaliser and no office-aware overload is added.</para>
+/// <para><b>Office-canonical identity (DEF-27, #4057).</b> The identity number is the office-canonical form, so one number typed
+/// two ways is one identity: at <c>EP</c>, <c>EP23123456.7</c> and <c>23123456.7</c> both key <c>231234567</c>; at <c>WO</c>,
+/// <c>PCT/US2023/050012</c> and <c>US2023/050012</c> both key <c>US2023050012</c>. The right's office's ST.3 code is read for it
+/// (a right with no office keys the plain normalised form). The normalised number columns keep the plain
+/// <see cref="IpNumberNormalizer.Normalise"/> form, as printed.</para>
 /// <para><b>Duplicates.</b> The alternate key refuses a second right with the same identity (HTTP 412, platform code
 /// <c>0x80060892</c>); the create path confirms the collision on the identity (<see cref="DuplicateQuery"/>; the right has other
 /// alternate keys) and refuses it with <see cref="IpErrorCodes.IdentityDuplicate"/> (409).</para>
@@ -64,12 +66,15 @@ internal static class IpIdentity
     /// The identity of a right with <paramref name="applicationNumber"/> and <paramref name="internationalNumber"/> as printed
     /// and its filing type's <paramref name="discriminatorPart"/>. Pure.
     /// </summary>
-    internal static Values Derive(string? applicationNumber, string? internationalNumber, string? discriminatorPart)
+    internal static Values Derive(
+        string? officeSt3Code, string? applicationNumber, string? internationalNumber, string? discriminatorPart)
     {
         var application = IpNumberNormalizer.Normalise(applicationNumber);
         var international = IpNumberNormalizer.Normalise(internationalNumber);
+        var identity = IpNumberNormalizer.IdentityNumber(officeSt3Code, applicationNumber)
+                       ?? IpNumberNormalizer.IdentityNumber(officeSt3Code, internationalNumber);
         var part = string.IsNullOrWhiteSpace(discriminatorPart) ? null : discriminatorPart.Trim().ToUpperInvariant();
-        return new Values(application, international, application ?? international, part ?? BaseDiscriminator);
+        return new Values(application, international, identity, part ?? BaseDiscriminator);
     }
 
     /// <summary>The create path's pre-write rule over <see cref="DeriveAsync"/>.</summary>
@@ -109,7 +114,26 @@ internal static class IpIdentity
             }
         }
 
-        var values = Derive(row.Text(ApplicationNumberColumn), row.Text(InternationalNumberColumn), part);
+        // DEF-27: the identity number is office-canonical, so the office's ST.3 code is read (a right with no office keys the plain
+        // form). An office that does not exist is the uniform not-found; one that cannot be read is undecided (fail closed).
+        string? officeCode = null;
+        if (row.Lookup(OfficeColumn) is { } officeId)
+        {
+            var office = await IpFilingTypeReader.ReadOfficeAsync(read, officeId, ct).ConfigureAwait(false);
+            switch (office.State)
+            {
+                case IpRuleRow.ReadState.Missing:
+                    return PreWriteResult.Refuse(PreWriteRefusal.NotFound());
+                case IpRuleRow.ReadState.Unreadable:
+                    return PreWriteResult.Refuse(PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed,
+                        "the right's office could not be read, so its identity could not be decided"));
+                default:
+                    officeCode = office.Value!.Code;
+                    break;
+            }
+        }
+
+        var values = Derive(officeCode, row.Text(ApplicationNumberColumn), row.Text(InternationalNumberColumn), part);
         return PreWriteResult.Add(values.ToColumns());
     }
 

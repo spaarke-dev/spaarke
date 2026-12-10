@@ -309,6 +309,55 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _deletedFamilies.Should().Equal(_creates.Single().Id);
     }
 
+    [Theory]
+    [InlineData("EP 23 123 456.7")]
+    [InlineData("23 123 456.7")]
+    public async Task CreateAsync_AtAnEpOffice_EitherSpellingOfAHeldApplication_Is409IdentityDuplicate_OnTheOfficeCanonicalNumber(string printed)
+    {
+        // DEF-27 (#4057): the identity number is office-canonical, so both spellings of one EP application write and probe the same
+        // identity: the alternate key refuses the second right, whichever spelling the first was typed in.
+        IpWorld();
+        _scripted.RowValues[IpOffice] = new Dictionary<string, object?> { ["sprk_st3code"] = "EP", ["sprk_officekind"] = 100000000, ["sprk_treatypct"] = true };
+        _appOnly
+            .Setup(a => a.UpdateRecordFieldsAsync(IpFamilyInvariant.RightTable, It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(),
+                It.IsAny<CancellationToken>(), null))
+            .ThrowsAsync(NumberTaken());
+        QueryExpression? asked = null;
+        _readBack
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback((QueryExpression q, CancellationToken _) =>
+            {
+                if (!IsNumberQuery(q))
+                    asked = q;
+            })
+            .Returns((QueryExpression q, CancellationToken ct) => IsNumberQuery(q)
+                ? _numbers.QueryAsync(q, ct)
+                : Task.FromResult(new EntityCollection([new Entity(IpFamilyInvariant.RightTable, Guid.NewGuid())])));
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, printed), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.IdentityDuplicate);
+        asked!.Criteria.Conditions.Select(c => c.Values.Single()).Should().Equal(IpOffice, (int)Patent, "231234567", "UP");
+    }
+
+    [Theory]
+    [InlineData("EP 23 123 456.7", "EP231234567")]
+    [InlineData("23 123 456.7", "231234567")]
+    public async Task CreateAsync_AtAnEpOffice_WritesTheOfficeCanonicalIdentity_AndKeepsThePrintedAndNormalisedNumbers(
+        string printed, string normalisedAsPrinted)
+    {
+        IpWorld();
+        _scripted.RowValues[IpOffice] = new Dictionary<string, object?> { ["sprk_st3code"] = "EP", ["sprk_officekind"] = 100000000, ["sprk_treatypct"] = true };
+
+        var outcome = await Service().CreateAsync(RightRequest(IpFilingType, printed), AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var (_, _, rightFields) = _creates.Single(c => c.Table == IpFamilyInvariant.RightTable);
+        Text(rightFields, IpIdentity.IdentityNumberColumn).Should().Be("231234567", "one identity for both spellings");
+        Text(rightFields, IpIdentity.ApplicationNumberNormColumn).Should().Be(normalisedAsPrinted);
+        Text(rightFields, IpIdentity.ApplicationNumberColumn).Should().Be(printed, "the printed number stays as typed");
+    }
+
     [Fact]
     public async Task CreateAsync_WhenTheKeyRefusalIsNotTheIdentity_TheFaultPropagates_AndTheFamilyIsDeleted()
     {
