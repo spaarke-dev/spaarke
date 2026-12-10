@@ -21,6 +21,7 @@ BeforeAll {
 
     # Outcome per test method and run ("normal", "reversed", "alone"). Set per test.
     $global:FakeLeakOutcomes = @{}
+    $global:FakeLeakMalformedTrx = $false   # set per test: the fake then writes an unreadable TRX
 
     # Fake `dotnet test`: writes the TRX the script asked for, with one result per method the filter selects.
     function global:dotnet {
@@ -29,6 +30,7 @@ BeforeAll {
         $dir = $args[[array]::IndexOf($args, '--results-directory') + 1]
         $filter = $args[[array]::IndexOf($args, '--filter') + 1]
         $run = if ($trx -like 'alone-*') { 'alone' } else { [IO.Path]::GetFileNameWithoutExtension($trx) }
+        if ($global:FakeLeakMalformedTrx) { [IO.File]::WriteAllText((Join-Path $dir $trx), '<TestRun><Results>'); return }
         $results = ''
         $definitions = ''
         $i = 0
@@ -81,6 +83,14 @@ Describe 'Invoke-TestLeakCheck' {
             $r = Invoke-LeakCheck (Join-Path $TestDrive 'missing.csproj')
             $r.Exit | Should -Be 2
             $r.Output | Should -Match 'LEAK CHECK COULD NOT RUN: test project not found'
+        }
+
+        It 'exits 2 (could not run), not 1, when an unexpected error occurs (unreadable TRX)' {
+            Set-Outcomes @{ First = 'Passed' }
+            $global:FakeLeakMalformedTrx = $true
+            try { $r = Invoke-LeakCheck $script:Project } finally { $global:FakeLeakMalformedTrx = $false }
+            $r.Exit | Should -Be 2
+            $r.Output | Should -Match 'LEAK CHECK COULD NOT RUN'
         }
 
         It 'exits 1 when a test passes in the normal order and fails alone' {

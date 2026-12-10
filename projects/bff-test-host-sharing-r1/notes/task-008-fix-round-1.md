@@ -116,3 +116,13 @@ Limit: the ledger run used a filter (constructor/InitializeAsync candidates), no
 - `tests/scripts/Invoke-TestLeakCheck.Tests.ps1` is not wired into CI, the same as the existing Pester file. It runs locally with Pester 5.7.1.
 - An unexpected throw in either script still exits 1 (`ErrorActionPreference=Stop`), which reads as DIFFERENT / OVER BUDGET. A top-level `trap { ...; exit 2 }` would fix that; it is out of this round's scope.
 - The lint-staged pre-commit hook backs up with `git stash` internally (the hook, not the agent). Note this for G-18.
+
+## Scoped re-check (sonnet) and follow-up fix (main session)
+- Re-check: all 9 findings closed; one more F1 (low): an unexpected throw in either script exited 1 (= DIFFERENT / OVER BUDGET).
+- Fix: script-level `trap { ...; exit 2 }` in `Invoke-TestLeakCheck.ps1` and `Compare-TestHostBudget.ps1`. Must-fire Pester case
+  "exits 2 … unreadable TRX": old script 5/6 (that case fails with exit 1), new 6/6; both Pester files 30/30.
+  Compare's trap is the same two lines without its own Pester case (K3).
+- K1 (accepted): host-budget.json rows for constructor-built hosts came from a filtered ledger run (215 classes); the first nightly
+  may name another class OVER BUDGET → add its row then.
+- Out of scope, reported: lint-staged pre-commit hook uses `git stash` internally (FAILURE-MODES G-18 tension); Pester 6.2.0 installed
+  locally fails every Pester file in the repo (tests pinned to 5.7.1 locally; CI pins 5.x).

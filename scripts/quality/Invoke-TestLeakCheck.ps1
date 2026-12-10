@@ -127,6 +127,13 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# Any error nobody handled (dotnet missing, an unreadable TRX, ...) means the check could not run: exit 2, never 1,
+# because 1 is the DIFFERENT verdict (a leak). The try/finally below still runs before this trap.
+trap {
+    Write-Host "LEAK CHECK COULD NOT RUN: $_" -ForegroundColor Red
+    exit 2
+}
+
 $OrderVariable = 'SPRK_TEST_ORDER'   # selects ReverseOrderTestCaseOrderer; keep in step with that file
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)

@@ -66,6 +66,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Any error nobody handled means the comparison could not run: exit 2, never 1 (1 is OVER BUDGET).
+trap {
+    Write-Host "host-budget: cannot compare: $_"
+    if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error::host-budget: cannot compare: $_" }
+    exit 2
+}
+
 function Stop-Comparison([string] $Message) {
     Write-Host "host-budget: cannot compare: $Message"
     if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::error::host-budget: cannot compare: $Message" }
