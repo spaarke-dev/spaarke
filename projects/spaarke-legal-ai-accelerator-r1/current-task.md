@@ -1,6 +1,6 @@
 # Current Task State - spaarke-legal-ai-accelerator-r1 (release candidate RC1)
 
-> **Last Updated**: 2026-12-09 ~22:15Z (checkpoint; Claude Desktop session `acclerator-r1`)
+> **Last Updated**: 2026-12-09 ~22:45Z (checkpoint; Claude Desktop session `acclerator-r1`)
 > **Branch**: `work/spaarke-legal-ai-accelerator-r1` · **Worktree**: `C:\code_files\spaarke-wt-spaarke-legal-ai-accelerator-r1` · **PR**: #2528 (draft, unmerged)
 > Earlier checkpoints verbatim: `notes/handoff-history/2026-11.md`, `notes/handoff-history/2026-12.md` (the full previous file, incl. D-A13 task history, is appended there). Narrative: `git log`.
 > Worktree memory (`~/.claude/projects/c--code-files-spaarke-wt-spaarke-legal-ai-accelerator-r1/memory/`) is NOT auto-loaded; read it at start.
@@ -14,7 +14,8 @@
 | **Lane 2: clause text** | DONE: research note `notes/nda-research/nda-clause-research-2026-12.md`; playbooks shipped in #3855. Research §7 new topics listed only, not added. |
 | **Lane 3: environment** | OneDrive junk DELETED 2026-12-06 (archive folder, 15 Cowork task folders, test outputs, Copilot test files). 11 merged local branches deleted. Specialist asked (owner go) to run its task 031 now (G1/G2/G5/PAT test plugins+agents, spike tools) and turn Legal for Cowork off for demo@; awaiting its reply. Owner's own clicks: plan note §4.3. |
 | **RC1 build** | **REBUILT 2026-12-09** from master 9e02a350 (includes #4012: Legal Hold model language on lh.subject-scope + lh.contact; test zip has the full 16-NDA batch + 2 one-way NDAs). Zips sent to owner; hashes in `notes/rc1-build-2026-12-09.md` ("Rebuild"). Outputs in detached worktree `C:\code_files\spaarke-wt-accelerator-rc1-build` (keep until P1 is done, then Remove-WorktreeSafe.ps1). #4012 merged on owner go and synced (0eda66dbf7); fix worktree + branches removed. Plugin zip NOT uploadable until the R4 register row (no tenant upload needed for P1). One-way NDA answer key: `notes/poc-e2e/answer-key/one-way-ndas.md`. Open: Legal Hold status line still says "POC test positions, not attorney-approved" (left; Legal Hold ships only with attorney approval). |
-| **Then** | (RC1 built, see above); R4 register row to consolidation BEFORE any tenant upload (plugin app id `622bf89e-…`); delete current OneDrive `Documents/Cowork/Skills` + `Playbooks` + test kit; owner installs from the zip (P1); proof pass P2–P9 (plan §3) with Spaarke MCP OFF. |
+| **Then** | OneDrive `Documents/Cowork/Skills`, `Documents/Cowork/Playbooks` and `Documents/Spaarke Test Documents` DELETED 2026-12-09 (owner go; recycle bin). Profile, Projects, Tasks, AGENTS.md kept. **Next:** owner installs from the rebuilt zip (P1) and unzips the test documents into `Documents/`; R4 register row to consolidation BEFORE any tenant upload (plugin app id `622bf89e-…`); proof pass P2–P9 (plan §3) with Spaarke MCP OFF. |
+| **Umbrella PR #2528** | Merge conflicts fixed 2026-12-09 on owner request: merged origin/master (68cd88429b, `--no-verify` master-merge commit). Conflicts: dpa/topics.yaml (took master; wrap-only diff), researcher MEMORY.md (master index + 23 branch-only entries). src/accelerators == master. The "no full master merge" rule otherwise still stands for routine syncs. |
 | **Uncommitted** | None of ours. Never commit the owner's untracked `notes/copilot v claude nda comparison/`. |
 
 ## Open owner questions
