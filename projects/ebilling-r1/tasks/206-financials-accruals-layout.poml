@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="206" project="ebilling-r1">
+  <metadata>
+    <title>Financials section shows pending count, accruals and Total Incurred Spend; accrual fields editable on the form</title>
+    <status>not-started</status>
+    <phase>follow-up</phase>
+    <tags>dataverse, testing</tags>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Placement script and its Pester test, plus a live dev form re-apply on the owner's OK</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Layout constant plus two standard form fields; the reference is the task 200/204 placement script</model-tier-reason>
+    <effort>high</effort>
+    <dependencies>204, 205</dependencies>
+  </metadata>
+  <goal>The Matter and Project Financials section shows Pending Invoice Count, Accrued Spend and Total Incurred Spend, and the two manual accrual fields (Accrued Spend, Accrued Reporting Date) sit as normal editable fields just below the read-only section (EB-D-280).</goal>
+  <context>
+    Columns on dev (owner-created in the maker portal): sprk_accruedspend (Money), sprk_accruedreportingdate (Date), and, once created, sprk_pendinginvoicecount (Whole Number) and sprk_totalincurredspend (formula column, Decimal: Decimal('Total Spend to Date') + Decimal('Pending Spend') + Decimal('Accrued Spend'); a blank counts as 0, so it never goes blank when there is no accrual). The RecordSection control reads fields through its own $select, so the section needs only the layout change; the editable fields are ordinary form controls added by the same script.
+  </context>
+  <constraints>
+    <constraint>Change only scripts/ebilling/Set-EbillingFinancialsSection.ps1 and tests/scripts/Set-EbillingFinancialsSection.Tests.ps1.</constraint>
+    <constraint>Before -Apply, the script checks every layout column exists on both tables and stops with the missing names otherwise.</constraint>
+    <constraint>Total Incurred Spend uses the currency renderer; Remaining Budget and Utilization stay on approved spend (owner).</constraint>
+    <constraint>The dev form re-apply (-Apply) runs only after the owner's OK typed in this session, with uac-r2 notices before and after.</constraint>
+    <constraint>Pester runs on the file's declared version (5.7.1). SpaarkeMaster source is not edited here (release owner).</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step>Layout: Total Spend to Date, Pending Spend, Pending Invoice Count, Accrued Spend, Total Incurred Spend, then the existing budget fields and the timeline.</step>
+    <step>Place sprk_accruedspend and sprk_accruedreportingdate as editable fields in the section directly below the Financials control, idempotently.</step>
+    <step>Pester; PR; owner OK; -Apply on dev; read-back; owner checks a record: entering an accrual changes Total Incurred Spend at once.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion>The section shows the new fields on a matter and a project; Total Incurred Spend = total + pending + accrued, and equals total + pending when no accrual is entered.</criterion>
+    <criterion>The two accrual fields are editable on both forms and saving them changes Total Incurred Spend without a Refresh.</criterion>
+    <criterion>A second dry run reports both forms placed; a missing column stops -Apply before any change.</criterion>
+  </acceptance-criteria>
+  <outputs>
+    <file>scripts/ebilling/Set-EbillingFinancialsSection.ps1</file>
+    <file>tests/scripts/Set-EbillingFinancialsSection.Tests.ps1</file>
+  </outputs>
+  <knowledge>
+    <files>
+      <file>projects/ebilling-r1/notes/200-record-section-pcf.md</file>
+      <file>projects/ebilling-r1/tasks/204-financials-pending-spend.poml</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+    </files>
+  </knowledge>
+</task>

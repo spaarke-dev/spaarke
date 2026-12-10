@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="207" project="ebilling-r1">
+  <metadata>
+    <title>Monthly Spend Timeline shows approved, pending and accrued as stacked bars</title>
+    <status>not-started</status>
+    <phase>follow-up</phase>
+    <tags>bff-api, pcf, react, testing</tags>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs and .tsx (timeline JSON in FinanceRollupService; RecordSection timeline renderer)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Extends an existing JSON shape and an existing chart; references are the current timeline builder and TimelineFieldCell</model-tier-reason>
+    <effort>high</effort>
+    <dependencies>205, 206</dependencies>
+  </metadata>
+  <goal>The Monthly Spend Timeline in the Financials section stacks three series per month: approved (counted) spend, pending spend, and accrued spend, with a legend; and shows a short message instead of an empty box when there is nothing to plot (EB-D-280; owner 2026-12-10).</goal>
+  <context>
+    Today sprk_monthlyspendtimeline holds [{month, spend}] for counted spend, written by FinanceRollupService; RecordSection's TimelineFieldCell / parseTimelineSeries render one series via @spaarke/visuals BarChart (react-charting VerticalBarChart, wrapped in ChartThemeBridge). Pending is placed by invoice date month; accrued (manual) is one value placed in the month of sprk_accruedreportingdate, read by the control from the record at render time so a manual edit shows without a roll-up.
+  </context>
+  <constraints>
+    <constraint>The stored JSON stays readable by old readers: keep "spend" as the counted value and add "pending"; parseTimelineSeries accepts both shapes.</constraint>
+    <constraint>Accrued is not stored in the timeline JSON (it is manual and would go stale); the control adds it from sprk_accruedspend / sprk_accruedreportingdate.</constraint>
+    <constraint>PCF: version bump in every location of the pcf-deploy version table plus the footer; npm run build:prod; import only via scripts/Import-SolutionScoped.ps1 on the owner's OK.</constraint>
+    <constraint>Colours from Fluent v9 tokens; check light and dark (ChartThemeBridge).</constraint>
+    <constraint>BFF deploy only through uac-r2, with the owner's go in that session.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step>BFF: add per-month pending sums to the timeline JSON from the pending read (same open set as Pending Spend).</step>
+    <step>PCF: multi-series parse; stacked bar (react-charting stacked data or VerticalStackedBarChart through @spaarke/visuals); legend; empty-state text.</step>
+    <step>Tests (BFF and jest), review, PRs, deploys on the owner's OK, owner checks a matter with all three kinds.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion>A month with approved 100, pending 50 and an accrual of 25 dated that month shows one bar of 175 in three segments with a legend.</criterion>
+    <criterion>An old-shape JSON (spend only) still renders as one series.</criterion>
+    <criterion>With nothing to plot, the section shows a one-line message, not an empty chart area.</criterion>
+    <criterion>Editing the accrual on the form changes the accrued segment after the form refreshes, with no roll-up.</criterion>
+  </acceptance-criteria>
+  <outputs>
+    <file>src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs</file>
+    <file>src/client/pcf/RecordSection/control/TimelineFieldCell.tsx</file>
+    <file>src/client/shared/Spaarke.Visuals/src/components/BarChart.tsx (or a stacked variant)</file>
+  </outputs>
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>projects/ebilling-r1/notes/200-record-section-pcf.md</file>
+    </files>
+  </knowledge>
+</task>

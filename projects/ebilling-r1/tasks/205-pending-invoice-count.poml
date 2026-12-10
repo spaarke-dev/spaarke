@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="205" project="ebilling-r1">
+  <metadata>
+    <title>Finance roll-up writes the number of pending invoices</title>
+    <status>not-started</status>
+    <phase>follow-up</phase>
+    <tags>bff-api, testing</tags>
+    <rigor>FULL</rigor>
+    <rigor-reason>Task tags include 'bff-api' and it modifies .cs files (FinanceRollupService, FinanceBaseValues)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One extra value beside an existing one (Pending Spend); the reference is the D-104 pending write in the same file</model-tier-reason>
+    <effort>high</effort>
+    <dependencies>203, 204</dependencies>
+  </metadata>
+  <goal>The Matter and Project roll-up writes `sprk_pendinginvoicecount` (whole number): the number of invoices counted in Pending Spend (D-104: In Review and not held). Owner 2026-12-10: "we need a field for Number Pending Invoices" (EB-D-280).</goal>
+  <context>
+    FinanceBaseValues.ReadPendingSpendAsync (src/server/api/Sprk.Bff.Api/Services/Finance/FinanceBaseValues.cs ~300) already selects the open (not held) In Review invoices per parent and sums them. FinanceRollupService.WriteRollupAsync writes Pending Spend in its own PATCH after the counted roll-up and reports whether it is current (PendingSpendUpdated, task 203 makes a stale value a retryable job failure). The count is the size of that same open set, so it must come from the same read, never a second query. The owner creates the column on dev in the maker portal (Whole Number, "Pending Invoice Count", sprk_pendinginvoicecount) on sprk_matter and sprk_project.
+  </context>
+  <constraints>
+    <constraint source="ownership">FinanceBaseValues.cs belongs to spaarke-ontology-platform-r1: change it additively (a read that returns sum and count, with ReadPendingSpendAsync kept as a wrapper so existing callers are byte-identical in behaviour), and send ontology-r1 the PR for review.</constraint>
+    <constraint>The count is written in the same PATCH as Pending Spend (BuildPendingSpendFields), so the two can never disagree; the counted roll-up PATCH is unchanged.</constraint>
+    <constraint>A missing column on an environment that has not got it yet must behave like a failed Pending Spend write today (the counted roll-up still lands; PendingSpendUpdated false), not break the counted roll-up.</constraint>
+    <constraint source="ADR-015">Logs carry ids and type names only.</constraint>
+    <constraint source="root §10">Measure the publish-size delta against a fresh master build; no new package.</constraint>
+  </constraints>
+  <steps mode="directional">
+    <step>Add the count to the pending read (sum + count from one pass over the open rows).</step>
+    <step>Write `sprk_pendinginvoicecount` beside `sprk_pendingspend` in BuildPendingSpendFields; unchanged-value skip covers both.</step>
+    <step>Tests: count equals the open set (held and non-In-Review invoices excluded); written with the pending value; a failed write still reports not updated.</step>
+    <step>Build, filtered tests, code-review + adversarial review, PR; dev deploy only through uac-r2 with the owner's go in that session.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion>A matter with three In Review invoices, one of them held, gets sprk_pendinginvoicecount 2 and sprk_pendingspend equal to the other two.</criterion>
+    <criterion>A matter with no In Review invoice gets 0, not null.</criterion>
+    <criterion>The count and the pending value are written in one PATCH; if that PATCH fails, PendingSpendUpdated is false and the counted roll-up is still written.</criterion>
+    <criterion>Existing ReadPendingSpendAsync callers and tests are unchanged and pass.</criterion>
+    <criterion>Cover the stated contract plus the edge cases named above; anything beyond needs a one-line reason in the task notes.</criterion>
+  </acceptance-criteria>
+  <outputs>
+    <file>src/server/api/Sprk.Bff.Api/Services/Finance/FinanceBaseValues.cs</file>
+    <file>src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs</file>
+    <file>tests/unit/Sprk.Bff.Api.Tests/Services/Finance/ (existing roll-up test files)</file>
+  </outputs>
+  <escalation>
+    <trigger>If the count cannot come from the same read as Pending Spend without changing that read's results, STOP and escalate.</trigger>
+  </escalation>
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>projects/ebilling-r1/notes/203-rollup-on-invoice-change.md</file>
+    </files>
+  </knowledge>
+</task>
