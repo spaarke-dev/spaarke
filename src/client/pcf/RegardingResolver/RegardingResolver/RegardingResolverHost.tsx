@@ -48,11 +48,11 @@ export const RegardingResolverHost: React.FC<IRegardingResolverHostProps> = ({
   onRecordTypeChanged,
   version,
 }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
   const readOnly = useMemo(() => resolveReadOnly(context), [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ height: '100%', width: '100%', colorScheme: isDark ? 'dark' : 'light' }}>
+    <FluentProvider theme={theme} className={colorSchemeClassName} style={{ height: '100%', width: '100%' }}>
       <RegardingResolverApp
         context={context}
         readOnly={readOnly}

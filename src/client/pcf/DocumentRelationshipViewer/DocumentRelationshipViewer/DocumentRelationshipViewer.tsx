@@ -159,7 +159,7 @@ export const DocumentRelationshipViewer: React.FC<IDocumentRelationshipViewerPro
 }) => {
   const styles = useStyles();
   // Live theme: follows a theme change in another tab or from the ribbon without a reload (FR-16, ADR-021).
-  const { theme, isDark: darkMode } = usePcfTheme(context);
+  const { theme, isDark: darkMode, colorSchemeClassName } = usePcfTheme(context);
 
   // Get input parameters
   // Use context.page.entityId (the record's GUID on the form) — same pattern as SemanticSearchControl.
@@ -339,7 +339,7 @@ export const DocumentRelationshipViewer: React.FC<IDocumentRelationshipViewerPro
   const errorMessage = error ? formatVisualizationError(error) : null;
 
   return (
-    <FluentProvider theme={theme} style={{ colorScheme: darkMode ? 'dark' : 'light' }}>
+    <FluentProvider theme={theme} className={colorSchemeClassName}>
       <div className={styles.container}>
         {/* Header */}
         <div className={styles.header}>

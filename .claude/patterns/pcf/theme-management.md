@@ -16,7 +16,7 @@ Implementing dark mode support or theme-aware styling in PCF controls.
 
 ## Key Rules
 - Resolve the theme with `usePcfTheme(context)` (React host) or `PcfThemeHost` (class host); never read the theme from `context.fluentDesignLanguage`, the navbar or the URL (constraint T2). `PcfThemeHost` keeps a high-contrast `tokenTheme` from the context (constraint T9).
-- Wrap the control in one `FluentProvider` with the resolved theme and `style={{ colorScheme: isDark ? 'dark' : 'light' }}`.
+- Wrap the control in one `FluentProvider` with the resolved theme and `className={colorSchemeClassName}` from `usePcfTheme`. Never set `colorScheme` as an inline `style`: Fluent copies the provider's classes, not its style, to the dialogs, menus and popovers it portals to `<body>`, and on a form the page root is the platform's, so native controls in those portals would draw light in Dark (task 046, D-046-1).
 - Dispose the listener: `PcfThemeHost.dispose()` in `destroy()`; the hook cleans up itself.
 - CSS: use Fluent tokens (`tokens.colorNeutralBackground1`), never `#fff` or `rgb()` literals.
 - Test both themes: set `localStorage['spaarke-theme']` to `dark` and to `light`; the control follows a change from another tab without a reload.
@@ -28,9 +28,9 @@ import { usePcfTheme } from '@spaarke/ui-components/dist/pcf-safe';
 import { FluentProvider } from '@fluentui/react-components';
 
 export const MyControlHost: React.FC<{ context: unknown }> = ({ context }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
   return (
-    <FluentProvider theme={theme} style={{ colorScheme: isDark ? 'dark' : 'light' }}>
+    <FluentProvider theme={theme} className={colorSchemeClassName}>
       <MyComponent />
     </FluentProvider>
   );

@@ -6,11 +6,14 @@
  * - A new `context` object on re-render (a PCF `updateView`) re-subscribes without dropping the next change.
  * - Negative: after unmount the listeners are removed, so an event causes no update and no React warning.
  * - Static: the hook imports no React 18+ API and no `ComponentFramework` type, and is exported from `pcf-safe`.
+ * - color-scheme (FR-06, task 046 D-046-1): the class sets `color-scheme`, follows the theme, and reaches a Fluent
+ *   portal opened inside the host's provider; an inline style on the provider does not (why the hook returns a class).
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { act, renderHook } from '@testing-library/react';
-import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
+import * as React from 'react';
+import { act, render, renderHook, screen } from '@testing-library/react';
+import { FluentProvider, Portal, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { THEME_CHANGE_EVENT, THEME_STORAGE_KEY } from '../../utils/themeStorage';
 import { usePcfTheme } from '../usePcfTheme';
 import * as pcfSafe from '../../pcf-safe';
@@ -38,13 +41,13 @@ describe('usePcfTheme — first render', () => {
   it('stored dark gives the dark theme', () => {
     setStored('dark');
     const { result } = renderHook(() => usePcfTheme({}));
-    expect(result.current).toEqual({ theme: webDarkTheme, isDark: true });
+    expect(result.current).toEqual(expect.objectContaining({ theme: webDarkTheme, isDark: true }));
   });
 
   it.each([['light'], ['auto'], ['nonsense'], [null]])('stored %p gives the light theme', value => {
     setStored(value);
     const { result } = renderHook(() => usePcfTheme({}));
-    expect(result.current).toEqual({ theme: webLightTheme, isDark: false });
+    expect(result.current).toEqual(expect.objectContaining({ theme: webLightTheme, isDark: false }));
   });
 });
 
@@ -52,9 +55,9 @@ describe('usePcfTheme — live changes', () => {
   it('follows a same-tab spaarke-theme-change event', () => {
     const { result } = renderHook(() => usePcfTheme({}));
     act(() => fireSameTab('dark'));
-    expect(result.current).toEqual({ theme: webDarkTheme, isDark: true });
+    expect(result.current).toEqual(expect.objectContaining({ theme: webDarkTheme, isDark: true }));
     act(() => fireSameTab('light'));
-    expect(result.current).toEqual({ theme: webLightTheme, isDark: false });
+    expect(result.current).toEqual(expect.objectContaining({ theme: webLightTheme, isDark: false }));
   });
 
   it('follows a cross-tab storage event for spaarke-theme', () => {
@@ -124,5 +127,97 @@ describe('usePcfTheme — PCF safety (ADR-022, ADR-012)', () => {
 
   it('is exported from the pcf-safe barrel', () => {
     expect(pcfSafe.usePcfTheme).toBe(usePcfTheme);
+  });
+});
+
+/** All CSS rule text Griffel has inserted into the test document. */
+function insertedCss(): string {
+  return Array.from(document.styleSheets)
+    .flatMap(sheet => Array.from(sheet.cssRules).map(rule => rule.cssText))
+    .join('\n');
+}
+
+/**
+ * Griffel returns a sequence hash (`___…`) plus atomic classes. The portal node re-merges its classes, so its
+ * sequence hash differs from the provider's; the atomic classes are what carry the rule. Select on those.
+ */
+function selectorFor(classNames: string): string {
+  return (
+    '.' +
+    classNames
+      .trim()
+      .split(/\s+/)
+      .filter(cls => !cls.startsWith('___'))
+      .join('.')
+  );
+}
+
+/** True when one of the atomic classes has an inserted rule that sets `color-scheme: <scheme>`. */
+function setsColorScheme(classNames: string, scheme: 'dark' | 'light'): boolean {
+  const css = insertedCss();
+  return classNames
+    .trim()
+    .split(/\s+/)
+    .some(cls => new RegExp('\\.' + cls + '\\s*\\{[^}]*[;{\\s]color-scheme:\\s*' + scheme).test(css));
+}
+
+function PortalHost(): React.ReactElement {
+  const { theme, colorSchemeClassName } = usePcfTheme({});
+  return (
+    <FluentProvider theme={theme} className={colorSchemeClassName} data-testid="provider-root">
+      <Portal>
+        <span data-testid="in-portal">dialog content</span>
+      </Portal>
+    </FluentProvider>
+  );
+}
+
+describe('usePcfTheme — color-scheme class (FR-06)', () => {
+  it('returns one class for dark and another for light, each setting color-scheme', () => {
+    const { result } = renderHook(() => usePcfTheme({}));
+    const lightClass = result.current.colorSchemeClassName;
+    act(() => fireSameTab('dark'));
+    const darkClass = result.current.colorSchemeClassName;
+
+    expect(lightClass).toBeTruthy();
+    expect(darkClass).toBeTruthy();
+    expect(darkClass).not.toBe(lightClass);
+    expect(setsColorScheme(darkClass, 'dark')).toBe(true);
+    expect(setsColorScheme(lightClass, 'light')).toBe(true);
+    expect(setsColorScheme(darkClass, 'light')).toBe(false);
+  });
+
+  it('puts the class on a portal opened inside the provider, and swaps it on a theme change', () => {
+    setStored('dark');
+    render(<PortalHost />);
+    const { result } = renderHook(() => usePcfTheme({}));
+    const darkClass = result.current.colorSchemeClassName;
+
+    const portalItem = screen.getByTestId('in-portal');
+    const providerRoot = screen.getByTestId('provider-root');
+    expect(providerRoot.contains(portalItem)).toBe(false);
+    expect(portalItem.closest(selectorFor(darkClass))).not.toBeNull();
+
+    act(() => fireSameTab('light'));
+    const lightClass = result.current.colorSchemeClassName;
+    expect(portalItem.closest(selectorFor(darkClass))).toBeNull();
+    expect(portalItem.closest(selectorFor(lightClass))).not.toBeNull();
+  });
+
+  it('negative: an inline color-scheme style on the provider does not reach the portal', () => {
+    render(
+      <FluentProvider theme={webDarkTheme} style={{ colorScheme: 'dark' }} data-testid="inline-root">
+        <Portal>
+          <span data-testid="inline-portal">dialog content</span>
+        </Portal>
+      </FluentProvider>
+    );
+    expect(screen.getByTestId('inline-root').style.colorScheme).toBe('dark');
+    const portalItem = screen.getByTestId('inline-portal');
+    let node: HTMLElement | null = portalItem;
+    while (node) {
+      expect(node.style.colorScheme).toBe('');
+      node = node.parentElement;
+    }
   });
 });

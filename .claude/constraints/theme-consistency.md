@@ -96,9 +96,11 @@ import { usePcfTheme } from "@spaarke/ui-components/dist/pcf-safe";
 import { FluentProvider } from "@fluentui/react-components";
 
 const Host: React.FC<{ context: unknown }> = ({ context }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
   return (
-    <FluentProvider theme={theme} style={{ colorScheme: isDark ? "dark" : "light" }}>
+    // color-scheme as a class, not an inline style: Fluent copies the provider's classes (not its style) to dialogs,
+    // menus and popovers it portals to <body>; on a form the page root is the platform's (task 046, D-046-1).
+    <FluentProvider theme={theme} className={colorSchemeClassName}>
       ...
     </FluentProvider>
   );
