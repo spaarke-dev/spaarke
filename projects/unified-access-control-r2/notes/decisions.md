@@ -1544,3 +1544,11 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: #4040 (bff-performance) merged 4ab0c73918**, for candidate 77. I read 492e7aa2df and accept it (only stops retries). Consolidation's #4069 is reconciled onto it, plus the runtime log line.
 - **2026-12-10: candidate 76 DEPLOYED.** t0 14:56:17Z; 44.76 MB; 4 files hash-match; health passed; started 15:23:42Z. Gate running.
 - **2026-12-10: candidate 76 (e9d1161deb) LIVE + GATE PASS.** Started 15:23:42Z; 0 5xx; 0 new-process exceptions; AAD 4/0; 401s only for / and robots. Job heartbeats ok (membership sync failed=0, placement ok). The catalog-drift boot error is gone (#4047 confirmed). No intake exceptions or dead-letters across the restart. Existing problem: 15 `sprk_scope` MetadataCache exceptions since 2026-12-09 19:06Z (AnalysisChatContextResolver/DynamicCommandResolver), passed to consolidation. Rollback a1af4ab364 (C:/wtdep75). The #3933 session is archived and dropped from the notice list. Told consolidation that #4013's DEV -Verify passed (task 031 gate met).
+- **2026-12-10: rules engine Task assignee design (task 402 follow-up). No objection, with conditions:**
+  1. Engine Tasks are always filed (no personal To Do, because TodoAssigneeOwnerReconciliation re-owns unfiled To Dos' Signals and DRs to the assignee's BU team).
+  2. Internal columns only (assignedtointernal, then attorney1, then the core parent); never external, law-firm, team or name match.
+  3. No email or bell from this path; any future one goes through AssignTaskRecipientGate.
+  4. Values come from the creator's existing C4 parent read; OutcomeColumns stays lookup-free (must-fire test).
+  5. Blank → todo_unassigned warning.
+  Reuse AssignedToDefaults. The diff comes to me before merge.
+- **2026-12-10: sprk_scope exceptions:** consolidation triaged them as a dead read (there's no sprk_scope table; it's a column on ruleset and external service config). Both reads fail safe with a warning. The owner decides between removing and filing.
