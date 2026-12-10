@@ -273,6 +273,11 @@
       "reason": "baseline 2026-12-09, converted in task 041"
     },
     {
+      "class": "Sprk.Bff.Api.Tests.DataMutation.ChildAccessPermission.ChildAccessPermissionReconcileTests",
+      "maxHosts": 2,
+      "reason": "Task155 partial keeps its own host per test (uac-r2 class, converted later with uac-r2); word-add-in-r1 task 155"
+    },
+    {
       "class": "Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.AssignedAccessWriterTriggerTests",
       "maxHosts": 23,
       "reason": "baseline 2026-12-09, converted in task 020"

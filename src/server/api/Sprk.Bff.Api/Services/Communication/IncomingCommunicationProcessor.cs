@@ -360,8 +360,14 @@ public sealed class IncomingCommunicationProcessor
         // surface shows ONE email, not the archive document + this communication as two rows. The reverse order
         // (capture-then-upload) is linked from OfficeDocumentPersistence when the document is created. Idempotent
         // (single-valued lookup) + non-fatal (NFR-04, contract-first onto the existing sprk_relatedcommunication lookup).
-        await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
-            _genericEntityService, message.InternetMessageId, communicationId, _logger, ct);
+        // Task 155d: a linked archive of a Resolved C (and its children) is handed to task 158's filing machinery.
+        var linkedArchiveIds = new List<Guid>();
+        using (var linkScope = _scopeFactory.CreateScope())
+        {
+            await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
+                _genericEntityService, message.InternetMessageId, communicationId, _logger, ct,
+                linkScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), linkedArchiveIds);
+        }
 
         _logger.LogInformation(
             "Created sprk_communication record | CommunicationId: {CommunicationId}, " +
@@ -370,6 +376,17 @@ public sealed class IncomingCommunicationProcessor
 
         // ── Steps 4.5 and 4.6 (with 4.6b) ──
         await FileAndThreadNewRecordAsync(communicationId, envelope, graphMessageId, decision, filingFields, inquiryReply, ct);
+
+        // Task 155d (decision b): the link above ran before step 4.5, so a capture that keeps its creator had no status then and
+        // its archives got no filing entry. Now that C's status is known, the archives that link step linked are handed over
+        // again (a Resolved C gets the entries; anything else writes nothing). Idempotent and never fails the processing.
+        if (linkedArchiveIds.Count > 0)
+        {
+            using var handOverScope = _scopeFactory.CreateScope();
+            await CrossPathLink.HandOverLinkedArchivesAsync(
+                _genericEntityService, handOverScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), communicationId,
+                linkedArchiveIds, _logger, ct);
+        }
 
         // ── Step 4.7: Participant index (task 050 / FR-08 / ADR-048) — best-effort, non-fatal + idempotent ──
         // Write one sprk_communicationparticipant row per (message × person/address × role {From,To,Cc}) so the

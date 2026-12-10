@@ -13,7 +13,11 @@
 
 import * as React from 'react';
 import { FluentProvider, teamsHighContrastTheme, type Theme } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
+import {
+  getColorSchemeClassName,
+  resolveThemeWithUserPreference,
+  setupThemeListener,
+} from '@spaarke/ui-components/dist/utils/themeStorage';
 import { RecordSectionView } from './RecordSectionView';
 import { useSectionCollapse, useSectionRefresh } from './useRecordSection';
 import { layoutTitle, nonBlank, parseSubgridNames } from './sectionOptions';
@@ -112,7 +116,7 @@ export const RecordSectionHost: React.FC<IRecordSectionHostProps> = ({
   }, [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ width: '100%' }}>
+    <FluentProvider theme={theme} className={getColorSchemeClassName()} style={{ width: '100%' }}>
       {/* Keyed on the record only, so values from the previous record never
           show under the new one. A refresh re-reads in place (reloadNonce). */}
       <RecordSectionView

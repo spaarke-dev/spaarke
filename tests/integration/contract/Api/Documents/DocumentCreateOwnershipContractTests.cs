@@ -70,6 +70,28 @@ public class DocumentCreateOwnershipContractTests
     }
 
     [Fact]
+    [Trait("status", "task-155g-word-add-in-r1")]
+    public async Task PostDocument_WhenTheBodyNamesAnEmailClassification_NeverTakesIt()
+    {
+        // Task 155g: the source type and the archive flag decide whether a document moves with an email communication, so a body
+        // may never set them. Removing [JsonIgnore] from either member turns this test red.
+        using var factory = new DocumentCreateTestWebAppFactory();
+
+        var response = await factory.CallerClient().PostAsJsonAsync(Route, new
+        {
+            name = "Summary input.pdf",
+            containerId = TestActingUserBusinessUnit.ContainerId,
+            sourceType = 659490004,
+            isEmailArchive = true,
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var created = factory.CreatedRequests.Should().ContainSingle().Subject;
+        created.SourceType.Should().BeNull("the email classification is a server decision, never a wire field");
+        created.IsEmailArchive.Should().BeNull("the email classification is a server decision, never a wire field");
+    }
+
+    [Fact]
     public async Task PostDocument_WhenNoOwnerTeamResolves_Returns403_AndCreatesNothing()
     {
         using var factory = new DocumentCreateTestWebAppFactory();

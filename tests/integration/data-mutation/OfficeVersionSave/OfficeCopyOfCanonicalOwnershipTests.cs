@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Api.Office.Errors;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -25,7 +26,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-194b-uac-r2")]
 public class OfficeCopyOfCanonicalOwnershipTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeCopyOfCanonicalOwnershipTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
     private const string FileName = "Notes.txt";
     private static readonly byte[] Content = Encoding.UTF8.GetBytes("Plain notes that the stamper passes through unchanged.");
@@ -34,12 +43,11 @@ public class OfficeCopyOfCanonicalOwnershipTests
     [Fact]
     public async Task ACopyOfACanonical_IsAskedAgainWithTheCanonicalAsASecureOnlyParent_TheMatterStaysThePrimary()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, _) = world.SeedDocument(DocumentDrive, FileName, Content);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var save = OfficeVersionSaveWorld.NewDocumentSave(FileName, Content);
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", save);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", save);
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
         var copy = world.Documents.Values.Single(r => r.Id != canonicalId);
@@ -47,7 +55,7 @@ public class OfficeCopyOfCanonicalOwnershipTests
 
         var link = new RecordOwnershipParent("sprk_document", canonicalId);
         var matter = new RecordOwnershipParent("sprk_matter", save.TargetEntity!.EntityId);
-        var asked = factory.Ownership.Requests.ToArray();
+        var asked = Fixture.Ownership.Requests.ToArray();
         asked.Should().HaveCount(2, "once before anything is written, once with the canonical the upload identified");
         asked[0].SecureOnlyParents.Should().BeEmpty();
         asked[1].SecureOnlyParents.Should().Equal(new[] { link }, "a copy of Secure content is Secure");
@@ -62,15 +70,14 @@ public class OfficeCopyOfCanonicalOwnershipTests
     [Fact]
     public async Task ACopyOfASecureCanonical_IsCreatedOwnedByTheSecureTeam_AndLinked()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, _) = world.SeedDocument(DocumentDrive, FileName, Content);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        factory.Ownership.AnswerFor = context =>
+        Fixture.Ownership.AnswerFor = context =>
             context.SecureOnlyParents.Any(p => p.RecordId == canonicalId)
                 ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
                 : null;
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave(FileName, Content));
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
@@ -82,15 +89,14 @@ public class OfficeCopyOfCanonicalOwnershipTests
     [Fact]
     public async Task ACopyWhoseCanonicalAwareOwnerIsRefused_IsNotSaved_AndItsUploadIsRemoved()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, canonicalItemId) = world.SeedDocument(DocumentDrive, FileName, Content);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        factory.Ownership.AnswerFor = context =>
+        Fixture.Ownership.AnswerFor = context =>
             context.SecureOnlyParents.Count > 0
                 ? RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUnresolved, "the canonical could not be read")
                 : null;
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave(FileName, Content));
 
         (await response.Content.ReadAsStringAsync()).Should().Contain(OfficeErrorCodes.RecordOwnerUnresolved);

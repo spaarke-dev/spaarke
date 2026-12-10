@@ -308,6 +308,12 @@ public class RecordOwnerAssignmentCensusTests
             + "sets sprk_assignedto on it; it is never written, so there is no row to own. The engine row itself is created through "
             + "RecordCreationService (the ownership resolver over the source Action).",
             WaiverKind.Permanent),
+        new CensusEntry("OfficeService.cs", "sprk_document", 2, Disposition.Waived,
+            "spaarkeai-word-add-in-r1 task 155b-2: DecideEmailSaveFilingAsync's two in-memory rows, never written — the probe .eml the "
+            + "create helper plans (EmailDocumentFilingMirror.CreateFiling.PlanAsync) and the staged row its Access Permission decision "
+            + "reads (DecideAccessOnlyAsync). The .eml itself is created by OfficeDocumentPersistence (G1/G3/G6 of OfficeDocumentSaveGuardTests), "
+            + "team-owned by the owner question the save asks before any write, so there is no row here to own.",
+            WaiverKind.Permanent),
         // ebilling-r1 (waiver agreed with spaarke-ontology-platform-r1 2026-10-20; task 089a narrowed it to Procedure rule sets and made
         // it Permanent, model 5.2): the census keys on (file, table), so the one waiver is two entries with one text: sprk_policy (1
         // site: CreateDraftRuleAsync's policy) and sprk_policyversion (3 sites: CreateDraftRuleAsync's first version, EditAsync's edit-path
