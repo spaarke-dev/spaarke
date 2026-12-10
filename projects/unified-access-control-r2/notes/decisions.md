@@ -1499,3 +1499,14 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
     - the Bcl.Cryptography NU1903 restore failure (#4049 fixes it);
     - the #4019 task 022 durable-host ArchTest, which flags #3999's CommunicationPostSendJobHandler 5× as a NEW RUNNER, plus 1 STALE baseline entry.
   - Consolidation and bff-performance were told. #4052 is not merged yet.
+- **2026-12-10: IP 035 (49da173069..3dbad3fc57), two Opus passes.**
+  - **F1, confirmed by both:** the edit-marks-local hook adds sprk_localfields or sprk_inheritedfromfamily before RefileAsync's column refusals, so every right edit and party value-column edit gets a 400. Fix with server marks as an exempt set added after the checks.
+  - **F3:** tests through the real route.
+  - **Clean:** party route (caller identity, two-table allowlist, body allowlist, version-conditional); push (caller identity, no app-only); all five guard entries; external plane (ExternalMarker.Never, workforce scheme only, no values returned).
+  - **Known limits:**
+    - unkeyed push token (grants nothing);
+    - a chat-confirmed localfields write (existing writer-only gap);
+    - sibling-order races and partial reads;
+    - D2 = silent push overwrite (FR-20), to be filed;
+    - ledger wording (Append/AppendTo, not Read).
+  - One fix range to come.
