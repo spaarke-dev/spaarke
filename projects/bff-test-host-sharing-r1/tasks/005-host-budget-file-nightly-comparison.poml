@@ -4,7 +4,7 @@
     <title>Host budget file and nightly comparison</title>
     <phase>0 Building blocks and guards</phase>
     <gate>after 001-004 complete (serial wave; CI workflow change)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Creates tests/unit/Sprk.Bff.Api.Tests/host-budget.json under tests/** and changes a CI workflow</rigor-reason>
     <model-tier>sonnet</model-tier>
