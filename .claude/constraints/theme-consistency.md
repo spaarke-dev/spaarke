@@ -107,7 +107,7 @@ const Host: React.FC<{ context: unknown }> = ({ context }) => {
 };
 ```
 
-Class-based `ReactControl` hosts use `PcfThemeHost` (`UIC/utils/pcfThemeHost.ts`): create it in `init`, call `refresh(context)` in `updateView`, `dispose()` in `destroy`.
+Class-based `ReactControl` hosts use `PcfThemeHost` (`UIC/utils/pcfThemeHost.ts`): create it in `init`, call `refresh(context)` in `updateView`, `dispose()` in `destroy`, and give the provider `className: getColorSchemeClassName()` (`UIC/utils/themeStorage.ts`). Every PCF `FluentProvider` carries that class (guard rule `pcf-color-scheme`).
 
 ### Code page
 

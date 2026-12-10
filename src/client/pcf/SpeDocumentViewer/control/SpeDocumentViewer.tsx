@@ -19,6 +19,7 @@ import {
   Button,
 } from '@fluentui/react-components';
 import { ArrowClockwise24Regular } from '@fluentui/react-icons';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { DocumentViewerProps } from './types';
 import { useDocumentPreview } from './hooks/useDocumentPreview';
 import { useCheckoutFlow } from './hooks/useCheckoutFlow';
@@ -355,7 +356,7 @@ export const DocumentViewerApp: React.FC<DocumentViewerProps> = ({
   // Render loading state (initial API call)
   if (isLoading) {
     return (
-      <FluentProvider theme={theme} style={fluentProviderStyle}>
+      <FluentProvider theme={theme} className={getColorSchemeClassName(isDarkTheme)} style={fluentProviderStyle}>
         <div className="spe-document-viewer-container" data-theme={isDarkTheme ? 'dark' : 'light'}>
           <div className="spe-document-viewer-loading">
             <Spinner size="large" label="Loading document..." />
@@ -368,7 +369,7 @@ export const DocumentViewerApp: React.FC<DocumentViewerProps> = ({
   // Render error state (but not iframe timeout - that has special handling)
   if (error && !isIframeTimedOut) {
     return (
-      <FluentProvider theme={theme} style={fluentProviderStyle}>
+      <FluentProvider theme={theme} className={getColorSchemeClassName(isDarkTheme)} style={fluentProviderStyle}>
         <div className="spe-document-viewer-container" data-theme={isDarkTheme ? 'dark' : 'light'}>
           <div className="spe-document-viewer-error">
             <MessageBar intent="error">
@@ -391,7 +392,7 @@ export const DocumentViewerApp: React.FC<DocumentViewerProps> = ({
   // Render no document ID state
   if (!documentId) {
     return (
-      <FluentProvider theme={theme} style={fluentProviderStyle}>
+      <FluentProvider theme={theme} className={getColorSchemeClassName(isDarkTheme)} style={fluentProviderStyle}>
         <div className="spe-document-viewer-container" data-theme={isDarkTheme ? 'dark' : 'light'}>
           <div className="spe-document-viewer-error">
             <MessageBar intent="warning">
@@ -410,7 +411,7 @@ export const DocumentViewerApp: React.FC<DocumentViewerProps> = ({
   const iframeSrc = viewMode === 'edit' ? editUrl : previewUrl;
 
   return (
-    <FluentProvider theme={theme} style={fluentProviderStyle}>
+    <FluentProvider theme={theme} className={getColorSchemeClassName(isDarkTheme)} style={fluentProviderStyle}>
       <div className="spe-document-viewer-container" data-theme={isDarkTheme ? 'dark' : 'light'}>
         {/* Toolbar - only shown when showToolbar is true */}
         {showToolbar && (

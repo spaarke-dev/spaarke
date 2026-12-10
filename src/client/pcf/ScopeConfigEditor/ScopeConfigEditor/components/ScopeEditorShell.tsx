@@ -10,7 +10,11 @@
 
 import * as React from 'react';
 import { FluentProvider, webLightTheme, webDarkTheme, Theme, makeStyles, tokens } from '@fluentui/react-components';
-import { getEffectiveDarkMode, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
+import {
+  getColorSchemeClassName,
+  getEffectiveDarkMode,
+  setupThemeListener,
+} from '@spaarke/ui-components/dist/utils/themeStorage';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -73,7 +77,7 @@ export const ScopeEditorShell: React.FC<IScopeEditorShellProps> = ({ isDark, chi
   }, [isDark]);
 
   return (
-    <FluentProvider theme={theme}>
+    <FluentProvider theme={theme} className={getColorSchemeClassName()}>
       <ShellContent>{children}</ShellContent>
     </FluentProvider>
   );

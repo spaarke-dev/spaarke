@@ -487,6 +487,45 @@ export function applyColorScheme(isDark: boolean, root?: HTMLElement): void {
   }
 }
 
+/** Class names that set CSS `color-scheme`; see {@link getColorSchemeClassName}. */
+export const COLOR_SCHEME_CLASS_NAMES = {
+  dark: 'sprk-color-scheme-dark',
+  light: 'sprk-color-scheme-light',
+} as const;
+
+const COLOR_SCHEME_STYLE_ELEMENT_ID = 'sprk-color-scheme-classes';
+
+/**
+ * Class name that sets CSS `color-scheme` (spec FR-06), for a PCF host's `FluentProvider` `className`.
+ *
+ * A PCF on a model-driven form does not own the page root (the platform does), so the scheme has to sit on the
+ * provider. It must be a class, not an inline `style`: Fluent copies the provider's class names, but not its style,
+ * to every dialog, menu, popover and listbox it portals to `<body>` (`applyStylesToPortals`). With an inline style the
+ * native controls in those portals (a date input, scrollbars) drew in the light scheme in Dark (task 046, D-046-1).
+ *
+ * The two rules are injected once per document; no hook, so a class-based `ReactControl` can call it in
+ * `updateView`. Never throws (NFR-03).
+ *
+ * @param isDark - the resolved choice; defaults to the stored Spaarke choice (FR-10 rule)
+ * @param doc - document to inject the rules into; defaults to the current `document`
+ */
+export function getColorSchemeClassName(isDark: boolean = getUserThemePreference() === 'dark', doc?: Document): string {
+  try {
+    const target = doc ?? (typeof document !== 'undefined' ? document : undefined);
+    if (target && !target.getElementById(COLOR_SCHEME_STYLE_ELEMENT_ID)) {
+      const style = target.createElement('style');
+      style.id = COLOR_SCHEME_STYLE_ELEMENT_ID;
+      style.textContent =
+        `.${COLOR_SCHEME_CLASS_NAMES.dark}{color-scheme:dark}` +
+        `.${COLOR_SCHEME_CLASS_NAMES.light}{color-scheme:light}`;
+      (target.head ?? target.documentElement).appendChild(style);
+    }
+  } catch {
+    // Never throw from theme plumbing (NFR-03); the class name is still returned
+  }
+  return isDark ? COLOR_SCHEME_CLASS_NAMES.dark : COLOR_SCHEME_CLASS_NAMES.light;
+}
+
 // ============================================================================
 // PCF Event Listeners
 // ============================================================================

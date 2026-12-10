@@ -158,7 +158,7 @@ function setsColorScheme(classNames: string, scheme: 'dark' | 'light'): boolean 
   return classNames
     .trim()
     .split(/\s+/)
-    .some(cls => new RegExp('\\.' + cls + '\\s*\\{[^}]*[;{\\s]color-scheme:\\s*' + scheme).test(css));
+    .some(cls => new RegExp('\\.' + cls + '\\s*\\{(?:[^}]*[;\\s])?color-scheme:\\s*' + scheme).test(css));
 }
 
 function PortalHost(): React.ReactElement {

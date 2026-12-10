@@ -26,8 +26,8 @@
  *   <FluentProvider theme={theme} className={colorSchemeClassName}>
  */
 import { useEffect, useState } from 'react';
-import { makeStyles, Theme, webDarkTheme, webLightTheme } from '@fluentui/react-components';
-import { getEffectiveDarkMode, setupThemeListener } from '../utils/themeStorage';
+import { Theme, webDarkTheme, webLightTheme } from '@fluentui/react-components';
+import { getColorSchemeClassName, getEffectiveDarkMode, setupThemeListener } from '../utils/themeStorage';
 
 export interface UsePcfThemeResult {
   /** `webDarkTheme` when the stored choice is dark, otherwise `webLightTheme`. */
@@ -37,15 +37,11 @@ export interface UsePcfThemeResult {
   /**
    * Class that sets CSS `color-scheme` to `dark` or `light`. Put it on the host's
    * `FluentProvider` (`className`) so the provider root and every Fluent portal it
-   * opens carry the scheme.
+   * opens carry the scheme. From `getColorSchemeClassName` (`utils/themeStorage`), which class-based
+   * hosts call directly.
    */
   colorSchemeClassName: string;
 }
-
-const useColorSchemeStyles = makeStyles({
-  dark: { colorScheme: 'dark' },
-  light: { colorScheme: 'light' },
-});
 
 export function usePcfTheme(context?: unknown): UsePcfThemeResult {
   const [isDark, setIsDark] = useState<boolean>(() => getEffectiveDarkMode(context));
@@ -54,10 +50,9 @@ export function usePcfTheme(context?: unknown): UsePcfThemeResult {
     return setupThemeListener(dark => setIsDark(dark), context);
   }, [context]);
 
-  const colorSchemeStyles = useColorSchemeStyles();
   return {
     theme: isDark ? webDarkTheme : webLightTheme,
     isDark,
-    colorSchemeClassName: isDark ? colorSchemeStyles.dark : colorSchemeStyles.light,
+    colorSchemeClassName: getColorSchemeClassName(isDark),
   };
 }

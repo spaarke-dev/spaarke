@@ -14,6 +14,7 @@ import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import { FluentProvider } from '@fluentui/react-components';
 import { resolveThemeWithUserPreference } from '@spaarke/ui-components';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { UpdateRelatedButtonApp, IUpdateRelatedButtonAppProps } from './UpdateRelatedButtonApp';
 
 export class UpdateRelatedButton implements ComponentFramework.StandardControl<IInputs, IOutputs> {
@@ -60,7 +61,7 @@ export class UpdateRelatedButton implements ComponentFramework.StandardControl<I
     ReactDOM.render(
       React.createElement(
         FluentProvider,
-        { theme, style: { height: '100%', width: '100%' } },
+        { theme, className: getColorSchemeClassName(), style: { height: '100%', width: '100%' } },
         React.createElement(UpdateRelatedButtonApp, props)
       ),
       this.container

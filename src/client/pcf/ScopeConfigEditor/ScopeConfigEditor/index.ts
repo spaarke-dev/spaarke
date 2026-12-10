@@ -21,6 +21,7 @@ import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
 import { FluentProvider, Theme, webLightTheme } from '@fluentui/react-components';
 import { resolveThemeWithUserPreference } from '@spaarke/ui-components';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { ScopeConfigEditorApp } from './components/ScopeConfigEditorApp';
 import { getApiBaseUrl } from '../../shared/utils/environmentVariables';
 
@@ -100,7 +101,11 @@ export class ScopeConfigEditor implements ComponentFramework.ReactControl<IInput
 
     // style={{ width: "100%" }} ensures the FluentProvider stretches to fill
     // the PCF container — without this, it collapses to content width on new-record forms.
-    return React.createElement(FluentProvider, { theme: this._theme, style: { width: '100%' } }, appElement);
+    return React.createElement(
+      FluentProvider,
+      { theme: this._theme, className: getColorSchemeClassName(), style: { width: '100%' } },
+      appElement
+    );
   }
 
   /**
