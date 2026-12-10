@@ -51,6 +51,51 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 ---
 
+### DEF-002 — An array-valued `keywords` profile output is dropped with a thrown exception
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 032 review (pre-existing, not introduced by 032) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3968 |
+
+**Description**: `AppOnlyAnalysisService.ExtractStructuredOutputs` (~:1048) calls `GetString()` on `keywords`. A tool returning `"keywords": ["nda","mutual"]` throws `InvalidOperationException`, the generic tool-run catch swallows it, and the profile completes with no Keywords and a log line of only "Error executing tool".
+**Suggested fix**: accept a string or an array of strings; add a unit test for both. **Effort**: ~1 h. **Related**: FR-16, task 032.
+
+---
+
+### DEF-003 — Profile status left Pending when the Failed stamp throws
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 032 review (pre-existing) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3969 |
+
+**Description**: `AppOnlyAnalysisService` (~:303) stamps summary status Pending before the pointer check. If the profile fails and the Failed stamp throws (a transient Dataverse fault), the document stays Pending indefinitely, and the UI shows a profile that never finishes.
+**Suggested fix**: stamp Pending after the pre-checks and/or retry the Failed stamp once; task 043's catch-up sweep could reset stale Pending. **Effort**: 1–2 h. **Related**: FR-16, tasks 032 and 043.
+
+---
+
+### DEF-004 — Remove RecordMatchService and stale attachment-classification docs (after #1507)
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-08 |
+| **Source** | Task 032 (`f359ab1972`) deleted `AttachmentClassificationJobHandler` (no producer) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/3970 |
+
+**Description**: `IRecordMatchService` / `RecordMatchService` and the `RecordMatchingEnabled` admin endpoints now have no caller (ADR-010 dead registration, in `AnalysisServicesModule.cs` ~:1895, which open PR #1507 also edits). `EmailAnalysisPlaybookName` and its routing branch remain. Five architecture docs, the INVOICE-CLASSIFY@v1 seed descriptions and eval case GU-142 still describe the deleted handler as live (list in `notes/task-032-notes.md` §Follow-ups).
+**Blocker**: PR #1507 merging (for the module part). **Effort**: 2–4 h. **Related**: FR-16, #3653, task 032.
+
+---
+
 ## In Progress
 
 *None.*
