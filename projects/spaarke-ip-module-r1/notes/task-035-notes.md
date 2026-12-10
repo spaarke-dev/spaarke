@@ -187,3 +187,7 @@ A caller's own value for either column is still refused: the route's early colum
    - A chat proposal the user confirms can set `sprk_localfields` directly: `UpdateRecordActionCore` skips the app-only writer-only refusal for a confirmed proposal written as the confirming user (`UpdateRecordActionCore.cs` about 211-213), and `RefuseFixedAfterCreateColumns` does not cover the list (it is writer-only, not fixed after create). The existing writer-only gap; it costs only push UX (a mark set or cleared by hand: the next push asks, or does not ask, about that field). Not changed here.
    - The party target is bound AS THE CALLER, so Dataverse checks AppendTo on the organisation or contact, not Read (as on create). The ledger text says so.
    - D2 wording corrected above: not a lock or access bypass; its effect is a later family push silently overwriting an edit made through chat, a playbook or a native form (FR-20 data loss).
+
+## Note 7 filed (2026-12-10)
+
+The chat-confirm gap from note 7 (writer-only columns not refused on the chat-confirm path, `UpdateRecordActionCore.cs` ~211) is filed as DEF-33 / #4076 at uac-r2's request. D2 is DEF-31 / #4072.
