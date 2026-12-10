@@ -219,6 +219,66 @@ public class IpRegardingTargetTests
         captured.GetAttributeValue<EntityReference>(FamilyLookup).Id.Should().Be(Family, "the family stamp, copied from the right");
     }
 
+    // ── uac-r2 review F4: the external-plane thread post refuses an IP record itself ─────────────────────────────────────
+
+    private static Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrincipal Author() => new()
+    {
+        Plane = Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrincipalPlane.Workforce,
+        ContactId = Guid.NewGuid(),
+        SystemUserId = ActingUser,
+        Email = "author@example.com",
+        ProjectAccess = Array.Empty<Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerProjectAccess>(),
+    };
+
+    [Theory]
+    [InlineData(FamilyTable)]
+    [InlineData(RightTable)]
+    [InlineData("sprk_iprightlink")]
+    public async Task TheExternalThreadPost_RefusesAnIpRecord_WithItsValidation400_AndWritesNothing(string table)
+    {
+        // MUST FIRE. Before the fix the IP family and right passed RegardingLookupMap (task 032 added them) and were written.
+        var entities = new Mock<IGenericEntityService>();
+
+        var act = () => CommunicationServiceWith(entities, RightsOfTheFamily())
+            .PostToRecordThreadAsync(table, Right, "hello", Author(), CancellationToken.None);
+
+        var refusal = (await act.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>()).Which;
+        refusal.StatusCode.Should().Be(400);
+        refusal.Code.Should().Be("VALIDATION_ERROR");
+        entities.Verify(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void TheExternalThreadPostRefusal_NamesExactlyTheIpTargetsOfTheMap_SoAMatterStillPosts()
+    {
+        // MUST NOT FIRE: of every regarding type the post accepts, only the two IP targets are refused (a matter, a project,
+        // a work assignment, an invoice, ... post as before; the matter post itself is pinned by
+        // DirectMessageRecipientStampTests' PostToRecordThreadAsync("sprk_matter", ...) case).
+        CommunicationMap().Keys.Where(CommunicationService.IsNeverAnExternalThreadPostTarget)
+            .Should().BeEquivalentTo([FamilyTable, RightTable]);
+        CommunicationService.IsNeverAnExternalThreadPostTarget("sprk_matter").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task TheExternalThreadPost_ToAMatter_PassesTheTypeCheck_AndIsWritten()
+    {
+        // MUST NOT FIRE, end to end: a matter post gets past the regarding check and the row is created.
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+
+        try
+        {
+            await CommunicationServiceWith(entities, CoreAncestorResolverFixtures.Inert())
+                .PostToRecordThreadAsync("sprk_matter", Guid.NewGuid(), "hello", Author(), CancellationToken.None);
+        }
+        catch (Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException ex) when (ex.StatusCode != 400)
+        {
+            // A later step of this bare harness (thread filing) may refuse; the type check is what this pins.
+        }
+
+        entities.Verify(e => e.CreateAsync(It.Is<Entity>(x => x.LogicalName == "sprk_communication"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static CommunicationService CommunicationServiceWith(Mock<IGenericEntityService> entities, CoreAncestorResolver ancestors)
     {
         var options = new CommunicationOptions
