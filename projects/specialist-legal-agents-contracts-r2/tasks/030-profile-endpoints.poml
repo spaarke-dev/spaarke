@@ -4,7 +4,7 @@
     <title>Profile endpoints: view, edit person/matter layers, rollback, import</title>
     <phase>4 Page and agent</phase>
     <gate>after 003 and 011</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code; new endpoints; tags include auth</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -23,7 +23,7 @@
 | 023 | Obligations and deadlines into events after confirmation (portable part may proceed: Action, facade, quote check; the extract/confirm tools wait: owner 2026-12-10) | 3 | ⛔ [blocked] | 012, 013, 020; consolidation 063 | W3b | sonnet / xhigh | FULL |
 | 024 | Document checks: doc-checks operation and wiring | 3 | 🔲 [open] | 014, 020 (+ accelerator engines) | W3b | sonnet / high | FULL |
 | 025 | Four-column Word playbook export (portable part proceeds: profile-to-playbook mapper and validation; start, completion, tool and file delivery wait: owner 2026-12-10) | 3 | ⛔ [blocked] | 011, 014; consolidation 063 | W3b | sonnet / high | FULL |
-| 030 | Profile endpoints: view, edit person/matter layers, rollback, import | 4 | 🔲 [open] | 003, 011, 012 | W4 | sonnet / xhigh | FULL |
+| 030 | Profile endpoints: view, edit person/matter layers, rollback, import | 4 | ✅ [done] 2026-12-10 (1e620e0434 + review fixes 4c2de74c33, b050e7060f; two Opus passes, no auth hole) | 003, 011, 012 | W4 | sonnet / xhigh | FULL |
 | 032 | Contracts area agent in the plugin, plus package gates | 4 | 🔲 [open] | 020–025 | W4 | sonnet / high | FULL |
 | 031 | Profile Code Page | 4 | 🔲 [open] | 030 | W4b | sonnet / high | FULL |
 | 033 | Routing eval: three hard rules plus the call rate | 4 | 🔲 [open] | 012, 032 | W4b | sonnet / high | STANDARD |
