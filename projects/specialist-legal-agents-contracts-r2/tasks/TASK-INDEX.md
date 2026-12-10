@@ -22,7 +22,7 @@
 | 022 | Key-term compare across agreements (part A facade built 865236b573; rest blocked: owner 2026-12-10, runs as a workflow on consolidation task 063) | 3 | ⛔ [blocked] | 012, 014, 020; consolidation 063 | W3b | sonnet / high | FULL |
 | 023 | Obligations and deadlines into events after confirmation (portable part may proceed: Action, facade, quote check; the extract/confirm tools wait: owner 2026-12-10) | 3 | ⛔ [blocked] | 012, 013, 020; consolidation 063 | W3b | sonnet / xhigh | FULL |
 | 024 | Document checks: doc-checks operation and wiring | 3 | 🔲 [open] | 014, 020 (+ accelerator engines) | W3b | sonnet / high | FULL |
-| 025 | Four-column Word playbook export | 3 | 🔲 [open] | 011, 014 | W3b | sonnet / high | FULL |
+| 025 | Four-column Word playbook export (portable part proceeds: profile-to-playbook mapper and validation; start, completion, tool and file delivery wait: owner 2026-12-10) | 3 | ⛔ [blocked] | 011, 014; consolidation 063 | W3b | sonnet / high | FULL |
 | 030 | Profile endpoints: view, edit person/matter layers, rollback, import | 4 | 🔲 [open] | 003, 011, 012 | W4 | sonnet / xhigh | FULL |
 | 032 | Contracts area agent in the plugin, plus package gates | 4 | 🔲 [open] | 020–025 | W4 | sonnet / high | FULL |
 | 031 | Profile Code Page | 4 | 🔲 [open] | 030 | W4b | sonnet / high | FULL |

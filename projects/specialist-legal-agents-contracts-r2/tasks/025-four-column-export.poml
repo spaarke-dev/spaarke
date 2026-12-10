@@ -4,7 +4,7 @@
     <title>Four-column Word playbook export</title>
     <phase>3 Functions</phase>
     <gate>after 014 and 011</gate>
-    <status>not-started</status>
+    <status>blocked</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .cs code</rigor-reason>
     <model-tier>sonnet</model-tier>
