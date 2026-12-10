@@ -1,7 +1,7 @@
 # Current Task State — spaarkeai-mcp-bff-api-r2
 
 > **Last Updated**: 2026-12-10 (task 041 closed after run H; owner accepted the routing known limits)
-> **Phase**: Build phases 0–3 are merged and live on dev; 32 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 043 (E2E), 090 (wrap-up).
+> **Phase**: Build phases 0–3 are merged and live on dev; 33 of 38 tasks are done. Open: 019, 029, 039 (browser-pane parts only), 090 (wrap-up).
 > **Working list:** `STATUS-REPORT-2026-12-06.md` §6 (A1–A17).
 
 ## State: nothing in flight
@@ -11,12 +11,13 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
-## Active: task 043 Dev E2E (in-progress, started 2026-12-10 ~11:40Z)
-- Task file: `tasks/043-dev-e2e-chat-cowork.poml`. Rigor STANDARD (testing tag: Step 9.5 runs if any code changes). Account: owner's (test user password not enterable; same deviation as routing runs). Dev candidate 75 `a1af4ab364` (GATE PASS 11:13Z).
-- Done (14:12Z): `notes/e2e-dev.md` written; all 4 widgets PASS in Chat and Cowork, dark and light; keyboard checked for briefing, search, compose. Pane reset to desktop. **Open:** owner's 2 questions (Allow once for write tools on MCP-R2-049-TEST; kill switch live vs ADR-032 tests), then close 043.
-- Owner questions to batch: press "Allow once" for write tools on MCP-R2-049-TEST in Chat; kill switch live (App Service setting) or covered by ADR-032 tests.
-- F5 in progress (#4063): cause = TL;DR model call stalled 11.5 s + cold Dataverse 8.5 s. Fix in worktree `C:\wtf5`, branch `fix/mcp-r2-briefing-tldr-attempt-timeout` (from master dd59a17117): `DailyBriefingNarrator` 6 s per attempt + 1 retry, TimeoutException after both; regression `tests/integration/regression/Issue4063_BriefingTldrAttemptTimeoutTests.cs`. Next: build + tests, publish-size delta, PR, then dev deploy via uac-r2 with owner go.
+## Task 043 CLOSED 2026-12-10
+- `notes/e2e-dev.md`: all 4 widgets PASS in Chat and Cowork, light and dark; write tools PASS in Chat with "Allow once" (owner go 2026-12-10: create/complete task, run_playbook + status + results, start_analysis); kill switch recorded as covered by ADR-032 tests (no setting changed). F-043-3: Copilot follow-up turns stall host-side (no request reaches BFF), observation only.
 
+## F5 (#4063) — PR #4070 open
+- Fix branch `fix/mcp-r2-briefing-tldr-attempt-timeout` in worktree `C:\wtf5` (2352fd2dfa + 5b70331d5a): `DailyBriefingNarrator` 6 s per TL;DR attempt + 1 retry, TimeoutException after both. 173 briefing tests + 3,309 ArchTests pass; publish +29 bytes (42.24 MB); no CVEs; independent review: no runtime defect, test-strength finding fixed.
+- **Next:** when #4070 checks are green and it merges, ask uac-r2 for a dev deploy (owner's per-SHA go), then re-measure briefing latency. Remove worktrees `C:\wtf5` and `C:\wtf5m` with `scripts/worktree/Remove-WorktreeSafe.ps1` after merge; delete `C:\pubf5m`, `C:\pubf5b`, `C:\tmp\pubf5*.zip`.
+- Dev candidate 76 (e9d1161deb) deploying 2026-12-10 ~14:5xZ by uac-r2 (does not contain #4070).
 ## Task 041: CLOSED 2026-12-10 (owner "Yes record and close 041"; D-041-close)
 - Scores so far: get_matter_summary 7/8 ✅ (run E); list_tasks 7/8 ✅, create_task 8/8 ✅ (run F, after the F6 fix #4017). Run D: list_playbooks 7/8, get_matter_finance 2/2, get_portfolio 1/1.
 - **Package 1.2.0** (PR #4026, 65d9873b9a: `spaarke-briefing`, `spaarke-tasks`, wider `spaarke-email` trigger). The owner's first upload (~01:10Z) did not land; the second (~02:55Z) did. Copilot served it by 04:02Z (still v1.1.0 at 03:21Z). Consolidation marked row C3 live (PR #4033). R7 answered by the owner 2026-12-10: installed for All users ("dev environment and nobody else is using it"); consolidation told to record it in C3.

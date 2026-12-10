@@ -45,7 +45,7 @@
 | 041 | Routing eval runs A/B/C and description fixes | 3 | ✅ [done] | 029 (runs B, C wait for 039, 049) | Group L (spans phases) | sonnet / high | STANDARD |
 | 049 | Deploy Phase 3 to dev; routing-eval run C | 3 | ✅ [done] | 039, 040 | Group N (alone) | sonnet / high | STANDARD |
 | 042 | Latency and result-size run on dev (NFR-01, NFR-02) | 3 | ✅ [done] | 049 | Group M | sonnet / high | STANDARD |
-| 043 | Dev E2E as the test user in Chat and Cowork | 3 | 🔲 [open] | 049 | Group M | sonnet / high | STANDARD |
+| 043 | Dev E2E as the test user in Chat and Cowork | 3 | ✅ [done] | 049 | Group M | sonnet / high | STANDARD |
 | 090 | Project wrap-up | Wrap-up | 🔲 [open] | 003, 004, 041, 042, 043, 049 | Group O (alone) | sonnet / high | STANDARD |
 
 Rows are in execution order within each phase. Task numbers 013–018, 028, 044–048 are unused (reserved for adopted defects or splits).
