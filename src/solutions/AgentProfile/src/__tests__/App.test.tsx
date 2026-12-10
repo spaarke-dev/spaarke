@@ -14,6 +14,7 @@ function renderApp(api: MockApi, matterId?: string) {
 }
 
 type User = ReturnType<typeof userEvent.setup>;
+const compiledSection = (): HTMLElement => screen.getByRole('heading', { name: 'Compiled profile', level: 2 }).closest('section') as HTMLElement;
 const openTab = async (user: User, name: string) => user.click(await screen.findByRole('tab', { name }));
 
 describe('layer view', () => {
@@ -23,7 +24,7 @@ describe('layer view', () => {
     const table = screen.getByRole('table', { name: 'Positions in force' });
     expect(within(table).getByText('Term is two years at most')).toBeInTheDocument();
     expect(within(table).getByText('Cap liability at fees paid')).toBeInTheDocument();
-    expect(screen.getByText('Tier2a')).toBeInTheDocument();
+    expect(within(compiledSection()).getByText('Gate floor').nextElementSibling).toHaveTextContent('Tier2a');
     expect(screen.getByText(/sha256:/)).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Replaced firm positions' })).toHaveTextContent('the Person layer replaced the Firm position');
   });
@@ -79,7 +80,7 @@ describe('edit and the server refusal', () => {
     expect(base).toBe(2);
     expect(matter).toBeUndefined();
     expect(body.layer).toBe('person');
-    expect(body.positions[0]).toMatchObject({ topicId: 'nda.liability', text: 'Cap liability at twice the fees', locked: false, source: 'person' });
+    expect(body.positions?.[0]).toMatchObject({ topicId: 'nda.liability', text: 'Cap liability at twice the fees', locked: false, source: 'person' });
     // success: a notice, and the profile is read again
     expect(await screen.findByText('Saved the person layer as version 3.')).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledTimes(2);
@@ -113,12 +114,12 @@ describe('edit and the server refusal', () => {
     expect(items[1]).toHaveTextContent('Tier0');
     // nothing changed: the profile was not read again, no success notice, and the draft is still there to fix
     expect(api.get).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('notice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('notice')).toBeEmptyDOMElement();
     expect(screen.getByRole('textbox', { name: 'Position text, position 1' })).toHaveValue('Term is ten years');
     // and the compiled profile still shows what was in force
     await openTab(user, 'Compiled profile');
     expect(screen.getByText('Cap liability at fees paid')).toBeInTheDocument();
-    expect(screen.queryByText('Term is ten years')).not.toBeInTheDocument();
+    expect(within(compiledSection()).queryByText('Term is ten years')).not.toBeInTheDocument();
   });
 
   it('a schema refusal is shown in plain words', async () => {
@@ -169,6 +170,103 @@ describe('edit and the server refusal', () => {
   });
 });
 
+describe('first write, refresh failures, drafts and focus', () => {
+  it('a first write of a layer with no version sends baseVersion 0', async () => {
+    const user = userEvent.setup();
+    const none = view();
+    none.layers = none.layers.filter(l => l.layer !== 'person');
+    none.editable = [{ ...none.editable[0], profileId: null, activeVersionNumber: null, versions: [] }, none.editable[1]];
+    const api = mockApi(none);
+    renderApp(api);
+    await openTab(user, 'Edit');
+    await user.click(await screen.findByRole('button', { name: 'Add position' }));
+    await user.type(screen.getByRole('textbox', { name: 'Topic id, position 1' }), 'nda.term');
+    await user.type(screen.getByRole('textbox', { name: 'Position text, position 1' }), 'Two years');
+    await user.click(screen.getByRole('button', { name: 'Save as new version' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(api.put.mock.calls[0][2]).toBe(0);
+  });
+
+  it('a failed manual refresh shows the error, with Reload, and keeps the shown profile', async () => {
+    const user = userEvent.setup();
+    const api = mockApi();
+    renderApp(api);
+    await screen.findByRole('heading', { name: 'Compiled profile', level: 2 });
+    api.get.mockResolvedValueOnce(refused(failure({ status: 503, errorCode: 'PROFILE_UNAVAILABLE' })));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByText('The profile store is not available')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Compiled profile', level: 2 })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    await waitFor(() => expect(screen.queryByText('The profile store is not available')).not.toBeInTheDocument());
+  });
+
+  it('a failed reload after a successful save shows the error as well as the saved notice', async () => {
+    const user = userEvent.setup();
+    const api = mockApi();
+    renderApp(api);
+    await openTab(user, 'Edit');
+    const box = await screen.findByRole('textbox', { name: 'Position text, position 1' });
+    await user.type(box, '!');
+    api.get.mockResolvedValueOnce(refused(failure({ status: 503, errorCode: 'PROFILE_UNAVAILABLE' })));
+    await user.click(screen.getByRole('button', { name: 'Save as new version' }));
+    expect(await screen.findByText('Saved the person layer as version 3.')).toBeInTheDocument();
+    expect(await screen.findByText('The profile store is not available')).toBeInTheDocument();
+  });
+
+  it('keeps the draft across a refresh at the same version and across a change of section', async () => {
+    const user = userEvent.setup();
+    const api = mockApi();
+    renderApp(api);
+    await openTab(user, 'Edit');
+    const box = await screen.findByRole('textbox', { name: 'Position text, position 1' });
+    await user.type(box, ' (draft)');
+    await openTab(user, 'Layers');
+    await openTab(user, 'Edit');
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('textbox', { name: 'Position text, position 1' })).toHaveValue('person position (draft)');
+  });
+
+  it('moves focus to the result notice after a save, and the notice is one persistent live region', async () => {
+    const user = userEvent.setup();
+    const api = mockApi();
+    renderApp(api);
+    const region = await screen.findByTestId('notice');
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    await openTab(user, 'Versions');
+    await user.click(await screen.findByRole('button', { name: 'Roll back the person layer to version 1' }));
+    await screen.findByText(/Rolled the person layer back/);
+    await waitFor(() => expect(screen.getByTestId('notice')).toHaveFocus());
+    expect(screen.getByTestId('notice')).toBe(region);
+  });
+
+  it('clears a shown refusal when the layer being edited changes', async () => {
+    const user = userEvent.setup();
+    const api = mockApi();
+    api.put.mockResolvedValue(refused(failure({ status: 400, errorCode: 'SCHEMA_INVALID' })));
+    renderApp(api, MATTER_ID);
+    await openTab(user, 'Edit');
+    await user.type(await screen.findByRole('textbox', { name: 'Position text, position 1' }), '!');
+    await user.click(screen.getByRole('button', { name: 'Save as new version' }));
+    await screen.findByTestId('refusal-banner');
+    await user.click(screen.getByRole('radio', { name: "This matter's layer" }));
+    expect(screen.queryByTestId('refusal-banner')).not.toBeInTheDocument();
+  });
+
+  it('tolerates a layer whose positions are null', async () => {
+    const user = userEvent.setup();
+    const v = view();
+    v.layers[2] = { ...v.layers[2], body: { ...v.layers[2].body, positions: null }, diffFromFirm: { ...v.layers[2].diffFromFirm!, positions: null } };
+    renderApp(mockApi(v));
+    await openTab(user, 'Layers');
+    expect(await screen.findByRole('heading', { name: 'Layers', level: 2 })).toBeInTheDocument();
+    await openTab(user, 'Edit');
+    expect(await screen.findByRole('button', { name: 'Add position' })).toBeInTheDocument();
+  });
+});
+
 describe('read-only matter layer', () => {
   it('has no edit controls and no rollback', async () => {
     const user = userEvent.setup();
@@ -194,7 +292,7 @@ describe('rollback', () => {
     renderApp(api);
     await openTab(user, 'Versions');
     await user.click(await screen.findByRole('button', { name: 'Roll back the person layer to version 1' }));
-    await waitFor(() => expect(api.rollback).toHaveBeenCalledWith('person', PERSON_V1, undefined));
+    await waitFor(() => expect(api.rollback).toHaveBeenCalledWith('person', PERSON_V1, 2, undefined));
     expect(await screen.findByText('Rolled the person layer back to version 1, saved as version 4.')).toBeInTheDocument();
     expect(api.get).toHaveBeenCalledTimes(2);
   });
@@ -238,7 +336,7 @@ describe('import', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: /side/i }), 'receiving');
     await user.click(screen.getByRole('button', { name: 'Import' }));
 
-    await waitFor(() => expect(api.importPerson).toHaveBeenCalledWith('## House positions\n- nda.term: two years', 'receiving'));
+    await waitFor(() => expect(api.importPerson).toHaveBeenCalledWith('## House positions\n- nda.term: two years', 'receiving', 2));
     const result = await screen.findByTestId('import-result');
     expect(within(result).getByText('Positions read: 7')).toBeInTheDocument();
     expect(within(result).getByText('Lines not mapped: 2')).toBeInTheDocument();

@@ -68,7 +68,7 @@ export const LayersPanel: React.FC<{ layers: LayerView[] }> = ({ layers }) => {
       <Accordion multiple collapsible defaultOpenItems={layers.map(l => l.layer)}>
         {layers.map(l => {
           const notes: Record<string, string> | undefined = l.diffFromFirm
-            ? Object.fromEntries(l.diffFromFirm.positions.map(p => [positionKey(p.topicId, p.onBehalfOf), CHANGE_LABELS[p.change] ?? p.change]))
+            ? Object.fromEntries((l.diffFromFirm.positions ?? []).map(p => [positionKey(p.topicId, p.onBehalfOf), CHANGE_LABELS[p.change] ?? p.change]))
             : undefined;
           return (
             <AccordionItem key={l.layer} value={l.layer}>

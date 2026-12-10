@@ -80,12 +80,17 @@ export interface LayerEditorProps {
   /** True when the caller may write this layer (the server's flag). */
   editable: boolean;
   busy: boolean;
-  onSave: (kind: EditableKind, body: LayerBody, baseVersion: number | null) => void;
+  /** The version number the edit starts from: the version in force, or 0 when the layer has none yet. */
+  baseVersion: number;
+  onSave: (kind: EditableKind, body: LayerBody, baseVersion: number) => void;
 }
 
-export const LayerEditor: React.FC<LayerEditorProps> = ({ kind, layer, editable, busy, onSave }) => {
+export const LayerEditor: React.FC<LayerEditorProps> = ({ kind, layer, editable, busy, baseVersion, onSave }) => {
   const s = useStyles();
-  const initial = React.useMemo(() => toDraft(layer?.body), [layer]);
+  // The draft starts over only when the layer's version changes: a refresh that returns the same version keeps what the user typed.
+  const version = layer?.versionNumber ?? 0;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the version number on purpose (see above)
+  const initial = React.useMemo(() => toDraft(layer?.body), [version]);
   const [draft, setDraft] = React.useState<Draft>(initial);
   React.useEffect(() => setDraft(initial), [initial]);
 
@@ -214,7 +219,7 @@ export const LayerEditor: React.FC<LayerEditorProps> = ({ kind, layer, editable,
       </div>
 
       <div className={s.actions}>
-        <Button appearance="primary" disabled={busy || !dirty} onClick={() => onSave(kind, toBody(kind, draft), layer?.versionNumber ?? null)}>
+        <Button appearance="primary" disabled={busy || !dirty} onClick={() => onSave(kind, toBody(kind, draft), baseVersion)}>
           Save as new version
         </Button>
         <Button disabled={busy || !dirty} onClick={() => setDraft(initial)}>

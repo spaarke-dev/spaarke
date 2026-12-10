@@ -36,7 +36,8 @@ export interface LayerBody {
   allowedTools?: string[];
   allowedModelTiers?: string[];
   defaultModelTier?: string;
-  positions: ProfilePosition[];
+  /** Null is tolerated and read as empty. */
+  positions: ProfilePosition[] | null;
 }
 
 export type FirmChange = 'added' | 'overrides-firm' | 'blocked-by-lock' | 'same-as-firm' | string;
@@ -53,7 +54,8 @@ export interface FirmDiffSet {
 }
 
 export interface FirmDiff {
-  positions: FirmDiffPosition[];
+  /** Null is tolerated and read as empty. */
+  positions: FirmDiffPosition[] | null;
   firmGateFloor: string;
   layerGateFloor: string | null;
   /** `not-stated`, `same`, `raises` or `below-firm-ignored`. */
@@ -197,12 +199,15 @@ export function toFailure(err: unknown): ApiFailure {
 export interface ProfileApi {
   /** The caller's profile, for a matter when one is given. */
   get(matterId?: string): Promise<ApiResult<ProfileView>>;
-  /** Writes the person layer, or the matter layer when `matterId` is given. `baseVersion` is the version the edit was made on; omit it for a layer with no version. */
-  put(kind: EditableKind, layer: LayerBody, baseVersion: number | null, matterId?: string): Promise<ApiResult<WriteResult>>;
-  /** A new version copying one of the layer's earlier versions. */
-  rollback(kind: EditableKind, versionId: string, matterId?: string): Promise<ApiResult<WriteResult>>;
-  /** One-way import of the `## House positions` of a legal-profile.md into the person layer, for one side. */
-  importPerson(markdown: string, side: string): Promise<ApiResult<WriteResult>>;
+  /**
+   * Writes the person layer, or the matter layer when `matterId` is given. `baseVersion` is the version number the edit was made on, always sent;
+   * 0 means the layer had no version yet, so a first write that lost a race to another first write is refused as a conflict.
+   */
+  put(kind: EditableKind, layer: LayerBody, baseVersion: number, matterId?: string): Promise<ApiResult<WriteResult>>;
+  /** A new version copying one of the layer's earlier versions, if the layer is still at `baseVersion`. */
+  rollback(kind: EditableKind, versionId: string, baseVersion: number, matterId?: string): Promise<ApiResult<WriteResult>>;
+  /** One-way import of the `## House positions` of a legal-profile.md into the person layer, for one side, if the layer is still at `baseVersion`. */
+  importPerson(markdown: string, side: string, baseVersion: number): Promise<ApiResult<WriteResult>>;
 }
 
 const ROUTE = '/api/agent-profile';
@@ -232,8 +237,9 @@ export function createProfileApi(fetchFn: AuthenticatedFetchFn, bffBaseUrl: stri
   return {
     get: matterId => call<ProfileView>(matterId ? `${base}/matter/${enc(matterId)}` : base),
     put: (kind, layer, baseVersion, matterId) =>
-      call<WriteResult>(layerUrl(kind, matterId), json('PUT', baseVersion === null ? { layer } : { layer, baseVersion })),
-    rollback: (kind, versionId, matterId) => call<WriteResult>(layerUrl(kind, matterId, '/rollback'), json('POST', { versionId })),
-    importPerson: (markdown, side) => call<WriteResult>(`${base}/person/import`, json('POST', { markdown, side })),
+      call<WriteResult>(layerUrl(kind, matterId), json('PUT', { layer, baseVersion })),
+    rollback: (kind, versionId, baseVersion, matterId) =>
+      call<WriteResult>(layerUrl(kind, matterId, '/rollback'), json('POST', { versionId, baseVersion })),
+    importPerson: (markdown, side, baseVersion) => call<WriteResult>(`${base}/person/import`, json('POST', { markdown, side, baseVersion })),
   };
 }

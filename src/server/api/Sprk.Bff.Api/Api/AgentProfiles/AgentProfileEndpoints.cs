@@ -124,15 +124,9 @@ public static class AgentProfileEndpoints
                 return Refusal(http, AgentProfileWriteCodes.SchemaInvalid, "body-needs-a-layer-member");
             }
 
-            int? baseVersion = null;
-            if (root.TryGetProperty("baseVersion", out var based) && based.ValueKind != JsonValueKind.Null)
+            if (!TryReadBaseVersion(root, out var baseVersion))
             {
-                if (based.ValueKind != JsonValueKind.Number || !based.TryGetInt32(out var number))
-                {
-                    return Refusal(http, AgentProfileWriteCodes.SchemaInvalid, "baseVersion-must-be-an-integer");
-                }
-
-                baseVersion = number;
+                return Refusal(http, AgentProfileWriteCodes.SchemaInvalid, "baseVersion-must-be-an-integer");
             }
 
             return Written(http, await writer.PutAsync(http.User, kind, matterId, layer, baseVersion, ct));
@@ -165,7 +159,12 @@ public static class AgentProfileEndpoints
                 return Refusal(http, AgentProfileWriteCodes.SchemaInvalid, "body-needs-a-versionId-guid");
             }
 
-            return Written(http, await writer.RollbackAsync(http.User, kind, matterId, versionId, ct));
+            if (!TryReadBaseVersion(root, out var baseVersion))
+            {
+                return Refusal(http, AgentProfileWriteCodes.SchemaInvalid, "baseVersion-must-be-an-integer");
+            }
+
+            return Written(http, await writer.RollbackAsync(http.User, kind, matterId, versionId, ct, baseVersion));
         }
     }
 
@@ -185,8 +184,34 @@ public static class AgentProfileEndpoints
                     ? v.GetString()
                     : null;
 
-            return Written(http, await writer.ImportAsync(http.User, Text("markdown"), Text("side"), ct));
+            if (!TryReadBaseVersion(root, out var baseVersion))
+            {
+                return Refusal(http, AgentProfileWriteCodes.SchemaInvalid, "baseVersion-must-be-an-integer");
+            }
+
+            return Written(http, await writer.ImportAsync(http.User, Text("markdown"), Text("side"), ct, baseVersion));
         }
+    }
+
+    /// <summary>
+    /// Reads the optional <c>baseVersion</c> (the version number the author acted on; 0 = the layer had no version). Absent or null is "not given":
+    /// the write goes over whatever is in force, as before. Anything but an integer is refused.
+    /// </summary>
+    private static bool TryReadBaseVersion(JsonElement root, out int? baseVersion)
+    {
+        baseVersion = null;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("baseVersion", out var based) || based.ValueKind == JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (based.ValueKind != JsonValueKind.Number || !based.TryGetInt32(out var number))
+        {
+            return false;
+        }
+
+        baseVersion = number;
+        return true;
     }
 
     // ---- responses -----------------------------------------------------------------------------------------------------

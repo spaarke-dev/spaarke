@@ -28,17 +28,19 @@ export interface RefusalBannerProps {
   failure: ApiFailure;
   onReload: () => void;
   onDismiss: () => void;
+  /** Always offer Reload (a failed read), not only for a conflict. */
+  alwaysReload?: boolean;
 }
 
-export const RefusalBanner: React.FC<RefusalBannerProps> = ({ failure, onReload, onDismiss }) => {
+export const RefusalBanner: React.FC<RefusalBannerProps> = ({ failure, onReload, onDismiss, alwaysReload = false }) => {
   const s = useStyles();
   const message = describeFailure(failure);
-  const offerReload = isConflict(failure) || failure.errorCode === 'PROFILE_WRITE_UNKNOWN';
+  const offerReload = alwaysReload || isConflict(failure) || failure.errorCode === 'PROFILE_WRITE_UNKNOWN';
   const intent = message.kind === 'conflict' ? 'warning' : 'error';
 
   return (
-    <div role="alert" data-testid="refusal-banner" data-error-code={failure.errorCode ?? ''}>
-      <MessageBar intent={intent} layout="multiline">
+    <div data-testid="refusal-banner" data-error-code={failure.errorCode ?? ''}>
+      <MessageBar intent={intent} layout="multiline" politeness="assertive">
         <MessageBarBody>
           <MessageBarTitle>{message.title}</MessageBarTitle>
           {message.body}

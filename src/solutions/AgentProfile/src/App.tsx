@@ -41,6 +41,8 @@ const useStyles = makeStyles({
     paddingLeft: tokens.spacingHorizontalL,
     paddingRight: tokens.spacingHorizontalL,
   },
+  refresh: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS },
+  notice: { outlineStyle: 'none' },
   tabs: { paddingLeft: tokens.spacingHorizontalM, paddingRight: tokens.spacingHorizontalM, flexShrink: 0 },
   body: {
     flex: '1 1 0',
@@ -57,6 +59,10 @@ const useStyles = makeStyles({
     flex: '1 1 0',
   },
 });
+
+/** The version number a layer is at now: the version in force, or 0 when it has none yet (what the server compares `baseVersion` with). */
+const baseVersionOf = (view: ProfileView | null, kind: EditableKind): number =>
+  view?.layers.find(l => l.layer === kind)?.versionNumber ?? view?.editable.find(e => e.layer === kind)?.activeVersionNumber ?? 0;
 
 type TabId = 'compiled' | 'layers' | 'edit' | 'versions' | 'import';
 
@@ -79,6 +85,7 @@ export const App: React.FC<AppProps> = ({ api, matterId }) => {
   const [tab, setTab] = React.useState<TabId>('compiled');
   const [importResult, setImportResult] = React.useState<{ info: ImportInfo; written: boolean } | null>(null);
   const requests = React.useRef(0);
+  const noticeRef = React.useRef<HTMLDivElement>(null);
 
   const load = React.useCallback(async () => {
     const id = ++requests.current;
@@ -96,6 +103,11 @@ export const App: React.FC<AppProps> = ({ api, matterId }) => {
   }, [load]);
 
   /** Runs one write. On success the profile is read again; on a refusal nothing shown changes. */
+  // After a save, rollback or import, focus moves to the result notice, so a keyboard or screen-reader user lands on the outcome.
+  React.useEffect(() => {
+    if (notice) noticeRef.current?.focus();
+  }, [notice]);
+
   const write = async (run: () => Promise<{ ok: true; value: WriteResult } | { ok: false; failure: ApiFailure }>, done: (r: WriteResult) => string) => {
     setBusy(true);
     setFailure(null);
@@ -111,19 +123,19 @@ export const App: React.FC<AppProps> = ({ api, matterId }) => {
     return res;
   };
 
-  const onSave = (kind: EditableKind, body: LayerBody, baseVersion: number | null) =>
+  const onSave = (kind: EditableKind, body: LayerBody, baseVersion: number) =>
     write(() => api.put(kind, body, baseVersion, matterId), r => `Saved the ${kind} layer as version ${r.versionNumber}.`);
 
   const onRollback = (kind: EditableKind, versionId: string, versionNumber: number) =>
     write(
-      () => api.rollback(kind, versionId, matterId),
+      () => api.rollback(kind, versionId, baseVersionOf(view, kind), matterId),
       r => `Rolled the ${kind} layer back to version ${versionNumber}, saved as version ${r.versionNumber}.`
     );
 
   const onImport = async (markdown: string, side: string) => {
     setImportResult(null);
     const res = await write(
-      () => api.importPerson(markdown, side),
+      () => api.importPerson(markdown, side, baseVersionOf(view, 'person')),
       r => `Imported ${r.import?.positionsRead ?? 0} position(s) into the person layer as version ${r.versionNumber}.`
     );
     if (res.ok) {
@@ -160,7 +172,10 @@ export const App: React.FC<AppProps> = ({ api, matterId }) => {
       <div className={s.body}>
         {tab === 'compiled' && <CompiledPanel compiled={view.compiled} />}
         {tab === 'layers' && <LayersPanel layers={view.layers} />}
-        {tab === 'edit' && <EditPanel view={view} matterId={matterId} busy={busy} onSave={onSave} />}
+        {/* The edit panel stays mounted (hidden) so a draft survives a switch of section. */}
+        <div hidden={tab !== 'edit'}>
+          <EditPanel view={view} matterId={matterId} busy={busy} onSave={onSave} onKindChange={() => setFailure(null)} />
+        </div>
         {tab === 'versions' && <VersionsPanel layers={view.editable} busy={busy} onRollback={onRollback} />}
         {tab === 'import' && <ImportPanel busy={busy} result={importResult} onImport={onImport} />}
       </div>
@@ -176,17 +191,20 @@ export const App: React.FC<AppProps> = ({ api, matterId }) => {
           </Text>
           {matterId && <Text block>Showing the profile as it applies to this matter.</Text>}
         </div>
-        <Button appearance="subtle" icon={<ArrowClockwiseRegular />} onClick={reload} disabled={loading || busy} aria-label="Refresh">
-          Refresh
-        </Button>
+        <div className={s.refresh}>
+          {loading && view && <Spinner size="tiny" label="Refreshing..." labelPosition="after" />}
+          <Button appearance="subtle" icon={<ArrowClockwiseRegular />} onClick={reload} disabled={loading || busy} aria-label="Refresh">
+            Refresh
+          </Button>
+        </div>
       </div>
       <div className={s.notices}>
         {failure && <RefusalBanner failure={failure} onReload={reload} onDismiss={() => setFailure(null)} />}
-        {notice && (
-          <div role="status" data-testid="notice">
-            <Text>{notice}</Text>
-          </div>
-        )}
+        {view && loadFailure && <RefusalBanner failure={loadFailure} onReload={reload} onDismiss={() => setLoadFailure(null)} alwaysReload />}
+        {/* One live region, always mounted, for the outcome of a save, rollback or import. */}
+        <div role="status" aria-live="polite" tabIndex={-1} ref={noticeRef} data-testid="notice" className={s.notice}>
+          {notice && <Text>{notice}</Text>}
+        </div>
       </div>
       {view && (
         <div className={s.tabs}>

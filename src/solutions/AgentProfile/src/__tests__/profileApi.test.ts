@@ -16,31 +16,31 @@ describe('createProfileApi', () => {
     expect(fetchFn.mock.calls[1][0]).toBe(`${BASE}/api/agent-profile/matter/${MATTER_ID}`);
   });
 
-  it('puts a layer with baseVersion, or without it for a layer with no version', async () => {
+  it('puts a layer with baseVersion always, 0 for a layer with no version', async () => {
     const fetchFn = answer({});
     const api = createProfileApi(fetchFn, BASE);
     const layer = { layer: 'person' as const, positions: [] };
     await api.put('person', layer, 4);
-    await api.put('person', layer, null);
+    await api.put('person', layer, 0);
     await api.put('matter', { ...layer, layer: 'matter' }, 1, MATTER_ID);
     expect(fetchFn.mock.calls[0][0]).toBe(`${BASE}/api/agent-profile/person`);
     expect(fetchFn.mock.calls[0][1]).toMatchObject({ method: 'PUT' });
     expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ layer, baseVersion: 4 });
-    expect(JSON.parse(fetchFn.mock.calls[1][1].body)).toEqual({ layer });
+    expect(JSON.parse(fetchFn.mock.calls[1][1].body)).toEqual({ layer, baseVersion: 0 });
     expect(fetchFn.mock.calls[2][0]).toBe(`${BASE}/api/agent-profile/matter/${MATTER_ID}`);
   });
 
   it('rolls back and imports through their routes', async () => {
     const fetchFn = answer({});
     const api = createProfileApi(fetchFn, BASE);
-    await api.rollback('person', 'v-1');
-    await api.rollback('matter', 'v-2', MATTER_ID);
-    await api.importPerson('# md', 'mutual');
+    await api.rollback('person', 'v-1', 3);
+    await api.rollback('matter', 'v-2', 1, MATTER_ID);
+    await api.importPerson('# md', 'mutual', 2);
     expect(fetchFn.mock.calls[0][0]).toBe(`${BASE}/api/agent-profile/person/rollback`);
-    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ versionId: 'v-1' });
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body)).toEqual({ versionId: 'v-1', baseVersion: 3 });
     expect(fetchFn.mock.calls[1][0]).toBe(`${BASE}/api/agent-profile/matter/${MATTER_ID}/rollback`);
     expect(fetchFn.mock.calls[2][0]).toBe(`${BASE}/api/agent-profile/person/import`);
-    expect(JSON.parse(fetchFn.mock.calls[2][1].body)).toEqual({ markdown: '# md', side: 'mutual' });
+    expect(JSON.parse(fetchFn.mock.calls[2][1].body)).toEqual({ markdown: '# md', side: 'mutual', baseVersion: 2 });
   });
 
   it('turns a thrown ProblemDetails into a failure that carries the violations and the import counts', async () => {
@@ -117,5 +117,8 @@ describe('parseMatterLaunch', () => {
     expect(parseMatterLaunch({})).toBeUndefined();
     expect(parseMatterLaunch({ matterId: 'not-a-guid' })).toBeUndefined();
     expect(parseMatterLaunch({ id: MATTER_ID, typename: 'sprk_project' })).toBeUndefined();
+    // a bare id is not a matter id (K4)
+    expect(parseMatterLaunch({ id: MATTER_ID })).toBeUndefined();
+    expect(parseMatterLaunch({ matterId: MATTER_ID, typename: 'sprk_project' })).toBeUndefined();
   });
 });

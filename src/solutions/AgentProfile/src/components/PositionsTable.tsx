@@ -18,7 +18,7 @@ const useStyles = makeStyles({
 });
 
 export interface PositionsTableProps {
-  positions: ProfilePosition[];
+  positions: ProfilePosition[] | null | undefined;
   /** The table's accessible name. */
   caption: string;
   /** Show the layer each position comes from (the compiled profile). */
@@ -31,7 +31,8 @@ export const positionKey = (topicId: string, side: string): string => `${topicId
 
 export const PositionsTable: React.FC<PositionsTableProps> = ({ positions, caption, showSource = false, notes }) => {
   const s = useStyles();
-  if (positions.length === 0) return <p>No positions.</p>;
+  const rows = positions ?? [];
+  if (rows.length === 0) return <p>No positions.</p>;
   return (
     <Table aria-label={caption} size="small">
       <TableHeader>
@@ -44,7 +45,7 @@ export const PositionsTable: React.FC<PositionsTableProps> = ({ positions, capti
         </TableRow>
       </TableHeader>
       <TableBody>
-        {positions.map(p => (
+        {rows.map(p => (
           <TableRow key={positionKey(p.topicId, p.onBehalfOf)}>
             <TableCell>
               <TableCellLayout>
