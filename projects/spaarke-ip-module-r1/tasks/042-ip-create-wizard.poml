@@ -48,6 +48,7 @@
     <constraint source="ADR-044">Scope: GUIDs sent to the BFF. Bare lowercase (cleanGuid).</constraint>
     <constraint source="ADR-028">Scope: BFF calls. @spaarke/auth token acquisition as CreateMatterWizard does; no new auth code.</constraint>
     <constraint source="project">Scope: live writes. Ribbon changes in dev need the owner's OK in chat.</constraint>
+    <constraint source="task 041 handover">Scope: Console launch. Add sprk_createiprightwizard to IN_APP_WIZARD_NAMES with an InAppWizardHost renderer so the Console opens it in-app (today task 041 falls back to navigateTo), and refresh the IP grid after the wizard closes (the shared entity-view widget needs a refresh seam; coordinate with its owners). Inventor matching is POST /api/ip/lookups/inventor-matches with a JSON body (task 028).</constraint>
   </constraints>
 
   <knowledge>

@@ -40,7 +40,7 @@
 | 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | 🔲 [open] | 022, 024, 025, 026, 035 | W8 |
 | 037 | Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02) | 1 | 🔲 [open] | 036 | W9 |
 | 040 | Matter Management: IP areas, patent and family forms, views (FR-24) | 1 | 🔲 [open] | 012, 013, 014, 016 | W7 |
-| 041 | Console IP section with a grid filterable by type (FR-25) | 1 | 🔲 [open] | 021 | W7 |
+| 041 | Console IP section with a grid filterable by type (FR-25) | 1 | ✅ [done] | 021 | W7 |
 | 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🔲 [open] | 041, 028 | W8 |
 | 043 | Family wizard code page on SprkModal (FR-19, FR-26, NFR-07) | 1 | 🔲 [open] | 037, 028 | W10 |
 | 044 | IP admin UI: filing types, numbering pattern, renumber (FR-27) | 1 | 🔲 [open] | 027 | W8 |
