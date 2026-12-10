@@ -305,6 +305,10 @@ public static class CommunicationModule
         services.AddSingleton<IAppOnlyCommunicationQuery, DataverseAppOnlyCommunicationQuery>();
         services.TryAddScoped<Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver,
                               Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolver>();
+        // uac-r2 access gate F1: THE document narrowing of an external caller's attachment refs in the thread reads (the listed
+        // consumer of the narrowing seam, so the read service itself never holds it). SCOPED: it resolves the scoped seam from the
+        // request scope; a host without AddExternalAccess gets "nothing visible" from it, never a resolution failure.
+        services.AddScoped<ThreadAttachmentReadNarrowing>();
         services.AddScoped<CommunicationThreadReadService>();
 
         // FR-17 ranked-exceptions queue-feed (email-communication-intelligence-r1 task 032). SAME impersonated

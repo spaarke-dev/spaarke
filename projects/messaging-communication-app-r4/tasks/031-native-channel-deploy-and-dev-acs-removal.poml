@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Native channel: deploy request, then dev ACS resource and Event Grid subscription deletion with the owner's go (FR-17)</title>
+    <phase>4 Deploy and UAT</phase>
+    <gate>after 023 and 024 merged; deletion only with the owner's go given in this project's session</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 4 deployment and a live, irreversible Azure deletion gated on the owner; no code change.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Ordered operational procedure with explicit gates; no design judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Irreversible live change; must run alone after the BFF without ACS is live on dev.</parallel-reason>
+    <deps>023, 024</deps>
+    <tags>deploy, azure, infrastructure, app-service</tags>
+    <estimated-effort>2-4 hours (elapsed time depends on uac-r2 and the owner)</estimated-effort>
+  </metadata>
+
+  <prompt>Request the dev BFF deploy of the native sender and ACS removal from unified-access-control-r2, smoke-test Message sends on dev, then — only with the owner's explicit go given in this project's session — delete the dev ACS resource and its Event Grid subscription (delete, not archive), and smoke-test again.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Azure operator following the provisioning and deployment constraints.</role>
+  <goal>Dev runs the BFF without ACS, Messages send on dev before and after the deletion, and the dev ACS resource and Event Grid subscription no longer exist.</goal>
+
+  <context>
+    <background>spec.md FR-17, Success Criterion 7; CLAUDE.md §5: no live Azure change without the owner's go in this project's session; delete, never archive. The resource names come from notes/acs-transport-assessment.md.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+      <file role="canonical-reference">docs/architecture/SPAARKE-ENVIRONMENT-RESOURCE-INVENTORY.md</file>
+      <file role="canonical-reference">docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="023" status="pending">BFF without ACS merged.</dependency>
+      <dependency task="024" status="pending">Provisioning without ACS merged.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="CLAUDE.md §5 / NFR-08">The BFF deploy is requested from unified-access-control-r2; this session runs no deploy.</constraint>
+    <constraint source="CLAUDE.md §5">The Azure deletion runs only after the owner's explicit go in this project's session, naming the exact resource ids to delete; it deletes (not archives) exactly the dev ACS resource and its Event Grid subscription and nothing else.</constraint>
+    <constraint source=".claude/constraints/azure-deployment.md">Before deletion, record the resource ids, resource group and a read-only listing; after deletion, verify by read-only query that both are gone.</constraint>
+    <constraint source="project">Deletion happens only after the deployed dev BFF is verified to contain task 023 (no ACS dependency) and a Message send succeeds on dev.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/provisioning.md</file>
+      <file>.claude/skills/azure-deploy/SKILL.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+      <file>projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </files>
+    <patterns>
+      <pattern name="Owner-gated live change" location="projects/messaging-communication-app-r4/CLAUDE.md">Section 5: no live Azure change without the owner's go in this session; delete, never archive.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 022, 023 and 024 are on master; record SHAs; send the BFF deploy request to unified-access-control-r2.</step>
+    <step order="2">After the deploy, verify the dev BFF build contains 023 and send a test Message on dev; record the result.</step>
+    <step order="3">Read-only: list the dev ACS resource and Event Grid subscription (ids, resource group); present them to the owner and ask for the go.</step>
+    <step order="4">With the owner's go recorded, delete exactly those two resources.</step>
+    <step order="5">Read-only verify both are gone; send a test Message on dev again; record results in notes/task-031-notes.md.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Document deviations in projects/messaging-communication-app-r4/notes/task-031-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner's go is not given in this project's session, STOP; do not delete anything.</trigger>
+    <trigger>If a Message send fails on dev after the deploy (before deletion), STOP and escalate; do not delete ACS while the native path is unproven.</trigger>
+    <trigger>If the read-only listing shows other resources depending on the ACS resource or the Event Grid subscription, STOP and escalate before deleting.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">az resource list / az eventgrid event-subscription list (read-only); az resource delete only with the owner's go</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-031-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The deploy request and the deployed BFF's containing SHA are recorded; a Message sends on dev before deletion.</criterion>
+    <criterion testable="true">The owner's go, naming the resource ids, is recorded before deletion.</criterion>
+    <criterion testable="true">Read-only queries after deletion show the dev ACS resource and its Event Grid subscription do not exist.</criterion>
+    <criterion testable="true">A Message sends on dev after deletion (Success Criterion 7).</criterion>
+    <criterion testable="true">Negative: no other Azure resource was changed (before/after listing of the resource group differs only by the two deleted items).</criterion>
+  </acceptance-criteria>
+
+  <notes>No PCF or code page changes in the transport phase; only the BFF is redeployed.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
