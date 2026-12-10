@@ -3393,6 +3393,8 @@ The Financials section now shows approved spend (Total Spend to Date) and, with 
 - `src/server/api/Sprk.Bff.Api/Services/Finance/FinanceRollupService.cs` (where a third figure would join counted and pending spend)
 - `scripts/ebilling/Set-EbillingFinancialsSection.ps1` (the section layout)
 
+**Owner 2026-12-10 (EB-D-279):** the definition is settled: accrued = worked, not yet billed or invoiced. For now it is entered by hand on matter/project (`sprk_accruedspend`, `sprk_accruedspendtodate`); the Financials display is R1 tasks 205/206. What stays here: the collection and reporting workflow with firms, as its own project.
+
 **Suggested fix**: first, a short definition and design note for the owner to decide on. It covers the accrual definition, period and cut-off, submission channel, the reversal rule against the matching invoice, its effect on budget, and export. Then the schema: an accrual record keyed by period × firm × core record. Then the firm request and submission, a roll-up field, and the Financials display.
 
 **Estimated effort**: definition note 1 day; build 1-2 weeks depending on decisions
