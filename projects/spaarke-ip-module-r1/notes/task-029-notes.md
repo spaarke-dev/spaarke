@@ -55,3 +55,19 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
 - Required links: the BFF still runs them inside the classification (`IpClassificationScope.All`, over `IpRuleRow.LinkTypeCodes`). The registry check runs `AllButLinks`; the link core over existing plus staged links is 029c.
 - BFF: `IpFamilyInvariant.CheckAsync`, `IpIdentity.DeriveAsync`/`Derive`, `IpClassificationRules` (all rule functions, `CheckAsync`, `CheckParentAsync`) now forward to the shared cores; `IpRightChecks` order and the key-field change (`IpKeyFieldChange`, including its parent-as-it-will-be reader for children) are unchanged and run the shared cores through them. `IpOffice`, `IpFilingType`, `IpTreatyGroup` and `IpParentRule` moved to `Spaarke.Dataverse.Ip` (public); `IpIdentity.Values` became the shared `IpIdentityValues`. New BFF class `IpRuleFactLoaders` (caller-read loaders over the existing `IpFilingTypeReader` reads).
 - Tests: two domain test files gained a namespace import only (`IpClassificationRulesTests`: `using Spaarke.Dataverse.Ip;`; `IpLinkRulesTests`: an alias for `IpFilingType`, because a plain import makes `IpNumberNormalizer` ambiguous there). New `IpRightCoreTests`; `IpRuleCoreGuardTests` gains the scoped forwarding guard over `IpClassificationRules` and `IpIdentity.Derive` with must-fire/must-not-fire controls. Purity and order scans pick the new cores up by namespace and entries.
+
+### Verification (029b)
+
+- BFF hygiene §10 (same method as 029a, each from a fresh worktree): origin/master 55069363ab 44,378,248 B (42.32 MiB); base ee80745d6f 44,587,668 B; 029b (d74f504c1f) 44,607,373 B (42.54 MiB). Slice delta +19.7 KB; delta against master +0.22 MB (mostly the unmerged IP work branch). No package changes.
+- Tests: Sprk.Bff.Api.Tests 63,025 passed, 3 failed, 47 skipped in the full run; the 3 failures are outside IP (`ChatMessageStreamingContractTests.SendMessage_ModelThrowsAfterTwoTokens…`, `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut…`, `DocumentEmailIdentityContractTests.ResolveEmail_ThroughAnInternalOnlyCommunication…`) and all 3 pass when rerun alone (timing under full-suite load). IP filter (`FullyQualifiedName~Ip`, before the new test file): 8,890 passed, 0 failed. New `IpRightCoreTests`: 7 passed. ArchTests 3,413 passed, 3 failed (the known three: ISS-039 seed, Core User linking ratchet, Task 022b). Existing IP tests unchanged apart from the two namespace imports.
+- Fail-before: with the pre-029b `IpClassificationRules.cs` put back (plus only the namespace import its moved types need), `TheBffClassificationAndIdentityOnlyForward` fails; with 029b it passes. The new core tests do not compile before 029b (the shared types do not exist).
+- Guards: no access, secure-list or existing guard entry changed. `IpRuleCoreGuardTests` gains the scoped forwarding guard and one control class; `ForwardingViolations` gains optional method-scope and extra-shared-type parameters (029a's calls unchanged). `InvoiceFamilyCoreRecordGuard` untouched (the loaders call its `RecordLookup` through `IpRuleRow.ReadAsync` and `IpFilingTypeReader`).
+
+### Known limits (029b)
+
+- K: the registry identity derivation compares a supplied identity column with the derived one on the MERGED row (as 029a's number key copy), so an update import that changes a printed number must also carry the new identity columns or leave the stored ones to be refused `ip_identity_invalid`. The BFF path replaces them, unchanged.
+- K: the registry classification check asks for the siblings fact for every filing type (its key cannot depend on whether the type is generic); the BFF loader answers a non-generic type with an empty list and no read.
+
+### Deferred (029b)
+
+- None.
