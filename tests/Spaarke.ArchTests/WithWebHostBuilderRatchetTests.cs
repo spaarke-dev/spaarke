@@ -241,21 +241,9 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddSameNameTests.cs"] = (1, "011"),
 
 
-        // Reason: the test swaps CallerRecordAccessProbe for a read-only caller with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailReSaveAddsAttachmentsTests.cs"] = (1, "012"),
 
-        // Reason: the test swaps IAuthorizationService for a faulting one with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailReSaveFailClosedTests.cs"] = (1, "012"),
 
-        // Reason: the test builds a per-test factory with a real EmailUploadCaptureService (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSaveMessageKeyTests.cs"] = (1, "012"),
 
-        // Reason: Host(world, graph) builds a per-test factory with a Graph-backed OfficeEmailEnricher (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSentDateTests.cs"] = (1, "012"),
 
 
         // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
