@@ -349,6 +349,14 @@ internal static class SecureChildLineage
             ("sprk_rightid", IpRight), ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily)),
         T("sprk_ipownership", "sprk_ipownerships", ExternalMarker.Never,
             ("sprk_rightid", IpRight), ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily)),
+        // spaarke-ip-module-r1 task 050 (uac-r2 conditions §3a): a trademark class row and a design item row are the right's children
+        // (sprk_rightid, and the family stamp sprk_regardingipfamily; docs/data-model/sprk_iptrademarkclass.md, sprk_ipdesignitem.md,
+        // live spaarkedev1). Never externally visible, like the right. A design item's sprk_representationdocumentid CITES a document
+        // and files nothing, so it is left out (the document is not the item's parent).
+        T("sprk_iptrademarkclass", "sprk_iptrademarkclasses", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
+        T("sprk_ipdesignitem", "sprk_ipdesignitems", ExternalMarker.Never,
+            ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
         T("sprk_memo", "sprk_memos", ExternalMarker.None,
             Regarding("sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_document", "sprk_event",
                     "sprk_invoice", Matter, Project, WorkAssignment)

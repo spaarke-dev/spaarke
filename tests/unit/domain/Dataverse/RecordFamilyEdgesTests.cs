@@ -169,6 +169,8 @@ public class RecordFamilyEdgesTests
     private static readonly HashSet<string> AwaitingSpaarkeMaster = new(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_ipfamily", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink",
+        // task 050: the class and design item tables (live in spaarkedev1; task 046 ships them to SpaarkeMaster).
+        "sprk_ipdesignitem", "sprk_iptrademarkclass",
     };
 
     [Fact]

@@ -152,6 +152,14 @@
     {
       "logicalName": "sprk_ipownership",
       "reason": "spaarke-ip-module-r1 task 030: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_iptrademarkclass",
+      "reason": "spaarke-ip-module-r1 task 050: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
+    },
+    {
+      "logicalName": "sprk_ipdesignitem",
+      "reason": "spaarke-ip-module-r1 task 050: IP data is internal until task 031 decides walls and external grants (SecureChildLineage Never; the family is a non-grant root)."
     }
   ],
   "platform": [

@@ -989,7 +989,9 @@ public sealed class ExternalVisibilityTests
             "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity",
             // spaarke-ip-module-r1 task 030: the rows under an IP family are never external (the family itself is a secure
             // root no grant names), so the assistant refuses them for an external caller too.
-            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership");
+            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+            // task 050: the right's class rows and design item rows.
+            "sprk_iptrademarkclass", "sprk_ipdesignitem");
     }
 
     [Fact]

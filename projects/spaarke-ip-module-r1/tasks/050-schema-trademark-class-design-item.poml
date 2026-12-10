@@ -4,7 +4,7 @@
     <title>Schema: sprk_iptrademarkclass and sprk_ipdesignitem (FR-12)</title>
     <phase>2 Trademarks and designs (schema)</phase>
     <gate>012 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New Dataverse tables via script plus docs; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -90,6 +90,9 @@
     <criterion testable="true">IP roles (task 014): after this task's tables exist, re-run `pwsh scripts/Set-IpPartySchema.ps1 -ApplyRoles -IpUserRoleName "Spaarke IP User" -IpAdministratorRoleName "Spaarke IP Administrator"` and `-Verify`; the privilege lines for this task's tables move from NOT YET to OK.</criterion>
     <criterion testable="true">Contract 1.4.0 (2026-12-08): add sprk_allowancedate and sprk_nationalphaseentrydate (date only) to sprk_ipright through scripts/Set-IpRecordSchema.ps1 (extend it; -Verify covers both). §11: the rules engine's 154 migrated drafts read these two facts and cannot evaluate without them; no existing column holds either date. Dev write with the owner's OK at the time.</criterion>
   </acceptance-criteria>
+
+  <notes>Completed 2026-12-10 (dev only, owner OK in notes/decisions.md "DEV schema for tasks 040 and 050"). Both tables (13 columns each plus the import batch lookup), 4 alternate keys (all Active), key members SystemRequired. -Verify PASS (45 OK); -Probe PASS (1(a) and 44(e) classes on one right, duplicate right + class and right + item refused with 412, 12 test rows deleted); a second -Apply created 0, changed 0, skipped 44. IP roles re-applied (20 privileges); sprk_allowancedate and sprk_nationalphaseentrydate added to sprk_ipright; sprk_importbatchid also added to the family and right (sprk_importbatch now exists in dev). Secure-root plumbing in code and tests; the Secure Record Owners team Read privilege is pending the owner. Deferred D1 to D5, live-change rollbacks and the adversarial check: notes/task-050-notes.md. TASK-INDEX is left to the main session (wave rule).
+rework: none task 050</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

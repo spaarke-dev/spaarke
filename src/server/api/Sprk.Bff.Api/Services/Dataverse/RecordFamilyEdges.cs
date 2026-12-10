@@ -395,6 +395,10 @@ internal static class RecordFamilyEdges
             ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
         rows.AddRange(Secure("sprk_ipownership",
             ("sprk_familyid", IpFamily), ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        // spaarke-ip-module-r1 task 050: a trademark class row and a design item row are the right's children (one hop,
+        // ADR-034), with the family stamp. Written by task 051's path; the registry rows ship with the tables.
+        rows.AddRange(Secure("sprk_iptrademarkclass", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        rows.AddRange(Secure("sprk_ipdesignitem", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
         foreach (var activity in new[] { Analysis, Communication, Event, "sprk_memo", ToDo })
             rows.AddRange(Secure(activity, ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
         // Task 023 criterion 4: a Decision Record about a right (a non-routine close) is filed under the right and carries the family

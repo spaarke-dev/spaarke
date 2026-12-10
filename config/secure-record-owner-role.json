@@ -380,6 +380,22 @@
       "reason": "spaarke-ip-module-r1 task 030: an ownership row sits on a right or on the family (sprk_rightid / sprk_familyid, and its family stamp). Created through RecordCreationService, owned through RecordOwnershipResolver.",
       "evidence": "Refusal probe, spaarkedev1 2026-12-08T20:38:16Z (task 030, before -Apply): POST sprk_ipownership with ownerid@odata.bind=/teams(6eabc7f9-13be-f111-a05b-0022482913fc) -> HTTP 403 0x80040299 'Read Privilege Check For Owner failed with exception: Principal team (Id=6eabc7f9-13be-f111-a05b-0022482913fc, type=9, teamType=0, privilegeCount=45, ...) is missing prvReadsprk_ipownership privilege (Id=e30ec102-bc95-424a-ad71-cfbcde4a6dee) on OTC=11049 for entity 'sprk_ipownership''. No row was created (GET of the probe id: 404). PENDING OWNER: scripts/Set-SecureRecordOwnerRolePrivileges.ps1 -Apply (a security-role change) and -Verify before any IP write path is deployed; this entry is the codified target, as for sprk_budgetbucket.",
       "addedBy": "spaarke-ip-module-r1 task 030"
+    },
+    {
+      "logicalName": "sprk_iptrademarkclass",
+      "privilegeName": "prvReadsprk_iptrademarkclass",
+      "kind": "child",
+      "reason": "spaarke-ip-module-r1 task 050: a trademark class row is its right's child (sprk_rightid, and its family stamp sprk_regardingipfamily). Created by the task 051 write path through RecordCreationService, owned through RecordOwnershipResolver (secure-if-any), so under a walled family it is owned by the Secure Record Owners team.",
+      "evidence": "Refusal probe, spaarkedev1 2026-12-10T12:43:28Z (task 050, before -Apply): POST sprk_iptrademarkclasses with ownerid@odata.bind=/teams(6eabc7f9-13be-f111-a05b-0022482913fc) -> HTTP 403 0x80040299 'Read Privilege Check For Owner failed with exception: Principal team (Id=6eabc7f9-13be-f111-a05b-0022482913fc, type=9, teamType=0, privilegeCount=45, ...) is missing prvReadsprk_iptrademarkclass privilege (Id=00c12602-1637-4eb1-84b6-c42700b7fa10) on OTC=11054 for entity 'sprk_iptrademarkclass''. No row was created (GET of the probe id: 404). PENDING OWNER: scripts/Set-SecureRecordOwnerRolePrivileges.ps1 -Apply (a security-role change) and -Verify before any IP class or design item write path is deployed; this entry is the codified target.",
+      "addedBy": "spaarke-ip-module-r1 task 050"
+    },
+    {
+      "logicalName": "sprk_ipdesignitem",
+      "privilegeName": "prvReadsprk_ipdesignitem",
+      "kind": "child",
+      "reason": "spaarke-ip-module-r1 task 050: a design item row is its right's child (sprk_rightid, and its family stamp sprk_regardingipfamily; the representation document is a citation, not a parent). Created by the task 051 write path through RecordCreationService, owned through RecordOwnershipResolver (secure-if-any), so under a walled family it is owned by the Secure Record Owners team.",
+      "evidence": "Refusal probe, spaarkedev1 2026-12-10T12:43:30Z (task 050, before -Apply): POST sprk_ipdesignitems with ownerid@odata.bind=/teams(6eabc7f9-13be-f111-a05b-0022482913fc) -> HTTP 403 0x80040299 'Read Privilege Check For Owner failed with exception: Principal team (Id=6eabc7f9-13be-f111-a05b-0022482913fc, type=9, teamType=0, privilegeCount=45, ...) is missing prvReadsprk_ipdesignitem privilege (Id=747fd5c2-4d8f-4bf3-bce6-e732bf133d72) on OTC=11055 for entity 'sprk_ipdesignitem''. No row was created (GET of the probe id: 404). PENDING OWNER: scripts/Set-SecureRecordOwnerRolePrivileges.ps1 -Apply (a security-role change) and -Verify before any IP class or design item write path is deployed; this entry is the codified target.",
+      "addedBy": "spaarke-ip-module-r1 task 050"
     }
   ]
 }
