@@ -1,0 +1,199 @@
+namespace Spaarke.Dataverse.Invariants;
+
+/// <summary>
+/// One registered write-path invariant (contract <c>notes/invariant-registry-contract.md</c> §2.2–§2.4). It is either an
+/// <see cref="IRowCheck"/> or an <see cref="IRowDerivation"/>, never both (<see cref="InvariantEntry"/> enforces it).
+/// </summary>
+/// <remarks>
+/// <para><b>Pure (contract §2.2).</b> An implementation does no I/O, reads no clock and uses no randomness: the same row,
+/// context and snapshot always give the same result. Everything it reads beyond the row and the context is a fact in the
+/// <see cref="IReferenceSnapshot"/>, which the host loads for the whole chunk BEFORE any invariant runs.</para>
+/// <para><b>Fail closed.</b> A fact the snapshot did not load (<see cref="FactState.NotLoaded"/>) means the invariant cannot
+/// decide, and it rejects the row with an <c>…undecided</c> code. It never accepts.</para>
+/// </remarks>
+public interface IRowInvariant
+{
+    /// <summary>
+    /// The invariant's stable name: its contract row (e.g. <c>I-6</c>) or, for a rule another project owns, that project's
+    /// rule name. The parity corpus (§2.5) and the guard tests (§2.4) key on it.
+    /// </summary>
+    string Name { get; }
+
+    /// <summary>
+    /// The facts this invariant reads for <paramref name="row"/>. The host collects them across the chunk, loads each kind in
+    /// one set read (<see cref="IReferenceFactLoader"/>), and only then runs the invariants. A fact asked for here and not
+    /// loaded reads as <see cref="FactState.NotLoaded"/>. The default is none.
+    /// </summary>
+    IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context) => [];
+}
+
+/// <summary>A check: it accepts or rejects a row and never changes it (contract §2.2).</summary>
+public interface IRowCheck : IRowInvariant
+{
+    /// <summary>
+    /// Decides <paramref name="row"/> after every derivation has run (§2.3), reading columns through
+    /// <see cref="InvariantRow.GetMergedValue"/> so an <see cref="InvariantOperationKind.Update"/> is judged on the merged row.
+    /// </summary>
+    CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs);
+}
+
+/// <summary>A derivation: it proposes fill-only values for columns the row did not supply (contract §2.3).</summary>
+public interface IRowDerivation : IRowInvariant
+{
+    /// <summary>
+    /// Proposes values for <paramref name="row"/>. The caller applies a proposed value only to a column that is not supplied
+    /// (<see cref="RowSupply.IsSupplied"/>, judged on the merged row): a supplied value always wins.
+    /// </summary>
+    DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs);
+}
+
+/// <summary>Whether an entry is a derivation or a check (contract §2.4). Derivations run before checks (§2.3).</summary>
+public enum InvariantKind
+{
+    /// <summary>An <see cref="IRowDerivation"/>.</summary>
+    Derivation,
+
+    /// <summary>An <see cref="IRowCheck"/>.</summary>
+    Check,
+}
+
+/// <summary>
+/// A registration (contract §2.4): the table it applies to, its order, and the implementation. The single path and the bulk
+/// path read the same entries, so an invariant has one implementation and one position in the pipeline.
+/// </summary>
+public sealed record InvariantEntry
+{
+    /// <param name="tableLogicalName">The table the invariant applies to.</param>
+    /// <param name="order">Its position among the table's entries of the same kind, in <c>RecordCreationService</c>'s pipeline
+    /// order (§2.3); lower runs first.</param>
+    /// <param name="invariant">The implementation: an <see cref="IRowCheck"/> or an <see cref="IRowDerivation"/>, not both.</param>
+    public InvariantEntry(string tableLogicalName, int order, IRowInvariant invariant)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableLogicalName);
+        ArgumentNullException.ThrowIfNull(invariant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(invariant.Name, $"{nameof(invariant)}.{nameof(IRowInvariant.Name)}");
+
+        Kind = invariant switch
+        {
+            IRowCheck and IRowDerivation => throw new ArgumentException(
+                $"Invariant '{invariant.Name}' is both a check and a derivation; register two entries.", nameof(invariant)),
+            IRowCheck => InvariantKind.Check,
+            IRowDerivation => InvariantKind.Derivation,
+            _ => throw new ArgumentException(
+                $"Invariant '{invariant.Name}' is neither a check nor a derivation.", nameof(invariant)),
+        };
+
+        TableLogicalName = tableLogicalName;
+        Order = order;
+        Invariant = invariant;
+    }
+
+    /// <summary>The table the invariant applies to.</summary>
+    public string TableLogicalName { get; }
+
+    /// <summary>Its position among the table's entries of the same kind; lower runs first.</summary>
+    public int Order { get; }
+
+    /// <summary>The implementation.</summary>
+    public IRowInvariant Invariant { get; }
+
+    /// <summary>Derivation or check, from the implementation's type.</summary>
+    public InvariantKind Kind { get; }
+}
+
+/// <summary>A check's result (contract §2.2): <c>Accept | Reject(code, column, reason)</c>.</summary>
+public sealed record CheckResult
+{
+    private CheckResult(bool accepted, string? code, string? column, string? reason)
+    {
+        IsAccepted = accepted;
+        Code = code;
+        Column = column;
+        Reason = reason;
+    }
+
+    /// <summary>The row passes this check.</summary>
+    public static CheckResult Accept { get; } = new(true, null, null, null);
+
+    /// <summary>True when the check accepted the row.</summary>
+    public bool IsAccepted { get; }
+
+    /// <summary>For a rejection, the stable code (for example <c>invariant.&lt;I-n&gt;.&lt;reason&gt;</c>); null when accepted.</summary>
+    public string? Code { get; }
+
+    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    public string? Column { get; }
+
+    /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>
+    public string? Reason { get; }
+
+    /// <summary>The row fails this check. A check that cannot decide uses a code ending <c>.undecided</c>.</summary>
+    public static CheckResult Reject(string code, string? column, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return new(false, code, column, reason);
+    }
+}
+
+/// <summary>A derivation's result (contract §2.3): <c>Proposed(column → value)[] | Reject(code, column, reason)</c>.</summary>
+public sealed record DerivationResult
+{
+    private static readonly IReadOnlyDictionary<string, object?> NoValues = new Dictionary<string, object?>(StringComparer.Ordinal);
+
+    private DerivationResult(
+        bool rejected, IReadOnlyDictionary<string, object?> proposed, string? code, string? column, string? reason)
+    {
+        IsRejected = rejected;
+        Proposed = proposed;
+        Code = code;
+        Column = column;
+        Reason = reason;
+    }
+
+    /// <summary>The derivation has nothing to fill for this row.</summary>
+    public static DerivationResult None { get; } = new(false, NoValues, null, null, null);
+
+    /// <summary>True when the derivation rejected the row.</summary>
+    public bool IsRejected { get; }
+
+    /// <summary>The proposed fill-only values, keyed by column logical name (ordinal); empty for a rejection.</summary>
+    public IReadOnlyDictionary<string, object?> Proposed { get; }
+
+    /// <summary>For a rejection, the stable code; null otherwise.</summary>
+    public string? Code { get; }
+
+    /// <summary>For a rejection, the column at fault, when there is one.</summary>
+    public string? Column { get; }
+
+    /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>
+    public string? Reason { get; }
+
+    /// <summary>
+    /// Proposes <paramref name="values"/>. They are copied, so a later change to the caller's dictionary changes nothing. Each
+    /// column name must be non-blank.
+    /// </summary>
+    public static DerivationResult Propose(IReadOnlyDictionary<string, object?> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count == 0)
+        {
+            return None;
+        }
+
+        var copy = new Dictionary<string, object?>(values.Count, StringComparer.Ordinal);
+        foreach (var (column, value) in values)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(column, nameof(values));
+            copy.Add(column, value);
+        }
+
+        return new(false, copy, null, null, null);
+    }
+
+    /// <summary>The derivation rejects the row (for example, it cannot derive a required value from the snapshot).</summary>
+    public static DerivationResult Reject(string code, string? column, string reason)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        return new(true, NoValues, code, column, reason);
+    }
+}
