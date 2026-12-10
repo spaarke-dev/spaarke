@@ -1359,3 +1359,12 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The AI-tables -Verify fully PASSES (U1 now clean).
   - Plain Set-FeatureRolePrivileges -Verify PASSES on ACME, with informational depth drift only.
   - DEV apply still pending the owner's go here.
+- **2026-12-10: IP 032c storage (option 1a) ACCEPTED** (one Opus pass; no F findings). Secure family or right refused before SPE writes on every path; fixed link order; moves re-derive the container.
+  - Ks:
+    1. Family .eml goes to the archive container: owner sign-off in their session.
+    2. A right uses its own BU, contrary to the claim: decide, and add a test with differing units.
+    3. A stale family stamp is a permanent 409.
+    4. The skip log message is misleading.
+    5. Test gap: secure right under an ordinary family.
+    6. The #3980 branch is now unasserted.
+  - 2, 4 and 5 requested as cheap fixes.
