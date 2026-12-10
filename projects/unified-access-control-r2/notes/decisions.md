@@ -1588,3 +1588,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: #4086 merged baff617c56.** Candidate 77 content = live e9d1161deb + master baff617c56. Every BFF PR since b8038a79ca is reviewed. #4078 (onboarding invariant types, 338384f220) adds new Spaarke.Dataverse types that nothing uses yet, so there's no runtime effect. #4077, #4089 and #3973 have no src/server. Asking the owner for the 77 build go.
 - **2026-12-10: IP task 042 (9091ccf095..992ea66464) ACCEPTED.** sprk_ipright joins the client BFF_CHILD_CREATE_TABLES; no server change, so the server allow-list plus IpRightChecks still decide. The ribbon import is the owner's live step. Native Delete and form-save direct writes are tracked in #4021.
 - **2026-12-10: #4096 (consolidation 062, sprk_onbehalfofuser reads like the starter): two Opus passes running.** Hold the merge; not in 77.
+- **2026-12-10: #4096 (062) both passes.** The decision and writer are clean, and DEV cascades are safe.
+  - Fix before merge: (1) the SystemUser.xml relationship name and audit setting differ from DEV's script-created one; (2) add a RecordTableRules entry for sprk_playbookrun so playbook nodes can't write triggeredby or onbehalfofuser (existing gap, made worse); (3) the ledger, MCP text and doc comments.
+  - Ks: a disabled DV user keeps reading; the lookup fault isn't bounded until 063/064.
+  - Binding conditions set for 063/064: server-recorded principal; enabled interactive person; full scope only if they can read the subject; explicit TriggerSource; ArchTest producer pin.
