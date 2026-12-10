@@ -24,9 +24,8 @@ fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
 ## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 ✅ (#4034 merged a71011d7ea). Task 010 pilot: **PR #4041 OPEN — OWNER REVIEW GATE** (do not merge; coordinator puts it to owner).
-Branch claude/test-host-sharing-p1-pilot in this worktree. Result: 4 classes 80 → 4 hosts, 197.7 → 23.3 s wall, 89/89 names identical,
-leak checks IDENTICAL, 4 seeds identical lists; review (opus) fixes in e665c5401f. Notes: notes/task-010-notes.md, notes/host-budget/010.md.
-Open: (1) when #3987 (word-add-in-r1 155) merges → merge origin/master into the pilot branch, resolve here (coordinator decision A);
-(2) read #4041 CI shard verdicts + annotations; (3) on owner approval: record it in notes/decisions.md, mark 010 ✅, unblock 011–014.
-Task 060 not before 2026-12-16.
+Phase 0 ✅ (#4034). Task 010 ✅ — owner approved the pilot 2026-12-10 (notes/decisions.md); PR #4041 ready to merge (coordinator merges
+when green; only failure = known Dependencies audit #4006). OfficeVersionSaveCaptureHost moved to its own file for word-add-in-r1.
+Open: (1) tell word-add-in-r1 (local_62e28201-4f49-4c5e-91f9-82416244d8c4) when #4041 merges — they convert task 155 tests on top;
+(2) after #4041 merges: tasks 011–014 (Phase 1, per TASK-INDEX parallel groups), each own worktree+PR from master;
+(3) #3987 overlap: whichever lands second resolves. Task 060 not before 2026-12-16.
