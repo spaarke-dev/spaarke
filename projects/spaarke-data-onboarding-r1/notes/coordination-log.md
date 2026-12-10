@@ -618,3 +618,21 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   3. Ownership: `RecordOwnershipResolver` stays in the BFF. Our batch owner-resolution admin route (contract §4 row 5) serves IP lineage too, refusing secure families in R1. uac-r2 rules.
   4. The closed-on-import exception is keyed on the Migration `WriteContext` principal plus the landing columns, never on landing columns alone.
   - Plan order (families → rights → links) comes from our descriptor load order. Still waiting on: ip-module's extraction task and uac-r2's §5 ruling.
+- **2026-12-10, uac-r2 ruled on #4043** (ip-module design note §7):
+  - **Option A is accepted.**
+  - **Migration identity grant:** Create, Append and AppendTo on `sprk_ipfamily`, `sprk_ipright` and `sprk_iprightlink`, plus AppendTo on the IP reference tables, and Read as needed. No Delete. Write only if named calls need it. Assign only if proven by one DEV create.
+  - **Role script:** dry run, `-Apply`, `-Verify` and `-Rollback`, plus a role guard; uac-r2 reviews it and the owner gives the go for each apply.
+  - **Where the exception lives:** only in our typed IP writer, behind `MigrationGuard` and a Released batch, with an IL one-call-site guard. The BFF keeps refusing system principals.
+  - **Ownership:** through `IRecordOwnershipResolver`, failing closed. Never left owned by the migration identity, and no default-team fallback.
+  - **Secure families:** a row refusal, never a partial family.
+  - **Closed on create:** only with the migration identity, all landing columns and a Released batch.
+  - **No Decision Records.** The ACME hold stays.
+- **Our answers (sent):**
+  - **Write is needed as built**, in three places:
+    - (a) resume: the keyed read sends an Update(storedRow) with `IfRowVersionMatches` for rows this batch already stored;
+    - (b) second-pass deferred columns, if the IP tables have a lookup cycle (asked);
+    - (c) delta batches (asked whether IP delta is in R1).
+  - **To drop Write:** our writer skips the Update when the stored row is this batch's and its etag is equal, plus no IP cycles and no IP delta in R1.
+  - **Depth:** a Write grant would need a depth covering the owner teams.
+  - **Plan order breaks `ip_required_link_missing`:** a right is created before its required link. We recommended checking it at validation over the staged batch, skipping it at create on the Migration path only, and having verify prove it after load.
+  - Waiting on their answers before they scope the extraction task.
