@@ -218,7 +218,7 @@ R1 delivers a deterministic, versioned, explainable legal rules engine and appli
 - Decision commit and Decision Record: `Services/Signals/DecisionCommitService.cs`, `Services/Signals/Actions/DecisionActionCatalog.cs`, `Services/Signals/DecisionRecordWriter.cs`.
 - Field writes: `Services/Ai/PublicContracts/IActionSeam.cs`; events: `Services/Events/EventsCapability.cs`.
 - Detectors: `Services/Communication/Engine/Detectors/CourtEFilingDetector.cs` + `IStructuralDetector.cs`.
-- AI facade: `Services/Ai/PublicContracts/ICommunicationTriageAi.cs` (+ Null-Object); per-type threshold: `Services/Jobs/Handlers/AttachmentClassificationJobHandler.cs`; human-only learning: `Services/Communication/Engine/AffinityConfirmationRecorder.cs`.
+- AI facade: `Services/Ai/PublicContracts/ICommunicationTriageAi.cs` (+ Null-Object); per-type threshold: `Configuration/IntakePipelineOptions.cs` (`TriageConfidenceThreshold`; AttachmentClassificationJobHandler deleted by consolidation-r1 task 032); human-only learning: `Services/Communication/Engine/AffinityConfirmationRecorder.cs`.
 - Scheduled jobs: `src/server/shared/Spaarke.Scheduling/IScheduledJob.cs`; sweep shape: `Services/Signals/SignalReevaluationJob.cs`.
 - Intake harness: `Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs`.
 - MCP read-only tool: `Api/Mcp/LegalOperations/Finance/GetMatterFinanceTool.cs`, `docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md`.
@@ -271,7 +271,7 @@ BFF: `Services/Rules` (new), evaluation and executor jobs, sweeps, Communication
 | `sprk_event` stamp / block / intake columns | `sprk_event`, `sprk_eventtype_ref` (cap. 11; `sprk_eventtypecode` unused today) | Yes: extending | Outcomes cannot show their creator; blocks cannot close together; recalculation cannot find a rule's Tasks |
 | Docketing settings rows | Procedure-assignment pattern, `PolicyScopeResolver` (cap. 17) | Yes | Administrators cannot control which rules apply or which records change |
 | Signal map (bundle data) + office-notice detector | `IStructuralDetector`, `CourtEFilingDetector.cs:10` (cap. 4) | Yes: a new detector on the existing rung | Coded office notices are filed but never docketed |
-| AI signal interpreter facade + JPS Action | `ICommunicationTriageAi`, `AiClassificationRung`, `AttachmentClassificationJobHandler`, `AffinityConfirmationRecorder` (cap. 5) | Partly: follows their patterns and reuses the rung-5 signal; the Action-type mapping with calibrated per-type thresholds is new | Notices with no code (scans, associates, free text) are never auto-docketed |
+| AI signal interpreter facade + JPS Action | `ICommunicationTriageAi`, `AiClassificationRung`, `IntakePipelineOptions.TriageConfidenceThreshold`, `AffinityConfirmationRecorder` (cap. 5) | Partly: follows their patterns and reuses the rung-5 signal; the Action-type mapping with calibrated per-type thresholds is new | Notices with no code (scans, associates, free text) are never auto-docketed |
 | USPTO ODP / TSDR pollers | None found (cap. 14) | No (Connect is design-only); shaped to its contract | No feed source and no reconciliation against office status |
 | Docketing intake harness | `IntakeHarnessRegistry.cs:30`, `NdaIntakeHarness.cs:81` (cap. 15) | Yes: a new harness on the registry | Client instructions and associate reports stay manual |
 | `Api/Rules` endpoints | None | No | No interactive preview, closing, timeline or administration |

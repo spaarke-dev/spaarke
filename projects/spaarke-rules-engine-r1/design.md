@@ -735,7 +735,7 @@ Many items carry no code the map knows: a foreign associate's letter, a scanned 
 
 **Build on what exists, not a new AI stack** `[Code]`:
 - A catalog JPS Action (e.g. `DOCKET-INTERPRET`) run through a PublicContracts facade, the same way `ICommunicationTriageAi` runs `TRIAGE-EMAIL` through the Linear AI Consumer primitives and consumer routing, with the prompt, schema and model tier in Action / Binding rows (ADR-013, ADR-039 / ADR-043).
-- Per-type confidence thresholds follow the precedent of `AttachmentClassificationJobHandler` (invoice classification with a configured confidence threshold), but are held per Action type in the signal-map release rather than in app settings.
+- Per-type confidence thresholds follow the precedent of `IntakePipelineOptions.TriageConfidenceThreshold` (intake classification: below the configured, bounded threshold a request goes to manual triage; `AttachmentClassificationJobHandler`, the earlier precedent, was deleted by consolidation-r1 task 032), but are held per Action type in the signal-map release rather than in app settings.
 - In the email path it runs after the association ladder's asset match. It reuses the extraction and the rung-5 classification signal (`AiClassificationRung`) where they exist, so no second full LLM pass is made on the same message. The same facade serves uploaded documents, attachments and associate reports (§9.2).
 
 ### 9.1 Email (Communication engine) — the main channel
