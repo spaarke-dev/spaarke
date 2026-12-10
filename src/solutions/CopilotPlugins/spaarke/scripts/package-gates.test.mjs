@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkCollisionGate, checkNameGate, checkNoticeGate, G6_IDS, NOTICE_FILE, runPackageGates } from './package-gates.mjs';
+import {
+  checkCollisionGate,
+  checkNameGate,
+  checkNoticeGate,
+  fillPlaceholders,
+  G6_IDS,
+  NOTICE_FILE,
+  placeholderValueProblem,
+  runPackageGates,
+} from './package-gates.mjs';
 
 const realRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = mkdtempSync(path.join(tmpdir(), 'spaarke-plugin-pkg-gates-'));
@@ -178,5 +188,112 @@ describe('notice gate', () => {
 
   it('does not fire on ordinary mentions of Microsoft products', () => {
     assert.deepEqual(checkNoticeGate(copyPackage((r) => appendTo(r, 'skills/spaarke-tasks/SKILL.md', '\nUse this instead of Microsoft To Do, based on Microsoft 365 data.\n'))), []);
+  });
+});
+
+describe('a lint that crashes is a failure, never a pass (F1)', () => {
+  const crashingGates = path.join(scratch, 'crashing-gates.py');
+  writeFileSync(crashingGates, 'RESERVED_NAMES = set()\n\ndef lint_skill(folder, topic_ids, version=None):\n    raise RuntimeError("lint exploded")\n');
+  const crashingScript = path.join(scratch, 'crashing-gate.py');
+  writeFileSync(crashingScript, 'raise RuntimeError("the gate script itself exploded")\n');
+
+  it('a gates.py whose lint_skill raises fails the gate', needsPython, () => {
+    const errors = checkNameGate(realRoot, { gates: crashingGates });
+    assert.ok(has(errors, 'the gate could not run') && has(errors, 'lint exploded'), errors.join('\n'));
+  });
+
+  it('a gate script that dies with a traceback (exit 1, no FAIL line) fails the gate', needsPython, () => {
+    const errors = checkNameGate(realRoot, { script: crashingScript });
+    assert.ok(has(errors, 'the gate could not run') && has(errors, 'no rule finding'), errors.join('\n'));
+  });
+
+  it('the build gates return an error (so the build refuses) when the lint crashes', needsPython, () => {
+    assert.ok(has(runPackageGates(realRoot, { gates: crashingGates }), 'the gate could not run'));
+  });
+
+  it('a SKILL.md with no frontmatter fails (K9: frontmatter and skill-md findings are kept)', needsPython, () => {
+    const root = copyPackage((r) => writeFileSync(path.join(r, 'skills', 'spaarke-tasks', 'SKILL.md'), '# no frontmatter here\n'));
+    const errors = checkNameGate(root);
+    assert.ok(has(errors, '[frontmatter]'), errors.join('\n'));
+    const gone = copyPackage((r) => rmSync(path.join(r, 'skills', 'spaarke-tasks', 'SKILL.md')));
+    assert.ok(has(checkNameGate(gone), '[skill-md]'), checkNameGate(gone).join('\n'));
+  });
+});
+
+describe('placeholder values (K1)', () => {
+  const bad = ['https://bff.example.test', 'bff.example.test/mcp', 'bff.example.test:8443', 'bff example', '-bff.test', 'bff..test', 'user@bff.test'];
+  for (const host of bad) {
+    it(`rejects the host ${JSON.stringify(host)}`, () => {
+      assert.ok(placeholderValueProblem('SPAARKE_BFF_HOST', host), host);
+      assert.throws(() => fillPlaceholders('a.json', Buffer.from('{"u":"${{SPAARKE_BFF_HOST}}"}'), new Set(), { SPAARKE_BFF_HOST: host }), /bare host name/);
+    });
+  }
+  it('accepts a bare host and an id, and rejects a short or odd id', () => {
+    assert.equal(placeholderValueProblem('SPAARKE_BFF_HOST', 'spaarke-bff-dev.azurewebsites.net'), null);
+    assert.equal(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'YTIyMWE5NWUtNmFiYy00NDM0LQ=='), null);
+    assert.ok(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'short'));
+    assert.ok(placeholderValueProblem('SPAARKE_COPILOT_AUTH_CONFIG_ID', 'has space in it 123'));
+  });
+  it('fills a set value and records an unset name as unresolved', () => {
+    const unresolved = new Set();
+    const out = fillPlaceholders('a.json', Buffer.from('{"u":"https://${{SPAARKE_BFF_HOST}}/x","r":"${{SPAARKE_COPILOT_AUTH_CONFIG_ID}}"}'), unresolved, { SPAARKE_BFF_HOST: 'h.example.test' });
+    assert.equal(out.toString(), '{"u":"https://h.example.test/x","r":"${{SPAARKE_COPILOT_AUTH_CONFIG_ID}}"}');
+    assert.deepEqual([...unresolved], ['SPAARKE_COPILOT_AUTH_CONFIG_ID']);
+  });
+});
+
+describe('build-plugin.mjs as a child process (K7)', () => {
+  const build = path.join(realRoot, 'scripts', 'build-plugin.mjs');
+  const VALID = { SPAARKE_BFF_HOST: 'bff.example.test', SPAARKE_COPILOT_AUTH_CONFIG_ID: 'YTIyMWE5NWUtNmFiYy00NDM0LQ==' };
+  const UNSET = { SPAARKE_BFF_HOST: '', SPAARKE_COPILOT_AUTH_CONFIG_ID: '' };
+  const zipOf = (root) => path.join(root, 'dist', 'spaarke-plugin.zip');
+  const runBuild = (root, env, extra = []) =>
+    spawnSync(process.execPath, [build, '--package-root', root, ...extra], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 120_000 });
+  const staleZip = (root) => {
+    mkdirSync(path.join(root, 'dist'), { recursive: true });
+    writeFileSync(zipOf(root), 'stale');
+  };
+
+  it('a forced gate failure exits non-zero and leaves no zip (a stale one is removed too)', () => {
+    const root = copyPackage((r) =>
+      editJson(r, 'appPackage/declarativeAgent-contracts.json', (a) => (a.conversation_starters[0].text = 'Triage this inbound NDA as green, yellow or red.')),
+    );
+    staleZip(root);
+    const run = runBuild(root, VALID);
+    assert.notEqual(run.status, 0, run.stdout);
+    assert.ok(`${run.stderr}`.includes('reproduces G6 prompt X7'), run.stderr);
+    assert.ok(!existsSync(zipOf(root)), 'no zip is left');
+  });
+
+  it('valid env values exit 0, write the zip and pass the guard with no warning', needsPython, () => {
+    const root = copyPackage();
+    const run = runBuild(root, VALID);
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    assert.ok(existsSync(zipOf(root)), 'the zip is written');
+    assert.ok(run.stdout.includes('passes') && !run.stderr.includes('WARNING'), run.stdout);
+  });
+
+  it('an unresolved placeholder with no flag exits non-zero and leaves no zip', needsPython, () => {
+    const root = copyPackage();
+    staleZip(root);
+    const run = runBuild(root, UNSET);
+    assert.notEqual(run.status, 0, run.stdout);
+    assert.ok(run.stderr.includes('unresolved placeholders'), run.stderr);
+    assert.ok(!existsSync(zipOf(root)), 'no zip is left');
+  });
+
+  it('--allow-placeholders writes the zip with a warning', needsPython, () => {
+    const root = copyPackage();
+    const run = runBuild(root, UNSET, ['--allow-placeholders']);
+    assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+    assert.ok(run.stderr.includes('--allow-placeholders') && existsSync(zipOf(root)));
+  });
+
+  it('a bad host exits non-zero and leaves no zip', needsPython, () => {
+    const root = copyPackage();
+    const run = runBuild(root, { ...VALID, SPAARKE_BFF_HOST: 'https://bff.example.test/mcp' });
+    assert.notEqual(run.status, 0);
+    assert.ok(run.stderr.includes('bare host name'), run.stderr);
+    assert.ok(!existsSync(zipOf(root)));
   });
 });

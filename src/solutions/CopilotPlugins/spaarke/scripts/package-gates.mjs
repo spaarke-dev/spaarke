@@ -38,9 +38,9 @@ function readJson(file) {
 }
 
 /** (a) The accelerator lint, run in Python on the package. Returns the error list. */
-export function checkNameGate(root, { gates } = {}) {
+export function checkNameGate(root, { gates, script = NAME_GATE } = {}) {
   const [cmd, ...pre] = PYTHON;
-  const args = [...pre, NAME_GATE, root, ...(gates ? ['--gates', gates] : [])];
+  const args = [...pre, script, root, ...(gates ? ['--gates', gates] : [])];
   const run = spawnSync(cmd, args, { encoding: 'utf8', timeout: 60_000 });
   if (run.error) {
     return [`name and trigger gate: could not run "${PYTHON.join(' ')}": ${run.error.message}`];
@@ -49,10 +49,12 @@ export function checkNameGate(root, { gates } = {}) {
   if (run.status === 0) {
     return [];
   }
-  if (run.status === 1) {
-    return lines.filter((l) => l.startsWith('FAIL ')).map((l) => `name and trigger gate: ${l.slice(5)}`);
+  const fails = lines.filter((l) => l.startsWith('FAIL '));
+  // Exit 1 is "a rule fired" only when it says which. A crash (a traceback) also exits 1 and prints no FAIL line: that is not a pass.
+  if (run.status === 1 && fails.length > 0) {
+    return fails.map((l) => `name and trigger gate: ${l.slice(5)}`);
   }
-  return [`name and trigger gate: the gate could not run (exit ${run.status}): ${lines.join(' | ')}`];
+  return [`name and trigger gate: the gate could not run (exit ${run.status}, no rule finding): ${lines.join(' | ')}`];
 }
 
 /** Every text the package shows a model or a user, as [where, text]: skill descriptions, the agent's description, instructions and starters. */
@@ -200,6 +202,48 @@ export function checkNoticeGate(root) {
   return errors;
 }
 
+// ---- placeholders (the build fills them from the environment; K1: the filled values are checked) ----
+const PLACEHOLDER_IN_JSON = /\$\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+// A bare host name: dot-separated labels, no scheme, path, port or credentials.
+export const HOST_VALUE = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+// An OAuth registration id as the Teams Developer Portal shows it: base64 or a GUID.
+export const ID_VALUE = /^[A-Za-z0-9+/_=-]{8,512}$/;
+const OTHER_VALUE = /^[A-Za-z0-9_.=+/:-]+$/;
+
+/** Why `value` is not acceptable for the placeholder `key`, or null. `*_HOST` is a bare host, `*_ID` an id, anything else a plain token. */
+export function placeholderValueProblem(key, value) {
+  if (/_HOST$/.test(key)) {
+    return HOST_VALUE.test(value) ? null : `${key} must be a bare host name (no scheme, path or port), got ${JSON.stringify(value)}`;
+  }
+  if (/_ID$/.test(key)) {
+    return ID_VALUE.test(value) ? null : `${key} must be an id (8 to 512 letters, digits, + / _ = -), got ${JSON.stringify(value)}`;
+  }
+  return OTHER_VALUE.test(value) ? null : `${key} holds characters a package value never has`;
+}
+
+/**
+ * Fills ${{NAME}} placeholders in the package's JSON files (appPackage/*.json) from environment variables of the same name, the way the
+ * Agents Toolkit fills env.*.json. A name with no variable stays as written and is added to `unresolved`. A value that fails
+ * placeholderValueProblem throws. Other entries pass through.
+ */
+export function fillPlaceholders(name, data, unresolved, env = process.env) {
+  if (!/^[^/]+\.json$/.test(name)) {
+    return data;
+  }
+  const text = data.toString('utf8').replace(PLACEHOLDER_IN_JSON, (whole, key) => {
+    const value = env[key];
+    if (value === undefined || value === '') {
+      unresolved.add(key);
+      return whole;
+    }
+    const problem = placeholderValueProblem(key, value);
+    if (problem) {
+      throw new Error(`${problem}; refusing to write it into ${name}`);
+    }
+    return value;
+  });
+  return Buffer.from(text, 'utf8');
+}
 /** All three gates. Returns the error list (empty when they pass). */
 export function runPackageGates(root, options = {}) {
   return [...checkNameGate(root, options), ...checkCollisionGate(root, options), ...checkNoticeGate(root)];

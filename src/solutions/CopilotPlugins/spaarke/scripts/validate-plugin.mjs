@@ -48,6 +48,7 @@ export const MAX_AGENT_INSTRUCTIONS = 8000; // declarative agent v1.6: instructi
 export const MAX_AGENT_DESCRIPTION = 1000;
 export const MAX_AGENT_NAME = 100;
 export const MAX_STARTERS = 12;
+export const MAX_HUMAN_DESCRIPTION = 100; // plugin description_for_human: at most 100 characters
 export const AGENT_NAME_PATTERN = /^Spaarke( [A-Za-z0-9]+)+$/; // R3: packages and agents are "Spaarke ..."
 const TOOL_NAME_IN_TEXT = /\bspaarke_[a-z0-9_]+\b/g;
 
@@ -247,6 +248,8 @@ function checkAgentAction(plugin, label, errors, texts) {
   for (const key of ['name_for_human', 'description_for_human', 'description_for_model']) {
     if (!isText(plugin[key])) {
       errors.push(`${label}: '${key}' is missing`);
+    } else if (key === 'description_for_human' && plugin[key].length > MAX_HUMAN_DESCRIPTION) {
+      errors.push(`${label}: 'description_for_human' is ${plugin[key].length} characters, at most ${MAX_HUMAN_DESCRIPTION}`);
     } else {
       texts.push([`${label} ${key}`, plugin[key]]);
     }
@@ -312,6 +315,14 @@ function checkAgentAction(plugin, label, errors, texts) {
       errors.push(`${label}: x-mcp_tool_description lists '${tool?.name}', outside the agent's tools`);
     }
   }
+}
+
+/**
+ * The action check on a FILLED action file (the build runs it after the placeholders are replaced, so the final URL is checked as written\n * into the zip). Returns the errors.\n */
+export function validateFilledAction(plugin, label = 'filled action') {
+  const errors = [];
+  checkAgentAction(plugin, label, errors, []);
+  return errors;
 }
 
 /** The declarative agent (Spaarke Contracts) and its action file, if the manifest names any. */

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { AGENT_TOOLS, MAX_AGENT_INSTRUCTIONS, validatePackage } from './validate-plugin.mjs';
+import { AGENT_TOOLS, MAX_AGENT_INSTRUCTIONS, MAX_HUMAN_DESCRIPTION, validateFilledAction, validatePackage } from './validate-plugin.mjs';
 
 const realRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = mkdtempSync(path.join(tmpdir(), 'spaarke-plugin-gate-'));
@@ -149,6 +149,23 @@ describe('Spaarke Contracts agent gate', () => {
     assert.equal(AGENT_TOOLS.length, 5);
   });
 
+  it('rejects a description_for_human over 100 characters', () => {
+    assert.equal(MAX_HUMAN_DESCRIPTION, 100);
+    assert.ok(realPlugin.description_for_human.length <= MAX_HUMAN_DESCRIPTION);
+    const errors = agentOf(undefined, (p) => (p.description_for_human = 'x'.repeat(101)));
+    assert.ok(has(errors, "'description_for_human' is 101 characters, at most 100"), errors.join('\n'));
+  });
+
+  it('checks the final URL of a filled action (https://<host>/mcp/legal-operations)', () => {
+    const filled = (url) => {
+      const p = structuredClone(realPlugin);
+      p.runtimes[0].spec.url = url;
+      return validateFilledAction(p);
+    };
+    assert.deepEqual(filled('https://bff.example.test/mcp/legal-operations'), []);
+    assert.ok(has(filled('https://bff.example.test/mcp/legal-operations/x'), 'spec.url must be'));
+    assert.ok(has(filled('https://bff.example.test:8443/mcp/other'), 'spec.url must be'));
+  });
   it('rejects a tool outside the five in the action file', () => {
     const errors = agentOf(undefined, (p) => {
       p.functions.push({ name: 'spaarke_compose_email', description: 'Compose an email.' });
@@ -271,6 +288,30 @@ describe('the action file matches the server tools it exposes', () => {
     });
   }
 
+  it("copies the server's numeric bounds where the C# declares them (K3)", () => {
+    const consts = {};
+    for (const rel of [['..', '..', 'Models', 'Ai', 'RecordSearch', 'RecordSearchOptions.cs'], ['..', '..', 'Models', 'Ai', 'RecordSearch', 'RecordSearchRequest.cs']]) {
+      const text = readFileSync(path.join(repoRoot, 'src', 'server', 'api', 'Sprk.Bff.Api', ...rel.slice(2)), 'utf8');
+      for (const m of text.matchAll(/const int (\w+) = (\d+);/g)) {
+        consts[m[1]] = Number(m[2]);
+      }
+    }
+    const search = realPlugin.functions.find((f) => f.name === 'spaarke_search_documents').parameters.properties;
+    assert.equal(search.limit.minimum, consts.MinLimit);
+    assert.equal(search.limit.maximum, consts.MaxLimit);
+    assert.equal(search.offset.minimum, consts.MinOffset);
+    assert.equal(search.offset.maximum, consts.MaxOffset);
+    assert.equal(search.query.maxLength, consts.MaxQueryLength);
+    // The server's own tool file states these members; the action must not state a looser one.
+    const searchCs = readFileSync(sources.spaarke_search_documents, 'utf8');
+    for (const member of ['minimum', 'maximum', 'maxLength']) {
+      assert.ok(searchCs.includes(`["${member}"]`), `SearchDocumentsTool.cs no longer declares ${member}`);
+    }
+    for (const tool of ['spaarke_review_agreement', 'spaarke_summarize_redline']) {
+      const keyMax = Number(/IdempotencyKeyMaxLength = (\d+)/.exec(readFileSync(sources[tool], 'utf8'))[1]);
+      assert.equal(realPlugin.functions.find((f) => f.name === tool).parameters.properties.idempotencyKey.maxLength, keyMax);
+    }
+  });
   it('the server has no other tool in the Agreements folder than the three contract tools', () => {
     assert.deepEqual(readdirSync(path.join(mcp, 'Agreements')).filter((n) => n.endsWith('Tool.cs')).sort(), [
       'GetAgreementReviewTool.cs',

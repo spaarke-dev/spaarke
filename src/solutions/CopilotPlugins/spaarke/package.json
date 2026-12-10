@@ -11,6 +11,7 @@
     "validate": "node scripts/validate-plugin.mjs",
     "gates": "node scripts/package-gates.mjs",
     "test": "node --test scripts/validate-plugin.test.mjs scripts/package-gates.test.mjs && node scripts/validate-plugin.mjs",
-    "build": "node scripts/build-plugin.mjs"
+    "build": "node scripts/build-plugin.mjs",
+    "build:dry": "node scripts/build-plugin.mjs --allow-placeholders"
   }
 }

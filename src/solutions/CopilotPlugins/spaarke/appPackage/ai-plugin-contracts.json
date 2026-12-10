@@ -3,7 +3,7 @@
   "schema_version": "v2.4",
   "name_for_human": "Spaarke Contracts",
   "namespace": "spaarkecontracts",
-  "description_for_human": "Find an agreement, start a review or a tracked-changes summary against your own contract positions in Spaarke, and read the result.",
+  "description_for_human": "Find an agreement, review it or summarize a counterparty's changes against your own positions.",
   "description_for_model": "Spaarke contract review tools. Use spaarke_search_documents or spaarke_list_documents to find the agreement the user means, spaarke_review_agreement to start a review of one Word agreement against the signed-in user's own positions, spaarke_summarize_redline to start a summary of a counterparty's tracked changes, and spaarke_get_agreement_review to read either result. Each start returns at once; read the outcome later. Searching and listing only read. No tool changes the document.",
   "functions": [
     {
@@ -14,7 +14,8 @@
         "properties": {
           "query": {
             "type": "string",
-            "description": "What to look for in the documents: a topic, clause, party or phrase."
+            "description": "What to look for in the documents: a topic, clause, party or phrase.",
+            "maxLength": 1000
           },
           "entityType": {
             "type": "string",
@@ -31,11 +32,15 @@
           },
           "limit": {
             "type": "integer",
-            "description": "Optional. How many documents to return."
+            "description": "Optional. How many documents to return.",
+            "minimum": 1,
+            "maximum": 50
           },
           "offset": {
             "type": "integer",
-            "description": "Optional. How many documents to skip; accepted only with entityType and entityId."
+            "description": "Optional. How many documents to skip; accepted only with entityType and entityId.",
+            "minimum": 0,
+            "maximum": 1000
           }
         },
         "required": [
@@ -106,7 +111,8 @@
           },
           "idempotencyKey": {
             "type": "string",
-            "description": "A value made up once for this review (for example a GUID) and sent again unchanged on a retry."
+            "description": "A value made up once for this review (for example a GUID) and sent again unchanged on a retry.",
+            "maxLength": 200
           }
         },
         "required": [
@@ -156,7 +162,8 @@
           },
           "idempotencyKey": {
             "type": "string",
-            "description": "A value made up once for this request (for example a GUID) and sent again unchanged on a retry."
+            "description": "A value made up once for this request (for example a GUID) and sent again unchanged on a retry.",
+            "maxLength": 200
           }
         },
         "required": [
