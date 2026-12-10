@@ -141,6 +141,10 @@ public static class IpErrorCodes
     /// <summary>The record does not exist or the caller cannot see it (one uniform answer). 404.</summary>
     public const string RecordNotFound = "ip_record_not_found";
 
+    /// <summary>Task 023 criterion 4 (uac-r2 condition 1): the caller's rights for a non-routine close (Write and Append on the right,
+    /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
+    public const string CloseAccessUnverified = "ip_close_access_unverified";
+
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => code is not null && code.StartsWith(Prefix, StringComparison.Ordinal);
 }
