@@ -113,3 +113,5 @@ send response; same class as #3903. No GitHub issue was filed from this session 
 | 6 | nit | The pinned branch's source record omits the item id (unused); an old payload with a null version gets the "no longer the file that was sent" detail. | No action. |
 
 rework: 1 round (F1 #1, F4 #5) task 022
+
+**uac-r2 review (2026-12-10): ACCEPTED** on the fix diff (6edc0baee4 + 99b045ccb0): check order row → pointer → container check → recorded-item compare → metadata/bytes; item id from the same row field the send downloaded; index safe; no exception text in the four details. Known limits accepted (fail closed). Goes into the next DEV candidate after #4040 merges, with the owner's go.
