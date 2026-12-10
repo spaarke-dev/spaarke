@@ -1552,3 +1552,5 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   5. Blank → todo_unassigned warning.
   Reuse AssignedToDefaults. The diff comes to me before merge.
 - **2026-12-10: sprk_scope exceptions:** consolidation triaged them as a dead read (there's no sprk_scope table; it's a column on ruleset and external service config). Both reads fail safe with a warning. The owner decides between removing and filing.
+- **2026-12-10: IP issues filed:** #4076 (DEF-33, chat-confirm writer-only gap, platform-wide), #4072 (DEF-31, D2), #4060 (DEF-29, IP role holders reach the Secure Record BU; blocks 031 walls; in 031's POML), #4071, #4073. Master was merged into the IP work branch (bf6503a7b7). I read the RecordCreationService resolution: a faithful union, no objection. 035 merges on green.
+- **2026-12-10: word-add-in's signed-in probe on 76 passed.** The owner said to do K2 and K3 and record K1 for 155h; the scoped diff comes to me.
