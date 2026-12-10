@@ -11,6 +11,12 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
+## Active: task 043 Dev E2E (in-progress, started 2026-12-10 ~11:40Z)
+- Task file: `tasks/043-dev-e2e-chat-cowork.poml`. Rigor STANDARD (testing tag: Step 9.5 runs if any code changes). Account: owner's (test user password not enterable; same deviation as routing runs). Dev candidate 75 `a1af4ab364` (GATE PASS 11:13Z).
+- Done (14:10Z): `notes/e2e-dev.md` written; all 4 widgets PASS in Chat and Cowork, dark and light, except Chat-light compose screenshot (grey capture; re-take). Keyboard checked for briefing, search, compose. **Next:** re-take Chat-light compose; ask owner the 2 questions; then F5.
+- Owner questions to batch: press "Allow once" for write tools on MCP-R2-049-TEST in Chat; kill switch live (App Service setting) or covered by ADR-032 tests.
+- After 043: owner asked to review and fix F5 (briefing timeout).
+
 ## Task 041: CLOSED 2026-12-10 (owner "Yes record and close 041"; D-041-close)
 - Scores so far: get_matter_summary 7/8 ✅ (run E); list_tasks 7/8 ✅, create_task 8/8 ✅ (run F, after the F6 fix #4017). Run D: list_playbooks 7/8, get_matter_finance 2/2, get_portfolio 1/1.
 - **Package 1.2.0** (PR #4026, 65d9873b9a: `spaarke-briefing`, `spaarke-tasks`, wider `spaarke-email` trigger). The owner's first upload (~01:10Z) did not land; the second (~02:55Z) did. Copilot served it by 04:02Z (still v1.1.0 at 03:21Z). Consolidation marked row C3 live (PR #4033). R7 answered by the owner 2026-12-10: installed for All users ("dev environment and nobody else is using it"); consolidation told to record it in C3.
