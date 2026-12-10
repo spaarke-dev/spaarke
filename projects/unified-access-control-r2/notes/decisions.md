@@ -1437,3 +1437,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-10: #4010 merge 7b396deca1** (messaging-r4) resolves a CommunicationService attachment-read conflict with #3999's archive pin. A scoped Opus re-check is running; I asked them not to merge before the result.
 - **2026-12-10: #4010 merge 7b396deca1: scoped Opus re-check CLEAN.** Every read is checked before bytes; the total-cap lift is pinned-only; pins are server-only; nothing dropped. #4010 is unblocked from uac-r2 (the owner's merge go is theirs).
   - Pre-existing #3999 items filed as #4044 (bff-performance): ex.Message in the pinned 502 detail, the pin bound by version label only rather than item, and no unit coverage.
+- **2026-12-10: #4044 fix** (bff-performance task 022, 6edc0baee4 + 99b045ccb0 on PR #4040) ACCEPTED.
+  - The item compare runs after the container check and before any read; a mismatch or a missing id gives the permanent 409 (no label fallback). The exception text is out of the four details.
+  - Known limits accepted: compare by item id only; a partial redelivery stops; queued jobs refused once at deploy.
