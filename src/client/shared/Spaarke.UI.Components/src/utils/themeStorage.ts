@@ -518,8 +518,10 @@ export function getColorSchemeClassName(isDark: boolean = getUserThemePreference
       style.textContent =
         `.${COLOR_SCHEME_CLASS_NAMES.dark}{color-scheme:dark}` +
         `.${COLOR_SCHEME_CLASS_NAMES.light}{color-scheme:light}`;
-      (target.head ?? target.documentElement).appendChild(style);
+      // A document built without a <head> has none (`document.head` is typed non-null); use the root element then.
+      (target.querySelector('head') ?? target.documentElement).appendChild(style);
     }
+    // eslint-disable-next-line no-restricted-syntax -- NFR-03: theme plumbing never throws; the class name is still returned and only the injected rule is missing
   } catch {
     // Never throw from theme plumbing (NFR-03); the class name is still returned
   }
