@@ -28,7 +28,7 @@
 ## Owner questions open
 - #3973 merge (provisioning P2).
 - Deleting the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402 and C:/wtrev-ip32c; C:/wtdep70-73 can go.
-- The `Rules__Facts__SyntheticPortfolio__*` app settings (owner sets them).
+- (closed) Rules SyntheticPortfolio app settings set by the owner ~12:00Z.
 
 ## Notice list
 - **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, #3933 316c4206, rules-engine d24ab78c.
