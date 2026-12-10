@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;

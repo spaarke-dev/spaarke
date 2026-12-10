@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Sprk.Bff.Api.Services.Ip;
+namespace Spaarke.Dataverse.Ip;
 
 /// <summary>Task 024 (FR-15, design 5.7): the dimension a family number's sequence runs in: the whole firm, one client or one IP type.</summary>
-internal enum IpNumberScope
+public enum IpNumberScope
 {
     /// <summary>One sequence for every family.</summary>
     Firm,
@@ -36,19 +36,19 @@ internal enum IpNumberScope
 /// or an unbalanced brace is refused with the reason in <c>error</c>.</para>
 /// <para>ADR-010: a static-style value type; no DI registration.</para>
 /// </remarks>
-internal sealed class IpNumberPattern
+public sealed class IpNumberPattern
 {
     /// <summary>The pattern a firm gets until it sets one: per type and year, firm-wide (<c>P2027-0012</c>).</summary>
-    internal const string DefaultText = "{type}{yyyy}-{seq:4}";
+    public const string DefaultText = "{type}{yyyy}-{seq:4}";
 
     /// <summary>The scope a firm gets until it sets one.</summary>
-    internal const IpNumberScope DefaultScope = IpNumberScope.Firm;
+    public const IpNumberScope DefaultScope = IpNumberScope.Firm;
 
     /// <summary>The most characters a display number holds (<c>sprk_referencenumber</c>, Text 100).</summary>
-    internal const int MaxNumberLength = 100;
+    public const int MaxNumberLength = 100;
 
     /// <summary>The widest sequence a pattern may ask for.</summary>
-    internal const int MaxSequenceWidth = 9;
+    public const int MaxSequenceWidth = 9;
 
     private static readonly TimeSpan MatchTimeout = TimeSpan.FromSeconds(1);
 
@@ -76,27 +76,27 @@ internal sealed class IpNumberPattern
     }
 
     /// <summary>The pattern as written.</summary>
-    internal string Text { get; }
+    public string Text { get; }
 
     /// <summary>The dimension the sequence runs in.</summary>
-    internal IpNumberScope Scope { get; }
+    public IpNumberScope Scope { get; }
 
     /// <summary>The digits of the sequence (<c>{seq:n}</c>).</summary>
-    internal int SequenceWidth { get; }
+    public int SequenceWidth { get; }
 
     /// <summary>Whether the pattern renders the client (<c>{client}</c>).</summary>
-    internal bool UsesClient => _tokens.Any(t => t.Kind == Kind.Client);
+    public bool UsesClient => _tokens.Any(t => t.Kind == Kind.Client);
 
     /// <summary>Whether the pattern renders the IP type (<c>{type}</c>).</summary>
-    internal bool UsesType => _tokens.Any(t => t.Kind == Kind.Type);
+    public bool UsesType => _tokens.Any(t => t.Kind == Kind.Type);
 
     private int SequenceIndex { get; }
 
     /// <summary>The default pattern in the default scope.</summary>
-    internal static IpNumberPattern Default { get; } = Parse(DefaultText, DefaultScope, out var pattern, out _) ? pattern! : throw new InvalidOperationException("the default numbering pattern is invalid");
+    public static IpNumberPattern Default { get; } = Parse(DefaultText, DefaultScope, out var pattern, out _) ? pattern! : throw new InvalidOperationException("the default numbering pattern is invalid");
 
     /// <summary>The scope a stored word names (<c>firm</c>, <c>client</c> or <c>type</c>, any case); <c>null</c> when it names none.</summary>
-    internal static IpNumberScope? ParseScope(string? word) => word?.Trim().ToLowerInvariant() switch
+    public static IpNumberScope? ParseScope(string? word) => word?.Trim().ToLowerInvariant() switch
     {
         "firm" => IpNumberScope.Firm,
         "client" => IpNumberScope.Client,
@@ -105,14 +105,14 @@ internal sealed class IpNumberPattern
     };
 
     /// <summary>The word stored for <paramref name="scope"/>.</summary>
-    internal static string ScopeWord(IpNumberScope scope) => scope.ToString().ToLowerInvariant();
+    public static string ScopeWord(IpNumberScope scope) => scope.ToString().ToLowerInvariant();
 
     /// <summary>
     /// Parses <paramref name="text"/> in <paramref name="scope"/>. <c>false</c> with the reason in <paramref name="error"/> when the
     /// pattern is blank, has an unknown token, an unbalanced brace, no or several <c>{seq:n}</c>, a scope its tokens do not show
     /// (see the type remarks), or renders more than <see cref="MaxNumberLength"/> characters at its widest.
     /// </summary>
-    internal static bool Parse(string? text, IpNumberScope scope, out IpNumberPattern? pattern, out string? error)
+    public static bool Parse(string? text, IpNumberScope scope, out IpNumberPattern? pattern, out string? error)
     {
         pattern = null;
         if (string.IsNullOrWhiteSpace(text))
@@ -224,7 +224,7 @@ internal sealed class IpNumberPattern
     /// number and type letter; a pattern that uses neither ignores it. A sequence wider than <see cref="SequenceWidth"/> keeps all
     /// its digits.
     /// </summary>
-    internal string Render(string? client, string? type, int year, long sequence)
+    public string Render(string? client, string? type, int year, long sequence)
     {
         var sb = new StringBuilder();
         foreach (var token in _tokens)
@@ -237,7 +237,7 @@ internal sealed class IpNumberPattern
     /// leading text every counted number starts with (for an index-friendly prefix filter; empty when the pattern starts with a free
     /// token) and the match that picks the sequence out of a number (the group <c>seq</c>). See the type remarks for what counts.
     /// </summary>
-    internal (string LeadingLiteral, Regex Match) SequenceMatch(string? client, string? type, int year)
+    public (string LeadingLiteral, Regex Match) SequenceMatch(string? client, string? type, int year)
     {
         var lead = new StringBuilder();
         var leading = true;
@@ -280,7 +280,7 @@ internal sealed class IpNumberPattern
     /// the Web API, so the key never holds one. Two numbers that differ only in such separators are the same number to the key.
     /// Empty when <paramref name="number"/> holds no letter or digit.
     /// </summary>
-    internal static string Normalize(string? number)
+    public static string Normalize(string? number)
     {
         if (string.IsNullOrWhiteSpace(number))
             return string.Empty;

@@ -19,6 +19,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Tests.Domain.Ip;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;

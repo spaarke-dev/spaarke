@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
 
