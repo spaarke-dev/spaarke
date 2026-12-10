@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -30,6 +31,7 @@ using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
@@ -52,7 +54,13 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-130-word-add-in-r1")]
 public partial class OfficeEmailDocumentCommunicationLinkTests
+    : SharedHostTest<OfficeVersionSaveCaptureHost>, IClassFixture<OfficeVersionSaveCaptureHost>
 {
+    public OfficeEmailDocumentCommunicationLinkTests(OfficeVersionSaveCaptureHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-130@mail.example.com>";
     private const string ItemId = "AAMkAGI2TG93-130=";
     private const string Subject = "RE: Privileged settlement position";
@@ -82,7 +90,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var store = new CommunicationStore { LookupMisses = true };
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave())).StatusCode.Should().Be(HttpStatusCode.Accepted);
 
@@ -102,7 +110,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore { FailCapture = true };
         var existing = store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave())).StatusCode.Should().Be(HttpStatusCode.Accepted);
 
@@ -115,7 +123,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore { FailCapture = true }; // nothing captured, and nothing to find
         var world = new OfficeVersionSaveWorld();
         var logs = new RecordingLoggerProvider();
-        using var factory = Host(world, store, logs: logs);
+        var factory = Host(world, store, logs: logs);
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave());
 
@@ -137,7 +145,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var world = new OfficeVersionSaveWorld();
         var logs = new RecordingLoggerProvider();
-        using var factory = Host(world, new CommunicationStore(), logs: logs);
+        var factory = Host(world, new CommunicationStore(), logs: logs);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: null)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -159,7 +167,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var existing = store.Seed(RfcId);
         var graph = new ParentEmailGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, graph);
+        var factory = Host(world, store, graph);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: ItemId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -176,7 +184,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore { FailCapture = true };
         var world = new OfficeVersionSaveWorld();
         var logs = new RecordingLoggerProvider();
-        using var factory = Host(world, store, new ParentEmailGraph(), logs: logs);
+        var factory = Host(world, store, new ParentEmailGraph(), logs: logs);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: ItemId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -196,7 +204,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var canonical = store.Seed(RfcId);
         var graph = new ParentEmailGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, graph);
+        var factory = Host(world, store, graph);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: RfcId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -220,7 +228,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore { FailCapture = true };
         var world = new OfficeVersionSaveWorld();
         var logs = new RecordingLoggerProvider();
-        using var factory = Host(world, store, logs: logs);
+        var factory = Host(world, store, logs: logs);
         var request = EmailSave();
         request = new SaveRequest
         {
@@ -254,7 +262,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore { LookupMisses = true };
         var graph = new ParentEmailGraph();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, graph);
+        var factory = Host(world, store, graph);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: ItemId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -277,7 +285,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     {
         var store = new CommunicationStore();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
 
         (await client.PostAsJsonAsync("/api/office/save", EmailSave())).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -296,7 +304,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         var communicationId = store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = AttachmentSave(parentEmailId: ItemId);
@@ -319,7 +327,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var communicationId = store.Seed(RfcId);
         store.FiledElsewhere.Add(communicationId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -336,7 +344,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
 
         (await factory.CreateClient().PostAsJsonAsync(
                 "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", Encoding.UTF8.GetBytes("brief"))))
@@ -357,7 +365,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var communicationId = store.Seed(RfcId);
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -376,7 +384,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Seed(RfcId);
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -393,7 +401,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -410,7 +418,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore();
         store.Seed(RfcId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph());
+        var factory = Host(world, store, new ParentEmailGraph());
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -427,7 +435,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Seed(RfcId);
         store.FailFilingRead = true;
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -446,7 +454,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var communicationId = store.Seed(RfcId);
         store.FiledElsewhere.Add(communicationId);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -463,7 +471,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore(); // nothing seeded: the capture inserts the communication
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -481,7 +489,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Seed(RfcId);
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = EmailSave() with { TargetEntity = null };
@@ -499,7 +507,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Seed(RfcId);
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
 
@@ -517,7 +525,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Seed(RfcId);
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = EmailSave();
@@ -540,7 +548,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var communicationId = store.Seed(RfcId);
         store.DenyWrite();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store);
+        var factory = Host(world, store);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CallerToken);
         var request = EmailSave();
@@ -592,7 +600,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.FiledElsewhere.Add(secure);
         var ownership = SecureWhenAskedAbout(() => secure);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, documentOwnership: ownership);
+        var factory = Host(world, store, documentOwnership: ownership);
         var request = EmailSave();
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request)).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -616,7 +624,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var secure = store.Seed(RfcId);
         var ownership = SecureWhenAskedAbout(() => secure);
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, new ParentEmailGraph(), documentOwnership: ownership);
+        var factory = Host(world, store, new ParentEmailGraph(), documentOwnership: ownership);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: ItemId)))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -633,7 +641,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var store = new CommunicationStore { FailCapture = true, LookupFails = true };
         var ownership = new RecordOwnershipResolverDouble();
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, documentOwnership: ownership);
+        var factory = Host(world, store, documentOwnership: ownership);
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave());
 
@@ -657,7 +665,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Seed(RfcId);
         var ownership = new RecordOwnershipResolverDouble { TeamId = null };
         var world = new OfficeVersionSaveWorld();
-        using var factory = Host(world, store, documentOwnership: ownership);
+        var factory = Host(world, store, documentOwnership: ownership);
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", EmailSave());
 
@@ -738,7 +746,10 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
     /// <c>OfficeEmailSaveMessageKeyTests</c> uses), the store as the persistence's communication seam, and — when given —
     /// the parent email Graph returns for an attachment save.
     /// </summary>
-    private static WebApplicationFactory<Program> Host(
+    /// <remarks>bff-test-host-sharing-r1 task 010: the class's one host (<see cref="OfficeVersionSaveCaptureHost"/>), with everything this test
+    /// varies set on it for this test: the world, the capture and filing built here exactly as before, the enricher's Graph,
+    /// the log recorder and the document owner question. The returned factory is the class fixture: do not dispose it.</remarks>
+    private WebApplicationFactory<Program> Host(
         OfficeVersionSaveWorld world, CommunicationStore store, ParentEmailGraph? graph = null, RecordingLoggerProvider? logs = null,
         RecordOwnershipResolverDouble? documentOwnership = null, IGraphClientFactory? graphFactory = null)
     {
@@ -751,34 +762,21 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
                 NullLogger<AssociationStatusMapper>.Instance),
             CoreAncestorResolverFixtures.Inert(), ownership, NullLogger<IncomingAssociationResolver>.Instance);
 
-        return new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<EmailUploadCaptureService>();
-            services.AddSingleton(new EmailUploadCaptureService(
+        Fixture.UseWorld(world);
+        Fixture.Communications.Set(dataverse.Object);
+        Fixture.Capture.Set(new OfficeVersionSaveCaptureHost.CaptureArrangement(
+            new EmailUploadCaptureService(
                 dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
-                NullLogger<EmailUploadCaptureService>.Instance));
-            services.RemoveAll<ICommunicationDataverseService>();
-            services.AddSingleton<ICommunicationDataverseService>(dataverse.Object);
-            services.RemoveAll<ReconciledEmailFiling>();
-            services.AddScoped(sp => new ReconciledEmailFiling(
-                resolver, dataverse.Object, store.Probe.Object, sp.GetRequiredService<SecureChildReconciler>(),
-                sp.GetRequiredService<CoreAncestorRestamper>(), NullLogger<ReconciledEmailFiling>.Instance));
+                NullLogger<EmailUploadCaptureService>.Instance),
+            dataverse.Object,
+            resolver,
+            store.Probe.Object,
+            graph is null ? null : graphFactory ?? graph.Factory,
+            logs));
+        if (documentOwnership is not null)
+            Fixture.UseOwnership(documentOwnership);
 
-            if (graph is not null)
-            {
-                services.RemoveAll<OfficeEmailEnricher>();
-                services.AddScoped(_ => new OfficeEmailEnricher(graphFactory ?? graph.Factory, NullLogger<OfficeEmailEnricher>.Instance));
-            }
-
-            if (logs is not null)
-                services.AddSingleton<ILoggerProvider>(logs);
-
-            if (documentOwnership is not null)
-            {
-                services.RemoveAll<IRecordOwnershipResolver>();
-                services.AddSingleton<IRecordOwnershipResolver>(documentOwnership);
-            }
-        }));
+        return Fixture;
     }
 
     /// <summary>

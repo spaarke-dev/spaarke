@@ -24,11 +24,8 @@ fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
 ## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 tasks 001–007 ✅. Task 008: **PR #4034 OPEN** (https://github.com/spaarke-dev/spaarke/pull/4034), bound to this session, NOT to be merged
-without owner OK. Head d15d605808 (master merged at e5ebecc324).
-- Review: opus adversarial → fix round 1 (410259465e) → sonnet scoped re-check → one more F1 fixed (5fd876846f). Nightly job runs both Pester files.
-- Master drift caught by the ratchet: RouteCallBudgetTests (bff-performance-r1 task 021) → baseline entry (owner task 034) + host-budget row 2.
-- Local: build 0/0; controls 29/29; full ArchTests 3253/3253 (pre-master-merge); guards 105/105 after merge; Pester 5.7.1 30/30.
-NEXT: read PR #4034 CI shard verdicts AND job annotations (Tier 2 advisory can hide failures) → if green mark 008 ✅ (POML + TASK-INDEX),
-drift check (-Project bff-test-host-sharing-r1), /devops-project-sync. After owner merges #4034: task 010 pilot (OWNER REVIEW GATE).
-Task 060 not before 2026-12-16.
+Phase 0 ✅ (#4034). Task 010 ✅ — owner approved the pilot 2026-12-10 (notes/decisions.md); PR #4041 ready to merge (coordinator merges
+when green; only failure = known Dependencies audit #4006). OfficeVersionSaveCaptureHost moved to its own file for word-add-in-r1.
+Open: (1) tell word-add-in-r1 (local_62e28201-4f49-4c5e-91f9-82416244d8c4) when #4041 merges — they convert task 155 tests on top;
+(2) after #4041 merges: tasks 011–014 (Phase 1, per TASK-INDEX parallel groups), each own worktree+PR from master;
+(3) #3987 overlap: whichever lands second resolves. Task 060 not before 2026-12-16.
