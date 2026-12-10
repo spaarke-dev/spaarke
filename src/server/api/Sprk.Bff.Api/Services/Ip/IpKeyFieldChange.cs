@@ -731,7 +731,7 @@ internal static class IpKeyFieldChange
         };
     }
 
-    private static long? VersionOf(JsonElement row)
+    internal static long? VersionOf(JsonElement row)
     {
         if (!row.TryGetProperty("versionnumber", out var v))
             return null;

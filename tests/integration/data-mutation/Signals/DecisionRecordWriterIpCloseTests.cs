@@ -35,6 +35,13 @@ public sealed class DecisionRecordWriterIpCloseTests
     private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()
     {
         var h = new DecisionRecordWriterTests.Harness();
+        // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
+        // ApplyTo writes as sprk_createdbyperson). The harness's default answer carries no person, so it is echoed here the way the real one does:
+        // the attribution assertion below then proves the column is written from the requester the writer handed over (uac-r2 review item 6).
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordOwnershipContext, CancellationToken>((c, _) => h.OwnerAsks.Add(c))
+            .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
+                RecordOwnerResolution.Owned(Guid.NewGuid()) with { CreatedByPerson = c.RequestedBy?.SystemUserId });
         h.Rows[("sprk_ipright", RightId)] = new Entity("sprk_ipright", RightId)
         {
             ["sprk_familyid"] = new EntityReference("sprk_ipfamily", FamilyId),
@@ -92,7 +99,9 @@ public sealed class DecisionRecordWriterIpCloseTests
         row.GetAttributeValue<OptionSetValue>("sprk_recordclass").Value.Should().Be((int)RecordedDecisionClass.Judgement);
         // Attribution (uac-r2 condition 6): the acting person resolved server-side, outside the key.
         row.GetAttributeValue<EntityReference>("sprk_confirmedby").Should().Be(new EntityReference("systemuser", Caller));
-        row.GetAttributeValue<EntityReference>("sprk_createdbyperson")?.Id.Should().Be(Caller);
+        // uac-r2 review item 6: the column must be THERE (a null-conditional would skip the check when it is absent).
+        row.GetAttributeValue<EntityReference>("sprk_createdbyperson").Should().NotBeNull("the requester column is written")
+            .And.Subject.As<EntityReference>().Id.Should().Be(Caller);
         record.RecordId.Should().Be(DecisionRecordWriter.DecisionRecordIdOf(IpCloseDecisionKey.IdOf(RightId, Version)));
         row.Id.Should().Be(record.RecordId);
         h.Created.Should().BeEmpty("the record is built for the caller's transaction, never created here");
@@ -201,6 +210,90 @@ public sealed class DecisionRecordWriterIpCloseTests
         (await writer.Invoking(w => w.CommitIpCloseAsync(record, update, default)).Should()
             .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
         h.Org.Verify(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // ── uac-r2 review items 1 and 3: Commit sends only the close's columns and only THIS change's Decision Record ──────────────────
+
+    public static TheoryData<string, object> StrayColumns() => new()
+    {
+        { "sprk_familyid", new EntityReference("sprk_ipfamily", Guid.NewGuid()) }, // a move across a family (and its secure boundary)
+        { "ownerid", new EntityReference("team", Guid.NewGuid()) },
+        { "sprk_issecure", true },
+        { "sprk_approvedbyuserid", new EntityReference("systemuser", Guid.NewGuid()) }, // a stage-change column, but not a close column
+        { "sprk_iprightid", Guid.NewGuid() },                                            // the primary key naming ANOTHER right
+    };
+
+    [Theory]
+    [MemberData(nameof(StrayColumns))]
+    public async Task Commit_RefusesAnyColumnOutsideTheCloseColumns_AndSendsNothing(string column, object value)
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+        update.Target[column] = value;
+
+        var ex = (await writer.Invoking(w => w.CommitIpCloseAsync(record, update, default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which;
+
+        ex.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        ex.Message.Should().Contain(column);
+        h.Org.Verify(o => o.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Commit_AcceptsEveryCloseColumn_AndTheRightsOwnPrimaryKey()
+    {
+        var (h, writer) = World();
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ExecuteTransactionResponse());
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        var update = RightUpdate();
+        foreach (var column in Sprk.Bff.Api.Services.Ip.IpStageChange.NonRoutineCloseColumns)
+            update.Target[column] = null;
+        update.Target["sprk_iprightid"] = RightId;
+
+        await writer.CommitIpCloseAsync(record, update, default);
+
+        h.Org.Verify(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Commit_RefusesARecordWhoseCreateIsNotTheDecisionRecordTable()
+    {
+        var (h, writer) = World();
+        var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        record.Create.LogicalName = "sprk_ipright"; // the entity is mutable: a caller could point the create at another table
+
+        (await writer.Invoking(w => w.CommitIpCloseAsync(record, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        h.Org.Verify(o => o.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Commit_RefusesARecordWhoseIdIsNotTheOneDerivedFromTheUpdatesRightAndVersion()
+    {
+        var (h, writer) = World();
+
+        // Built for another version than the update is conditional on: another change's record.
+        var otherChange = await writer.BuildIpCloseDecisionAsync(Close(version: "999"), default);
+        (await writer.Invoking(w => w.CommitIpCloseAsync(otherChange, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+
+        // The create's id re-pointed after the build.
+        var repointed = await writer.BuildIpCloseDecisionAsync(Close(), default);
+        repointed.Create.Id = Guid.NewGuid();
+        (await writer.Invoking(w => w.CommitIpCloseAsync(repointed, RightUpdate(), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+
+        h.Org.Verify(o => o.ExecuteAsync(It.IsAny<OrganizationRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void TheBuiltRecord_HasNoPublicOrInternalConstructor_SoOnlyItsFactoryMakesOne()
+    {
+        typeof(IpCloseDecisionRecord).GetConstructors(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public
+                                                      | System.Reflection.BindingFlags.NonPublic)
+            .Should().OnlyContain(c => c.IsPrivate, "uac-r2 review item 1: only IpCloseDecisionRecord.Of (IL-pinned to the build) makes one");
     }
 
     // ── The catalog ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

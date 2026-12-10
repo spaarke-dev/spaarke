@@ -80,6 +80,13 @@ public sealed class IpStageChangeNonRoutineCloseTests
         _caller.Rows[$"sprk_ipclosedreason_refs({NotFiled:D})"] = ReasonRow("NOT_FILED", false, Unspecified);
         _caller.Rows[$"sprk_ipclosedreason_refs({Abandoned:D})"] = ReasonRow("ABANDONED", true, NotActive);
 
+        // The real resolver stamps the person who asked (RecordOwnershipResolver.ResolveOwnerAsync: context.RequestedBy -> CreatedByPerson, which
+        // ApplyTo writes as sprk_createdbyperson). The harness's default answer carries no person, so it is echoed here the way the real one does:
+        // the attribution assertion below then proves the column is written from the requester the writer handed over (uac-r2 review item 6).
+        _h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordOwnershipContext, CancellationToken>((c, _) => _h.OwnerAsks.Add(c))
+            .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
+                RecordOwnerResolution.Owned(Guid.NewGuid()) with { CreatedByPerson = c.RequestedBy?.SystemUserId });
         // The writer's world: the right filed under its family (the record's core), the record-type catalog, the resolver's owner.
         _h.Rows[("sprk_ipright", RightId)] = new Entity("sprk_ipright", RightId)
         {
@@ -187,7 +194,9 @@ public sealed class IpStageChangeNonRoutineCloseTests
         create.Target.GetAttributeValue<string>("sprk_actioncode").Should().Be("ip-close-abandoned");
         // Condition 6: the acting person, resolved server-side (WhoAmI as the caller).
         create.Target.GetAttributeValue<EntityReference>("sprk_confirmedby").Should().Be(new EntityReference("systemuser", ActingUser));
-        create.Target.GetAttributeValue<EntityReference>("sprk_createdbyperson")?.Id.Should().Be(ActingUser);
+        // uac-r2 review item 6: the column must be THERE (a null-conditional would skip the check when it is absent).
+        create.Target.GetAttributeValue<EntityReference>("sprk_createdbyperson").Should().NotBeNull("condition 6: the requester column is written")
+            .And.Subject.As<EntityReference>().Id.Should().Be(ActingUser);
         create.Target.Id.Should().Be(DecisionRecordWriter.DecisionRecordIdOf(IpCloseDecisionKey.IdOf(RightId, "7")));
 
         _caller.Patches.Should().BeEmpty("the close is the writer's transaction, not the caller's PATCH");
@@ -358,14 +367,53 @@ public sealed class IpStageChangeNonRoutineCloseTests
         (await Change(AbandonClose)).Should().BeOfType<NoContent>();
         var firstId = _transactions.Single().Requests.OfType<CreateRequest>().Single().Target.Id;
 
-        // The same change again (same right, same version read): the same derived id, which Dataverse refuses (DuplicateRecord).
+        // The same change again (same right, same version read): the same derived id, which Dataverse refuses (DuplicateRecord). A genuine
+        // retry races an attempt that DID commit, so by the time the duplicate comes back the right's version has moved (that commit moved it).
         TransactionFaults(unchecked((int)0x80040237));
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) =>
+            {
+                _transactions.Add((ExecuteTransactionRequest)r);
+                _caller.Rows[$"sprk_iprights({RightId:D})"]["versionnumber"] = Version + 1;
+            })
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, "Test fault"));
         Problem(await Change(AbandonClose), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
 
         _transactions.Should().HaveCount(2);
         _transactions[1].Requests.OfType<CreateRequest>().Single().Target.Id.Should().Be(firstId, "one change derives one record id");
         _h.Created.Should().BeEmpty();
         _h.Org.Verify(o => o.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ADuplicateWhoseReReadCannotAnswer_KeepsThe409()
+    {
+        TransactionFaults(unchecked((int)0x80040237));
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) =>
+            {
+                _transactions.Add((ExecuteTransactionRequest)r);
+                _caller.Faulted.Add($"sprk_iprights({RightId:D})");
+            })
+            .ThrowsAsync(new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, "Test fault"));
+
+        Problem(await Change(AbandonClose), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+    }
+
+    [Fact]
+    public async Task AStrayRecordAtTheDerivedId_WithTheRightUnchanged_Is500CloseBlockedByExistingRecord_NotTheReloadAndRetry409()
+    {
+        // uac-r2 review item 7: a Decision Record that existed before this change (an administrator's, an import's) holds the derived id. The
+        // right's version has NOT moved, so no attempt of this change committed: retrying can never help, and the answer says so.
+        TransactionFaults(unchecked((int)0x80040237));
+
+        var problem = Problem(await Change(AbandonClose), StatusCodes.Status500InternalServerError, IpErrorCodes.CloseBlockedByExistingRecord);
+
+        problem.ProblemDetails.Detail.Should().Contain("existing Decision Record blocks this close").And.Contain("administrator");
+        _transactions.Should().ContainSingle();
+        _caller.Reads.Should().Contain($"sprk_iprights({RightId:D})?$select=versionnumber", "the version is re-read as the caller to tell a stray record from a retry");
+        _caller.Patches.Should().BeEmpty();
+        _h.Created.Should().BeEmpty();
     }
 
     [Fact]

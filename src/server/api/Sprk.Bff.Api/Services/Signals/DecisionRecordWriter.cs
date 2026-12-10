@@ -380,7 +380,36 @@ public sealed record IpCloseDecisionRecordRequest(
 
 /// <summary>A non-routine IP close's Decision Record as built (not created): its derived id, the create's entity, its class, and the
 /// Secure Record Owners team when the owner answer is secure (read back after the commit).</summary>
-public sealed record IpCloseDecisionRecord(Guid RecordId, Entity Create, RecordedDecisionClass RecordClass, Guid? SecureOwnerTeamId);
+/// <remarks>uac-r2 review item 1 (task 023 criterion 4): a class with a PRIVATE constructor, not a positional record, so nothing but
+/// <see cref="Of"/> (called only by <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/>, pinned by <c>IpCloseWriterCallSiteGuardTests</c>)
+/// makes one, and no <c>with</c> expression copies one with another entity. <see cref="DecisionRecordWriter.CommitIpCloseAsync"/> still checks
+/// the create's table and id (the entity itself is mutable).</remarks>
+public sealed class IpCloseDecisionRecord
+{
+    private IpCloseDecisionRecord(Guid recordId, Entity create, RecordedDecisionClass recordClass, Guid? secureOwnerTeamId)
+    {
+        RecordId = recordId;
+        Create = create;
+        RecordClass = recordClass;
+        SecureOwnerTeamId = secureOwnerTeamId;
+    }
+
+    /// <summary>The record's derived primary id (<see cref="DecisionRecordWriter.DecisionRecordIdOf"/> of <see cref="IpCloseDecisionKey"/>).</summary>
+    public Guid RecordId { get; }
+
+    /// <summary>The create's entity (<c>sprk_decisionrecord</c>, <see cref="RecordId"/>).</summary>
+    public Entity Create { get; }
+
+    /// <summary>The record's class.</summary>
+    public RecordedDecisionClass RecordClass { get; }
+
+    /// <summary>The Secure Record Owners team when the owner answer is secure; null otherwise.</summary>
+    public Guid? SecureOwnerTeamId { get; }
+
+    /// <summary>The one factory: called only by <see cref="DecisionRecordWriter.BuildIpCloseDecisionAsync"/> (IL-pinned).</summary>
+    internal static IpCloseDecisionRecord Of(Guid recordId, Entity create, RecordedDecisionClass recordClass, Guid? secureOwnerTeamId) =>
+        new(recordId, create, recordClass, secureOwnerTeamId);
+}
 
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
@@ -2417,7 +2446,7 @@ public sealed class DecisionRecordWriter
 
             var recordId = DecisionRecordIdOf(key);
             entity.Id = recordId;
-            return new IpCloseDecisionRecord(recordId, entity, plan.Class, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
+            return IpCloseDecisionRecord.Of(recordId, entity, plan.Class, owner.Resolution.IsSecureOwner ? owner.Resolution.OwningTeamId : null);
         }
         catch (DecisionRecordRefusedException ex)
         {
@@ -2448,6 +2477,26 @@ public sealed class DecisionRecordWriter
                 "An IP close is written only with a version-conditional update of the IP right; nothing was written.");
         }
 
+        // uac-r2 review item 3 (K1): the writer holds a Global grant on sprk_ipright, so the update may carry the close's columns only (never
+        // sprk_familyid, an owner or a secure column): IpStageChange.NonRoutineCloseColumns, plus the right's own primary key naming this right.
+        var stray = IpCloseStrayAttributes(rightUpdate.Target);
+        if (rightUpdate.Target.Id == Guid.Empty || stray.Count > 0)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                $"An IP close sets only the close's columns ({string.Join(", ", stray)} is not one); nothing was written.");
+        }
+
+        // uac-r2 review item 1 (F4): the transaction's create is THE Decision Record of THIS change: the Decision Record table, at the id derived
+        // from the right and the version the update is conditional on (so it cannot be another table's row or another change's record).
+        var expectedId = DecisionRecordIdOf(IpCloseDecisionKey.IdOf(rightUpdate.Target.Id, rightUpdate.Target.RowVersion));
+        if (record.Create is not { LogicalName: Table } || record.Create.Id != expectedId || record.RecordId != expectedId)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.ReviewInvalid,
+                "An IP close creates only its own Decision Record (the Decision Record table, at the id derived from the right and its version); nothing was written.");
+        }
+
         try
         {
             await _writerClient.ExecuteTransactionAsync([rightUpdate, new CreateRequest { Target = record.Create }], ct).ConfigureAwait(false);
@@ -2475,6 +2524,26 @@ public sealed class DecisionRecordWriter
         }
 
         _logger.LogInformation("Decision Record {RecordId} written with the close of IP right {RightId}.", record.RecordId, rightUpdate.Target.Id);
+    }
+
+    /// <summary>The right's primary key column: allowed on the close's update only when it names the update's own right.</summary>
+    private const string IpRightPrimaryKey = "sprk_iprightid";
+
+    /// <summary>uac-r2 review item 3: the attributes of <paramref name="right"/> outside <see cref="Ip.IpStageChange.NonRoutineCloseColumns"/>
+    /// (the primary key is allowed only when it equals the target's id). Empty when the update is the close's own column set.</summary>
+    internal static IReadOnlyList<string> IpCloseStrayAttributes(Entity right)
+    {
+        var stray = new List<string>();
+        foreach (var (column, value) in right.Attributes)
+        {
+            if (Ip.IpStageChange.NonRoutineCloseColumns.Contains(column, StringComparer.Ordinal))
+                continue;
+            if (string.Equals(column, IpRightPrimaryKey, StringComparison.Ordinal) && value is Guid id && id == right.Id)
+                continue;
+            stray.Add(column);
+        }
+
+        return stray;
     }
 
     /// <summary>Dataverse's ConcurrencyVersionMismatch fault (<c>0x80060882</c>): a version-conditional update of a row that changed.</summary>

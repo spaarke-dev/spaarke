@@ -391,6 +391,20 @@ internal static class IpStageChange
         catch (DecisionRecordRefusedException ex)
         {
             logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused at the close transaction: {Reason} (traceId={TraceId})", id, ex.Reason, traceId);
+
+            // uac-r2 review item 7: the derived id is taken. When the right's version has NOT moved since this request read it, no attempt of
+            // this change committed (a commit moves the version), so a record that was already there (an administrator's, an import's) holds
+            // the id and blocks this close for good: retrying cannot help. A moved version (or a re-read that did not answer) keeps the 409.
+            if (ex.Reason == DecisionRecordRefusalReason.IpCloseAlreadyRecorded
+                && await VersionUnmovedAsync(id, stored.Version, user, ct).ConfigureAwait(false))
+            {
+                logger.LogError("[IP-STAGE-CHANGE] {Id}: Decision Record {RecordId} already exists while the right is unchanged; the close is blocked "
+                    + "until an administrator resolves it (traceId={TraceId})", id, record.RecordId, traceId);
+                return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CloseBlockedByExistingRecord,
+                    "An existing Decision Record blocks this close, so nothing was changed. Retrying will not help: ask an administrator to resolve it.",
+                    traceId);
+            }
+
             return ex.Reason switch
             {
                 DecisionRecordRefusalReason.IpCloseRightChanged or DecisionRecordRefusalReason.IpCloseAlreadyRecorded =>
@@ -454,6 +468,22 @@ internal static class IpStageChange
 
         logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: the caller lacks a right the close needs; nothing was changed (traceId={TraceId})", rightId, traceId);
         return IpKeyFieldChange.CallerFailure(new DataverseUserResponse { IsSuccess = false, StatusCode = StatusCodes.Status403Forbidden, ErrorCode = RecordCreationRefusal.DeniedCode }, traceId);
+    }
+
+    /// <summary>uac-r2 review item 7: whether the right's version, re-read AS THE CALLER, is still <paramref name="readVersion"/>. False when it
+    /// moved or the re-read did not answer (the caller then gets the ordinary 409, as before).</summary>
+    private static async Task<bool> VersionUnmovedAsync(Guid id, long readVersion, IDataverseUserClient user, CancellationToken ct)
+    {
+        try
+        {
+            var now = await user.GetAsync($"sprk_iprights({id:D})?$select=versionnumber", ct).ConfigureAwait(false);
+            return now is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } nowRow }
+                   && IpKeyFieldChange.VersionOf(nowRow) == readVersion;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>
