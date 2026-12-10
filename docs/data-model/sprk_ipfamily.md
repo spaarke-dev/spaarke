@@ -55,7 +55,7 @@ Columns written only by the BFF are marked **BFF**. Required levels: only the pr
 | Access Permission | `sprk_accesspermission` | Choice (global `sprk_accesspermission`, default Standard) | BFF | Standard, Limited, Restricted |
 | Security Business Unit | `sprk_securitybu` | Lookup to `businessunit` | BFF | Business unit holding a secure record |
 
-Not present yet: `sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`). That table does not exist in dev, so the column is a later column-only change recorded in `projects/spaarke-ip-module-r1/notes/defer-issues.md`; `scripts/Set-IpRecordSchema.ps1` adds it on a re-run once the table exists.
+`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`, RemoveLink, hidden from the batch's Related menu) was added to dev on 2026-12-10 by the `-Apply` re-run of task 050, because onboarding's table now exists there (`projects/spaarke-ip-module-r1/notes/defer-issues.md` DEF-1).
 
 ## Standing renewal instruction (design 9.4, Helios review R-07)
 

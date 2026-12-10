@@ -188,6 +188,9 @@ function Get-RightColumns {
         Dt 'sprk_expirydate' 'sprk_ExpiryDate' 'Expiry Date' 'Current-term expiry: the asset date the next renewal anchors on.'
         Dt 'sprk_nextrenewaldate' 'sprk_NextRenewalDate' 'Next Renewal Date' 'Engine output only: written by the BFF from the rules engine CycleSchedule, never by a user.'
         Dt 'sprk_designationdate' 'sprk_DesignationDate' 'Designation Date' 'Madrid or Hague designation date; a subsequent designation carries its later date.'
+        # Fact contract 1.4.0 (2026-12-08, task 050 criterion 8): two dates the rules engine's migrated drafts read; no other column holds either.
+        Dt 'sprk_allowancedate' 'sprk_AllowanceDate' 'Allowance Date' 'Date the office allowed the application (US notice of allowance, or the equivalent): the date later deadlines such as the issue fee are counted from. Optional.'
+        Dt 'sprk_nationalphaseentrydate' 'sprk_NationalPhaseEntryDate' 'National Phase Entry Date' 'Date a PCT application entered the national or regional phase at this office. Optional; set on the national-phase right.'
         # Status (design 5.5.5)
         G 'sprk_lifecycle' 'sprk_Lifecycle' 'Lifecycle' 'sprk_iplifecycle' 'Planned, Pending, In force or Closed. Derived from the stage; written only by the BFF.'
         L 'sprk_stageid' 'sprk_StageId' 'Stage' 'sprk_ipstage_ref' 'The stage (reference data); the lifecycle is derived from it.' -Delete 'Restrict'

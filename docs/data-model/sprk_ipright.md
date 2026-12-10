@@ -91,6 +91,8 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | Expiry Date | `sprk_expirydate` | Current-term expiry: the asset date the next renewal anchors on |
 | Next Renewal Date | `sprk_nextrenewaldate` | **Engine output only**, written by the BFF from `CycleSchedule` |
 | Designation Date | `sprk_designationdate` | Madrid or Hague designation; a subsequent designation carries its later date |
+| Allowance Date | `sprk_allowancedate` | Date the office allowed the application (US notice of allowance or equivalent); later deadlines count from it. Optional. Added by task 050 (fact contract 1.4.0, design 11): the rules engine reads it and no other column holds it |
+| National Phase Entry Date | `sprk_nationalphaseentrydate` | Date a PCT application entered the national or regional phase at this office; set on the national-phase right. Optional. Added by task 050 (fact contract 1.4.0, design 11) |
 
 ### Status (design 5.5.5)
 
@@ -161,7 +163,7 @@ No per-period instruction table exists.
 | Access Permission | `sprk_accesspermission` | Choice (global `sprk_accesspermission`, default Standard) | |
 | Security Business Unit | `sprk_securitybu` | Lookup to `businessunit` | |
 
-`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`) is **not yet present**: the table does not exist in dev. See `projects/spaarke-ip-module-r1/notes/defer-issues.md`; re-running the script adds it once the table exists.
+`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`, RemoveLink, hidden from the batch's Related menu) was added to dev on 2026-12-10 by the `-Apply` re-run of task 050, because onboarding's table now exists there (`projects/spaarke-ip-module-r1/notes/defer-issues.md` DEF-1).
 
 ## Choices
 
@@ -209,7 +211,7 @@ The right (and the family) is a regarding target: an event or communication is f
 - Create rules, filing-type validity, identity and number writes, lifecycle derivation: BFF (tasks 021 to 024).
 - Family restamp on a move, ethical walls, external grants, and **field-level security on the access columns**: tasks 030 and 031. Task 012 creates the columns only.
 - Typed regarding and related lookups on events, communications, To Dos, memos, analyses and documents (the right as a target): task 015, section "Regarding: the right and the family as targets" above. BFF wiring (`RegardingLookupMap` copies, `IncomingAssociationResolver`, `CoreAncestorResolver`, `DocumentLinkFields`): tasks 021, 030 and 032.
-- Links, classes, design items, inventors and ownership: tasks 013, 014, 050.
+- Links, classes, design items, inventors and ownership: tasks 013, 014, 050 ([sprk_iptrademarkclass.md](sprk_iptrademarkclass.md), [sprk_ipdesignitem.md](sprk_ipdesignitem.md)).
 - Forms and views: task 040.
 
 ## Related
