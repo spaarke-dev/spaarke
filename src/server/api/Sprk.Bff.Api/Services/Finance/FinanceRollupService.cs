@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// <c>CallerRecordAccessProbe</c> precedent (task 130: the recalculate routes' post-check 404 and
 /// SignalReevaluationJob's logged roll-up fault are tested through it).
 /// <para>Task 165b-4: counted and pending spend come from the shared readers in <see cref="FinanceBaseValues"/>
-/// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, <see cref="FinanceBaseValues.ReadPendingSpendAsync"/>), the same ones the
+/// (<see cref="FinanceBaseValues.ReadCountedInvoicesAsync"/>, <see cref="FinanceBaseValues.ReadPendingAsync"/>, which also gives the pending invoice count), the same ones the
 /// Signal evaluator and the finance tool use, so they decide only from server-written sources and cannot disagree. Every read goes through
 /// the application identity's <see cref="IGenericEntityService"/> (the same connection the earlier <c>ServiceClient</c> unwrap reached).</para>
 /// </remarks>
