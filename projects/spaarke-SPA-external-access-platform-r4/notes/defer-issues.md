@@ -706,7 +706,7 @@ Status: **Done** in code — owner chose A; uac-r2 ruled it acceptable with cond
 
 **Fix.** The list's `canDelete` must apply the same check as the delete route (every root the document is filed under, not only the request). uac-r2 (2026-12-05): belongs with #3433 (D-52, per-row document canDelete); whoever takes #3433 owns it, uac-r2 gates. About 2 hours plus a BFF deploy. Issue: https://github.com/spaarke-dev/spaarke/issues/3744 (board Type=Bug).
 
-**Status: Done in code (2026-12-07), not yet deployed.**
+**Status: Done and deployed to dev.** BFF candidate 66 (`5e9f2c610c`, uac-r2 gate passed 2026-12-08); portal deploy of master `604e525e59` on 2026-12-11 05:50 UTC (run 48723492224).
 - PR #3854 merged as bbc9e42040; issue #3744 closed. Two Opus adversarial reviews and the uac-r2 gate (no findings).
 - Document lists (project, matter, WA, SR), event lists and `GET /events/{id}` answer a per-row `canDelete` from the delete route's own decision (`DeleteOwnRowDecisionAsync`), including for a narrower #3154 principal. The SPA offers Delete only on `canDelete === true`.
 - Deploy: in uac-r2's next dev candidate, on the owner's go; BFF before SPA.
@@ -731,4 +731,4 @@ So each tab takes about 2.8–3.5 s. Going back to a tab already visited repeats
 
 Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).
 
-**Status: Done in code (2026-12-07), not yet deployed.** PR #3826 merged as 4c916ceaff. The SPA's grid client caches grid configuration records and entity metadata per session and per backend key (failed reads are not cached; cleared on sign-out). Next: an SPA deploy on the owner's go, then re-time the tabs.
+**Status: Done and deployed to dev.** BFF candidate 66 (`5e9f2c610c`, uac-r2 gate passed 2026-12-08); portal deploy of master `604e525e59` on 2026-12-11 05:50 UTC (run 48723492224). PR #3826 merged as 4c916ceaff. The SPA's grid client caches grid configuration records and entity metadata per session and per backend key (failed reads are not cached; cleared on sign-out). Next: an SPA deploy on the owner's go, then re-time the tabs.
