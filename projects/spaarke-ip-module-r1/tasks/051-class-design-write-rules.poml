@@ -4,7 +4,7 @@
     <title>Class and design item write rules; single-class and single-design refusal (FR-12)</title>
     <phase>2 Trademarks and designs (write path)</phase>
     <gate>050 and 022 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Implements BFF write-path rules (.cs) with unit tests.</rigor-reason>
     <model-tier>sonnet</model-tier>

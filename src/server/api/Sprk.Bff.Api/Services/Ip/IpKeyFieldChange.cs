@@ -478,7 +478,7 @@ internal static class IpKeyFieldChange
     {
         async Task<JsonElement[]?> ListAsync(string entitySet, string select)
         {
-            var answer = await user.GetAsync($"{entitySet}?$select={select}&$filter=_sprk_rightid_value eq {rightId:D}", ct).ConfigureAwait(false);
+            var answer = await user.GetAsync($"{entitySet}?$select={select}&$filter=_{IpClassDesignRules.RightColumn}_value eq {rightId:D}", ct).ConfigureAwait(false);
             return answer is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } body }
                    && body.TryGetProperty("value", out var rows) && rows.ValueKind == JsonValueKind.Array
                    && !body.TryGetProperty("@odata.nextLink", out _)
@@ -486,8 +486,8 @@ internal static class IpKeyFieldChange
                 : null;
         }
 
-        var classes = await ListAsync("sprk_iptrademarkclasses", "sprk_iptrademarkclassid,sprk_filingbasis").ConfigureAwait(false);
-        var designs = await ListAsync("sprk_ipdesignitems", "sprk_ipdesignitemid").ConfigureAwait(false);
+        var classes = await ListAsync(IpClassDesignRules.ClassEntitySet, $"sprk_iptrademarkclassid,{IpClassDesignRules.FilingBasisColumn}").ConfigureAwait(false);
+        var designs = await ListAsync(IpClassDesignRules.DesignItemEntitySet, "sprk_ipdesignitemid").ConfigureAwait(false);
         if (classes is null || designs is null)
         {
             return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
@@ -511,7 +511,7 @@ internal static class IpKeyFieldChange
         }
 
         var bases = classes
-            .Select(c => c.TryGetProperty("sprk_filingbasis", out var basis) && basis.ValueKind == JsonValueKind.Number && basis.TryGetInt64(out var value)
+            .Select(c => c.TryGetProperty(IpClassDesignRules.FilingBasisColumn, out var basis) && basis.ValueKind == JsonValueKind.Number && basis.TryGetInt64(out var value)
                 ? (long?)value
                 : null)
             .ToList();
