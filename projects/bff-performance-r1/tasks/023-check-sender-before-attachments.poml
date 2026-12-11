@@ -4,7 +4,7 @@
     <title>Refuse an unapproved sender before downloading the send's attachments</title>
     <phase>2 Send tail</phase>
     <gate>after 022 (live on dev candidate 77)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF .cs on the send path (bff-api) and adds tests</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -81,5 +81,6 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
-  <notes></notes>
+  <notes>Done 2026-12-11. Sender and daily-limit checks now run before the attachment download in the shared-mailbox email send; two tests fail before and pass after; publish-size delta -14 bytes (185 files both sides). Details and the out-of-scope user-mode finding: notes/task-023-notes.md.
+rework: none task 023</notes>
 </task>
