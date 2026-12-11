@@ -118,7 +118,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | K3: rare (a service request is filed directly under a matter); not a regression |
 | **Owner task** | Follow-up (a decide-only mode on RecordCreationService) |
 | **Failure** | `PreflightAsync` asks through `OwnedChildWrite.OwnershipOf` (no pair parent, intermediates or stamp). The service can then refuse at step 7 or 10 after the decision is committed, so the decision is recorded with no service request |
-| **Status** | Merged 2026-12-11 (owner "merge when green"): PR #4132 at 0354481006; #2484 closed. Not yet live: BFF via a uac-r2 candidate. Was: branch `fix/di-010-inquiry-decide-only` (f8a591e590 + review round 50553b2237). `RecordCreationService.DecideOnlyAsync` (steps 1–10, no write); the preflight calls it. Review round also fixed a resume preflight that re-checked the landed create and Upstream 429/503/504 read as a permanent no. The to-do / assign-work twin is DI-066 (#4131). Open until merged (owner go) and deployed via a uac-r2 candidate. |
+| **Status** | Merged 2026-12-11 (owner "merge when green"): PR #4132 at 0354481006; #2484 closed. In candidate 79 (uac-r2 gate review OK). Gate K1 (a resume did not re-ask the caller's AppendTo before the app-only communication write): PR #4152 (53a8b952a9), accepted by uac-r2 on a scoped check, merge on the owner's go, then the candidate after 79. K3 filed as DI-067 (#4147). Was: branch `fix/di-010-inquiry-decide-only` (f8a591e590 + review round 50553b2237). `RecordCreationService.DecideOnlyAsync` (steps 1–10, no write); the preflight calls it. Review round also fixed a resume preflight that re-checked the landed create and Upstream 429/503/504 read as a permanent no. The to-do / assign-work twin is DI-066 (#4131). Open until merged (owner go) and deployed via a uac-r2 candidate. |
 
 ## DI-011 — An unregistered owned table is refused only after the chat user confirms
 
@@ -673,3 +673,14 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Failure** | `ChildCreateExecutorBase.PreflightAsync` asks Create, AppendTo on the core record and the contact, and `ExtendColumnsAsync` only; the create behind `WriteAsync` also decides the typed regarding bind (`FileUnderAsync`), column policy, pre-write rules, owner (step 7), secure-root plan and stamp. The preflight can pass where the create refuses: an earlier step of the same decision stands, no Decision Record, failure stored. A 503/500 with nothing written is stored as "may have been applied" (`DecisionExec.FromReply`). |
 | **Fix** | As DI-010: the preflight calls `RecordCreationService.DecideOnlyAsync` with the payload `WriteAsync` sends; map a check-fault 503 to a temporary refusal. |
 | **Status** | Filed 2026-12-11, handed off; reported to the owner. |
+
+## DI-067 — UpdateRelatedButton PCF cannot push (no targetEntity, no token, wrong response fields)
+
+| Field | Value |
+|---|---|
+| **Found** | 2026-12-11, uac-r2 gate review of #4127 (K3) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4147 |
+| **Class** | Pre-existing; no live reach (registered on dev, on no form, not in any source-controlled ribbon or form) |
+| **Failure** | `UpdateRelatedButtonApp.tsx` (~150-190) and `sprk_updaterelated_commands.js` send no `targetEntity` (400) and no bearer token, read `updatedRecords`/`failedRecords` (not in the response) and ignore `notAttemptedChildIds`. |
+| **Fix** | Owner choice: delete both as superseded by the Record Family panel (recommended; removing the dev registration is a deletion and needs the owner's OK), or rewire to `authenticatedFetch` and the real response. |
+| **Status** | Filed 2026-12-11; reported to the owner. |
