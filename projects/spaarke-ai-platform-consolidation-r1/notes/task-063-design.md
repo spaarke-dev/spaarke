@@ -363,3 +363,10 @@ Intake agrees the §2 boundary and the §5 pure-delegation rule.
      - on an idempotency-key replay, return the same run and start nothing;
      - write `TriggerSource=Person` and `TriggeredBy` = the caller.
    - mcp-r2 is told before any PR changes `RunPlaybookTool`, its tests or the MCP ledger.
+## 11. Owner decisions (2026-12-11), binding on 063
+
+1. **Generic runs use their own job string,** `"DurableRun"`, on job type 7. Intake's `"IntakeRun"` payload rules stay untouched.
+2. **A durable run that no person started** (Schedule, AppOnly or System) can be cancelled by admins only, through the SystemAdmin policy. Person runs stay starter-only.
+3. **The core sets no deadline on waits for external jobs.** Each workflow and its dispatcher own their own deadline, as intake's do today.
+4. **Run output files** are kept for 90 days, with a cap of 50 MB per run (063k).
+5. **contracts-r2's two-step review runs:** contracts-r2 builds its run steps on the core directly wherever its timing allows. Anything it has already shipped on its own mechanism moves onto the core in 063l. The owner's words: "Yes, build on the core where possible".
