@@ -52,3 +52,15 @@ POML `<escalation>`: "If the admin marker requires a security role change, STOP,
 5. **Seeding.** DK-SETTINGS may already exist from H12b (task 304; fixed ids `f9fef3b6-bc7b-55f6-a4de-15d0988ed373` / `69164621-23d0-5508-a764-03766cce15ff`). Find it by code (domain Docketing) and never create a second one.
 
 rework: none task 418 (escalated before implementation)
+
+## Owner decision (2026-12-11)
+
+- **Option A, with a NEW role (B3).** A docketing administrator is a platform admin (`SystemAdmin` policy: Admin or SystemAdmin app role) who also holds `prvReadsprk_rulesimulation`. That privilege is asked of Dataverse as the caller, in the billing shape: NotHeld gives 403; Faulted gives 403 `system_failure`.
+- **The role:** a new security role, **Docketing administrator**, in the SpaarkeMaster source. It carries Organization-depth Read on `sprk_rulesimulation` and nothing else docketing-specific. No other role gets any privilege on `sprk_rulesimulation`.
+  - **Task 700:** create the role on DEV and in SpaarkeMaster, then assign it.
+  - **Task 701:** smoke-test 403 for a platform admin without the role, and 200 with it.
+- **Defaults, applied (the owner was told and did not object):**
+  - an impact preview is valid for 30 minutes (a constant);
+  - gate overrides follow `GatePolicy.Rank` (Auto 0, Draft 1, Confirm 2, Manual 3), so lowering Confirm to Draft is a 400;
+  - the `settings.schema.json` description is fixed in the same PR.
+- **418 is startable.** It re-runs with these decisions and points 1–5 above.
