@@ -774,6 +774,41 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         fault.Message.Should().NotContain(user.ToString("D")).And.Contain("systemusers({id})");
     }
 
+    [Theory]
+    [InlineData("https://elsewhere.example.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("http://spaarke-acme.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2")]
+    public async Task P3_ANextLinkOnAnotherSchemeOrHost_Throws_AndIsNeverRequested(string nextLink)
+    {
+        var http = new Recorder().Respond(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "Finance", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+            ["@odata.nextLink"] = nextLink,
+        }));
+
+        var read = () => Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        http.Requests.Should().ContainSingle("the token is never sent to the other host");
+    }
+
+    [Fact]
+    public async Task P3_ANextLinkOnTheSameHost_IsFollowed()
+    {
+        var calls = 0;
+        var http = new Recorder().Respond(_ => ++calls == 1
+            ? Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "A", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+                ["@odata.nextLink"] = "https://SPAARKE-ACME.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2",
+            })
+            : Json(new { value = new[] { new { teamid = Guid.NewGuid(), name = "B", teamtype = 3, isdefault = false, _businessunitid_value = Unit } } }));
+
+        var teams = await Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        teams.Select(t => t.Name).Should().Equal("A", "B");
+        http.Requests.Should().HaveCount(2);
+    }
+
     // ------------------------------------------------------------ helpers
 
     private static SecureRecordSetupWebApi Api(Recorder http)

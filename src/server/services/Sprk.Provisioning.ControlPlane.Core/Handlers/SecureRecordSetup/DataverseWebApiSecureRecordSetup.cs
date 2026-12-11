@@ -971,6 +971,14 @@ internal sealed class SecureRecordSetupWebApi
             next = document.RootElement.TryGetProperty("@odata.nextLink", out var link) && link.ValueKind == JsonValueKind.String
                 ? new Uri(link.GetString()!)
                 : null;
+            if (next is not null && !string.Equals(next.GetLeftPart(UriPartial.Authority), _envUri.GetLeftPart(UriPartial.Authority),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                // P3 review H2 (as DataverseWebApiGuestSystemUserStore): the token is sent with every page — never to another
+                // scheme or host. Fail closed: a partial list is never returned.
+                throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
+                    $"{what}: the next page is on another scheme or host — refusing to read on.");
+            }
         }
         return all;
     }
