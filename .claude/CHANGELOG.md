@@ -7,6 +7,13 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-11 — Dev machine cleanup; publish-size copies go in one folder and are deleted
+
+C: reached 22 GB free on 2026-12-10 (finished worktrees and publish-size scratch copies).
+
+- **`constraints/azure-deployment.md`** "BFF Publish-Size Per-Task Verification Rule" and **`rules/bff-hygiene.md`** item 4: both sides are built under `C:\tmp\pubsize\<id>` and removed after measuring, in a copy-paste block with `finally` cleanup.
+- **New `scripts/worktree/Clean-DevMachine.ps1`** (`-WhatIf`): finished worktrees anywhere and idle scratch folders. Controls: `tests/scripts/Clean-DevMachine.Tests.ps1` in CI `agent-guard-tests`.
+
 ###### 2026-12-09 — Hook: refuse workspace-mode `dotnet format` (orphaned BuildHosts)
 
 The system monitor found three orphaned dotnet-format BuildHosts on one day (five on 2026-11-26). Session transcripts showed the cause: sub-agents checking formatting with `dotnet format <csproj> --verify-no-changes`, whose BuildHost outlives a run that is cut off. Root `CLAUDE.md` +111 bytes, no new lines.
