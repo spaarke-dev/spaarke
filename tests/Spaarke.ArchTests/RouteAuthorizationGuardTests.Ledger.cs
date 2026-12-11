@@ -188,6 +188,9 @@ public partial class RouteAuthorizationGuardTests
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
         new GovernedFile("Api/Rules/RulesStoreEndpoints.cs", Scope.GroupGated,
             "/api/rules/releases* — rules release import and the applied release's manifest row, SystemAdmin on each route (spaarke-rules-engine-r1 task 210, FR-13)."),
+        new GovernedFile("Api/Rules/RulesProvenanceEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{id}/provenance (the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
+            + "(SystemAdmin; per-reader counts, aggregate only) under the /api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -1393,7 +1396,10 @@ public partial class RouteAuthorizationGuardTests
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
     // files are empty stubs (no route) and join the census only when their task registers one.
-    private const int ExpectedEndpointFileCount = 163;
+    // 163 -> 164 (2026-12-11, spaarke-rules-engine-r1 task 419, FR-27). Net +1: Api/Rules/RulesProvenanceEndpoints.cs ADDED --
+    // GET /api/rules/tasks/{id}/provenance (AddRecordRouteAccessAuthorizationFilter("read", "sprk_events", "id")) and GET /api/rules/reports/by-version
+    // (RequireAuthorization("SystemAdmin")) under the /api/rules group. Classified by GovernedFiles; the report route is credited by AdminOnlyRoutes below.
+    private const int ExpectedEndpointFileCount = 164;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -2014,6 +2020,14 @@ public partial class RouteAuthorizationGuardTests
             {
                 "POST /api/rules/releases",
                 "GET /api/rules/releases/current",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesProvenanceEndpoints.cs", SystemAdminPolicy,
+            "The by-version report (how many Tasks each rule version created and how many are open): aggregate counts only, no Task id or text, read as the caller "
+            + "through the caller's own Dataverse context so a Task the reader cannot read is not counted (spaarke-rules-engine-r1 task 419, FR-27; task 418 later adds the "
+            + "docketing-admin marker). 401/403 proven by tests/integration/auth/Rules/ProvenanceAuthTests.cs. The provenance route beside it is credited by the record-route filter.",
+            new[]
+            {
+                "GET /api/rules/reports/by-version",
             }),
         new AdminOnlyGroup("Api/Platform/KeylessProofEndpoints.cs", KeylessProofRole,
             "PROVISIONING AUTOMATION behind the Provisioning.KeylessProof application role (no user acts): L2's acceptance gate "
