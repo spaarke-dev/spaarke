@@ -111,6 +111,14 @@ public record PushFieldMappingsResponse
     /// for the caller. They are not previewed, and an apply refuses them per id; the client says they will not be updated.
     /// </summary>
     public Guid[]? RefusedChildIds { get; init; }
+
+    /// <summary>
+    /// DI-045 (#2098), apply only: the children the push stopped before, because of the request time budget. None of them was
+    /// written, and none had a per-child step run; send them again as <c>childIds</c> to continue. Null when every child was
+    /// attempted. <see cref="TotalRecords"/>, <see cref="UpdatedCount"/>, <see cref="FailedCount"/> and <see cref="SkippedCount"/>
+    /// count only the attempted children, and <see cref="Success"/> keeps its meaning over them.
+    /// </summary>
+    public Guid[]? NotAttemptedChildIds { get; init; }
 }
 
 /// <summary>
