@@ -4,7 +4,7 @@
     <title>Schema: sprk_iprenewal (next period only, no rule columns), renewal form, subgrid and views (FR-21)</title>
     <phase>3 Renewals (schema)</phase>
     <gate>050 and 040 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>New Dataverse table via script, MDA form and docs; no BFF code.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -98,6 +98,8 @@
     <criterion testable="true">Secure-root plumbing (uac-r2 condition §3a, notes/engine-identity-uac-r2-conditions-2026-12.md): when sprk_iprenewal is created it joins SecureChildLineage.Children (under the right), config/secure-record-owner-role.json and the census ChildTables in the same change set; SecureFamilyConsistencyTests pass; the diff goes to uac-r2 for review.</criterion>
     <criterion testable="true">IP roles (task 014): after this task's tables exist, re-run `pwsh scripts/Set-IpPartySchema.ps1 -ApplyRoles -IpUserRoleName "Spaarke IP User" -IpAdministratorRoleName "Spaarke IP Administrator"` and `-Verify`; the privilege lines for this task's tables move from NOT YET to OK.</criterion>
   </acceptance-criteria>
+
+  <notes>Completed in code 2026-12-11 on branch ip-r1/task-060 (worktree C:\wt\ip060) with NO DEV write: the script, its Pester suite, the data-model doc, the secure-root plumbing, the renewal form, subgrid, views and sub areas (additive in Deploy-IpMatterManagementUi.ps1) and the form library. The live steps (Set-IpRenewalSchema.ps1 -Apply, -Verify and -Probe; the IP roles re-run; the Secure Record Owner grant; Deploy-IpMatterManagementUi.ps1 -Apply and -Verify) need the owner's OK: see projects/spaarke-ip-module-r1/notes/task-060-notes.md. Acceptance criteria are met in code and tests; the ones that read live DEV state are proven only after those steps.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
