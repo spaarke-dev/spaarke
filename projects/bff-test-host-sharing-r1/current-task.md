@@ -23,9 +23,11 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 ✅ (#4034). Task 010 ✅ — owner approved the pilot 2026-12-10 (notes/decisions.md); PR #4041 ready to merge (coordinator merges
-when green; only failure = known Dependencies audit #4006). OfficeVersionSaveCaptureHost moved to its own file for word-add-in-r1.
-Open: (1) tell word-add-in-r1 (local_62e28201-4f49-4c5e-91f9-82416244d8c4) when #4041 merges — they convert task 155 tests on top;
-(2) after #4041 merges: tasks 011–014 (Phase 1, per TASK-INDEX parallel groups), each own worktree+PR from master;
-(3) #3987 overlap: whichever lands second resolves. Task 060 not before 2026-12-16.
+## Parallel Execution / active step (checkpoint 2026-12-10, Phase 1 tasks 011–014 done)
+Done: Phase 0 #4034; pilot 010 #4041; 013 #4092 (9e61cabcb1); 014 #4093 (592c1adb72); 012 #4094 (1be9e35eb9); 011 #4095 (91a29d2b33).
+All merged on the owner's 'Yes, merge them' (2026-12-10). Phase 1 totals for 011–014: hosts 188 -> 33, same tests, leak checks IDENTICAL.
+Owner decision 2026-12-10: optional override slots allowed (conversion-procedure §2, decisions.md); reference OfficeVersionSaveOptionalSwapsHost.
+Follow-ups recorded: task 032 owns the OfficeAttachmentSaveNamingTests identity-route ratchet entry (convert, remove, budget 2 -> 1);
+task 023 must reset the virtual EmailFiling property (added by #3987) on the base Office factories.
+Next: the next 🔲 in TASK-INDEX (Phase 1 close-out / host-budget rows from notes/host-budget/010–014.md), task 060 not before 2026-12-16.
+
