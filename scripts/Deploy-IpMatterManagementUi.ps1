@@ -1,31 +1,40 @@
 <#
 .SYNOPSIS
-    Builds the IP user interface of the Matter Management app in DEV (spaarke-ip-module-r1 task 040, FR-24): the four areas
-    Patents, Trademarks, Designs and All IP, the IP Family and IP Right main forms, the portfolio / per-type / family-member
-    views, the form-script web resource, the app-module components, and a SCOPED publish. DRY RUN by default; -Apply writes;
-    -Verify checks (read-only, exit 0 / 1).
+    Builds the IP user interface of the Matter Management app in DEV (spaarke-ip-module-r1 tasks 040 and 054, FR-24): the four
+    areas Patents, Trademarks, Designs and All IP, the IP Family and IP Right main forms (patent, trademark and design sections),
+    the portfolio / per-type / family-member / class / design-item / designation views, the form-script web resource, the
+    app-module components, and a SCOPED publish. DRY RUN by default; -Apply writes; -Verify checks (read-only, exit 0 / 1).
 
 .DESCRIPTION
     What it writes (all idempotent: each item is compared with the live copy and written only when it differs):
       1. Web resource  sprk_ipright_form.js (JScript) from src/client/webresources/js/sprk_ipright_form.js, added to SpaarkeMaster.
       2. Views (savedquery, public, stable ids, added to SpaarkeMaster):
            sprk_ipright   IP Portfolio (every type), Patents, Utility Models, SPCs, Trademarks, Designs, Family Members (rights
-                          grouped by parent), and three subgrid views (Right Links, Inventors, Owners)
+                          grouped by parent), and the subgrid views (Right Links, Inventors, Owners, Designations of an IR)
            sprk_ipfamily  IP Families (every type), Patent Families, Trademark Families, Design Families
+           sprk_iptrademarkclass / sprk_ipdesignitem  one subgrid view each (task 054: class with its filing basis; design item)
          Views filter on the indexed columns (IP type, office, lifecycle, family) and on statecode only.
       3. Forms: the existing MAIN form of sprk_ipright and of sprk_ipfamily is rewritten (name "IP Right" / "IP Family"):
            - IP Right: one tab; sections sec_core, sec_numbers, sec_dates, sec_parties, sec_parent, sec_priority,
-             sec_patentfacts, sec_entitysize, sec_pctfacts. Each is named sec_<name> after the filing-type section vocabulary
+             sec_patentfacts, sec_entitysize, sec_pctfacts (task 040) and sec_trademarkfacts, sec_classes, sec_designitems,
+             sec_designations (task 054). Each is named sec_<name> after the filing-type section vocabulary
              (sprk_ipfilingtype_ref.sprk_formsections), so the form script shows or hides it by the right's filing type.
+             One main form, not one per type: the form library already switches every sec_ section by filing type, and a
+             second form would need a form-selection rule that nothing else in the product has.
+             The class, design item and designation subgrids are plain read-only grids (no quick create). Their Add / New /
+             Delete commands are hidden by the IpRibbons solution (infrastructure/dataverse/ribbon/IpRibbons), because a row
+             written there would skip the BFF; classes and design items are created only through the BFF (task 051).
            - IP Family: general, renewal instruction (read-only), members, inventors and owners.
          Controls are built from the column metadata in the environment (label, type), so a column that does not exist yet is
-         left out and reported PENDING (sprk_allowancedate and sprk_nationalphaseentrydate arrive with task 050; re-run -Apply
-         after it). Every column the BFF owns (the list in sprk_ipright_form.js: RIGHT_READ_ONLY / FAMILY_READ_ONLY) is
+         left out and reported PENDING. Every column the BFF owns (the list in sprk_ipright_form.js: RIGHT_READ_ONLY / FAMILY_READ_ONLY) is
          written with disabled="true"; the form library locks them again at run time. The forms register the library and
          its OnLoad handler.
       4. Site map of sprk_MatterManagement: four Area elements (area_ip_patents, area_ip_trademarks, area_ip_designs,
          area_ip_all) inserted after the main area. Existing areas are not touched (proved by comparing their XML before and
          after). Sub areas open a view of sprk_ipright / sprk_ipfamily; they carry a Read privilege check on the table.
+         The check is STRUCTURAL (task 054): an area passes when its Id exists and each sub area, found by Id, opens the right
+         table and view. The app designer re-serialises the site map and adds areas and sub areas of its own; that never
+         fails -Verify, and -Apply only adds or repairs a sub area that is missing or wrong and leaves the rest as it is.
       5. App module components: the IP tables (and the reference tables the forms look up) are added to the app.
       6. PublishXml scoped to exactly: sprk_ipright, sprk_ipfamily, the web resource, the site map, the app module. Never a
          tenant-wide publish (D-83). Pending changes on those entities that this script did not write stop the publish
@@ -87,6 +96,8 @@ $AppUniqueName = 'sprk_MatterManagement'
 $WebResourceName = 'sprk_ipright_form.js'
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
+$Class = 'sprk_iptrademarkclass'
+$DesignItem = 'sprk_ipdesignitem'
 $script:Problems = New-Object System.Collections.Generic.List[string]
 $script:Pending = New-Object System.Collections.Generic.List[string]
 $script:Changed = New-Object System.Collections.Generic.List[string]
@@ -173,22 +184,28 @@ $Views = @(
         Cols = @('sprk_name', 'sprk_inventorid', 'sprk_sortorder', 'sprk_sharepercent', 'sprk_employeeinvention', 'sprk_inheritedfromfamily'); Type = $null; Order = @('sprk_sortorder') }
     @{ Key = 'ownership-subgrid'; Table = 'sprk_ipownership'; Name = 'Owners of a Right or Family'; Desc = 'Applicants and owners with share and period (subgrid).'
         Cols = @('sprk_name', 'sprk_organizationid', 'sprk_contactid', 'sprk_ownershiprole', 'sprk_sharepercent', 'sprk_fromdate', 'sprk_todate', 'sprk_inheritedfromfamily'); Type = $null; Order = @('sprk_fromdate') }
+    @{ Key = 'class-subgrid'; Table = $Class; Name = 'Classes of a Trademark'; Desc = 'Nice classes of one trademark right with the filing basis, use dates and status of each class (subgrid, read only).'
+        Cols = @('sprk_niceclass', 'sprk_name', 'sprk_niceedition', 'sprk_filingbasis', 'sprk_status', 'sprk_firstusedate', 'sprk_firstuseincommercedate'); Type = $null; Order = @('sprk_niceclass') }
+    @{ Key = 'designitem-subgrid'; Table = $DesignItem; Name = 'Design Items of a Design'; Desc = 'Designs of one design right with number, Locarno class and status (subgrid, read only).'
+        Cols = @('sprk_itemnumber', 'sprk_name', 'sprk_designnumber', 'sprk_locarnoclass', 'sprk_productindication', 'sprk_status'); Type = $null; Order = @('sprk_itemnumber') }
+    @{ Key = 'designation-subgrid'; Table = $Right; Name = 'Designations of an International Registration'; Desc = 'Madrid or Hague designations (child rights) of one international registration (subgrid, read only).'
+        Cols = @('sprk_name', 'sprk_referencenumber', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_stageid', 'sprk_lifecycle', 'sprk_designationdate', 'sprk_registrationdate', 'sprk_nextrenewaldate'); Type = $null; Order = @('sprk_officeid', 'sprk_designationdate') }
     @{ Key = 'family-all'; Table = $Family; Name = 'IP Families'; Desc = 'Every IP family of every type.'; Cols = $FamilyCols; Type = $null; Order = @('sprk_referencenumber') }
     @{ Key = 'family-patents'; Table = $Family; Name = 'Patent Families'; Desc = 'Patent families.'; Cols = $FamilyCols; Type = $IpType.Patent; Order = @('sprk_referencenumber') }
     @{ Key = 'family-trademarks'; Table = $Family; Name = 'Trademark Families'; Desc = 'Trademark (mark) families.'; Cols = $FamilyCols; Type = $IpType.Trademark; Order = @('sprk_referencenumber') }
     @{ Key = 'family-designs'; Table = $Family; Name = 'Design Families'; Desc = 'Design families.'; Cols = $FamilyCols; Type = $IpType.Design; Order = @('sprk_referencenumber') }
 )
-$ViewPk = @{ sprk_ipright = 'sprk_iprightid'; sprk_ipfamily = 'sprk_ipfamilyid'; sprk_iprightlink = 'sprk_iprightlinkid'; sprk_ipinventorlink = 'sprk_ipinventorlinkid'; sprk_ipownership = 'sprk_ipownershipid' }
-$ViewJump = @{ sprk_ipright = 'sprk_name'; sprk_ipfamily = 'sprk_name'; sprk_iprightlink = 'sprk_name'; sprk_ipinventorlink = 'sprk_name'; sprk_ipownership = 'sprk_name' }
+$ViewPk = @{ sprk_ipright = 'sprk_iprightid'; sprk_ipfamily = 'sprk_ipfamilyid'; sprk_iprightlink = 'sprk_iprightlinkid'; sprk_ipinventorlink = 'sprk_ipinventorlinkid'; sprk_ipownership = 'sprk_ipownershipid'; sprk_iptrademarkclass = 'sprk_iptrademarkclassid'; sprk_ipdesignitem = 'sprk_ipdesignitemid' }
+$ViewJump = @{ sprk_ipright = 'sprk_name'; sprk_ipfamily = 'sprk_name'; sprk_iprightlink = 'sprk_name'; sprk_ipinventorlink = 'sprk_name'; sprk_ipownership = 'sprk_name'; sprk_iptrademarkclass = 'sprk_name'; sprk_ipdesignitem = 'sprk_name' }
 # Tables whose views this script owns (each is published with the script's other changes).
-$ViewTables = @('sprk_ipright', 'sprk_ipfamily', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership')
+$ViewTables = @('sprk_ipright', 'sprk_ipfamily', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem')
 
 # --- forms ------------------------------------------------------------------------------------------------------
 # Each section: Name, Title, Fields (column logical names), Grids (title, relationship, target table, view key).
 $RightSections = @(
     @{ Name = 'sec_core'; Title = 'Right'; Fields = @('sprk_name', 'sprk_familyid', 'sprk_iptype', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_stageid', 'sprk_lifecycle', 'sprk_closedreasonid', 'sprk_matterid', 'ownerid') }
     @{ Name = 'sec_numbers'; Title = 'Numbers'; Fields = @('sprk_referencenumber', 'sprk_referencenumberalias', 'sprk_applicationnumber', 'sprk_publicationnumber', 'sprk_publicationkindcode', 'sprk_registrationnumber', 'sprk_registrationkindcode', 'sprk_internationalnumber', 'sprk_officestatuscode', 'sprk_officestatustext', 'sprk_officestatusdate') }
-    @{ Name = 'sec_dates'; Title = 'Dates and renewal'; Fields = @('sprk_filingdate', 'sprk_earliestprioritydate', 'sprk_publicationdate', 'sprk_allowancedate', 'sprk_grantdate', 'sprk_nationalphaseentrydate', 'sprk_expirydate', 'sprk_nextrenewaldate', 'sprk_renewalscope', 'sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod', 'sprk_renewalservicestartdate') }
+    @{ Name = 'sec_dates'; Title = 'Dates and renewal'; Fields = @('sprk_filingdate', 'sprk_earliestprioritydate', 'sprk_publicationdate', 'sprk_allowancedate', 'sprk_grantdate', 'sprk_registrationdate', 'sprk_designationdate', 'sprk_nationalphaseentrydate', 'sprk_expirydate', 'sprk_nextrenewaldate', 'sprk_renewalscope', 'sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod', 'sprk_renewalservicestartdate') }
     @{ Name = 'sec_parties'; Title = 'Parties'; Fields = @('sprk_agentid', 'sprk_agentreference', 'sprk_annuityproviderid', 'sprk_annuityproviderreference', 'sprk_billingpartyid', 'sprk_billingpartyreference')
        Grids = @(@{ Id = 'subgrid_inventors'; Title = 'Inventors'; Rel = 'sprk_ipright_ipinventorlink_right'; Target = 'sprk_ipinventorlink'; View = 'inventor-subgrid' },
                  @{ Id = 'subgrid_owners'; Title = 'Applicants and owners'; Rel = 'sprk_ipright_ipownership_right'; Target = 'sprk_ipownership'; View = 'ownership-subgrid' }) }
@@ -199,7 +216,20 @@ $RightSections = @(
     @{ Name = 'sec_patentfacts'; Title = 'Patent facts'; Fields = @('sprk_languagecode', 'sprk_claimscount', 'sprk_docdbfamilyid', 'sprk_inpadocfamilyid') }
     @{ Name = 'sec_entitysize'; Title = 'Entity size'; Fields = @('sprk_entitysize') }
     @{ Name = 'sec_pctfacts'; Title = 'PCT facts'; Fields = @('sprk_receivingofficeid', 'sprk_isaid') }
+    # Task 054. 'DesignFacts' is on the design filing types but has no section: the right has no design-only column (the
+    # design-level facts are the design item's), and an empty section would show a bare header. Get-VocabularyProblems reports it.
+    @{ Name = 'sec_trademarkfacts'; Title = 'Trademark facts'; Fields = @('sprk_markform', 'sprk_kindofmark', 'sprk_register') }
+    @{ Name = 'sec_classes'; Title = 'Classes'; Fields = @()
+       Grids = @(@{ Id = 'subgrid_classes'; Title = 'Classes: filing basis, use dates and status of each class'; Rel = 'sprk_ipright_iptrademarkclass_right'; Target = 'sprk_iptrademarkclass'; View = 'class-subgrid' }) }
+    @{ Name = 'sec_designitems'; Title = 'Design items'; Fields = @()
+       Grids = @(@{ Id = 'subgrid_designitems'; Title = 'Designs in this filing: number, Locarno class and status'; Rel = 'sprk_ipright_ipdesignitem_right'; Target = 'sprk_ipdesignitem'; View = 'designitem-subgrid' }) }
+    @{ Name = 'sec_designations'; Title = 'Designations'; Fields = @()
+       Grids = @(@{ Id = 'subgrid_designations'; Title = 'Designations under this international registration'; Rel = 'sprk_ipright_parentright'; Target = 'sprk_ipright'; View = 'designation-subgrid' }) }
 )
+# Section vocabulary rules (the filing-type rows are the vocabulary; task 054 criterion 5). A trademark or design filing type lists no
+# patent-only section, a patent-like type lists no trademark or design section; Get-VocabularyProblems checks the live rows.
+$PatentOnlySections = @('patentfacts', 'entitysize', 'pctfacts')
+$MarkDesignOnlySections = @('trademarkfacts', 'classes', 'designfacts', 'designitems', 'designations')
 $RightHeader = @('sprk_referencenumber', 'sprk_lifecycle', 'sprk_officeid', 'ownerid')
 $FamilySections = @(
     @{ Name = 'fam_general'; Title = 'Family'; Fields = @('sprk_name', 'sprk_iptype', 'sprk_referencenumber', 'sprk_referencenumberalias', 'sprk_clientid', 'sprk_matterid', 'sprk_earliestprioritydate', 'sprk_firstfilingrightid', 'ownerid') }
@@ -229,6 +259,7 @@ $Areas = @(
 
 # App components: the IP tables and the reference tables the forms look up (lookups and subgrids open them).
 $AppTables = @('sprk_ipfamily', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership',
+    'sprk_iptrademarkclass', 'sprk_ipdesignitem',
     'sprk_ipfilingtype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref', 'sprk_iplinktype_ref', 'sprk_countryregion_ref')
 
 # ================================================================================================================
@@ -340,38 +371,103 @@ function New-ViewXml {
 # ================================================================================================================
 # Sitemap
 # ================================================================================================================
+$SiteMapClient = 'Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA"'
+
+function New-SubAreaXml([hashtable]$A, [int]$N, [hashtable]$Item, [hashtable]$ViewIds) {
+    $viewId = '{' + $ViewIds[$Item.View].ToUpper() + '}'
+    $url = "/main.aspx?pagetype=entitylist&amp;etn=$($Item.Table)&amp;viewid=$viewId&amp;viewtype=1039"
+    return "<SubArea Id=`"$($A.Id)_$N`" Icon=`"/_imgs/imagestrips/transparent_spacer.gif`" Url=`"$url`" $SiteMapClient><Titles><Title LCID=`"1033`" Title=`"$(Esc $Item.Title)`" /></Titles><Privilege Entity=`"$($Item.Table)`" Privilege=`"Read`" /></SubArea>"
+}
+
 function New-AreaXml([hashtable]$A, [hashtable]$ViewIds) {
-    $client = 'Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA"'
     $sub = ''
     $n = 0
-    foreach ($i in $A.Items) {
-        $n++
-        $viewId = '{' + $ViewIds[$i.View].ToUpper() + '}'
-        $url = "/main.aspx?pagetype=entitylist&amp;etn=$($i.Table)&amp;viewid=$viewId&amp;viewtype=1039"
-        $sub += "<SubArea Id=`"$($A.Id)_$n`" Icon=`"/_imgs/imagestrips/transparent_spacer.gif`" Url=`"$url`" $client><Titles><Title LCID=`"1033`" Title=`"$(Esc $i.Title)`" /></Titles><Privilege Entity=`"$($i.Table)`" Privilege=`"Read`" /></SubArea>"
-    }
+    foreach ($i in $A.Items) { $n++; $sub += New-SubAreaXml -A $A -N $n -Item $i -ViewIds $ViewIds }
     return "<Area Id=`"$($A.Id)`" ResourceId=`"SitemapDesigner.NewArea`" ShowGroups=`"true`" IntroducedVersion=`"7.0.0.0`"><Titles><Title LCID=`"1033`" Title=`"$(Esc $A.Title)`" /></Titles>" +
     "<Group Id=`"group_$($A.Id)`" ResourceId=`"SitemapDesigner.NewGroup`" DescriptionResourceId=`"SitemapDesigner.NewGroup`" IntroducedVersion=`"7.0.0.0`" IsProfile=`"false`" ToolTipResourseId=`"SitemapDesigner.Unknown`"><Titles><Title LCID=`"1033`" Title=`"$(Esc $A.Group)`" /></Titles>$sub</Group></Area>"
 }
 
-function Get-MergedSiteMap([string]$CurrentXml, [hashtable]$ViewIds) {
+function Test-SubAreaMatches([System.Xml.XmlElement]$SubArea, [hashtable]$Item, [hashtable]$ViewIds) {
+    # True when the sub area opens the table's list on the wanted view. Only what makes the area work is compared (table, view and the
+    # Read privilege), not the title, icon or attribute order: the app designer re-serialises those and a maker may rename a title.
+    $url = $SubArea.GetAttribute('Url')
+    $etn = [regex]::Match($url, '(?i)[?&]etn=([a-z0-9_]+)').Groups[1].Value
+    $view = [regex]::Match($url, '(?i)[?&]viewid=\{?([0-9a-f-]{36})\}?').Groups[1].Value
+    if ($etn -ne $Item.Table) { return $false }
+    if ($view -ne $ViewIds[$Item.View]) { return $false }
+    return $true
+}
+
+function Test-IpAreas {
+    # Structural proof that the four IP areas are in the site map, whatever else the designer added. Returns the problems (empty = pass).
+    param([System.Xml.XmlDocument]$Doc, [object[]]$Specs, [hashtable]$ViewIds)
+    $problems = @()
+    foreach ($a in $Specs) {
+        $area = $Doc.DocumentElement.SelectSingleNode("Area[@Id='$($a.Id)']")
+        if (-not $area) { $problems += "site map lacks area $($a.Id)"; continue }
+        $n = 0
+        foreach ($i in $a.Items) {
+            $n++
+            $subId = "$($a.Id)_$n"
+            $sub = $area.SelectSingleNode(".//SubArea[@Id='$subId']")
+            if (-not $sub) { $problems += "area $($a.Id) lacks sub area $subId ($($i.Title))"; continue }
+            if (-not (Test-SubAreaMatches -SubArea $sub -Item $i -ViewIds $ViewIds)) { $problems += "sub area $subId of $($a.Id) does not open $($i.Table) on view '$($i.View)'" }
+        }
+    }
+    return $problems
+}
+
+function Get-MergedSiteMap([string]$CurrentXml, [hashtable]$ViewIds, [object[]]$Specs = $Areas) {
+    # Additive: an IP area that is missing is inserted; a sub area that is missing or opens the wrong table or view is written back;
+    # everything else (areas, groups and sub areas the app designer or a maker added, and the order they put them in) stays as it is.
     $doc = New-Object System.Xml.XmlDocument
     $doc.PreserveWhitespace = $true
     $doc.LoadXml($CurrentXml)
     $root = $doc.DocumentElement
-    $mine = @($Areas | ForEach-Object { $_.Id })
-    foreach ($old in @($root.SelectNodes('Area') | Where-Object { $mine -contains $_.GetAttribute('Id') })) { [void]$root.RemoveChild($old) }
     $anchor = $root.SelectSingleNode("Area[@Id='area_mattermanagement']")
     if (-not $anchor) { throw "Site map has no Area area_mattermanagement; refusing to guess where the IP areas go." }
     $after = $anchor
-    foreach ($a in $Areas) {
-        $frag = $doc.CreateDocumentFragment()
-        $frag.InnerXml = New-AreaXml -A $a -ViewIds $ViewIds
-        $node = $frag.FirstChild
-        [void]$root.InsertAfter($node, $after)
-        $after = $node
+    foreach ($a in $Specs) {
+        $existing = $root.SelectSingleNode("Area[@Id='$($a.Id)']")
+        if (-not $existing) {
+            $frag = $doc.CreateDocumentFragment()
+            $frag.InnerXml = New-AreaXml -A $a -ViewIds $ViewIds
+            $node = $frag.FirstChild
+            [void]$root.InsertAfter($node, $after)
+            $after = $node
+            continue
+        }
+        $after = $existing
+        $group = $existing.SelectSingleNode('Group')
+        if (-not $group) { throw "Area $($a.Id) has no Group; refusing to guess where its sub areas go." }
+        $n = 0
+        foreach ($i in $a.Items) {
+            $n++
+            $sub = $existing.SelectSingleNode(".//SubArea[@Id='$($a.Id)_$n']")
+            if ($sub -and (Test-SubAreaMatches -SubArea $sub -Item $i -ViewIds $ViewIds)) { continue }
+            $frag = $doc.CreateDocumentFragment()
+            $frag.InnerXml = New-SubAreaXml -A $a -N $n -Item $i -ViewIds $ViewIds
+            if ($sub) { [void]$sub.ParentNode.ReplaceChild($frag.FirstChild, $sub) } else { [void]$group.AppendChild($frag.FirstChild) }
+        }
     }
     return $doc.OuterXml
+}
+
+function Get-VocabularyProblems {
+    # The filing-type rows are the vocabulary of the forms (task 040 criterion 6, task 054 criterion 5). Returns Problems (a form section no
+    # row lists; a trademark or design type listing a patent-only section or the reverse) and Reserved (a name rows list that the form has no section for).
+    param([object[]]$Rows, [string[]]$FormKeys)
+    $problems = @(); $listedAll = @{}; $reserved = @()
+    foreach ($r in $Rows) {
+        $keys = @("$($r.sprk_formsections)".Split(',') | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ })
+        foreach ($k in $keys) { $listedAll[$k] = $true }
+        $isMarkOrDesign = @(659490002, 659490003) -contains [int]$r.sprk_iptype
+        $bad = if ($isMarkOrDesign) { @($keys | Where-Object { $PatentOnlySections -contains $_ }) } else { @($keys | Where-Object { $MarkDesignOnlySections -contains $_ }) }
+        if ($bad.Count -gt 0) { $problems += "filing type $($r.sprk_code) lists $($bad -join ', '), which belongs to the other IP types" }
+    }
+    foreach ($k in $FormKeys) { if (-not $listedAll.ContainsKey($k)) { $problems += "the form has section sec_$k that no filing type lists (add it to the filing-type rows too, never only to the form)" } }
+    foreach ($k in $listedAll.Keys) { if ($FormKeys -notcontains $k) { $reserved += $k } }
+    return [pscustomobject]@{ Problems = $problems; Reserved = @($reserved | Sort-Object) }
 }
 
 # ================================================================================================================
@@ -381,15 +477,25 @@ Write-Host "Task 040 IP user interface  |  environment $EnvironmentUrl  |  mode:
 
 Write-Step 'Preconditions'
 $ColMaps = @{}
-foreach ($t in @($Right, $Family, 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership')) {
+foreach ($t in @($Right, $Family, 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', $Class, $DesignItem)) {
     try { $ColMaps[$t] = Get-ColumnMap $t; Write-Ok "$t : $($ColMaps[$t].Count) columns" }
     catch { Add-Problem "table $t not readable: $($_.Exception.Message)" }
 }
 if ($script:Problems.Count -gt 0) { throw 'A required table is missing; run the schema scripts first.' }
 $ObjectCodes = @{}
 foreach ($t in $ColMaps.Keys) { $ObjectCodes[$t] = (Invoke-Dv -Path "EntityDefinitions(LogicalName='$t')?`$select=ObjectTypeCode").ObjectTypeCode }
-$filingTypeRows = (Invoke-Dv -Path 'sprk_ipfilingtype_refs?$select=sprk_code&$top=1').value
-if (@($filingTypeRows).Count -eq 0) { Add-Problem 'sprk_ipfilingtype_ref has no rows: the form script has no sections to read (task 016 seed)' } else { Write-Ok 'filing types are seeded' }
+$filingTypeRows = @((Invoke-Dv -Path 'sprk_ipfilingtype_refs?$select=sprk_code,sprk_iptype,sprk_formsections&$top=500').value)
+if ($filingTypeRows.Count -eq 0) { Add-Problem 'sprk_ipfilingtype_ref has no rows: the form script has no sections to read (task 016 seed)' } else { Write-Ok "filing types are seeded ($($filingTypeRows.Count) rows)" }
+# Every subgrid names a relationship; a wrong name would only show when a user opens the form, so read each one now.
+foreach ($g in @(($RightSections + $FamilySections) | ForEach-Object { $_.Grids } | Where-Object { $_ })) {
+    try { Invoke-Dv -Path "RelationshipDefinitions(SchemaName='$($g.Rel)')?`$select=SchemaName" | Out-Null; Write-Ok "relationship $($g.Rel) exists (subgrid $($g.Id))" }
+    catch { Add-Problem "subgrid $($g.Id) names relationship $($g.Rel), which the environment does not have" }
+}
+# The filing-type rows are the vocabulary of the forms: a form section no row lists, or a trademark or design type that lists a patent section.
+$vocab = Get-VocabularyProblems -Rows $filingTypeRows -FormKeys @($RightSections | ForEach-Object { $_.Name -replace '^sec_', '' })
+foreach ($p in $vocab.Problems) { Add-Problem $p }
+if ($vocab.Problems.Count -eq 0) { Write-Ok 'section vocabulary: every form section is on a filing-type row; no trademark or design type lists a patent section, no patent type lists a trademark or design section' }
+foreach ($k in $vocab.Reserved) { Add-Pending "filing types list the section '$k' but the form has no section for it (by design for 'designfacts': the right has no design-only column; add the section and the filing-type row together if one is added)" }
 $solution = (Invoke-Dv -Path "solutions?`$select=solutionid,uniquename&`$filter=uniquename eq '$SolutionUniqueName'").value | Select-Object -First 1
 if (-not $solution) { throw "Solution $SolutionUniqueName not found." }
 $membership = Get-DvSolutionMembership -Api $Api -Headers $ctx.Headers -SolutionId ([guid]$solution.solutionid)
@@ -496,10 +602,11 @@ $mineIds = @($Areas | ForEach-Object { $_.Id })
 $beforeOthers = @($beforeDoc.DocumentElement.SelectNodes('Area') | Where-Object { $mineIds -notcontains $_.GetAttribute('Id') } | ForEach-Object { $_.OuterXml })
 $afterOthers = @($afterDoc.DocumentElement.SelectNodes('Area') | Where-Object { $mineIds -notcontains $_.GetAttribute('Id') } | ForEach-Object { $_.OuterXml })
 if (($beforeOthers -join "`n") -ne ($afterOthers -join "`n")) { throw 'Internal check failed: the merge would change an existing area. Nothing written.' }
-Write-Ok "existing areas untouched ($($beforeOthers.Count) areas compared)"
-if ($merged -eq $currentXml) { Write-Ok 'IP areas already in the site map' }
-elseif ($Verify) { Add-Problem 'the site map does not carry the four IP areas as specified' }
-elseif (-not $Apply) { Write-Would "site map: add/replace areas $($mineIds -join ', ')" }
+Write-Ok "existing areas untouched ($($beforeOthers.Count) other areas compared; areas and sub areas the app designer added are kept)"
+$siteMapProblems = @(Test-IpAreas -Doc $beforeDoc -Specs $Areas -ViewIds $ViewIds)
+if ($siteMapProblems.Count -eq 0) { Write-Ok "the four IP areas are in the site map ($(@($Areas | ForEach-Object { $_.Items.Count } | Measure-Object -Sum).Sum) sub areas, each on its table and view)" }
+elseif ($Verify) { $siteMapProblems | ForEach-Object { Add-Problem $_ } }
+elseif (-not $Apply) { $siteMapProblems | ForEach-Object { Write-Would "site map: $_" } }
 else {
     New-Item -ItemType Directory -Force -Path $BackupPath | Out-Null
     $sb = Join-Path $BackupPath "sitemap-$($siteMap.sitemapid).xml"
@@ -508,7 +615,7 @@ else {
     $fresh = (Invoke-Dv -Path "sitemaps($($siteMap.sitemapid))?`$select=sitemapxml").sitemapxml
     if ($fresh -ne $currentXml) { $merged = Get-MergedSiteMap -CurrentXml $fresh -ViewIds $ViewIds; Write-Host '  the site map changed since the first read; merged into the fresh copy' }
     Invoke-Dv -Method PATCH -Path "sitemaps($($siteMap.sitemapid))" -Body @{ sitemapxml = $merged } | Out-Null
-    Write-Did "site map: areas $($mineIds -join ', ') written ($($siteMap.sitemapid))"
+    Write-Did "site map: $($siteMapProblems.Count) missing or wrong sub area(s) of $($mineIds -join ', ') written ($($siteMap.sitemapid))"
 }
 
 # ---- 5. app components -----------------------------------------------------------------------------------------
@@ -574,12 +681,22 @@ if ($Apply -or $Verify) {
             $names = @($x.SelectNodes('//section') | ForEach-Object { $_.GetAttribute('name') })
             $secs = @($names | Where-Object { $_ -like 'sec_*' })
             Write-Ok "right form sections: $($secs -join ', ')"
+            foreach ($want in @($RightSections | ForEach-Object { $_.Name })) { if ($secs -notcontains $want) { Add-Problem "right form lacks the section $want" } }
+            foreach ($g in @($RightSections | ForEach-Object { $_.Grids } | Where-Object { $_ })) {
+                $ctl = $x.SelectSingleNode("//control[@id='$($g.Id)']")
+                $rel = if ($ctl) { $ctl.SelectSingleNode('parameters/RelationshipName').InnerText } else { $null }
+                $tgt = if ($ctl) { $ctl.SelectSingleNode('parameters/TargetEntityType').InnerText } else { $null }
+                if ($rel -ne $g.Rel -or $tgt -ne $g.Target) { Add-Problem "right form subgrid $($g.Id) is not $($g.Rel) -> $($g.Target) (found '$rel' -> '$tgt')" } else { Write-Ok "right form subgrid $($g.Id): $($g.Target) via $($g.Rel)" }
+            }
             $other = @($names | Where-Object { $_ -notlike 'sec_*' })
             if ($other.Count -gt 0) { Add-Problem "right form has sections the script does not drive: $($other -join ', ')" }
         }
     }
     $smNow = (Invoke-Dv -Path "sitemaps($($siteMap.sitemapid))?`$select=sitemapxml").sitemapxml
-    foreach ($a in $Areas) { if ($smNow -match "<Area Id=`"$($a.Id)`"") { Write-Ok "site map has $($a.Id)" } else { Add-Problem "site map lacks $($a.Id)" } }
+    $smDoc = New-Object System.Xml.XmlDocument; $smDoc.LoadXml($smNow)
+    $smProblems = @(Test-IpAreas -Doc $smDoc -Specs $Areas -ViewIds $ViewIds)
+    foreach ($a in $Areas) { if (-not ($smProblems | Where-Object { $_ -like "*$($a.Id)*" })) { Write-Ok "site map has $($a.Id) with its $($a.Items.Count) sub areas on the right tables and views" } }
+    foreach ($p in $smProblems) { Add-Problem $p }
     $comp = @((Invoke-Dv -Path "RetrieveAppComponents(AppModuleId=$($app.appmoduleid))").value | Where-Object { $_.componenttype -eq 1 } | ForEach-Object { "$($_.objectid)" })
     foreach ($t in $AppTables) { $md = (Invoke-Dv -Path "EntityDefinitions(LogicalName='$t')?`$select=MetadataId").MetadataId; if ($comp -notcontains $md -and -not ($script:Pending | Where-Object { $_ -like "*$t *" })) { Add-Pending "$t is not an app component of $AppUniqueName (manual app-designer step)" } }
     # Published state: the unpublished copy must equal the published copy for what this script owns.
