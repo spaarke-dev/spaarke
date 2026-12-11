@@ -138,7 +138,7 @@ Proposal for task 029: `notes/host-budget/024.md` (three rows, 1 host each: dele
 
 ## Review (opus adversarial, 2026-12-11)
 
-- **F3 (needs the owner's OK, asked in the PR):** `Get_AnUnofferedList_Returns404_AndReadsNothing` (3 rows) sets the optional
+- **F3 (owner approved the exception 2026-12-11, notes/decisions.md):** `Get_AnUnofferedList_Returns404_AndReadsNothing` (3 rows) sets the optional
   `DataverseWebApiClient` override but asserts only a 404 and `Times.Never`, so it does not itself prove the swap (decisions.md
   2026-12-10). No real-path defect: the sibling tests on the same host and slot prove the swap with `Times.Once`, seed S5 shows the 404
   is live (all three rows fail before and after), and the pre-conversion test had the same property. If the owner declines: a strict
