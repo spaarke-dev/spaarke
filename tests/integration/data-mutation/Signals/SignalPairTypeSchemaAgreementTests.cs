@@ -110,10 +110,7 @@ public class SignalPairTypeSchemaAgreementTests
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, string> PendingSourceSync = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
-        ["sprk_decisionrecord.sprk_regardingipright"] =
-            "column live in DEV 2026-12-09 via Set-IpRegardingSchema.ps1; unpacked source sync is task 046 (DEF-13); remove this entry there",
-        ["sprk_decisionrecord.sprk_regardingipfamily"] =
-            "column live in DEV 2026-12-09 via Set-IpRegardingSchema.ps1; unpacked source sync is task 046 (DEF-13); remove this entry there",
+        // Empty: task 046 synced sprk_decisionrecord.sprk_regardingipright and sprk_regardingipfamily into the source (2026-12-11).
     };
 
     /// <summary>The declared type of <paramref name="column"/>, or null when the solution source does not declare the column.</summary>
