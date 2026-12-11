@@ -113,10 +113,15 @@ public static class BillingAdminRoleGates
     /// </summary>
     public const string BffPlacementJobAncestry = "h11c-bff-placement-job-ancestry";
 
-    /// <summary>Remedy for <see cref="BffPlacementJobAncestry"/>.</summary>
+    /// <summary>
+    /// Remedy for <see cref="BffPlacementJobAncestry"/>. Not "re-run H9, then advance": nothing re-runs a completed H9 inside
+    /// a run, and advancing this gate re-reads the same map, so it gates again. The map comes only from a new run's H9.
+    /// </summary>
     public const string BffPlacementJobAncestryRemedy =
-        "Republish the BFF artifact (publish-bff-artifact.yml, publish: true) from a master commit that contains #3786 " +
-        "(e92d589816), move the stamp to it (re-run H9), then advance this gate: H11c re-checks the new manifest's map.";
+        "Cancel this run. Publish the BFF artifact (publish-bff-artifact.yml, publish: true) from a master commit that " +
+        "contains #3786 (e92d589816), then start a new (upgrade) run for this customer: its H9 deploys that build and " +
+        "records the manifest's requiredAncestors map, which this step then checks. Advancing this gate in this run " +
+        "re-reads the unchanged map and stops here again.";
 
     /// <summary>Manual: the stamp BFF's flagged-user placement writes are not on (production slot).</summary>
     public const string PlacementSwitchOff = "h11c-placement-switch-off";

@@ -126,8 +126,12 @@ public sealed class H11cBillingAdminRoleHandlerTests
         h.Store.Calls.Should().Be(0);
         h.Settings.Reads.Should().Be(0);
         h.Repo.LastWrittenRun!.CompletedPhases.Should().ContainSingle(p => p.Phase == HandlerIds.H11c);
-        JsonSerializer.Serialize(h.Repo.LastWrittenRun.GateStates[BillingAdminRoleGates.BillingAdminRole].Evidence)
-            .Should().Contain("\"skipped\":true");
+        var gate = h.Repo.LastWrittenRun.GateStates[BillingAdminRoleGates.BillingAdminRole];
+        var evidence = JsonSerializer.Serialize(gate.Evidence);
+        evidence.Should().Contain("\"skipped\":true").And.Contain($"\"outcome\":\"{H11cBillingAdminRoleHandler.SkippedNoEbillingOutcome}\"");
+        H11cBillingAdminRoleHandler.SkippedNoEbillingOutcome.Should().Be("skipped: eBilling not deployed");
+        gate.Status.Should().Be(GateState.Cleared, "a skip is never Verified: it must not read as a pass (review H7)");
+        h.Repo.LastWrittenRun.Status.Should().NotBe(RunStatus.WaitingOnGate, "the skip does not block the run");
     }
 
     [Fact]
@@ -142,6 +146,31 @@ public sealed class H11cBillingAdminRoleHandlerTests
         h.Store.Calls.Should().Be(0);
         h.Settings.Reads.Should().Be(0);
         h.Repo.LastWrittenRun!.CompletedPhases.Should().ContainSingle(p => p.Phase == HandlerIds.H11c);
+        var gate = h.Repo.LastWrittenRun.GateStates[BillingAdminRoleGates.BillingAdminRole];
+        gate.Status.Should().Be(GateState.Cleared);
+        JsonSerializer.Serialize(gate.Evidence).Should().Contain("\"outcome\":\"skipped: Model 2\"");
+    }
+
+    [Fact]
+    public async Task AnEmbeddedFileThatThrowsAnythingWhenLoaded_IsARecordedFailure_NeverAnEscape()
+    {
+        var h = Harness.Create();
+        h.LoadGrants = () => throw new ArgumentException("The value cannot be an empty string or composed entirely of whitespace.");
+
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.GrantsFileInvalid);
+
+        failure.Diagnostic.Should().Contain("ArgumentException");
+        h.Dataverse.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ARequiredAncestorsFileThatThrows_IsARecordedFailure()
+    {
+        var h = Harness.Create();
+        h.LoadAncestors = () => throw new FormatException("bad file");
+
+        await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.GrantsFileInvalid);
+        h.Dataverse.Calls.Should().Be(0);
     }
 
     [Fact]
@@ -188,7 +217,10 @@ public sealed class H11cBillingAdminRoleHandlerTests
 
     // ------------------------------------------------------------------ check 4: placement automation is on
 
-    public static TheoryData<string> AncestryBreaks() => new() { "source-sha-blank", "map-null", "entry-missing", "wrong-sha", "not-ancestor" };
+    public static TheoryData<string> AncestryBreaks() => new()
+    {
+        "source-sha-blank", "source-sha-short", "source-sha-not-hex", "map-null", "entry-missing", "wrong-sha", "not-ancestor",
+    };
 
     [Theory]
     [MemberData(nameof(AncestryBreaks))]
@@ -199,6 +231,8 @@ public sealed class H11cBillingAdminRoleHandlerTests
         switch (breakage)
         {
             case "source-sha-blank": state.BffSourceSha = " "; break;
+            case "source-sha-short": state.BffSourceSha = "e92d589816"; break;
+            case "source-sha-not-hex": state.BffSourceSha = new string('g', 40); break;
             case "map-null": state.BffRequiredAncestors = null; break;
             case "entry-missing": state.BffRequiredAncestors = new Dictionary<string, BffRequiredAncestor>(); break;
             case "wrong-sha": state.BffRequiredAncestors![BffRequiredAncestorsConfig.PlacementJobName] = new BffRequiredAncestor(new string('a', 40), true); break;
@@ -214,6 +248,38 @@ public sealed class H11cBillingAdminRoleHandlerTests
         run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11c);
         h.Dataverse.Writes.Should().BeEmpty();
         h.Settings.Reads.Should().Be(0, "the ancestry gate stops before the setting is read");
+    }
+
+    [Fact]
+    public async Task AnUpperCaseFullSourceSha_PassesTheAncestryCheck()
+    {
+        var h = Harness.Create();
+        h.Run.InterStepState.BffSourceSha = new string('B', 40);
+
+        (await h.RunAsync()).Should().BeOfType<HandlerResult.Success>();
+        h.Repo.LastWrittenRun!.CompletedPhases.Should().Contain(p => p.Phase == HandlerIds.H11c);
+    }
+
+    [Fact]
+    public async Task AdvancingTheAncestryGate_WithTheMapUnchanged_GatesAgain_AndTheRemedyIsANewRun()
+    {
+        var h = Harness.Create();
+        h.Run.InterStepState.BffRequiredAncestors = null;   // a build published before P3
+        (await h.RunAsync()).Should().BeOfType<HandlerResult.Success>();
+        h.Repo.LastWrittenRun!.Status.Should().Be(RunStatus.WaitingOnGate);
+
+        // The operator advances the gate (H11c runs again) without a new run: H9 does not re-run, the map is unchanged.
+        (await h.RunAsync()).Should().BeOfType<HandlerResult.Success>();
+
+        var run = h.Repo.LastWrittenRun!;
+        run.Status.Should().Be(RunStatus.WaitingOnGate);
+        run.GateStates[BillingAdminRoleGates.BffPlacementJobAncestry].Status.Should().Be(GateState.Pending);
+        run.CompletedPhases.Should().NotContain(p => p.Phase == HandlerIds.H11c);
+        h.Dataverse.Writes.Should().BeEmpty();
+        var remedy = BillingAdminRoleGates.BffPlacementJobAncestryRemedy;
+        remedy.Should().Contain("Cancel this run").And.Contain("new (upgrade) run").And.Contain("#3786");
+        remedy.Should().NotContain("re-run H9", "nothing re-runs a completed H9 inside a run (review D5)");
+        JsonSerializer.Serialize(run.GateStates[BillingAdminRoleGates.BffPlacementJobAncestry].Evidence).Should().Contain("Cancel this run");
     }
 
     [Theory]
@@ -289,9 +355,50 @@ public sealed class H11cBillingAdminRoleHandlerTests
     public async Task Check1_TheDefaultTeamHoldsARoleReadingStoredFiles_Refuses()
     {
         var h = Harness.Create();
-        h.Dataverse.Grant(h.Dataverse.ExternalCollaboratorRoleId, "prvReadsprk_storedfile", "Basic");
+        var risky = h.Dataverse.AddRoot(Guid.NewGuid(), "Document Reader");
+        h.Dataverse.Grant(risky, "prvReadsprk_storedfile", "Basic");
+        h.Dataverse.AssignToTeam(h.Dataverse.ExternalDefaultTeam, risky);
 
         await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.ExternalCollaboratorsTeamRole);
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("prvReadsprk_storedfile")]
+    [InlineData("prvReadsprk_procedure")]
+    public async Task Check1_TheExternalCollaboratorRoleHoldingACoveredPrivilege_Refuses_EvenOnNoTeam(string privilege)
+    {
+        // Must fire (review H5): the role the placement job assigns to every flagged user, though no team holds it.
+        var h = Harness.Create();
+        h.Dataverse.Grant(h.Dataverse.ExternalCollaboratorRoleId, privilege, "Basic");
+
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.ExternalCollaboratorsTeamRole);
+
+        failure.Diagnostic.Should().Contain(F.ExternalCollaborator).And.Contain(privilege);
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Check1_TheExternalCollaboratorRoleHoldingOnlyHarmlessPrivileges_Passes()
+    {
+        // Must not fire (review H5): the fresh stamp's role holds prvReadAccount only.
+        var h = Harness.Create();
+        h.Dataverse.DepthOf(h.Dataverse.ExternalCollaboratorRoleId, "prvReadAccount").Should().Be("Basic");
+
+        (await h.RunAsync()).Should().BeOfType<HandlerResult.Success>();
+        h.Repo.LastWrittenRun!.CompletedPhases.Should().Contain(p => p.Phase == HandlerIds.H11c);
+    }
+
+    [Fact]
+    public async Task Check1_NoExternalCollaboratorRole_Refuses()
+    {
+        var h = Harness.Create();
+        foreach (var role in h.Dataverse.Roles.Values.Where(r => r.Name == F.ExternalCollaborator).ToList())
+        {
+            h.Dataverse.Roles.Remove(role.Id);
+        }
+
+        await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.ExternalCollaboratorsUnit);
         h.Dataverse.Writes.Should().BeEmpty();
     }
 
@@ -305,7 +412,8 @@ public sealed class H11cBillingAdminRoleHandlerTests
         h.Dataverse.Writes.Should().BeEmpty();
     }
 
-    // (Must-not-fire for check 1: the fresh stamp's default team holds the External Collaborator role — the happy path.)
+    // (Must-not-fire for check 1: the fresh stamp's default team holds no role — the state the real placement job needs,
+    // ExternalCollaboratorPlacement refuses a default team holding one — and the happy path completes.)
 
     // ------------------------------------------------------------------ check 2: Entra group teams
 
@@ -317,6 +425,31 @@ public sealed class H11cBillingAdminRoleHandlerTests
         var h = Harness.Create();
         var team = h.Dataverse.AddTeam("Finance (Entra)", teamType);
         h.Dataverse.AssignToTeam(team, h.Dataverse.BillingRoleId);
+
+        await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.GroupTeamHoldsGrantedRole);
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Check2_AGroupTeamHoldingAHarmlesslyNamedRoleWithACoveredPrivilege_Refuses()
+    {
+        var h = Harness.Create();
+        var role = h.Dataverse.AddRoot(Guid.NewGuid(), "Readers");
+        h.Dataverse.Grant(role, "prvReadsprk_procedureversion", "Local");
+        var team = h.Dataverse.AddTeam("Readers (Entra)", 3);
+        h.Dataverse.AssignToTeam(team, role);
+
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.GroupTeamHoldsGrantedRole);
+
+        failure.Diagnostic.Should().Contain("prvReadsprk_procedureversion");
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Check2_ATeamWhoseTypeDidNotRead_Refuses_NeverFilteredOut()
+    {
+        var h = Harness.Create();
+        h.Dataverse.AddTeam("Unknown (Entra)", -1);
 
         await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.GroupTeamHoldsGrantedRole);
         h.Dataverse.Writes.Should().BeEmpty();
@@ -370,6 +503,44 @@ public sealed class H11cBillingAdminRoleHandlerTests
 
         failure.Diagnostic.Should().NotContain(user.ToString("D"), "users are named by count only (D15)");
         JsonSerializer.Serialize(h.Repo.LastWrittenRun!.GateStates).Should().NotContain(user.ToString("D"));
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Check3_AFlaggedUserHoldingCoreUser_BeforeCoreUserHoldsAnyProcedurePrivilege_Refuses()
+    {
+        // The name branch: on a fresh stamp Core User holds nothing on the Procedure tables yet (O-6 has not run), but it
+        // is a role H11c grants Procedure Reads to, so a flagged user holding it refuses (T1).
+        var h = Harness.Create();
+        h.Dataverse.DepthOf(h.Dataverse.CoreRoleId, "prvReadsprk_procedure").Should().Be("(none)");
+        var user = Guid.NewGuid();
+        h.Dataverse.UserRoles[user] = [h.Dataverse.CoreRoleId];
+        h.Store.Flagged.Add(new FlaggedExternalSystemUser(user, null));
+
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.FlaggedUserPlacement);
+
+        failure.Diagnostic.Should().Contain(F.CoreUser);
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("core")]
+    [InlineData("billing")]
+    public async Task Check3_AFlaggedUserHoldingARenamedCopyOfAGrantedRole_Refuses_ByRootRoleId(string which)
+    {
+        // H4: matched by (ParentRootRoleId ?? Id) as well as by name.
+        var h = Harness.Create();
+        var root = which == "core" ? h.Dataverse.CoreRoleId : h.Dataverse.BillingRoleId;
+        var copy = Guid.NewGuid();
+        h.Dataverse.Roles[copy] = new SecureSetupRole(copy, "Renamed copy", h.Dataverse.ExternalBu, root, null);
+        h.Dataverse.Held[copy] = [];
+        var user = Guid.NewGuid();
+        h.Dataverse.UserRoles[user] = [copy];
+        h.Store.Flagged.Add(new FlaggedExternalSystemUser(user, null));
+
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.FlaggedUserPlacement);
+
+        failure.Diagnostic.Should().Contain("Renamed copy");
         h.Dataverse.Writes.Should().BeEmpty();
     }
 
@@ -492,27 +663,41 @@ public sealed class H11cBillingAdminRoleHandlerTests
         h.Dataverse.DepthOf(h.Dataverse.CoreRoleId, "prvReadsprk_procedure").Should().Be("Global", "steps 4 and 4b still ran");
     }
 
-    [Fact]
-    public async Task ATeamHoldingTheRole_IsReportedAtTheEnd()
+    [Theory]
+    [InlineData("root")]
+    [InlineData("copy")]
+    public async Task ATeamHoldingTheRoleOrACopy_Refuses_BeforeAnyWrite(string which)
     {
+        // Review K6/H6: a read-only refusal, so it stops the step before step 3's first write.
         var h = Harness.Create();
         var team = h.Dataverse.AddTeam("Billing owners", 0);
-        h.Dataverse.AssignToTeam(team, h.Dataverse.BillingRoleId);
+        var roleId = which == "root"
+            ? h.Dataverse.BillingRoleId
+            : h.Dataverse.Roles.Values.Single(r => r.ParentRootRoleId == h.Dataverse.BillingRoleId && r.Id != r.ParentRootRoleId).Id;
+        h.Dataverse.AssignToTeam(team, roleId);
 
-        await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.TeamHolder);
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.TeamHolder);
+
+        failure.Diagnostic.Should().Contain("Nothing was written");
+        h.Dataverse.Writes.Should().BeEmpty();
     }
 
     // ------------------------------------------------------------------ step 4 (D-185)
 
     [Theory]
-    [InlineData("prvWritesprk_ruleset", "Basic")]
-    [InlineData("prvReadsprk_ruleset", "Global")]
-    public async Task CoreUserHoldingSomethingElseOnRuleSet_Refuses(string privilege, string depth)
+    [InlineData(F.CoreUser, "prvWritesprk_ruleset", "Basic")]
+    [InlineData(F.CoreUser, "prvReadsprk_ruleset", "Global")]
+    [InlineData(F.BasicUser, "prvAppendsprk_ruleset", "Basic")]
+    public async Task AStripRoleHoldingSomethingElseOnRuleSet_Refuses_BeforeAnyWrite(string roleName, string privilege, string depth)
     {
+        // Review K6/H6: step 4's refusal is read-only, so it now stops the step before step 3's first write.
         var h = Harness.Create();
-        h.Dataverse.Grant(h.Dataverse.CoreRoleId, privilege, depth);
+        h.Dataverse.Grant(roleName == F.CoreUser ? h.Dataverse.CoreRoleId : h.Dataverse.BasicRoleId, privilege, depth);
 
-        await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.RulesetUnexpectedPrivilege);
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.RulesetUnexpectedPrivilege);
+
+        failure.Diagnostic.Should().Contain(roleName);
+        h.Dataverse.Writes.Should().BeEmpty();
     }
 
     // ------------------------------------------------------------------ step 4b (O-6) read-back
@@ -626,6 +811,8 @@ public sealed class H11cBillingAdminRoleHandlerTests
         public required FakeSettings Settings { get; init; }
         public required ProvisioningRun Run { get; init; }
         public required FakeRepository Repo { get; init; }
+        public Func<BillingAdminRoleGrants>? LoadGrants { get; set; }
+        public Func<BffRequiredAncestorsConfig>? LoadAncestors { get; set; }
 
         public static Harness Create()
         {
@@ -649,7 +836,8 @@ public sealed class H11cBillingAdminRoleHandlerTests
         public Task<HandlerResult> RunAsync()
         {
             var handler = new H11cBillingAdminRoleHandler(Repo, Dataverse, Store, Settings, TimeProvider.System,
-                NullLogger<H11cBillingAdminRoleHandler>.Instance, new BillingAdminRoleSettleTiming(2, TimeSpan.Zero, 2, TimeSpan.Zero));
+                NullLogger<H11cBillingAdminRoleHandler>.Instance, new BillingAdminRoleSettleTiming(2, TimeSpan.Zero, 2, TimeSpan.Zero),
+                LoadGrants, LoadAncestors);
             return handler.HandleAsync(new HandlerEnvelope
             {
                 HandlerId = HandlerIds.H11c,

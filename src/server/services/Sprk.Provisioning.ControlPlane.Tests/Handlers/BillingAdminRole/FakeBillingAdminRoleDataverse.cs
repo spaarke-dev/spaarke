@@ -56,7 +56,9 @@ internal sealed class FakeBillingAdminRoleDataverse : IBillingAdminRoleDataverse
     /// <summary>
     /// A stamp after a SpaarkeMaster import: the Billing Administrator role with only its old Read at Global on
     /// sprk_ruleset, Core and Basic User still reading sprk_ruleset at Deep, a copy of each in the External Collaborators
-    /// unit, whose default team holds the External Collaborator role (nothing on the Procedure tables).
+    /// unit, whose default team holds NO role (the state the BFF's placement job requires: ExternalCollaboratorPlacement
+    /// refuses a unit whose default team holds one), and the External Collaborator role holding nothing on the Procedure
+    /// tables or the Stored File. A test that needs a role on the default team assigns it (the check-1 must-fire cases).
     /// </summary>
     public static FakeBillingAdminRoleDataverse Fresh()
     {
@@ -92,7 +94,6 @@ internal sealed class FakeBillingAdminRoleDataverse : IBillingAdminRoleDataverse
         f.Grant(f.CoreRoleId, "prvReadAccount", "Global");
         f.Grant(f.BasicRoleId, "prvReadsprk_ruleset", "Deep");
         f.Grant(f.ExternalCollaboratorRoleId, "prvReadAccount", "Basic");
-        f.AssignToTeam(f.ExternalDefaultTeam, f.ExternalCollaboratorRoleId);
         return f;
     }
 

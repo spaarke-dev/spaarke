@@ -7,27 +7,32 @@
 // the step. The grants come only from config/billing-admin-role-grants.json (embedded, BillingAdminRoleGrants).
 //
 // RUNS ONLY WHEN InterStepState.EbillingDeployed == true (H2a); otherwise it completes with a logged skip and no call.
-// MODEL 2: skipped with a logged reason (as H11b). Nothing else differs by model.
+// MODEL 2: skipped with a logged reason (as H11b). Nothing else differs by model. A skip completes (non-blocking) but its
+// gate is Cleared with the outcome "skipped: eBilling not deployed" / "skipped: Model 2" — never Verified, never a pass.
 //
 // ORDER (the script's, P3 build decision 7; nothing is written before check 4 and the Core User pre-check pass):
 //   0   table metadata: every admin table has its eight privileges named prv{Verb}{SchemaName} (the casing
 //       BillingAdminAuthorization asks for); every grant is grantable at its depth; exactly one root business unit;
 //       Core User is a single root role in it.
 //   P   the placement pre-check, nothing confirmed by a person (P3 build decision 6):
-//       check 1  the External Collaborators unit's default team, and every role it holds: not the Billing Administrator or
-//                Core User, and nothing on the placementCheckTables (the three Procedure tables and sprk_storedfile);
-//       check 2  no Entra group team (teamtype 2 or 3) holds a granted role or such a privilege;
+//       check 1  the External Collaborators unit's default team, and every role it holds, and the "Spaarke External
+//                Collaborator" root role the placement job assigns: not the Billing Administrator or Core User (by name or
+//                by root role id), and nothing on the placementCheckTables (the three Procedure tables and sprk_storedfile);
+//       check 2  no Entra group team (teamtype 2 or 3) holds a granted role or such a privilege; a team whose type did not
+//                read refuses;
 //       check 3  the flagged-user walk: every role a flagged-external systemuser holds directly, through a team it is a
 //                member of, or through its business unit's default team — same rule. A failed read refuses.
 //                Zero flagged users is fine once check 4 passes.
 //   4   placement automation is on: the deployed BFF build contains #3786 (the manifest's requiredAncestors entry
 //       "placement-job-3786", saved by H9, matches config/bff-required-ancestors.json and isAncestor = true — uac-r2
-//       ruling 5), and ExternalAccess__FlaggedUserPlacement__WritesEnabled reads true on the production slot (name only
-//       is ever logged). Either failing stops at a named MANUAL gate.
+//       ruling 5 — and bffSourceSha is a full 40-hex commit id), and ExternalAccess__FlaggedUserPlacement__WritesEnabled
+//       reads true on the production slot (name only is ever logged). Either failing stops at a named MANUAL gate.
 //   -   Core User pre-check: nothing on the Procedure tables or the Stored File beyond the O-6 Reads.
 //   1   the role: the fixed id of the role source exists, by that name, in the root business unit, and no other root
 //       role has its name. L2 NEVER creates it (it arrives with the managed SpaarkeMaster import, H6); a missing role or
 //       a mismatch refuses with "import a SpaarkeMaster carrying the role". AddSolutionComponent is not ported.
+//   -   pre-write checks (read only): step 4's refusal (a strip role holds something on sprk_ruleset beyond the Read at
+//       the source depth) and the team-holder refusal (uac-r2 K-1), so they stop the step before step 3's first write.
 //   3   the role's privileges: a forbidden privilege, a privilege outside the set and the platform defaults (the script's
 //       -Verify gap), or a wanted one held deeper refuses BEFORE any write; then the one lowering (a Read still at Global
 //       goes to Deep: RemovePrivilegeRole, read back, nothing else changed), then AddPrivilegesRole for what is missing,
@@ -41,8 +46,8 @@
 //   (The script's step 5 is a read-only print of the policy tables, owned by ontology-r1: not ported.)
 //
 // FAILURES: Resumable, recorded as the failure marker h11c-{code} (BillingAdminRoleRejectionCodes), or a manual gate
-//   (BillingAdminRoleGates). A copy or team-holder gap is reported at the end, after steps 4 and 4b ran, as the script
-//   does (its APPLY FAIL).
+//   (BillingAdminRoleGates). A copy gap (and a team holder that appeared after the pre-write check) is reported at the
+//   end, after steps 4 and 4b ran, as the script does (its APPLY FAIL).
 // IDEMPOTENCY: Level 3 key billing-admin-role-{customerId}; and every write is read-compare-write, so a second pass makes
 //   no write. A gate is not a completion: advancing it re-runs H11c, which re-checks everything.
 // AUTH: Dataverse as the BFF app registration (H7b's seam and identity); the flagged-user list as the L2 Worker (H11b's
@@ -83,6 +88,14 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
     /// <summary>Non-secret parameter key carrying the customer's subscription id (the stamp BFF's subscription).</summary>
     public const string SubscriptionIdParameterKey = "subscriptionId";
 
+    /// <summary>The skip outcome when eBilling is not deployed (gate Cleared, never Verified: a skip is not a pass).</summary>
+    public const string SkippedNoEbillingOutcome = "skipped: eBilling not deployed";
+
+    /// <summary>The skip outcome on a Model 2 stamp (gate Cleared, never Verified: a skip is not a pass).</summary>
+    public const string SkippedModel2Outcome = "skipped: Model 2";
+
+    private static readonly Regex FullSha = new("^[0-9a-fA-F]{40}$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
     private readonly IProvisioningRunRepository _repository;
     private readonly IBillingAdminRoleDataverse _dataverse;
     private readonly IGuestSystemUserStore _users;
@@ -90,6 +103,8 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<H11cBillingAdminRoleHandler> _logger;
     private readonly BillingAdminRoleSettleTiming _settle;
+    private readonly Func<BillingAdminRoleGrants> _loadGrants;
+    private readonly Func<BffRequiredAncestorsConfig> _loadAncestors;
 
     /// <inheritdoc/>
     public string HandlerId => HandlerIdentifier;
@@ -106,7 +121,7 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
     {
     }
 
-    /// <summary>Test seam constructor — injects the settle timing.</summary>
+    /// <summary>Test seam constructor — injects the settle timing and, optionally, the loaders of the two embedded files.</summary>
     internal H11cBillingAdminRoleHandler(
         IProvisioningRunRepository repository,
         IBillingAdminRoleDataverse dataverse,
@@ -114,8 +129,12 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         IAppServiceSettingsReader settings,
         TimeProvider timeProvider,
         ILogger<H11cBillingAdminRoleHandler> logger,
-        BillingAdminRoleSettleTiming settle)
+        BillingAdminRoleSettleTiming settle,
+        Func<BillingAdminRoleGrants>? loadGrants = null,
+        Func<BffRequiredAncestorsConfig>? loadAncestors = null)
     {
+        _loadGrants = loadGrants ?? (() => BillingAdminRoleGrants.Embedded);
+        _loadAncestors = loadAncestors ?? (() => BffRequiredAncestorsConfig.Embedded);
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(users);
@@ -180,31 +199,35 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         }
         if (model == TenancyModel.Model2)
         {
-            return await SkipAsync(run, etag, idempotencyKey, envelope,
+            return await SkipAsync(run, etag, idempotencyKey, envelope, SkippedModel2Outcome,
                 "Model 2: the Billing Administrator role step is a Model 1 step (as the external-flag step); skipped, nothing read or written.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (run.InterStepState.EbillingDeployed != true)
         {
-            return await SkipAsync(run, etag, idempotencyKey, envelope,
+            return await SkipAsync(run, etag, idempotencyKey, envelope, SkippedNoEbillingOutcome,
                 "eBilling is not deployed on this stamp (InterStepState.ebillingDeployed is not true, H2a): the Billing " +
                 "Administrator role step has nothing to set up; skipped, nothing read or written.", cancellationToken).ConfigureAwait(false);
         }
 
-        // (2) The grants and the required commit — embedded, validated before any call.
+        // (2) The grants and the required commit — embedded, validated before any call. ANY exception loading or parsing
+        //     them (not only InvalidOperationException) is a recorded failure, never an escape (review H3).
         BillingAdminRoleGrants grants;
         string requiredSha;
         try
         {
-            grants = BillingAdminRoleGrants.Embedded;
-            requiredSha = BffRequiredAncestorsConfig.Embedded.Ancestors.TryGetValue(BffRequiredAncestorsConfig.PlacementJobName, out var sha)
+            grants = _loadGrants();
+            requiredSha = _loadAncestors().Ancestors.TryGetValue(BffRequiredAncestorsConfig.PlacementJobName, out var sha)
                 ? sha
                 : throw new InvalidOperationException(
                     $"config/bff-required-ancestors.json (embedded) has no '{BffRequiredAncestorsConfig.PlacementJobName}' entry. Nothing was read or written.");
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return await FailAsync(run, etag, BillingAdminRoleRejectionCodes.GrantsFileInvalid, ex.Message, null, cancellationToken)
+            var detail = ex is InvalidOperationException
+                ? ex.Message
+                : $"Loading the embedded grants or required-ancestors file failed: {ex.GetType().Name}: {ex.Message} Nothing was read or written.";
+            return await FailAsync(run, etag, BillingAdminRoleRejectionCodes.GrantsFileInvalid, detail, null, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -348,6 +371,9 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
 
         // ---- 1. The role (never created here) ----
         await CheckRoleAsync(pass, plan, ct).ConfigureAwait(false);
+
+        // ---- The read-only refusals of step 4 and the team-holder check, before step 3's first write (review K6/H6) ----
+        await PreWriteChecksAsync(pass, plan, ct).ConfigureAwait(false);
 
         // ---- 3. The role's privileges ----
         var gaps = new Gaps();
@@ -542,8 +568,13 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
 
         async Task<string?> RoleProblemAsync(SecureSetupRole role)
         {
+            // By name AND by id (review H4): a business-unit copy names its root role in ParentRootRoleId, so a renamed or
+            // differently cased copy of the Billing Administrator or Core User is still a granted role.
+            var rootId = role.ParentRootRoleId ?? role.Id;
             var granted = string.Equals(role.Name, grants.RoleName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(role.Name, grants.CoreUserRoleName, StringComparison.OrdinalIgnoreCase);
+                || string.Equals(role.Name, grants.CoreUserRoleName, StringComparison.OrdinalIgnoreCase)
+                || rootId == grants.RoleId || role.Id == grants.RoleId
+                || rootId == plan.CoreRoot.Id || role.Id == plan.CoreRoot.Id;
             if (!held.TryGetValue(role.Id, out var map))
             {
                 map = await ReadHeldAsync(pass, role.Id, ct).ConfigureAwait(false);
@@ -587,18 +618,42 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
                 check1.Add(problem);
             }
         }
+        // Check 1 also covers the role the placement job gives every flagged-external user (review H5): the "Spaarke External
+        // Collaborator" root role (H7b's, config/external-collaborator-role.json) holds nothing on the placementCheckTables,
+        // whether or not any user holds it yet. H7b creates it on every stamp, so its absence refuses.
+        var collaborator = await FindRootRoleAsync(pass, ExternalCollaboratorRoleDefinition.ExpectedRoleName, ct).ConfigureAwait(false);
+        if (collaborator is null)
+        {
+            throw new RefusalException(BillingAdminRoleRejectionCodes.ExternalCollaboratorsUnit,
+                $"No root role named '{ExternalCollaboratorRoleDefinition.ExpectedRoleName}': H7b sets it up on every stamp — " +
+                "resume H7b first. Nothing was written.");
+        }
+        if (await RoleProblemAsync(collaborator).ConfigureAwait(false) is { } collaboratorProblem)
+        {
+            check1.Add(collaboratorProblem);
+        }
         if (check1.Count > 0)
         {
             throw new RefusalException(BillingAdminRoleRejectionCodes.ExternalCollaboratorsTeamRole,
-                $"The External Collaborators default team ({defaultTeams[0].Id:D}): {string.Join("; ", check1)}. A flagged-external " +
+                $"The External Collaborators default team ({defaultTeams[0].Id:D}) or the " +
+                $"'{ExternalCollaboratorRoleDefinition.ExpectedRoleName}' role: {string.Join("; ", check1)}. A flagged-external " +
                 "user placed there would read Procedures or Stored Files (uac-r2 condition 6). Nothing was written.",
                 new { team = defaultTeams[0].Id.ToString("D"), problems = check1 });
         }
 
-        // Check 2: Entra group teams (types 2, 3) — invisible to the user walk.
-        var groupTeams = (await _dataverse.ListGroupTeamsAsync(pass.Target, ct).ConfigureAwait(false))
-            .Where(t => t.TeamType is 2 or 3)
-            .ToList();
+        // Check 2: Entra group teams (types 2, 3) — invisible to the user walk. A row of the group-team query whose type did
+        // not read (-1, or any type that is not an owner or access team) refuses: it is never filtered out (review H1).
+        var listedTeams = await _dataverse.ListGroupTeamsAsync(pass.Target, ct).ConfigureAwait(false);
+        var unreadable = listedTeams.Where(t => t.TeamType is not (0 or 1 or 2 or 3)).ToList();
+        if (unreadable.Count > 0)
+        {
+            throw new RefusalException(BillingAdminRoleRejectionCodes.GroupTeamHoldsGrantedRole,
+                $"{unreadable.Count} team(s) of the Entra group-team read have no readable teamtype " +
+                $"({string.Join(", ", unreadable.Select(t => $"'{t.Name}' ({t.Id:D})"))}); check 2 cannot rule them out. " +
+                "Nothing was written.",
+                new { unreadableTeams = unreadable.Select(t => t.Id.ToString("D")).ToList() });
+        }
+        var groupTeams = listedTeams.Where(t => t.TeamType is 2 or 3).ToList();
         var check2 = new List<string>();
         foreach (var team in groupTeams)
         {
@@ -701,6 +756,10 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         {
             return "the deployed build's commit (InterStepState.bffSourceSha, written by H9) is not recorded";
         }
+        if (!FullSha.IsMatch(run.InterStepState.BffSourceSha))
+        {
+            return "the deployed build's commit (InterStepState.bffSourceSha, written by H9) is not a full 40-character commit id";
+        }
         var map = run.InterStepState.BffRequiredAncestors;
         if (map is null)
         {
@@ -762,6 +821,63 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         {
             throw new RefusalException(BillingAdminRoleRejectionCodes.RoleMissing,
                 $"Role '{grants.RoleName}' ({grants.RoleId:D}) is missing. {BillingAdminRoleGates.RoleMissingRemedy} Nothing further was written.");
+        }
+    }
+
+    // ------------------------------------------------------------------ pre-write checks (read only)
+
+    /// <summary>
+    /// What steps 4 and 3 would refuse after a write, checked before any write: each strip role holds nothing on sprk_ruleset
+    /// beyond the Read at the source depth, and no team holds the Billing Administrator role or a copy (uac-r2 K-1). The
+    /// Core User pre-check (step 4b's refusal) already ran. Steps 3, 4 and 4b re-check after their writes.
+    /// </summary>
+    private async Task PreWriteChecksAsync(Pass pass, Plan plan, CancellationToken ct)
+    {
+        foreach (var stripRoleName in pass.Grants.StripRoleNames)
+        {
+            var role = await SingleRootRoleAsync(pass, stripRoleName, plan.RootBu, ct).ConfigureAwait(false);
+            ThrowOnUnexpectedRuleSetPrivilege(pass, plan, stripRoleName, await ReadHeldAsync(pass, role.Id, ct).ConfigureAwait(false));
+        }
+        var holders = await TeamHoldersAsync(pass, ct).ConfigureAwait(false);
+        if (holders.Count > 0)
+        {
+            throw new RefusalException(BillingAdminRoleRejectionCodes.TeamHolder,
+                $"{pass.Grants.RoleName} is held by team(s) {string.Join(", ", holders)}: assign it to users directly, never to a " +
+                "team (uac-r2 K-1). Remove the team's role by hand, then resume. Nothing was written.",
+                new { teamHolders = holders });
+        }
+    }
+
+    /// <summary>The teams holding the Billing Administrator root role or one of its business-unit copies.</summary>
+    private async Task<List<string>> TeamHoldersAsync(Pass pass, CancellationToken ct)
+    {
+        var roleId = pass.Grants.RoleId;
+        var holders = new List<string>();
+        var copies = await CopiesAsync(pass, roleId, ct).ConfigureAwait(false);
+        foreach (var holderRoleId in copies.Select(c => c.Id).Prepend(roleId))
+        {
+            foreach (var team in await _dataverse.ListRoleTeamsAsync(pass.Target, holderRoleId, ct).ConfigureAwait(false))
+            {
+                holders.Add($"'{team.Name}' ({team.Id:D}, role copy {holderRoleId:D})");
+            }
+        }
+        return holders;
+    }
+
+    /// <summary>Step 4's refusal: a strip role holds something on sprk_ruleset other than the Read at the source depth.</summary>
+    private static void ThrowOnUnexpectedRuleSetPrivilege(
+        Pass pass, Plan plan, string stripRoleName, IReadOnlyDictionary<Guid, SecureSetupHeldPrivilege> held)
+    {
+        var grants = pass.Grants;
+        var unexpected = plan.RuleSetPrivileges
+            .Where(p => held.TryGetValue(p.Id, out var h)
+                        && (p.Id != plan.StripPrivilege.Id || !string.Equals(h.Depth, grants.StripSourceDepth, StringComparison.Ordinal)))
+            .ToList();
+        if (unexpected.Count > 0)
+        {
+            throw new RefusalException(BillingAdminRoleRejectionCodes.RulesetUnexpectedPrivilege,
+                $"{stripRoleName} holds {Describe(unexpected, held)} on sprk_ruleset; the role source showed only " +
+                $"{grants.StripPrivilegeName} ({grants.StripSourceDepth}). Stop and report (task 120 escalation).");
         }
     }
 
@@ -857,13 +973,8 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
                 gaps.Copies.Add($"{grants.RoleName} copy {copy.Id:D} (business unit {copy.BusinessUnitId:D}): {missing} missing");
             }
         }
-        foreach (var holderRoleId in copies.Select(c => c.Id).Prepend(roleId))
-        {
-            foreach (var team in await _dataverse.ListRoleTeamsAsync(pass.Target, holderRoleId, ct).ConfigureAwait(false))
-            {
-                gaps.TeamHolders.Add($"'{team.Name}' ({team.Id:D}, role copy {holderRoleId:D})");
-            }
-        }
+        // Checked before any write too (PreWriteChecksAsync); read again here in case a team was given the role meanwhile.
+        gaps.TeamHolders.AddRange(await TeamHoldersAsync(pass, ct).ConfigureAwait(false));
     }
 
     // ------------------------------------------------------------------ step 4
@@ -873,16 +984,7 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         var grants = pass.Grants;
         var role = await SingleRootRoleAsync(pass, stripRoleName, plan.RootBu, ct).ConfigureAwait(false);
         var before = await ReadHeldAsync(pass, role.Id, ct).ConfigureAwait(false);
-        var unexpected = plan.RuleSetPrivileges
-            .Where(p => before.TryGetValue(p.Id, out var h)
-                        && (p.Id != plan.StripPrivilege.Id || !string.Equals(h.Depth, grants.StripSourceDepth, StringComparison.Ordinal)))
-            .ToList();
-        if (unexpected.Count > 0)
-        {
-            throw new RefusalException(BillingAdminRoleRejectionCodes.RulesetUnexpectedPrivilege,
-                $"{stripRoleName} holds {Describe(unexpected, before)} on sprk_ruleset; the role source showed only " +
-                $"{grants.StripPrivilegeName} ({grants.StripSourceDepth}). Stop and report (task 120 escalation).");
-        }
+        ThrowOnUnexpectedRuleSetPrivilege(pass, plan, stripRoleName, before);   // again: the role may have changed since the pre-check
         if (before.ContainsKey(plan.StripPrivilege.Id))
         {
             await WriteAsync(pass, () => _dataverse.RemovePrivilegeAsync(pass.Target, role.Id, plan.StripPrivilege.Id, ct),
@@ -1067,11 +1169,16 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
     private static object WithWrites(object? evidence, Pass pass)
         => new { writes = pass.Writes, lowered = pass.Lowered, added = pass.Added, stripped = pass.Stripped, coreUserAdded = pass.CoreAdded, detail = evidence };
 
+    /// <summary>
+    /// A skip completes (non-blocking: the DAG and H13 count it as done) but its gate is Cleared with the skip named as the
+    /// outcome — never Verified, so it never reads as a pass (review H7).
+    /// </summary>
     private async Task<HandlerResult> SkipAsync(
-        ProvisioningRun run, string etag, string idempotencyKey, HandlerEnvelope envelope, string reason, CancellationToken ct)
+        ProvisioningRun run, string etag, string idempotencyKey, HandlerEnvelope envelope, string outcome, string reason, CancellationToken ct)
     {
-        _logger.LogInformation("H11c skipped: runId={RunId} reason={Reason}", envelope.RunId, reason);
-        return await CompleteAsync(run, etag, idempotencyKey, envelope, new { skipped = true, reason, writes = 0 }, ct).ConfigureAwait(false);
+        _logger.LogInformation("H11c skipped: runId={RunId} outcome={Outcome} reason={Reason}", envelope.RunId, outcome, reason);
+        return await CompleteAsync(run, etag, idempotencyKey, envelope, new { outcome, skipped = true, reason, writes = 0 }, ct,
+            GateState.Cleared).ConfigureAwait(false);
     }
 
     private async Task<HandlerResult> GateAsync(
@@ -1140,7 +1247,8 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
     }
 
     private async Task<HandlerResult> CompleteAsync(
-        ProvisioningRun run, string etag, string idempotencyKey, HandlerEnvelope envelope, object evidence, CancellationToken ct)
+        ProvisioningRun run, string etag, string idempotencyKey, HandlerEnvelope envelope, object evidence, CancellationToken ct,
+        GateState gateStatus = GateState.Verified)
     {
         var completedAt = _timeProvider.GetUtcNow();
         run.MarkPhaseSucceeded(HandlerIdentifier, completedAt);
@@ -1155,7 +1263,7 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         run.ErrorDetail = null;
         run.GateStates[BillingAdminRoleGates.BillingAdminRole] = new GateEntry
         {
-            Status = GateState.Verified,
+            Status = gateStatus,
             VerifiedAt = completedAt,
             VerifierHandler = HandlerIdentifier,
             Evidence = ToElement(evidence),
