@@ -36,7 +36,7 @@ describe("useAuthProbe", () => {
 
     const { result } = renderHook(() => useAuthProbe());
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
     expect(getAccessToken).toHaveBeenCalledTimes(1);
   });
 
@@ -53,7 +53,7 @@ describe("useAuthProbe", () => {
 
     const { result } = renderHook(() => useAuthProbe());
 
-    expect(result.current).toBe(false);
+    expect(result.current.isAuthenticated).toBe(false);
 
     // Attempt 1 already fired (empty) synchronously post-mount; advance past its backoff delay
     // to trigger attempt 2 (also empty), then past ITS delay to trigger attempt 3 (succeeds).
@@ -64,7 +64,7 @@ describe("useAuthProbe", () => {
       await jest.advanceTimersByTimeAsync(AUTH_PROBE_RETRY_DELAYS_MS[1]);
     });
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
     expect(getAccessToken).toHaveBeenCalledTimes(3);
   });
 
@@ -82,12 +82,29 @@ describe("useAuthProbe", () => {
       });
     }
 
-    expect(result.current).toBe(false);
+    expect(result.current.isAuthenticated).toBe(false);
+    // #4110: the caller is told the probe has given up, so it can offer a sign-in click.
+    expect(result.current.exhausted).toBe(true);
     // 1 initial attempt + one retry per configured delay.
     expect(getAccessToken).toHaveBeenCalledTimes(AUTH_PROBE_RETRY_DELAYS_MS.length + 1);
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("exhausted all retries"));
 
     warnSpy.mockRestore();
+  });
+
+  it("is not exhausted while retries remain, and never exhausted when a token arrives (#4110)", async () => {
+    const getAccessToken = jest.fn().mockResolvedValueOnce("").mockResolvedValueOnce("tok-late");
+    mockedGetAuthProvider.mockReturnValue({ getAccessToken });
+
+    const { result } = renderHook(() => useAuthProbe());
+
+    // Attempt 1 failed; a retry is pending, so the user is not asked to sign in yet.
+    expect(result.current.exhausted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(AUTH_PROBE_RETRY_DELAYS_MS[0]);
+    });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+    expect(result.current.exhausted).toBe(false);
   });
 
   it("does not update state after unmount (no act() warning / no leaked timer callback)", async () => {
