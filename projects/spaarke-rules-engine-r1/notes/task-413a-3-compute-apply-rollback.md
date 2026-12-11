@@ -145,17 +145,95 @@ No DI, endpoint, package or background-work change, so the publish-size delta is
 3. **The C1 caller-guard entry**: `EngineEventWriterCallerGuardTests.AllowedOutsideTheEngine = [RecalculationService]`. It names one type, not a namespace, and is checked to call `CreateAsync` only. The engine update route is still reached only through `UpdateFieldHandler.WriteFieldAsync`, which is inside `Services/Rules/Execution`.
 4. **`UpdateFieldHandler.HeldSecureReasonAsync` became `internal`**, plus `HeldSecureAsync`, which returns the roots. The logic is unchanged apart from returning the roots; its existing tests pass unchanged.
 5. **Compute reads all engine rows of an Action app-only** and checks each matched Task with the K3 check. A secure Task is only counted (D2). The must-fire test covers four secure shapes and finds neither value nor the Task id in any report, stored row, stored blob, log, held change, claim or other row.
+6. **D9, the undo exclusion**: `UndoService.DecideAsync` leaves out rows where `IsUntouchedClaimOnlyRow` is true, that is `ClaimOnlyRow.Is(row) && IsUntouched(row)`. The predicate lives in `Services/Rules/Execution/ClaimOnlyRow.cs`, and the D7 create uses the same class (`ClaimOnlyRow.Create`). It is narrow: an engine stamp, AutoCreated, the exact name `Recalculation claim ({ruleKey})`, and no member key, block id, closure group, event type, assignee, dates or description. A touched claim-only row is still in the set, so the undo is refused (fail closed). Undo now reads the extra columns the predicate needs.
+7. **D10/D11 model and report**: the `ClaimOnly` kind (no column, dates or earlier stamp); `NewEngineVersion`/`NewCalendarVersion` on Changed and ClaimOnly items; `claimOnlyCount` and `claimOnly` lines in the `/2` report. Versions and hashes only. A secure Task's ClaimOnly item is only counted (tested).
 
 ## 9. Open questions and known limits
 
-1. **Undo has no claim-row marker.** D7 says "undo ignores it, the way it ignores UpdateField claim rows, using the same marker". `UndoService` has no such marker. It lists every untouched engine row whose `sprk_sourceaction` is the completion Action, UpdateField claim rows included, among the rows it may cancel. The claim-only row is treated exactly as those are: it is untouched (tested), so it never makes an undo refuse, but it is listed among the cancellable rows. Excluding it from `Rows` would need a new marker in `UndoService` (task 403's area). **Main session to decide** whether that is wanted; the cancel write itself still waits on Q-404-2.
-2. **Defect path, not fixed here (a decision is needed): a version bump that moves no date writes no claim.** Decision 2 applies only date changes, and a Changed item must change a date. A matched Task whose dates are unchanged under the new rule version is counted unchanged, gets no item and so no new-version claim. The next `rules.evaluate` of that Action then creates a duplicate Task for the new intent id. Options:
-   - (a) A claim-only item kind (listed, applied as the D7 claim only).
-   - (b) Apply writes the claim for every matched Task whose new intent id differs. This needs the unchanged matches stored, which is a model and report change.
+The first pass's three questions (undo marker, version bump with no date change, engine/calendar restamp) were decided as D9–D11 and built (section 10).
 
-   **Recommendation: (a).** Not built here, because it changes the change-set model again (uac-r2).
-3. **Apply does not restamp the engine and calendar versions.** D8 lists rule version, content hash and release for the new stamp, so the Task keeps its earlier engine and calendar versions after apply. Rollback writes back the earlier stamp in full.
+1. **Open: a closed or Pending matched Task under a version bump gets no claim.** Such a Task is matched but never moved (section 2), so it gets neither a Changed nor a ClaimOnly item. A later `rules.evaluate` of the Action then creates a new Task (or a new held item) for the new intent id. D10 covers only a Task that "moves no date" among the movable ones; extending ClaimOnly to closed or Pending Tasks is a design decision (would a completed obligation come back under the new version?), so it is not built. **Main session to decide.**
+2. **Known limit (D11): a version the plan does not name is not cleared.** The writer cannot clear a stamp column. If the plan at compute names no engine version or no calendar (`CalendarStampOf` gives null for none or over 50 characters), apply leaves the Task's earlier one in place. Rollback likewise cannot clear a version the earlier stamp did not have. Every evaluation sets the engine version, so in practice this is the calendar version only.
+3. **Known limit (D10): the `sprk_rulesimulation` row has no claim-only count column.** ClaimOnly items are counted in the report (`claimOnlyCount`, checked on read) and on the set (`ClaimOnlyCount`), not on the row. A claim-only Task is not counted as unchanged either. A row column would be a schema change, which was not asked for.
 4. **K3 cost.** Compute runs one K3 check per matched Task and one per Action, several reads each. 413a-4's job should page Actions.
 5. **Matching walks intent-id versions 1 to the stamped version, capped at 1000.** Rule versions are small integers and only grow.
 6. **Store retry known limit (413a-2 open question 4)** stays harmless: compute is deterministic per run id (tested).
 7. Not in this slice: the job, the release handler, DI (413a-4); approval, the Decision Record and four-eyes (413b); secure storage (413c); `sprk_createdbyperson`; the change-set owner (D6, 413a-2b; `ChangeSetStore` ownership untouched).
+
+## 10. D9–D11 (coordinator decisions, `notes/task-413-design-escalation.md`), commit 022429b960
+
+### What changed
+
+- **D9, undo leaves out claim-only rows.**
+  - New `Services/Rules/Execution/ClaimOnlyRow.cs:22` holds both sides of the shape: `Create` (`:47`) builds the claim, and `Is` (`:58`) recognises it. Recalculation's D7 claim (`RecalculationService.ClaimAsync`, `:293`) now uses `ClaimOnlyRow.Create`, so the create and the exclusion cannot drift apart.
+  - `UndoService.DecideAsync` (`Execution/Outcomes/Events/UndoService.cs:137`) leaves out `IsUntouchedClaimOnlyRow` (`:166`), which is `ClaimOnlyRow.Is && IsUntouched`. Its read adds `ClaimOnlyRow.ReadColumns`.
+  - A touched claim-only row stays in the set, so the undo is refused (fail closed).
+  - UpdateField claim rows, held items and Tasks are unchanged: their name, confirmation state or columns differ.
+- **D10, the `ClaimOnly` kind.**
+  - `ChangeSet.cs:23` defines the kind, with the factory at `:159`. `Problem()` requires its Task, intent id and new stamp, and refuses any column, date or earlier stamp. At set level, a Task is claimed at most once and is never also Changed or Superseded.
+  - Compute (`RecalculationService.cs:381`) adds a ClaimOnly item when a matched movable Task's dates do not move and the plan's intent id is not yet held by any row under the Action. A Task's own key or an earlier claim counts as held, so a repeat recompute lists nothing.
+  - Apply (`:234`) writes only the claim. Rollback skips the item.
+  - The report has a `claimOnly` line and `claimOnlyCount` (`ChangeSetReport.cs:70`; a count that does not match the lines is not read). The schema stays `/2`.
+  - A secure Task's ClaimOnly item is only counted in `SecureWaiting`.
+- **D11, the full new stamp.**
+  - Changed and ClaimOnly items carry `NewEngineVersion` (`ChangeSet.cs:115`) and `NewCalendarVersion`, taken from the plan at compute: `plan.EngineVersion` and `PlanExecutor.CalendarStampOf(plan.CalendarVersions)`, as the executor stamps a create.
+  - `NewStamp` (`:144`) includes them, so apply and the claim stamp all five. Rollback still writes back the full earlier stamp.
+  - The items of one Task must agree on them, and they must fit their 50-character columns.
+
+### Tests
+
+The `Rules.Recalculation` and `UndoService` slice is 121 tests, all passing.
+
+New in `RecalculationServiceTests`:
+- `D9_UndoAfterARecalculationApply_NeitherListsNorCancelsTheClaimOnlyRow_AndStillListsTheTasks`: the real `UndoService` over the world; the control is that the Tasks are listed.
+- `D9_AClaimOnlyRowAPersonTouched_IsStillCheckedAsTouched_FailClosed`.
+- `D9_ARowWithAnyOtherShape_IsNotAClaimOnlyRow`: 9 shapes.
+- `D9_TheClaimOnlyCreate_WritesNoneOfTheColumnsTheShapeForbids`: through the real `BodyOf`.
+- `D10_MustFire_AVersionBumpWithNoDateChange_ThenApply_ThenEvaluate_CreatesNothing` and its control `D10_Control_WithoutTheClaim_…CreatesADuplicate`.
+- `D10_OnceClaimed_TheNextRecalculationListsNothing_AndRollbackLeavesTheClaimAlone`.
+- `D10_ASecureTaskWithAVersionBumpAndNoDateChange_IsCountedWaiting_AndNotClaimed`.
+- `D11_ApplyStampsAllFive_AndRollbackRestoresAllFive`.
+
+Existing tests changed:
+- The release-change test now expects a ClaimOnly item for the Task that keeps its dates under v2. A v1 Task gives the unchanged control.
+- The apply test asserts engine-2 / USPTO 2027.2 on the Task and the claim, and that `ClaimOnlyRow.Is` holds for the created row.
+- The "never applied" test keeps m1 on v1.
+- The world's plans carry release-specific engine and calendar versions.
+
+Model and store tests:
+- +5 invalid items (ClaimOnly with no Task, a malformed intent, no new version; over-long new engine or calendar version).
+- +4 invalid sets (one Task disagreeing on the new engine version; a Task claimed twice; a claim-only Task also changed or also superseded).
+- A ClaimOnly fact.
+- `Mixed()` now holds a ClaimOnly item, so every store round trip covers it.
+- +2 load tampers (claim-only count mismatch; a claim-only line with an earlier date).
+- The reflection guard lists the D11 members.
+
+### Seeding proofs
+
+Each mutation was applied with perl, the 121-test slice was run, then the file was restored with `git checkout` and `git diff` showed it clean.
+
+| # | Mutation | Failed (exactly) |
+|---|---|---|
+| S1 | D9 undo exclusion removed | 1: `D9_UndoAfterARecalculationApply_…` |
+| S2 | Claim skipped for ClaimOnly items | 2: `D10_MustFire_…`, `D10_OnceClaimed_…` |
+| S3 | Compute never lists ClaimOnly | 4: the release-change test, `D10_ASecureTask…`, `D10_MustFire_…`, `D10_OnceClaimed_…` |
+| S4 | New stamp without engine/calendar versions | 6: `D11_ApplyStampsAllFive…`, the apply test, `D10_MustFire_…`, the ClaimOnly model fact, and the two over-long-version item cases |
+| S5 | Report `claimOnlyCount` not checked | 1: the "claim-only count that disagrees with its lines" load tamper |
+
+The D10 control (`…CreatesADuplicate`) passes in every run.
+
+### Verification (at 022429b960)
+
+| Gate | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | Build succeeded, 0 warnings, 0 errors |
+| `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules\|FullyQualifiedName~RecordCreation\|FullyQualifiedName~Undo"` | 3828 passed, 0 failed |
+| `dotnet test tests/Spaarke.ArchTests` (full) | 3418 passed, 0 failed |
+| `dotnet format whitespace . --folder --include <every .cs changed since 11bd07a094> --verify-no-changes` | Clean |
+
+There is still no DI, endpoint or package change; `ClaimOnlyRow` is a static helper.
+
+**Section 11 answers for `ClaimOnlyRow`.**
+1. Existing: `PlanExecutor.ClaimOf` and `HeldItemColumns` build other claim rows.
+2. Extension: those are per-intent at a gate. The D7 claim has no intent of its own to the executor, and D9 needs its shape recognisable from a stored row, so the definition sits in one place for both the create and the undo.
+3. Cost of doing nothing: undo would list the claim, and the next evaluate would create a duplicate Task.
