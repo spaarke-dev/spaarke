@@ -11,11 +11,15 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="Action">The action: <c>paris-filing</c>, <c>pct-national-phase</c> (national and regional phase), <c>ep-validation</c>,
 /// <c>unitary-effect</c>, <c>divisional</c>, <c>continuation</c> (<see cref="IpWizardActionMap.Actions"/>).</param>
 /// <param name="Members">One entry per member, in the order the user listed them.</param>
-/// <param name="RunId">The wizard run id (a GUID). None on the first preview: the preview issues one, and every later preview, commit
-/// and retry of the run sends it back.</param>
+/// <param name="RunId">Not read (task 037b b2a, uac-r2 run token): a run id the client names is never authoritative and is not echoed.
+/// The run is carried by <paramref name="RunToken"/>. Kept so an older client's body still binds; its shape is still checked.</param>
 /// <param name="MatterId">An existing matter chosen in the wizard (FR-28), set on every member at commit; optional.</param>
+/// <param name="RunToken">The run token the last preview issued (<see cref="IpFamilyWizardPreview.RunToken"/>). None on the first preview.
+/// A later preview of the same family, basis right and action keeps its run id; the commit and its retries send the last preview's
+/// token (task 037b).</param>
 public sealed record IpFamilyWizardRequest(
-    Guid? BasisRightId, string? Action, IReadOnlyList<IpFamilyWizardMemberRequest>? Members, string? RunId = null, Guid? MatterId = null);
+    Guid? BasisRightId, string? Action, IReadOnlyList<IpFamilyWizardMemberRequest>? Members, string? RunId = null, Guid? MatterId = null,
+    string? RunToken = null);
 
 /// <summary>One member the user asks for.</summary>
 /// <param name="Office">The office's ST.3 code (e.g. <c>US</c>).</param>
@@ -55,13 +59,15 @@ public static class IpWizardMemberStatus
 }
 
 /// <summary>The family wizard's preview: nothing was written.</summary>
-/// <param name="RunId">The run id: the request's, or one issued by this preview.</param>
+/// <param name="RunId">The run id the server minted for this run (or kept from the request's valid run token).</param>
 /// <param name="BasisRightId">The basis right.</param>
 /// <param name="FamilyId">The basis right's family, which every member joins.</param>
 /// <param name="Action">The action (its code).</param>
 /// <param name="MatterId">The matter from the request, echoed (FR-28).</param>
 /// <param name="Members">One entry per requested member, in request order.</param>
 /// <param name="Warnings">Preview-level warnings (e.g. the copied fields of a purpose could not be read).</param>
+/// <param name="RunToken">The protected run token (task 037b b2a; about one hour): the commit binds the run only with it. Opaque; it is a
+/// binding handle, never authorization (the commit checks the caller again first).</param>
 public sealed record IpFamilyWizardPreview(
     string RunId,
     Guid BasisRightId,
@@ -69,7 +75,8 @@ public sealed record IpFamilyWizardPreview(
     string Action,
     Guid? MatterId,
     IReadOnlyList<IpFamilyWizardMemberPreview> Members,
-    IReadOnlyList<IpWizardNotice> Warnings);
+    IReadOnlyList<IpWizardNotice> Warnings,
+    string RunToken);
 
 /// <summary>One member of the preview.</summary>
 /// <param name="Index">Its position in the request (0-based).</param>

@@ -35,6 +35,12 @@ public static class IpModule
         // that will call it (b2). Justification (CLAUDE.md §11) in IpWizardRunWriter's remarks: no existing component holds a run, a
         // family column cannot hold several runs, and without it uac-r2's 037b condition 1 (audit anchor, re-drive) cannot be met.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardRunWriter>();
+        // Task 037b (b2a): the run token (singleton: the key ring and the clock are), THE caller gate of the commit and completion and
+        // THE run-id rule (scoped: they ask as the request's caller). Justifications (CLAUDE.md section 11) in each class's remarks and
+        // notes/task-037b2a-notes.md; the engine's run contract (IEngineRunConfirmation) is registered by RulesModule.Evaluation.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ip.IpWizardRunTokenProtector>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardCallerGate>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardRunBinding>();
 
         return services;
     }

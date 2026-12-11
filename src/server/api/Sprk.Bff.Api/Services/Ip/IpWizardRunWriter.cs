@@ -188,13 +188,22 @@ internal sealed class IpWizardRunWriter
         return rows.Count == 1 && rows[0].Id == basisId;
     }
 
+    /// <summary>
+    /// THE binding comparison of a run row (uac-r2 run-binding): the same family, basis right, action and inputs hash. Never the person: a
+    /// completer reaches the same row. Shared with the commit's run-id rule (<see cref="IpWizardRunBinding"/>, task 037b b2a).
+    /// </summary>
+    internal static bool Matches(IpWizardRunRow row, Guid familyId, Guid? basisRightId, string action, string inputsHash)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.FamilyId == familyId
+            && row.BasisRightId == basisRightId
+            && string.Equals(row.Action, action, StringComparison.Ordinal)
+            && string.Equals(row.InputsHash, inputsHash, StringComparison.Ordinal);
+    }
+
     private IpWizardRunStartResult Bind(IpWizardRunRow existing, IpWizardRunStart start, string hash)
     {
-        var same = existing.FamilyId == start.FamilyId
-            && existing.BasisRightId == start.BasisRightId
-            && string.Equals(existing.Action, start.Action, StringComparison.Ordinal)
-            && string.Equals(existing.InputsHash, hash, StringComparison.Ordinal);
-        if (same)
+        if (Matches(existing, start.FamilyId, start.BasisRightId, start.Action, hash))
             return new IpWizardRunStartResult(IpWizardRunStartOutcome.Existing, existing, null);
 
         // One outcome for another family, another basis, another action or changed inputs: the caller learns nothing about the row.

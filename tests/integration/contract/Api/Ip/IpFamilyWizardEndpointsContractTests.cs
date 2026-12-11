@@ -193,21 +193,28 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     [Fact]
-    public async Task ThePreview_IssuesARunIdWhenTheRequestHasNone_AndEchoesTheCallersRunId()
+    public async Task ThePreview_MintsTheRunId_IssuesARunToken_NeverEchoesAClientRunId_AndKeepsTheRunForItsOwnToken()
     {
+        // Task 037b b2a (uac-r2 run token): the run id is the server's; a client-named run id is not read; the token binds the run.
         var user = Scenario();
         var service = Service(user, Mappings().Object);
         var given = Guid.NewGuid().ToString("D");
 
         var issued = Ok(await service.PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
-        var echoed = Ok(await service.PreviewAsync(Request("pct-national-phase", "US") with { RunId = given }, "trace-036", default));
+        var named = Ok(await service.PreviewAsync(Request("pct-national-phase", "US") with { RunId = given }, "trace-036", default));
         var again = Ok(await service.PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+        var kept = Ok(await service.PreviewAsync(Request("pct-national-phase", "US") with { RunToken = issued.RunToken }, "trace-036", default));
+        var forged = Ok(await service.PreviewAsync(Request("pct-national-phase", "US") with { RunToken = issued.RunToken[..^4] + "AAAA" }, "trace-036", default));
 
         Guid.TryParse(issued.RunId, out var run).Should().BeTrue();
         run.Should().NotBe(Guid.Empty);
+        issued.RunToken.Should().NotBeNullOrWhiteSpace().And.NotContain(issued.RunId, "the token is opaque");
         again.RunId.Should().NotBe(issued.RunId, "each new run gets its own id");
-        echoed.RunId.Should().Be(given);
-        echoed.Members.Single().RunKey.Should().StartWith(given + "|");
+        named.RunId.Should().NotBe(given, "a run id the client names is never authoritative");
+        named.Members.Single().RunKey.Should().NotStartWith(given + "|");
+        kept.RunId.Should().Be(issued.RunId, "a later preview of the run with its own token keeps the run");
+        RunTokens.TryRead(kept.RunToken)!.RunId.Should().Be(run);
+        forged.RunId.Should().NotBe(issued.RunId, "a tampered token binds nothing: a new run is minted");
     }
 
     [Fact]
@@ -352,7 +359,11 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     private static IpFamilyWizardService Service(IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview? engine = null) =>
-        new(user, mappings, engine ?? new NoEngineTasksPreview(), NullLogger<IpFamilyWizardService>.Instance);
+        new(user, mappings, engine ?? new NoEngineTasksPreview(), RunTokens, NullLogger<IpFamilyWizardService>.Instance);
+
+    /// <summary>One run-token protector over one in-memory key ring for the class (task 037b b2a).</summary>
+    private static readonly IpWizardRunTokenProtector RunTokens =
+        new(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System);
 
     private static IpFamilyWizardPreview Ok(IResult result) =>
         result.Should().BeOfType<Ok<IpFamilyWizardPreview>>().Subject.Value!;

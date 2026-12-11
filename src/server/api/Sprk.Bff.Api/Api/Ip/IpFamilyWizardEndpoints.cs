@@ -42,8 +42,8 @@ public static class IpFamilyWizardEndpoints
             .WithName("PreviewIpFamilyWizard")
             .WithSummary("Preview the members a family-wizard run would create")
             .WithDescription("Body: basisRightId, action (paris-filing, pct-national-phase, ep-validation, unitary-effect, divisional, " +
-                "continuation), members (office code, facts, confirmPossibleDuplicate, approval facts, target filing date), optional runId " +
-                "(issued by the first preview) and matterId. Returns each member's filing type and parent (set automatically), links, " +
+                "continuation), members (office code, facts, confirmPossibleDuplicate, approval facts, target filing date), optional runToken " +
+                "(issued by the previous preview; a client runId is not read) and matterId. Returns a protected runToken for the commit, and each member's filing type and parent (set automatically), links, " +
                 "inventor and ownership rows inherited from the family, copied fields for its purpose key, run key, duplicate-check result " +
                 "and status (ready, needs-confirmation, cannot-evaluate-yet, cannot-create, already-created), and the rules engine's tasks. " +
                 "Writes nothing. Everything is read as the caller: a record the caller cannot read is left out. The caller must be able to " +

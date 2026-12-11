@@ -77,14 +77,17 @@ internal sealed class IpFamilyWizardService
     private readonly IDataverseUserClient _user;
     private readonly IFieldMappingDataverseService _mappings;
     private readonly IIpEngineTasksPreview _engine;
+    private readonly IpWizardRunTokenProtector _runTokens;
     private readonly ILogger<IpFamilyWizardService> _logger;
 
     public IpFamilyWizardService(
-        IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine, ILogger<IpFamilyWizardService> logger)
+        IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine, IpWizardRunTokenProtector runTokens,
+        ILogger<IpFamilyWizardService> logger)
     {
         _user = user;
         _mappings = mappings;
         _engine = engine;
+        _runTokens = runTokens;
         _logger = logger;
     }
 
@@ -94,7 +97,8 @@ internal sealed class IpFamilyWizardService
 
     /// <summary>
     /// Why <paramref name="request"/> is malformed, or <c>null</c>: a basis right, a known action, 1 to <see cref="MaxMembers"/> members
-    /// each naming an office code, known fact names, at most one approver per member, and a run id that is a GUID when given.
+    /// each naming an office code, known fact names, at most one approver per member, and a run id that is a GUID when given (the run id
+    /// itself is no longer read, task 037b b2a; its shape is kept so an older body still gets the same 400).
     /// </summary>
     internal static string? ShapeProblem(IpFamilyWizardRequest? request)
     {
@@ -149,7 +153,6 @@ internal sealed class IpFamilyWizardService
 
         var clock = Stopwatch.StartNew();
         IpWizardActionMap.TryGet(request.Action, out var action);
-        var runId = request.RunId is { } given ? Guid.Parse(given).ToString("D") : Guid.NewGuid().ToString("D");
         var basisId = request.BasisRightId!.Value;
 
         // ── The basis right, as the caller ───────────────────────────────────────────────────────────────────────────────
@@ -233,6 +236,15 @@ internal sealed class IpFamilyWizardService
                 readable.Add(id);
         }
 
+        // ── The run id (task 037b b2a, uac-r2 run token): minted by the server, or kept from the request's valid run token for this same
+        // family, basis right and action (a later preview of the run). A run id the client names is never read. ──────────────────────
+        var earlier = _runTokens.TryRead(request.RunToken);
+        var runGuid = earlier is not null && earlier.FamilyId == familyId.Value && earlier.BasisRightId == basisId
+                      && string.Equals(earlier.Action, action.Code, StringComparison.Ordinal)
+            ? earlier.RunId
+            : Guid.NewGuid();
+        var runId = runGuid.ToString("D");
+
         var inputs = new WizardInputs(
             action, basis, runId, request, filingTypes.Where(f => f.IsActive && !f.IsHidden).ToList(), officesTask.Result.Value!, familyRights,
             basisLinksTask.Result.Value!.Where(l => l.ToRightId is null || readable.Contains(l.ToRightId.Value)).ToList(), linkTypes,
@@ -273,14 +285,20 @@ internal sealed class IpFamilyWizardService
                 : [],
         }).ToList();
 
+        // The run token: issued only here, after the route's read check on the family and the basis read as the caller succeeded. Its
+        // inputs hash is THE one the commit re-derives (IpWizardRunInputs): request-derived values the server re-composed, nothing the
+        // caller's view decides (uac-r2 b1 review K2).
+        var runToken = _runTokens.Issue(new IpWizardRunTokenPayload(IpWizardRunTokenProtector.PayloadVersion, runGuid, familyId.Value, basisId,
+            action.Code, IpWizardRunInputs.HashOf(familyId.Value, basisId, action.Code, request, finished)));
+
         _logger.LogInformation(
-            "[IP-WIZARD] preview run {RunId} basis {BasisRightId} action {Action}: {Members} members ({Ready} ready, {Confirm} to confirm, " +
+            "[IP-WIZARD] preview run {RunRef} basis {BasisRightId} action {Action}: {Members} members ({Ready} ready, {Confirm} to confirm, " +
             "{Planned} cannot evaluate yet, {Refused} cannot create, {Created} already created) in {ElapsedMs} ms (traceId={TraceId})",
-            runId, basisId, action.Code, finished.Count, Count(IpWizardMemberStatus.Ready), Count(IpWizardMemberStatus.NeedsConfirmation),
+            IpWizardRunTokenProtector.RunReference(runGuid), basisId, action.Code, finished.Count, Count(IpWizardMemberStatus.Ready), Count(IpWizardMemberStatus.NeedsConfirmation),
             Count(IpWizardMemberStatus.CannotEvaluateYet), Count(IpWizardMemberStatus.CannotCreate), Count(IpWizardMemberStatus.AlreadyCreated),
             clock.ElapsedMilliseconds, traceId);
 
-        return Results.Ok(new IpFamilyWizardPreview(runId, basisId, familyId.Value, action.Code, request.MatterId, finished, warnings));
+        return Results.Ok(new IpFamilyWizardPreview(runId, basisId, familyId.Value, action.Code, request.MatterId, finished, warnings, runToken));
 
         int Count(string status) => finished.Count(m => m.Status == status);
     }

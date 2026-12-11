@@ -103,11 +103,16 @@ public class IpFamilyWizardWalledItemsTests
         var mappings = new Mock<IFieldMappingDataverseService>();
         mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
-        var service = new IpFamilyWizardService(user, mappings.Object, new NoEngineTasksPreview(), NullLogger<IpFamilyWizardService>.Instance);
+        var service = new IpFamilyWizardService(user, mappings.Object, new NoEngineTasksPreview(),
+            new IpWizardRunTokenProtector(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System),
+            NullLogger<IpFamilyWizardService>.Instance);
         var result = await service.PreviewAsync(new IpFamilyWizardRequest(Pct, "pct-national-phase",
             offices.Select(o => new IpFamilyWizardMemberRequest(o)).ToList(), "5b1e0a36-0000-4000-8000-0000000000a0"), "trace-036", default);
         user.Writes.Should().BeEmpty();
-        return result.Should().BeOfType<Ok<IpFamilyWizardPreview>>().Subject.Value!;
+        var preview = result.Should().BeOfType<Ok<IpFamilyWizardPreview>>().Subject.Value!;
+        // Task 037b b2a: every preview mints its own run id (a client run id is not read), so the run id is taken out of the run keys;
+        // the comparison is about what the members show.
+        return preview with { Members = preview.Members.Select(m => m with { RunKey = m.RunKey is { } k ? k[(k.IndexOf('|') + 1)..] : null }).ToList() };
     }
 
     /// <summary>

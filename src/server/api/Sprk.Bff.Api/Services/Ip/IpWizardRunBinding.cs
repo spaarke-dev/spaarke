@@ -1,0 +1,149 @@
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>What the commit or completion asks to bind: the caller, the server's re-derivation of the run, and the run handle the request carries.</summary>
+/// <param name="CallerToken">The request's bearer token (the gate asks Dataverse as the caller).</param>
+/// <param name="Subject">What the run writes, for the gate.</param>
+/// <param name="Action">The wizard action code.</param>
+/// <param name="InputsHash">The inputs hash the server re-derived from its own re-composition (<see cref="IpWizardRunInputs.HashOf"/>), never from the request.</param>
+/// <param name="RunToken">The browser wizard's run token, issued by the preview.</param>
+/// <param name="EngineRunId">A rules-engine run id (the Decide lane).</param>
+/// <param name="EngineIntentId">The engine run's Confirm-gated intent; required with <paramref name="EngineRunId"/>.</param>
+internal sealed record IpWizardBindRequest(
+    string? CallerToken, IpWizardGateSubject Subject, string Action, string InputsHash, string? RunToken, Guid? EngineRunId, Guid? EngineIntentId);
+
+/// <summary>Where a refusal was decided: for the server log and tests only, never in a response (the response is one refusal).</summary>
+internal enum IpWizardBindStage
+{
+    None,
+    Gate,
+    Run,
+}
+
+/// <summary>
+/// The run-id rule's answer: <see cref="Bindable"/> with the run id (and whether its run row exists already), or refused. No row content
+/// (uac-r2 b1 review K2): a caller sees a run only through rows re-read as that caller.
+/// </summary>
+internal sealed record IpWizardBindResult(bool Bindable, Guid RunId, bool RunRowExists, IpWizardBindStage RefusedAt, string ReasonCode)
+{
+    internal static IpWizardBindResult Refused(IpWizardBindStage stage, string reasonCode) => new(false, Guid.Empty, false, stage, reasonCode);
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 037b (slice b2a; uac-r2 2026-12-11, run-binding and run token): THE run-id rule of the family wizard's commit and
+/// completion. Only a run id the server knows binds: a token the preview issued, or an engine run the rules engine confirms.
+/// </summary>
+/// <remarks>
+/// <para><b>Order.</b> (1) The caller gate (<see cref="IpWizardCallerGate"/>), fresh, for whoever calls, BEFORE anything is unprotected or
+/// looked up; a gate failure is answered as the gate's (stage <see cref="IpWizardBindStage.Gate"/>) even with a valid token. (2) The handle:
+/// an engine run id with its intent goes to <see cref="IEngineRunConfirmation.VerifyAsync"/> (Known for this run, family and intent, or
+/// refused); otherwise the run token is unprotected (<see cref="IpWizardRunTokenProtector.TryRead"/>: tampered, expired, other version or
+/// purpose refuse) and its family, basis right, action and inputs hash must equal the server's own; a request with neither (a raw GUID), or
+/// with both, refuses. (3) Only then, with a verified id, the run row is looked up as the application (<see cref="IpWizardRunWriter.FindAsync"/>);
+/// a row bound to another family, basis, action or inputs refuses (<see cref="IpWizardRunWriter.Matches"/>); never the person.</para>
+/// <para><b>One refusal (uac-r2 run token item 4, b1 review K1).</b> Every refusal is <see cref="IpWizardCallerGate.Refusal"/> in the
+/// response, whatever the stage and reason, so the answer never tells an unknown id from another family's or from one the caller cannot
+/// reach. The reason is logged as a code with ids only; the token never (at most <see cref="IpWizardRunTokenProtector.RunReference"/>).</para>
+/// <para><b>Writes nothing.</b> The commit (b2b) starts or resumes the run through <see cref="IpWizardRunWriter.StartAsync"/> only with the id
+/// answered here.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpWizardRunWriter"/> binds a row to its family and inputs
+/// but (by design, b1) does not decide whether an id is one the server knows. (2) Extension: putting the gate, the token and the engine
+/// question into the writer would make the application-only writer depend on the caller's token. (3) Cost of doing nothing: the commit and the
+/// completion would each re-implement the rule that uac-r2's run-binding item 1 and run token items 1-4 require to be one.</para>
+/// </remarks>
+internal sealed class IpWizardRunBinding
+{
+    private readonly IpWizardCallerGate _gate;
+    private readonly IpWizardRunTokenProtector _tokens;
+    private readonly IEngineRunConfirmation _engine;
+    private readonly IpWizardRunWriter _runs;
+    private readonly ILogger<IpWizardRunBinding> _logger;
+
+    public IpWizardRunBinding(
+        IpWizardCallerGate gate, IpWizardRunTokenProtector tokens, IEngineRunConfirmation engine, IpWizardRunWriter runs,
+        ILogger<IpWizardRunBinding> logger)
+    {
+        _gate = gate;
+        _tokens = tokens;
+        _engine = engine;
+        _runs = runs;
+        _logger = logger;
+    }
+
+    /// <summary>Applies the rule to <paramref name="request"/>. Never throws, except the caller's own cancellation.</summary>
+    internal async Task<IpWizardBindResult> BindAsync(IpWizardBindRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var gate = await _gate.CheckAsync(request.CallerToken, request.Subject, ct).ConfigureAwait(false);
+        if (!gate.Passed)
+            return IpWizardBindResult.Refused(IpWizardBindStage.Gate, gate.ReasonCode);
+
+        IpWizardBindResult result;
+        try
+        {
+            result = await BindRunAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            result = IpWizardBindResult.Refused(IpWizardBindStage.Run, "fault:" + ex.GetType().Name);
+        }
+
+        if (!result.Bindable)
+        {
+            _logger.LogWarning("[IP-WIZARD] run not bindable | FamilyId: {FamilyId} | BasisRightId: {BasisRightId} | Reason: {Reason}",
+                request.Subject.FamilyId, request.Subject.BasisRightId, result.ReasonCode);
+        }
+
+        return result;
+    }
+
+    private async Task<IpWizardBindResult> BindRunAsync(IpWizardBindRequest request, CancellationToken ct)
+    {
+        var subject = request.Subject;
+        Guid runId;
+        var hasToken = !string.IsNullOrWhiteSpace(request.RunToken);
+        var hasEngine = request.EngineRunId is not null || request.EngineIntentId is not null;
+        if (hasToken == hasEngine)
+            return IpWizardBindResult.Refused(IpWizardBindStage.Run, hasToken ? "two_handles" : "no_server_known_handle");
+
+        if (hasEngine)
+        {
+            if (request.EngineRunId is not { } engineRun || engineRun == Guid.Empty || request.EngineIntentId is not { } intent || intent == Guid.Empty)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_handle_incomplete");
+            var answer = await _engine.VerifyAsync(engineRun, subject.FamilyId, intent, ct).ConfigureAwait(false);
+            if (answer is not EngineRunConfirmationResult.Known known
+                || known.RunId != engineRun || known.FamilyId != subject.FamilyId || known.IntentId != intent)
+            {
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_run_not_known");
+            }
+
+            runId = engineRun;
+        }
+        else
+        {
+            if (_tokens.TryRead(request.RunToken) is not { } token)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "token_unreadable");
+            if (token.FamilyId != subject.FamilyId || token.BasisRightId != subject.BasisRightId
+                || !string.Equals(token.Action, request.Action, StringComparison.Ordinal))
+            {
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "token_binding_mismatch");
+            }
+
+            if (!string.Equals(token.InputsHash, request.InputsHash, StringComparison.Ordinal))
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "inputs_drift");
+
+            runId = token.RunId;
+        }
+
+        // Only a verified id reaches the run table (b1 review K1): a row's existence proves nothing by itself.
+        var row = await _runs.FindAsync(runId, ct).ConfigureAwait(false);
+        if (row is not null && !IpWizardRunWriter.Matches(row, subject.FamilyId, subject.BasisRightId, request.Action, request.InputsHash))
+            return IpWizardBindResult.Refused(IpWizardBindStage.Run, "run_row_bound_elsewhere");
+
+        _logger.LogInformation("[IP-WIZARD] run bindable | Run: {RunRef} | FamilyId: {FamilyId} | RowExists: {RowExists}",
+            IpWizardRunTokenProtector.RunReference(runId), subject.FamilyId, row is not null);
+        return new IpWizardBindResult(true, runId, row is not null, IpWizardBindStage.None, "bindable");
+    }
+}
