@@ -89,16 +89,38 @@ public sealed record IpClosedReasonFacts(Guid Id, string Code, bool NonRoutine, 
 public sealed record IpImportBatchState(bool Released);
 
 /// <summary>A link type as the link rule reads it: its code and its applicable right IP types (<c>null</c> when not readable).</summary>
-public sealed record IpLinkTypeFacts(string? Code, IReadOnlyList<long>? Applicable);
+public sealed record IpLinkTypeFacts(string? Code, IReadOnlyList<long>? Applicable)
+{
+    /// <summary>Value equality, the list by its elements (<see cref="IpValueEquality"/>).</summary>
+    public bool Equals(IpLinkTypeFacts? other) =>
+        other is not null && string.Equals(Code, other.Code, StringComparison.Ordinal) && IpValueEquality.ListEquals(Applicable, other.Applicable);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(Code, IpValueEquality.ListHash(Applicable));
+}
 
 /// <summary>Link type codes (one entry per link).</summary>
-public sealed record IpLinkCodes(IReadOnlyList<string> Codes);
+public sealed record IpLinkCodes(IReadOnlyList<string> Codes)
+{
+    /// <summary>Value equality, the codes by their elements in order (<see cref="IpValueEquality"/>).</summary>
+    public bool Equals(IpLinkCodes? other) => other is not null && IpValueEquality.ListEquals(Codes, other.Codes);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => IpValueEquality.ListHash(Codes);
+}
 
 /// <summary>The right or family a party row sits on (exactly one is set on a valid row).</summary>
 public sealed record IpPartyTarget(Guid? FamilyId, Guid? RightId);
 
 /// <summary>Inventor links, as the order rule reads them.</summary>
-public sealed record IpInventorOrders(IReadOnlyList<IpInventorOrder> Links);
+public sealed record IpInventorOrders(IReadOnlyList<IpInventorOrder> Links)
+{
+    /// <summary>Value equality, the links by their elements in order (<see cref="IpValueEquality"/>).</summary>
+    public bool Equals(IpInventorOrders? other) => other is not null && IpValueEquality.ListEquals(Links, other.Links);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => IpValueEquality.ListHash(Links);
+}
 
 /// <summary>What a read of one record came to (decision 1: the read state travels with the value).</summary>
 public enum IpReadState
@@ -125,6 +147,13 @@ public sealed record IpCallerRead<T>(IpReadState State, T? Value)
 
     /// <summary>The record, read.</summary>
     public static IpCallerRead<T> Of(T? value) => new(IpReadState.Read, value);
+
+    /// <summary>Value equality: a list value (<c>IpCallerRead&lt;IReadOnlyList&lt;…&gt;&gt;</c>) by its elements (<see cref="IpValueEquality"/>).</summary>
+    public bool Equals(IpCallerRead<T>? other) =>
+        other is not null && State == other.State && IpValueEquality.ValueEquals(Value, other.Value);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(State, IpValueEquality.ValueHash(Value));
 }
 
 /// <summary>A stage as the classification rules read it: whether its lifecycle is Planned.</summary>

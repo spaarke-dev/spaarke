@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -32,7 +33,9 @@ internal sealed class IpRuleFactLoaders
 
     private readonly InvoiceFamilyCoreRecordGuard.RecordLookup? _read;
     private readonly IpFilingTypeReader.FilingTypeSiblings? _siblings;
-    private readonly Dictionary<Guid, IpFilingType> _filingTypes = [];
+    // Shared by the filing-type and siblings loaders; a registry host may run them in parallel (task 029e). Only reads are cached,
+    // never a miss, and each loader still reads keys one at a time in their order, so the BFF's reads are unchanged.
+    private readonly ConcurrentDictionary<Guid, IpFilingType> _filingTypes = new();
     private readonly Dictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
 
     internal IpRuleFactLoaders(InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings)

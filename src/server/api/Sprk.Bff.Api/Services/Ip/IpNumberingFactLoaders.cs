@@ -39,6 +39,9 @@ internal sealed class IpNumberingFactLoaders
         _loaders = loaders.ToDictionary(l => l.Kind);
     }
 
+    /// <summary>The loaders, one per numbering fact kind (task 029e: the registry host loads them with the others).</summary>
+    internal IReadOnlyCollection<IReferenceFactLoader> Loaders => _loaders.Values;
+
     /// <summary>Loads <paramref name="facts"/> into a snapshot of their own, one loader call per kind, in the order given.</summary>
     internal async Task<IReferenceSnapshot> LoadAsync(IReadOnlyList<ReferenceFactRequest> facts, CancellationToken ct)
     {

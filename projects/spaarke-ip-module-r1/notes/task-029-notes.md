@@ -124,3 +124,91 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
 - Fail-before: with the 143f635e3f `IpStatusRules.cs`, `IpRuleFactLoaders.cs` and `RecordTableRules.Ip.cs`, three of the four `IpLandingColumnGuardTests` facts fail (writer-only declaration, the user-path namer set, the status rules running the shared core); the controls fact passes either way. All four pass after.
 - **Guard and access entry changes for uac-r2:** the landing columns join `WriterOnlyColumns` and `MappingProtectedColumns` on `sprk_ipfamily`, `sprk_ipright`, `sprk_iprightlink`, `sprk_ipinventor`, `sprk_ipinventorlink`, `sprk_ipownership` (a generic BFF write naming one is now refused `changed_only_by_its_writer`); new ArchTest `IpLandingColumnGuardTests`; the three census lists above. No secure list, ledger, role or `InvoiceFamilyCoreRecordGuard` change.
 - Deferred: none new. 029e registers the entries (incl. `IP-status`) with a host; onboarding supplies `ip.import-batch`. DEF-1 (#3938) adds `sprk_importbatchid` to the family and right, which a closed import needs.
+
+## Slice 029e — registration, set loaders, full gates
+
+### What the registry host gets (`Services/Ip/IpInvariantRegistration.cs`)
+
+- `Entries`: `IpInvariants.Entries` (13 entries over family, right, link, inventor link and ownership; derivations before checks per table). Pinned by `IpInvariantRegistrationTests.TheEntries_AreEveryIpInvariant_InPipelineOrder`.
+- `HostSuppliedKinds`: `StagedLinkTypes`, `StagedInventorOrders`, `ImportBatch` (the rows a batch stages and its release state; only the host knows them).
+- `Loaders(IpInvariantReads)`: a loader for every other IP fact kind. The BFF's per-key loaders (`IpRuleFactLoaders`, `IpNumberingFactLoaders`) are composed as they are, except the three kinds whose keys grow with a chunk, which `IpRegistrySetLoaders` reads in set queries of up to 200 ids (`In` condition) through the host's query function (`IpNumberReads.Query`):
+  - `RightIpType` (a link's from-right), `ExistingLinkTypes` (a right's stored links, with each link type's code), `InventorOrders` (stored inventor links of a right or a family).
+  - A query that throws or answers more than one page makes its batch unreadable (`ip_check_failed`), never "none". A right the query does not return is not found. A right with no stored links (a new right) is read with none.
+- Pinned: the loaders and the host-supplied kinds cover every IP fact kind declared in `IpRuleFacts` and `IpFacts`, exactly once (reflection over the kind fields).
+- There is no host to register into yet: onboarding's `RecordInvariantRegistry` (its task 015) and the IP import writer (its task 070) are not built. They take `IpInvariantRegistration.Entries`, `Loaders(...)` and supply `HostSuppliedKinds`. Nothing is added to DI.
+
+### Migration principal (uac-r2 condition, 2026-12-10)
+
+- No IP code constructs `InvariantPrincipal.Migration`; the registration only consumes the principal. No producer was touched.
+- `tests/Spaarke.ArchTests/IpMigrationPrincipalGuardTests.cs`: an IL scan of `Sprk.Bff.Api.Api.Ip`, `Sprk.Bff.Api.Services.Ip`, `Sprk.Bff.Api.Api.Mcp` (and sub-namespaces) and `Spaarke.Dataverse.Ip` finds no call to a `Migration` constructor. Must-fire control: a fixture that builds one from an argument. Must-not-fire: a fixture that only reads one from a context. The single-producer pin belongs to onboarding's import job (the producer).
+
+### Adversarial review (opus, `9091ccf095..HEAD`, task-029 commits only)
+
+- F2 (fixed): the registry status derivation proposed raw `long` values for the choice columns `sprk_lifecycle`, `sprk_st27state`, `sprk_st27stage`; a registry row is an SDK `Entity`, where a choice is an `OptionSetValue`. It now proposes `OptionSetValue`; the BFF path keeps the number (`IpStatusValues.ToColumns`, Web API). `IpStatusCoreTests` pins the type (2 tests fail on the old file).
+- F3 (fixed): the registry loaders read one key per query, against the contract's "one query per chunk". `IpRegistrySetLoaders` reads the three chunk-sized kinds in set queries (tests fail with a batch size of 1). The BFF write paths still read one key, as before.
+- K (recorded, not fixed):
+  - K4: `RightIpType` is read from stored rights only; a host that checks links before their from-rights land merges its staged rights itself, otherwise the link is refused not found (documented on `IpInvariantRegistration`).
+  - K2 (fixed after review, coordinator): list-valued fact records compared by reference; they now compare their lists element by element (`IpValueEquality`), so a double load agrees.
+  - K2 (fixed after review, coordinator): `IpRuleFactLoaders._filingTypes` was a plain `Dictionary`; it is now a `ConcurrentDictionary` (reads still one key at a time in order; misses never cached).
+  - K4: the registry runs every derivation before every check (the contract), so the first refusal on a row with two faults can differ from the BFF's; matters only for a parity corpus that compares first codes.
+  - K: a blank supplied key copy is rejected `ip_number_invalid` instead of filled (`IpNumberingInvariants.cs:48`); fails closed.
+  - K: the multi-key held-number read matches the key copy case-sensitively; the alternate key still refuses at write; registry path only.
+  - K: `IpInvariantReads.Records` follows the BFF reader's Web API convention (documented on the record).
+- Requirements 1-7 (BFF parity except the 029d landing columns; purity and undecided; closed-on-import; staged facts host-supplied; allocator contract; `InvoiceFamilyCoreRecordGuard` untouched; guard controls) were traced as met.
+
+### Guard and access changes in 029e (for uac-r2)
+
+- New guard `IpMigrationPrincipalGuardTests` (above).
+- New read path for registry hosts only: `IpRegistrySetLoaders` reads `sprk_ipright` (IP type), `sprk_iprightlink` (+ link type code) and `sprk_ipinventorlink` (ids, family, right, order) through the host's query function, i.e. the host's identity (onboarding's import job; app-only). No route, MCP handler or BFF write path reaches it. No writer-only, mapping-protected, secure-list or route-ledger entry changed.
+
+### 029e verification
+
+- Commits: ac9e75344b (registration, guard, tests), 74550491f3 (review F2 and F3 fixes).
+- Fail-before:
+  - Registration loader completeness: 4 of 6 `IpInvariantRegistrationTests` fail without the set-rule loaders.
+  - F2: 2 of 4 `IpStatusCoreTests` fail on the old `IpStatusInvariants.cs`.
+  - F3: 2 of 7 registration tests fail with a batch size of 1 (one query per key).
+  - The Migration guard's must-fire and must-not-fire controls pass.
+- Full BFF suite (run alone): 63,042 passed, 47 skipped, 1 failed. The failure is `ProvisionProjectIdempotencyTests` (external access, a timing test); it passes when rerun.
+- Full ArchTests: 3,418 passed, with the 3 known failures (ISS-039, the Core User linking ratchet, 022b) plus `SourceScanSnapshotTests`. That one failed only because files were edited during the run; after a rebuild it passes, along with all IP guards (116 of 116 in the filtered rerun).
+- Publish (zip, Release):
+  - master 6daeeef559: 45,174,828 B. The branch is below master because master has moved on.
+  - Base ad84c5a9c8: 44,627,698 B.
+  - 029e 74550491f3: 44,638,025 B, so 029e adds +10.3 KB.
+  - Task 029 slices: 029a and 029b in their notes, 029c +14.8 KB, 029d +7.5 KB, 029e +10.3 KB. Well under +5 MB.
+- `code-review` (029e diff): no F-class finding.
+  - `IpRegistrySetLoaders.cs` (about 210 lines, one responsibility: set reads for three fact kinds) is cohesive.
+  - No new interface or DI registration.
+  - One redundant `NoLock = false` was removed.
+  - The catch in the set loaders is a fail-closed conversion, not log-and-rethrow.
+- `adr-check` (029e): compliant with:
+  - ADR-002: invariants stay server-side and fail closed.
+  - ADR-010: no new interface or registration.
+  - ADR-028: no credential; reads go through the host's query function.
+  - ADR-044: GUIDs are passed as SDK values, never interpolated.
+  - ADR-001/052: no background work.
+  - ADR-007, ADR-009 and ADR-013: not touched.
+
+## Task 029 summary
+
+- Every IP invariant has one implementation in `src/server/shared/Spaarke.Dataverse/Ip/`:
+  - numbering plan and held-number collision (029a);
+  - family required, identity, classification and filing type (029b);
+  - links, required links, party rows and inventor order (029c);
+  - status and closed-on-import (029d).
+- The BFF classes keep their names and forward to these cores; `IpRuleCoreGuardTests` pins this. BFF behaviour is unchanged, apart from the 029d landing columns becoming writer-only and mapping-protected.
+- The registry host gets the entries, the loaders and the host-supplied kinds from `IpInvariantRegistration` (029e). It is not wired: onboarding's `RecordInvariantRegistry` (task 015) and the IP import writer (task 070) do not exist yet. When they are built, they register `Entries` and `Loaders(...)` and supply `HostSuppliedKinds`.
+- Contracts kept:
+  - the `IpReferenceNumberAllocator.PlanAsync`/`WriteAsync`/`HoldsAsync` signatures and the typed `ip_number_collision` (DEF-18);
+  - `IpNumberNormalizer` public;
+  - refusal codes unchanged;
+  - the second-pass allowlist (`IpSecondPassColumns`).
+- Deferred, for the main session to file:
+  1. When onboarding builds its registry (task 015) and import writer (task 070): register `IpInvariantRegistration`, supply the staged facts and the batch state, merge staged from-rights into `RightIpType`, and add the single-producer pin for `InvariantPrincipal.Migration` (uac-r2).
+  2. DEF-1 / #3938: `sprk_importbatchid` on the family and right in DEV (029d, already filed).
+
+### Deferred items 2 and 3 fixed (coordinator, 2026-12-11)
+
+- ce22031879: value equality for `IpLinkCodes`, `IpLinkTypeFacts`, `IpInventorOrders`, `IpFilingType` and `IpCallerRead<T>` (a list value by its elements, in order). `IpFactValueEqualityTests`: 7 tests, all 7 fail on the old records; a double load of the same links no longer throws, a different answer still does.
+- The filing-type cache fix (next commit): `ConcurrentDictionary`. `IpRuleFactLoadersConcurrencyTests`: the parallel test failed 3 of 3 runs on the old `Dictionary` ("a concurrent update ... corrupted its state") and passes 5 of 5 after; the miss-not-cached test passes both ways.
+- Gates after each fix: full ArchTests 3,419 passed with the 3 known failures; IP filter 8,919 then 8,920 passed (10 skipped). The one failure in the second run, `Issue3731_ConcurrentRelationshipReadsTests` (AI playbooks, matched by "Relationship"), passes on rerun.
