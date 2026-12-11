@@ -6,19 +6,25 @@ This folder contains the ribbon customization for Event entity command bar butto
 
 | File | Purpose |
 |------|---------|
-| `sprk_event_ribbon_commands.js` | JavaScript web resource for button actions |
-| `EventRibbonDiffXml.xml` | Ribbon XML definition for Ribbon Workbench |
+| `sprk_event_ribbon_commands.js` | JavaScript web resource for button actions (mirror: `src/dataverse/solutions/SpaarkeMaster/WebResources/`, kept identical) |
+| `dialogs/sprk_event_{complete,reschedule,reassign}_dialog.html` | Dialog web resources, uploaded under their file names |
+| `EventRibbonDiffXml.xml` | OLDER copy. The ribbon source of truth is `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/RibbonDiff.xml` |
 
 ## Buttons Included
 
 ### Main Form Command Bar
 | Button | Action | Enable Rule |
 |--------|--------|-------------|
-| **Complete** | Mark event as complete | Active events only |
-| **Cancel** | Cancel event with history | Active events only |
-| **Reschedule** | Change due date | Active events with due date |
-| **Reassign** | Assign to another user | Active events only |
+| **Complete** | `POST /api/v1/events/{id}/complete` (no body; the server records today as the completed date) | Active events only |
+| **Reschedule** | `PATCH /api/v1/events/{id}/due-assignee` `{ dueDate }` | Active events with due date |
+| **Reassign** | `PATCH /api/v1/events/{id}/due-assignee` `{ assigneeContactId }` (a contact: the attorney, the paralegal or another contact) | Active events only |
+| ~~Cancel~~ | Not on the ribbon: the BFF has no cancel route | - |
 | **Add Memo** | Create memo for event | Always enabled |
+
+Complete, Reschedule and Reassign write nothing on the client: the BFF owns the status, dates, stamps and assignee. Each
+command loads `sprk_/scripts/bff_auth.js` and `sprk_/scripts/assignedaccess_postsave.js` first (the sign-in). The dialogs
+open with `Xrm.Navigation.navigateTo` and return their result through `sessionStorage` under a one-time key; see the header of
+`sprk_event_ribbon_commands.js`.
 
 ### Subgrid Command Bar (Events tab on Matter/Project)
 | Button | Action | Enable Rule |
