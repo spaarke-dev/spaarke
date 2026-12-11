@@ -1703,3 +1703,6 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **To file:** the notification log label.
   - **Pass 2** after the fix commit.
 - **2026-12-11: IP 060b (0263223eea) ACCEPTED** (the invoice is a citation in CitationLookups, with a must-fire test; lineage unchanged; RemoveLink). The narrowing pin becomes three tables after 051; the second merger applies it.
+- **2026-12-11: IP 046 follow-up guards ACCEPTED.** AppendTo Global on reference tables is OK, plus Read Global so the role is self-contained; IP Admin keeps the superset.
+  - **Defect (fix before the live grant):** an IP owner team in the root BU with Deep IP privileges reaches the Secure Record BU (NFR-05). The script must place it in the customer BU (never an ancestor of Secure Record) and a guard must assert it; IP reads DEV facts (count only) and re-runs the census; a move needs the owner's go.
+  - **To file under my label:** "IP right does not take family Restricted floor", a prerequisite of IP 031.
