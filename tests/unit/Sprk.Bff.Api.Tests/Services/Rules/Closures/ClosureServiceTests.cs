@@ -130,6 +130,7 @@ public sealed class ClosureServiceTests
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.Unavailable);
+        _rig.BlockReads.Should().Be(0, "no sibling is read before the 503");
         NothingWritten();
     }
 
@@ -311,6 +312,143 @@ public sealed class ClosureServiceTests
         ClosureRunId.For(ClosureTestRig.TaskA, completed).Should().Be(ClosureRunId.For(ClosureTestRig.TaskA, completed));
         ClosureRunId.For(ClosureTestRig.TaskA, completed).Should().NotBe(ClosureRunId.For(ClosureTestRig.TaskA, CompletionOutcomeChoice.ClosedByBlock));
         ClosureRunId.For(ClosureTestRig.TaskA, completed).Should().NotBe(ClosureRunId.For(ClosureTestRig.SiblingB, completed));
+    }
+
+    // ── uac-r2 pass 1, F1: the sibling set is bounded by the creator and the source Action, and the target's block id is the engine's ──
+
+    [Fact(DisplayName = "409a F1: a forged row from another creator with the same block, group and Action is never a sibling: not checked, not closed, not counted")]
+    public async Task ForgedRowFromAnotherCreator_IsNeverASibling()
+    {
+        var forged = Guid.Parse("40900000-0000-4000-8000-0000000000f0");
+        _rig.Rows[forged] = ClosureTestRig.TaskRow(forged, ClosureTestRig.MemberB, creator: ClosureTestRig.Forger);
+        _rig.NotWritable.Add(forged);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsClosed.Should().Be(1, "only the engine's own sibling");
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SiblingB], "the forged row is not asked about, so it cannot turn the close into a 403");
+        _rig.Status(forged).Should().Be(EventStatusCode.Open);
+        _rig.Writes.Single().Select(w => w.Id).Should().NotContain(forged);
+    }
+
+    [Fact(DisplayName = "409a F1: a forged row is not counted as awaiting confirmation either")]
+    public async Task ForgedRow_IsNotCountedAsAwaitingConfirmation()
+    {
+        _rig.Members[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.MemberA)] =
+            new ClosureMemberRule(ContentCloseMode.Quick, ContentTaskClass.Recommended, RuleClosurePolicy.FirstCompletes, ContentGate.Confirm);
+        var forged = Guid.Parse("40900000-0000-4000-8000-0000000000f0");
+        _rig.Rows[forged] = ClosureTestRig.TaskRow(forged, ClosureTestRig.MemberB, creator: ClosureTestRig.Forger);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsAwaitingConfirmation.Should().Be(1, "SiblingB only");
+    }
+
+    [Fact(DisplayName = "409a F1: a row of the same creator and block under another source Action is never a sibling")]
+    public async Task RowUnderAnotherAction_IsNeverASibling()
+    {
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000000f2");
+        var row = ClosureTestRig.TaskRow(other, ClosureTestRig.MemberB);
+        row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.Parse("40900000-0000-4000-8000-000000000199"));
+        _rig.Rows[other] = row;
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsClosed.Should().Be(1);
+        _rig.Status(other).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409a F1: a target whose block id is not the engine's key for its Action and rule is refused (422) before any sibling read; nothing written")]
+    public async Task ForgedTargetBlockId_IsRefused()
+    {
+        _rig.Rows[ClosureTestRig.TaskA] = ClosureTestRig.TaskRow(ClosureTestRig.TaskA, ClosureTestRig.MemberA, block: "block-renewal-1");
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        _rig.BlockReads.Should().Be(0);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a F1: a block with more candidates than any engine block is refused (422), never truncated; nothing written")]
+    public async Task OversizedBlock_IsRefused()
+    {
+        for (var i = 0; i < ClosureService.MaxBlockCandidates; i++)
+        {
+            var id = Guid.NewGuid();
+            _rig.Rows[id] = ClosureTestRig.TaskRow(id, ClosureTestRig.MemberB);
+        }
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "409a K2: exactly one of the member key and the block id is refused (422); nothing written")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HalfMarkedBlockMember_IsRefused(bool dropMember)
+    {
+        _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(dropMember ? EngineEventColumns.MemberKey : EngineEventColumns.BlockId);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        NothingWritten();
+    }
+
+    // ── uac-r2 pass 1, F2: dates and faults ──
+
+    [Fact(DisplayName = "409a F2: a completion date before 1900-01-01 or before the Task was created is 400; the creation day's local eve is accepted")]
+    public async Task CompletionBeforeTheTask_Is400()
+    {
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(1899, 12, 31)))).Refusal!.ErrorCode
+            .Should().Be(ClosureCodes.CompletionBeforeTask);
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(2026, 12, 31)))).Refusal!.ErrorCode
+            .Should().Be(ClosureCodes.CompletionBeforeTask, "created 2027-01-02 UTC");
+        NothingWritten();
+
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 1)))).Value
+            .Should().NotBeNull("a caller west of UTC can be on 2027-01-01 when the Task is created at 09:00 UTC on 2027-01-02");
+    }
+
+    [Fact(DisplayName = "409a F2: a thrown fault reading the Task answers 503 rules.closure.unavailable (not a 500) and nothing is written")]
+    public async Task FaultReadingTheTask_Is503()
+    {
+        _rig.FaultingReads.Add(ClosureTestRig.TaskA);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.Unavailable);
+        _rig.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409a F2: a thrown fault reading the siblings answers 503 and nothing is written")]
+    public async Task FaultReadingTheSiblings_Is503()
+    {
+        _rig.FailBlockReads = true;
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.Unavailable);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K4: a sibling deleted between the read and the write is 409 rules.closure.row_changed and neither row is written")]
+    public async Task SiblingDeletedMidClose_Is409()
+    {
+        _rig.DeleteBeforeWrite = ClosureTestRig.SiblingB;
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
     }
 
     [Fact(DisplayName = "409a: the bulk cap defaults to 200")]

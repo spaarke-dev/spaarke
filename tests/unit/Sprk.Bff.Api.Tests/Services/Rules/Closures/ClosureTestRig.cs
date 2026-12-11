@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Jobs;
@@ -36,7 +37,12 @@ internal sealed class ClosureTestRig
     internal static readonly Guid OtherGroupD = Guid.Parse("40900000-0000-4000-8000-0000000000d1");
     internal static readonly DateOnly Today = new(2027, 1, 20);
 
-    internal const string Block = "block-renewal-1";
+    internal static readonly Guid Engine = Guid.Parse("40900000-0000-4000-8000-0000000000ee");
+    internal static readonly Guid Forger = Guid.Parse("40900000-0000-4000-8000-0000000000ef");
+    internal static readonly DateTime CreatedOn = new(2027, 1, 2, 9, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>The engine's own block key for (source Action, rule, version): what the engine writes (uac-r2 409a F1).</summary>
+    internal static readonly string Block = BlockKeys.BlockId(SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3);
     internal const string Group = "respond";
     internal const string MemberA = "renewal";
     internal const string MemberB = "grace";
@@ -93,6 +99,17 @@ internal sealed class ClosureTestRig
 
     public bool FailJobs { get; set; }
 
+    /// <summary>When set, this row is deleted just before the write (uac-r2 409a K4).</summary>
+    public Guid? DeleteBeforeWrite { get; set; }
+
+    /// <summary>Reads of these rows by id throw (a timeout), and so does every block read while <see cref="FailBlockReads"/> is set (uac-r2 409a F2).</summary>
+    public HashSet<Guid> FaultingReads { get; } = [];
+
+    public bool FailBlockReads { get; set; }
+
+    /// <summary>How many sibling (block) reads ran.</summary>
+    public int BlockReads { get; private set; }
+
     /// <summary>The rows the caller may not write (the sibling check answers false); <see cref="FaultingWriteChecks"/> throw instead.</summary>
     public HashSet<Guid> NotWritable { get; } = [];
 
@@ -139,12 +156,14 @@ internal sealed class ClosureTestRig
     public int? Outcome(Guid id) => Rows[id].GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value;
 
     /// <summary>An open engine Task of the block (origin Engine, the four stamps, the 403 renewal type, filed under the source Action), version 1.</summary>
-    public static Entity TaskRow(Guid id, string member, int status = EventStatusCode.Open, string group = Group)
+    public static Entity TaskRow(Guid id, string member, int status = EventStatusCode.Open, string group = Group, Guid? creator = null, string? block = null)
     {
         var row = EventOutcomeTestData.EngineRow(id,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalTaskType),
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
-            (EngineEventColumns.BlockId, Block),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", creator ?? Engine)),
+            (ClosureService.CreatedOnColumn, CreatedOn),
+            (EngineEventColumns.BlockId, block ?? Block),
             (EngineEventColumns.MemberKey, member),
             (EngineEventColumns.ClosureGroup, group),
             (EventStateColumns.StatusCode, new OptionSetValue(status)),
@@ -159,16 +178,28 @@ internal sealed class ClosureTestRig
         if (query.EntityName != EngineEventColumns.Table)
             return new EntityCollection();
 
+        if (query.Criteria.Conditions.Any(c => c.AttributeName == EngineEventColumns.BlockId))
+        {
+            BlockReads++;
+            if (FailBlockReads)
+                throw new TimeoutException("the block read timed out");
+        }
+
         IEnumerable<Entity> found = Rows.Values;
         foreach (var condition in query.Criteria.Conditions)
         {
             var value = condition.Values.Single();
+            if (condition.AttributeName == $"{EngineEventColumns.Table}id" && FaultingReads.Contains((Guid)value))
+                throw new TimeoutException("the read timed out");
             found = found.Where(r => condition.AttributeName == $"{EngineEventColumns.Table}id"
                 ? r.Id == (Guid)value
-                : Equals(r.GetAttributeValue<object>(condition.AttributeName), value));
+                : r.GetAttributeValue<object>(condition.AttributeName) is EntityReference reference
+                    ? Equals(reference.Id, value)
+                    : Equals(r.GetAttributeValue<object>(condition.AttributeName), value));
         }
 
-        return new EntityCollection(found.Select(Clone).ToList());
+        var rows = found.Select(Clone).ToList();
+        return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
     private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates)
@@ -178,6 +209,16 @@ internal sealed class ClosureTestRig
             ChangeBeforeWrite = null;
             Bump(Rows[moved]);
         }
+
+        if (DeleteBeforeWrite is { } deleted)
+        {
+            DeleteBeforeWrite = null;
+            Rows.TryRemove(deleted, out _);
+        }
+
+        // A row that is gone fails the whole transaction as Dataverse does (the by-id "does not exist" fault, 0x80040217 in text).
+        if (updates.FirstOrDefault(u => !Rows.ContainsKey(u.id)) is { id: var missing } && missing != Guid.Empty)
+            return Task.FromException(new InvalidOperationException($"sprk_event With Ids = {missing:D} Does Not Exist"));
 
         // All-or-nothing, as ExecuteTransaction: one row not at its version rolls every update back.
         if (updates.Any(u => !Rows.TryGetValue(u.id, out var row) || row.GetAttributeValue<long>("versionnumber") != u.rowVersion))

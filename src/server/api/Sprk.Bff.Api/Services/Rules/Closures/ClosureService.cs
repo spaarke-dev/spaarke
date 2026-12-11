@@ -64,13 +64,37 @@ internal sealed class ClosureService
     /// <summary>The applied release as a close reads it. Production: the rule store's current release; tests set a small one.</summary>
     internal Func<CancellationToken, Task<ClosureRelease?>>? ReleaseSource { get; init; }
 
-    /// <summary>Quick-closes <paramref name="taskId"/> as <paramref name="caller"/> (see the class remarks for the order).</summary>
+    /// <summary>The earliest completion date a close accepts (uac-r2 409a F2: a date the Dataverse date column and the calendar both hold).</summary>
+    internal static readonly DateOnly EarliestCompletion = new(1900, 1, 1);
+
+    /// <summary>The most sibling candidates one close reads (uac-r2 409a F1): far above any block the engine creates; a larger set is refused.</summary>
+    internal const int MaxBlockCandidates = 50;
+
+    /// <summary>
+    /// Quick-closes <paramref name="taskId"/> as <paramref name="caller"/> (see the class remarks for the order). A fault anywhere in the close
+    /// (a read, the release, the right seam, the write) answers 503 <see cref="ClosureCodes.Unavailable"/> rather than the global 500 (uac-r2 409a
+    /// F2); a cancelled request stays cancelled. A fault after the write is the enqueue's, which keeps the close (decision 2).
+    /// </summary>
     internal async Task<ClosureResult> CloseAsync(
         Guid taskId, TaskCloseRequest? request, ClosureCaller caller, bool bulk, string correlationId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
 
+        try
+        {
+            return await CloseCoreAsync(taskId, request, caller, bulk, correlationId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError("[RULES-CLOSE] Task {TaskId}: the close faulted ({ExceptionType}); answered unavailable.", taskId, ex.GetType().Name);
+            return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable, "The Task could not be closed now. Try again.");
+        }
+    }
+
+    private async Task<ClosureResult> CloseCoreAsync(
+        Guid taskId, TaskCloseRequest? request, ClosureCaller caller, bool bulk, string correlationId, CancellationToken ct)
+    {
         // (1) Shape. Nothing about a record is told here: the route filter has answered for the Task already.
         if (taskId == Guid.Empty || request is null || request.RightId is not { } rightId || rightId == Guid.Empty || string.IsNullOrWhiteSpace(request.Outcome))
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.InvalidRequest, "The request needs an outcome and the rightId of the Task.");
@@ -78,6 +102,8 @@ internal sealed class ClosureService
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.InvalidOutcome, "The outcome is not a completion outcome.");
         if (request.CompletedDate is { } given && given > caller.Today)
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.FutureCompletion, "A completion date cannot be in the future.");
+        if (request.CompletedDate is { } early && early < EarliestCompletion)
+            return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletionBeforeTask, "A completion date cannot be before the Task was created.");
         var completedOn = request.CompletedDate ?? caller.Today;
         var choice = CompletionOutcomeChoice.Of(outcome);
 
@@ -87,6 +113,14 @@ internal sealed class ClosureService
             return ClosureResult.Refused(ClosureRefusal.NotFound);
         if (!EngineEventColumns.IsEngineStamped(task))
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NotEngineTask, "Only a Task the rules engine created can be closed here.");
+
+        // uac-r2 409a F2: not before the Task existed. createdon is UTC; the caller's local date of creation is at most one day before its UTC date,
+        // so the bound is the UTC date less one day (never refuses a true local date; refuses anything earlier).
+        if (request.CompletedDate is { } dated && task.GetAttributeValue<DateTime?>(CreatedOnColumn) is { } createdOn
+            && dated < DateOnly.FromDateTime(createdOn).AddDays(-1))
+        {
+            return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletionBeforeTask, "A completion date cannot be before the Task was created.");
+        }
 
         var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id
                            ?? task.GetAttributeValue<EntityReference>(EngineEventCreator.RegardingEventColumn)?.Id;
@@ -128,13 +162,30 @@ internal sealed class ClosureService
         var memberKey = Text(task, EngineEventColumns.MemberKey);
         var group = Text(task, EngineEventColumns.ClosureGroup);
         ClosureMemberRule? member = null;
+        if ((blockId is null) != (memberKey is null))
+        {
+            // uac-r2 409a K2: the engine writes both or neither; one without the other is not a row it wrote, and how it closes is not known.
+            return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
+                "The Task's block marking is incomplete, so how it closes is not known.");
+        }
+
         if (blockId is not null && memberKey is not null)
         {
+            var ruleKey = Text(task, EngineEventColumns.RuleKey)!;
             if (!int.TryParse(Text(task, EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version)
-                || release.FindMember(Text(task, EngineEventColumns.RuleKey)!, version, memberKey) is not { } found)
+                || version < 1 || release.FindMember(ruleKey, version, memberKey) is not { } found)
             {
                 return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.MemberUnknown,
                     "The Task's rule member is not in the applied release, so how it closes is not known.");
+            }
+
+            // uac-r2 409a F1: the block id is the engine's own key for (source Action, rule, version); a row whose block id is not that key was
+            // not written by the engine for this block, so it neither closes as a member nor names siblings.
+            if (!string.Equals(blockId, BlockKeys.BlockId(action.ToString("D"), ruleKey, version), StringComparison.Ordinal))
+            {
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its block id is not its source Action's block for its rule; nothing written.", taskId);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
+                    "The Task's block marking does not match its Action and rule, so how it closes is not known.");
             }
 
             member = found;
@@ -171,7 +222,21 @@ internal sealed class ClosureService
         var awaitingConfirmation = 0;
         if (member is not null && group is not null)
         {
-            var members = await ReadBlockAsync(blockId!, group, ct).ConfigureAwait(false);
+            // uac-r2 409a F1: the candidates are bounded by columns a person cannot set (the creator) and the Task's own source Action.
+            if (task.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id is not { } creator || creator == Guid.Empty)
+            {
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
+                    "The Task's creator is not known, so its group cannot be closed.");
+            }
+
+            var members = await ReadBlockAsync(blockId!, group, action, creator, ct).ConfigureAwait(false);
+            if (members is null)
+            {
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its block holds more than {Max} candidates; nothing written.", taskId, MaxBlockCandidates);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
+                    "The Task's group is larger than a rules block can be, so it cannot be closed here.");
+            }
+
             var ids = ClosureGroupDecision.SiblingsClosedBy(member.Policy, outcome,
                 new StoredBlockMember(taskId, blockId!, group, Open: true),
                 members.Select(m => new StoredBlockMember(m.Id, Text(m, EngineEventColumns.BlockId)!, Text(m, EngineEventColumns.ClosureGroup), IsOpen(m))));
@@ -215,6 +280,10 @@ internal sealed class ClosureService
         {
             case EngineEventWriteOutcome.Written:
                 break;
+            case EngineEventWriteOutcome.NotFound when siblings.Count > 0:
+                // uac-r2 409a K4: a row of the group went away between the read and the write (the caller holds Write on the Task, so this is
+                // a change under the close, not an existence question): nothing was written; try again.
+                return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The Task or a task of its group changed while it was closed. Try again.");
             case EngineEventWriteOutcome.NotFound:
                 return ClosureResult.Refused(ClosureRefusal.NotFound);
             case EngineEventWriteOutcome.Conflict:
@@ -285,11 +354,18 @@ internal sealed class ClosureService
         return load.State == RuleStoreLoadState.Loaded && load.Index is { } index ? ClosureRelease.From(index.Content) : null;
     }
 
+    /// <summary>The row's creator: the engine's app identity for every row it wrote; a person cannot set it (uac-r2 409a F1).</summary>
+    internal const string CreatedByColumn = "createdby";
+
+    /// <summary>When the row was created (UTC): a completion date cannot be before it (uac-r2 409a F2).</summary>
+    internal const string CreatedOnColumn = "createdon";
+
     private static readonly string[] TaskColumns =
     [
         EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash,
         EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.ClosureGroup, EngineEventColumns.SourceAction,
         EngineEventColumns.CompletionOutcome, EngineEventCreator.RegardingEventColumn, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
+        CreatedByColumn, CreatedOnColumn,
     ];
 
     private async Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct)
@@ -299,13 +375,27 @@ internal sealed class ClosureService
         return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
     }
 
-    /// <summary>The engine rows of one block and closure group (the sibling candidates), app-only.</summary>
-    private async Task<IReadOnlyList<Entity>> ReadBlockAsync(string blockId, string group, CancellationToken ct)
+    /// <summary>
+    /// The engine rows of one block and closure group (the sibling candidates), app-only, bounded (uac-r2 409a F1) to rows with the target's own
+    /// creator and source Action and to at most <see cref="MaxBlockCandidates"/> rows. Null when the bound is exceeded (refused, never truncated:
+    /// a truncated set would close some siblings and leave others).
+    /// </summary>
+    private async Task<IReadOnlyList<Entity>?> ReadBlockAsync(string blockId, string group, Guid sourceAction, Guid creator, CancellationToken ct)
     {
-        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(TaskColumns) };
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(TaskColumns), TopCount = MaxBlockCandidates + 1 };
         query.Criteria.AddCondition(EngineEventColumns.BlockId, ConditionOperator.Equal, blockId);
         query.Criteria.AddCondition(EngineEventColumns.ClosureGroup, ConditionOperator.Equal, group);
-        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities
+        query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, sourceAction);
+        query.Criteria.AddCondition(CreatedByColumn, ConditionOperator.Equal, creator);
+        var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        if (rows.Count > MaxBlockCandidates)
+            return null;
+
+        // The query's bounds, held again on what came back (a store that ignored a condition must not widen the set).
+        return rows
+            .Where(r => r.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id == sourceAction
+                        && r.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id == creator
+                        && string.Equals(Text(r, EngineEventColumns.BlockId), blockId, StringComparison.Ordinal))
             .Where(EngineEventColumns.IsEngineStamped)
             .ToList();
     }

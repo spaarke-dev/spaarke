@@ -252,6 +252,62 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Submitted.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "409a B2 auth (uac-r2 extra): a bulk close under the production right source is 503 per authorized item; nothing is written and no sibling is read")]
+    public async Task Bulk_ProductionRightSource_Is503PerItem()
+    {
+        Production = true;
+        await DisposeAsync();
+        await InitializeAsync();
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SiblingB, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+
+        var response = await BulkAsync(ClosureTestRig.TaskA, E1, E2);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        items[0]!["status"]!.GetValue<int>().Should().Be(503);
+        items[0]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.Unavailable);
+        items[1]!["status"]!.GetValue<int>().Should().Be(503);
+        items[2]!["result"]!.GetValue<string>().Should().Be("notFound", "the filters still answer first");
+        _rig.BlockReads.Should().Be(0);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409a F2 auth: a thrown fault on a single close answers 503 rules.closure.unavailable (a problem, not the global 500) and nothing is written")]
+    public async Task SingleClose_ThrownFault_Is503()
+    {
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        _rig.FaultingReads.Add(E1);
+
+        var response = await CloseAsync(E1);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.Unavailable);
+        _rig.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409a F2 auth: a thrown fault on one bulk item answers that item 503 and the other items are still closed")]
+    public async Task Bulk_ThrownFault_AnswersThatItem_AndGoesOn()
+    {
+        foreach (var id in new[] { E1, E2, E3 })
+            Probe.Grant(id, AccessRights.Read | AccessRights.Write);
+        _rig.FaultingReads.Add(E2);
+
+        var response = await BulkAsync(E1, E2, E3);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        var items = body["items"]!.AsArray();
+        items.Select(i => i!["result"]!.GetValue<string>()).Should().Equal("succeeded", "failed", "succeeded");
+        items[1]!["status"]!.GetValue<int>().Should().Be(503);
+        items[1]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.Unavailable);
+        _rig.Status(E1).Should().Be(EventStatusCode.Completed);
+        _rig.Status(E2).Should().Be(EventStatusCode.Open);
+        _rig.Status(E3).Should().Be(EventStatusCode.Completed);
+    }
+
     // ── Bulk ──
 
     [Fact(DisplayName = "409a AC3: a bulk close of 3 items, one unauthorised (Read without Write), returns 2 succeeded and 1 forbidden; the forbidden one is not written")]

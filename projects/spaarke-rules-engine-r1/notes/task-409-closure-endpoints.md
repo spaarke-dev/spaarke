@@ -192,3 +192,71 @@ Coordinator decisions on the points the notes above left open, as built in 409a 
 - no sibling read before the 503.
 
 **Then:** send uac-r2 the fix head for a scoped check plus pass 2.
+
+## 409a fix round for uac-r2 pass 1 (2026-12-11)
+
+The rules work branch was merged in first (`git merge --no-ff work/spaarke-rules-engine-r1`). The only conflict was this notes file, where both sides were kept. No endpoint file was added, so the ledger count stays at 167.
+
+### F1: sibling bounding (`Services/Rules/Closures/ClosureService.cs`)
+- **Candidates:** `ReadBlockAsync` adds the conditions `sprk_sourceaction == the Task's source Action` and `createdby == the Task's creator`. It re-checks both conditions, and the block id, on the rows that come back.
+- **Cap:** `TopCount = MaxBlockCandidates + 1` (50 + 1). More than 50 candidates is refused (422 `rules.closure.block_mismatch`), never truncated: a truncated set would close some siblings and leave others open.
+- **Target block id:** a block member's `sprk_blockid` must equal `BlockKeys.BlockId(sourceAction "D", ruleKey, version)`, or the close is 422 `rules.closure.block_mismatch`. This check runs before any sibling read.
+- **Unknown creator:** a block member with no `createdby` is 422.
+- **Awaiting-confirmation count:** `siblingsAwaitingConfirmation` is now counted over the bounded set.
+- **Tests:**
+  - a forged row from another creator is not checked, not closed and not counted, including under a Confirm gate;
+  - a row under another Action is not a sibling;
+  - a forged target block id gives 422 with no sibling read;
+  - an oversized block gives 422.
+
+### F2: faults and dates
+- **Date bounds:** a completion date before 1900-01-01 is 400 `rules.closure.completion_before_task`, and so is a date before the Task's `createdon`.
+  - `createdon` is UTC, so the bound is its UTC date less one day: a caller west of UTC can still be on the previous local date.
+  - Tests cover 1899-12-31, a date before creation, and the creation eve being accepted.
+- **Fault mapping:**
+  - `ClosureService.CloseAsync` wraps the close. Any non-cancellation exception answers 503 `rules.closure.unavailable` rather than the global 500.
+  - The bulk handler also catches per item (`RulesClosuresEndpoints.cs`, `CloseTasksInBulk` → `CloseBulkItemAsync`): a faulting item answers `failed` 503 `rules.closure.unavailable` and the other items go on. Earlier items' closes stand; each is its own write.
+  - Tests: a fault reading the Task (single close, service and HTTP), a fault reading the siblings, and a fault on one bulk item while the others close.
+
+### K2, K3, K4
+- **K2:** a Task with exactly one of `sprk_memberkey` / `sprk_blockid` is 422 `rules.closure.block_mismatch`. Tested both ways.
+- **K3 (documented, known limit):** the cascade asks the caller's own Write on every sibling. In an organization that grants `sprk_event` Write at USER level, a sibling assigned to another person (task 418, or a reassignment) is not writable by the caller. The close is then 403 `rules.closure.sibling_not_writable` and nothing is written, even though the caller can write the Task itself. A person who can write every sibling, or 409b's confirm flow, closes the group.
+- **K4:** a sibling deleted between the read and the write gives 409 `rules.closure.row_changed`, not 404, with nothing written. This holds whether the sibling disappears before the writer's read or at the transaction. Test: `SiblingDeletedMidClose_Is409`.
+
+### Q3: side effect, recorded
+- **What a close writes:** a close writes `sprk_runid` = the close's deterministic run id (decision 4) on the Task and its siblings. No run row is recorded for that id.
+- **Consequences:**
+  - A re-delivery of the run that CREATED the Task finds the row stamped with another run id and reports it AlreadyApplied. It does not re-create or rewrite the row, which is the intended outcome after a person's close.
+  - The provenance shows a run id with no run row behind it. The provenance entry's `closedBy` (and `source: Human`) says who closed the Task.
+- Accepted by uac-r2.
+
+### Q4: one internal-caller filter
+- **Filter:** the closure routes attach task 422's `RequireInternalCallerAsync` (`Api/Rules/RulesFieldOutcomesEndpoints.cs`); the copy `RequireInternalCloserAsync` is removed. A fault is still 403 `system_failure`.
+- **Item key:** the filter publishes the caller's systemuserid under `InternalCallerItemKey`. `HeldChangeAcceptorItemKey` (422) and `CloserItemKey` (409a) are properties returning that key: properties, because static field initializer order across partial-class files is unspecified.
+- **Wording:** the filter's refusal text no longer names one route ("make this change"), and its log tag is `[RULES]`.
+- **Ledger:**
+  - the `NonDecidingAttachment` row, its pin and its negative control for `RequireInternalCloserAsync` are removed;
+  - the shared row's comment now names the closure routes;
+  - the shared negative control matches `InternalCallerItemKey`;
+  - the bulk HandlerDecision cites `RulesClosuresEndpoints.cs:142` (`CloseBulkItemAsync`).
+
+### Extra tests
+- **Bulk under the production right source:** each authorized item is 503 `rules.closure.unavailable`, an unauthorized item is still `notFound`, nothing is written, and no block is read (`ClosureAuthTests.Bulk_ProductionRightSource_Is503PerItem`).
+- **Single close under the production right source:** asserts no block read (`ProductionRightSource_Is503_BeforeAnyWrite`).
+
+### Fix-round seeding proofs and gates
+**Seeding proofs** (each mutation applied, built and run, then restored; source verified restored):
+
+| Mutation | Tests that fail |
+|---|---|
+| Drop the creator and source-Action bound (query conditions and re-check) | 3: the forged-creator sibling, the forged row counted as awaiting confirmation, and the row under another Action |
+| Drop the target block-id check | 1: the forged target block id |
+| Drop the fault mapping (service wrapper and bulk per-item catch) | 4: a fault reading the Task, a fault reading the siblings, a single-close HTTP fault, and a bulk item fault |
+
+**Gates:**
+- BFF and test builds succeeded.
+- `--filter Rules`: 2683/2683.
+- Auth suite: 1415/1415.
+- Full ArchTests: 3421/3421.
+- `dotnet format whitespace --verify-no-changes` on the 9 changed `.cs` files: clean.
+- No package or project-file change.

@@ -18,8 +18,9 @@ namespace Sprk.Bff.Api.Api.Rules;
 //   POST /api/rules/tasks/close-bulk       quick-close up to Rules:Closures:BulkCap Tasks (default 200), each authorized and answered on its own.
 // Authorization (ADR-008, ADR-003; notes/task-409-closure-endpoints.md): the /api/rules group requires sign-in (401). Then, all AS THE CALLER and all
 // failing closed:
-//   1. internal callers only (both routes): the one externality definition (CallerExternality.ClassifyCallerAsync): a contact, a flagged
-//      sprk_isexternal or an unresolvable caller is a 403, and so is a lookup fault or timeout. It publishes the caller's systemuserid (the closer).
+//   1. internal callers only (both routes): task 422's filter, shared (RequireInternalCallerAsync; uac-r2 409a Q4): the one externality definition
+//      (CallerExternality.ClassifyCallerAsync): a contact, a flagged sprk_isexternal or an unresolvable caller is a 403, and so is a lookup fault or
+//      timeout. It publishes the caller's systemuserid (the closer).
 //   2. close: RecordRouteAccessAuthorizationFilter("write", sprk_events, taskId): no Read, an absent row or a probe fault (a timeout included) is the
 //      uniform 404; Read without Write is a 403.
 //      close-bulk: the SAME decision (RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync) per item in the handler: no Read is that item's
@@ -37,16 +38,16 @@ public static partial class RulesEndpoints
     /// <summary>The operation asked of the caller on each row a close writes.</summary>
     internal const string ClosureWriteOperation = "write";
 
-    /// <summary>The 403 reasonCode for a caller who is not an internal user (the value step 0 of the Finance routes answers).</summary>
-    internal const string ClosureInternalCallersOnlyReasonCode = FinanceAuthorizationFilter.InternalCallersOnlyReasonCode;
-
-    /// <summary>The <see cref="HttpContext.Items"/> key of the internal caller's <c>systemuserid</c>, set by <see cref="RequireInternalCloserAsync"/>.</summary>
-    internal static readonly object CloserItemKey = new();
+    /// <summary>
+    /// The closer: the internal caller's <c>systemuserid</c>, published by the shared internal-caller filter (<see cref="RequireInternalCallerAsync"/>,
+    /// task 422's, uac-r2 409a Q4) under <see cref="InternalCallerItemKey"/>.
+    /// </summary>
+    internal static object CloserItemKey => InternalCallerItemKey;
 
     static partial void RegisterClosuresRoutes(RouteGroupBuilder group)
     {
         group.MapPost("/tasks/{taskId:guid}/close", CloseTask)
-            .AddEndpointFilter(RequireInternalCloserAsync)
+            .AddEndpointFilter(RequireInternalCallerAsync)
             .AddRecordRouteAccessAuthorizationFilter(ClosureWriteOperation, ClosureTaskEventSet, "taskId")
             .WithName("CloseRulesTask")
             .WithSummary("Quick-close an engine Task with a catalog outcome")
@@ -61,7 +62,7 @@ public static partial class RulesEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("/tasks/close-bulk", CloseTasksInBulk)
-            .AddEndpointFilter(RequireInternalCloserAsync)
+            .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("CloseRulesTasksInBulk")
             .WithSummary("Quick-close many engine Tasks, each authorized and answered on its own")
             .WithDescription("Internal users only; at most Rules:Closures:BulkCap items (400 over it). Each item needs the caller's Write on its Task, asked as the caller: a Task the caller cannot read is that item's notFound, one they can read but not write its forbidden, and neither is written. A decision task is refused (400 for that item). The other items are closed as the single close does.")
@@ -70,43 +71,6 @@ public static partial class RulesEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
-    }
-
-    /// <summary>
-    /// Filter 1: only an internal user closes engine Tasks. The ONE definition of "external" (<see cref="CallerExternality.ClassifyCallerAsync"/>:
-    /// flagged <c>sprk_isexternal</c>, or no active systemuser for the token's <c>oid</c>, which is every contact) refuses with a 403; a fault or
-    /// timeout of the lookup refuses too. Publishes the caller's <c>systemuserid</c> (the closer). Task 422's filter logic, copied (not referenced)
-    /// while that branch is under review; one shared filter can replace both.
-    /// </summary>
-    internal static async ValueTask<object?> RequireInternalCloserAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
-    {
-        var http = context.HttpContext;
-        var logger = http.RequestServices.GetService<ILogger<ClosureService>>();
-
-        CallerExternalityVerdict verdict;
-        try
-        {
-            var callers = http.RequestServices.GetRequiredService<ICallerSystemUserResolver>();
-            var identities = http.RequestServices.GetRequiredService<ISystemUserIdentityResolver>();
-            verdict = await CallerExternality.ClassifyCallerAsync(http.User, callers, identities, http.RequestAborted);
-        }
-        catch (Exception ex)
-        {
-            // The decision only, never next(): a fault or a timeout is "could not tell", which is "not an internal caller".
-            logger?.LogWarning("[RULES-CLOSE] Refused a close: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
-                ex.GetType().Name, http.TraceIdentifier);
-            return ProblemDetailsHelper.Forbidden(AuthorizationResult.SystemFailureReasonCode,
-                "Whether you may close tasks could not be verified, so this operation is refused.", http.TraceIdentifier);
-        }
-
-        if (verdict.IsExternal || verdict.SystemUserId is not { } systemUserId || systemUserId == Guid.Empty)
-        {
-            logger?.LogWarning("[RULES-CLOSE] Refused a close: the caller is not an internal user. CorrelationId: {CorrelationId}", http.TraceIdentifier);
-            return ProblemDetailsHelper.Forbidden(ClosureInternalCallersOnlyReasonCode, "Only internal users can close tasks.", http.TraceIdentifier);
-        }
-
-        http.Items[CloserItemKey] = systemUserId;
-        return await next(context);
     }
 
     internal static async Task<IResult> CloseTask(Guid taskId, [FromBody] TaskCloseRequest? body, HttpContext http, CancellationToken ct)
@@ -153,29 +117,41 @@ public static partial class RulesEndpoints
         foreach (var item in items)
         {
             var taskId = item.TaskId!.Value;
-            var access = await RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(
-                http, probe, ClosureWriteOperation, ClosureTaskEventSet, taskId, logger, ct);
-            if (access.Access == RecordRouteAccessAuthorizationFilter.RouteRecordAccess.InsufficientRights)
+            try
             {
-                results.Add(new TaskBulkCloseItemResult(taskId, "forbidden", StatusCodes.Status403Forbidden, RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode, null));
-                continue;
+                results.Add(await CloseBulkItemAsync(http, probe, logger, service, caller, item, taskId, ct));
             }
-
-            if (access.Access != RecordRouteAccessAuthorizationFilter.RouteRecordAccess.Allowed)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                // No Read, an absent row and a probe fault: one answer, the same as a Task that does not exist (no existence signal).
-                results.Add(new TaskBulkCloseItemResult(taskId, "notFound", StatusCodes.Status404NotFound, ClosureCodes.NotFound, null));
-                continue;
+                // uac-r2 409a F2: a fault answers this item (503) and the others go on; the earlier items' closes stand, each its own write.
+                http.RequestServices.GetService<ILogger<ClosureService>>()?
+                    .LogError("[RULES-CLOSE] Bulk item {TaskId} faulted ({ExceptionType}); the other items go on.", taskId, ex.GetType().Name);
+                results.Add(new TaskBulkCloseItemResult(taskId, "failed", StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable, null));
             }
-
-            var closed = await service.CloseAsync(taskId, new TaskCloseRequest(item.Outcome, item.RightId, item.CompletedDate), caller, bulk: true, http.TraceIdentifier, ct);
-            results.Add(closed.Value is { } value
-                ? new TaskBulkCloseItemResult(taskId, "succeeded", StatusCodes.Status200OK, null, value)
-                : ItemRefused(taskId, closed.Refusal!));
         }
 
         var succeeded = results.Count(r => r.Result == "succeeded");
         return Results.Ok(new TaskBulkCloseResponse(results, succeeded, results.Count - succeeded));
+    }
+
+    /// <summary>One bulk item: the caller's Write on its Task (the route filter's own decision), then the close.</summary>
+    private static async Task<TaskBulkCloseItemResult> CloseBulkItemAsync(
+        HttpContext http, CallerRecordAccessProbe probe, ILogger<RecordRouteAccessAuthorizationFilter>? logger, ClosureService service, ClosureCaller caller,
+        TaskBulkCloseItem item, Guid taskId, CancellationToken ct)
+    {
+        var access = await RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(
+            http, probe, ClosureWriteOperation, ClosureTaskEventSet, taskId, logger, ct);
+        if (access.Access == RecordRouteAccessAuthorizationFilter.RouteRecordAccess.InsufficientRights)
+            return new TaskBulkCloseItemResult(taskId, "forbidden", StatusCodes.Status403Forbidden, RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode, null);
+
+        // No Read, an absent row and a probe fault: one answer, the same as a Task that does not exist (no existence signal).
+        if (access.Access != RecordRouteAccessAuthorizationFilter.RouteRecordAccess.Allowed)
+            return new TaskBulkCloseItemResult(taskId, "notFound", StatusCodes.Status404NotFound, ClosureCodes.NotFound, null);
+
+        var closed = await service.CloseAsync(taskId, new TaskCloseRequest(item.Outcome, item.RightId, item.CompletedDate), caller, bulk: true, http.TraceIdentifier, ct);
+        return closed.Value is { } value
+            ? new TaskBulkCloseItemResult(taskId, "succeeded", StatusCodes.Status200OK, null, value)
+            : ItemRefused(taskId, closed.Refusal!);
     }
 
     private static TaskBulkCloseItemResult ItemRefused(Guid taskId, ClosureRefusal refusal) => refusal switch

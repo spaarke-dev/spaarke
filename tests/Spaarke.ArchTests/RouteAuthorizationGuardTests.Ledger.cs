@@ -1763,18 +1763,14 @@ public partial class RouteAuthorizationGuardTests
             + "changes it is decided by the Share table privilege; the route's per-record decision is its owner filter.",
             "changesPublicFlag ? await AuthorizeCallerTablePrivilegeAsync(context, next, SharePlaybookPrivilege) : await "
             + "next(context) (PlaybookAuthorizationFilter.cs, AuthorizePublicFlagChangeAsync)"),
-        // spaarke-rules-engine-r1 task 422 (uac-r2 K1): the held-change accept route admits internal users only. An identity precondition by
-        // design (never a record); the route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls.
+        // spaarke-rules-engine-r1 task 422 (uac-r2 K1) and task 409a (uac-r2 409a Q4: the closure routes attach the SAME filter, so the row and its pin
+        // moved here from a copied RequireInternalCloserAsync): the held-change accept and closure routes admit internal users only. An identity precondition by
+        // design (never a record); the accept route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls, the
+        // close route's its one, and the bulk close's its handler's (HandlerDecisions).
         new NonDecidingAttachment("AddEndpointFilter(RequireInternalCallerAsync)", "Api/Rules/RulesFieldOutcomesEndpoints.cs", "-",
             "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
             + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
             "verdict = await CallerExternality.ClassifyCallerAsync(...); ... return await next(context) (RulesFieldOutcomesEndpoints.cs, RequireInternalCallerAsync)"),
-        // spaarke-rules-engine-r1 task 409a: the closure routes admit internal users only (task 422's logic, copied while 422 is under review). An identity
-        // precondition by design; the close's per-record decision is its credited AddRecordRouteAccessAuthorizationFilter, the bulk close's is in its handler.
-        new NonDecidingAttachment("AddEndpointFilter(RequireInternalCloserAsync)", "Api/Rules/RulesClosuresEndpoints.cs", "-",
-            "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
-            + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
-            "verdict = await CallerExternality.ClassifyCallerAsync(...); ... return await next(context) (RulesClosuresEndpoints.cs, RequireInternalCloserAsync)"),
         new NonDecidingAttachment("AddSpeAdminTenantScopeFilter", "Api/Filters/SpeAdminTenantScopeFilter.cs", "165",
             "Since task 165 it decides per config (uniform 404; 503 when unverifiable — fail CLOSED), per container (its "
             + "business-unit binding; an unbound container reaches nobody) and per container type, and confines the "
@@ -2368,7 +2364,7 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("POST /api/rules/tasks/close-bulk", "CloseTasksInBulk", "CallerRecordAccessProbe", Array.Empty<string>(),
             "spaarke-rules-engine-r1 task 409a: every item's taskId (the only caller-chosen record) is decided AS THE CALLER with the record-route filter's own "
             + "decision, RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(\"write\", sprk_events, taskId) over CallerRecordAccessProbe "
-            + "(RulesClosuresEndpoints.cs:156, CloseTasksInBulk), before that item is closed: no Read (absent, fault) is the item's notFound, Read without Write its "
+            + "(RulesClosuresEndpoints.cs:142, CloseBulkItemAsync, one hop from CloseTasksInBulk), before that item is closed: no Read (absent, fault) is the item's notFound, Read without Write its "
             + "forbidden, and neither is written. The body's rightId is checked by the service against the Task's own Action (ActionRightSource; refused today)."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "

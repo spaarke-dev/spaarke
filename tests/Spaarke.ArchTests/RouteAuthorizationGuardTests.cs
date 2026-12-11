@@ -1932,17 +1932,6 @@ public partial class RouteAuthorizationGuardTests
                            && !ConsultsAny(body, RecordLevelTokens);
                 }
 
-            case "AddEndpointFilter(RequireInternalCloserAsync)":
-                {
-                    // spaarke-rules-engine-r1 task 409a: the closure routes' identity precondition (task 422's logic, copied). Same pin: the one
-                    // externality definition, then next; nothing about a record (the close's record decision is its credited filter, the bulk
-                    // close's is its handler's DecideRouteRecordAsync, HandlerDecisions).
-                    var body = MethodBody(code, "RequireInternalCloserAsync");
-                    return Regex.IsMatch(body, @"CallerExternality\s*\.\s*ClassifyCallerAsync\s*\(")
-                           && Regex.IsMatch(body, @"return\s+await\s+next\s*\(")
-                           && !ConsultsAny(body, RecordLevelTokens);
-                }
-
             case "AddEndpointFilter<CommunicationAuthorizationFilter>":
             case "AddEndpointFilter<WorkspaceAuthorizationFilter>":
             case "AddCallerPrincipalAuthorizationFilter":
@@ -6895,10 +6884,7 @@ public partial class RouteAuthorizationGuardTests
             @"AuthorizeCallerTablePrivilegeAsync\s*\(\s*context\s*,\s*next\s*,\s*SharePlaybookPrivilege\s*\)",
             "AuthorizeRecordRightsAsync(context, next, GetCallerRecordAccessAsync)"),
         "AddEndpointFilter(RequireInternalCallerAsync)" => Regex.Replace(raw,
-            @"(http\.Items\[HeldChangeAcceptorItemKey\]\s*=\s*systemUserId\s*;\s*)",
-            "$1var rights = await http.RequestServices.GetRequiredService<CallerRecordAccessProbe>().GetCallerRightsAsync(token, set, id, ct);\n        "),
-        "AddEndpointFilter(RequireInternalCloserAsync)" => Regex.Replace(raw,
-            @"(http\.Items\[CloserItemKey\]\s*=\s*systemUserId\s*;\s*)",
+            @"(http\.Items\[InternalCallerItemKey\]\s*=\s*systemUserId\s*;\s*)",
             "$1var rights = await http.RequestServices.GetRequiredService<CallerRecordAccessProbe>().GetCallerRightsAsync(token, set, id, ct);\n        "),
         _ => raw + "\ninternal sealed class SeededDecision { private readonly CallerRecordAccessProbe _probe = null!; "
                  + "private readonly AuthorizationService _authorizationService = null!; void M() { _ = RetrievePrincipalAccess; } }",

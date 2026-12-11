@@ -41,8 +41,14 @@ public static partial class RulesEndpoints
     /// <summary>The 403 reasonCode for a caller who is not an internal user (the value step 0 of the Finance routes answers).</summary>
     internal const string InternalCallersOnlyReasonCode = FinanceAuthorizationFilter.InternalCallersOnlyReasonCode;
 
-    /// <summary>The <see cref="HttpContext.Items"/> key of the internal caller's <c>systemuserid</c>, set by <see cref="RequireInternalCallerAsync"/>.</summary>
-    internal static readonly object HeldChangeAcceptorItemKey = new();
+    /// <summary>
+    /// The <see cref="HttpContext.Items"/> key of the internal caller's <c>systemuserid</c>, set by <see cref="RequireInternalCallerAsync"/> on every
+    /// route that carries it (the held-change accept, task 422; the closure routes, task 409a).
+    /// </summary>
+    internal static readonly object InternalCallerItemKey = new();
+
+    /// <summary>The acceptor of a held change: the internal caller (<see cref="InternalCallerItemKey"/>).</summary>
+    internal static object HeldChangeAcceptorItemKey => InternalCallerItemKey;
 
     /// <summary>A Conflict from the field-write path without a code of its own: the row changed under the write.</summary>
     internal const string HeldChangeRowChangedCode = "engine_write.row_changed";
@@ -87,7 +93,8 @@ public static partial class RulesEndpoints
     }
 
     /// <summary>
-    /// Filter 1 (uac-r2 K1): only an internal user accepts a held change. The ONE definition of "external"
+    /// Filter 1 (uac-r2 K1): only an internal user accepts a held change (task 422) or closes an engine Task (task 409a; uac-r2 409a Q4: one filter
+    /// for both routes, so its wording names no single route). The ONE definition of "external"
     /// (<see cref="CallerExternality.ClassifyCallerAsync"/>: flagged <c>sprk_isexternal</c>, or no active systemuser for the token's <c>oid</c>, which
     /// is every contact) refuses with a 403; a fault or timeout of the lookup refuses too. Publishes the caller's <c>systemuserid</c> for the handler.
     /// </summary>
@@ -106,21 +113,21 @@ public static partial class RulesEndpoints
         catch (Exception ex)
         {
             // The decision only, never next(): a fault or a timeout is "could not tell", which is "not an internal caller".
-            logger?.LogWarning("[RULES-FIELD] Refused a held-change acceptance: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
+            logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
                 ex.GetType().Name, http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(AuthorizationResult.SystemFailureReasonCode,
-                "Whether you may accept held changes could not be verified, so this operation is refused.", http.TraceIdentifier);
+                "Whether you may make this change could not be verified, so this operation is refused.", http.TraceIdentifier);
         }
 
         if (verdict.IsExternal || verdict.SystemUserId is not { } systemUserId || systemUserId == Guid.Empty)
         {
-            logger?.LogWarning("[RULES-FIELD] Refused a held-change acceptance: the caller is not an internal user. CorrelationId: {CorrelationId}",
+            logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller is not an internal user. CorrelationId: {CorrelationId}",
                 http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(InternalCallersOnlyReasonCode,
-                "Only internal users can accept held changes.", http.TraceIdentifier);
+                "Only internal users can make this change.", http.TraceIdentifier);
         }
 
-        http.Items[HeldChangeAcceptorItemKey] = systemUserId;
+        http.Items[InternalCallerItemKey] = systemUserId;
         return await next(context);
     }
 

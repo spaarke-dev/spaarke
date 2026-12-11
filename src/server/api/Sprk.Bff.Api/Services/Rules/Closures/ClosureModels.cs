@@ -26,6 +26,7 @@ internal static class ClosureCodes
     internal const string InvalidRequest = "rules.closure.invalid_request";
     internal const string InvalidOutcome = "rules.closure.invalid_outcome";
     internal const string FutureCompletion = "rules.closure.future_completion";
+    internal const string CompletionBeforeTask = "rules.closure.completion_before_task";
     internal const string BulkOverCap = "rules.closure.bulk_over_cap";
     internal const string DecisionMember = "rules.closure.decision_member";
     internal const string NeedsConfirm = "rules.closure.needs_confirm";
@@ -47,6 +48,7 @@ internal static class ClosureCodes
     internal const string NoTaskType = "rules.closure.no_task_type";
     internal const string ReleaseUnavailable = "rules.closure.release_unavailable";
     internal const string MemberUnknown = "rules.closure.member_unknown";
+    internal const string BlockMismatch = "rules.closure.block_mismatch";
     internal const string RowChanged = "rules.closure.row_changed";
     internal const string WriteRefused = "rules.closure.write_refused";
     internal const string NotConfigured = "rules.closure.not_configured";
