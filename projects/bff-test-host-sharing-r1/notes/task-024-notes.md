@@ -48,7 +48,7 @@ never called in the two tests that leave it unset).
 ### Shared helper
 `RegisteredDefault.Of<T>` (internal static, bottom of `OfficeSaveNoTargetContainerContractTests.cs`) reads the last registration of a
 service. `OfficeVersionSaveOptionalSwapsHost` keeps a private copy of the same lines; that is a shared fixture file this task may not edit
-(escalation), so folding the two into one is left to the Phase 2 close-out (task 029). CLAUDE.md section 11: not another forwarder; the
+(escalation), so folding the copies into one helper in `TestInfrastructure/SharedHost/` is tracked as #4138 (review F3). CLAUDE.md section 11: not another forwarder; the
 override is registered as a factory, no `DispatchProxy`.
 
 ## 2. Deviations from the POML and the brief
@@ -135,3 +135,15 @@ Proposal for task 029: `notes/host-budget/024.md` (three rows, 1 host each: dele
 - `OfficeVersionSaveOptionalSwapsHost.Registered<T>` duplicates `RegisteredDefault.Of<T>` (section 1).
 - No new `Stopwatch`, `DateTime.UtcNow`, `Task.Delay`, fixed port, named mutex/semaphore/event, memory-mapped file or fixed temp path. The
   moved code keeps its existing `DateTimeOffset.UtcNow` in the SPE upload double and the stub token credential (as before).
+
+## Review (opus adversarial, 2026-12-11)
+
+- **F3 (needs the owner's OK, asked in the PR):** `Get_AnUnofferedList_Returns404_AndReadsNothing` (3 rows) sets the optional
+  `DataverseWebApiClient` override but asserts only a 404 and `Times.Never`, so it does not itself prove the swap (decisions.md
+  2026-12-10). No real-path defect: the sibling tests on the same host and slot prove the swap with `Times.Once`, seed S5 shows the 404
+  is live (all three rows fail before and after), and the pre-conversion test had the same property. If the owner declines: a strict
+  slot whose unset registration is a stub client that throws `SlotNotSetException` on `QueryAsync`.
+- **F3 (fixed):** the `Registered<T>` copies (OptionalSwapsHost, 022, 024, 025) had no tracked owner. Now #4138, also recorded in
+  `notes/defer-issues.md` on the 023 branch.
+- **K1:** `RegisteredDefault.Of<T>` sits in a contract test file that another class compiles against. Covered by #4138.
+- **K2:** the scoped override disposes the test's double after each request; no current test needs it to live longer.
