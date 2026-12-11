@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Corinne Mallory <corinne@halvorsen.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-09-08T16:09:00Z",
+    "subject": "FW: letter from the trademark office",
+    "body": "Hello,\n\nWe received the letter below on September 8, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nCorinne Mallory\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/432,055\nMark: ASHKETTLE\nRegistration Date: September 7, 2026\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: HPM-3373\n\nThe trademark office reports that the mark has been entered on the register on September 7, 2026 under number 6,829,101. Upkeep filings will fall due in later years.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-09-07",
+      "span": {
+        "part": "email.body",
+        "start": 342,
+        "end": 359,
+        "text": "September 7, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-09-07",
+        "span": {
+          "part": "email.body",
+          "start": 512,
+          "end": 529,
+          "text": "September 7, 2026"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "ASHKETTLE",
+        "span": {
+          "part": "email.body",
+          "start": 313,
+          "end": 322,
+          "text": "ASHKETTLE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97432055",
+      "span": {
+        "part": "email.body",
+        "start": 296,
+        "end": 306,
+        "text": "97/432,055"
+      },
+      "alternates": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "6829101",
+          "span": {
+            "part": "email.body",
+            "start": 543,
+            "end": 552,
+            "text": "6,829,101"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

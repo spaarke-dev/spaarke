@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="711" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Phase 2 DEV verification</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>owner runs the demo</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>End-to-end verification on DEV; no production code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scripted scenarios with evidence capture against explicit criteria.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W18</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Creates and cleans up demo data in the live DEV environment; must run alone.</parallel-reason>
+    <deps>710</deps>
+    <tags>integration-test, e2e-test</tags>
+  </metadata>
+
+  <prompt>Verify Phase 2 on DEV: a USPTO notice email becomes a yellow candidate matched to its right and de-duplicated against the feed; an associate report goes to intake; the interpreter never produces green; the three-part card shows the evidence; the KPIs report. The owner runs the demo.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in end-to-end verification on Dataverse and the Spaarke Console, with disciplined evidence capture.</role>
+  <goal>notes/phase2-verification.md records every scenario as passing with evidence, the owner has run the demo, defects are fixed or filed, and demo data is cleaned up.</goal>
+
+  <context>
+    <background>FR-28 to FR-36. Synthetic notices and reports only. Never waive a failing scenario.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/deploy-710-phase2.md</file>
+      <file role="canonical-reference">tests/fixtures/docketing/ (synthetic notice and associate report fixtures)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="710" status="pending">Task 710: Deploy Phase 2 to DEV (JPS rows, flags, extraction resource, BFF, Console).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Demo data is synthetic with a recognisable prefix and is deleted afterwards with the owner's OK; failing scenarios are filed and fixed in scope, never waived. Scope: all scenarios.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/project-defer-issue-tracking/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State that synthetic notices and demo data will be created on DEV and wait for the owner's yes in chat.</step>
+    <step order="2">Run each scenario and record evidence in notes/phase2-verification.md: USPTO notice email becomes a yellow candidate matched to its right, de-duplicated against the feed; associate report goes to intake; the interpreter never produces green; the three-part card shows the evidence; the KPIs report.</step>
+    <step order="3">Hold the owner's demo and record the owner's result.</step>
+    <step order="4">Clean up the demo data with the owner's OK. Run context-handoff.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any scenario fails, file it and fix it in scope; never waive it.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Three-part card evidence">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open the docket review queue</step>
+        <step>Open the candidate from the USPTO notice email</step>
+        <step>Check the source evidence, extracted facts and Tasks</step>
+      </steps>
+      <expected>The three parts show the highlighted evidence and a yellow band</expected>
+    </test>
+    <test name="KPI report">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Call the intake metrics report as an administrator</step>
+      </steps>
+      <expected>Channel share, candidate rates and time-to-docket are reported with no candidate content</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="ui-test">Run the UI scenarios</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/phase2-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every scenario is recorded as passing with evidence.</criterion>
+    <criterion testable="true">The owner has run the demo.</criterion>
+    <criterion testable="true">Defects found are fixed or filed.</criterion>
+    <criterion testable="true">Negative: no candidate produced by the interpreter was green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 711.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

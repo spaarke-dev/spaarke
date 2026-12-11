@@ -325,9 +325,10 @@ public sealed class PlaybookRunReadAccessTests
         var runId = world.SeedSystemRun(PlaybookRunState.Completed, documents: [RunReadAccessWorld.DocumentB]);
 
         world.Request(RunReadAccessWorld.ReaderOid);
-        var started = DateTimeOffset.UtcNow;
+        // A null answer (the unknown-run refusal) is itself the proof that the 3 s check budget fired before the 5 s store
+        // bound: the store bound ends a read as a fault (it throws), never as null. No wall-clock assertion: on a loaded
+        // test host the elapsed time overshoots both budgets without either changing order.
         (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None)).Should().BeNull();
-        (DateTimeOffset.UtcNow - started).Should().BeLessThan(TimeSpan.FromSeconds(5), "the 5 s store bound must not fire first");
     }
 
     [Theory(DisplayName = "031 fault (uac-r2 review): an access check that THROWS, the document check (IAiAuthorizationService) or the record check (AuthorizationService), is a refusal: the unknown-run answer on REST and MCP, and the error's text reaches neither the answer nor the store's log")]
@@ -448,10 +449,10 @@ public sealed class PlaybookRunReadAccessTests
         PlaybookRunRecordStore.SubjectOf(Row("not json")).Should().BeNull();
     }
 
-    [Fact(DisplayName = "031 seam for 062: the people who read as the starter are named by sprk_triggeredby only; no on-behalf-of column is read yet")]
-    public void OnBehalfOfSeam_AddsNoColumn() =>
-        // Beyond the stated contract: pins the 062 seam so the "no column" constraint cannot drift silently.
-        PlaybookRunRecordStore.PersonReaderColumns.Should().Equal(PlaybookRunRecordStore.TriggeredByColumn);
+    [Fact(DisplayName = "031 seam, filled by 062: the people who read as the starter are named by sprk_triggeredby and sprk_onbehalfofuser, and no other column")]
+    public void OnBehalfOfSeam_NamesTheStarterAndOnBehalfOfColumnsOnly() =>
+        // Beyond the stated contract: pins the seam so another reader column cannot be added silently (task 062 filled it).
+        PlaybookRunRecordStore.PersonReaderColumns.Should().Equal(PlaybookRunRecordStore.TriggeredByColumn, PlaybookRunRecordStore.OnBehalfOfColumn);
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -580,6 +581,18 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
             httpContextAccessor: sp.GetRequiredService<IHttpContextAccessor>(),
             timeProvider: _time));
 
+        // Task 063f (uac-r2 F2): the evaluator's shared No Access step, which the store asks for the on-behalf-of person of a run no person
+        // started whose stored scope is "full". Scripted by NoAccess (default: nothing walls anyone); its own composition is pinned in
+        // NotificationRecipientAccessTests and RunOnBehalfOfResolverCompositionTests.
+        var noAccess = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
+        noAccess.Setup(a => a.CheckNoAccessAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid user, string? table, Guid id, CancellationToken _) =>
+            {
+                NoAccessCalls.Enqueue((user, table!, id));
+                return NoAccess?.Invoke(table!, id) ?? Task.FromResult(NotificationRecipientDecision.Allowed);
+            });
+        services.AddSingleton(noAccess.Object);
+
         services.AddSingleton(DataverseUser.Object);
         services.AddSingleton(Mock.Of<IHostApplicationLifetime>());
         services.AddSingleton(Mock.Of<IAnalysisStartAi>());
@@ -619,6 +632,12 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
 
     /// <summary>The access data source throws (<see cref="FaultText"/>), as a faulted Dataverse call would.</summary>
     public bool ThrowAccess { get; set; }
+
+    /// <summary>Task 063f: the No Access step's answer per (table, record); <see langword="null"/> answers Allowed for every record.</summary>
+    public Func<string, Guid, Task<NotificationRecipientDecision>>? NoAccess { get; set; }
+
+    /// <summary>Task 063f: every No Access question the store asked: for whom, about which record.</summary>
+    public ConcurrentQueue<(Guid User, string Table, Guid Id)> NoAccessCalls { get; } = new();
 
     public static string TokenOf(string oid) => "caller-token-" + oid;
 

@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EM-DES-L2152-T2",
+  "version": 1,
+  "title": "File Request for Conversion (migrated legacy rule 2152)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2152
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-05",
+    "MG-08",
+    "MG-11",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EM"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTIFICATION_OF_LOSS_OF_RIGHTS_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EM-DES-RCD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EM-DES-L2152-T2",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_REQUEST_FOR_CONVERSION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

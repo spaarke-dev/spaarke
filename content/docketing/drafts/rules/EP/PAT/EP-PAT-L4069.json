@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-L4069",
+  "version": 1,
+  "title": "Remedy Deficiencies in Relation to Issued EPO Form 1050P (migrated legacy rule 4069)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    4069
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.COMM_PURSUANT_TO_R_163_4_EPC_EXAMINATION_AS_TO_FORMAL_REQUIREMENTS_EPO_FORM_1050P",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EP-PAT-APP",
+          "EP-PAT-DIV",
+          "EP-PAT-EPCT"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-L4069",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.REMEDY_DEFICIENCIES_IN_RELATION_TO_ISSUED_EPO_FORM_1050P",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

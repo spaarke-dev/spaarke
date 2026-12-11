@@ -1,0 +1,178 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "feed": "signals read from an email or a PDF text layer (the task 012 corpus carries the labelled notices)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a code, a form number and a title, each optional.",
+  "cases": [
+    {
+      "id": "EML-001",
+      "ipType": "PATENT",
+      "signal": { "formNumber": "PTOL-85", "title": "Notice of Allowance and Fee(s) Due" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": "US.PAT.NOA.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "EML-002",
+      "ipType": "PATENT",
+      "signal": { "formNumber": "PTOL-85" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": "US.PAT.NOA.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "EML-003",
+      "ipType": "PATENT",
+      "signal": { "code": "CTNF", "title": "Final Office Action" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED", "baseDate": "mailDate", "confidence": "Exact" },
+      "note": "the document code outranks a misleading title"
+    },
+    {
+      "id": "EML-004",
+      "ipType": "PATENT",
+      "signal": { "title": "Final Office Action" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "title shared by patent and trademark notices (G209-02)" }
+    },
+    {
+      "id": "EML-005",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Final Office Action" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "title shared by patent and trademark notices (G209-02)" }
+    },
+    {
+      "id": "EML-006",
+      "ipType": "PATENT",
+      "signal": { "title": "Notice of Abandonment" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "title shared by patent and trademark notices (G209-02)" }
+    },
+    {
+      "id": "EML-007",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Notice of Abandonment" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "title shared by patent and trademark notices (G209-02)" }
+    },
+    {
+      "id": "EML-008",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Notice of Publication" },
+      "asOf": "2026-02-23",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "the notice date is not the publication date the opposition period counts from (G209-01)"
+      }
+    },
+    {
+      "id": "EML-009",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Notice of Publication Under 12(a)" },
+      "asOf": "2026-02-23",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "the notice date is not the publication date the opposition period counts from (G209-01)"
+      }
+    },
+    {
+      "id": "EML-010",
+      "ipType": "PATENT",
+      "signal": { "title": "Application Filing Receipt" },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "no catalog Action; the receipt date is not the filing date (G209-01, G209-08)"
+      }
+    },
+    {
+      "id": "EML-011",
+      "ipType": "PATENT",
+      "signal": { "title": "Notice of Issue Notification" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the issue notification (G209-08)" }
+    },
+    {
+      "id": "EML-012",
+      "ipType": "PATENT",
+      "signal": { "title": "Advisory Action" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the advisory action (G209-08)" }
+    },
+    {
+      "id": "EML-013",
+      "ipType": "PATENT",
+      "signal": { "title": "Notice of Maintenance Fee Due" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the maintenance-fee reminder (G209-08)" }
+    },
+    {
+      "id": "EML-014",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Notice of Suspension" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the suspension notice (G209-08)" }
+    },
+    {
+      "id": "EML-015",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Post Registration Office Action" },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "no catalog Action for the post-registration Office action (G207-03, G209-08)"
+      }
+    },
+    {
+      "id": "EML-016",
+      "ipType": "PATENT",
+      "signal": { "title": "Trademark Office Action" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "a trademark title on a patent right is out of scope" }
+    },
+    {
+      "id": "EML-017",
+      "ipType": "PATENT",
+      "signal": { "title": "  non-final   OFFICE action " },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED", "baseDate": "mailDate", "confidence": "Exact" },
+      "note": "a title is matched as a folded whole phrase"
+    },
+    {
+      "id": "EML-018",
+      "ipType": "PATENT",
+      "signal": { "title": "Non-Final Office Action and more text" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": null, "reason": "a title is matched whole, never as a fragment" }
+    },
+    {
+      "id": "EML-019",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Priority Action" },
+      "asOf": "2026-09-30",
+      "expect": { "actionTypeCode": "US.TM.OA.ISSUED", "baseDate": "notificationDate", "confidence": "Exact" },
+      "note": "legacy priority action L3692 (task 207 hand-off)"
+    },
+    {
+      "id": "EML-020",
+      "ipType": "TRADEMARK",
+      "signal": { "title": "Cancellation of the International Registration", "source": "WIPO_MADRID" },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "US.TM.MADRID.IR.CANCELLED",
+        "baseDate": "notificationDate",
+        "confidence": "Exact"
+      },
+      "note": "international registration cancelled (task 207 hand-off)"
+    },
+    {
+      "id": "EML-021",
+      "ipType": "DESIGN",
+      "signal": { "code": "DCPA" },
+      "filingTypeCode": "US-DES-APP",
+      "asOf": "2026-10-14",
+      "expect": { "actionTypeCode": "US.DES.CPA.FILED", "baseDate": "documentDate", "confidence": "Exact" },
+      "note": "CPA filing receipt on a design (task 208 hand-off)"
+    }
+  ]
+}

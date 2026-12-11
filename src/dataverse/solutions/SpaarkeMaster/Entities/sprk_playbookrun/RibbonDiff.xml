@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
     <CustomAction Id="sprk.ThemeSwitch.sprk_playbookrun.Form.CustomAction" Location="Mscrm.Form.sprk_playbookrun.MainTab.ExportData.Controls._children" Sequence="1000">
@@ -29,6 +29,9 @@
         </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_playbookrun.Assign.Hide" Location="Mscrm.Form.sprk_playbookrun.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_playbookrun.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_playbookrun.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_playbookrun.Assign.Hide" Location="Mscrm.SubGrid.sprk_playbookrun.Assign" />
   </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>

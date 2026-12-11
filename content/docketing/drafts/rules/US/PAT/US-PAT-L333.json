@@ -1,0 +1,94 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-L333",
+  "version": 1,
+  "title": "File Response to Notice of Non-Compliant Supplemental Examination Request (migrated legacy rule 333)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    333
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT",
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTICE_OF_NON_COMPLIANT_REQUEST_FOR_SUPPLEMENTAL_EXAMINATION_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "US-PAT-CIP",
+          "US-PAT-CON",
+          "US-PAT-DIV",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-UTIL"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-L333",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_RESPONSE_TO_NOTICE_OF_NON_COMPLIANT_SUPPLEMENTAL_EXAMINATION_REQUEST",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P15D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

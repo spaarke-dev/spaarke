@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-FINAL-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-02-17T14:36:00Z",
+    "subject": "Final Refusal Office Action - Serial 97/359817",
+    "body": "Please find attached the official communication for serial 97/359817.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nFinal Refusal Office Action\nSerial Number: 97/359817\nMark: ASHKETTLE\nIssue Date: 2026-02-17\nApplicant: Quillon Drift Analytics Inc.\nAttorney Docket No.: OKR-2732\n\nThe earlier action has not been overcome. Final refusal: the mark is merely descriptive under Section 2(e)(1). Applicant has THREE MONTHS from the issue date to file a request for reconsideration or a notice of appeal.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Refusal Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 27,
+            "text": "Final Refusal Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-02-17",
+      "span": {
+        "part": "attachment.0",
+        "start": 123,
+        "end": 133,
+        "text": "2026-02-17"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 330,
+          "end": 342,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DESCRIPTIVE_2E1"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 262,
+          "end": 314,
+          "text": "the mark is merely descriptive under Section 2(e)(1)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "ASHKETTLE",
+        "span": {
+          "part": "attachment.0",
+          "start": 101,
+          "end": 110,
+          "text": "ASHKETTLE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97359817",
+      "span": {
+        "part": "email.subject",
+        "start": 37,
+        "end": 46,
+        "text": "97/359817"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

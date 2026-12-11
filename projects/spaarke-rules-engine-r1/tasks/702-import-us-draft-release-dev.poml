@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="702" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Import the first US draft release into DEV</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner OK (live DEV change)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Content import through an existing endpoint; no new code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single endpoint call with idempotence and row verification; fixed procedure.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Live DEV data change that must follow 701 and run alone.</parallel-reason>
+    <deps>212, 701</deps>
+    <tags>deploy, dataverse</tags>
+  </metadata>
+
+  <prompt>Import the release bundle 2027.Q1-draft (task 212) into DEV through POST /api/rules/releases as an administrator, then verify the sprk_ruleset row, the stored file and the catalog sync (301).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke rules release import endpoint and Dataverse read-back.</role>
+  <goal>One sprk_ruleset row exists with scope Official, domain Docketing and the bundle hash; a re-import creates no rows; the sprk_eventtype_ref codes match the catalog; GET /api/rules/releases/current returns 2027.Q1-draft.</goal>
+
+  <context>
+    <background>FR-12, FR-13. The bundle is the draft release built by task 212 (assurance migrated-draft; never labelled verified). The call is made as an administrator with the caller's own sign-in; no secret or token is typed into or recorded in the notes.</background>
+    <relevant-files>
+      <file role="canonical-reference">The task 212 release bundle 2027.Q1-draft (path in the 212 outputs)</file>
+      <file role="canonical-reference">The task 210 release import endpoint (Api/Rules/RulesStoreEndpoints.cs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="212" status="pending">Task 212: First US draft release bundle (2027.Q1-draft).</dependency>
+      <dependency task="701" status="pending">Task 701: Deploy Phase 1 BFF spine to DEV (uac-r2 gate).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 301">After the import, the import result must show HandlerFailures 0, and a re-post changes nothing. Settle Q-301-1 (external event-type readers vs ~1,600 new catalog rows) BEFORE importing 2027.Q1-full-draft on DEV.</constraint>
+    <constraint source="task 210">The DEV release import goes through POST /api/rules/releases (multipart bundle + manifest, optional effectiveFrom); the importer stores canonical RFC 8785 bytes. Re-build the bundle first: the committed bundle.json was pretty-printed by a formatter (537,484 bytes vs the manifest 371,499) - add releases/** to .prettierignore.</constraint>
+    <constraint source="task 212">Scope: deploying the 2027.Q1-draft bundle. It is unsigned (K-4a-1); verify the content hash before import and state that in the deployment record. All 46 rules are draft (31 authored/migrated artifacts each, zero verified); the release notes list the known gaps.</constraint>
+    <constraint source="project">Scope: DEV only; the bundle is the task 212 output unchanged. Do not record tokens or secrets in the notes. Scope: the import call.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State that the 2027.Q1-draft bundle will be imported into DEV through POST /api/rules/releases and wait for the owner's yes in chat.</step>
+    <step order="2">Import the bundle as an administrator and record the response.</step>
+    <step order="3">Re-import the same bundle and confirm idempotence (no new rows).</step>
+    <step order="4">Verify the sprk_ruleset row (scope Official, domain Docketing, bundle hash), the stored file and the sprk_eventtype_ref codes against the catalog.</step>
+    <step order="5">Call GET /api/rules/releases/current and confirm it returns 2027.Q1-draft. Run context-handoff and record the result in notes/deploy-702-us-draft-release.md.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the bundle hash is rejected, or the catalog sync differs from the bundle, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="pwsh">Call the import endpoint and read back Dataverse rows</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-702-us-draft-release.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">One sprk_ruleset row exists with scope Official, domain Docketing and the bundle hash.</criterion>
+    <criterion testable="true">The re-import created no rows.</criterion>
+    <criterion testable="true">The sprk_eventtype_ref codes match the catalog.</criterion>
+    <criterion testable="true">GET /api/rules/releases/current returns 2027.Q1-draft.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 702. The notes file path is derived.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

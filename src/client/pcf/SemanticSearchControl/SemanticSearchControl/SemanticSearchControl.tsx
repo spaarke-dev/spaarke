@@ -84,7 +84,7 @@ import { getXrm } from '@spaarke/ui-components/dist/utils/xrmContext';
 import type { IDataService } from '@spaarke/ui-components/dist/types/serviceInterfaces';
 
 /** The version footer (mandatory on every PCF control); bump it with ControlManifest.Input.xml. */
-const VERSION_FOOTER_TEXT = 'v1.1.100 • Built 2026-12-08';
+const VERSION_FOOTER_TEXT = 'v1.1.101 • Built 2026-12-10';
 
 /**
  * Styles using makeStyles with Fluent design tokens.

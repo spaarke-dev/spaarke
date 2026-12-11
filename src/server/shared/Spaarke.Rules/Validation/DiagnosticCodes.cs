@@ -1,0 +1,280 @@
+using Spaarke.Rules.Model;
+
+namespace Spaarke.Rules.Validation;
+
+/// <summary>One entry of the diagnostic catalog: a stable code, its name, its usual severity and what it means.</summary>
+/// <param name="Code">The stable code (<c>RV001</c>...). Never reused, never renumbered, never removed (retire it by saying so in <paramref name="Summary"/>).</param>
+/// <param name="Name">The C# name of the constant in <see cref="DiagnosticCodes"/>.</param>
+/// <param name="DefaultSeverity">The severity the validator gives it. <see cref="DiagnosticCodes.SourcesMissing"/> is the one code that changes with the stage.</param>
+/// <param name="Summary">One sentence: the rule the finding enforces.</param>
+public sealed record DiagnosticCodeInfo(string Code, string Name, ContentSeverity DefaultSeverity, string Summary);
+
+/// <summary>
+/// Every diagnostic code the validators emit (spec FR-01, task 105). Codes are stable: a tool, a CI gate or a test matches on the
+/// code, never on the message. All codes are listed here and nowhere else; <see cref="All"/> is the catalog, and a test fails when
+/// a constant is missing from it or when a code has no must-fire and must-not-fire case.
+/// </summary>
+/// <remarks>
+/// Ranges: <c>RV00x</c> shape of the document; <c>RV01x</c> reserved and open sets; <c>RV02x</c> header and rule-type parts;
+/// <c>RV03x</c> date formulas; <c>RV04x</c> match tests; <c>RV05x</c> references to catalog, parameters, calendars and fields;
+/// <c>RV06x</c> members and closure groups; <c>RV07x</c> outcomes; <c>RV11x</c> content-release checks (catalog and signal map).
+/// </remarks>
+public static class DiagnosticCodes
+{
+    // ── RV00x: the shape of the document ─────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The text is not a schema v1 rule document: malformed JSON, unknown property, missing property, wrong type or a value outside a closed set.</summary>
+    public const string SchemaViolation = "RV001";
+
+    /// <summary>The <c>schemaVersion</c> is not the one this build reads.</summary>
+    public const string UnsupportedSchemaVersion = "RV002";
+
+    /// <summary>A code, key, path, period, date or text does not match the schema pattern of its field.</summary>
+    public const string PatternViolation = "RV003";
+
+    /// <summary>A number, text length or list size is outside the schema limit of its field.</summary>
+    public const string LimitViolation = "RV004";
+
+    /// <summary>A list holds the same value twice (uniqueItems), or two members or groups share a key.</summary>
+    public const string DuplicateValue = "RV005";
+
+    // ── RV01x: reserved names and open sets ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The operator is reserved in v1 (plusBusinessDays, nextFixedDate, statedPeriod).</summary>
+    public const string ReservedOperator = "RV010";
+
+    /// <summary>The date reference kind is reserved in v1 (actionFactDate).</summary>
+    public const string ReservedAnchorKind = "RV011";
+
+    /// <summary>The outcome type is reserved in v1 (UpdateRecordFamily, CalendarEntry, CreateTodo).</summary>
+    public const string ReservedOutcomeType = "RV012";
+
+    /// <summary>The rule names a domain this build has no domain pack for. No other check runs.</summary>
+    public const string UnknownDomain = "RV013";
+
+    /// <summary>The trigger is not a shape this build knows (an Action type code).</summary>
+    public const string UnknownTrigger = "RV014";
+
+    // ── RV02x: header and the parts each rule type requires ──────────────────────────────────────────────────────────────
+
+    /// <summary>The rule type requires a part (members and closure groups, watch, cycle, outcomes) that is missing.</summary>
+    public const string RuleTypePartMissing = "RV020";
+
+    /// <summary>The rule type forbids a part that is present.</summary>
+    public const string RuleTypePartForbidden = "RV021";
+
+    /// <summary>The outcome type is not one the rule type may use.</summary>
+    public const string OutcomeTypeNotAllowed = "RV022";
+
+    /// <summary>The governing date is inconsistent: assetDate needs a fact, the others forbid one, cycleDate is for CycleSchedule only.</summary>
+    public const string GoverningDateInvalid = "RV023";
+
+    /// <summary>The priority does not match the hit policy: required with Priority, forbidden otherwise.</summary>
+    public const string PriorityMismatch = "RV024";
+
+    /// <summary>A migrated-draft rule lacks migratedFrom, or a helios-draft rule lacks heliosFrom.</summary>
+    public const string AssuranceProvenanceMissing = "RV025";
+
+    /// <summary>The rule has no authority citation. A warning when loading a migrated or Helios draft, an error when publishing, and always an error for an authored draft.</summary>
+    public const string SourcesMissing = "RV026";
+
+    /// <summary>The scope is inconsistent: ANY office listed with other offices.</summary>
+    public const string ScopeInvalid = "RV027";
+
+    /// <summary>The effective window ends before it starts.</summary>
+    public const string EffectiveWindowInverted = "RV028";
+
+    // ── RV03x: date formulas ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The formula has the wrong number of steps, does not start with its anchor, or has a second anchor.</summary>
+    public const string FormulaShape = "RV030";
+
+    /// <summary>The formula does not have exactly one roll step.</summary>
+    public const string FormulaRollCount = "RV031";
+
+    /// <summary>A step that may occur once (an offset, graceAfter, window, notificationFiction, endOfMonth, shiftDays) occurs again.</summary>
+    public const string StepRepeated = "RV032";
+
+    /// <summary>The steps are out of the required order: anchor, notificationFiction, the plus or minus offset, the other adjustments, roll last (SV-04).</summary>
+    public const string StepOrder = "RV033";
+
+    /// <summary>An offset names both or neither of a period and a parameter, or a bound pairs a sign with no offset.</summary>
+    public const string OffsetSpecInvalid = "RV034";
+
+    /// <summary>A date reference carries a field its kind forbids, or lacks one it requires.</summary>
+    public const string DateRefFieldsInvalid = "RV035";
+
+    /// <summary>A roll of mode none names a calendar, or a forward or backward roll names none.</summary>
+    public const string RollCalendarMismatch = "RV036";
+
+    // ── RV04x: match tests ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A match test is shaped wrongly: a range with no bound, or a bound without its inclusive flag.</summary>
+    public const string TestShapeInvalid = "RV040";
+
+    /// <summary>A docketing rule reads a Task (a <c>task.*</c> fact): rules never read a Task's status or subject (FR-06, FR-08).</summary>
+    public const string RuleReadsTask = "RV041";
+
+    /// <summary>A fact of the triggering Action is not declared by the Action type of the trigger.</summary>
+    public const string UnknownFact = "RV042";
+
+    /// <summary>A test or member source does not fit the declared type of the fact it reads.</summary>
+    public const string FactTypeMismatch = "RV043";
+
+    // ── RV05x: references to reference data ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>An Action type code is not defined by the catalog.</summary>
+    public const string UnknownActionType = "RV050";
+
+    /// <summary>A Task type code is not defined by the catalog.</summary>
+    public const string UnknownTaskType = "RV051";
+
+    /// <summary>A parameter code is not defined by the parameter sets.</summary>
+    public const string UnknownParameter = "RV052";
+
+    /// <summary>A reminder-set code is not defined by the parameter sets.</summary>
+    public const string UnknownReminderSet = "RV053";
+
+    /// <summary>A parameter used as a period is not a period parameter.</summary>
+    public const string ParameterTypeMismatch = "RV054";
+
+    /// <summary>A calendar id is not a known calendar.</summary>
+    public const string UnknownCalendar = "RV055";
+
+    /// <summary>An UpdateField outcome writes a field that is not on the allow-list.</summary>
+    public const string FieldNotAllowed = "RV056";
+
+    /// <summary>At publish, a reference cannot be checked because the reference data was not supplied.</summary>
+    public const string ReferenceDataMissing = "RV057";
+
+    /// <summary>A notificationFiction step names a fiction its calendar does not define (task 104).</summary>
+    public const string UnknownNotificationFiction = "RV058";
+
+    // ── RV06x: members and closure groups ────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A member key (in an activation, anchor, final-due or citation) names no member of the rule.</summary>
+    public const string UnknownMember = "RV060";
+
+    /// <summary>A member names a closure group the rule does not define.</summary>
+    public const string UnknownClosureGroup = "RV061";
+
+    /// <summary>A closure group breaks its own rules: closedByAction without closing Actions, reviewed without inferred, inferred and unreviewed without a Confirm gate, Extended without earliestOpen.</summary>
+    public const string ClosureGroupInvalid = "RV062";
+
+    /// <summary>A value is in the shared closed set but not in the narrower set this place allows (a closing outcome, a close gate, a watch close mode).</summary>
+    public const string NarrowedValueNotAllowed = "RV063";
+
+    /// <summary>A decision close has no decision flow, or a decision flow is given without a decision close.</summary>
+    public const string DecisionFlowMismatch = "RV064";
+
+    /// <summary>A closure group lists one Action type in two closing entries, or the rule lists one Action type in two block-closing entries: the close it makes cannot be told (review R3b-2; the evaluator closes nothing and reports it).</summary>
+    public const string ClosingActionRepeated = "RV065";
+
+    /// <summary>Trigger members read each other's dates (memberDate, as the anchor or a bound) in a cycle, so none of them can be dated first (review R3b-7).</summary>
+    public const string MemberDateCycle = "RV066";
+
+    /// <summary>
+    /// A cycle whose due offset carries days (a first period, recurrence, instalment or accumulated-at-grant offset) counts a grace or
+    /// window with months from its anchor (<c>graceAndWindowFrom</c> absent or <c>anchor</c>): one step from the anchor adds the months
+    /// first, so the date is neither the anniversary nor the due date plus the period (review R4c-5: P1M10D, grace P1M, base 2020-01-25
+    /// gives 2020-04-04, the due date plus a month 2020-04-06). Count from the due date, or state the offset in months.
+    /// </summary>
+    public const string CycleDueDaysWithMonthPeriod = "RV067";
+
+    // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
+    public const string OutcomeGateInvalid = "RV070";
+
+    /// <summary>An UpdateField outcome's value does not fit its value kind: a date takes a formula and no value, the others take a value of their kind and no formula.</summary>
+    public const string UpdateFieldValueInvalid = "RV071";
+
+    /// <summary>One rule writes the same field in two UpdateField outcomes (review R3b-5; the evaluator plans no write to a field written with two values).</summary>
+    public const string FieldWrittenTwice = "RV072";
+
+    /// <summary>A date UpdateField reads the field it writes (<c>expiry := expiry + P10Y</c>): evaluated again after its write was applied, it moves the field again (known limit K2). A warning.</summary>
+    public const string SelfReferentialDerivation = "RV073";
+
+    // ── RV11x: content-release checks (catalog, signal map) ──────────────────────────────────────────────────────────────
+
+    /// <summary>A signal-map entry maps to an Action type no catalog of the release defines (SV-24).</summary>
+    public const string SignalMapUnknownActionType = "RV110";
+
+    /// <summary>A signal-map entry extracts a fact its Action type does not declare (SV-24).</summary>
+    public const string SignalMapUndeclaredFact = "RV111";
+
+    /// <summary>Two signal-map entries read the same signal in overlapping scope and dates, tie on every resolver rule, and differ in an effect (Action type, base date, fiction, extracted facts or trust cap): the resolver would return red and list both (CM-2).</summary>
+    public const string SignalMapConflict = "RV112";
+
+    /// <summary>One code is both an Action type and a Task type of the release (CM-6).</summary>
+    public const string CodeUsedAsActionAndTask = "RV113";
+
+    /// <summary>Two signal-map entries read the same signal in overlapping scope and dates and the resolver does not need a person to choose: they are interchangeable (one is redundant), or the resolver settles them by longer prefix, office before ANY, filing-type restriction or newer edition, which is deliberate precedence (CM-2).</summary>
+    public const string SignalMapDuplicate = "RV114";
+
+    /// <summary>Every code, in code order.</summary>
+    public static IReadOnlyList<DiagnosticCodeInfo> All { get; } =
+    [
+        Info(SchemaViolation, nameof(SchemaViolation), ContentSeverity.Error, "The text is not a schema v1 rule document."),
+        Info(UnsupportedSchemaVersion, nameof(UnsupportedSchemaVersion), ContentSeverity.Error, "schemaVersion is not the version this build reads."),
+        Info(PatternViolation, nameof(PatternViolation), ContentSeverity.Error, "A value does not match the schema pattern of its field."),
+        Info(LimitViolation, nameof(LimitViolation), ContentSeverity.Error, "A number, length or list size is outside the schema limit."),
+        Info(DuplicateValue, nameof(DuplicateValue), ContentSeverity.Error, "A list holds a value twice, or two members or groups share a key."),
+        Info(ReservedOperator, nameof(ReservedOperator), ContentSeverity.Error, "The operator is reserved in v1."),
+        Info(ReservedAnchorKind, nameof(ReservedAnchorKind), ContentSeverity.Error, "The date reference kind is reserved in v1."),
+        Info(ReservedOutcomeType, nameof(ReservedOutcomeType), ContentSeverity.Error, "The outcome type is reserved in v1."),
+        Info(UnknownDomain, nameof(UnknownDomain), ContentSeverity.Error, "No domain pack for the rule's domain."),
+        Info(UnknownTrigger, nameof(UnknownTrigger), ContentSeverity.Error, "The trigger is not a shape this build knows."),
+        Info(RuleTypePartMissing, nameof(RuleTypePartMissing), ContentSeverity.Error, "A part the rule type requires is missing."),
+        Info(RuleTypePartForbidden, nameof(RuleTypePartForbidden), ContentSeverity.Error, "A part the rule type forbids is present."),
+        Info(OutcomeTypeNotAllowed, nameof(OutcomeTypeNotAllowed), ContentSeverity.Error, "The rule type may not use this outcome type."),
+        Info(GoverningDateInvalid, nameof(GoverningDateInvalid), ContentSeverity.Error, "The governing date kind and fact are inconsistent."),
+        Info(PriorityMismatch, nameof(PriorityMismatch), ContentSeverity.Error, "Priority is required with the Priority hit policy and forbidden otherwise."),
+        Info(AssuranceProvenanceMissing, nameof(AssuranceProvenanceMissing), ContentSeverity.Error, "The assurance tier lacks its migratedFrom or heliosFrom list."),
+        Info(SourcesMissing, nameof(SourcesMissing), ContentSeverity.Warning, "The rule has no authority citation (error at publish and for authored drafts)."),
+        Info(ScopeInvalid, nameof(ScopeInvalid), ContentSeverity.Error, "ANY is listed with other offices."),
+        Info(EffectiveWindowInverted, nameof(EffectiveWindowInverted), ContentSeverity.Error, "The effective window ends before it starts."),
+        Info(FormulaShape, nameof(FormulaShape), ContentSeverity.Error, "A formula has 2 to 12 steps and one anchor, first."),
+        Info(FormulaRollCount, nameof(FormulaRollCount), ContentSeverity.Error, "A formula has exactly one roll step."),
+        Info(StepRepeated, nameof(StepRepeated), ContentSeverity.Error, "A step that may occur once occurs again."),
+        Info(StepOrder, nameof(StepOrder), ContentSeverity.Error, "The steps are out of the required order."),
+        Info(OffsetSpecInvalid, nameof(OffsetSpecInvalid), ContentSeverity.Error, "An offset names both or neither of period and param, or a bound pairs a sign with no offset."),
+        Info(DateRefFieldsInvalid, nameof(DateRefFieldsInvalid), ContentSeverity.Error, "A date reference carries a field its kind forbids or lacks one it requires."),
+        Info(RollCalendarMismatch, nameof(RollCalendarMismatch), ContentSeverity.Error, "A roll of mode none names a calendar, or another roll names none."),
+        Info(TestShapeInvalid, nameof(TestShapeInvalid), ContentSeverity.Error, "A match test is shaped wrongly."),
+        Info(RuleReadsTask, nameof(RuleReadsTask), ContentSeverity.Error, "A docketing rule reads a Task fact."),
+        Info(UnknownFact, nameof(UnknownFact), ContentSeverity.Error, "The trigger's Action type does not declare the fact."),
+        Info(FactTypeMismatch, nameof(FactTypeMismatch), ContentSeverity.Error, "A test does not fit the declared type of its fact."),
+        Info(UnknownActionType, nameof(UnknownActionType), ContentSeverity.Error, "The Action type code is not in the catalog."),
+        Info(UnknownTaskType, nameof(UnknownTaskType), ContentSeverity.Error, "The Task type code is not in the catalog."),
+        Info(UnknownParameter, nameof(UnknownParameter), ContentSeverity.Error, "The parameter code is not in the parameter sets."),
+        Info(UnknownReminderSet, nameof(UnknownReminderSet), ContentSeverity.Error, "The reminder-set code is not in the parameter sets."),
+        Info(ParameterTypeMismatch, nameof(ParameterTypeMismatch), ContentSeverity.Error, "A parameter used as a period is not a period parameter."),
+        Info(UnknownCalendar, nameof(UnknownCalendar), ContentSeverity.Error, "The calendar id is not a known calendar."),
+        Info(FieldNotAllowed, nameof(FieldNotAllowed), ContentSeverity.Error, "The field is not on the UpdateField allow-list."),
+        Info(ReferenceDataMissing, nameof(ReferenceDataMissing), ContentSeverity.Error, "At publish, reference data needed for a check was not supplied."),
+        Info(UnknownNotificationFiction, nameof(UnknownNotificationFiction), ContentSeverity.Error, "The notification fiction is not defined by its calendar."),
+        Info(UnknownMember, nameof(UnknownMember), ContentSeverity.Error, "A member key names no member of the rule."),
+        Info(UnknownClosureGroup, nameof(UnknownClosureGroup), ContentSeverity.Error, "A member names a closure group the rule does not define."),
+        Info(ClosureGroupInvalid, nameof(ClosureGroupInvalid), ContentSeverity.Error, "A closure group breaks its own rules."),
+        Info(NarrowedValueNotAllowed, nameof(NarrowedValueNotAllowed), ContentSeverity.Error, "The value is outside the narrower set this place allows."),
+        Info(DecisionFlowMismatch, nameof(DecisionFlowMismatch), ContentSeverity.Error, "A decision close needs a decision flow, and only a decision close takes one."),
+        Info(ClosingActionRepeated, nameof(ClosingActionRepeated), ContentSeverity.Error, "One Action type is listed twice among a group's closing entries or the block-closing entries."),
+        Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
+        Info(CycleDueDaysWithMonthPeriod, nameof(CycleDueDaysWithMonthPeriod), ContentSeverity.Error, "A cycle's due offset carries days and its grace or window, in months, counts from the anchor."),
+        Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
+        Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
+        Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),
+        Info(SelfReferentialDerivation, nameof(SelfReferentialDerivation), ContentSeverity.Warning, "A date UpdateField reads the field it writes, so it is not idempotent across re-evaluation."),
+        Info(SignalMapUnknownActionType, nameof(SignalMapUnknownActionType), ContentSeverity.Error, "A signal-map entry maps to an unknown Action type."),
+        Info(SignalMapUndeclaredFact, nameof(SignalMapUndeclaredFact), ContentSeverity.Error, "A signal-map entry extracts an undeclared fact."),
+        Info(SignalMapConflict, nameof(SignalMapConflict), ContentSeverity.Error, "Two signal-map entries tie on every resolver rule and differ in an effect: the resolver would return red."),
+        Info(CodeUsedAsActionAndTask, nameof(CodeUsedAsActionAndTask), ContentSeverity.Error, "One code is both an Action type and a Task type."),
+        Info(SignalMapDuplicate, nameof(SignalMapDuplicate), ContentSeverity.Warning, "Two signal-map entries overlap and the resolver settles them (interchangeable, or deliberate precedence)."),
+    ];
+
+    /// <summary>The catalog entry of <paramref name="code"/>, or null.</summary>
+    public static DiagnosticCodeInfo? Find(string code) => All.FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.Ordinal));
+
+    private static DiagnosticCodeInfo Info(string code, string name, ContentSeverity severity, string summary) => new(code, name, severity, summary);
+}

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "EM-TM",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of EM; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "EM-TM-0001",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B201B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_OPPOSITION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3630
+      ]
+    }
+  ]
+}

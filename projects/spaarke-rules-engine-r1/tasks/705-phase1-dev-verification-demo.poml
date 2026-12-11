@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="705" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Phase 1 DEV verification and demo</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner runs the demo</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>End-to-end verification on DEV against the graduation criteria; no production code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scripted scenarios with evidence capture against explicit criteria.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W16</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Creates and cleans up demo data in the live DEV environment; must run alone.</parallel-reason>
+    <deps>018, 702, 703, 704, 707</deps>
+    <tags>integration-test, e2e-test</tags>
+  </metadata>
+
+  <prompt>Verify Phase 1 end to end on DEV against the graduation criteria and hold the owner's demo. Scenarios: a non-final rejection block in at most 1 second with provenance; trademark renewal completion, not-applicable and undo; a 20-country PCT national phase with no duplicates on retry; a USPTO feed candidate; miss and reminder behaviour; disabling a rule with its preview; manual values never overwritten; reader isolation.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in end-to-end verification on Dataverse and the Spaarke Console, with disciplined evidence capture.</role>
+  <goal>projects/spaarke-rules-engine-r1/notes/phase1-verification.md records every scenario as passing with evidence, the 018 M9 results are read, the owner has run the demo, every defect found is fixed or filed, and the demo data is cleaned up (or kept if the owner asks).</goal>
+
+  <context>
+    <background>FR-16 to FR-27, FR-30; NFR-02, NFR-05, NFR-06. Demo data is synthetic and created only with the owner's OK. Never waive a failing scenario: file it and fix it in its task scope.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/ (the 018 M9 results and the 703 UI test record)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/spec.md (graduation criteria)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="018" status="pending">Task 018: M9 interactive latency and write identity (U-04).</dependency>
+      <dependency task="702" status="pending">Task 702: Import the first US draft release into DEV.</dependency>
+      <dependency task="703" status="pending">Task 703: Deploy Phase 1 client surfaces (Console + code pages).</dependency>
+      <dependency task="704" status="pending">Task 704: USPTO credentials in Key Vault and poller enablement.</dependency>
+      <dependency task="707" status="pending">Task 707: Deploy Phase 1 BFF drop 2 (IP integration, decisions, preview, build, simulate).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Demo data uses synthetic records with a recognisable prefix (for example ZZ-RULES-DEMO-) and is deleted afterwards unless the owner asks to keep it; deletion needs the owner's OK. Scope: all demo data.</constraint>
+    <constraint source="project">Failures are never waived: every failed scenario is filed (project-defer-issue-tracking, notes and a GitHub issue) and fixed in its task scope. Scope: all scenarios.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/project-defer-issue-tracking/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State that synthetic demo data will be created on DEV for the Phase 1 scenarios and wait for the owner's yes in chat.</step>
+    <step order="2">Run each scenario and record its evidence in notes/phase1-verification.md: non-final rejection block in at most 1 s with provenance; trademark renewal completion, not-applicable and undo; 20-country PCT national phase with no duplicates on retry; USPTO feed candidate; miss and reminder behaviour; disabling a rule with its preview; manual values never overwritten; reader isolation.</step>
+    <step order="3">Read the 018 M9 results (interactive latency and write identity) and record them.</step>
+    <step order="4">Hold the owner's demo and record the owner's result.</step>
+    <step order="5">With the owner's OK, clean up the demo data, or keep it if the owner asks. Run context-handoff.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any scenario fails, file it and fix it in scope; never waive it.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Provenance on a non-final rejection">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open a fixture US right</step>
+        <step>Run the non-final rejection scenario</step>
+        <step>Open the provenance panel on the created block</step>
+      </steps>
+      <expected>The block is created in at most 1 second and the panel shows its rule stamp and draft label</expected>
+    </test>
+    <test name="Disable a rule with preview">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open Docketing administration</step>
+        <step>Disable a non-mandatory rule</step>
+        <step>Check the preview</step>
+        <step>Confirm and re-enable</step>
+      </steps>
+      <expected>The preview shows impact counts before confirm and the rule toggles</expected>
+    </test>
+    <test name="Review queue candidate">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open the docket review queue</step>
+        <step>Open the USPTO feed candidate</step>
+        <step>Confirm it</step>
+      </steps>
+      <expected>The Tasks are created and shown</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="ui-test">Run the UI scenarios</tool>
+    <tool name="pwsh">Dataverse read-back for evidence</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/phase1-verification.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every scenario above is recorded as passing with evidence.</criterion>
+    <criterion testable="true">The owner has run the demo.</criterion>
+    <criterion testable="true">Every defect found is fixed or filed.</criterion>
+    <criterion testable="true">Negative: no manual value was overwritten and a reader without access saw no docketing data (reader isolation scenario).</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 705.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

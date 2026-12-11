@@ -94,6 +94,24 @@ public class WriterOnlyTablesWritersGuardTests
         ("src/server/api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionExecutors.cs", "ReviseBudgetExecutor"),
     ];
 
+    /// <summary>
+    /// The typed writers of <c>sprk_processingjob</c>, which is writer-only (uac-r2 access review of spaarke-rules-engine-r1 task 401): the Office
+    /// job store and its workers (through <c>IProcessingJobService</c>), the intake run store (job type 7) and the rules run recorder (job type 9)
+    /// (through <c>IGenericEntityService</c>). The onboarding stage-run creator (job type 8, spaarke-data-onboarding-r1, not on this branch yet)
+    /// writes through <c>IGenericEntityService</c> too; add it here when that branch merges. None may reach a generic create or update path: the
+    /// refusal would stop its writes. <c>OfficeService</c> is not listed: it names <c>RecordCreationService</c> for the quick create of a matter,
+    /// project or to do, and writes its job only through <c>OfficeJobStatusService</c>.
+    /// </summary>
+    internal static readonly string[] ProcessingJobWriters =
+    [
+        "Sprk.Bff.Api.Services.Office.OfficeJobStatusService",
+        "Sprk.Bff.Api.Services.Intake.IntakeRunStore",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder",
+        "Sprk.Bff.Api.Workers.Office.IndexingWorkerHostedService",
+        "Sprk.Bff.Api.Workers.Office.ProfileSummaryWorker",
+        "Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker",
+    ];
+
     private static readonly string[] GeneralCreateNames =
         ["RecordCreationService", "RecordCreationRequest", "ChildRecordEndpoints", "DecisionRouteCores", "CreateChildAsync",
          "DataverseCreateRecordHandler"];
@@ -196,6 +214,34 @@ public class WriterOnlyTablesWritersGuardTests
         Assert.Equal([typeof(WriterGuardSeededUpdateFixture).FullName!],
             WritersThatDependOnAny(tests,
                 [typeof(WriterGuardSeededUpdateFixture).FullName!, typeof(WriterGuardCleanFixture).FullName!], GeneralUpdate));
+    }
+
+    [Fact(DisplayName = "401 access review (must not fire): the typed writers of sprk_processingjob never depend on a generic create or update path, and the table they write is the writer-only one")]
+    public void TheProcessingJobWriters_NeverDependOnAGenericPath_AndWriteTheWriterOnlyTable()
+    {
+        var bff = typeof(RecordCreationService).Assembly;
+
+        // Non-vacuity: every writer is a type of the BFF, and each writes the table the registry refuses to every generic path.
+        foreach (var writer in ProcessingJobWriters)
+            Assert.True(bff.GetType(writer) is not null, $"{writer} is not a type of the BFF: the guard lost its signal.");
+        foreach (var table in new[]
+        {
+            Sprk.Bff.Api.Services.Intake.IntakeRunStore.RunEntity,
+            Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.RunEntity,
+            Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.ProcessingJobTable,
+        })
+        {
+            Assert.Equal("sprk_processingjob", table);
+            Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate(table));
+            Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete(table));
+            Assert.True(RecordTableRules.Find(table)!.GenericCreateRefused);
+        }
+
+        var found = WritersThatDependOnAny(bff, ProcessingJobWriters, [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0,
+            "sprk_processingjob is writer-only (RecordTableRule.CreatedOnlyByItsWriter): its typed writers write through IProcessingJobService or "
+            + "IGenericEntityService, which ask no generic refusal. One that reached a generic path would be refused: "
+            + string.Join(", ", found));
     }
 
     [Fact(DisplayName = "042c fix round 4 (D-204): the writers' source never names the general create")]

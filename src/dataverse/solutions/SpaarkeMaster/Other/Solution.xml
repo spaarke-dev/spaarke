@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <ImportExportXml version="9.2.26101.136" SolutionPackageVersion="9.2" languagecode="1033" generatedBy="CrmLive" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" OrganizationVersion="9.2.26101.136" OrganizationSchemaType="Standard" CRMServerServiceabilityVersion="9.2.26101.00138">
   <SolutionManifest>
     <UniqueName>SpaarkeMaster</UniqueName>
@@ -570,6 +570,9 @@
       <RootComponent type="9" schemaName="sprk_userprofilerole" behavior="0" />
       <RootComponent type="9" schemaName="sprk_visibilitystate" behavior="0" />
       <RootComponent type="9" schemaName="sprk_visualtype" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_rulesimulation" behavior="0" />
+      <RootComponent type="70" id="{2cbcc84c-10f4-f111-a5ee-00224820fd20}" behavior="0" />
+      <RootComponent type="70" id="{3cfbae46-10f4-f111-a5ee-00224820fd20}" behavior="0" />
     </RootComponents>
     <MissingDependencies>
       <MissingDependency>

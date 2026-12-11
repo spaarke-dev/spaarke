@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "MULTI-TM",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-TM.json, so the maps validate against the release catalog (G512-01). Actions whose scope names several offices are held here. Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "label": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM", "US"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3633, 3858]
+    },
+    {
+      "code": "ACTION.REQUIREMENT_TO_AMEND_CLASSIFICATION_RECEIVED",
+      "label": "Requirement to Amend Classification Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM", "EU"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3634, 3637]
+    }
+  ],
+  "taskTypes": []
+}

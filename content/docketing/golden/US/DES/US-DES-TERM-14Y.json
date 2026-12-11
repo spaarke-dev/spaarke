@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-DES-TERM-14Y",
+  "description": "Draft - not counsel-verified. US design term of 14 years from grant for applications filed before 2015-05-13; no maintenance fee. Synthetic facts (grants on Tuesdays); term-end dates computed by hand (grant plus 14 years, not rolled) and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "DESIGN",
+    "asset.filingType.code": "US-DES-APP"
+  },
+  "cases": [
+    {
+      "key": "filed-day-before-effective-date",
+      "title": "Boundary: filed 2015-05-12, granted Tuesday 2016-05-10: 14 years, the term ends Friday 2030-05-10; no maintenance fee, no renewal",
+      "source": "35 U.S.C. 173 before Pub. L. 112-211 (14 years from grant); Pub. L. 112-211 section 103; 37 CFR 1.362(b); MPEP 1505; rule US-DES-TERM-14Y",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2016-05-10"
+      },
+      "facts": {
+        "asset.dates.filing": "2015-05-12",
+        "asset.dates.grant": "2016-05-10"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "termEnd",
+            "taskType": "DES.TERM.END",
+            "class": "Optional",
+            "computed": "2030-05-10",
+            "due": "2030-05-10"
+          }
+        ],
+        "renewals": []
+      }
+    },
+    {
+      "key": "divisional-filed-2012",
+      "title": "Design divisional filed 2012-08-07, granted 2014-03-04: 14 years, 2028-03-04 (a Saturday, not rolled)",
+      "source": "35 U.S.C. 173 before Pub. L. 112-211; MPEP 1505; rule US-DES-TERM-14Y",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2014-03-04"
+      },
+      "facts": {
+        "asset.filingType.code": "US-DES-DIV",
+        "asset.dates.filing": "2012-08-07",
+        "asset.dates.grant": "2014-03-04"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "termEnd",
+            "taskType": "DES.TERM.END",
+            "class": "Optional",
+            "computed": "2028-03-04",
+            "due": "2028-03-04"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-filed-on-effective-date",
+      "title": "Negative: filed on 2015-05-13: this rule plans nothing (US-DES-TERM, 15 years, takes it)",
+      "source": "Pub. L. 112-211 section 103; rule US-DES-TERM-14Y effective window",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2016-05-10"
+      },
+      "facts": {
+        "asset.dates.filing": "2015-05-13",
+        "asset.dates.grant": "2016-05-10"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "neg-filed-before-2000",
+      "title": "Negative: filed 1999-11-02 (outside the covered window; every such design patent has expired, G208-06)",
+      "source": "rule US-DES-TERM-14Y effective window (from 2000-01-01)",
+      "action": {
+        "typeCode": "US.DES.GRANTED",
+        "baseDate": "2001-05-01"
+      },
+      "facts": {
+        "asset.dates.filing": "1999-11-02",
+        "asset.dates.grant": "2001-05-01"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

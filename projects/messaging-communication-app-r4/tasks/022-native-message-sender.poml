@@ -4,7 +4,7 @@
     <title>Native Message sender behind ICommunicationChannelSender (FR-15)</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>after 021 (ADR-046 amendment merged or in the same PR) AND task 004 merged to master</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tag bff-api; replaces a production channel sender (.cs) on the Message send path; high-risk in the Risk Register (thread targeting).</rigor-reason>
     <model-tier>opus</model-tier>

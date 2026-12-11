@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-MADRID-S71",
+  "version": 1,
+  "title": "US Madrid extension of protection: declaration of use (Section 71) (migrated)",
+  "description": "Draft - not counsel-verified. Assembled by the migration spike (task 004) from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1234,
+    1869
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MS-09",
+    "MS-10",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "US.TM.MADRID.PROTECTION.GRANTED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "MADRID_DESIGNATION"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-MADRID-S71",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": {
+      "kind": "actionBaseDate"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P9Y",
+    "period": "P10Y",
+    "until": {
+      "kind": "count",
+      "count": 100
+    },
+    "grace": {
+      "period": "P1Y6M",
+      "asTier": false
+    },
+    "endOfMonth": false,
+    "roll": {
+      "mode": "forward",
+      "calendar": "USPTO"
+    },
+    "dueTaskType": "TM.DECLARATION.S71",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": []
+}

@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Perpetua Okonkwo-Reyes <perpetua@sablecrest.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-17T12:41:00Z",
+    "subject": "FW: letter from the trademark office",
+    "body": "Hello,\n\nWe received the letter below on March 17, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nPerpetua Okonkwo-Reyes\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/396,738\nMark: VELLAMARIN\nIssue Date: March 16, 2026\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: FVB-9032\n\nNobody opposed the application and the office has approved it, subject to proof that the mark is now in use. The applicant has six (6) months from March 16, 2026 to file that proof or ask for more time.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-03-16",
+      "span": {
+        "part": "email.body",
+        "start": 340,
+        "end": 354,
+        "text": "March 16, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 552,
+          "end": 566,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "VELLAMARIN",
+        "span": {
+          "part": "email.body",
+          "start": 317,
+          "end": 327,
+          "text": "VELLAMARIN"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97396738",
+      "span": {
+        "part": "email.body",
+        "start": 300,
+        "end": 310,
+        "text": "97/396,738"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}
