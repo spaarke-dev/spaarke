@@ -103,8 +103,8 @@ public class RecordTableRulesRegistryGuardTests
     {
         var found = WriterOnlyTablesIn(CreateTables(), IsWriterOnly);
 
-        Assert.True(RecordTableRules.All.Count(r => r.CreatedOnlyByItsWriter) == 5,
-            "Expected the three ontology writer tables, the invoice correction and the processing job to be flagged; the guard would check nothing.");
+        Assert.True(RecordTableRules.All.Count(r => r.CreatedOnlyByItsWriter) == 6,
+            "Expected the three ontology writer tables, the invoice correction, the processing job and the rule simulation to be flagged; the guard would check nothing.");
         Assert.True(found.Count == 0,
             "These create tables are created only by their writers (RecordTableRule.CreatedOnlyByItsWriter, owner decision " +
             "D-204; an invoice line: RecordTableRule.GenericCreateOnlyRefused, ebilling-r1 task 164a-1), so no fixed create " +
