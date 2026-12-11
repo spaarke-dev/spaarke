@@ -51,6 +51,9 @@ public abstract record IpRuleStep
     /// <summary>The core admits the row and fills these columns (task 029c: a link's outside number key copy).</summary>
     public sealed record Add(IReadOnlyDictionary<string, object?> Columns) : IpRuleStep;
 
+    /// <summary>The status core decided (task 029d): its finding or derived columns, with the stage and closed reason it read.</summary>
+    public sealed record Status(IpStatusOutcome Outcome) : IpRuleStep;
+
     /// <summary>The core needs these facts before it can go on.</summary>
     public sealed record Pending(IReadOnlyList<ReferenceFactRequest> Facts) : IpRuleStep;
 

@@ -157,6 +157,15 @@ public static class IpRefusalCodes
     /// <summary>Task 029c (registry path): an inventor link's order could not be checked because a fact it reads was not loaded.</summary>
     public const string PartyUndecided = "ip_party_undecided";
 
+    /// <summary>
+    /// Task 029d (registry path; uac-r2 ruling, design-4043 §7 (a)): a migration write lands a right closed, but the row lacks a
+    /// landing column, names another batch, or its batch is not Released. Only a Released batch's own rows may land closed.
+    /// </summary>
+    public const string ImportCloseNotAllowed = "ip_import_close_not_allowed";
+
+    /// <summary>Task 029d (registry path): a right's status could not be decided because a fact it reads was not loaded.</summary>
+    public const string StatusUndecided = "ip_status_undecided";
+
     // ── Renewals (FR-21) ──────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A renewal column that only the rules engine's schedule writes.</summary>

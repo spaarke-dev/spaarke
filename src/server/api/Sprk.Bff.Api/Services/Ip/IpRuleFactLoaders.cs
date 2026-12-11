@@ -43,6 +43,7 @@ internal sealed class IpRuleFactLoaders
         [
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
             new StageLoader(this), new SiblingsLoader(this), new RightIpTypeLoader(this), new LinkTypeLoader(this),
+            new StageStatusLoader(this), new ClosedReasonLoader(this),
         ];
         _loaders = loaders.ToDictionary(l => l.Kind);
     }
@@ -90,12 +91,16 @@ internal sealed class IpRuleFactLoaders
     };
 
     /// <summary>The pre-write result of <paramref name="finding"/> (<c>null</c> admits).</summary>
-    internal static PreWriteResult ToResult(IpFinding? finding) => finding switch
+    internal static PreWriteResult ToResult(IpFinding? finding) =>
+        ToRefusal(finding) is { } refusal ? PreWriteResult.Refuse(refusal) : PreWriteResult.Admit;
+
+    /// <summary>The pre-write refusal of <paramref name="finding"/>; <c>null</c> when there is none.</summary>
+    internal static PreWriteRefusal? ToRefusal(IpFinding? finding) => finding switch
     {
-        null => PreWriteResult.Admit,
-        { Kind: IpFindingKind.NotFound } => PreWriteResult.Refuse(PreWriteRefusal.NotFound()),
-        { Kind: IpFindingKind.Undecided } => PreWriteResult.Refuse(PreWriteRefusal.Undecided(finding.Code, finding.Detail)),
-        _ => PreWriteResult.Refuse(PreWriteRefusal.Refused(finding.Code, finding.Detail)),
+        null => null,
+        { Kind: IpFindingKind.NotFound } => PreWriteRefusal.NotFound(),
+        { Kind: IpFindingKind.Undecided } => PreWriteRefusal.Undecided(finding.Code, finding.Detail),
+        _ => PreWriteRefusal.Refused(finding.Code, finding.Detail),
     };
 
     private static IpCallerRead<T>? ToCaller<T>(IpRecordRead<T> read)
@@ -267,6 +272,38 @@ internal sealed class IpRuleFactLoaders
                 IpRuleRow.ReadState.Read => IpCallerRead<IpLinkTypeFacts>.Of(new IpLinkTypeFacts(
                     IpFilingTypeReader.TextOf(row!, IpLinks.LinkTypeCodeColumn), IpLinkRules.ParseApplicable(row!))),
                 _ => IpCallerRead<IpLinkTypeFacts>.Unreadable,
+            };
+        }
+    }
+
+    private sealed class StageStatusLoader(IpRuleFactLoaders owner) : CallerLoader<IpStageFacts>(owner)
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpStageFacts>> Kind => IpRuleFacts.StageStatus;
+
+        protected override async Task<IpCallerRead<IpStageFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
+        {
+            var read = await IpStatusRules.ReadStageAsync(Owner._read, id, ct).ConfigureAwait(false);
+            return read.State switch
+            {
+                IpRuleRow.ReadState.Missing => null,
+                IpRuleRow.ReadState.Read => IpCallerRead<IpStageFacts>.Of(IpStatusRules.ToShared(read.Value!)),
+                _ => IpCallerRead<IpStageFacts>.Unreadable,
+            };
+        }
+    }
+
+    private sealed class ClosedReasonLoader(IpRuleFactLoaders owner) : CallerLoader<IpClosedReasonFacts>(owner)
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpClosedReasonFacts>> Kind => IpRuleFacts.ClosedReason;
+
+        protected override async Task<IpCallerRead<IpClosedReasonFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
+        {
+            var read = await IpStatusRules.ReadClosedReasonAsync(Owner._read, id, ct).ConfigureAwait(false);
+            return read.State switch
+            {
+                IpRuleRow.ReadState.Missing => null,
+                IpRuleRow.ReadState.Read => IpCallerRead<IpClosedReasonFacts>.Of(IpStatusRules.ToShared(read.Value!)),
+                _ => IpCallerRead<IpClosedReasonFacts>.Unreadable,
             };
         }
     }

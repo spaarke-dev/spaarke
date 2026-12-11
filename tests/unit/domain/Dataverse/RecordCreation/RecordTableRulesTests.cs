@@ -230,7 +230,9 @@ public class RecordTableRulesTests
                 "sprk_procedureversion",
                 // spaarke-ip-module-r1 task 021 (reference numbers, the derived identity) and 030 (the family stamp, the
                 // family's owner and access columns): the IP tables' own protected columns.
-                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership");
+                "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns, the import writer's on every IP record table.
+                "sprk_ipinventor");
     }
 
     // ── Task 017 (coordinator item 8): every invoice-family table's core lookups are mapping-protected ───────────────
