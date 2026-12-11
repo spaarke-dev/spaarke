@@ -113,7 +113,9 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
         RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
             .Should().BeEquivalentTo(["sprk_event", "sprk_invoice", Version, "sprk_playbookrun", "sprk_ipfamily", "sprk_ipright",
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
-                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership"]);
+                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+                // spaarke-ip-module-r1 task 051: the class rows and design items (landing columns; a design item's normalised number).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem"]);
         RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
     }
 
