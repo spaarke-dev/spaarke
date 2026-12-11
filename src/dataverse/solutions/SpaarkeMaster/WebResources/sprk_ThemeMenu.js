@@ -292,6 +292,58 @@ Spaarke.Theme = Spaarke.Theme || {};
         }
         theme = theme === 'dark' ? 'dark' : 'light';
 
+        // A switch that reloads the page would lose a record form's unsaved edits (owner, 2026-12-11): ask first.
+        // "Save and switch" saves, then switches only if the save succeeded; Cancel changes nothing.
+        var reloadUrl = Spaarke.Theme.buildThemeUrl((window.top || window).location.href, theme);
+        if (reloadUrl !== null && hasUnsavedEdits(primaryControl)) {
+            confirmSaveThenSwitch(primaryControl).then(function(proceed) {
+                if (proceed) applyTheme(theme, primaryControl);
+            });
+            return;
+        }
+        applyTheme(theme, primaryControl);
+    };
+
+    /** True when the ribbon's PrimaryControl is a record form with unsaved edits. Never throws (NFR-03). */
+    function hasUnsavedEdits(primaryControl) {
+        try {
+            return !!(primaryControl && primaryControl.data && typeof primaryControl.data.getIsDirty === 'function' &&
+                primaryControl.data.getIsDirty());
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
+     * Ask whether to save the record before the theme reload. Resolves true when the switch should go ahead (the user
+     * chose "Save and switch" and the save succeeded), false otherwise. A failed save stays on the page: the form shows
+     * its own validation message. Without the confirm dialog API the switch is not blocked (NFR-03).
+     */
+    function confirmSaveThenSwitch(formContext) {
+        var xrm = window.Xrm || (window.parent && window.parent.Xrm);
+        if (!xrm || !xrm.Navigation || typeof xrm.Navigation.openConfirmDialog !== 'function') {
+            return Promise.resolve(true);
+        }
+        return Promise.resolve(xrm.Navigation.openConfirmDialog({
+            title: 'Unsaved changes',
+            text: 'This record has unsaved changes. Changing the theme reloads the page. Save the record and switch?',
+            confirmButtonLabel: 'Save and switch',
+            cancelButtonLabel: 'Cancel'
+        })).then(function(result) {
+            if (!result || !result.confirmed) return false;
+            return Promise.resolve(formContext.data.save()).then(function() {
+                return true;
+            }, function(error) {
+                console.warn('[Spaarke.Theme] Save before the theme switch failed; theme not changed:', error);
+                return false;
+            });
+        }, function() {
+            return false;
+        });
+    }
+
+    /** Store the theme, persist it, and reload into it (the former body of setTheme). */
+    function applyTheme(theme, primaryControl) {
         try {
             localStorage.setItem(STORAGE_KEY, theme);
         } catch (e) {
@@ -327,7 +379,7 @@ Spaarke.Theme = Spaarke.Theme || {};
             if (record) rememberDialogRecord(topWindow, record, theme);
             navigateAfterPersist(persisting, topWindow, newUrl);
         }
-    };
+    }
 
     /**
      * Navigate the top window once the Dataverse write settles, or after PERSIST_TIMEOUT_MS,

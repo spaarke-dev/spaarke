@@ -257,6 +257,7 @@
       <RootComponent type="61" schemaName="sprk_/icons/cmd/delete.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/document-search.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/document-viewer.svg" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_/icons/cmd/download.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/edit.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/email.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/export.svg" behavior="0" />
@@ -265,6 +266,7 @@
       <RootComponent type="61" schemaName="sprk_/icons/cmd/graph-view.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/grid-customizer.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/help.svg" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_/icons/cmd/lock-closed.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/more.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/nav-toggle.svg" behavior="0" />
       <RootComponent type="61" schemaName="sprk_/icons/cmd/open-desktop.svg" behavior="0" />
