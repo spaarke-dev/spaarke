@@ -1436,3 +1436,18 @@ On the Office email save's pick path (an unconfirmed communication or a new capt
 **Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs` (the pick path's `ResolveContainerAsync` call, beside the 155 F2 path); `RecordContainerResolver.ResolveForRecordAsync` (secure-aware).
 **Suggested fix**: resolve the pick path's container through `ResolveForRecordAsync("sprk_communication", C)` when a communication is linked, and refuse before any write when the owner is secure and the container is not. Coordinate with uac-r2.
 **Estimated effort**: about half a day with tests. **Blockers**: #3987 merges first (same file).
+
+## ISS-049 — Compose create-on-save links an editable copy to its canonical only after the upload
+
+| Field | Value |
+|---|---|
+| **Status** | Open — owner: spaarkeai-compose-r7 (ADR-049) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 (uac-r2, task 162 review of #4105) |
+| **Source** | Task 162 "fix the class" grep; uac-r2 agreed it is filed for the Compose owner |
+| **GitHub Issue** | [#4157](https://github.com/spaarke-dev/spaarke/issues/4157) |
+
+Compose create-on-save links an editable copy to its byte-identical canonical from the uploaded item's hash, so the canonical is known only after the file is written. Failure: a copy of a secure document saved from Compose can be stored in a non-secure container (SPE cannot narrow it afterwards), and the link tells a caller that a secure record holds the same bytes. Same rule as #4105: place before the upload, link only to a canonical the caller can Read, delete a removed upload permanently.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Compose/ComposeCreateOnSavePromoter.cs` (content identity after the upload, the `sprk_canonicaldocument` link). Reference fix: task 162.
+
