@@ -327,7 +327,9 @@ public class IntakeApprovalService
     /// membership and a single linked contact. The state of the request is NOT judged here.</param>
     /// <param name="ClaimabilityKnown">False when a read the claimable answer depends on faulted (the owning-team read or the batched rights probe): the
     /// answer is then "no answer", NOT "nothing claimable": an unclaimed request answers Unclaimed / CanClaim=false marked <see cref="WorklistClaim.ClaimabilityUnknown"/> (the plan keeps its claim gate; the worklist keeps it listed, as a faulted claim read does).</param>
-    public sealed record CallerClaimFacts(Guid? ContactId, IReadOnlySet<Guid> Claimable, bool ClaimabilityKnown = true);
+    /// <param name="UnknownClaimability">Candidate request ids whose rights the probe could not answer (a throttled or faulted lookup, as opposed to a real
+    /// "no rights" answer): per request, the same "no answer" as <paramref name="ClaimabilityKnown"/> false, while the other candidates keep their answers.</param>
+    public sealed record CallerClaimFacts(Guid? ContactId, IReadOnlySet<Guid> Claimable, bool ClaimabilityKnown = true, IReadOnlySet<Guid>? UnknownClaimability = null);
 
     /// <summary>
     /// For the caller of <paramref name="http"/>: whether the caller could be answered, their single contact and which of
@@ -335,7 +337,7 @@ public class IntakeApprovalService
     /// <see cref="AuthorizeAsync"/> (token, the caller's user id, <see cref="IIdentityNormalizationService"/> team ids,
     /// <see cref="ResolveCallerContactAsync"/>, Read and Write through the probe), in the same order, each failing closed. The caller is
     /// resolved ONCE per call; the rights of all candidates that passed team and contact come from ONE batched probe call
-    /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsAsync"/>, at most
+    /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>, at most
     /// <see cref="CallerRecordAccessProbe.MaxConcurrentRecordLookups"/> lookups at once), so a page of rows costs one rights lookup per
     /// candidate row and nothing else per row. It is information for a screen only: <see cref="ClaimAsync"/> checks everything again.
     /// </summary>
@@ -411,17 +413,25 @@ public class IntakeApprovalService
         // Step (1): Read AND Write on each remaining request, as the caller, in ONE batched call.
         try
         {
-            var rights = await _probe.GetCallerRightsForRecordsAsync(token, members.Select(m => (RequestEntitySet, m.RequestId)).ToList(), ct).ConfigureAwait(false);
+            // The OrUnknown variant: the plain one turns a throttled (429) or faulted (5xx, transport) lookup into AccessRights.None, which this
+            // screen-only describe would read as "cannot claim" (and the worklist as waiting). A null is "no answer" for that request. The claim
+            // WRITE (ClaimAsync / AuthorizeAsync) asks its own gate and stays fail-closed.
+            var rights = await _probe.GetCallerRightsForRecordsOrUnknownAsync(token, members.Select(m => (RequestEntitySet, m.RequestId)).ToList(), ct).ConfigureAwait(false);
             var claimable = new HashSet<Guid>();
-            for (var i = 0; i < members.Count && i < rights.Count; i++)
+            var unknown = new HashSet<Guid>();
+            for (var i = 0; i < members.Count; i++)
             {
-                if (rights[i].HasFlag(AccessRights.Read) && rights[i].HasFlag(AccessRights.Write))
+                if (i >= rights.Count || rights[i] is not { } answer)
+                {
+                    unknown.Add(members[i].RequestId);
+                }
+                else if (answer.HasFlag(AccessRights.Read) && answer.HasFlag(AccessRights.Write))
                 {
                     claimable.Add(members[i].RequestId);
                 }
             }
 
-            return new CallerClaimFacts(single, claimable);
+            return new CallerClaimFacts(single, claimable, UnknownClaimability: unknown.Count == 0 ? null : unknown);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

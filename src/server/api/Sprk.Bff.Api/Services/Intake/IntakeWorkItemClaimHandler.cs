@@ -112,6 +112,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
         Guid? callerContact = null;
         IReadOnlySet<Guid> claimable = new HashSet<Guid>();
         var claimabilityKnown = true;
+        IReadOnlySet<Guid> unknownClaimability = new HashSet<Guid>();
         if (candidates.Count > 0 || rows.Any(r => r.Stage is not null && r.Claimer is not null))
         {
             if (_http.HttpContext is not { } http)
@@ -129,6 +130,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
             callerContact = facts.ContactId;
             claimabilityKnown = facts.ClaimabilityKnown;
             claimable = facts.Claimable;
+            unknownClaimability = facts.UnknownClaimability ?? unknownClaimability;
         }
 
         var claims = new Dictionary<Guid, WorklistClaim>();
@@ -140,7 +142,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
                 // CanClaim=false (so the decision plan keeps its unsatisfied claim gate and reads the refused edits), marked unknown so the
                 // worklist keeps it in the Decide lane instead of moving it to waiting. A held request's mine/other needs only the caller's
                 // contact, so it still answers.
-                claims[id] = !claimabilityKnown && claim.State == WorkItemClaimStates.Unclaimed ? claim with { ClaimabilityUnknown = true } : claim;
+                claims[id] = (!claimabilityKnown || unknownClaimability.Contains(id)) && claim.State == WorkItemClaimStates.Unclaimed ? claim with { ClaimabilityUnknown = true } : claim;
             }
         }
 

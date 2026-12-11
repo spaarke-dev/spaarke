@@ -154,7 +154,9 @@ public sealed class IntakeWorkItemClaimHandlerTests
         prerequisite.ClaimedByOther.Should().BeFalse();
 
         // Never serialized: the worklist row's claim contract is unchanged.
-        JsonSerializer.Serialize(claim, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Should().Be("{\"state\":\"unclaimed\"}", "the marker is server-side only");
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(claim, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        json.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(["state"], "the marker is server-side only");
+        json.RootElement.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Unclaimed);
     }
 
     [Fact]
@@ -175,6 +177,31 @@ public sealed class IntakeWorkItemClaimHandlerTests
         bed.RightsFault.Add(Alice.Token);
 
         AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ARightsProbeThatCouldNotAnswer_IsUnclaimedWithUnknownClaimability_NotWaiting()
+    {
+        // The real probe answers a throttled (429) or faulted (5xx, transport) lookup with "unknown" (null) through GetCallerRightsForRecordsOrUnknownAsync,
+        // and with AccessRights.None through the plain variant: the describe must ask the first, so a throttled lookup is not read as "cannot claim".
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.RightsUnknown.Add(Alice.Token);
+
+        AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
+        bed.RightsBatches.Should().Equal([1], "still one batched rights question");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ARightsProbeThatAnsweredNone_IsARealCannotClaim_Waiting()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Rights[Alice.Token] = AccessRights.None;
+
+        var claim = OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice)));
+
+        claim.Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a 403 answer is an answer: not claimable, and not 'unknown'");
+        claim.ClaimabilityUnknown.Should().BeFalse();
+        SignalReadService.IsWaitingOnOthers(claim).Should().BeTrue("a real 'no rights' answer moves the item to waiting");
     }
 
     [Theory]

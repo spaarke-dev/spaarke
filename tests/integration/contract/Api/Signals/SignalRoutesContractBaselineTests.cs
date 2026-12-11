@@ -397,13 +397,14 @@ public sealed partial class DecisionCommitServiceTests
         [Theory]
         [InlineData("team-read-fault")]
         [InlineData("rights-probe-fault")]
+        [InlineData("rights-probe-unknown")]
         public async Task Plan_200_IntakeApproval_WhenTheCallersClaimabilityCouldNotBeRead_KeepsTheClaimGate_AndReadsTheRefusedEdits(string fault)
         {
             // Re-check F1: the claim fact the REAL intake handler answers on a faulted team read or rights probe (Unclaimed, Claim not offered,
             // marked unknown so the WORKLIST keeps the item in Decide) must reach the plan as before: the claim prerequisite present and
             // unsatisfied, Claim not offered, and the refused edits read. Never a plan with no gate.
             var bed = await new Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed().AwaitingApprovalAsync();
-            if (fault == "team-read-fault") bed.TeamsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.UserId); else bed.RightsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token);
+            if (fault == "team-read-fault") bed.TeamsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.UserId); else if (fault == "rights-probe-unknown") bed.RightsUnknown.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token); else bed.RightsFault.Add(Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice.Token);
             var claim = await Sprk.Bff.Api.Tests.Integration.Auth.Intake.IntakeWorkItemClaimHandlerTests.RealClaimOfTheRequestAsync(bed, Sprk.Bff.Api.Tests.Integration.DataMutation.Intake.IntakeApprovalTestBed.Alice);
             claim.ClaimabilityUnknown.Should().BeTrue("the precondition: the real handler marks the fault");
             var claims = RequestClaims(claim);
