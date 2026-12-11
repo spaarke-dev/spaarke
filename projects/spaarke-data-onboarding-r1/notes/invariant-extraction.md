@@ -1,6 +1,6 @@
 # Invariant extraction inventory (task 015 step 2)
 
-> **Status:** DRAFT, 2026-12-10. This is the facts layer: a read-only code-mapper pass (sonnet) over the write path after the master merge (origin/master 2026-12-10). The classification (extracted / reconcile-only / BFF-asked / rejected, each with a reason and a reconcile job) comes in the next section, once the borderline items below are settled.
+> **Status:** APPROVED by the owner 2026-12-11 ("Approve as proposed"): the classification below, including NEW-4 (a filing lookup only from the staged parent; raw values rejected) and NEW-5 (a project filed under a record is refused; check the legacy data before R1). Inventory taken 2026-12-10. This is the facts layer: a read-only code-mapper pass (sonnet) over the write path after the master merge (origin/master 2026-12-10). The classification (extracted / reconcile-only / BFF-asked / rejected, each with a reason and a reconcile job) comes in the next section, once the borderline items below are settled.
 > **Scope:** the 7 R1 tables after owner Q-O5 (sprk_externalidentifier dropped).
 > **Line numbers** cite the merged working tree of 2026-12-10. They drift.
 
@@ -75,7 +75,7 @@ Classes are those in contract §4: E extracted, B BFF-asked, R reconcile-only, X
 | U11 | restamp after write | R | Derived on the merged row; §6 reconcile. |
 | U12 | invoice-family locked writes | N/A | None of the 7. |
 
-**Needs a decision before step 3:** NEW-4, NEW-5, and the single-path gaps under rows 1 and 2.
+**Decided:** NEW-4 and NEW-5 approved by the owner 2026-12-11; the rows 1 and 2 single-path gaps went to uac-r2 (#4107).
 
 **Report-out:** the single-path gaps under rows 1 and 2 (system principal) were sent to uac-r2 on 2026-12-10, with file:line, at uac-r2's request; uac-r2 ruled the same day: both gaps are real but not on a live path (the only `ForSystem()` caller is the rules engine's `EngineEventCreator`: `sprk_event` only, with an `OutcomeColumns` allow-list). Filed as #4107 (uac-r2): close the gaps before any second `ForSystem()` caller. The import is unaffected.
 
