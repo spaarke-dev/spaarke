@@ -8,6 +8,7 @@ using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Signals;
 
@@ -56,6 +57,13 @@ public static class ReleaseImportErrors
     public const string FileRefused = "rules.release.file_refused";
     public const string BundleQuarantined = "rules.release.bundle_quarantined";
     public const string StoredBundleInvalid = "rules.release.stored_bundle_invalid";
+
+    /// <summary>
+    /// uac-r2 K3 (notes/fix-404-k3-held-secure.md), TEMPORARY: the bundle has an UpdateField outcome whose field is a column of the engine
+    /// event (a final due date or a base date), whose held change could carry values. Nothing was written. Lifted when 413c brings the
+    /// opaque-token storage.
+    /// </summary>
+    public const string HeldChangeUnsafe = "rules.release.held_change_unsafe";
 
     /// <summary>Another request changed the release row between this request's read and its publish, and the row is not Published: nothing was written; post the same bundle again.</summary>
     public const string ConcurrentChange = "rules.release.concurrent_change";
@@ -211,6 +219,17 @@ public sealed class ReleaseImporter
         {
             _logger.LogWarning("Rules release {ReleaseId}: the bundle does not load ({Problems} problems); nothing was written", manifest.ReleaseId, load.Problems.Count);
             return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, string.Join(" | ", load.Problems));
+        }
+
+        // TEMPORARY guard (uac-r2 K3, notes/fix-404-k3-held-secure.md): lifted when 413c brings the opaque-token storage for held changes.
+        if (HeldChangeUnsafeRules(content) is { Count: > 0 } unsafeRules)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: {Count} rule(s) write an engine-event date by UpdateField; nothing was written ({Code})",
+                manifest.ReleaseId, unsafeRules.Count, ReleaseImportErrors.HeldChangeUnsafe);
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.HeldChangeUnsafe,
+                "An UpdateField outcome writes a final due date or a base date, which this release of the engine cannot hold safely (rule " +
+                string.Join(", ", unsafeRules.Take(5)) + "). Nothing was written.");
         }
 
         var domain = RuleDomains.PolicyDomainDocketing;
@@ -581,6 +600,18 @@ public sealed class ReleaseImporter
 
         return failures;
     }
+
+    /// <summary>
+    /// TEMPORARY (uac-r2 K3; lifted when 413c brings the opaque-token storage): the rules (key and version, ids only) with an UpdateField
+    /// outcome whose field the allow-list places on the engine event (<see cref="FieldTarget.EngineEvent"/>: the final due date or the base
+    /// date), the only fields whose held change <c>UpdateFieldHandler</c> raises. The allow-list's own lookup decides, so the two never drift.
+    /// </summary>
+    internal static IReadOnlyList<string> HeldChangeUnsafeRules(ReleaseBundleContent content) =>
+        content.Rules
+            .Where(rule => rule.Document.Outcomes?.Any(o => o is UpdateFieldOutcome update
+                && FieldAllowList.Find(update.Field) is { Target: FieldTarget.EngineEvent }) == true)
+            .Select(rule => rule.Document.RuleKey + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
+            .ToList();
 
     private static bool TryReadEffectiveFrom(string? text, out DateTime? date)
     {
