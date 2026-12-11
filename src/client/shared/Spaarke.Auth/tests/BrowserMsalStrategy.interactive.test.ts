@@ -286,6 +286,17 @@ describe('BrowserMsalStrategy.acquireInteractive (#4110)', () => {
         await strategy.acquireInteractive();
         expect(mockMsal.acquireTokenPopup.mock.calls[2][0]).not.toHaveProperty('prompt');
       });
+
+      it("never removes the right user's account when only the token is unreadable (no oid in it)", async () => {
+        inDataverseAs(OID_B);
+        const strategy = load();
+        mockMsal.acquireTokenPopup.mockResolvedValueOnce(ok('opaque-token-without-claims', B));
+
+        const result = await strategy.acquireInteractive();
+
+        expect(result.accessToken).toBe('');
+        expect(mockMsal.clearCache).not.toHaveBeenCalled();
+      });
     });
 
     describe('after the user-initiated sign-in the reloaded page is silent', () => {
