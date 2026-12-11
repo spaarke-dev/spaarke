@@ -29,7 +29,7 @@ export type { IRuntimeConfig } from './resolveRuntimeConfig';
 export { getTelemetryConnectionString } from './bffClientConfig';
 
 // Pluggable auth strategy (v2 — task 010)
-export type { AuthStrategy } from './strategies/AuthStrategy';
+export type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult } from './strategies/AuthStrategy';
 export { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 
 // Office Add-in strategy (v2 — task 080). Consumed by Outlook + Word Add-ins
