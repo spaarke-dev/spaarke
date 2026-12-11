@@ -37,7 +37,7 @@
 | 033 | Inbound office-mail rung: office + normalised number to a right (FR-18) | 1 | ✅ [done] | 032, 020 | W8 |
 | 034 | Field Mapping purpose key on profiles, selected by the creating flow (FR-20, D-DK-23) | 1 | ✅ [done] | 021 | W5 |
 | 035 | Inherited vs local fields and family propagation with Confirm (FR-13, FR-20) | 1 | ✅ [done 2026-12-10; uac-r2 accepted; sprk_localfields live in DEV; party-row executor #4071, other-path marks #4072, purpose push #4073, chat-confirm #4076] | 034 | W7 |
-| 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | 🔲 [open] | 022, 024, 025, 026, 035 | W8 |
+| 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | ✅ [completed 2026-12-11; uac-r2 accepted] | 022, 024, 025, 026, 035 | W8 |
 | 037 | Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02) | 1 | 🔲 [open] | 036 | W9 |
 | 040 | Matter Management: IP areas, patent and family forms, views (FR-24) | 1 | 🟡 [merged; owner: add 11 IP tables to the Matter Management app in the app designer, UI hand check; re-run Deploy-IpMatterManagementUi.ps1 -Apply after 050 for the two date fields] | 012, 013, 014, 016 | W7 |
 | 041 | Console IP section with a grid filterable by type (FR-25) | 1 | ✅ [done] | 021 | W7 |
