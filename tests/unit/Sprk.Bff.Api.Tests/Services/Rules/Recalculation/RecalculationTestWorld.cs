@@ -237,12 +237,12 @@ internal sealed class RecalculationWorld
             case "team":
                 return new EntityCollection([new Entity("team", SecureTeam)]);
             case "sprk_matter":
-                return new EntityCollection(Matters.Values.Where(m => Matches(m, query)).Select(Copy).ToList());
+                return new EntityCollection(Matters.Values.Where(m => Matches(m, query)).Select(m => Copy(m, query.ColumnSet)).ToList());
             case EngineEventColumns.Table:
                 var found = Rows.Values.Where(r => Matches(r, query)).OrderBy(r => r.GetAttributeValue<int>("test_order")).ToList();
                 if (ReverseReads)
                     found.Reverse();
-                return new EntityCollection(found.Take(query.TopCount ?? int.MaxValue).Select(Copy).ToList());
+                return new EntityCollection(found.Take(query.TopCount ?? int.MaxValue).Select(r => Copy(r, query.ColumnSet)).ToList());
             default:
                 throw new NotSupportedException("The recalculation world has no table " + query.EntityName);
         }
@@ -267,11 +267,19 @@ internal sealed class RecalculationWorld
             };
         });
 
-    private static Entity Copy(Entity source)
+    /// <summary>
+    /// The row as Dataverse returns it (uac-r2 pass 1 F3-1): only the columns the query asked for, plus the id and row version, so a column a
+    /// service forgets to read is absent in the tests too. <c>test_order</c> is the world's own and never returned.
+    /// </summary>
+    private static Entity Copy(Entity source, ColumnSet columns)
     {
         var copy = new Entity(source.LogicalName, source.Id) { RowVersion = source.RowVersion };
         foreach (var (column, value) in source.Attributes)
-            copy[column] = value;
+        {
+            if (columns.AllColumns || columns.Columns.Contains(column))
+                copy[column] = value;
+        }
+
         return copy;
     }
 
