@@ -42,6 +42,9 @@ internal sealed class FakeBillingAdminRoleDataverse : IBillingAdminRoleDataverse
     /// <summary>The method name that throws a Dataverse fault.</summary>
     public string? FailOn { get; set; }
 
+    /// <summary>The fault text <see cref="FailOn"/> throws (default: the method name).</summary>
+    public string? FailMessage { get; set; }
+
     public int Calls { get; private set; }
     public List<string> Writes { get; } = [];
 
@@ -161,7 +164,7 @@ internal sealed class FakeBillingAdminRoleDataverse : IBillingAdminRoleDataverse
         Calls++;
         if (string.Equals(FailOn, method, StringComparison.Ordinal))
         {
-            throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{method} failed (fake).");
+            throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, FailMessage ?? $"{method} failed (fake).");
         }
     }
 

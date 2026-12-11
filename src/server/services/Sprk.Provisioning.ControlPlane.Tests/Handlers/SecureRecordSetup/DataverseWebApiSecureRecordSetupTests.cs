@@ -761,6 +761,19 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
     }
 
+    [Fact]
+    public async Task P3_ATransportFault_NamesNoIdFromThePathOrTheMessage()
+    {
+        var user = Guid.Parse("44444444-0000-0000-0000-000000000004");
+        var broken = new Recorder().Respond(r => throw new HttpRequestException($"reset while reading {r.RequestUri}"));
+
+        var fault = (await FluentActions.Awaiting(() => Api(broken).ListUserRolesAsync(user, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+
+        fault.Kind.Should().Be(SecureRecordSetupFaultKind.Other);
+        fault.Message.Should().NotContain(user.ToString("D")).And.Contain("systemusers({id})");
+    }
+
     // ------------------------------------------------------------ helpers
 
     private static SecureRecordSetupWebApi Api(Recorder http)

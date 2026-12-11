@@ -675,8 +675,9 @@ public sealed class H11cBillingAdminRoleHandler : IProvisioningHandler
         }
         catch (SecureRecordSetupDataverseException ex)
         {
+            // The error kind only: the fault text can carry a request path naming a user (systemusers({id})/...) — D15.
             throw new RefusalException(BillingAdminRoleRejectionCodes.FlaggedUserReadFailed,
-                $"Could not read the flagged-external users' roles ({ex.Kind}: {ex.Message}); the placement check did not run, so " +
+                $"Could not read the flagged-external users' roles or teams (a {ex.Kind} fault); the placement check did not run, so " +
                 "nothing was written.");
         }
         _logger.LogInformation("H11c placement pre-check: flaggedUsers={Users} roles={Roles} groupTeams={GroupTeams} problems={Problems}",

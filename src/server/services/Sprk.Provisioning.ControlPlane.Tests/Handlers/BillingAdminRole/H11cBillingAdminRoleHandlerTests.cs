@@ -406,6 +406,23 @@ public sealed class H11cBillingAdminRoleHandlerTests
         h.Dataverse.Writes.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Check3_ATransportFaultWhoseTextNamesTheUser_Refuses_WithoutTheUserId()
+    {
+        var h = Harness.Create();
+        var user = Guid.NewGuid();
+        h.Store.Flagged.Add(new FlaggedExternalSystemUser(user, null));
+        h.Dataverse.FailOn = nameof(IBillingAdminRoleDataverse.ListUserRolesAsync);
+        h.Dataverse.FailMessage = $"GET /api/data/v9.2/systemusers({user:D})/systemuserroles_association failed: HttpRequestException: reset";
+
+        var failure = await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.FlaggedUserReadFailed);
+
+        failure.Diagnostic.Should().NotContain(user.ToString("D"), "users are named by count only (D15)");
+        h.Repo.LastWrittenRun!.ErrorDetail.Should().NotContain(user.ToString("D"));
+        JsonSerializer.Serialize(h.Repo.LastWrittenRun.GateStates).Should().NotContain(user.ToString("D"));
+        failure.Diagnostic.Should().Contain("Other");
+    }
+
     // ------------------------------------------------------------------ Core User pre-check, step 3
 
     [Fact]

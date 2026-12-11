@@ -377,6 +377,8 @@ internal sealed class SecureRecordSetupWebApi
     private const string Api = "/api/data/v9.2/";
     private const int MaxPages = 100;
     private static readonly Regex EntityIdPattern = new(@"\(([0-9a-fA-F-]{36})\)\s*$", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex GuidPattern = new(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private readonly HttpClient _http;
     private readonly Uri _envUri;
@@ -1000,9 +1002,16 @@ internal sealed class SecureRecordSetupWebApi
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
-                $"{method} {uri.AbsolutePath} failed: {ex.GetType().Name}: {ex.Message}", ex);
+                $"{method} {RedactIds(uri.AbsolutePath)} failed: {ex.GetType().Name}: {RedactIds(ex.Message)}", ex);
         }
     }
+
+    /// <summary>
+    /// P3 (D15): every GUID in a request path or a transport message becomes <c>{id}</c>. A path such as
+    /// <c>/systemusers({id})/...</c> names a user, and a fault message is copied into the run's ErrorDetail and logs.
+    /// </summary>
+    internal static string RedactIds(string? text)
+        => string.IsNullOrEmpty(text) ? string.Empty : GuidPattern.Replace(text, "{id}");
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
     {
@@ -1014,7 +1023,7 @@ internal sealed class SecureRecordSetupWebApi
         catch (JsonException ex)
         {
             throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
-                $"{response.RequestMessage?.RequestUri?.AbsolutePath} returned a body that is not JSON.", ex);
+                $"{RedactIds(response.RequestMessage?.RequestUri?.AbsolutePath)} returned a body that is not JSON.", ex);
         }
     }
 
