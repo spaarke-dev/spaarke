@@ -1,6 +1,6 @@
 import type { AccountInfo, AuthenticationResult, Configuration, PublicClientApplication } from '@azure/msal-browser';
 import type { IAuthConfig, TokenResult } from '../types';
-import type { AuthStrategy } from './AuthStrategy';
+import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
 import { dataverseUserObjectId, normalizeObjectId } from '../dataverseUser';
@@ -239,6 +239,45 @@ export class BrowserMsalStrategy implements AuthStrategy {
     }
 
     return { accessToken: '', expiresOn: 0 };
+  }
+
+  /**
+   * User-initiated sign-in (#4110): `acquireTokenPopup` straight away, skipping the silent
+   * steps. `acquire()` ends in the same popup, but it runs from a page-load probe, not a
+   * click, so a browser blocks it; this one runs inside the caller's click handler.
+   *
+   * Same MSAL instance, scope, account choice, `loginHint` rule and `_accept` check (#1656 — a
+   * token for anyone but the signed-in Dataverse user is discarded) as `acquire()`. Ignores
+   * `requireSilentOnly`: the user asked for it. Everything before the popup is already
+   * resolved after a failed `acquire()` (MSAL initialised; the Dataverse user id read once per
+   * page), so the click's user activation is still valid when the popup opens.
+   */
+  async acquireInteractive(): Promise<InteractiveTokenResult> {
+    const failed = (failure: InteractiveSignInFailure): InteractiveTokenResult => ({
+      accessToken: '',
+      expiresOn: 0,
+      failure,
+    });
+
+    const msal = await this._ensureInitialized();
+    if (!msal) return failed('failed');
+
+    const expectedOid = await this._expectedUserOid();
+    const account = this._pickAccount(msal, expectedOid);
+    const loginHint = expectedOid === null ? undefined : resolveLoginHint(account);
+
+    try {
+      console.info('[BrowserMsalStrategy] user-initiated sign-in: acquireTokenPopup');
+      const result = await msal.acquireTokenPopup({ scopes: [this._scope], loginHint });
+      const token = this._accept(result, expectedOid);
+      if (token) return token;
+      if (result?.accessToken && expectedOid && tokenObjectId(result.accessToken) !== expectedOid) {
+        return failed('account_mismatch');
+      }
+    } catch (err) {
+      console.warn('[BrowserMsalStrategy] user-initiated acquireTokenPopup failed:', err);
+    }
+    return failed('failed');
   }
 
   clearCache(): void {

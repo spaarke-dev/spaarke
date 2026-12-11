@@ -1,6 +1,20 @@
 import type { TokenResult } from '../types';
 
 /**
+ * Why a user-initiated sign-in produced no token (see AuthStrategy.acquireInteractive):
+ *   - 'unsupported'      the strategy has no interactive path (e.g. Office NAA);
+ *   - 'account_mismatch' the user signed in as someone other than the signed-in Dataverse
+ *                        user (#1656) — the token was discarded;
+ *   - 'failed'           the popup was blocked, closed, or MSAL reported an error.
+ */
+export type InteractiveSignInFailure = 'unsupported' | 'account_mismatch' | 'failed';
+
+/** A `TokenResult` from a user-initiated sign-in. `failure` is set only when no token was produced. */
+export interface InteractiveTokenResult extends TokenResult {
+  failure?: InteractiveSignInFailure;
+}
+
+/**
  * AuthStrategy — pluggable token acquisition interface (v2 architecture).
  *
  * Each Spaarke surface picks the strategy that matches its host environment:
@@ -25,6 +39,19 @@ export interface AuthStrategy {
    * so the caller can log a uniform "all acquisition exhausted" diagnostic.
    */
   acquire(): Promise<TokenResult>;
+
+  /**
+   * OPTIONAL. User-initiated sign-in: run the interactive (popup) flow NOW, skipping the silent
+   * steps of `acquire()`. The caller MUST invoke it from a user gesture (a click handler) —
+   * browsers block a popup that no gesture asked for, which is exactly why `acquire()`'s own
+   * last-resort popup cannot rescue a page whose silent sign-in failed (ADR-028 INV-5, #4110).
+   *
+   * Same account rules as `acquire()` (a token for anyone but the signed-in Dataverse user is
+   * discarded, #1656). Ignores `requireSilentOnly`: the user asked for it. Never throws: returns
+   * `{ accessToken: '', expiresOn: 0, failure }` when no token was produced. A strategy without
+   * an interactive path leaves this undefined.
+   */
+  acquireInteractive?(): Promise<InteractiveTokenResult>;
 
   /** Clear any strategy-local cached state (used on logout / 401 retry). */
   clearCache(): void;
