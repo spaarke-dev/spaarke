@@ -523,3 +523,40 @@ describe('focus ring', () => {
     expect(focusCss).toContain('outline-color: var(--colorStrokeFocus2)');
   });
 });
+
+describe('hover and press keep the tier text readable (#1684)', () => {
+  const rulesFor = (line: HTMLElement, pseudo: string) =>
+    Array.from(document.styleSheets)
+      .flatMap(sh => Array.from((sh as CSSStyleSheet).cssRules))
+      .filter(r => Array.from(line.classList).some(c => (r as CSSStyleRule).selectorText === `.${c}${pseudo}`))
+      .map(r => r.cssText)
+      .join('\n');
+
+  it('hover and press draw an inset border and never change the background (the tier colours pass 4.5:1 only on the card background)', () => {
+    renderThemed(<MatterCard core={matterCore} items={[pathBItem]} today={TODAY} />);
+    const line = screen.getByTestId('issue-line');
+    for (const pseudo of [':hover', ':active']) {
+      const css = rulesFor(line, pseudo);
+      expect({ pseudo, hasRule: css.length > 0 }).toEqual({ pseudo, hasRule: true });
+      expect(css).not.toMatch(/background/);
+      expect(css).toContain('box-shadow: inset');
+    }
+  });
+
+  it('negative: the old hover and pressed backgrounds would fail the contrast rule (why they are not used)', () => {
+    const lum = (hex: string) => {
+      const [r, g, b] = [1, 3, 5]
+        .map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: string, b: string) => {
+      const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    expect(ratio(webDarkTheme.colorPaletteRedForeground1, webDarkTheme.colorNeutralBackground1Hover)).toBeLessThan(4.5);
+    expect(
+      ratio(webLightTheme.colorPaletteYellowForeground1, webLightTheme.colorNeutralBackground1Pressed)
+    ).toBeLessThan(4.5);
+  });
+});
