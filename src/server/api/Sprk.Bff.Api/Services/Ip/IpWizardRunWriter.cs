@@ -76,6 +76,7 @@ internal sealed class IpWizardRunWriter
 
     private const string SystemUserTable = "systemuser";
     private const string RightTable = IpFamilyInvariant.RightTable;
+    private const string RightIdColumn = "sprk_iprightid";
     private const string VersionColumn = "versionnumber";
 
     private static readonly Regex ReasonCode = new("^[a-z0-9_.]{1,100}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -134,7 +135,18 @@ internal sealed class IpWizardRunWriter
             [RedriveCountColumn] = 0,
         };
         if (start.BasisRightId is { } basis)
+        {
+            // uac-r2 b1 review F4-1: the basis right must belong to the run's family. The resolver's citation entry for sprk_basisrightid
+            // (RecordOwnershipResolver.CitationLookups) leaves it out of filing on that assumption. Read as the application; a right of
+            // another family, or none, is the one NotBindable outcome, with nothing written.
+            if (!await BasisBelongsToFamilyAsync(basis, start.FamilyId, ct).ConfigureAwait(false))
+            {
+                _logger.LogWarning("IP wizard run id not bindable | RunId: {RunId} | FamilyId: {FamilyId}", start.RunId, start.FamilyId);
+                return new IpWizardRunStartResult(IpWizardRunStartOutcome.NotBindable, null, null);
+            }
+
             row[BasisRightColumn] = new EntityReference(RightTable, basis);
+        }
 
         // The starter is RequestedBy: ApplyTo stamps it as sprk_createdbyperson (task 146 c1-r1); it decides nothing about the owner.
         var owner = await _ownership.ResolveOwnerAsync(
@@ -164,6 +176,16 @@ internal sealed class IpWizardRunWriter
         _logger.LogInformation("IP wizard run started | RunId: {RunId} | FamilyId: {FamilyId} | Members: {MemberCount}",
             start.RunId, start.FamilyId, start.MemberCount);
         return new IpWizardRunStartResult(IpWizardRunStartOutcome.Created, created, null);
+    }
+
+    /// <summary>Whether right <paramref name="basisId"/> is a right of family <paramref name="familyId"/> (its <c>sprk_familyid</c>), read as the application.</summary>
+    private async Task<bool> BasisBelongsToFamilyAsync(Guid basisId, Guid familyId, CancellationToken ct)
+    {
+        var query = new QueryExpression(RightTable) { ColumnSet = new ColumnSet(RightIdColumn), TopCount = 1 };
+        query.Criteria.AddCondition(RightIdColumn, ConditionOperator.Equal, basisId);
+        query.Criteria.AddCondition(IpFamilyInvariant.FamilyColumn, ConditionOperator.Equal, familyId);
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.ToList() ?? [];
+        return rows.Count == 1 && rows[0].Id == basisId;
     }
 
     private IpWizardRunStartResult Bind(IpWizardRunRow existing, IpWizardRunStart start, string hash)

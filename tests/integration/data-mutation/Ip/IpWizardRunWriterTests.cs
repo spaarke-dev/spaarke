@@ -31,6 +31,7 @@ public sealed class IpWizardRunWriterTests
     private static readonly Guid FamilyId = Guid.Parse("037b1000-0000-4000-8000-0000000000f1");
     private static readonly Guid OtherFamilyId = Guid.Parse("037b1000-0000-4000-8000-0000000000f2");
     private static readonly Guid BasisId = Guid.Parse("037b1000-0000-4000-8000-0000000000b0");
+    private static readonly Guid OtherBasisId = Guid.Parse("037b1000-0000-4000-8000-0000000000b2");
     private static readonly Guid UserA = Guid.Parse("037b1000-0000-4000-8000-00000000000a");
     private static readonly Guid UserB = Guid.Parse("037b1000-0000-4000-8000-00000000000b");
     private const string Marker = "MARKER-TITLE-NEVER-LOGGED";
@@ -118,6 +119,23 @@ public sealed class IpWizardRunWriterTests
         result.OwnerRefusalCode.Should().BeNull();
         _world.Snapshot().Should().Equal(before, "nothing is written");
         _world.Creates.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("a right of another family")]
+    [InlineData("a right that does not exist")]
+    public async Task ABasisRightNotOfTheFamily_IsNotBindable_NoOwnerAsked_NothingWritten(string because)
+    {
+        var basis = because == "a right of another family" ? OtherBasisId : Guid.Parse("037b1000-0000-4000-8000-0000000000b8");
+
+        var result = await Writer().StartAsync(Start(basis: basis), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardRunStartOutcome.NotBindable, because);
+        result.Run.Should().BeNull();
+        result.OwnerRefusalCode.Should().BeNull("the same generic outcome as another family's run id");
+        _resolver.Requests.Should().BeEmpty("the family is checked before the owner is asked");
+        _world.Rows.Should().BeEmpty("nothing is written");
+        _world.Creates.Should().Be(0);
     }
 
     [Fact]
@@ -326,6 +344,17 @@ public sealed class IpWizardRunWriterTests
             Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
                 {
+                    if (q.EntityName == "sprk_ipright")
+                    {
+                        // F4-1: the basis right's family, read as the application (id and family conditions).
+                        var id = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_iprightid").Values.Single();
+                        var family = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_familyid").Values.Single();
+                        var rights = new EntityCollection();
+                        if (RightFamilies.TryGetValue(id, out var holds) && holds == family)
+                            rights.Entities.Add(new Entity("sprk_ipright", id));
+                        return rights;
+                    }
+
                     Reads++;
                     q.EntityName.Should().Be("sprk_ipwizardrun");
                     var runId = (string)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_runid").Values.Single();
@@ -361,6 +390,9 @@ public sealed class IpWizardRunWriterTests
         }
 
         public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Strict);
+
+        /// <summary>Each right's family (sprk_familyid). The basis right is the family's by default; another family's right is not.</summary>
+        public Dictionary<Guid, Guid> RightFamilies { get; } = new() { [BasisId] = FamilyId, [OtherBasisId] = OtherFamilyId };
         public IReadOnlyList<Entity> Rows => _rows;
         public int Reads { get; private set; }
         public int Creates { get; private set; }

@@ -366,7 +366,7 @@ internal static class SecureChildLineage
         // spaarke-ip-module-r1 task 037b (b1): a family wizard commit run is the family's child (the family stamp
         // sprk_regardingipfamily is its one parent; docs/data-model/sprk_ipwizardrun.md). Written by IpWizardRunWriter alone, as the
         // application. Never externally visible. Its sprk_basisrightid CITES the right the members are created from and files
-        // nothing (a RecordOwnershipResolver.CitationLookups entry); sprk_requestedbyid and sprk_completedbyid are users. All three
+        // nothing (a RecordOwnershipResolver.CitationLookups entry); sprk_createdbyperson and sprk_completedbyid are users. All three
         // are left out.
         T("sprk_ipwizardrun", "sprk_ipwizardruns", ExternalMarker.Never,
             ("sprk_regardingipfamily", IpFamily)),
