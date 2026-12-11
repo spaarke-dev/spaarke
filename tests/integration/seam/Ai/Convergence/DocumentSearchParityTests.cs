@@ -318,12 +318,66 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
 
     // ── The two paths ────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<Answer> OldPathAsync(ParityCase c)
+    /// <summary>The old path: <see cref="OldDiscoveryReplicaAsync"/>, proven identical to the old handler before the switch.</summary>
+    private static async Task<Answer> OldPathAsync(ParityCase c)
     {
         await using var world = DocumentSearchWorld.For(c.Caller);
-        var handler = new DocumentSearchHandler(world.OldIndex, world.Trim, CreateLogger<DocumentSearchHandler>());
-        var result = await handler.ExecuteChatAsync(world.Chat(c), DiscoveryTool(), CancellationToken.None);
-        return AnswerOf(result);
+        return await OldDiscoveryReplicaAsync(world, c);
+    }
+
+    /// <summary>
+    /// The old discovery's retrieval and access decision, kept here because task 050 deletes it from the handler: the options
+    /// <c>DocumentSearchHandler.ExecuteSearchDiscoveryAsync</c> built at <c>ce25bdb14e</c> (tenant, clamped topK, MinScore 0.5, hybrid +
+    /// semantic, the host scope from <see cref="DocumentSearchHandler.CanonicalParentScope"/>), run through the same
+    /// <c>ReadableRagSearch.SearchReadableAsync</c> (2 × topK chunks, the caller's trim, cut to topK). Its answers were proven equal to
+    /// the old handler's for every recorded case before the switch (<c>TheReplica_IsTheOldHandler</c>, commit "050 parity replica").
+    /// </summary>
+    internal static async Task<Answer> OldDiscoveryReplicaAsync(DocumentSearchWorld world, ParityCase c)
+    {
+        var (type, id) = DocumentSearchHandler.CanonicalParentScope(c.HostType, c.HostId?.ToString("D"));
+        var options = new RagSearchOptions
+        {
+            TenantId = DocumentSearchWorld.TenantId,
+            TopK = Math.Clamp(c.TopK, 1, 20),
+            MinScore = 0.5f,
+            UseSemanticRanking = true,
+            UseVectorSearch = true,
+            UseKeywordSearch = true,
+            ParentEntityType = type,
+            ParentEntityId = id,
+        };
+
+        var (response, trim) = await world.Trim.SearchReadableAsync(
+            world.OldIndex, c.Query, options, DocumentSearchWorld.CallerOid, CancellationToken.None);
+
+        return trim.Outcome switch
+        {
+            RetrievalTrimOutcome.CheckFailed => CheckFailed,
+            RetrievalTrimOutcome.NoVerifiedCaller => new Answer(Kind.WithheldNoVerifiedCaller, []),
+            _ => new Answer(Kind.Rows, DistinctIds(response.Results.Select(r => r.DocumentId))),
+        };
+    }
+
+    [Theory(DisplayName = "Replica: the old discovery replica answers exactly as the old handler, at the recorded window and the widest one")]
+    [MemberData(nameof(CaseNames))]
+    public async Task TheReplica_IsTheOldHandler(string name)
+    {
+        foreach (var c in new[] { CaseNamed(name), CaseNamed(name) with { TopK = 20 } })
+        {
+            await using var world = DocumentSearchWorld.For(c.Caller);
+            var handler = new DocumentSearchHandler(world.OldIndex, world.Trim, CreateLogger<DocumentSearchHandler>());
+            var fromHandler = AnswerOf(await handler.ExecuteChatAsync(world.Chat(c), DiscoveryTool(), CancellationToken.None));
+            var optionsSeenByHandler = world.OldRequests.Single();
+
+            await using var replicaWorld = DocumentSearchWorld.For(c.Caller);
+            var fromReplica = await OldDiscoveryReplicaAsync(replicaWorld, c);
+
+            fromReplica.SameAs(fromHandler).Should().BeTrue($"'{c.Name}' topK {c.TopK}: handler {fromHandler}, replica {fromReplica}");
+            if (replicaWorld.OldRequests.Count > 0)
+            {
+                replicaWorld.OldRequests.Single().Should().BeEquivalentTo(optionsSeenByHandler, "the replica sends the index what the handler sent");
+            }
+        }
     }
 
     private static async Task<Answer> NewPathAsync(ParityCase c)
