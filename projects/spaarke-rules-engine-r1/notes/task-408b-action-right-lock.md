@@ -81,4 +81,8 @@ No producer sets any of the four columns on an event update, so the shape-only r
 
 ## Gates
 
-See the commit message and the final report for the counts.
+- BFF build: succeeded, 0 warnings.
+- `dotnet format whitespace --folder --include <15 changed .cs files> --verify-no-changes`: clean.
+- Full ArchTests: 3390 passed, 0 failed (the new census included).
+- Gate filter `RecordCreation|Rules` plus the touched path classes (EngineEventRegardingLock, RecordRepair, WorkProductRecordPersister, PrivateMessage, DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints, ChildRecordEndpoints, DataverseUpdateRecordHandler, EventEndpoints, ProblemDetailsHelper, SecureChildOwnershipAiToolTests): 5129 passed, 16 failed. All 16 are `InteractiveAuthTests` (the 408 fix agent's file) and fail at web-host startup in code this diff does not touch: `RulesProvenanceEndpoints.GetTaskProvenance(Guid id, HttpContext, ProvenanceService provenance, ...)` (task 419) has `provenance` inferred as a request body ("Body was inferred but the method does not allow inferred body parameters") because that host does not register `ProvenanceService` (`RulesModule.Provenance.cs`). Reported, not fixed here.
+- Full `Sprk.Bff.Api.Tests` (one run on a loaded machine, 1 h 48 m): 62994 passed, 265 failed, all in web-host contract and seam classes (Office, Documents, Insights, Compose); a rerun of only those 141 classes failed a different set of 98, and a failed class rerun alone passed (`DocumentIdentityByIdContractTests` 11/11). Load-driven, not this diff (none of them updates an event).
