@@ -10,6 +10,7 @@ using Spaarke.Core.Auth;
 using Spaarke.Core.Auth.Rules;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Ai.Chat;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
@@ -144,8 +145,17 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
     internal static readonly Guid D5 = Guid.Parse("d0500000-0000-4000-8000-000000000005"); // no parent record
     internal static readonly Guid D6 = Guid.Parse("d0500000-0000-4000-8000-000000000006"); // matter A, the .eml of an internal-only email
 
+    /// <summary>
+    /// Review round 2 (K1): matter A, access permission Restricted. On no recorded page, so every recorded case is unchanged; only
+    /// <see cref="AnExternalCaller_NeverGetsARestrictedDocument"/> asks for it.
+    /// </summary>
+    internal static readonly Guid D7 = Guid.Parse("d0500000-0000-4000-8000-000000000007");
+
+    /// <summary><c>sprk_accesspermission</c> Restricted.</summary>
+    internal const int RestrictedPermission = 100000002;
+
     private static string Label(Guid id) =>
-        id == D1 ? "D1" : id == D2 ? "D2" : id == D3 ? "D3" : id == D4 ? "D4" : id == D5 ? "D5" : id == D6 ? "D6" : id.ToString();
+        id == D1 ? "D1" : id == D2 ? "D2" : id == D3 ? "D3" : id == D4 ? "D4" : id == D5 ? "D5" : id == D6 ? "D6" : id == D7 ? "D7" : id.ToString();
 
     /// <summary>Query text → the ranked index page both paths read (chunk id, document). "filed": every document has a parent.</summary>
     internal static readonly IReadOnlyDictionary<string, IReadOnlyList<(string Chunk, Guid Document)>> IndexPages =
@@ -157,7 +167,7 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
         };
 
     internal static (string? Type, Guid? Id) ParentOf(Guid document) =>
-        document == D1 || document == D2 || document == D6 ? ("matter", MatterA)
+        document == D1 || document == D2 || document == D6 || document == D7 ? ("matter", MatterA)
         : document == D3 ? ("matter", MatterB)
         : document == D4 ? ("project", ProjectC)
         : (null, null);
@@ -395,6 +405,44 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
         world.AppOnly.Calls.Should().BeGreaterThan(0, "the external narrowing ran");
     }
 
+    /// <summary>
+    /// Review round 2 (K1): a Restricted document under a matter the external caller can read, which the caller's own read also
+    /// lets through, so only the external veto can stop it. The veto runs for real: task 188's app-only narrowing over the
+    /// app-only world (<see cref="AppOnlyDocumentWorld"/>) and THE visibility predicate (task 191h) over uac-r2's leak world
+    /// (<see cref="ExternalVisibilityLeakWorld"/>), as <c>RetrievalAccessTrimTests</c> wires them.
+    /// </summary>
+    [Fact(DisplayName = "Switched (K1): an external caller never gets a Restricted document its own read allows; the real external veto removes it from the text, the citations and the widget")]
+    public async Task AnExternalCaller_NeverGetsARestrictedDocument()
+    {
+        const string query = "restricted memo";
+        var leak = new ExternalVisibilityLeakWorld();
+        leak.World.Document(matter: leak.Matter, id: D1);
+        leak.World.Document(matter: leak.Matter, permission: RestrictedPermission, id: D7);
+        var asked = new List<IReadOnlyCollection<(string Table, Guid Id)>>();
+        await using var world = DocumentSearchWorld.For(CallerProfile.External, ExternalVisibilitySeams.Recording(asked, leak.Seam));
+        world.UserClient.Allow("sprk_documents", D7.ToString("D"));
+        world.ExtraPages[query] = [("c7", D7), ("c1", D1)];
+
+        var result = await world.Handler(CreateLogger<DocumentSearchHandler>()).ExecuteChatAsync(
+            world.Chat(JsonSerializer.Serialize(new { query })), DiscoveryTool(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        var restricted = D7.ToString("D");
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        payload.Content.Should().NotContain(restricted).And.Contain(D1.ToString("D"), "the text lists only the readable document");
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!).Select(c => c.ChunkId)
+            .Should().Equal([D1.ToString("D")], "the citations carry only the readable document");
+        var widget = JsonSerializer.SerializeToElement(((ToolResultWidget)result.Metadata[ToolResultMetadataKeys.Widget]!).Data);
+        widget.GetProperty("results").EnumerateArray().Select(i => i.GetProperty("id").GetString())
+            .Should().Equal([D1.ToString("D")], "the widget shows only the readable document");
+        widget.GetRawText().Should().NotContain(restricted);
+        (JsonSerializer.Serialize(result.Data) + JsonSerializer.Serialize(result.Metadata)).Should().NotContain(restricted);
+        payload.ResultCount.Should().Be(1);
+
+        world.AppOnly.Calls.Should().BeGreaterThan(0, "task 188's narrowing ran");
+        asked.SelectMany(a => a).Should().Contain(("sprk_document", D7), "THE predicate was asked about the Restricted document");
+    }
+
     [Fact(DisplayName = "Switched: a declared caller that is not the request's principal is withheld before any search, as before")]
     public async Task ADeclaredCallerThatIsNotThePrincipal_IsWithheld_BeforeAnySearch()
     {
@@ -552,7 +600,7 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
     private readonly DefaultHttpContext _http;
     private readonly Mock<IRagService> _oldIndex = new(MockBehavior.Strict);
 
-    private DocumentSearchWorld(DocumentSearchParityTests.CallerProfile profile)
+    private DocumentSearchWorld(DocumentSearchParityTests.CallerProfile profile, AppOnlyExternalVisibility? visibility)
     {
         var external = profile == DocumentSearchParityTests.CallerProfile.External;
 
@@ -584,6 +632,9 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
             AppOnly.Document(d);
         }
 
+        // D7 (review round 2, K1): Restricted. On no recorded page, so the narrowing is never asked about it there.
+        AppOnly.Document(DocumentSearchParityTests.D7, permission: DocumentSearchParityTests.RestrictedPermission);
+
         var callerResolver = new Mock<ICallerSystemUserResolver>();
         callerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
@@ -594,7 +645,8 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
             .ReturnsAsync(external);
 
         Trim = new RetrievalAccessTrim(
-            Accessor, UserClient, callerResolver.Object, identityResolver.Object, AppOnly.Narrowing, ExternalVisibilitySeams.AllVisible,
+            Accessor, UserClient, callerResolver.Object, identityResolver.Object, AppOnly.Narrowing,
+            visibility ?? ExternalVisibilitySeams.AllVisible,
             NullLogger<RetrievalAccessTrim>.Instance);
 
         var services = new ServiceCollection();
@@ -635,7 +687,14 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
             });
     }
 
-    public static DocumentSearchWorld For(DocumentSearchParityTests.CallerProfile profile) => new(profile);
+    public static DocumentSearchWorld For(DocumentSearchParityTests.CallerProfile profile) => new(profile, visibility: null);
+
+    /// <summary>
+    /// A world whose trim asks <paramref name="visibility"/> (THE external visibility predicate) instead of
+    /// <see cref="ExternalVisibilitySeams.AllVisible"/>; every recorded case uses the overload above.
+    /// </summary>
+    public static DocumentSearchWorld For(DocumentSearchParityTests.CallerProfile profile, AppOnlyExternalVisibility visibility) =>
+        new(profile, visibility);
 
     public RecordingAccessDataSource Access { get; } = new();
 

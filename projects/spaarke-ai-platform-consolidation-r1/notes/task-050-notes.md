@@ -233,9 +233,55 @@ uac-r2 found the production change sound, with one test fix (F3) and the known l
   - The method needs only the request's `User`, its `Authorization` header and `RequestServices`, and fails closed with `UserContextRequired` without them.
   - It does not need to move to `PublicContracts`. ArchTests are green with no allow-list entry.
 
+## Review round 2 (uac-r2, PR #4148 accepted at `8ee85deb98`): K1 test gap closed, K2 recorded
+
+### K1: an external caller and a Restricted document (gap closed by a test)
+
+Before this round no discovery test put a Restricted document in front of an external caller. The world wired THE visibility
+predicate as `ExternalVisibilitySeams.AllVisible`, and the only external fixture hidden by the veto was D6, an internal-only email.
+
+**Fixture.** `D7` is filed under matter A with `sprk_accesspermission` Restricted (100000002).
+- It appears on no recorded page, so all 12 recorded cases and every other fact are unchanged.
+- The app-only world seeds it as Restricted for task 188's narrowing.
+
+**Opt-in predicate.** A second factory, `DocumentSearchWorld.For(profile, visibility)`, lets one test pass the real predicate in place of `AllVisible`. Every recorded case still uses `For(profile)`.
+
+**Fact.** `AnExternalCaller_NeverGetsARestrictedDocument`:
+- **Setup.**
+  - The external caller searches a page ranked D7 first, then D1.
+  - The caller's own (OBO) read is told to allow D7, so only the external veto can stop it.
+  - The veto runs for real, wired as `RetrievalAccessTrimTests` wires it: the 188 narrowing over `AppOnlyDocumentWorld`, and THE predicate (`ExternalVisibilitySeams.Over`, via `ExternalVisibilityLeakWorld.Seam`) over uac-r2's leak world, where D1 is open and D7 is Restricted under the open matter.
+- **It asserts:**
+  - D7's id is absent from the text, the citations and the widget payload, and from the whole serialized result and metadata;
+  - the text, citations and widget hold exactly D1, with `ResultCount` 1;
+  - the narrowing ran;
+  - THE predicate was asked about `("sprk_document", D7)`.
+
+**Seeding proof.** I made the veto let everything through: in `RetrievalAccessTrim.NarrowDocumentKeysForExternalCallerAsync`, `BothShow` returned `true`. Then I restored it byte for byte.
+
+| Run | Result |
+|---|---|
+| Before the seed | 451 passed, 0 failed, 1 pre-existing skip (the related suites plus `RetrievalAccessTrimTests`) |
+| Seeded | **25 failed** |
+| Restored (`git diff HEAD -- src` empty) | 451 passed, 0 failed |
+
+- The seeded failures include the new fact, which failed on the text: "found 2 document(s)", with D7 in it.
+- They also include the external parity and switched cases (D6 leaks) and the uac-r2 trim suites' 188/191h facts.
+- `dotnet format whitespace --verify-no-changes` on the parity file: exit 0, CRLF. ArchTests were not rerun, because only tests and notes changed.
+- D7 is seeded Restricted in both the app-only world (188) and the leak world (THE predicate), so either half is expected to hide it alone. That is why the seed opens the whole veto (`BothShow`) rather than one half. Each half alone was not seeded separately.
+
+### K2: the discovery citation key is a document id (recorded, no change)
+
+- Since the switch, a discovery citation's `ChunkId` carries the document id, because a hit is a document, not a chunk.
+- I confirmed it flows through `CitationContext` into two places:
+  - the SSE `citations` event (`ChatSseCitationItem.ChunkId`, which the client maps to the optional `chunkId`);
+  - the tool-call ledger (`BudgetedAIFunction` → `SessionToolCall.Citations` → session persistence and trace).
+- Per uac-r2's review, the only reader dedupes on it, so a document id in that field harms nothing.
+- The consumer line below now says so.
+
 ## CAPABILITY-INDEX row 43: consumer update (for the main session)
 
-Add to row 43's notes: "Assistant consumer: `Services/Ai/Handlers/DocumentSearchHandler` (`SearchDiscovery`, consolidation-r1 task 050) calls the 3-argument overload with the request's `HttpContext` through `IHttpContextAccessor`, and maps `ReasonCode` to `ToolResult.ErrorCode`. Parity: `tests/integration/seam/Ai/Convergence/DocumentSearchParityTests.cs`."
+Add to row 43's notes: "Assistant consumer: `Services/Ai/Handlers/DocumentSearchHandler` (`SearchDiscovery`, consolidation-r1 task 050) calls the 3-argument overload with the request's `HttpContext` through `IHttpContextAccessor`, and maps `ReasonCode` to `ToolResult.ErrorCode`. Hits are documents, so the discovery citation's `ChunkId` carries the document id. It flows into the SSE citations and the tool-call ledger, whose only reader dedupes on it. Parity: `tests/integration/seam/Ai/Convergence/DocumentSearchParityTests.cs`."
 
 ## Placement Justification (bff-extensions)
 
