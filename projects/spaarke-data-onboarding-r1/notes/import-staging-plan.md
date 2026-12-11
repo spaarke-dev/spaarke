@@ -63,7 +63,8 @@
 
 **D4. Access-alignment preflight (A1), additions.**
 - **Depth:** no Global. The migration role stays within the customer's child-BU tree (Deep at most), and the import user's BU is that child BU, so it never reaches the Secure Record BU (NFR-05). A lookup target owned in the Secure BU → that row is staged to the D1 pass.
-- **Negative proofs:** the import user is not in the Secure Record BU and not in any Secure Record Owners team. The role holds no Share, no Assign, no Delete, and no privilege on the access tables (grants, No Access, external record access).
-- **Exact set:** the role's privileges EQUAL the descriptor-derived set, plus the D3 bypass only when gated. Any extra privilege refuses (pattern H7b S31).
+- **Negative proofs:** the import user is not in the Secure Record BU and not in any Secure Record Owners team. The role holds no Share and no Delete on any table, and no privilege on the access tables (grants, No Access, external record access). **Assign (corrected by uac-r2 2026-12-11):** only on the user- or team-owned tables the bulk path writes, at the same depth as Create (Deep at most). A Create that sets `ownerid` to a team needs `prvAssign`, and the new owner needs Read. Never Assign on a table the import doesn't write, or on the access tables.
+- **Exact set:** the role's privileges EQUAL the descriptor-derived set (including Assign on the written owner tables), plus the D3 bypass only when gated. Any extra privilege refuses (pattern H7b S31).
 - **Teardown:** after the load, the migration role is removed from the user (or the user disabled), with a read-back.
-- **Open with uac-r2:** "no Assign" vs the 2026-12-07 condition that the role states Assign per table, because creating a row owned by a team may need it. Asked 2026-12-11.
+- **Owner-team Read:** for every team the owner route can pick for a table (BU default teams and the A2 fallback team), prove the team holds a role with Read on that table.
+- **DEV proof, once, in task 034's dry run:** a create with a team owner is refused without Assign and succeeds with it. Record counts and codes only (no ids), then delete the test rows. It is a live DEV action and needs the owner's OK when it runs.
