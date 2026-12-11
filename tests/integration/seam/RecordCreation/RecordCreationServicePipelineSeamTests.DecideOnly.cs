@@ -36,6 +36,10 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         // Step 7: a table that is no reparentable child, filed under a secure record.
         "step7-secure-parent-non-child" => (() => { },
             () => MappedRequest("task", new { subject = "Deadline risk", regardingobjectid = Lookup("sprk_matter", SecureMatter) })),
+        // Steps 6-7 (a secure-root plan path): a work assignment the plan found nothing secure for, which the owner finds secure —
+        // the G5 core's refusal (never a root owned by the Secure team outside isolation).
+        "step6-secure-root-plan-vs-owner" => (() => { },
+            () => MappedRequest("sprk_workassignment", new { sprk_name = "Review", sprk_regardingmatter = Lookup("sprk_matter", SecureMatter) })),
         // Step 7: the owner decision faults (503, OwnerUnavailable).
         "step7-owner-fault" => (() => _resolverFault = new TimeoutException("Dataverse timed out reading teams"),
             () => Task.FromResult(EventRequest(OrdinaryMatter))),
@@ -51,6 +55,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("step5half-pre-write-rule")]
     [InlineData("step7-owner-unresolved")]
     [InlineData("step7-secure-parent-non-child")]
+    [InlineData("step6-secure-root-plan-vs-owner")]
     [InlineData("step7-owner-fault")]
     [InlineData("table-unsupported")]
     public async Task DecideOnlyAsync_RefusesExactlyAsCreateAsync_AndWritesNothing_Di010(string scenario)
@@ -150,6 +155,27 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         capture.Steps.Should().NotBeEmpty();
         capture.Steps.Should().OnlyContain(s => s.Route == "sprk_event-decide");
+    }
+
+    [Theory]
+    [InlineData("step5-no-create")]
+    [InlineData("step7-owner-fault")]
+    public async Task DecideOnlyAsync_LogsItsRefusalAsADecideOnlyCheck_NeverAsACreate_WhileTheCreatesLineIsUnchanged_Di010(string scenario)
+    {
+        var (arrange, request) = DecideOnlyScenario(scenario);
+        arrange();
+
+        (await Service().DecideOnlyAsync(await request(), AsCaller(), CancellationToken.None)).Should().NotBeNull();
+
+        _logger.Entries.Should().Contain(e => e.Message.Contains("[RECORD-CREATE] decide-only check of sprk_event refused", StringComparison.Ordinal));
+        _logger.Entries.Should().NotContain(e => e.Message.Contains("create of sprk_event refused", StringComparison.Ordinal),
+            "nothing was about to be created");
+
+        // Control: the create's own line keeps its words.
+        _logger.Entries.Clear();
+        (await Service().CreateAsync(await request(), AsCaller(), CancellationToken.None)).Refusal.Should().NotBeNull();
+        _logger.Entries.Should().Contain(e => e.Message.Contains("[RECORD-CREATE] create of sprk_event refused", StringComparison.Ordinal));
+        _logger.Entries.Should().NotContain(e => e.Message.Contains("decide-only", StringComparison.Ordinal));
     }
 
     /// <summary>No write of any kind: no app-only create, no caller write, no restamp or I-16 write, no share, no event, no scope.</summary>

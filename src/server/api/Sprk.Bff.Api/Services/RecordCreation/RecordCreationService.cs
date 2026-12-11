@@ -326,7 +326,10 @@ internal sealed partial class RecordCreationService
         // Task 004 (FR-08): the step-timing route is the table's name, from the closed set of tables with a rule ("other" for any
         // other name, which is refused below before a step is recorded), so the tag never carries free text. DI-010: suffixed
         // "-create", or "-decide" for a decide-only run (a closed pair), so a decision is never counted as a create.
-        var trace = new StepTrace(table, correlationId, _logger, _telemetry, (rule is null ? "other" : table) + "-" + route);
+        var trace = new StepTrace(table, correlationId, _logger, _telemetry, (rule is null ? "other" : table) + "-" + route)
+        {
+            DecideOnly = route == DecideRoute,
+        };
         var noun = NounOf(table);
 
         // Task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a table whose rows are created only by its own writer
@@ -371,10 +374,21 @@ internal sealed partial class RecordCreationService
         }
         catch (Exception ex)
         {
-            // NFR-01: a check that faulted is never a pass. The fault's text stays in the log.
-            _logger.LogError(ex,
-                "[RECORD-CREATE] create of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
-                table, trace.Current, started.CorrelationId);
+            // NFR-01: a check that faulted is never a pass. The fault's text stays in the log. DI-010: a decide-only run says so
+            // (nothing was about to be created); the create's own line is unchanged.
+            if (trace.DecideOnly)
+            {
+                _logger.LogError(ex,
+                    "[RECORD-CREATE] decide-only check of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
+                    table, trace.Current, started.CorrelationId);
+            }
+            else
+            {
+                _logger.LogError(ex,
+                    "[RECORD-CREATE] create of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
+                    table, trace.Current, started.CorrelationId);
+            }
+
             return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
                 RecordCreationRefusal.CheckFailedCode,
                 $"A check before the {started.Noun} was created could not be completed, so it was not created."));
@@ -432,9 +446,19 @@ internal sealed partial class RecordCreationService
                     {
                         if (Sprk.Bff.Api.Api.ChildRecordEndpoints.IsUnresolvedCaller(whoFailure))
                         {
-                            _logger.LogWarning(
-                                "[RECORD-CREATE] create of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
-                                table, whoFailure.ErrorCode);
+                            if (trace.DecideOnly)
+                            {
+                                _logger.LogWarning(
+                                    "[RECORD-CREATE] decide-only check of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
+                                    table, whoFailure.ErrorCode);
+                            }
+                            else
+                            {
+                                _logger.LogWarning(
+                                    "[RECORD-CREATE] create of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
+                                    table, whoFailure.ErrorCode);
+                            }
+
                             return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
                                 Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
                                 $"You could not be identified in Dataverse, so the {noun} was not created.")
@@ -2832,6 +2856,10 @@ internal sealed partial class RecordCreationService
         /// <summary>The step running now (for the fault log).</summary>
         public RecordCreationStep? Current { get; private set; }
 
+        /// <summary>DI-010 (#2484): a <see cref="DecideOnlyAsync"/> run, whose refusal and fault lines say it was a decision
+        /// (nothing was about to be created), never "create of".</summary>
+        public bool DecideOnly { get; init; }
+
         public void Begin(RecordCreationStep step) => Current = step;
 
         public void Record(RecordCreationStep step, RecordCreationStepState state, string? note) =>
@@ -2856,8 +2884,17 @@ internal sealed partial class RecordCreationService
         {
             if (Current is { } step && (_steps.Count == 0 || _steps[^1].Step != step))
                 Add(new RecordCreationStepRecord(step, RecordCreationStepState.Refused, refusal.Code));
-            logger.LogWarning("[RECORD-CREATE] create of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
-                table, Current, refusal.Kind, refusal.Code, correlationId);
+            if (DecideOnly)
+            {
+                logger.LogWarning("[RECORD-CREATE] decide-only check of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
+                    table, Current, refusal.Kind, refusal.Code, correlationId);
+            }
+            else
+            {
+                logger.LogWarning("[RECORD-CREATE] create of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
+                    table, Current, refusal.Kind, refusal.Code, correlationId);
+            }
+
             return Outcome(refusal, []);
         }
 

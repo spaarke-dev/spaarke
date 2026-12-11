@@ -649,7 +649,9 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
         var result = BudgetInquiryExecutor.RefusalResult(refusal, "corr-1");
 
-        result.Outcome.Should().Be(kind == RecordCreationRefusalKind.Unavailable
+        // DI-010 (#2484): the Upstream case here is a 429, a temporary failure a retry may clear, so it is CreateFailed (a check
+        // that could not run) as Unavailable is; a permanent Upstream status stays Refused (BudgetInquiryExecutorTests).
+        result.Outcome.Should().Be(kind is RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Upstream
             ? BudgetInquiryOutcome.CreateFailed
             : BudgetInquiryOutcome.Refused, kind.ToString());
         result.Error.Should().Be(RecordCreationProblemMap.ToProblemDetails(refusal, BudgetInquiryExecutor.Table, "corr-1").Detail);

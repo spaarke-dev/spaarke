@@ -416,14 +416,18 @@ public sealed class BudgetInquiryExecutor(
     /// AppendTo as the caller, the pre-write rules, the owner and the secure-matter refusal, the I-1 stamp) on the request
     /// <see cref="ExecuteAsync"/> sends. Returns the refusal (<see cref="BudgetInquiryOutcome.NotConfirmed"/>,
     /// <see cref="BudgetInquiryOutcome.Invalid"/>, <see cref="BudgetInquiryOutcome.Refused"/>, or
-    /// <see cref="BudgetInquiryOutcome.CreateFailed"/> for a check that faulted or could not run), with the same outcome and
-    /// words <see cref="ExecuteAsync"/> gives for it, or <c>null</c> when the inquiry would proceed. The commit route calls it
-    /// before its first write so a refusal leaves nothing behind.
+    /// <see cref="BudgetInquiryOutcome.CreateFailed"/> for a check that faulted, could not run or met a temporary Dataverse
+    /// failure), with the same outcome and words <see cref="ExecuteAsync"/> gives for it on a FIRST send, or <c>null</c> when
+    /// the inquiry would proceed. The commit route calls it before its first write so a refusal leaves nothing behind.
     /// </summary>
     /// <remarks>DI-010 (#2484): this used to repeat the create's checks by hand (WhoAmI, Create/AppendTo, an owner question, a
     /// secure-matter refusal), more loosely than the create, so a refusal at the create's steps 2–10 recorded the decision with
     /// no service request and no email. There is no copy now: the preflight asks the create's own steps 1–10. A fault reading
-    /// the matter's record type still propagates (the commit route answers it as a preflight that could not run).</remarks>
+    /// the matter's record type still propagates (the commit route answers it as a preflight that could not run).
+    /// <para>This is the FIRST send's preflight only. A resume whose service request already landed creates nothing (it calls
+    /// <see cref="SendOnlyAsync"/>), so its preflight checks only what send-only checks (<see cref="SendOnlyRefusal"/>); asking
+    /// the create's decision there would refuse an inquiry whose service request exists (the matter made secure since, the
+    /// caller's Create removed).</para></remarks>
     public async Task<BudgetInquiryResult?> PreflightAsync(BudgetInquiryRequest request, CancellationToken ct)
     {
         if (Validate(request) is { } invalid)
@@ -434,7 +438,7 @@ public sealed class BudgetInquiryExecutor(
             return typed.Refusal;
 
         var item = BuildItem(request, typed.TypeId);
-        if (ResolveCreator(request) is not { } resolved)
+        if (ResolveCreator(request, preflight: true) is not { } resolved)
             return CreatorUnavailable;
 
         var (context, creator) = resolved;
@@ -454,9 +458,9 @@ public sealed class BudgetInquiryExecutor(
     /// <summary>
     /// The ONE server create, resolved from the request's services as <c>DecisionRouteCores.CreateChildAsync</c> does (the service
     /// is internal and this executor's constructor is public), or <see langword="null"/> when there is no request or no service
-    /// (logged). DI-010: the preflight and the create resolve it the same way.
+    /// (logged). DI-010: the preflight and the create resolve it the same way; the log says which one could not run.
     /// </summary>
-    private (HttpContext Context, RecordCreationService Creator)? ResolveCreator(BudgetInquiryRequest request)
+    private (HttpContext Context, RecordCreationService Creator)? ResolveCreator(BudgetInquiryRequest request, bool preflight = false)
     {
         try
         {
@@ -467,7 +471,10 @@ public sealed class BudgetInquiryExecutor(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Before the create is sent: no row exists.
-            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
+            if (preflight)
+                logger.LogWarning(ex, "Budget inquiry check could not run (preflight) | MatterId: {MatterId}", request.MatterId);
+            else
+                logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
             return null;
         }
     }
@@ -613,13 +620,25 @@ public sealed class BudgetInquiryExecutor(
     /// </summary>
     public async Task<BudgetInquiryResult> SendOnlyAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
     {
-        if (Validate(request) is { } invalid)
+        if (SendOnlyRefusal(request, serviceRequestId) is { } invalid)
             return invalid;
-        if (serviceRequestId == Guid.Empty)
-            return new(BudgetInquiryOutcome.Invalid, Error: "The earlier attempt's service request is not known.");
 
         ct.ThrowIfCancellationRequested();
         return await SendEmailAsync(request, serviceRequestId).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// DI-010 (#2484): everything <see cref="SendOnlyAsync"/> checks before it sends, WITHOUT reading, writing or sending
+    /// (confirmation, shape, a known service request), or <c>null</c> when it would send. A resume's preflight asks this, never
+    /// the create's decision: a resume creates nothing.
+    /// </summary>
+    internal static BudgetInquiryResult? SendOnlyRefusal(BudgetInquiryRequest request, Guid serviceRequestId)
+    {
+        if (Validate(request) is { } invalid)
+            return invalid;
+        return serviceRequestId == Guid.Empty
+            ? new(BudgetInquiryOutcome.Invalid, Error: "The earlier attempt's service request is not known.")
+            : null;
     }
 
     /// <summary>The email, last: the row exists, so the outcome from here on ALWAYS carries its id. The send is deliberately not
@@ -689,19 +708,30 @@ public sealed class BudgetInquiryExecutor(
     /// Task 017 (2d-3; ADR-019, NFR-07): a <see cref="RecordCreationService"/> refusal in this executor's EXISTING outcome
     /// contract, by kind (the Office precedent, <c>OfficeService.MapQuickCreateRefusal</c>). A check or owner decision that
     /// faulted (<see cref="RecordCreationRefusalKind.Unavailable"/>, the I-1 stamp's <c>stamp_unavailable</c> included) is
-    /// <see cref="BudgetInquiryOutcome.CreateFailed"/>, as the old core's throw was; every other refusal is
+    /// <see cref="BudgetInquiryOutcome.CreateFailed"/>, as the old core's throw was; so is a temporary Dataverse failure of a
+    /// question asked as the caller (DI-010: an <see cref="RecordCreationRefusalKind.Upstream"/> refusal whose status,
+    /// <see cref="RecordCreationProblemMap.StatusOf"/>, is 429, 503 or 504 — the Office To Do route's reading,
+    /// <c>OfficeService.MapTodoRefusal</c>), which a retry may clear. Every other refusal is
     /// <see cref="BudgetInquiryOutcome.Refused"/>, as the old core's refusals were. The text is the shared map's
     /// (<see cref="RecordCreationProblemMap"/>): the uniform not-found, and fixed words for a fault — never Dataverse's.
+    /// Used by the preflight and the create alike.
     /// </summary>
     internal static BudgetInquiryResult RefusalResult(RecordCreationRefusal refusal, string correlationId)
     {
         ArgumentNullException.ThrowIfNull(refusal);
         var detail = RecordCreationProblemMap.ToProblemDetails(
             refusal, Table, string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("N") : correlationId).Detail;
-        return new(
-            refusal.Kind == RecordCreationRefusalKind.Unavailable ? BudgetInquiryOutcome.CreateFailed : BudgetInquiryOutcome.Refused,
-            Error: detail);
+        return new(IsTemporary(refusal) ? BudgetInquiryOutcome.CreateFailed : BudgetInquiryOutcome.Refused, Error: detail);
     }
+
+    /// <summary>A refusal a retry may clear: a check that faulted, or the caller's Dataverse answering 429, 503 or 504.</summary>
+    private static bool IsTemporary(RecordCreationRefusal refusal) => refusal.Kind switch
+    {
+        RecordCreationRefusalKind.Unavailable => true,
+        RecordCreationRefusalKind.Upstream => RecordCreationProblemMap.StatusOf(refusal)
+            is StatusCodes.Status429TooManyRequests or StatusCodes.Status503ServiceUnavailable or StatusCodes.Status504GatewayTimeout,
+        _ => false,
+    };
 
     /// <summary>The service request body. Deliberately has no <c>sprk_responseduedate</c> (D-56) and no disposition.</summary>
     internal static string BuildBody(BudgetInquiryRequest request, Guid matterTypeId)
