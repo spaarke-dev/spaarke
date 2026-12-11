@@ -44,12 +44,14 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// Tests the full HTTP request/response cycle including routing, filters, and serialization.
 /// </summary>
 [Trait("status", "repaired")]
-public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactory>
+public class OfficeEndpointsContractTests
+    : SharedHostTest<OfficeJobOwnershipSharedHost>, IClassFixture<OfficeJobOwnershipSharedHost>
 {
-    private readonly OfficeTestWebAppFactory _factory;
+    private readonly OfficeJobOwnershipSharedHost _factory;
     private readonly HttpClient _client;
 
-    public OfficeEndpointsContractTests(OfficeTestWebAppFactory factory)
+    public OfficeEndpointsContractTests(OfficeJobOwnershipSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
         _client = factory.CreateClient();
@@ -156,8 +158,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // the caller returns 200 with its real status. The owner is the point — without it this asserts
         // nothing about authorization.
         var jobId = Guid.NewGuid();
-        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         var ownedJob = new JobStatusResponse
         {
@@ -169,14 +170,14 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         };
 
         // The filter reads the job through the no-caller overload; the handler through the caller one.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         // Act
         var response = await client.GetAsync($"/api/office/jobs/{jobId}");
@@ -424,8 +425,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // route had broken for every real job. It now streams a job that exists and is OWNED by the
         // caller, which is the shipped save-progress surface the pane actually consumes.
         var jobId = Guid.NewGuid();
-        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         var ownedJob = new JobStatusResponse
         {
@@ -436,10 +436,10 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
             CreatedBy = "test-user-oid"
         };
 
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
 
@@ -447,11 +447,11 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // an IAsyncEnumerable, and `await foreach` over null throws — which surfaced as a 500 and would
         // have been easy to misread as an authorization failure. An empty stream closes cleanly, which is
         // all this test needs: it asserts the response SHAPE (200 + text/event-stream), not the frames.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.StreamJobStatusAsync(jobId, It.IsAny<string?>(), It.IsAny<Func<JobStatusResponse, CancellationToken, Task<JobStatusResponse>>>(), It.IsAny<CancellationToken>()))
             .Returns(EmptyEventStream());
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
         // Act
