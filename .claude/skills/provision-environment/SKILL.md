@@ -6,9 +6,12 @@ appliesTo: ["provision-environment", "provision customer", "new customer environ
 alwaysApply: false
 exemplar: none-too-volatile
 last-reviewed: 2026-08-18
+length-justification: One operator procedure for a live, gated customer provisioning run (prerequisites, intake, preflight, confirmation gate, execute and poll, manual gates, resume, handoff report, postmortem). Each step's checks are hard stops that guard live Azure, Entra and Dataverse changes, so they stay in the file an operator follows. The split into scripts plus a short skill is DRAFT PR #2536 (tracking #2537); until it lands, the Contents map below gives the route through the file.
 ---
 
 # Provision Environment
+
+> **Read this file in full** before a provisioning run: every step below runs on every run, and a hard stop skipped because it sat out of view is the failure this skill exists to prevent. Use the Contents map to return to a step during a run.
 
 > **Category**: Provisioning
 > **Last Reviewed**: 2026-08-18 (customer-provisioning-orchestration-r1 task 075)
@@ -27,6 +30,33 @@ Interactive Claude Code skill for provisioning a **new Spaarke customer environm
 - "provision customer {name}"
 - "new customer environment"
 - "new customer stamp"
+
+---
+
+## Contents
+
+| Section | What it covers |
+|---|---|
+| Quick Reference | L2 endpoints, audiences, handler catalog, cost envelope, report path |
+| Critical Rules | MUST / NEVER rules for every run |
+| Procedure: Step 0 | Prerequisites check (tools, operator identity, L2 role, Dataverse MCP, L2 deployment probe): hard stop |
+| Procedure: Step 0.5 | External prerequisites from `scripts/provisioning-prereqs/prereqs.yaml`: hard stop |
+| Procedure: Step 1 | Interactive intake (or batch intake) |
+| Procedure: Step 2 | Client-side dry run and preflight planning (no server writes) |
+| Procedure: Step 2.5 | Fresh-subscription deployment feasibility check |
+| Procedure: Step 3 | Confirmation gate (explicit "proceed" phrase) |
+| Procedure: Step 4 | Execute: the single `POST /api/runs`, then poll |
+| Procedure: Step 5 | Manual gate handling |
+| Resume | Resuming a failed or gated run |
+| Step 6 | Completion handoff: the `runs/{runId}.md` report template and the registry update, with its manual recovery |
+| Step 7 | Postmortem: `lessons-learned.md` (mandatory) |
+| Fallback Matrix | What to do when a tool or connector is unavailable |
+| Tool Matrix, Auth Flow, Dry-Run Mode | Reference for the tools, tokens and dry-run behaviour |
+| Troubleshooting, Failure Modes & Recovery | Known failures and their fixes |
+| Related Skills, Related Documentation, Tips for AI | Pointers |
+| Fresh-Sub Automation Gaps | Lessons from the 2026-08-22 fresh-subscription run |
+
+The `##` headings inside Step 6 and Step 7 (Handler outcomes, Sign-off and so on) belong to the report templates, not to this file's structure.
 
 ---
 
@@ -1605,6 +1635,9 @@ RUN PLAN
     - H11b other-directory guests review — h11b-other-tenant-guests-review — stamp not proven fresh: guests of a non-customer directory would be flagged; evidence lists directory ids + counts; if one is a customer directory start a new run with it in customerWorkforceTenantIds, else re-read the listed directories immediately before advancing, then advance (the advance approves the list as it stands at that moment; ISS-082 #3978)
     - H11b access-marker field security — h11b-access-marker-field-security-unverified — §7.7 step 5: secure sprk_accesspermission on every carrying table, then advance
     - H11b external-access switches owner-go — h11b-external-access-switches-owner-go — existing stamp: turn the switches on per §7.7 steps 5–8 (step 8 on both slots whenever any guest holds sprk_isexternal=true; #3943), then advance
+    - H11c BFF placement-job ancestry — h11c-bff-placement-job-ancestry — the deployed BFF does not provably contain #3786 (its manifest has no requiredAncestors entry, the entry is false, or the build SHA is not 40 hex). Advancing re-reads the same record, so: cancel this run, publish a BFF from a master commit that contains #3786, then start a new (upgrade) run, whose H9 records the map
+    - H11c placement switch off — h11c-placement-switch-off — ExternalAccess__FlaggedUserPlacement__WritesEnabled is not true on the production slot: turn it on per §7.7, then advance. H11c (Billing Administrator role) runs only when eBilling is deployed; otherwise its gate shows Cleared "skipped: eBilling not deployed" (or "skipped: Model 2"), which is not a pass. Its billing-admin-* refusals are Resumable; billing-admin-role-missing / billing-admin-role-mismatch mean import a SpaarkeMaster carrying the role (H6), then resume
+    - H13 dependencies incomplete — h13-dependencies-incomplete (refusal) — H13 was resumed while a step it depends on never completed (it names the ids). Resuming again re-sends only H13, so cancel the run and start a new (upgrade) run
 
   DESTRUCTIVE OPERATIONS: none in fresh-provisioning mode. Upgrade mode may
   overwrite Bicep-managed resources with drift; if this is an upgrade run,
@@ -2528,7 +2561,8 @@ H7b creates unified-access-control-r2's secure-record configuration on every run
 - the `Secure Record` business unit, with no users and **no container**;
 - the named `Secure Record Owners` team;
 - the `Secure Record Owner` role inside that unit;
-- the BFF-managed field-security memberships and the identity-link memberships.
+- the BFF-managed field-security memberships and the identity-link memberships;
+- the memberless `Spaarke Product Content Owners` Owner team in the ROOT unit and its `Product Content Owner` role (Read at Basic on `config/product-content-owner-role.json`'s tables only), associated last (S31, rules-engine Q-700-1; the BFF's rules release importer owns Official release rows to it). A stamp without `sprk_ruleset` / `sprk_storedfile` refuses earlier at S5 (`secure_setup.privilege_name_mismatch`: import the SpaarkeMaster that carries them, H6, then resume). S31 never strips a team or role that already existed; drift (`secure_setup.product_content_*`) refuses, mostly as a manual gate. If H7b fails with a Dataverse fault after S31 created the team or role, a resume refuses `secure_setup.product_content_team_has_members` / `secure_setup.product_content_role_privileges_differ` until an administrator removes the creator membership (possibly L2's own application user) or the extra privileges; `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -EnvironmentUrl <url> -Verify` shows what is left. Rollback is manual and owner-gated: `projects/spaarke-rules-engine-r1/notes/handoff-provisioning-product-content-team.md` "Rollback".
 
 The operator verifies the result. Run the **§7 verification checklist** of
 [`docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md`](../../../docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md) against THIS

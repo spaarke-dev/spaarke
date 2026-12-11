@@ -366,19 +366,18 @@ public class CommunicationServiceMessageAttachmentSendTests
     }
 
     [Fact]
-    public async Task SendMessage_WhenTheRecordCreateFailsAfterTheSend_SucceedsAndListsEveryFileAsNotAttached_WithoutMaterializing()
+    public async Task SendMessage_WhenTheRecordCreateFails_Is503MessageNotSaved_AndAttachesNothing()
     {
+        // r4 task 022 (owner, 2026-12-10): the native Message is delivered by its record, so a failed create fails the send.
         var contract = await SeedAsync("Contract.pdf");
         var notes = await SeedAsync("Notes.md");
         _failTheRecordCreate = true;
 
-        var response = await Service().SendAsync(WithAttachments(contract, notes), Caller(), CancellationToken.None);
+        var act = () => Service().SendAsync(WithAttachments(contract, notes), Caller(), CancellationToken.None);
 
-        response.Status.Should().Be(CommunicationStatus.Send);
-        response.CommunicationId.Should().BeNull();
-        response.AttachmentsNotAttached.Should().Equal(
-            new AttachmentNotAttached { DocumentId = contract.Id.ToString(), FileName = "Contract.pdf", Reason = AttachmentNotAttached.MessageNotRecorded },
-            new AttachmentNotAttached { DocumentId = notes.Id.ToString(), FileName = "Notes.md", Reason = AttachmentNotAttached.MessageNotRecorded });
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        problem.StatusCode.Should().Be(503);
         _uploads.Invocations.Should().BeEmpty("the materializer is never called without a message row");
         _created.Should().NotContain(e => e.LogicalName == "sprk_document" || e.LogicalName == "sprk_communicationattachment");
         _spe.Verify(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -398,14 +397,14 @@ public class CommunicationServiceMessageAttachmentSendTests
     }
 
     [Fact]
-    public async Task SendMessage_WithAttachments_TheTransportPayloadCarriesTheFallbackLine_AndNoDocumentIdItemIdOrLink()
+    public async Task SendMessage_WithAttachments_TheSenderPayloadCarriesTheTypedBody_AndNoDocumentIdItemIdOrLink()
     {
         var contract = await SeedAsync("Contract.pdf");
 
         await Service().SendAsync(WithAttachments(contract) with { Body = "Please review." }, Caller(), CancellationToken.None);
 
         var transport = _sender.LastRequest!.Communication;
-        transport.Body.Should().Be("Please review.\n\nAttached: Contract.pdf");
+        transport.Body.Should().Be("Please review.", "r4 task 022: no transport, so no fallback line; the files are attachment rows");
         transport.AttachmentDocumentIds.Should().BeNull("the transport is never handed the document ids");
         var payload = JsonSerializer.Serialize(transport);
         payload.Should().NotContain(contract.Id.ToString()).And.NotContain(contract.ItemId).And.NotContain(contract.Drive)
@@ -483,10 +482,11 @@ public class CommunicationServiceMessageAttachmentSendTests
         response.AttachmentsNotAttached.Should().BeNull();
         _uploaded.Select(u => u.Path).Should().Equal($"{MessageId:N}_Contract.pdf");
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
-        _sender.LastRequest!.Communication.Body.Should().Be("hello\n\nAttached: Contract.pdf");
+        _sender.LastRequest!.Communication.Body.Should().Be("hello", "the native sender gets the typed body; the file is an attachment row");
     }
 
-    /// <summary>Review fix 5: the transport's fallback line lists at most 10 names, then "and N more".</summary>
+    /// <summary>Review fix 5: the generated line of an attachment-only message lists at most 10 names, then "and N more" (r4 task 022:
+    /// with no transport, the line is only ever the stored body of an empty-body message).</summary>
     [Fact]
     public async Task SendMessage_WithMoreThanTenAttachments_TheFallbackLineListsTenNamesAndTheRemainderCount()
     {
@@ -494,11 +494,12 @@ public class CommunicationServiceMessageAttachmentSendTests
         for (var n = 1; n <= 13; n++)
             docs.Add(await SeedAsync($"File{n:00}.pdf"));
 
-        var response = await Service().SendAsync(WithAttachments(docs.ToArray()), Caller(), CancellationToken.None);
+        var response = await Service().SendAsync(WithAttachments(docs.ToArray()) with { Body = "" }, Caller(), CancellationToken.None);
 
         response.AttachmentCount.Should().Be(13, "every file is still attached; only the line is bounded");
         var expectedNames = string.Join(", ", docs.Take(10).Select(d => d.Name));
-        _sender.LastRequest!.Communication.Body.Should().Be($"hello\n\nAttached: {expectedNames}, and 3 more");
+        _created.Single(e => e.LogicalName == "sprk_communication").GetAttributeValue<string>("sprk_body")
+            .Should().Be($"Attached: {expectedNames}, and 3 more");
     }
 
     /// <summary>Review fix 1 (#3903) on the Message pre-flight: a Dataverse fault while checking a document returns a fixed detail, not the exception text.</summary>

@@ -264,6 +264,8 @@ jobs:
   # was 303 tests but 4,171 of the shard's 6,645 test-seconds (63%): each test boots
   # its own host. The Office gate splits the same namespace into its own leg.
   # nightly-health.yml mirrors the split (TestShardFilterSyncGuardTests).
+  # 2026-12-11 (bff-test-host-sharing-r1 task 019): office-version-save gets its own 16-min
+  # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
@@ -280,7 +282,8 @@ jobs:
     if: ${{ inputs.run-unit-tests != 'false' }}
     continue-on-error: true
     # Runaway guard: expected ~18 min per shard (~13-14 min of tests + ~4.5 min setup).
-    timeout-minutes: 40
+    # A shard may set its own cap with a `timeout` key in its matrix entry (FR-15, below).
+    timeout-minutes: ${{ matrix.timeout || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -296,6 +299,11 @@ jobs:
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
           - shard: office-version-save
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
+            # 2026-12-11 (bff-test-host-sharing-r1 task 019, FR-15): 40 -> 16 min. After Phase 1
+            # (one host per class) the job took 4.6 and 6.2 min on master (runs 48671166655,
+            # 48675090960) and 7.6 min on PR #4104's run, down from 13.4-18.1 min (runs
+            # 48479451348..48576252514, 2026-12-10). Cap = ~2x the slowest run, rounded up.
+            timeout: 16
           - shard: api-ai-finance-external
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
           - shard: api-seam

@@ -229,13 +229,14 @@ public partial class DirectMessageRecipientStampTests
     /// stamped (the sender stays as it is on the row).
     /// </summary>
     [Fact]
-    public async Task FirstMessageOfAThreadTheResolverCreates_GetsNoRecipient_BecauseTheThreadIsAppOwnedAndUnshared()
+    public async Task FirstMessageOfAThreadTheResolverCreates_GetsNoRecipient_BecauseOnlyItsSenderHoldsTheThread()
     {
         await Service(new StubStrategy(ThreadKeyResolution.CreateNew)).SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
         var thread = _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationthread").Which;
         thread.GetAttributeValue<OptionSetValue>("sprk_threadtype")!.Value.Should().Be(ThreadTypeDirect);
-        thread.Contains("ownerid").Should().BeFalse("the resolver's create names no owner, so the creating application user owns it");
+        // r4 task 022 (owner, 2026-12-11; uac-r2 F2): the sender owns the new Direct thread so they can read the message; nobody else holds it.
+        thread.GetAttributeValue<EntityReference>("ownerid")!.Id.Should().Be(Sender, "the sender owns the thread the resolver creates for an unrouted send");
         SentMessageCreate().GetAttributeValue<EntityReference>(SenderColumn)!.Id.Should().Be(Sender);
         TheFilingWrite().Should().ContainKey(ThreadLookup, "the message is still filed into the new thread");
         AllFilingColumns().Should().NotContain(RecipientColumn);

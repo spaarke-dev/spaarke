@@ -50,6 +50,10 @@ public class InvoicePdfWriterGuardTests
         ["Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate::CompensateAsync"] =
             "Seen for its DeleteRequests of the invoice's Stored File rows (the undo) next to its update of the SUBMISSION row; it " +
             "never creates or updates a Stored File.",
+        ["Sprk.Bff.Api.Services.Rules.Recalculation.ChangeSetStore::SaveAsync"] =
+            "Seen for the sprk_rulesimulation row's report lookup (an EntityReference to sprk_storedfile) next to its update of the SIMULATION " +
+            "row (spaarke-rules-engine-r1 task 413a-2); it never creates or updates a Stored File: the report is created through " +
+            "StoredFileService.CreateForAppAsync (purpose Rules simulation report).",
         [AssignFirmRename] =
             "Name only (task 095d-1b, ontology-r1 16.7): Set firm renames the invoice's files to the new tracking number inside its one " +
             "renumber transaction; it writes sprk_name and nothing else, so no purpose, parent or source is written " +

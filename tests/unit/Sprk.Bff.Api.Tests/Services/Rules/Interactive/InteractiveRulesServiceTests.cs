@@ -35,8 +35,16 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
 
         public required Guid RightId { get; init; }
 
+        /// <summary>The service with the test seam enabled (the server "knows" the Action's right is the one named), so the commit path runs.</summary>
         public InteractiveRulesService Service(IPlanExecutor? executor = null) =>
-            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Time, NullLogger<InteractiveRulesService>.Instance);
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance)
+            {
+                RightSource = KnownRight,
+            };
+
+        /// <summary>The service as production builds it: no Action-to-right source, so every commit is refused (review F1, option 2).</summary>
+        public InteractiveRulesService ProductionService() =>
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance);
 
         public InteractivePreviewRequest Preview(string? asOf = null) => new(RightId, null, asOf);
 
@@ -59,6 +67,9 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     }
 
     private static Task<Harness> WithIntentsAsync() => CreateAsync(p => p.Intents.Count > 0);
+
+    /// <summary>The test seam: the server confirms the right a commit names is the Action's own (what option 1 will read from IP's link).</summary>
+    private static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
     // ── Preview ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -167,7 +178,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         var rig = await EvaluationRig.CreateAsync(importRelease: false);
         rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.OA.NONFINAL.MAILED", BaseDate);
         var right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
-        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Time, NullLogger<InteractiveRulesService>.Instance);
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance);
 
         var result = await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None);
 
@@ -373,6 +384,177 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
 
         claims.Creates.Should().Be(0);
         result.Value!.Intents.Where(i => i.Kind == nameof(IntentKind.CreateTask)).Should().OnlyContain(i => i.State == nameof(IntentState.AlreadyApplied));
+    }
+
+    // ── Commit gate (review F1, option 2) ────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408 review F1 (option 2): with no server source for the Action's right, a commit of the previewed plan is 503 commit_unavailable and reads, executes, records and writes nothing")]
+    public async Task Commit_WithNoActionRightSource_IsRefused_AndTouchesNothing()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.ProductionService().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        preview.Intents.Should().NotBeEmpty("preview is unchanged: it still evaluates and explains");
+        var factReads = h.Facts.Requests.Count;
+        var calls = h.Rig.Rows.Calls.Count;
+
+        var result = await h.ProductionService().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Value.Should().BeNull();
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.CommitUnavailable);
+        result.Refusal.UniformNotFound.Should().BeFalse();
+        h.Executor.Requests.Should().BeEmpty("nothing is executed");
+        h.Facts.Requests.Should().HaveCount(factReads, "no fact is read for a refused commit");
+        h.Rig.Rows.Calls.Should().HaveCount(calls, "no Action, run or other row is read or written");
+        h.Rig.Rows.Runs.Should().BeEmpty("no run is recorded");
+    }
+
+    [Fact(DisplayName = "408 review F1: a request with no right is still a 400 (the shape is checked before the right source)")]
+    public async Task Commit_WithNoRight_IsStill400()
+    {
+        var h = await WithIntentsAsync();
+
+        var result = await h.ProductionService().CommitAsync(
+            EvaluationRig.ActionId, new InteractiveCommitRequest(Guid.Empty, "sha256:" + new string('a', 64)), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(400);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.InvalidRequest);
+    }
+
+    [Fact(DisplayName = "408 review F1 (option 1 seam): a right that is not the Action's own is the uniform not-found, and nothing is read or executed")]
+    public async Task Commit_OfAnotherRight_IsTheUniformNotFound()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var factReads = h.Facts.Requests.Count;
+        var service = new InteractiveRulesService(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, NullLogger<InteractiveRulesService>.Instance)
+        {
+            RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Mismatch),
+        };
+
+        var result = await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal.Should().Be(InteractiveRefusal.NotFound);
+        h.Facts.Requests.Should().HaveCount(factReads);
+        h.Executor.Requests.Should().BeEmpty();
+        h.Rig.Rows.Runs.Should().BeEmpty();
+    }
+
+    // ── Run record (review F4, NFR-07) ───────────────────────────────────────────────────────────────────────
+
+    private static Guid InteractiveRunId(Harness h) => RunRecorder.RunIdFor(EvaluationRig.ActionId, h.RightId, InteractiveRulesService.PassKey);
+
+    [Fact(DisplayName = "408 review F4 (NFR-07): a commit that writes leaves ONE run row whose id is the run id stamped on every row it wrote, recording the committed plan")]
+    public async Task Commit_RecordsTheRun_WhoseIdIsTheStampOfEveryRowWritten()
+    {
+        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent));
+        var claims = new InMemoryClaims();
+        var executor = new PlanExecutor(
+            new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Rig.Rows.Runs.Should().BeEmpty("a preview records no run");
+
+        var result = await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Value.Should().NotBeNull();
+        claims.Creates.Should().BeGreaterThan(0, "the commit wrote rows");
+        var run = h.Rig.Rows.Runs.Should().ContainSingle().Subject;
+        run.Id.Should().Be(InteractiveRunId(h));
+        claims.RunIds.Should().OnlyContain(r => r == run.Id, "every row the commit wrote is stamped with the run row's id");
+        var state = h.Rig.StoredState(run.Id);
+        state.PassKey.Should().Be(InteractiveRulesService.PassKey);
+        state.ActionEventId.Should().Be(EvaluationRig.ActionId);
+        state.RightId.Should().Be(h.RightId);
+        state.AsOf.Should().Be(preview.AsOfDate);
+        state.PlanHash.Should().Be(preview.PlanHash, "the run records the plan the user previewed and committed");
+        state.PlanStored.Should().BeTrue();
+        state.ReleaseId.Should().Be(preview.ReleaseId);
+        state.Execution!.State.Should().Be(nameof(PlanExecutionState.Executed));
+        state.Status.Should().BeOneOf(RulesRunStatus.Completed, RulesRunStatus.CompletedWithDiagnostics);
+
+        // Committed again: the same run row, left complete, and nothing new.
+        var created = claims.Creates;
+        (await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value.Should().NotBeNull();
+        claims.Creates.Should().Be(created);
+        h.Rig.Rows.Runs.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "408 review F4: a preview, a stale commit and a commit of a plan with no intent record no run")]
+    public async Task PreviewAndRefusedCommits_RecordNoRun()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit("sha256:" + new string('0', 64), preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        h.Rig.Rows.Runs.Should().BeEmpty();
+        h.Rig.Rows.Creates.Should().Be(0, "nothing at all was created");
+    }
+
+    [Fact(DisplayName = "408 review F4: a commit of ANOTHER plan under a run that recorded one is 409 run_conflict and executes nothing")]
+    public async Task Commit_OfAnotherPlan_UnderARecordedRun_IsRefused()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value.Should().NotBeNull();
+        h.Rig.Rows.AddAction(EvaluationRig.ActionId, h.Rig.Rows.Rows[EvaluationRig.ActionId].GetAttributeValue<string>("sprk_eventtypecode"), BaseDate.AddDays(40));
+        var moved = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(preview.AsOfDate), Caller, CancellationToken.None)).Value!;
+        moved.PlanHash.Should().NotBe(preview.PlanHash);
+        h.Executor.Requests.Clear();
+
+        var result = await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(moved.PlanHash, moved.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(409);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.RunConflict);
+        h.Executor.Requests.Should().BeEmpty();
+        h.Rig.StoredState(InteractiveRunId(h)).PlanHash.Should().Be(preview.PlanHash, "the run still records the plan it executed");
+    }
+
+    [Fact(DisplayName = "408 review F4: an executor that fails leaves the run open with its code; committing again finishes the same run")]
+    public async Task Commit_WhenTheExecutorFails_LeavesTheRunOpen_AndTheNextCommitFinishesIt()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.claim_fault");
+
+        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None))
+            .Refusal!.ErrorCode.Should().Be(InteractiveCodes.CommitIncomplete);
+        var open = h.Rig.StoredState(InteractiveRunId(h));
+        open.Status.Should().Be(RulesRunStatus.InProgress);
+        open.ErrorCode.Should().Be("rules.exec.claim_fault");
+
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
+        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value.Should().NotBeNull();
+
+        h.Rig.Rows.Runs.Should().ContainSingle();
+        h.Rig.StoredState(InteractiveRunId(h)).Status.Should().BeOneOf(RulesRunStatus.Completed, RulesRunStatus.CompletedWithDiagnostics);
+        h.Executor.Requests.Should().HaveCount(2).And.OnlyContain(r => r.RunId == InteractiveRunId(h));
+    }
+
+    [Fact(DisplayName = "408 review F4: a commit over the development synthetic portfolio records rules.facts.synthetic first, as the background run does")]
+    public async Task Commit_OverSyntheticFacts_RecordsTheSyntheticDiagnosticFirst()
+    {
+        const string Dev = "https://spaarkedev1.crm.dynamics.com";
+        var rig = await EvaluationRig.CreateAsync();
+        rig.Facts = Sprk.Bff.Api.Tests.Services.Rules.Facts.SyntheticPortfolioTests.Selector(
+            Sprk.Bff.Api.Tests.Services.Rules.Facts.SyntheticPortfolioTests.Portfolio(enabled: true, Dev, Dev));
+        rig.Rows.AddAction(EvaluationRig.ActionId, "ASSET.FILING.RECORDED", new DateTime(2026, 3, 2, 0, 0, 0, DateTimeKind.Utc));
+        var right = Sprk.Bff.Api.Tests.Services.Rules.Facts.SyntheticPortfolioTests.Rights["SYNTHETIC-US-PAT-0001"];
+        var executor = new RecordingExecutor();
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance)
+        {
+            RightSource = KnownRight,
+        };
+        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None)).Value!;
+        preview.Intents.Should().NotBeEmpty("the synthetic US utility application plans on its filing Action");
+
+        (await service.CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(right, preview.PlanHash, null, preview.AsOfDate), Caller, "corr", CancellationToken.None))
+            .Value.Should().NotBeNull();
+
+        var state = rig.StoredState(RunRecorder.RunIdFor(EvaluationRig.ActionId, right, InteractiveRulesService.PassKey));
+        state.FactSource.Should().Be(nameof(FactSource.Synthetic));
+        state.Diagnostics![0].Kind.Should().Be(RunDiagnostics.SyntheticFactsKind);
+        state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics, "a run over synthetic facts is never plain Completed");
     }
 
     // ── Doubles ──────────────────────────────────────────────────────────────────────────────────────────────

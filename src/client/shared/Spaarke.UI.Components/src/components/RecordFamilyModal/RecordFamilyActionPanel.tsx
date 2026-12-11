@@ -51,6 +51,7 @@ import {
   PUSH_FAILED_TEXT,
   pushErrorText,
   pushFieldMappings,
+  pushFieldMappingsInRounds,
   sourceRuleSkipText,
   type IEmailDocumentLinkSkip,
   type IPushError,
@@ -152,6 +153,10 @@ type Phase =
       kind: 'done';
       updatedCount: number;
       failedCount: number;
+      /** DI-045 (#2098): records the push stopped before (time budget or no progress); pushing again continues. */
+      notPushedCount: number;
+      /** DI-045 (#2098): records left when a follow-up request failed: it is not known whether they were written; pushing again continues. */
+      unconfirmedCount: number;
       errors: IPushError[];
       names: ReadonlyMap<string, string | null>;
       /** Tables whose apply request failed as a whole: nothing is known of what was written there. */
@@ -202,6 +207,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
 }) => {
   const styles = useStyles();
   const [phase, setPhase] = React.useState<Phase>({ kind: 'previewing' });
+  // DI-045 (#2098): shown while a long apply continues in further requests: records done so far, of all.
+  const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
   const includeAssignedTo = action === 'assignedTo';
   // The preview depends on WHICH record is the source, not on the object the host passed: a host that re-creates `source`
   // on every render must not re-run the preview (and reset a review in progress).
@@ -299,26 +306,36 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
     // reported (and handed to onApplied).
     let updatedCount = 0;
     let failedCount = 0;
+    let notPushedCount = 0;
+    let unconfirmedCount = 0;
     const errors: IPushError[] = [];
     const failedTables: string[] = [];
     const updatedTables: string[] = [];
+    // DI-045 (#2098): one request writes only as many children as its time budget allows; the rest are sent again, per table.
+    const totalIds = review.groups.reduce((n, g) => n + changedIds(g).length, 0);
+    let idsBefore = 0;
     for (const group of review.groups) {
       const ids = changedIds(group);
       if (ids.length === 0) continue;
       try {
-        const response = await pushFieldMappings(
+        const response = await pushFieldMappingsInRounds(
           authenticatedFetch,
-          buildPushRequest(source, group.table, { preview: false, includeAssignedTo, childIds: ids })
+          buildPushRequest(source, group.table, { preview: false, includeAssignedTo, childIds: ids }),
+          (done, total) => setProgress({ done: idsBefore + done, total: Math.max(totalIds, idsBefore + total) })
         );
         updatedCount += response.updatedCount;
         failedCount += response.failedCount;
+        if (response.continuationFailed) unconfirmedCount += response.notPushedCount;
+        else notPushedCount += response.notPushedCount;
         errors.push(...response.errors);
         if (response.updatedCount > 0) updatedTables.push(group.table);
       } catch (error) {
         console.warn('[RecordFamilyActionPanel] apply failed for a table', error);
         failedTables.push(group.table);
       }
+      idsBefore += ids.length;
     }
+    setProgress(null);
     const attempted = review.groups.filter(g => changedIds(g).length > 0).length;
     if (failedTables.length > 0 && failedTables.length === attempted) {
       // Every request failed: nothing is known to have been written. One fixed text (ADR-019).
@@ -327,7 +344,17 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
     }
     const names = new Map<string, string | null>();
     for (const g of review.groups) for (const c of g.changes) names.set(c.recordId.toLowerCase(), c.name);
-    setPhase({ kind: 'done', updatedCount, failedCount, errors, names, failedTables, updatedTables });
+    setPhase({
+      kind: 'done',
+      updatedCount,
+      failedCount,
+      notPushedCount,
+      unconfirmedCount,
+      errors,
+      names,
+      failedTables,
+      updatedTables,
+    });
     onApplied?.({ updatedCount, failedCount, failedTables });
   }, [phase, authenticatedFetch, source, includeAssignedTo, onApplied]);
 
@@ -365,7 +392,11 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
             disabled={phase.kind !== 'review' || recordCount === 0}
             icon={busy ? <Spinner size="tiny" /> : undefined}
           >
-            {busy ? 'Updating…' : `Update ${recordCount} ${recordCount === 1 ? 'record' : 'records'}`}
+            {busy
+              ? progress
+                ? `Updating… ${progress.done} of ${progress.total}`
+                : 'Updating…'
+              : `Update ${recordCount} ${recordCount === 1 ? 'record' : 'records'}`}
           </Button>
         )
       }
@@ -504,13 +535,26 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
 
         {phase.kind === 'done' && (
           <>
-            <MessageBar intent={phase.failedCount > 0 || phase.failedTables.length > 0 ? 'warning' : 'success'}>
+            <MessageBar
+              intent={
+                phase.failedCount > 0 ||
+                phase.failedTables.length > 0 ||
+                phase.notPushedCount > 0 ||
+                phase.unconfirmedCount > 0
+                  ? 'warning'
+                  : 'success'
+              }
+            >
               <MessageBarBody>
                 {phase.updatedCount === 1 ? '1 record was updated.' : `${phase.updatedCount} records were updated.`}
                 {phase.failedCount > 0 &&
                   (phase.failedCount === 1
                     ? ' 1 record was not updated.'
                     : ` ${phase.failedCount} records were not updated.`)}
+                {phase.notPushedCount > 0 &&
+                  ` ${phase.notPushedCount === 1 ? '1 record was' : `${phase.notPushedCount} records were`} not pushed because the update took too long. Push again to continue with ${phase.notPushedCount === 1 ? 'it' : 'them'}.`}
+                {phase.unconfirmedCount > 0 &&
+                  ` ${phase.unconfirmedCount === 1 ? '1 record' : `${phase.unconfirmedCount} records`} could not be confirmed. Push again to continue.`}
               </MessageBarBody>
             </MessageBar>
             {phase.failedTables.length > 0 && (

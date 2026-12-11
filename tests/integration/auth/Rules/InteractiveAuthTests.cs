@@ -11,15 +11,18 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Api.Rules;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
@@ -54,6 +57,9 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
 
     private bool ServiceBuildFails { get; set; }
 
+    /// <summary>The test seam (review F1): the server "knows" the Action's right, so a commit reaches evaluation. Off = production (commit refused).</summary>
+    private bool RightKnown { get; set; }
+
     public Task InitializeAsync() => InitializeCoreAsync();
 
     public async Task DisposeAsync()
@@ -85,15 +91,24 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         builder.Services.AddAuthorization();
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
 
-        // The aggregator maps every area's routes, so the Store area's handlers (not under test) must resolve their parameters.
+        // Review F1 (task 408/419): MapRulesEndpoints maps EVERY area's routes, and a handler parameter whose type is not a registered service is
+        // inferred as a body, which fails the host at start. So the host is built from the REAL module registrations (every area's services, the
+        // ones a later area adds included), and only what this test drives is replaced. A new area's routes cannot break this host again.
+        builder.Services.AddRulesModule();
+        builder.Services.RemoveAll<ReleaseImporter>();
         builder.Services.AddSingleton(_rig.Store.Importer);
+        builder.Services.RemoveAll<RuleStore>();
         builder.Services.AddSingleton(_rig.Store.Store);
         builder.Services.AddSingleton(new Moq.Mock<ICallerSystemUserResolver>().Object);
+        builder.Services.RemoveAll<InteractiveRulesService>();
         builder.Services.AddScoped(_ => ServiceBuildFails
             ? throw new InvalidOperationException("the fact source is not configured")
             : new InteractiveRulesService(
-                _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Time,
-                Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance));
+                _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Recorder, _rig.Time,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance)
+            {
+                RightSource = RightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,
+            });
 
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -205,6 +220,7 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
         FactsUnreadable = true;
+        RightKnown = true; // the walled-right answer of a commit is reached only once the server knows the Action's right (option 1)
         var denied = await PostAsync(Guid.NewGuid(), verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
 
         var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
@@ -215,8 +231,8 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         FactRequests.Should().ContainSingle("the facts were asked, as the caller, and not found");
     }
 
-    [Fact(DisplayName = "408 AC1/AC2: a caller with Write previews and commits the previewed plan: 200, the hash returned is the commit key")]
-    public async Task Writer_PreviewsAndCommits()
+    [Fact(DisplayName = "408 AC1 + review F1 (option 2): a caller with Write previews (200); the commit of that plan is 503 commit_unavailable and nothing is executed or written")]
+    public async Task Writer_Previews_AndTheCommitIsUnavailable()
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
 
@@ -228,19 +244,44 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         plan["intents"]!.AsArray().Should().NotBeEmpty();
         plan["intents"]!.AsArray().Should().OnlyContain(i => i!["explanation"]!.GetValue<string>().Length > 0);
         Executor.Requests.Should().BeEmpty("a preview executes nothing");
-        Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
+        FactRequests.Should().ContainSingle().Which.Caller.Kind.Should().Be(FactCallerKind.User, "the facts are the caller's, never the background identity");
 
         var commit = await PostAsync(ActionId, "commit", CommitBody(hash, plan["asOfDate"]!.GetValue<string>()));
 
-        commit.StatusCode.Should().Be(HttpStatusCode.OK);
-        Executor.Requests.Should().ContainSingle();
-        FactRequests.Should().OnlyContain(r => r.Caller.Kind == FactCallerKind.User, "the facts are the caller's, never the background identity");
+        commit.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        commit.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        JsonNode.Parse(await commit.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(InteractiveCodes.CommitUnavailable);
+        Executor.Requests.Should().BeEmpty("nothing is executed");
+        FactRequests.Should().ContainSingle("the refused commit reads no fact");
+        _rig.Rows.Runs.Should().BeEmpty("no run is recorded");
+    }
+
+    [Fact(DisplayName = "408 review F1 (option 2): a caller without Write still gets the uniform 404 or 403 FIRST; only an authorized caller sees commit_unavailable")]
+    public async Task CommitUnavailable_IsReachedOnlyAfterTheRouteFilter()
+    {
+        var body = CommitBody("sha256:" + new string('a', 64));
+
+        var denied = await PostAsync(ActionId, "commit", body);
+        Probe.Grant(Set, ActionId, AccessRights.Read);
+        var forbidden = await PostAsync(ActionId, "commit", body);
+        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+        var allowed = await PostAsync(ActionId, "commit", body);
+
+        denied.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Normalised(denied)).Should().Be(await Normalised(await PostAsync(Guid.NewGuid(), "commit", body)), "the uniform 404, as for an absent Action");
+        forbidden.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        allowed.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        JsonNode.Parse(await allowed.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>().Should().Be(InteractiveCodes.CommitUnavailable);
+        Executor.Requests.Should().BeEmpty();
+        FactRequests.Should().BeEmpty();
+        _rig.Rows.Runs.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "408 AC3: a commit with a stale hash is 409 ProblemDetails with a stable errorCode, and nothing is executed")]
     public async Task StaleHash_Is409ProblemDetails()
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+        RightKnown = true; // the stale check is reached only once the server knows the Action's right (option 1)
 
         var response = await PostAsync(ActionId, "commit", CommitBody("sha256:" + new string('0', 64)));
 

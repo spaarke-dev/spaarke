@@ -212,3 +212,18 @@ A change set is split into access partitions: one for all non-secure items (Deci
   2. Confirm `sprk_regardingipfamily` is writer-only on sprk_event, and make it so if it is not.
   3. The lock must hold on every update path in the 051 list: `OwnedChildWrite`, `ChildRecordEndpoints`, `DataverseUpdateHandler`, `UpdateRecordActionCore`, `DataverseUpdateRecordHandler`, `WorkProductRecordPersister`, `FieldMappingEndpoints`, through the shared rule set they consult. A must-fire test per path family, and a must-not-fire test that a user event about a right can still be re-filed.
   4. Then 408 commit derives the right from the Action's stored `sprk_regardingipright`, read as the app after the caller's check; the body right is dropped or must match. Both diffs go to uac-r2, the lock first. `EngineEventCreator` sets the lookup on engine Actions about a right.
+
+- **uac-r2 rulings on the 408b lock (2026-12-11, binding):**
+  1. The lock is keyed on the STORED `sprk_source` ∈ {1, 5} alone, with no type test. On those rows `sprk_regardingipright`, `sprk_regardingipfamily`, `sprk_eventtypecode` and `sprk_eventtype_ref` are frozen after create. A read fault or a missing row refuses.
+  2. `sprk_regardingipfamily` stays a filing lookup (not writer-only).
+  3. The lock is a sibling guard to `PrivateMessageWriteGuard.RefuseUpdateAsync`, asked at the same places including `RecordCreationService.Repair`, with a must-ask census ArchTest.
+  4. `WorkProductRecordPersister` refuses the four columns on every sprk_event update by shape, provided a recorded grep shows no producer sets them.
+  The lock gets two review passes, then the 408 commit-from-stored-right half follows.
+
+- **uac-r2 pass 1 on the 408b lock (89354d0985): FIX** (queued for the next free slot; resume the 408b agent in `...-rre-408b`):
+  - **F1-a:** a missing row gives a non-retryable `record_update.regarding_locked.not_found`, which each writer renders as its usual not-found. Today it gives a retryable 503 (`EngineEventRegardingLock.cs:140`, `:156`).
+  - **F1-b:** the chat tool (`DataverseUpdateRecordHandler.cs:858`) gets its own branch for codes starting `regarding_locked`, worded "The update was NOT written: {reason} ({code})". The private-message codes can share it.
+  - **F3:** add a route test for `EventEndpoints.RefileEventAsync`: origin 0 with an IP-right bind is written; origin 5 gets 409. Correct the note, which wrongly said the filing-shape check refuses those columns. Add `.ProducesProblem(503)`.
+- **Ruling (binding on part B):** part B anchors ONLY on rows where `EngineEventColumns.IsEngineStamped` holds (origin 5 plus the writer-only stamps), never on origin 1. An origin-1 Action gets 503/422 from commit or close. Part B derives the family from `sprk_regardingipright` and never trusts the family stamp.
+- **Issue filed:** a person can create an origin-1 event.
+- **Accepted known limits (K5, K6, K7):** K5 is the column-name signal. K6 is checked at the IP merge: the restamper rewrites the family on locked rows, and Repair's lock question must cover only the mapped columns. K7 is checked at the IP merge: the IP lookups' navigation names must lower-case to their logical names.

@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -47,12 +48,14 @@ public sealed class ProvenanceService
 
     private readonly IGenericEntityService _entities;
     private readonly RuleStore _store;
+    private readonly VerifiedReleaseCache _releases;
     private readonly ILogger<ProvenanceService> _logger;
 
-    public ProvenanceService(IGenericEntityService entities, RuleStore store, ILogger<ProvenanceService> logger)
+    public ProvenanceService(IGenericEntityService entities, RuleStore store, VerifiedReleaseCache releases, ILogger<ProvenanceService> logger)
     {
         _entities = entities;
         _store = store;
+        _releases = releases;
         _logger = logger;
     }
 
@@ -148,27 +151,45 @@ public sealed class ProvenanceService
             return (null, Fault(ProvenanceErrors.ReleaseMissing));
         }
 
-        // Read by the stamp's own release id: a superseded release is history, not gone. A row that was never applied is not a release a Task
-        // can have been created under.
-        var release = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
-        if (release is null || release.AppliedOn is null)
+        // Review F3: the stamp's release is usually the applied one, whose compiled index the evaluator already holds (CompiledIndexCache):
+        // answered from it, the bundle is not read again. LoadCurrentAsync verifies the bundle when it builds, exactly as below.
+        var current = await _store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
+        ReleaseBundleContent content;
+        if (current is { State: RuleStoreLoadState.Loaded, Index: { } index, Release: { } applied }
+            && applied.RuleSetId == ruleSetId && string.Equals(applied.ReleaseId, stamp.ReleaseId, StringComparison.Ordinal))
         {
-            return (null, Fault(ProvenanceErrors.ReleaseMissing));
+            content = index.Content;
         }
-
-        var verified = await _store.ReadVerifiedBundleAsync(release, ct).ConfigureAwait(false);
-        switch (verified.Outcome)
+        else
         {
-            case VerifiedBundleOutcome.Ok:
-                break;
-            case VerifiedBundleOutcome.Pending:
-                return (null, new ProvenanceResult(ProvenanceOutcome.Unavailable, ErrorCode: ProvenanceErrors.ReleaseUnavailable));
-            default:
-                // Missing, quarantined, changed or unloadable: the stored release cannot stand behind the stamp.
+            // Read by the stamp's own release id: a superseded release is history, not gone. A row that was never applied is not a release a
+            // Task can have been created under. The row is read on every call, so a release row that is gone is ReleaseMissing at once.
+            var release = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
+            if (release is null || release.AppliedOn is null || release.ContentHash is null || string.IsNullOrEmpty(release.ReleaseId))
+            {
                 return (null, Fault(ProvenanceErrors.ReleaseMissing));
+            }
+
+            if (!_releases.TryGet(release.ReleaseId, release.ContentHash, out content))
+            {
+                var verified = await _store.ReadVerifiedBundleAsync(release, ct).ConfigureAwait(false);
+                switch (verified.Outcome)
+                {
+                    case VerifiedBundleOutcome.Ok:
+                        break;
+                    case VerifiedBundleOutcome.Pending:
+                        return (null, new ProvenanceResult(ProvenanceOutcome.Unavailable, ErrorCode: ProvenanceErrors.ReleaseUnavailable));
+                    default:
+                        // Missing, quarantined, changed or unloadable: the stored release cannot stand behind the stamp (never cached).
+                        return (null, Fault(ProvenanceErrors.ReleaseMissing));
+                }
+
+                content = verified.Content!;
+                _releases.Add(release.ReleaseId, release.ContentHash, content);
+            }
         }
 
-        var rule = verified.Content!.Rules.FirstOrDefault(r =>
+        var rule = content.Rules.FirstOrDefault(r =>
             string.Equals(r.Document.RuleKey, stamp.RuleKey, StringComparison.Ordinal) && r.Document.Version == stamp.RuleVersion);
         if (rule is null)
         {

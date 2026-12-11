@@ -1,0 +1,303 @@
+using System.Text;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Sprk.Bff.Api.Tests.Finance.Files;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Services.Rules.Release;
+using Sprk.Bff.Api.Services.Signals;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
+
+/// <summary>
+/// The change-set store (spaarke-rules-engine-r1 task 413a-2; 413a decision 4 and the uac-r2 answer to D2): the per-line diff is always a
+/// Stored File (purpose Rules simulation report), the <c>sprk_rulesimulation</c> row carries counts and statuses only, at most 5,000 items,
+/// and nothing about a secure partition is stored. Over the real <see cref="StoredFileService"/> with in-memory blobs and rows.
+/// </summary>
+public class ChangeSetStoreTests
+{
+    private static Guid RowId => ReleaseManifestRow.RecalculationSimulationIdFor(ChangeSets.RunId);
+
+    private static Guid FileId => ReleaseManifestRow.RecalculationReportFileIdFor(ChangeSets.RunId);
+
+    [Fact]
+    public async Task Save_WritesTheRowWithCountsOnly_AndTheReportAsAStoredFile_ThenCompletesTheRow()
+    {
+        var rig = new ChangeSetStoreRig();
+
+        var saved = await rig.SaveAsync(ChangeSets.Mixed());
+
+        saved.Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+        saved.SimulationId.Should().Be(RowId);
+        saved.ReportFileId.Should().Be(FileId);
+
+        var row = rig.Rows.Rows[RowId];
+        row.LogicalName.Should().Be("sprk_rulesimulation");
+        row.Attributes.Keys.Should().BeEquivalentTo(
+            "sprk_name", "sprk_domain", "sprk_kind", "sprk_status", "sprk_createdcount", "sprk_changedcount", "sprk_supersededcount",
+            "sprk_unchangedcount", "sprk_heldcount", "sprk_errorcount", "ownerid", "sprk_reportfile", "sprk_completedon");
+        row.GetAttributeValue<string>("sprk_name").Should().Be("Recalculation " + ChangeSets.RunId.ToString("D"));
+        row.GetAttributeValue<OptionSetValue>("sprk_domain").Value.Should().Be(RuleDomains.PolicyDomainDocketing);
+        row.GetAttributeValue<OptionSetValue>("sprk_kind").Value.Should().Be(100000004, "Recalculation (task 303, Q-303-1)");
+        row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(100000002, "Completed");
+        row.GetAttributeValue<int>("sprk_changedcount").Should().Be(2);
+        row.GetAttributeValue<int>("sprk_createdcount").Should().Be(1);
+        row.GetAttributeValue<int>("sprk_supersededcount").Should().Be(1);
+        row.GetAttributeValue<int>("sprk_unchangedcount").Should().Be(11);
+        row.GetAttributeValue<int>("sprk_heldcount").Should().Be(2);
+        row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
+        row.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(StoredFileRig.TeamId);
+        row.GetAttributeValue<EntityReference>("sprk_reportfile").Should().Be(new EntityReference("sprk_storedfile", FileId));
+        row.GetAttributeValue<DateTime>("sprk_completedon").Should().Be(ChangeSetStoreRig.Now.UtcDateTime);
+
+        // The diff is never on the row: no Task id, date or intent id appears in any row value.
+        var rowText = string.Join("|", row.Attributes.Values.Select(v => v switch { EntityReference r => r.Id.ToString("D"), _ => v?.ToString() }));
+        rowText.Should().NotContain(ChangeSets.TaskId(1).ToString("D")).And.NotContain("2027-02-04").And.NotContain("2/4/2027").And.NotContain("sha256:");
+
+        // The report: one Stored File, purpose Rules simulation report, under the row, holding every listed line.
+        var file = rig.Files.Dataverse.Rows[FileId];
+        file.GetAttributeValue<OptionSetValue>(StoredFileSchema.Purpose).Value.Should().Be((int)StoredFilePurpose.RulesSimulationReport);
+        file.GetAttributeValue<EntityReference>(StoredFileSchema.RuleSimulationTable).Id.Should().Be(RowId);
+        var report = rig.BlobTexts().Single();
+        report.Should().Contain(ChangeSets.TaskId(1).ToString("D")).And.Contain("\"superseded\"").And.Contain("\"created\"").And.Contain(ChangeSets.IntentFor(3));
+    }
+
+    [Fact]
+    public async Task TheRowsOwner_IsAskedWithNoParents_AndTheActingUser()
+    {
+        var rig = new ChangeSetStoreRig();
+
+        await rig.SaveAsync(ChangeSets.Mixed());
+
+        var question = rig.Files.OwnerContexts.First();
+        question.ChildEntityLogicalName.Should().Be("sprk_rulesimulation");
+        question.Parents.Should().BeEmpty();
+        question.TargetEntityLogicalName.Should().BeNull();
+        question.CallerSystemUserId.Should().Be(ChangeSetStoreRig.ActingUser);
+        rig.Files.OwnerContexts.Should().HaveCount(2, "the row's question, then the Stored File service's own for the report");
+        rig.Files.OwnerContexts[1].ChildEntityLogicalName.Should().Be(StoredFileSchema.Entity);
+    }
+
+    [Fact]
+    public async Task AnOwnerRefusal_WritesNothing()
+    {
+        var rig = new ChangeSetStoreRig();
+        rig.Files.OwnerAnswer = RecordOwnerResolution.Refused(RecordOwnerRefusal.NoOwnerSource, "no acting user");
+
+        var saved = await rig.SaveAsync(ChangeSets.Mixed());
+
+        saved.Outcome.Should().Be(ChangeSetSaveOutcome.Refused);
+        saved.Code.Should().Be(ChangeSetStoreCodes.OwnerUnresolved);
+        saved.DetailCode.Should().Be(RecordOwnerRefusal.NoOwnerSource);
+        rig.Rows.Rows.Should().BeEmpty();
+        rig.Rows.Writes.Should().Be(0);
+        rig.Files.Gateway.Names.Should().BeEmpty();
+        rig.Files.Dataverse.Rows.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task FiveThousandItems_AreStored()
+    {
+        var rig = new ChangeSetStoreRig();
+
+        var saved = await rig.SaveAsync(ChangeSets.OfChanged(5000));
+
+        saved.Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+        rig.Rows.Rows[RowId].GetAttributeValue<int>("sprk_changedcount").Should().Be(5000);
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).ChangeSet!.Items.Should().HaveCount(5000);
+    }
+
+    [Fact]
+    public async Task FiveThousandAndOneItems_AreRefusedTooLarge_AndNothingIsStoredOrAsked()
+    {
+        var rig = new ChangeSetStoreRig();
+
+        var saved = await rig.SaveAsync(ChangeSets.OfChanged(5001));
+
+        saved.Outcome.Should().Be(ChangeSetSaveOutcome.Refused);
+        saved.Code.Should().Be("rules.recalc.too_large");
+        rig.NothingStored.Should().BeTrue("the size check runs before any read, owner question or write");
+        rig.Rows.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnInvalidChangeSet_IsRefused_AndNothingIsStored()
+    {
+        var rig = new ChangeSetStoreRig();
+
+        var saved = await rig.SaveAsync(new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSets.Changed(1)]));
+
+        saved.Code.Should().Be(ChangeSetStoreCodes.Invalid);
+        rig.NothingStored.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ASecurePartition_LeavesNoTraceInTheRowOrTheReport_ItIsNotStoredAtAll()
+    {
+        // uac-r2 answer to D2: secure partitions are reported "waiting" by COUNT only, and nothing about them is stored; 303 condition (b) and
+        // U-22: the counts exclude them, with no aggregate. Distinctive counts so any leak of them is seen.
+        var rig = new ChangeSetStoreRig();
+        var withSecure = ChangeSets.Mixed() with { SecureWaiting = new SecureWaiting(4093, 7919) };
+
+        (await rig.SaveAsync(withSecure)).Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+
+        var row = rig.Rows.Rows[RowId];
+        row.Attributes.Values.OfType<int>().Should().NotContain([4093, 7919]);
+        row.Attributes.Values.OfType<int>().Should().NotContain(4093 + 7919);
+        row.GetAttributeValue<int>("sprk_changedcount").Should().Be(2, "the non-secure Tasks only");
+        row.GetAttributeValue<int>("sprk_heldcount").Should().Be(2);
+        row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
+        row.GetAttributeValue<int>("sprk_unchangedcount").Should().Be(11);
+
+        foreach (var text in rig.BlobTexts().Concat(rig.Files.Dataverse.Rows.Values.SelectMany(r => r.Attributes.Values).Select(v => v?.ToString() ?? "")))
+        {
+            text.Should().NotContain("4093").And.NotContain("7919").And.NotContainEquivalentOf("secure").And.NotContainEquivalentOf("waiting");
+        }
+
+        // And the bytes are exactly those of the same change set with no secure partition: nothing of it reached the report.
+        var plain = new ChangeSetStoreRig();
+        await plain.SaveAsync(ChangeSets.Mixed());
+        rig.BlobTexts().Single().Should().Be(plain.BlobTexts().Single());
+
+        var loaded = await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None);
+        loaded.ChangeSet!.SecureWaiting.Should().BeNull("nothing about secure partitions is stored, so a loaded change set does not know them");
+    }
+
+    [Fact]
+    public async Task RoundTrip_LoadReturnsTheItemsAndCountsThatWereSaved()
+    {
+        var rig = new ChangeSetStoreRig();
+        var saved = ChangeSets.Mixed();
+        await rig.SaveAsync(saved);
+
+        var loaded = await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None);
+
+        loaded.Outcome.Should().Be(ChangeSetLoadOutcome.Found);
+        var set = loaded.ChangeSet!;
+        set.RunId.Should().Be(ChangeSets.RunId);
+        set.Items.Should().Equal(saved.Items, "every line round-trips: kind, Task, column, before, after, matching key and new intent id");
+        set.UnchangedCount.Should().Be(11);
+        set.HeldCount.Should().Be(2);
+        set.ErrorCount.Should().Be(1);
+        set.Items.Single(i => i.Column == "sprk_finalduedate").Before.Should().BeNull("an empty before-value round-trips as empty");
+    }
+
+    [Fact]
+    public async Task ARetry_MeetsTheStoredChangeSet_AndWritesNothing()
+    {
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(ChangeSets.Mixed());
+        var writes = rig.Rows.Writes;
+        var blobs = rig.Files.Gateway.Names.Count;
+
+        var again = await rig.SaveAsync(ChangeSets.Mixed());
+
+        again.Outcome.Should().Be(ChangeSetSaveOutcome.AlreadyStored);
+        again.SimulationId.Should().Be(RowId);
+        rig.Rows.Writes.Should().Be(writes);
+        rig.Files.Gateway.Names.Should().HaveCount(blobs);
+    }
+
+    [Fact]
+    public async Task ARetry_AfterTheReportWasRefused_CompletesTheSameRow()
+    {
+        var rig = new ChangeSetStoreRig();
+        rig.Files.OwnerAnswer = RecordOwnerResolution.Owned(StoredFileRig.TeamId);
+        var refusedOnce = true;
+        rig.Files.Owners.Reset();
+        rig.Files.Owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Returns((RecordOwnershipContext context, CancellationToken _) =>
+            {
+                if (context.ChildEntityLogicalName == StoredFileSchema.Entity && refusedOnce)
+                {
+                    refusedOnce = false;
+                    return Task.FromResult(RecordOwnerResolution.Refused(RecordOwnerRefusal.NoOwnerSource, "no acting user"));
+                }
+
+                return Task.FromResult(RecordOwnerResolution.Owned(StoredFileRig.TeamId));
+            });
+
+        var first = await rig.SaveAsync(ChangeSets.Mixed());
+        first.Code.Should().Be(ChangeSetStoreCodes.ReportRefused);
+        first.DetailCode.Should().Be(StoredFileRefusal.OwnerUnresolved + "|" + RecordOwnerRefusal.NoOwnerSource);
+        rig.Rows.Rows[RowId].GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(100000003, "Failed");
+        rig.Rows.Rows[RowId].Contains("sprk_reportfile").Should().BeFalse();
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.NotCompleted);
+
+        var second = await rig.SaveAsync(ChangeSets.Mixed());
+
+        second.Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+        rig.Rows.Rows.Should().HaveCount(1);
+        rig.Rows.Rows[RowId].GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(100000002);
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.Found);
+    }
+
+    [Fact]
+    public async Task AnotherChangeSetUnderTheSameRun_IsAConflict_AndChangesNothing()
+    {
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(ChangeSets.Mixed());
+        var writes = rig.Rows.Writes;
+
+        var other = await rig.SaveAsync(ChangeSets.Mixed() with { HeldCount = 3 });
+
+        other.Code.Should().Be(ChangeSetStoreCodes.Conflict);
+        rig.Rows.Writes.Should().Be(writes);
+        rig.Rows.Rows[RowId].GetAttributeValue<int>("sprk_heldcount").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Load_NoRow_IsNotFound()
+    {
+        var rig = new ChangeSetStoreRig();
+
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.NotFound);
+        (await rig.Store.LoadAsync(Guid.Empty, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.NotFound);
+    }
+
+    [Theory]
+    [InlineData("a count that disagrees with the report")]
+    [InlineData("another kind")]
+    [InlineData("a report lookup to another file")]
+    [InlineData("a report of another run")]
+    [InlineData("a report with an unknown member")]
+    public async Task Load_FailsClosed_WhenTheRowOrTheReportIsNotThisRunsChangeSet(string tamper)
+    {
+        var rig = new ChangeSetStoreRig();
+        await rig.SaveAsync(ChangeSets.Mixed());
+        var row = rig.Rows.Rows[RowId];
+        var blob = rig.Files.Gateway.Names.Single();
+        switch (tamper)
+        {
+            case "a count that disagrees with the report":
+                row["sprk_supersededcount"] = 0;
+                break;
+            case "another kind":
+                row["sprk_kind"] = new OptionSetValue(100000000);
+                break;
+            case "a report lookup to another file":
+                row["sprk_reportfile"] = new EntityReference("sprk_storedfile", Guid.NewGuid());
+                break;
+            default:
+                var text = Encoding.UTF8.GetString(rig.Files.Gateway.Get(blob.Container, blob.Name)!.Content);
+                text = tamper == "a report of another run"
+                    ? text.Replace(ChangeSets.RunId.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal)
+                    : text.Replace("{\"kind\"", "{\"secure\":true,\"kind\"", StringComparison.Ordinal);
+                ReplaceReport(rig, Encoding.UTF8.GetBytes(text));
+                break;
+        }
+
+        (await rig.Store.LoadAsync(ChangeSets.RunId, CancellationToken.None)).Outcome.Should().Be(ChangeSetLoadOutcome.Invalid, tamper);
+    }
+
+    /// <summary>Replaces the stored report's bytes and its recorded SHA-256, so only the content (not the integrity check) differs.</summary>
+    private static void ReplaceReport(ChangeSetStoreRig rig, byte[] bytes)
+    {
+        var (container, name) = rig.Files.Gateway.Names.Single();
+        rig.Files.Gateway.Get(container, name)!.Content = bytes;
+        rig.Files.Dataverse.Rows[FileId][StoredFileSchema.Sha256] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+}

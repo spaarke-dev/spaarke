@@ -100,6 +100,9 @@ public sealed class EventStateWriteOwnerGuardTests
                 // ── Creates of sprk_event in an event-writer folder (no marker needed: see EventWriterFolders) ──
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CreateTaskHandler.cs"] =
                     (1, Create + " (the engine CreateTask claim columns: an engine Task's working due date, written once by the engine creator; spaarke-rules-engine-r1 task 404 part 1)."),
+                // ── The engine route's update of an engine Task's working due date (an SDK conditional update, not a Web API PATCH) ──
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"] =
+                    (1, "Not a hand-written due date: the payload is BUILT by the owner (EventStateColumns.AddDueDate, with its reschedule stamp) and only TRANSLATED from its Web API shapes into SDK values for the engine's conditional update (spaarke-rules-engine-r1 task 413a-1, design escalation D1(a) / point 7)."),
             }),
         new(
             "sprk_event engine stamps (spaarke-rules-engine-r1 task 305)",
@@ -230,6 +233,20 @@ public sealed class EventStateWriteOwnerGuardTests
 
         Assert.Single(sites);
         Assert.Contains("EventStateColumns.DueDate", sites[0], StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "#3933 control: the engine writer's due-date translation (task 413a-1) is the one due-date site the guard sees in it")]
+    public void EngineEventWriter_DueDateTranslation_IsSeen()
+    {
+        const string path = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs";
+        var file = SourceScan.ServerSourceFiles().Single(f => Normalize(SourceScan.Relative(f)) == path);
+        var text = File.ReadAllText(file);
+
+        var sites = WriteSites(text, StatusSet, requireEventMarker: RequiresEventMarker(path));
+
+        Assert.Single(sites);
+        Assert.Contains("fields[EventStateColumns.DueDate]", sites[0], StringComparison.Ordinal);
+        Assert.Contains("EventStateColumns.AddDueDate(body", text, StringComparison.Ordinal); // the payload is the owner's, only translated
     }
 
     [Fact(DisplayName = "#3933 control: the owned list is the issue's four columns, and the holder's constants name them")]

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Json;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Dataverse;
@@ -24,6 +25,25 @@ internal sealed record InteractiveRefusal(int Status, string ErrorCode, string D
     /// <summary>The uniform not-found: the same answer for an absent right and a right the caller may not read (no existence signal).</summary>
     public static InteractiveRefusal NotFound { get; } = new(StatusCodes.Status404NotFound, "rules.interactive.not_found", "The requested record was not found.", UniformNotFound: true);
 }
+
+/// <summary>What the server knows about the right an Action is about, against the right a commit names (review F1).</summary>
+internal enum ActionRightCheck
+{
+    /// <summary>The server cannot derive the Action's right (no Action-to-right link exists yet): a commit is refused.</summary>
+    Unavailable,
+
+    /// <summary>The Action's own right is the one the commit names.</summary>
+    Matches,
+
+    /// <summary>The Action's own right is another right: the uniform not-found (no signal about either right).</summary>
+    Mismatch,
+}
+
+/// <summary>
+/// The server's source for the right an Action is about (review F1). Today there is none (<see cref="InteractiveRulesService.NoActionRightSource"/>);
+/// option 1 (the Action's right read from IP's regarding-right link, IP 050) replaces only this source.
+/// </summary>
+internal delegate Task<ActionRightCheck> ActionRightSource(Guid actionId, Guid requestedRightId, CancellationToken ct);
 
 /// <summary>An interactive answer: the value, or the refusal. Exactly one is set.</summary>
 internal sealed record InteractiveResult<T>(T? Value, InteractiveRefusal? Refusal) where T : class
@@ -68,10 +88,23 @@ internal sealed class InteractiveRulesService
 
     private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
 
+    /// <summary>
+    /// The only right source today (review F1, option 2): the <c>sprk_event</c> Action row has no link to its right, so the server cannot tell
+    /// whether the right a commit names is the Action's own, and every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>).
+    /// </summary>
+    internal static ActionRightSource NoActionRightSource { get; } = (_, _, _) => Task.FromResult(ActionRightCheck.Unavailable);
+
+    /// <summary>
+    /// The source <see cref="CommitAsync"/> asks before it reads or writes anything. Production never sets it (no Action-to-right link exists);
+    /// the tests set it to drive the executor and run-record path, which option 1 enables in production by replacing this source.
+    /// </summary>
+    internal ActionRightSource RightSource { get; init; } = NoActionRightSource;
+
     private readonly IGenericEntityService _entities;
     private readonly IFactResolver _facts;
     private readonly RuleStore _store;
     private readonly IPlanExecutor _executor;
+    private readonly RunRecorder _runs;
     private readonly TimeProvider _time;
     private readonly ILogger<InteractiveRulesService> _logger;
 
@@ -80,6 +113,7 @@ internal sealed class InteractiveRulesService
         IFactResolver facts,
         RuleStore store,
         IPlanExecutor executor,
+        RunRecorder runs,
         TimeProvider time,
         ILogger<InteractiveRulesService> logger)
     {
@@ -87,6 +121,7 @@ internal sealed class InteractiveRulesService
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _executor = executor ?? throw new ArgumentNullException(nameof(executor));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -142,6 +177,17 @@ internal sealed class InteractiveRulesService
                 StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId and the planHash of the preview."));
         }
 
+        if (!RequestShape(actionId, request.RightId, request.FamilyId))
+        {
+            return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
+                StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId (and, if given, a familyId)."));
+        }
+
+        // Review F1: the right named in the body drives the facts read and the run id, so it must be the Action's own right. Asked before anything
+        // is read, evaluated or written; the route filter (the caller's Write on the Action) has already answered 403 or the uniform 404.
+        if (await CheckActionRightAsync(actionId, request.RightId, ct).ConfigureAwait(false) is { } rightRefusal)
+            return InteractiveResult<InteractiveCommitResponse>.Refused(rightRefusal);
+
         var evaluated = await EvaluateAsync(actionId, request.RightId, request.FamilyId, request.AsOfDate, user, ct).ConfigureAwait(false);
         if (evaluated.Refusal is { } refusal)
             return InteractiveResult<InteractiveCommitResponse>.Refused(refusal);
@@ -159,16 +205,11 @@ internal sealed class InteractiveRulesService
         if (plan.Intents.Count == 0)
             return InteractiveResult<InteractiveCommitResponse>.Ok(new InteractiveCommitResponse(current.Hash, []));
 
-        var execution = await _executor.ExecuteAsync(new PlanExecutionRequest(
-            RunRecorder.RunIdFor(actionId, request.RightId, PassKey),
-            actionId,
-            request.RightId,
-            request.FamilyId,
-            current.ReleaseId,
-            EvaluateActionJobHandler.UnversionedSettings,
-            correlationId,
-            plan), ct).ConfigureAwait(false);
+        var executed = await RecordAndExecuteAsync(actionId, request, current, correlationId, ct).ConfigureAwait(false);
+        if (executed.Refusal is { } runRefusal)
+            return InteractiveResult<InteractiveCommitResponse>.Refused(runRefusal);
 
+        var execution = executed.Value!;
         if (execution.State != PlanExecutionState.Executed)
         {
             // Failed (the executor keeps its own partial state; every claim is idempotent, so committing again finishes it) or not executed.
@@ -183,12 +224,208 @@ internal sealed class InteractiveRulesService
         return InteractiveResult<InteractiveCommitResponse>.Ok(new InteractiveCommitResponse(current.Hash, intents));
     }
 
-    private sealed record Evaluated(OutcomePlan Plan, string Hash, string AsOfText, string ReleaseId);
+    /// <summary>
+    /// Review F1: null when the server confirms the right the commit names is the Action's own; otherwise the refusal. Unavailable (today, always)
+    /// is <see cref="InteractiveCodes.CommitUnavailable"/>; a mismatch is the uniform not-found. Nothing is executed, recorded or written.
+    /// </summary>
+    private async Task<InteractiveRefusal?> CheckActionRightAsync(Guid actionId, Guid rightId, CancellationToken ct)
+    {
+        switch (await RightSource(actionId, rightId, ct).ConfigureAwait(false))
+        {
+            case ActionRightCheck.Matches:
+                return null;
+            case ActionRightCheck.Mismatch:
+                _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: the commit names a right that is not the Action's; nothing was committed.", actionId);
+                return InteractiveRefusal.NotFound;
+            default:
+                _logger.LogInformation("[RULES-INTERACTIVE] action {ActionId}: the Action's right cannot be derived on the server; the commit is refused.", actionId);
+                return new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.CommitUnavailable,
+                    "Committing from a preview is not available yet: the Action's right cannot be confirmed. The background evaluation applies the plan.");
+        }
+    }
+
+    /// <summary>The ids a request must carry: an Action, a right, and no empty family.</summary>
+    private static bool RequestShape(Guid actionId, Guid? rightId, Guid? familyId) =>
+        actionId != Guid.Empty && rightId is { } right && right != Guid.Empty && familyId != Guid.Empty;
+
+    private sealed record Evaluated(
+        OutcomePlan Plan, string Hash, string AsOfText, string ReleaseId, string ReleaseContentHash, string TypeCode, Instant EvaluatedAt,
+        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts);
+
+    /// <summary>
+    /// Review F4 (NFR-07): records the interactive run through the one run recorder, exactly as the background job does
+    /// (<see cref="EvaluateActionJobHandler"/>: the run row is created InProgress and owned over the Action, the plan, its hash, the release, the
+    /// settings version and the execution-started marker are written BEFORE any effect, then the terminal status), and hands the plan to the
+    /// executor under that run's id, so every row the commit writes is stamped with the id of a run row that records the plan that wrote it.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>One plan per run.</b> The run id is deterministic over the Action, the right and <see cref="PassKey"/> (no as-of, no hash), so the run
+    /// records one plan. A commit of the plan already recorded executes it again (the claims are idempotent: nothing new is created) and leaves a
+    /// complete run as it is. A commit of ANOTHER plan once the recorded one began executing, a commit for another as-of date, a run row that is not
+    /// this application's own (marked tampered, as the job marks it) and a run another commit is writing are all
+    /// <see cref="InteractiveCodes.RunConflict"/>: nothing is executed.</para>
+    /// <para><b>A commit that does not finish</b> (the executor failed, or did not execute) leaves the run InProgress with its code, so the next commit
+    /// takes it up and finishes the same plan (the job's retry shape). A run write that faults propagates (a 500); the run stays InProgress and the
+    /// next commit of the same plan finishes it.</para>
+    /// </remarks>
+    private async Task<(PlanExecutionResult? Value, InteractiveRefusal? Refusal)> RecordAndExecuteAsync(
+        Guid actionId, InteractiveCommitRequest request, Evaluated current, string correlationId, CancellationToken ct)
+    {
+        var right = request.RightId;
+        var runId = RunRecorder.RunIdFor(actionId, right, PassKey);
+        var seed = new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = actionId,
+            RightId = right,
+            FamilyId = request.FamilyId,
+            PassKey = PassKey,
+            ActionTypeCode = current.TypeCode,
+            AsOf = current.AsOfText,
+            EvaluatedAt = RulesRunState.FormatInstant(current.EvaluatedAt),
+        };
+
+        RunStart start;
+        try
+        {
+            // asOfFromJob: the commit names its as-of (the preview's), so a run recorded for another date is refused, never reused.
+            start = await _runs.StartAsync(seed, correlationId, asOfFromJob: true, ct).ConfigureAwait(false);
+        }
+        catch (RulesRunOwnerRefusedException refused)
+        {
+            _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: run {RunId} has no owner ({ReasonCode}); nothing was committed.", actionId, runId, refused.RefusalCode);
+            return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.RunUnavailable, "The run cannot be recorded now. Try again.", refused.RefusalCode));
+        }
+        catch (RulesRunRefusedException refused)
+        {
+            return (null, await RunRefusedAsync(actionId, seed, refused, ct).ConfigureAwait(false));
+        }
+
+        var state = start.State;
+        var recordedAnother = state.Execution is not null && !string.Equals(state.PlanHash, current.Hash, StringComparison.Ordinal);
+        if (recordedAnother)
+        {
+            _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: run {RunId} already recorded another plan; nothing was committed.", actionId, runId);
+            return (null, RunConflict());
+        }
+
+        var request0 = new PlanExecutionRequest(
+            runId, actionId, right, request.FamilyId, current.ReleaseId, EvaluateActionJobHandler.UnversionedSettings, correlationId, current.Plan);
+
+        if (RunRecorder.IsComplete(start.PriorStatus))
+        {
+            // The recorded plan, committed again: the claims find every row this run holds and create nothing new. The run is left as it is.
+            return (await ExecuteAsync(request0, ct).ConfigureAwait(false), null);
+        }
+
+        try
+        {
+            if (state.Execution is null)
+            {
+                // A new run, or one whose earlier commit stopped before execution: this commit's result, never an earlier one's.
+                state.ResetForAttempt();
+                state.ActionTypeCode = current.TypeCode;
+                state.FactSource = current.Facts.Source.ToString();
+                state.FactContractVersion = current.Facts.ContractVersion;
+                state.UnknownFacts = current.Facts.UnknownFacts.ToList() is { Count: > 0 } unknown ? unknown : null;
+                state.SettingsVersion = EvaluateActionJobHandler.UnversionedSettings;
+                state.ReleaseId = current.ReleaseId;
+                state.ReleaseContentHash = current.ReleaseContentHash;
+                state.EngineVersion = EvaluateActionJobHandler.EngineVersion;
+                state.PlanHash = current.Hash;
+                state.PlanStored = true;
+                using (var planDocument = JsonDocument.Parse(PlanJson.Canonical(current.Plan)))
+                {
+                    state.Plan = planDocument.RootElement.Clone();
+                }
+
+                // The development-only synthetic portfolio says so, first and as a review item (the job's diagnostic, the same cap).
+                var diagnostics = RunDiagnostics.From(current.Plan);
+                if (current.SyntheticFacts)
+                    diagnostics = [RunDiagnostics.SyntheticFacts(), .. diagnostics];
+                state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
+                state.DiagnosticsTruncated = truncated;
+            }
+
+            state.ErrorCode = null;
+            state.Execution = new RunExecution(EvaluateActionJobHandler.ExecutionStarted);
+            _ = state.Serialize();
+            if (!state.PlanStored)
+            {
+                state.Execution = null;
+                state.Status = RulesRunStatus.Failed;
+                state.ErrorCode = EvaluateActionJobHandler.PlanTooLargeCode;
+                await _runs.FinishAsync(state, ct).ConfigureAwait(false);
+                _logger.LogError("[RULES-INTERACTIVE] action {ActionId}: the plan does not fit run {RunId}; it is not executed.", actionId, runId);
+                return (null, Refusal(StatusCodes.Status422UnprocessableEntity, InteractiveCodes.PlanTooLarge, "The plan is too large to record, so it is not applied."));
+            }
+
+            // Written before any effect (the job's order). A run another commit completed or failed meanwhile is not executed by this one.
+            if (await _runs.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+                return (null, RunConflict());
+
+            var result = await ExecuteAsync(request0, ct).ConfigureAwait(false);
+            state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
+            if (result.State == PlanExecutionState.Executed)
+            {
+                state.Status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
+                state.ErrorCode = null;
+                await _runs.FinishAsync(state, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                // Left open with the code: the next commit of this plan takes the run up and finishes it.
+                await _runs.NoteAttemptFailureAsync(state, result.Code ?? "rules.exec.not_executed", ct).ConfigureAwait(false);
+            }
+
+            return (result, null);
+        }
+        catch (RulesRunRefusedException refused)
+        {
+            return (null, await RunRefusedAsync(actionId, seed, refused, ct).ConfigureAwait(false));
+        }
+    }
+
+    /// <summary>The executor, as the job calls it: an exception is a failed execution with a stable code, never an escape (cancellation aside).</summary>
+    private async Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return await _executor.ExecuteAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-INTERACTIVE] run {RunId}: the executor faulted ({ExceptionType}).", request.RunId, ex.GetType().Name);
+            return new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
+        }
+    }
+
+    /// <summary>A run row the recorder refused (uac-r2 access review F1): marked tampered when it is to be (as the job marks it); nothing executed.</summary>
+    private async Task<InteractiveRefusal> RunRefusedAsync(Guid actionId, RulesRunState seed, RulesRunRefusedException refused, CancellationToken ct)
+    {
+        _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: run {RunId} refused ({Code}, {Reason}); nothing was committed.", actionId, refused.RunId, refused.Code, refused.Reason);
+        if (refused.MarkFailed)
+        {
+            try
+            {
+                await _runs.MarkTamperedAsync(seed, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("[RULES-INTERACTIVE] run {RunId}: the refusal could not be written ({ExceptionType}).", refused.RunId, ex.GetType().Name);
+            }
+        }
+
+        return new InteractiveRefusal(StatusCodes.Status409Conflict, InteractiveCodes.RunConflict, "The Action's run record cannot take this commit.", refused.Code);
+    }
+
+    private static InteractiveRefusal RunConflict() =>
+        Refusal(StatusCodes.Status409Conflict, InteractiveCodes.RunConflict, "The Action's run record cannot take this commit. Preview again.");
 
     private async Task<(Evaluated? Value, InteractiveRefusal? Refusal)> EvaluateAsync(
         Guid actionId, Guid? rightId, Guid? familyId, string? asOfDate, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (actionId == Guid.Empty || rightId is not { } right || right == Guid.Empty || familyId == Guid.Empty)
+        if (!RequestShape(actionId, rightId, familyId) || rightId is not { } right)
         {
             return (null, Refusal(StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId (and, if given, a familyId)."));
         }
@@ -289,7 +526,9 @@ internal sealed class InteractiveRulesService
             return (null, Refusal(StatusCodes.Status500InternalServerError, InteractiveCodes.EngineFault, "The plan could not be evaluated."));
         }
 
-        return (new Evaluated(plan, PlanJson.Hash(plan), LocalDatePattern.Iso.Format(asOf), content.ReleaseId), null);
+        var synthetic = _facts is FactResolverSelector { Source: FactSource.Synthetic } || snapshot.Source == FactSource.Synthetic;
+        return (new Evaluated(plan, PlanJson.Hash(plan), LocalDatePattern.Iso.Format(asOf), content.ReleaseId, index.Key.ContentHash, typeCode!, evaluatedAt,
+            snapshot, synthetic), null);
     }
 
     private static InteractiveRefusal Refusal(int status, string code, string detail) => new(status, code, detail);
