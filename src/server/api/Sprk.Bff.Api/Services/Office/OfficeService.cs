@@ -116,6 +116,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     // resolved owner's (SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync, as the field-mapping copy gates ask).
     private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
 
+    // Task 162 (#4105): the canonical a Document create's bytes copy, looked up BEFORE the upload by the hash of those bytes
+    // (ContentDedupDetector.FindCanonicalForHashAsync), so a copy of a secure document can be placed before anything is written.
+    // Already registered (scoped, ADR-010); no new registration.
+    private readonly Sprk.Bff.Api.Services.Documents.ContentDedupDetector _dedupDetector;
+
     public OfficeService(
         OfficeJobStatusService jobs,
         OfficeEmailEnricher emailEnricher,
@@ -141,10 +146,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         Spaarke.Core.Auth.IAuthorizationService authorizationService,
         EmailDocumentFilingMirror filingMirror,
         Microsoft.Extensions.Configuration.IConfiguration configuration,
+        Sprk.Bff.Api.Services.Documents.ContentDedupDetector dedupDetector,
         ILogger<OfficeService> logger)
     {
         _configuration = configuration
             ?? throw new ArgumentNullException(nameof(configuration));
+        _dedupDetector = dedupDetector
+            ?? throw new ArgumentNullException(nameof(dedupDetector));
         _authorizationService = authorizationService
             ?? throw new ArgumentNullException(nameof(authorizationService));
         _filingMirror = filingMirror
@@ -887,6 +895,18 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // Task 161 (ISS-048, #3988): the owner the created document gets, for the regular container path's secure-owner check
             // below; null for a version save (it creates no document).
             Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution? createdDocumentOwner = null;
+            // FR-02 (task 014): on a Document CREATE the sprk_document id must be known BEFORE the bytes are uploaded, because
+            // the stamp goes INTO those bytes. Task 162: minted with the stamp below, before the owner question (the stamp decides
+            // whether the bytes can be a byte-identical copy), and handed to the row create, so the stored file and its record
+            // cannot disagree about which document this is. Null for Email/Attachment and for a version save (which already knows
+            // its target row).
+            Guid? preAssignedDocumentId = null;
+            // Task 162 (#4105): a Document create's stamp result, computed once here and reused by the Document arm below (no
+            // second stamp); null for every other save, and for content the arm itself refuses or cannot decode.
+            OfficeDocumentStamp.StampResult? documentCreateStamp = null;
+            // Task 162: the canonical this create's bytes copy, found BEFORE the upload and readable by the caller; null when there
+            // is none, the caller may not read it (the copy is then an independent document), or the bytes were stamped.
+            Guid? preUploadCanonicalId = null;
             if (!IsVersionSave(request))
             {
                 // Task 141 review: a named add's communication is the .eml row's own link, final even when it is none: no lookup
@@ -936,6 +956,30 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     }
                 }
 
+                // Task 162 (#4105): a Document create's canonical, learned BEFORE the upload from the bytes that will be uploaded, so
+                // the owner question below includes it and the container block can place a copy of a secure document in the
+                // canonical's secure container. Only bytes the stamp leaves unchanged can equal a stored canonical: a stamped
+                // package is unique, so it runs no lookup. Refused (undecided) before any write; a canonical the caller may not
+                // read is no canonical (nothing in the answer reveals it).
+                if (request.ContentType == SaveContentType.Document
+                    && DecodeDocumentContentOrNull(request.Document) is { } createBytes)
+                {
+                    preAssignedDocumentId = Guid.NewGuid();
+                    documentCreateStamp = OfficeDocumentStamp.Stamp(createBytes, preAssignedDocumentId.Value);
+                    if (documentCreateStamp.Outcome is OfficeDocumentStamp.StampOutcome.PassedThrough
+                        or OfficeDocumentStamp.StampOutcome.Unsupported)
+                    {
+                        var (canonical, canonicalRefusal) = await PreUploadCanonicalAsync(
+                            documentCreateStamp.Bytes, httpContext, cancellationToken);
+                        if (canonicalRefusal is not null)
+                        {
+                            return canonicalRefusal;
+                        }
+
+                        preUploadCanonicalId = canonical;
+                    }
+                }
+
                 var documentOwner = await _ownershipResolver.ResolveOwnerAsync(
                     OfficeDocumentPersistence.DocumentOwnershipOf(
                         request.TargetEntity?.EntityType,
@@ -943,7 +987,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         relatedCommunicationId,
                         // The oid is enough: the resolver keys systemuser on azureactivedirectoryobjectid, the same
                         // key OfficeAuthFilter resolved and RecordContainerResolver uses for this save's container.
-                        Guid.TryParse(userId, out var callerObjectId) ? callerObjectId : null) with
+                        Guid.TryParse(userId, out var callerObjectId) ? callerObjectId : null,
+                        // Task 162: the canonical found before the upload, so this is the owner the created row gets.
+                        canonicalDocumentId: preUploadCanonicalId) with
                     {
                         // Task 146 c1-r1 (owner round 13 item 9): the saving user asked for every document this save
                         // creates app-only — recorded as their creator person (carried to the worker with the team).
@@ -1070,6 +1116,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // organization), as a save resolves a record's container; one that yields none refuses here, before any write.
             // Task 155f C2: on the whole Filed path, a secure owner with a container that is not secure refuses here too.
             string derivedContainerId;
+            // Task 162: the regular path's own container decision was a secure record's own container (the copy guard after the
+            // upload does not refuse a secure owner there, as the placement below does not move it).
+            var pickContainerIsSecure = false;
             if (versionTarget is not null)
             {
                 derivedContainerId = versionTarget.DriveId!;
@@ -1093,6 +1142,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             {
                 bool containerIsSecure;
                 (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+                pickContainerIsSecure = containerIsSecure;
 
                 // Task 161 (ISS-048, #3988; uac-r2 2026-12-11, option P): the pick (D3), a Word document save, a standalone
                 // attachment kept on the pick, or a save with no record. The owner was resolved over the document's record AND its
@@ -1101,7 +1151,47 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // permissions are additive-only): the document stays filed to the pick, and is STORED in the secure container of
                 // the communication its owner was derived from, else refused before any write. The owner is the one the created
                 // document gets (an attachments add, whose team may be the .eml's, never reaches here).
-                if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
+                if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure && preUploadCanonicalId is { } canonical)
+                {
+                    // Task 162 (#4105; uac-r2 2026-12-11, option (a)): the secure owner comes with a canonical the caller may Read
+                    // (checked before the upload). The copy stays filed to the pick and is STORED in the canonical ROW's own
+                    // container, read server-side and accepted only as a secure record's own; with a communication C as well,
+                    // C's secure container (task 161) must be the same one. Anything else refuses before any write.
+                    var (canonicalContainerId, canonicalPlacementRefusal) = await ResolveCanonicalSecureContainerAsync(
+                        request, createdDocumentOwner, canonical, cancellationToken);
+                    if (canonicalPlacementRefusal is not null)
+                    {
+                        return canonicalPlacementRefusal;
+                    }
+
+                    if (emailCommunicationId is { } copyCommunication && copyCommunication != Guid.Empty)
+                    {
+                        if (await CallerReadOfCommunicationRefusalAsync(emailCommunicationId, httpContext, cancellationToken)
+                            is { } copyReadRefusal)
+                        {
+                            return copyReadRefusal;
+                        }
+
+                        var (communicationContainerId, communicationRefusal) = await ResolveSecureOwnerContainerAsync(
+                            request, createdDocumentOwner, emailCommunicationId, cancellationToken);
+                        if (communicationRefusal is not null)
+                        {
+                            return communicationRefusal;
+                        }
+
+                        if (!IsSameContainer(communicationContainerId, canonicalContainerId))
+                        {
+                            _logger.LogWarning(
+                                "Office save refused: the copy of canonical {CanonicalId} has a secure owner, and the secure "
+                                + "containers of the canonical and of communication {CommunicationId} differ; nothing was saved.",
+                                canonical, copyCommunication);
+                            return SecureCopyPlacementRefusal();
+                        }
+                    }
+
+                    derivedContainerId = canonicalContainerId!;
+                }
+                else if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
                 {
                     // Task 161 B (uac-r2): C's container is used only for a caller who may Read C, asked as the caller (M5's
                     // primitive), before any write.
@@ -1215,11 +1305,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // Attachment all set it explicitly below.
             string? documentName = null;
             long fileSize = 0;
-            // FR-02 (task 014): on a Document CREATE the sprk_document id must be known BEFORE the bytes are
-            // uploaded, because the stamp goes INTO those bytes. Minted in the Document arm below and handed to
-            // the row create, so the stored file and its record cannot disagree about which document this is.
-            // Null for Email/Attachment and for a version save (which already knows its target row).
-            Guid? preAssignedDocumentId = null;
+            // FR-02 (task 014): preAssignedDocumentId is declared and minted with the create's stamp above (task 162).
 
             try
             {
@@ -1399,18 +1485,23 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             // prompts. Forward-only BY CONSTRUCTION (owner decision 2026-09-04) — this is the
                             // only write, and it acts on bytes the client just sent; nothing already stored is
                             // ever rewritten, so there is no backfill, migration or stamp-on-read to find.
-                            Guid stampTarget;
+                            //
+                            // Task 162: a CREATE was stamped once already, before the owner question (its id minted there), and
+                            // that result is reused here; the Corrupt refusal below stays here, with its job row.
+                            OfficeDocumentStamp.StampResult stamp;
                             if (versionTarget is not null)
                             {
-                                stampTarget = versionTarget.DocumentId;
+                                stamp = OfficeDocumentStamp.Stamp(bytes, versionTarget.DocumentId);
+                            }
+                            else if (documentCreateStamp is not null)
+                            {
+                                stamp = documentCreateStamp;
                             }
                             else
                             {
                                 preAssignedDocumentId = Guid.NewGuid();
-                                stampTarget = preAssignedDocumentId.Value;
+                                stamp = OfficeDocumentStamp.Stamp(bytes, preAssignedDocumentId.Value);
                             }
-
-                            var stamp = OfficeDocumentStamp.Stamp(bytes, stampTarget);
 
                             if (stamp.Outcome == OfficeDocumentStamp.StampOutcome.Corrupt)
                             {
@@ -1633,10 +1724,50 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // was written, did not have it). The create then links exactly that canonical, owned as this answer says — never
                 // re-owned afterwards. An ordinary canonical never moves the copy: it is not the primary. A refusal writes no
                 // document and removes the upload this save made.
+                //
+                // Task 162 (#4105; uac-r2 2026-12-11): the canonical is normally known BEFORE the upload (PreUploadCanonicalAsync)
+                // and placed for (option (a)); this read stays as the backstop. The same canonical proceeds as before. A different
+                // one, or one the step before the upload did not find, is linked only for a caller who may Read it (no Read: the
+                // document is created unlinked, with the owner asked before the upload; undecided: refused), and a secure owner
+                // for it is accepted only in that canonical's own secure container (or a secure pick's), else refused with this
+                // request's own upload removed. The create links exactly the identity checked here: it is always passed.
                 EditableContentIdentity? editableIdentity = null;
                 if (OfficeDocumentPersistence.IsEditableContent(request.ContentType))
                 {
                     editableIdentity = await _documentPersistence.ResolveEditableContentIdentityAsync(driveId, itemId, cancellationToken);
+                    var foundBeforeUpload = preUploadCanonicalId;
+                    if (editableIdentity.CanonicalDocumentId is null && foundBeforeUpload is not null)
+                    {
+                        // The hash glitch (uac-r2): the step before the upload accepted a canonical (Read, container verified), and
+                        // SPE's own hash finds none. The secure container and owner stand; nothing is linked. Ids and a code only.
+                        _logger.LogWarning(
+                            "office_copy_canonical_not_found_after_upload: job {JobId}; the document is created unlinked.", jobId);
+                    }
+
+                    if (editableIdentity.CanonicalDocumentId is { } foundCanonicalId && foundCanonicalId != foundBeforeUpload)
+                    {
+                        var canonicalRead = await CallerReadOfCanonicalAsync(foundCanonicalId, httpContext, cancellationToken);
+                        if (canonicalRead is null)
+                        {
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, foundCanonicalId, jobId, cancellationToken);
+                            jobRecord = jobRecord with
+                            {
+                                Status = JobStatus.Failed,
+                                CurrentPhase = "CopyAccessUndecided",
+                                CompletedAt = DateTimeOffset.UtcNow
+                            };
+                            await _jobs.RecordAsync(jobRecord, "The caller's rights on the content's canonical could not be read", cancellationToken);
+                            return CopyAccessUndecided();
+                        }
+
+                        if (canonicalRead == false)
+                        {
+                            // Never linked to a canonical the caller may not read: an independent document, owned as asked
+                            // before the upload. The hash is still stamped.
+                            editableIdentity = editableIdentity with { CanonicalDocumentId = null };
+                        }
+                    }
+
                     if (editableIdentity.CanonicalDocumentId is { } canonicalId)
                     {
                         var copyOwner = await _ownershipResolver.ResolveOwnerAsync(
@@ -1652,10 +1783,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             cancellationToken);
                         if (!copyOwner.IsOwned)
                         {
-                            if (await _documentPersistence.IsUploadUnreferencedAsync(itemId, canonicalId, cancellationToken))
-                            {
-                                await _storageUploader.DeleteFromSpeAsync(driveId, itemId, cancellationToken);
-                            }
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId, cancellationToken);
 
                             jobRecord = jobRecord with
                             {
@@ -1676,6 +1804,23 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                                     Retryable = false
                                 }
                             };
+                        }
+
+                        // Task 162 (rule 4): a canonical the step before the upload did not accept, whose copy is secure, is kept
+                        // only in a secure container: the pick's own, or that canonical's own (the upload's drive is its row's
+                        // drive and a secure record claims it). Anything else: this request's own upload is removed, no row.
+                        if (canonicalId != foundBeforeUpload && copyOwner.IsSecureOwner && !pickContainerIsSecure
+                            && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
+                        {
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId, cancellationToken);
+                            jobRecord = jobRecord with
+                            {
+                                Status = JobStatus.Failed,
+                                CurrentPhase = "SecureCopyPlacement",
+                                CompletedAt = DateTimeOffset.UtcNow
+                            };
+                            await _jobs.RecordAsync(jobRecord, "A secure copy's container is not its canonical's secure container", cancellationToken);
+                            return SecureCopyPlacementRefusal();
                         }
 
                         owningTeamId = copyOwner.OwningTeamId;
@@ -2312,6 +2457,205 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         }
 
         return null;
+    }
+
+    /// <summary>The entity set M5's caller-rights probe is asked over for a <c>sprk_document</c> (task 162).</summary>
+    private const string DocumentEntitySet = "sprk_documents";
+
+    /// <summary>
+    /// Task 162 (#4105, rules 1–2): the canonical a Document create's bytes copy, found BEFORE the upload by the local
+    /// <c>quickXorHash</c> of exactly those bytes (<see cref="Sprk.Bff.Api.Services.Documents.SpeQuickXorHash"/>) with the content
+    /// dedup's own query (<see cref="Sprk.Bff.Api.Services.Documents.ContentDedupDetector.FindCanonicalForHashAsync"/>), and kept
+    /// only for a caller who may Read it (<see cref="CallerReadOfCanonicalAsync"/>). No Read is no canonical: the save goes on as an
+    /// independent document, and nothing in its answer reveals the canonical. An undecided answer refuses
+    /// (<see cref="CopyAccessUndecided"/>), before any write. A failed lookup is no canonical (the post-upload read is the
+    /// backstop).
+    /// </summary>
+    private async Task<(Guid? CanonicalId, SaveResponse? Refusal)> PreUploadCanonicalAsync(
+        byte[] bytesToUpload, HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var canonical = await _dedupDetector.FindCanonicalForHashAsync(
+            Sprk.Bff.Api.Services.Documents.SpeQuickXorHash.Compute(bytesToUpload), cancellationToken);
+        if (canonical is not { } canonicalId)
+        {
+            return (null, null);
+        }
+
+        return await CallerReadOfCanonicalAsync(canonicalId, httpContext, cancellationToken) switch
+        {
+            null => (null, CopyAccessUndecided()),
+            false => (null, null),
+            true => (canonicalId, null),
+        };
+    }
+
+    /// <summary>
+    /// Task 162 (rule 2): whether the CALLER holds Read on <paramref name="canonicalId"/>, asked under the caller's token with M5's
+    /// primitive (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>)
+    /// over the fixed entity set <c>sprk_documents</c>, as <see cref="CallerReadOfCommunicationRefusalAsync"/> asks about C.
+    /// <see langword="null"/>: undecided (an OBO or transport fault).
+    /// </summary>
+    private async Task<bool?> CallerReadOfCanonicalAsync(
+        Guid canonicalId, HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        var rights = await _callerAccess.GetCallerRightsForRecordsOrUnknownAsync(
+            TokenHelper.ExtractBearerTokenOrNull(httpContext), [(DocumentEntitySet, canonicalId)], cancellationToken);
+        var held = rights.Count > 0 ? rights[0] : null;
+        if (held is null)
+        {
+            _logger.LogWarning(
+                "Office save: the caller's rights on canonical document {CanonicalId} could not be read.", canonicalId);
+            return null;
+        }
+
+        if (!held.Value.HasFlag(AccessRights.Read))
+        {
+            _logger.LogInformation(
+                "Office save: the caller may not read canonical document {CanonicalId}; the content is saved as an independent "
+                + "document, not linked to it.", canonicalId);
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Task 162 (rule 3, option (a)): the container a secure-owned copy of <paramref name="canonicalId"/> is stored in when the
+    /// pick's container is not secure: the canonical ROW's own <c>sprk_graphdriveid</c>, read server-side
+    /// (<see cref="OfficeDocumentPersistence.ResolveVersionTargetAsync"/>), accepted only when a secure record claims it
+    /// (<see cref="RecordContainerResolver.ResolveOwningRecordAsync"/>). No drive, no secure claimant, or a fault refuses with
+    /// <see cref="SecureCopyPlacementRefusal"/>, before any write.
+    /// </summary>
+    private async Task<(string? ContainerId, SaveResponse? Refusal)> ResolveCanonicalSecureContainerAsync(
+        SaveRequest request,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner,
+        Guid canonicalId,
+        CancellationToken cancellationToken)
+    {
+        var container = await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken);
+        if (container is not null)
+        {
+            _logger.LogInformation(
+                "Office save: the copy of canonical {CanonicalId} has a secure owner (team {OwningTeamId}); stored in the canonical's "
+                + "secure container, filed to record {RecordId} as picked.",
+                canonicalId, owner.OwningTeamId, request.TargetEntity?.EntityId);
+            return (container, null);
+        }
+
+        _logger.LogWarning(
+            "Office save refused: the copy of canonical {CanonicalId} has a secure owner (team {OwningTeamId}), the container for "
+            + "record {RecordId} is not a secure record's own, and the canonical's container is not verified as one; nothing was saved.",
+            canonicalId, owner.OwningTeamId, request.TargetEntity?.EntityId);
+        return (null, SecureCopyPlacementRefusal());
+    }
+
+    /// <summary>Task 162 (rule 4): the upload's drive is <paramref name="canonicalId"/>'s own verified secure container.</summary>
+    private async Task<bool> IsCanonicalsSecureContainerAsync(Guid canonicalId, string driveId, CancellationToken cancellationToken)
+        => IsSameContainer(await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken), driveId);
+
+    /// <summary>
+    /// Task 162: the canonical row's own drive when a secure record claims it; <see langword="null"/> for no row, no drive, no
+    /// secure claimant, or a fault (never thrown: the callers refuse).
+    /// </summary>
+    private async Task<string?> CanonicalsSecureContainerOrNullAsync(Guid canonicalId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var canonicalRow = await _documentPersistence.ResolveVersionTargetAsync(canonicalId, cancellationToken);
+            var drive = canonicalRow?.DriveId?.Trim();
+            if (string.IsNullOrWhiteSpace(drive))
+            {
+                return null;
+            }
+
+            var claimant = await _containerResolver.ResolveOwningRecordAsync(drive, cancellationToken);
+            return claimant is null ? null : drive;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Office save: the container of canonical document {CanonicalId} could not be verified.", canonicalId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Task 162: two container ids name the same container (trimmed, exact), the comparison
+    /// <see cref="RecordContainerResolver"/> makes; a blank one never matches.
+    /// </summary>
+    internal static bool IsSameContainer(string? left, string? right)
+        => !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right)
+           && string.Equals(left.Trim(), right.Trim(), StringComparison.Ordinal);
+
+    /// <summary>
+    /// Task 162 (rule 5): removes THIS request's own upload of content that matches a canonical whose copy could not be kept, only
+    /// when no document points at the item (<see cref="OfficeDocumentPersistence.IsUploadUnreferencedAsync"/>). The delete moves the
+    /// item to its container's recycle bin, so every such delete raises an error-level alert (ids and a stable code only) for a
+    /// manual purge.
+    /// </summary>
+    private async Task DeleteOwnCopyUploadAsync(
+        string driveId, string itemId, Guid canonicalId, Guid jobId, CancellationToken cancellationToken)
+    {
+        if (!await _documentPersistence.IsUploadUnreferencedAsync(itemId, canonicalId, cancellationToken))
+        {
+            return;
+        }
+
+        await _storageUploader.DeleteFromSpeAsync(driveId, itemId, cancellationToken);
+        _logger.LogError(
+            "office_copy_upload_in_recycle_bin: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}.",
+            jobId, driveId, itemId, canonicalId);
+    }
+
+    /// <summary>
+    /// Task 162: the refusal for a secure-owned copy whose secure container cannot be determined (OFFICE_014, not retryable). The
+    /// same words as task 161's placement refusal; it names no record.
+    /// </summary>
+    private static SaveResponse SecureCopyPlacementRefusal() => new()
+    {
+        Success = false,
+        Error = new SaveError
+        {
+            Code = OfficeErrorCodes.DataverseError,
+            Message = "This item has to be stored with a secure record, and where to store it could not be determined, so it was "
+                      + "not saved.",
+            Retryable = false,
+        },
+    };
+
+    /// <summary>
+    /// Task 162 (rule 2): M5's undecided refusal (OFFICE_014, retryable; <see cref="EmailFilingUndecided"/>'s code and flag) for
+    /// a copy whose canonical's rights could not be read. Its words name nothing and do not say what the content matches.
+    /// </summary>
+    private static SaveResponse CopyAccessUndecided() => new()
+    {
+        Success = false,
+        Error = new SaveError
+        {
+            Code = OfficeErrorCodes.DataverseError,
+            Message = "This save could not be completed right now, so nothing was saved. Try again.",
+            Retryable = true,
+        },
+    };
+
+    /// <summary>
+    /// Task 162: a Document save's decoded content, or <see langword="null"/> when it is absent or not Base64 (the Document arm
+    /// then refuses as before, after its job row).
+    /// </summary>
+    private static byte[]? DecodeDocumentContentOrNull(DocumentMetadata? document)
+    {
+        if (document is null || string.IsNullOrEmpty(document.ContentBase64))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Convert.FromBase64String(document.ContentBase64);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

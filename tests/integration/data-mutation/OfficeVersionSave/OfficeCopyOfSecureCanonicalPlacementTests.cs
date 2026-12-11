@@ -1,0 +1,385 @@
+// KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
+//   - Category: `data-mutation`
+//   - Path:     `tests/integration/data-mutation/OfficeVersionSave/**`
+//   - Justification: spaarkeai-word-add-in-r1 task 162 (#4105; uac-r2 2026-12-11, option (a)) — an editable copy of a SECURE
+//     document is stored in its canonical's secure container (filed to the pick, owned Secure), or refused before any write; a
+//     caller who may not read the canonical gets an independent document that reveals nothing of it. SPE permissions are
+//     additive-only, so a secure-owned copy in a shared container cannot be undone. Closed test set:
+//     projects/spaarkeai-word-add-in-r1/notes/162-notes.md.
+
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Models.Office;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Documents;
+using Sprk.Bff.Api.Services.Office;
+using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
+
+/// <summary>
+/// Task 162 over the shared Office version-save host: the REAL route, <c>OfficeService</c>, content dedup, container resolver and
+/// persistence. The pick is a matter that is not secure (the configured default container); the canonical's container is claimed
+/// by a secure project when a test says so (<see cref="OfficeVersionSaveWorld.AnswersSecureContainerClaimants"/>). The owner is
+/// the host's ownership double; the caller's rights on the canonical are the world's caller-rights facts.
+/// </summary>
+/// <remarks>
+/// <para><b>Hashes.</b> Under <see cref="OfficeVersionSaveWorld.UsesSpeQuickXorHash"/> the world's SPE hash is the real
+/// <c>quickXorHash</c>, so the lookups before and after the upload find the same canonical. Without it (the default), the SPE hash
+/// is a stand-in the local hash never equals: a canonical seeded with the stand-in is found only AFTER the upload, and one seeded
+/// with the real hash only BEFORE it.</para>
+/// <para><b>Host.</b> <see cref="OfficeCopyOfSecureCanonicalHost"/>: the shared host plus a log capture, for the recycle-bin
+/// alert and the hash-glitch code (ids and a stable code only). One host for the class.</para>
+/// </remarks>
+[Trait("status", "task-162-word-add-in-r1")]
+public sealed class OfficeCopyOfSecureCanonicalPlacementTests
+    : SharedHostTest<OfficeCopyOfSecureCanonicalHost>, IClassFixture<OfficeCopyOfSecureCanonicalHost>
+{
+    public OfficeCopyOfSecureCanonicalPlacementTests(OfficeCopyOfSecureCanonicalHost fixture)
+        : base(fixture)
+    {
+    }
+
+    /// <summary>EmailProcessing:DefaultContainerId of the Office test host: the pick's (a matter that is not secure) container.</summary>
+    private const string PickContainer = "b!test-office-save-drive";
+    private const string CanonicalDrive = "b!secure-canonical-162";
+    private const string CanonicalFileName = "Original.txt";
+    private const string CopyFileName = "Copy.txt";
+    private static readonly byte[] Content = Encoding.UTF8.GetBytes("Plain notes the stamper passes through unchanged (task 162).");
+    private static readonly Guid SecureProject = Guid.Parse("16200000-0000-4000-8000-0000000000a1");
+    private static readonly Guid SecureTeam = Guid.Parse("16200000-0000-4000-8000-0000000000f5");
+
+    // ── Must fire: option (a), the copy is stored in the canonical's secure container ─────────────────────────────────────────
+
+    [Fact]
+    public async Task ASecureCanonical_TheCallerMayReadIt_TheCopyIsStoredInTheCanonicalsSecureContainer_OwnedSecure_Linked_FiledToThePick()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        var save = OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content);
+
+        var response = await PostAsync(save);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(CanonicalDrive, "the canonical's own secure container").And.NotBe(PickContainer);
+        created.OwningTeamId.Should().Be(SecureTeam);
+        created.Association!.RecordId.Should().Be(save.TargetEntity!.EntityId, "filed to the pick");
+        var copy = world.Documents.Values.Single(r => r.Id != canonicalId);
+        copy.DriveId.Should().Be(CanonicalDrive, "the upload's drive is the canonical's");
+        copy.CanonicalDocumentId.Should().Be(canonicalId, "linked to its canonical");
+        OfficeVersionSaveWorld.PayloadValue(world.FinalizationPayloads.Should().ContainSingle().Subject, "ContainerId")
+            .Should().Be(CanonicalDrive, "the job's payload carries the same container");
+    }
+
+    // ── Must fire: the canonical's container cannot be verified → OFFICE_014, not retryable, nothing written ──────────────────
+
+    [Fact]
+    public async Task ASecureCanonical_WithNoDrive_IsRefusedOffice014_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content, withPointers: false);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBePlacementRefusalAsync(world, refused, canonicalId);
+    }
+
+    [Fact]
+    public async Task ASecureCanonical_WhoseDriveNoSecureRecordClaims_IsRefusedOffice014_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: false);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBePlacementRefusalAsync(world, refused, canonicalId);
+    }
+
+    /// <summary>
+    /// The third case (a communication C whose secure container is not the canonical's). Not reachable through the route: copies are
+    /// Document saves, which resolve no communication (<c>OfficeDocumentPersistence.ResolveEmailCommunicationAsync</c>). The
+    /// comparison the placement refuses on is pinned here; the refusal it leads to is the one the two cases above assert.
+    /// </summary>
+    [Theory]
+    [InlineData("b!c-secure", "b!canonical-secure", false)]
+    [InlineData("", "b!canonical-secure", false)]
+    [InlineData(null, "b!canonical-secure", false)]
+    [InlineData(" b!same ", "b!same", true)]
+    public void CAndTheCanonical_DisagreeingSecureContainers_AreNotTheSameContainer(string? communication, string canonical, bool same)
+    {
+        OfficeService.IsSameContainer(communication, canonical).Should().Be(same);
+    }
+
+    // ── Must fire: a caller who may not read the canonical gets an independent document that reveals nothing ─────────────────
+
+    [Fact]
+    public async Task ASecureCanonical_TheCallerMayNotReadIt_IsAnIndependentDocument_Unlinked_InThePicksContainer_OrdinaryOwner_SameAnswerAsANonCopy()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, AccessRights.Write | AccessRights.AppendTo);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var copyResponse = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+        var copyText = await copyResponse.Content.ReadAsStringAsync();
+
+        copyResponse.StatusCode.Should().Be(HttpStatusCode.Accepted, copyText);
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(PickContainer);
+        created.OwningTeamId.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
+        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().BeNull("never linked");
+        Fixture.Ownership.Requests.Should().NotContain(c => c.SecureOnlyParents.Any(p => p.RecordId == canonicalId),
+            "the owner is never asked with a canonical the caller may not read");
+        copyText.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+
+        var nonCopyResponse = await PostAsync(
+            OfficeVersionSaveWorld.NewDocumentSave("Other.txt", Encoding.UTF8.GetBytes("Unrelated notes (task 162).")));
+        var nonCopyText = await nonCopyResponse.Content.ReadAsStringAsync();
+        nonCopyResponse.StatusCode.Should().Be(copyResponse.StatusCode, nonCopyText);
+        WithoutJobIdentity(copyText).Should().Be(WithoutJobIdentity(nonCopyText), "the answer is a non-copy's answer");
+    }
+
+    // ── Must fire: an undecided rights answer refuses, retryable, before any write ───────────────────────────────────────────
+
+    [Fact]
+    public async Task ACanonical_TheCallersRightsCannotBeRead_IsRefusedRetryable_NamingNothing_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, null); // no answer: an OBO or transport fault
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        var text = await refused.Content.ReadAsStringAsync();
+        refused.IsSuccessStatusCode.Should().BeFalse(text);
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("M5's undecided refusal: a retry may succeed");
+        text.Should().NotContainEquivalentOf("secure");
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        ShouldHaveWrittenNothing(world);
+    }
+
+    // ── Must fire: the post-upload read never links to a canonical the caller may not read ───────────────────────────────────
+
+    [Fact]
+    public async Task NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallerMayNotReadIt_IsNotLinked_OrdinaryOwner()
+    {
+        var world = NewWorld(realHash: false, claimed: false); // the stand-in hash: found only after the upload
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, AccessRights.None);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.OwningTeamId.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId, "the owner asked before the upload");
+        created.ContainerId.Should().Be(PickContainer);
+        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().BeNull("never linked");
+        Fixture.Ownership.Requests.Should().NotContain(c => c.SecureOnlyParents.Any(p => p.RecordId == canonicalId));
+        world.DeletedItemIds.Should().BeEmpty();
+    }
+
+    // ── Must fire: a secure canonical found only after the upload, not in its secure container → own upload removed, OFFICE_014 ─
+
+    [Fact]
+    public async Task NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallerMayReadIt_OwnUploadRemoved_RefusedOffice014_NoRow_Alerted()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        var text = await refused.Content.ReadAsStringAsync();
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014", text);
+        body["retryable"]!.GetValue<bool>().Should().BeFalse();
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        world.DocumentCreates.Should().Be(0, "no document row");
+        world.FinalizationPayloads.Should().BeEmpty();
+        var deleted = world.DeletedItemIds.Should().ContainSingle("only this request's own upload").Subject;
+        deleted.Should().NotBe(canonicalItemId);
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
+        world.SpeItems.Values.Should().NotContain(i => i.Name == CopyFileName, "the upload is gone");
+        Fixture.Logs.Should().ContainSingle(l => l.Level == LogLevel.Error && l.Message.StartsWith("office_copy_upload_in_recycle_bin"))
+            .Which.Message.Should().Contain(PickContainer).And.Contain(deleted, "the alert names this request's own drive and item");
+    }
+
+    // ── Must fire: the hash glitch — accepted before the upload, not found after it ───────────────────────────────────────────
+
+    [Fact]
+    public async Task ACanonicalAcceptedBeforeTheUpload_NotFoundAfterIt_KeepsTheSecureContainerAndOwner_LinksNothing_LogsTheCode()
+    {
+        var world = NewWorld(realHash: false, claimed: true);
+        // The real hash on the row (found before the upload); the world's SPE hash is the stand-in (none found after it).
+        var (canonicalId, _) = world.SeedDocument(
+            CanonicalDrive, CanonicalFileName, Content, linkedHash: SpeQuickXorHash.Compute(Content));
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(CanonicalDrive);
+        created.OwningTeamId.Should().Be(SecureTeam);
+        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().BeNull("nothing is linked");
+        Fixture.Logs.Should().Contain(l => l.Message.StartsWith("office_copy_canonical_not_found_after_upload"));
+        world.DeletedItemIds.Should().BeEmpty();
+    }
+
+    // ── Must not fire ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ACopyOfANonSecureCanonical_SavesAsToday_Linked_InThePicksContainer_TodaysOwner()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(PickContainer);
+        created.OwningTeamId.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
+        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().Be(canonicalId);
+        world.DocumentReads.Should().NotContain(canonicalId.ToString("D"), "an ordinary canonical's row is never read for placement");
+        world.DeletedItemIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AStampedWordCreate_RunsNoLookupBeforeTheUpload()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var docx = MinimalDocx.Create("Task 162 stamped create");
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", docx));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var uploaded = world.SpeItems.Values.Should().ContainSingle().Subject.Versions.Single();
+        OfficeDocumentStamp.TryReadStamp(uploaded).Should().NotBeNull("the bytes were stamped");
+        world.CanonicalHashQueries.Should().ContainSingle("only the identity read after the upload; none before it")
+            .Which.Should().Be(SpeQuickXorHash.Compute(uploaded));
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private OfficeVersionSaveWorld NewWorld(bool realHash, bool claimed)
+    {
+        var world = Fixture.UseNewWorld();
+        world.UsesSpeQuickXorHash = realHash;
+        world.AnswersSecureContainerClaimants = true;
+        if (claimed)
+        {
+            world.SecureRecords[("sprk_project", SecureProject)] = CanonicalDrive;
+        }
+
+        return world;
+    }
+
+    /// <summary>A copy of the canonical is Secure: the owner is the Secure team whenever the canonical is a Secure-only parent.</summary>
+    private void SecureWhenTheCanonicalIsAParent(Guid canonicalId) =>
+        Fixture.Ownership.AnswerFor = context =>
+            context.SecureOnlyParents.Any(p => p.RecordId == canonicalId)
+                ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
+                : null;
+
+    private Task<HttpResponseMessage> PostAsync(SaveRequest save) =>
+        Fixture.CreateClient().PostAsJsonAsync("/api/office/save", save);
+
+    private static async Task ShouldBePlacementRefusalAsync(OfficeVersionSaveWorld world, HttpResponseMessage refused, Guid canonicalId)
+    {
+        var text = await refused.Content.ReadAsStringAsync();
+        refused.IsSuccessStatusCode.Should().BeFalse(text);
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeFalse("the destination cannot be made secure; a retry does not change it");
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(SecureProject.ToString())
+            .And.NotContain(CanonicalDrive).And.NotContain(SecureTeam.ToString());
+        ShouldHaveWrittenNothing(world);
+    }
+
+    /// <summary>No job row, no SPE upload, no document, no finalization message, no delete.</summary>
+    private static void ShouldHaveWrittenNothing(OfficeVersionSaveWorld world)
+    {
+        world.ShouldHaveWrittenNothing();
+        world.CreatedDocumentRequests.Should().BeEmpty();
+        world.DeletedItemIds.Should().BeEmpty();
+    }
+
+    /// <summary>The answer with the job's own id and URLs removed (they differ between any two saves).</summary>
+    private static string WithoutJobIdentity(string json)
+    {
+        var node = JsonNode.Parse(json)!.AsObject();
+        foreach (var name in node.Select(p => p.Key).Where(k =>
+                     k.Equals("jobId", StringComparison.OrdinalIgnoreCase)
+                     || k.Equals("statusUrl", StringComparison.OrdinalIgnoreCase)
+                     || k.Equals("streamUrl", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            node.Remove(name);
+        }
+
+        return node.ToJsonString();
+    }
+}
+
+/// <summary>
+/// Task 162: the shared Office version-save host (<see cref="OfficeVersionSaveTestWebAppFactory"/>, shared-host mode) with a log
+/// capture, emptied before every test, so the copy guard's alert and hash-glitch code are observable. One host per class.
+/// </summary>
+public sealed class OfficeCopyOfSecureCanonicalHost : OfficeVersionSaveTestWebAppFactory
+{
+    private readonly ConcurrentQueue<(LogLevel Level, string Message)> _logs = new();
+
+    public OfficeCopyOfSecureCanonicalHost()
+    {
+        SharedHost.Register(() => _logs.Clear());
+    }
+
+    /// <summary>What <c>OfficeService</c> logged during the current test.</summary>
+    public IReadOnlyList<(LogLevel Level, string Message)> Logs => _logs.ToArray();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(logging => logging.AddProvider(new CaptureProvider(_logs)));
+    }
+
+    private sealed class CaptureProvider(ConcurrentQueue<(LogLevel Level, string Message)> sink) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(OfficeService).FullName ? new CaptureLogger(sink) : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class CaptureLogger(ConcurrentQueue<(LogLevel Level, string Message)> sink) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => sink.Enqueue((logLevel, formatter(state, exception)));
+    }
+}

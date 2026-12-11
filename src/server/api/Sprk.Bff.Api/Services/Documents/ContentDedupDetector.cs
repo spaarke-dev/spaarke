@@ -124,6 +124,29 @@ public class ContentDedupDetector
         }
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162 (#4105): the current CANONICAL <c>sprk_document</c> for a content hash the caller
+    /// computed itself (<see cref="SpeQuickXorHash.Compute"/> over the exact bytes it is about to upload), with the same query as
+    /// <see cref="ResolveContentIdentityAsync"/> (hash-linked copies excluded). Lets a save learn the canonical BEFORE it uploads.
+    /// Never throws (NFR-04): a blank hash or a failed lookup answers <see langword="null"/> (no canonical). <c>virtual</c> for
+    /// substitution at the module boundary in tests.
+    /// </summary>
+    public virtual async Task<Guid?> FindCanonicalForHashAsync(string? hash, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(hash))
+            return null;
+
+        try
+        {
+            return await FindCanonicalByHashAsync(hash, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Content-dedup lookup by a computed hash failed (non-fatal); no canonical is used.");
+            return null;
+        }
+    }
+
     private async Task<Guid?> FindCanonicalByHashAsync(string hash, CancellationToken ct)
     {
         var query = new QueryExpression("sprk_document")
