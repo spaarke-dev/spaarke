@@ -4,7 +4,7 @@
 // P3 (H11c) — L2's reader of config/billing-admin-role-grants.json, THE definition of the "Spaarke Billing Administrator"
 // role's grants, of Spaarke Core User's per-environment O-6 Reads and of the sprk_ruleset Read that Core and Basic User lose
 // (D-185). The file is linked into this assembly as an embedded resource (never copied), so H11c applies exactly what
-// scripts/Deploy-EbillingBillingAdminRole.ps1 applies (BillingAdminRoleGrantsTests.TheEmbeddedFile_IsTheRepositoryFile).
+// scripts/Deploy-EbillingBillingAdminRole.ps1 applies (BillingAdminRoleEmbeddedFilesTests.TheEmbeddedGrants_AreTheRepositoryFile_ByteForByte).
 //
 // RULES: the script's own (Get-GrantsValue / Get-GrantsRows): every field present and non-empty; role.id a GUID; verbs one
 // of the eight, depths one of the four; placementCheckTables has at least one 'procedure' table, exactly one 'storedFile'

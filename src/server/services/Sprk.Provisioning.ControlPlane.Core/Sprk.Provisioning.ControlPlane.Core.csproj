@@ -322,8 +322,8 @@
     <!-- P3 (H11c): config/billing-admin-role-grants.json is THE definition of the Billing Administrator role's grants, the
          Core User O-6 Reads and the D-185 sprk_ruleset Read strip — the file scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1
          reads. config/bff-required-ancestors.json names the commits a deployed BFF must contain (uac-r2 ruling 5; the
-         publish workflow reads it too). Both linked from the repository root (never copied); BillingAdminRoleGrantsTests and
-         BffRequiredAncestorsConfigTests check the embedded bytes equal the repository files. -->
+         publish workflow reads it too). Both linked from the repository root (never copied); BillingAdminRoleEmbeddedFilesTests
+         checks the embedded bytes equal the repository files. -->
     <EmbeddedResource Include="..\..\..\..\config\billing-admin-role-grants.json"
                        Link="Handlers\BillingAdminRole\billing-admin-role-grants.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole.BillingAdminRoleGrants.json</LogicalName>

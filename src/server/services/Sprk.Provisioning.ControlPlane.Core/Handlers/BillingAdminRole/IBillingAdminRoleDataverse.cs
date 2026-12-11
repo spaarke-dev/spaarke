@@ -8,7 +8,7 @@
 //
 // DELIBERATELY ABSENT: any member that creates a role, a team or a business unit, or edits solution membership. L2 never
 // creates the Billing Administrator role (P3 build decision 5: it arrives with the managed SpaarkeMaster import, H6); the
-// type is the guard (BillingAdminRoleSourceGuardTests checks the folder names no such call either).
+// type is the guard (BillingAdminRoleEmbeddedFilesTests.TheRoleStepsSeam_HasNoCreateMember; TheRoleStepsSource_NamesNoCreateCall checks the folder names no such call either).
 // Failures throw SecureRecordSetupDataverseException (Auth / RateLimited / Other), as H7b's seam does.
 // -----------------------------------------------------------------------------
 

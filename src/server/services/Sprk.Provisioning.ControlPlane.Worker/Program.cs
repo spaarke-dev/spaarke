@@ -22,8 +22,9 @@
 //   Service Bus fleet queue.
 //
 // HANDLER REGISTRATIONS PRESERVED (task 100 folder-move / DS-3 § 7 timing):
-//   All 20 IProvisioningHandler registrations (H0, H0.5, H1, H2a, H2b, H3,
-//   H4, H5, H6, H7, H8, H10, H11, H12a, H12b, H12c, H13, H14) + their
+//   All 24 IProvisioningHandler registrations (HandlerIds.Dispatchable: H0,
+//   H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11,
+//   H11b, H11c, H12a, H12b, H12c, H13, H14) + their
 //   collaborator seams + the reconciler + crash-recovery + customer-run
 //   guard + rollback module registrations moved verbatim from the pre-split
 //   Sprk.Provisioning.ControlPlane/Program.cs. Every ADR-tension citation +

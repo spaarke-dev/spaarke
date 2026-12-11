@@ -5,7 +5,7 @@
 // must contain. publish-bff-artifact.yml reads the same file and writes the manifest's requiredAncestors map; H9 saves that
 // map (InterStepState.BffRequiredAncestors). H11c compares the map's entry with THIS file's sha, so a map computed against
 // a different commit than the one L2 expects never passes. Linked into this assembly as an embedded resource (never
-// copied); BffRequiredAncestorsConfigTests.TheEmbeddedFile_IsTheRepositoryFile pins it.
+// copied); BillingAdminRoleEmbeddedFilesTests.TheEmbeddedRequiredAncestors_AreTheRepositoryFile_ByteForByte pins it.
 // -----------------------------------------------------------------------------
 
 using System.Text.Json;
