@@ -51,8 +51,8 @@ Every lookup is RemoveLink, shows no entry in the target's Related menu (`DoNotD
 
 | Control | Setting | Where it is applied |
 |---|---|---|
-| Table privileges | Create, Write, Delete, Append, Assign and Share: the BFF application user only. **Docketing administrator role: Read at Organization depth (`prvReadsprk_rulesimulation`) and nothing else.** No other role, no end user, gets Create / Write / Delete. | Task 700 (the security role change; not in the script) |
-| Owner | UserOwned. The BFF resolves the owner with `IRecordOwnershipResolver.ResolveOwnerAsync` with **no parents** (the standard owner, invariant I-6). A refused resolution writes nothing. | Task 414 |
+| Table privileges | Create, Write, Delete, Append, Assign and Share: the BFF application user only. **No security role holds Read above Basic** (no Business Unit, Deep or Organization Read; task 413 D6, uac-r2 2026-12-11, which replaces the earlier Docketing administrator Organization-depth Read). The only Read is the restricted-content owner team's own role, at Basic (`config/restricted-content-owner-role.json`, `prvReadsprk_RuleSimulation`), so Dataverse accepts the team as the owner. The BFF is the only reader and filters per reader (the read route is a later slice). | Task 700 (applies the table); `scripts/Set-CustomerOwnerTeams.ps1` (the team's role, after the table exists). Enforced by `RuleSimulationReadDepthGuardTests` and `RestrictedContentOwnerRoleGuardTests`. |
+| Owner | UserOwned. **The customer's restricted-content owner team** (`Spaarke Restricted Content Owners`, memberless) in the customer's top business unit above the BFF application user's OWN business unit, for a person-started and a job-started change set alike, and for its report Stored File too (`RecordOwnershipContext.ForRulesChangeSet`, task 413a-2b, D6). Never the requester's team, the application user or a default team. Fail closed: no customer unit, the Secure Record unit, or a team that is missing, ambiguous or has a member refuses (`record_owner_restricted_content_team_unresolved`) and writes nothing. | Task 413a-2b (`ChangeSetStore`; callers pinned by `RulesChangeSetOwnerCallerGuardTests`) |
 | Writer-only in code | `RecordTableRules` registers the table with `GenericCreateRefused` and every column except `sprk_name` in `WriterOnlyColumns`, so the generic create path, `noClientRegistryCreate.test.ts` and the data-onboarding bulk writer all refuse it. | Task 414 |
 | Field security | None on this table (see Fields). | n/a |
 | Not in | The owner census `ChildTables`, `SecureChildLineage`, `RecordFamilyEdges` and `secure-record-owner-role.json`; nothing in access inheritance. It is not a secure-family table (uac-r2 review, 2026-12-08). | n/a |
@@ -85,7 +85,7 @@ Not part of task 303; listed so none is missed. Each needs the two new purposes 
 - `Services/Finance/Files/StoredFileContracts.cs`: `StoredFileParentKind`, `TableOf`, `EntitySetOf`, `ParentLookups`, `ContainerOf`.
 - `StoredFileReconcileJob`: its column set and `ContainerOfTable`.
 - The stored-file contract and reconcile tests; container changes in bicep, the role script and the tests (a dev provisioning step needing the owner's OK).
-- Writes only through `StoredFileService`, with the approving user as the acting user; readers need Read on the parent; the Servable wait applies as for every purpose.
+- Writes only through `StoredFileService`, with the approving user as the acting user; readers need Read on the parent; the Servable wait applies as for every purpose. A recalculation report (purpose Rules simulation report) is written through `CreateRulesChangeSetReportFileAsync` and owned like its row (D6, task 413a-2b); the person who started it is only recorded.
 
 ## Deviation from the approved column list
 
@@ -124,7 +124,7 @@ What the schema cannot say is checked by the settings service and stated in the 
 | To | What |
 |---|---|
 | Task 418 (settings service and seeding) | The body shape above; seed `default-settings.json` as version 1 of `DK-SETTINGS`; own `sprk_currentversion` and `sprk_inforceto`; the precedence order of `ruleApplicability` entries is yours (Helios review R14). |
-| Task 700 (live apply) | Run the script `-PlanOnly`, then `-WhatIf`, then `-Apply -IncludeStoredFile` twice (the second must create nothing), then `-Verify -IncludeStoredFile`. Apply the security role change: Docketing administrator Organization-depth Read on `sprk_rulesimulation`, no Create / Write / Delete for any user. Insert 100000005 and 100000006 before the ebilling script is run again. Each live step needs the owner's yes. |
-| Tasks 414, 413 | `RecordTableRules` writer-only registration, `CitationLookups`, owner resolution with no parents, the secure-matter exclusion (conditions a and b), the `Recalculation` kind. |
+| Task 700 (live apply) | Run the script `-PlanOnly`, then `-WhatIf`, then `-Apply -IncludeStoredFile` twice (the second must create nothing), then `-Verify -IncludeStoredFile`. No role gets Read above Basic on `sprk_rulesimulation` (D6), and no Create / Write / Delete for any user; after the table exists, run `scripts/Set-CustomerOwnerTeams.ps1` for each customer unit so the restricted-content owner role gains `prvReadsprk_RuleSimulation` at Basic (the script refuses on an environment without the table). Insert 100000005 and 100000006 before the ebilling script is run again. Each live step needs the owner's yes. |
+| Tasks 414, 413 | `RecordTableRules` writer-only registration, `CitationLookups`, the change-set owner (D6: the customer's restricted-content owner team, 413a-2b), the secure-matter exclusion (conditions a and b), the `Recalculation` kind. |
 | Tasks 201, 210 | The stored-file C# sites above. |
 | Task 302 | The `sprk_storedfile.sprk_ruleset` lookup and both purposes are created by the 303 script, not by 302; 302 must not duplicate them. |

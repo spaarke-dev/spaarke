@@ -1134,6 +1134,64 @@ public sealed class StoredFileServiceTests
         rig.OwnerContexts.Should().ContainSingle().Which.OfficialRulesRelease.Should().BeFalse();
     }
 
+    private static StoredFileRowSpec ChangeSetReportSpec() =>
+        Spec(purpose: StoredFilePurpose.RulesSimulationReport, parent: new StoredFileParent(StoredFileParentKind.RuleSimulation, Guid.NewGuid()))
+            with
+        { ContentType = "application/json", Name = "recalculation.json" };
+
+    [Fact(DisplayName = "413a-2b (D6): a change-set report is asked the change-set question (no parent, no caller), never its own; the requester is only recorded")]
+    public async Task CreateRulesChangeSetReportFile_AsksTheChangeSetQuestion()
+    {
+        var rig = new StoredFileRig();
+        var requester = Guid.NewGuid();
+
+        var result = await rig.Service.CreateRulesChangeSetReportFileAsync(ChangeSetReportSpec(), new MemoryStream(Pdf), requester, CancellationToken.None);
+
+        result.IsCreated.Should().BeTrue();
+        var question = rig.OwnerContexts.Should().ContainSingle().Subject;
+        question.RulesChangeSet.Should().BeTrue();
+        question.OfficialRulesRelease.Should().BeFalse();
+        question.ChildEntityLogicalName.Should().Be("sprk_storedfile");
+        question.Parents.Should().BeEmpty();
+        question.CallerSystemUserId.Should().BeNull("the requester's business unit decides nothing (D6)");
+        question.CallerObjectId.Should().BeNull();
+        question.RequestedBy!.SystemUserId.Should().Be(requester);
+    }
+
+    [Fact(DisplayName = "413a-2b (D6, must not fire): any other file is refused before any read or write")]
+    public async Task CreateRulesChangeSetReportFile_RefusesEveryOtherFile()
+    {
+        var report = ChangeSetReportSpec();
+        var others = new[]
+        {
+            Spec(purpose: StoredFilePurpose.InvoiceSupportingFile),
+            report with { Purpose = StoredFilePurpose.RulesReleaseBundle },
+            report with { Parent = new StoredFileParent(StoredFileParentKind.RuleSet, Guid.NewGuid()) },
+            report with { FirmVisible = true },
+            report with { SourceDocumentId = Guid.NewGuid() },
+        };
+
+        foreach (var spec in others)
+        {
+            var rig = new StoredFileRig();
+            var result = await rig.Service.CreateRulesChangeSetReportFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+            result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+            rig.OwnerContexts.Should().BeEmpty();
+            rig.Gateway.StorageCalls.Should().Be(0);
+            rig.Dataverse.Writes.Should().Be(0);
+        }
+    }
+
+    [Fact(DisplayName = "413a-2b (D6, must not fire): a change-set report through the generic create keeps the row's own question")]
+    public async Task CreateForApp_RulesSimulationReport_KeepsItsOwnQuestion()
+    {
+        var rig = new StoredFileRig();
+
+        await rig.Service.CreateForAppAsync(ChangeSetReportSpec(), new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        rig.OwnerContexts.Should().ContainSingle().Which.RulesChangeSet.Should().BeFalse();
+    }
+
     // =============================================================================================================================
     // Job read
     // =============================================================================================================================

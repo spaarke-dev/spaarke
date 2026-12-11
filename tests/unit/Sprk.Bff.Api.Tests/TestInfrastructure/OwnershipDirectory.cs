@@ -174,6 +174,13 @@ internal sealed class OwnershipDirectory
                 AfterWrite?.Invoke(this, fields);
                 return Task.CompletedTask;
             });
+        // 413a-2b: WhoAmI on the app-only connection — the application user (none set: thrown, as an unknown identity is).
+        entities
+            .Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>()))
+            .Returns((CancellationToken _) =>
+                (fault ?? QueryFault) is { } identityFault ? Task.FromException<Guid>(identityFault)
+                : ApplicationUserId is { } appUser ? Task.FromResult(appUser)
+                : Task.FromException<Guid>(new InvalidOperationException("Test: WhoAmI named no user (no ApplicationUserId set).")));
         entities
             .Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string entity, Guid id, string[] _, CancellationToken _) =>
@@ -511,6 +518,9 @@ internal sealed class OwnershipDirectory
 
     /// <summary>uac-r2 191c: <c>ExternalAccess:CustomerBusinessUnitId</c> as the resolver reads it (null: unset).</summary>
     public string? CustomerBusinessUnitSetting { get; set; }
+
+    /// <summary>413a-2b: the systemuserid WhoAmI answers on the app-only connection (the BFF application user); null: WhoAmI throws.</summary>
+    public Guid? ApplicationUserId { get; set; }
 
     /// <summary>uac-r2 191c: the External Collaborators unit (191e's name, a child of the root) and its default owner team.</summary>
     public static readonly Guid ExternalCollaboratorsBu = Guid.Parse("0e5c0e5c-0191-4191-8191-0000000000e1");
