@@ -80,10 +80,10 @@ Each mutation was applied to `RulesFieldOutcomesEndpoints.cs`, the tests rebuilt
 | New tests (`RulesFieldOutcomesEndpointsTests` + `HeldChangeAcceptAuthTests`) | 23 / 23 pass |
 | Rules filter (`FullyQualifiedName~Rules`, Sprk.Bff.Api.Tests) | 2342 pass, 16 fail: all 16 are `tests/integration/auth/Rules/InteractiveAuthTests.cs` (task 408), failing at host start with "Body was inferred … provenance": that host does not register `ProvenanceService`, which the Provenance area's `GetTaskProvenance` binds. Present at base f0ca97708a; this change touches neither file. The fix agent reworking that host owns it. |
 | Route and caller ArchTests (`RouteAuthorizationGuardTests` + `AcceptHeldChangeCallerGuardTests`) | 120 / 120 pass |
-| Full ArchTests | see the completion report |
+| Full ArchTests | 3388 / 3388 pass (9 m 41 s) |
 | `dotnet format whitespace --verify-no-changes` on the 6 changed files | clean |
 | `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages |
-| Publish-size delta | see the completion report |
+| Publish-size delta | fresh worktrees, `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/` (framework-dependent), `Compress-Archive -CompressionLevel Optimal`, PDBs included as published (5 in both). Master 75b7978ab2: zip 43.10 MB, unzipped 142.28 MB, 188 files. Branch 2407229c3a: zip 43.14 MB, unzipped 142.38 MB, 188 files. Delta +0.04 MB zip (it includes the rest of the rules-engine branch not yet on master); no new package. Temp worktrees removed with `Remove-WorktreeSafe.ps1`. |
 
 Route ledger: the internal-caller filter's attachment form `AddEndpointFilter(RequireInternalCallerAsync)` is classified as a `NonDecidingAttachment` (identity precondition, owning task "-"), pinned in `PassThroughStillPresent` (asks `CallerExternality.ClassifyCallerAsync`, passes to `next`, consults no record-level token) with a `WithDecision` negative-control fixture.
 
