@@ -338,3 +338,70 @@ A System run (no acting user) creates a task app-only under the template's regar
 The onboarding load is a Container Apps job writing in bulk through `IBulkRecordWriter` (`Spaarke.Dataverse`), app-only under the migration identity, with no user. It can't call the BFF-internal allocator or the per-person stage route. Proposed: move numbering Plan/HoldsAsync and the close-plus-Decision-Record composition into `Spaarke.Dataverse` as the one owner, called by both the BFF and the job; historic closes name the batch approver, source Migration, written in the same transaction. Owner decided 2026-12-10: NO Decision Record for an imported historic close (decisions.md); rules raise no signals on inactive records. Still needed: uac-r2 (migration identity on IP tables; a Decision Record creator other than the ontology writer). Failure scenario if dropped: imported rights get new numbers, or historic abandoned rights can't be loaded at all.
 
 - DEF-24 (#4043) update 2026-12-10: design settled (design-4043 §7-§10); implementation is task 029 (shared IP rule cores). Onboarding owns the owner-resolution route (their task 035), the IP role script and the typed IP writer with the second-pass updater (their task 070).
+
+### ISS-040 — IP owner team business-unit placement must not reach the Secure Record BU
+
+| Field | Value |
+|---|---|
+| **Status** | Open (fix in task 046) |
+| **Urgency** | now |
+| **Filed** | 2026-12-11 |
+| **Source** | Task 046 follow-up; unified-access-control-r2 review |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4128 (label unified-access-control-r2) |
+
+**Description**
+
+The IP role script must place the IP owner team in the customer business unit and assert that the team's business unit is never an ancestor of the Secure Record business unit (NFR-05). Task 046 makes the change before any IP role grant goes live. DEV was checked read-only on 2026-12-11: no exposure today. Detail is kept outside the repo (public repository).
+
+**Entry-points**
+
+- `scripts/Set-IpPartySchema.ps1`
+
+**Blockers**: none. **Related**: NFR-05, task 046.
+
+---
+
+### ISS-041 — IP right does not take the family's Restricted floor (round 84/87)
+
+| Field | Value |
+|---|---|
+| **Status** | Open — prerequisite of task 031 |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | unified-access-control-r2 question, answered from code in task 046 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4129 (label unified-access-control-r2) |
+
+**Description**
+
+A family's Restricted access permission is not taken as a floor by its rights, and the Restricted veto does not consider IP rights. There is no exposure today, because rights are never externally visible. Task 031 (family external grants) must not ship until this is fixed.
+
+**Entry-points**
+
+- `notes/task-046-notes.md` (file:line answers)
+
+**Blockers**: none. **Related**: task 031.
+
+---
+
+### ISS-042 — IP class create can interleave with a key-field change to a one-class office
+
+| Field | Value |
+|---|---|
+| **Status** | Open (known limit, accepted) |
+| **Urgency** | someday |
+| **Filed** | 2026-12-11 |
+| **Source** | Task 051, deferred item 11 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4130 |
+
+**Description**
+
+A class create interleaved, within about a second, with a key-field change that moves the right to a one-class office can leave two class rows. This affects data integrity only, with no effect on access.
+
+**Entry-points**
+
+- `RecordTableRule.PostCreateRules`
+- `notes/task-051-notes.md`
+
+**Suggested fix**: a post-update re-check or a reconcile report. **Estimated effort**: hours.
+
+---

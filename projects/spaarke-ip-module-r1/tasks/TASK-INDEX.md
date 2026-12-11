@@ -48,7 +48,7 @@
 | 047 | Phase 1 deploy: BFF to dev through the uac-r2 gate, integration and timing checks | 1 | 🔲 [open] | 046, 023, 027, 028, 031, 033, 037 | W11 |
 | 048 | Phase 1 deploy: Console, create wizard, family wizard, admin code pages; UI tests | 1 | 🔲 [open] | 047, 041, 042, 043, 044 | W12 |
 | 050 | Schema: sprk_iptrademarkclass and sprk_ipdesignitem (FR-12) | 2 | ✅ [done 2026-12-10; live in DEV; K2 and D3-D5 to 051, K1 = #4060 blocks 031] | 012 | W8 |
-| 051 | Class and design item write rules; single-class and single-design refusal (FR-12) | 2 | 🔲 [open] | 050, 022 | W9 |
+| 051 | Class and design item write rules; single-class and single-design refusal (FR-12) | 2 | ✅ [done 2026-12-11; uac-r2 accepted; ISS-042 #4130 known limit] | 050, 022 | W9 |
 | 052 | Family wizard: one right per class at single-class offices, member key office + class, filed-together link | 2 | 🔲 [open] | 051, 037 | W10 |
 | 053 | Family wizard actions: Madrid and Hague designations, EU multi-design (FR-19, NFR-02) | 2 | 🔲 [open] | 052, 002 | W13 |
 | 054 | Matter Management: Trademarks and Designs forms, views, subgrids (FR-24) | 2 | 🟡 [merged 2026-12-11; DEV -Apply + IpRibbons import for class/design need owner OK; ui-tests after apply] | 040, 050 | W9 |
