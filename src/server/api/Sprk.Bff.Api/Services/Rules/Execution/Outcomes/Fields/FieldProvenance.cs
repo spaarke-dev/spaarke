@@ -34,6 +34,12 @@ internal sealed record FieldProvenanceEntry
     /// <summary>The person who accepted it (system user id).</summary>
     public string? AcceptedBy { get; init; }
 
+    /// <summary>
+    /// Task 409a (D1): the person (system user id) who closed the Task, on the <c>sprk_completionoutcome</c> entry. There is no closed-by
+    /// column; this is where the closer is recorded.
+    /// </summary>
+    public string? ClosedBy { get; init; }
+
     /// <summary>An entry for <paramref name="value"/> written now by <paramref name="source"/> in <paramref name="run"/>.</summary>
     internal static FieldProvenanceEntry For(FieldValueSource source, object value, Guid run) => new()
     {

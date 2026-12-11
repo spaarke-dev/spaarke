@@ -1,0 +1,419 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Api.Rules;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Provenance;
+using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Api.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Closures;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Auth.Rules;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 409a (ADR-008, ADR-003; decisions of 2026-12-11): <c>POST /api/rules/tasks/{taskId}/close</c> and
+/// <c>POST /api/rules/tasks/close-bulk</c> over the real <see cref="RulesEndpoints.MapRulesEndpoints"/>, the real filters (internal callers, then the
+/// caller's Write on the Task) and the real <see cref="ClosureService"/> → <see cref="EngineEventWriter"/> and <see cref="CompletionActionEnqueuer"/>
+/// over an in-memory <c>sprk_event</c> table (<see cref="ClosureTestRig"/>), so "nothing was written" is a count. The caller's rights are a per-record
+/// table behind the probe seam; the caller's identity is a resolver double. The right source is the test seam (Matches) unless a test asks for the
+/// production one.
+/// </summary>
+public sealed class ClosureAuthTests : IAsyncLifetime
+{
+    private const string Set = "sprk_events";
+
+    private static readonly Guid E1 = Guid.Parse("40900000-0000-4000-8000-0000000001e1");
+    private static readonly Guid E2 = Guid.Parse("40900000-0000-4000-8000-0000000001e2");
+    private static readonly Guid E3 = Guid.Parse("40900000-0000-4000-8000-0000000001e3");
+    private static readonly Guid E4 = Guid.Parse("40900000-0000-4000-8000-0000000001e4");
+    private static readonly Guid Absent = Guid.Parse("40900000-0000-4000-8000-0000000001ff");
+
+    private readonly ClosureTestRig _rig = new();
+    private WebApplication _app = null!;
+    private HttpClient _client = null!;
+
+    private RightsProbe Probe { get; } = new();
+
+    /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
+    private string Caller { get; set; } = "internal";
+
+    /// <summary>Whether the service is built as production builds it (no right source).</summary>
+    private bool Production { get; set; }
+
+    public async Task InitializeAsync()
+    {
+        foreach (var id in new[] { E1, E2, E3, E4 })
+            _rig.Rows[id] = LoneTask(id);
+
+        var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
+        callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Caller switch
+            {
+                "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
+                "fault" => Task.FromException<CallerSystemUserResolution>(new TaskCanceledException("the lookup timed out")),
+                _ => Task.FromResult(CallerSystemUserResolution.Resolved(ClosureTestRig.Person.ToString("D"))),
+            });
+        var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+        identities.Setup(i => i.IsExternalAsync(ClosureTestRig.Person, It.IsAny<CancellationToken>())).ReturnsAsync(() => Caller == "external");
+
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
+        builder.Logging.ClearProviders();
+        builder.Services
+            .AddAuthentication(o =>
+            {
+                o.DefaultAuthenticateScheme = EventsAuthzTestAuthHandler.SchemeName;
+                o.DefaultChallengeScheme = EventsAuthzTestAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, EventsAuthzTestAuthHandler>(EventsAuthzTestAuthHandler.SchemeName, _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
+        builder.Services.AddSingleton(callers.Object);
+        builder.Services.AddSingleton(identities.Object);
+        builder.Services.AddSingleton(_rig.Dataverse.Object);
+        builder.Services.AddOptions<ClosureOptions>().Configure(o => o.BulkCap = 3);
+        // The aggregator maps every Rules area; the other areas' handlers only need their parameters to be services (never built here).
+        builder.Services.AddScoped<ReleaseImporter>(_ => throw new NotSupportedException("not under test"));
+        builder.Services.AddScoped<RuleStore>(_ => throw new NotSupportedException("not under test"));
+        builder.Services.AddScoped<ProvenanceService>(_ => throw new NotSupportedException("not under test"));
+        builder.Services.AddScoped<ReportByVersionService>(_ => throw new NotSupportedException("not under test"));
+        builder.Services.AddScoped(_ => Production ? _rig.ProductionService() : _rig.Service());
+
+        builder.WebHost.UseTestServer();
+        _app = builder.Build();
+        _app.UseRouting();
+        _app.UseAuthentication();
+        _app.UseAuthorization();
+        _app.MapRulesEndpoints();
+        await _app.StartAsync();
+        _client = _app.GetTestClient();
+    }
+
+    public async Task DisposeAsync()
+    {
+        _client?.Dispose();
+        if (_app is not null)
+            await _app.DisposeAsync();
+    }
+
+    // ── Close: the allowed path ──
+
+    [Fact(DisplayName = "409a AC1: an internal user with Write on the Task and its sibling closes it: 200, one write, completion enqueued")]
+    public async Task Writer_ClosesTheTask()
+    {
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SiblingB, AccessRights.Read | AccessRights.Write);
+
+        var response = await CloseAsync(ClosureTestRig.TaskA);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["status"]!.GetValue<string>().Should().Be("Completed");
+        body["siblingsClosed"]!.GetValue<int>().Should().Be(1);
+        body["completion"]!.GetValue<string>().Should().Be("Enqueued");
+        _rig.Writes.Should().ContainSingle();
+        _rig.Submitted.Should().ContainSingle();
+        _rig.Rows[ClosureTestRig.TaskA].GetAttributeValue<string>(EngineEventColumns.FieldProvenance)
+            .Should().Contain(ClosureTestRig.Person.ToString("D"), "the closer is the caller's own systemuser");
+        Probe.Calls.Should().BeEquivalentTo([(Set, ClosureTestRig.TaskA, true), (Set, ClosureTestRig.SiblingB, true)], o => o.WithStrictOrdering(),
+            "Write on the Task (route filter), then Write on the sibling, each asked with the caller's own token");
+    }
+
+    // ── Close: Write on the Task, as the caller (seeding proof: removing the route filter turns these red) ──
+
+    [Fact(DisplayName = "409a auth: Read without Write on the Task is 403 from the route filter (a Task with no siblings), and nothing is read or written")]
+    public async Task ReadWithoutWrite_Is403()
+    {
+        // A lone Task, so the only Write question is the route filter's (TaskA's sibling check would also answer 403 and hide a missing filter).
+        Probe.Grant(E1, AccessRights.Read);
+
+        var response = await CloseAsync(E1);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(ClosureCodes.SiblingNotWritable);
+        Probe.Calls.Should().Equal([(Set, E1, true)]);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Status(E1).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409a auth: no rights on the Task is the uniform 404, byte-identical to a Task that does not exist, and nothing is written")]
+    public async Task NoRights_IsTheUniform404()
+    {
+        var noRights = await CloseAsync(ClosureTestRig.TaskA);
+        var absent = await CloseAsync(Absent);
+
+        noRights.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        absent.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Normalised(noRights)).Should().Be(await Normalised(absent));
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "409a auth: a fault or timeout of the Task's access check refuses (uniform 404) and nothing is written")]
+    [InlineData("fault")]
+    [InlineData("timeout")]
+    public async Task AccessCheckFault_FailsClosed(string kind)
+    {
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.Faults[ClosureTestRig.TaskA] = kind == "timeout" ? new TaskCanceledException("the HttpClient timeout elapsed") : new HttpRequestException("dataverse down");
+
+        var response = await CloseAsync(ClosureTestRig.TaskA);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "409a auth: a contact, an external caller, or a caller lookup that faults is 403 on both routes before any record is asked about")]
+    [InlineData("contact")]
+    [InlineData("external")]
+    [InlineData("fault")]
+    public async Task NotAnInternalCaller_Is403(string caller)
+    {
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Caller = caller;
+
+        var single = await CloseAsync(ClosureTestRig.TaskA);
+        var bulk = await BulkAsync(ClosureTestRig.TaskA);
+
+        single.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        bulk.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Probe.Calls.Should().BeEmpty();
+        NothingTouched();
+    }
+
+    [Fact(DisplayName = "409a AC (anonymous): an unauthenticated request is 401 on both routes and nothing is asked or written")]
+    public async Task Anonymous_Is401()
+    {
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+
+        (await CloseAsync(ClosureTestRig.TaskA, authenticated: false)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await BulkAsync([ClosureTestRig.TaskA], authenticated: false)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        Probe.Calls.Should().BeEmpty();
+        NothingTouched();
+    }
+
+    // ── Decision 3: a sibling the caller cannot write ──
+
+    [Fact(DisplayName = "409a D3 auth: Write on the Task but only Read on a sibling it would close is 403 sibling_not_writable, and NOTHING is written")]
+    public async Task SiblingReadOnly_Is403_AndNothingIsWritten()
+    {
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SiblingB, AccessRights.Read);
+
+        var response = await CloseAsync(ClosureTestRig.TaskA);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.SiblingNotWritable);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain(ClosureTestRig.SiblingB.ToString("D"));
+        _rig.Writes.Should().BeEmpty();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    // ── Decision B2: the production right source ──
+
+    [Fact(DisplayName = "409a B2 auth: with the production right source, the filters still answer first (404/403), then every close is 503 and nothing is written")]
+    public async Task ProductionRightSource_IsReachedOnlyAfterTheFilters()
+    {
+        Production = true;
+        await DisposeAsync();
+        await InitializeAsync();
+
+        (await CloseAsync(ClosureTestRig.TaskA)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read);
+        (await CloseAsync(ClosureTestRig.TaskA)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        var refused = await CloseAsync(ClosureTestRig.TaskA);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(refused)).Should().Be(ClosureCodes.Unavailable);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    // ── Bulk ──
+
+    [Fact(DisplayName = "409a AC3: a bulk close of 3 items, one unauthorised (Read without Write), returns 2 succeeded and 1 forbidden; the forbidden one is not written")]
+    public async Task Bulk_TwoSucceed_OneForbidden()
+    {
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E2, AccessRights.Read);
+        Probe.Grant(E3, AccessRights.Read | AccessRights.Write);
+
+        var response = await BulkAsync(E1, E2, E3);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["succeeded"]!.GetValue<int>().Should().Be(2);
+        body["failed"]!.GetValue<int>().Should().Be(1);
+        var items = body["items"]!.AsArray();
+        items.Select(i => i!["result"]!.GetValue<string>()).Should().Equal("succeeded", "forbidden", "succeeded");
+        items[1]!["status"]!.GetValue<int>().Should().Be(403);
+        _rig.Status(E1).Should().Be(EventStatusCode.Completed);
+        _rig.Status(E2).Should().Be(EventStatusCode.Open, "a refused item is never written");
+        _rig.Status(E3).Should().Be(EventStatusCode.Completed);
+        _rig.Writes.Should().HaveCount(2, "each item is its own write: no all-or-nothing across items");
+    }
+
+    [Fact(DisplayName = "409a bulk: an item the caller cannot read answers exactly as an absent Task (no existence signal) and is not written")]
+    public async Task Bulk_NoRead_IsTheSameAsAbsent()
+    {
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+
+        var response = await BulkAsync(E1, E2, Absent);
+
+        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        var hidden = items[1]!.AsObject();
+        var absent = items[2]!.AsObject();
+        hidden["result"]!.GetValue<string>().Should().Be("notFound");
+        hidden.Remove("taskId");
+        absent.Remove("taskId");
+        hidden.ToJsonString().Should().Be(absent.ToJsonString());
+        _rig.Status(E2).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409a AC4: a bulk request over the cap is 400 and nothing is asked or written")]
+    public async Task Bulk_OverTheCap_Is400()
+    {
+        foreach (var id in new[] { E1, E2, E3, E4 })
+            Probe.Grant(id, AccessRights.Read | AccessRights.Write);
+
+        var response = await BulkAsync(E1, E2, E3, E4);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.BulkOverCap);
+        Probe.Calls.Should().BeEmpty();
+        _rig.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409a design 8.7: a decision member in a bulk close is that item's 400 and is not written; the others close")]
+    public async Task Bulk_DecisionMember_Is400ForThatItem()
+    {
+        _rig.Members[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.MemberA)] =
+            new ClosureMemberRule(ContentCloseMode.Decision, ContentTaskClass.Recommended, RuleClosurePolicy.FirstCompletes, ContentGate.Auto);
+        Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+
+        var response = await BulkAsync(ClosureTestRig.TaskA, E1);
+
+        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        items[0]!["status"]!.GetValue<int>().Should().Be(400);
+        items[0]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.DecisionMember);
+        items[1]!["result"]!.GetValue<string>().Should().Be("succeeded");
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409a bulk: an empty request, or one naming a Task twice, is 400")]
+    public async Task Bulk_BadShape_Is400()
+    {
+        (await BulkAsync()).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await BulkAsync(E1, E1)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        Probe.Calls.Should().BeEmpty();
+    }
+
+    private void NothingTouched()
+    {
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    /// <summary>An open engine Task with no block (no member, no siblings): closes alone.</summary>
+    private static Entity LoneTask(Guid id)
+    {
+        var row = ClosureTestRig.TaskRow(id, "unused");
+        row.Attributes.Remove(EngineEventColumns.BlockId);
+        row.Attributes.Remove(EngineEventColumns.MemberKey);
+        row.Attributes.Remove(EngineEventColumns.ClosureGroup);
+        return row;
+    }
+
+    private async Task<HttpResponseMessage> CloseAsync(Guid task, bool authenticated = true)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{task:D}/close")
+        {
+            Content = JsonContent.Create(new { outcome = "Completed", rightId = ClosureTestRig.Right }),
+        };
+        return await SendAsync(request, authenticated);
+    }
+
+    private Task<HttpResponseMessage> BulkAsync(params Guid[] tasks) => BulkAsync(tasks, authenticated: true);
+
+    private async Task<HttpResponseMessage> BulkAsync(Guid[] tasks, bool authenticated)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/api/rules/tasks/close-bulk")
+        {
+            Content = JsonContent.Create(new { items = tasks.Select(t => new { taskId = t, outcome = "Completed", rightId = ClosureTestRig.Right }).ToArray() }),
+        };
+        return await SendAsync(request, authenticated);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool authenticated)
+    {
+        if (authenticated)
+            request.Headers.Add(EventsAuthzTestAuthHandler.CallerHeader, "1");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "caller-token");
+        return await _client.SendAsync(request);
+    }
+
+    private static async Task<string> ErrorCode(HttpResponseMessage response) =>
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>();
+
+    /// <summary>The body with its per-request correlation id removed: everything else must be byte-identical.</summary>
+    private static async Task<string> Normalised(HttpResponseMessage response)
+    {
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        body.Remove("correlationId");
+        body.Remove("traceId");
+        return body.ToJsonString();
+    }
+
+    /// <summary>The caller's rights per <c>sprk_events</c> record, and a fault per record, behind the probe seam (as the caller: no token, no rights).</summary>
+    private sealed class RightsProbe : CallerRecordAccessProbe
+    {
+        private readonly Dictionary<Guid, AccessRights> _rights = new();
+
+        public RightsProbe()
+            : base(new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance)
+        {
+        }
+
+        public List<(string Set, Guid Id, bool HasToken)> Calls { get; } = [];
+
+        public Dictionary<Guid, Exception> Faults { get; } = new();
+
+        public void Grant(Guid id, AccessRights rights) => _rights[id] = rights;
+
+        public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+        {
+            Calls.Add((entitySet, recordId, !string.IsNullOrEmpty(callerBearerToken)));
+            if (Faults.TryGetValue(recordId, out var fault))
+                return Task.FromException<AccessRights>(fault);
+
+            return Task.FromResult(string.IsNullOrEmpty(callerBearerToken) || entitySet != Set
+                ? AccessRights.None
+                : _rights.GetValueOrDefault(recordId, AccessRights.None));
+        }
+    }
+}

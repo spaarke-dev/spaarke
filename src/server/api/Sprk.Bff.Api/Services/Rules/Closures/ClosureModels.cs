@@ -1,0 +1,163 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
+using System.Text;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Store;
+
+namespace Sprk.Bff.Api.Services.Rules.Closures;
+
+/// <summary>The closure routes' settings (task 409a). Section <c>Rules:Closures</c>; an empty section is the default.</summary>
+public sealed class ClosureOptions
+{
+    /// <summary>The configuration section.</summary>
+    public const string SectionName = "Rules:Closures";
+
+    /// <summary>The default bulk cap (POML: "capped by a setting (default 200)").</summary>
+    public const int DefaultBulkCap = 200;
+
+    /// <summary>The most Tasks one bulk close may name; a request over it is a 400. Validated at start (1 to 1000).</summary>
+    [Range(1, 1000)]
+    public int BulkCap { get; set; } = DefaultBulkCap;
+}
+
+/// <summary>The stable codes of the closure routes (ADR-019 <c>errorCode</c>; ADR-015: codes and ids only).</summary>
+internal static class ClosureCodes
+{
+    internal const string InvalidRequest = "rules.closure.invalid_request";
+    internal const string InvalidOutcome = "rules.closure.invalid_outcome";
+    internal const string FutureCompletion = "rules.closure.future_completion";
+    internal const string BulkOverCap = "rules.closure.bulk_over_cap";
+    internal const string DecisionMember = "rules.closure.decision_member";
+    internal const string NeedsConfirm = "rules.closure.needs_confirm";
+
+    /// <summary>Decision B2 (409a, 2026-12-11): the server cannot confirm the right the close names is the Task's own (no right source yet).</summary>
+    internal const string Unavailable = "rules.closure.unavailable";
+
+    /// <summary>Decision 2: the close was written but its completion Action was not enqueued. Closing the same Task with the same outcome again retries it.</summary>
+    internal const string CompletionNotEnqueued = "rules.closure.completion_not_enqueued";
+
+    /// <summary>Decision 2: the Task is already closed with another outcome.</summary>
+    internal const string AlreadyClosed = "rules.closure.already_closed";
+
+    /// <summary>Decision 3: the caller may not write a sibling the close would close by block (no sibling id is named).</summary>
+    internal const string SiblingNotWritable = "rules.closure.sibling_not_writable";
+
+    internal const string NotEngineTask = "rules.closure.not_engine_task";
+    internal const string NoSourceAction = "rules.closure.no_source_action";
+    internal const string NoTaskType = "rules.closure.no_task_type";
+    internal const string ReleaseUnavailable = "rules.closure.release_unavailable";
+    internal const string MemberUnknown = "rules.closure.member_unknown";
+    internal const string RowChanged = "rules.closure.row_changed";
+    internal const string WriteRefused = "rules.closure.write_refused";
+    internal const string NotConfigured = "rules.closure.not_configured";
+    internal const string NotFound = "rules.closure.not_found";
+}
+
+/// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
+/// <param name="Outcome">The catalog outcome name (<see cref="ContentCompletionOutcome"/>: Completed, Extended, Waived, Abandoned, Missed, NotApplicable).</param>
+/// <param name="RightId">The right the Task is about; the server must confirm it is the Task's source Action's own (decision B2).</param>
+/// <param name="CompletedDate">The completion date; today in the caller's time zone when absent. Never after that day (design 8.7).</param>
+public sealed record TaskCloseRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate);
+
+/// <summary>A bulk quick close (<c>POST /api/rules/tasks/close-bulk</c>).</summary>
+public sealed record TaskBulkCloseRequest(IReadOnlyList<TaskBulkCloseItem>? Items);
+
+/// <summary>One Task of a bulk quick close.</summary>
+public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? RightId, DateOnly? CompletedDate);
+
+/// <summary>A close as recorded: ids, the outcome and status names, counts and the completion state (no content, ADR-015).</summary>
+/// <param name="TaskId">The Task closed.</param>
+/// <param name="Outcome">The outcome recorded.</param>
+/// <param name="Status">The status the Task is in (Completed or Closed).</param>
+/// <param name="SiblingsClosed">The <c>firstCompletes</c> siblings closed by block in the same write.</param>
+/// <param name="SiblingsAwaitingConfirmation">Siblings left open because their group's close gate is not Auto (ADR-041; task 409b).</param>
+/// <param name="Completion">The completion Action's state (<c>Enqueued</c>, <c>AlreadyRecorded</c>, <c>NothingToRecord</c>).</param>
+/// <param name="CompletionActionId">The completion Action's row, when one is recorded or holds the key.</param>
+/// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
+public sealed record TaskCloseResponse(
+    Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated);
+
+/// <summary>One item's answer in a bulk close.</summary>
+/// <param name="TaskId">The Task the item named.</param>
+/// <param name="Result"><c>succeeded</c>, <c>forbidden</c>, <c>notFound</c> or <c>failed</c>.</param>
+/// <param name="Status">The HTTP status the single close would have answered.</param>
+/// <param name="ErrorCode">The stable code of a refusal.</param>
+/// <param name="Close">The close, when it succeeded.</param>
+public sealed record TaskBulkCloseItemResult(Guid? TaskId, string Result, int Status, string? ErrorCode, TaskCloseResponse? Close);
+
+/// <summary>A bulk close's answer: one result per item, in request order (no all-or-nothing).</summary>
+public sealed record TaskBulkCloseResponse(IReadOnlyList<TaskBulkCloseItemResult> Items, int Succeeded, int Failed);
+
+/// <summary>Why a close ended without a close (ADR-019): status, stable code, a fixed detail, and whether it is the uniform not-found.</summary>
+internal sealed record ClosureRefusal(int Status, string ErrorCode, string Detail, string? ReasonCode = null, bool UniformNotFound = false)
+{
+    /// <summary>The uniform not-found: an absent Task, one the caller cannot read and a right that is not the Task's are one answer.</summary>
+    public static ClosureRefusal NotFound { get; } =
+        new(StatusCodes.Status404NotFound, ClosureCodes.NotFound, "The requested record was not found.", UniformNotFound: true);
+}
+
+/// <summary>A close's answer: the close, or the refusal. Exactly one is set.</summary>
+internal sealed record ClosureResult(TaskCloseResponse? Value, ClosureRefusal? Refusal)
+{
+    public static ClosureResult Ok(TaskCloseResponse value) => new(value, null);
+
+    public static ClosureResult Refused(ClosureRefusal refusal) => new(null, refusal);
+
+    public static ClosureResult Refused(int status, string code, string detail, string? reason = null) => new(null, new ClosureRefusal(status, code, detail, reason));
+}
+
+/// <summary>
+/// The person closing: their system user id (the closer recorded in provenance), today in their time zone (the default completion date and the
+/// future-date bound), and their own Write check on another row (the siblings a close would close by block, asked AS THE CALLER, decision 3).
+/// </summary>
+internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite);
+
+/// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>
+internal sealed record ClosureMemberRule(ContentCloseMode CloseMode, ContentTaskClass Class, RuleClosurePolicy Policy, ContentGate CloseGate);
+
+/// <summary>The applied release as a close reads it: the catalog (outcomes per Task type) and the rule members.</summary>
+internal sealed class ClosureRelease
+{
+    private readonly Func<string, int, string, ClosureMemberRule?> _member;
+
+    public ClosureRelease(CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member)
+    {
+        Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        _member = member ?? throw new ArgumentNullException(nameof(member));
+    }
+
+    /// <summary>The release's catalog.</summary>
+    public CatalogSet Catalog { get; }
+
+    /// <summary>The member <paramref name="memberKey"/> of rule <paramref name="ruleKey"/> version <paramref name="version"/>, or null when the release has no such member, or its group is not declared.</summary>
+    public ClosureMemberRule? FindMember(string ruleKey, int version, string memberKey) => _member(ruleKey, version, memberKey);
+
+    /// <summary>The close's view of a compiled release.</summary>
+    internal static ClosureRelease From(ReleaseBundleContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var rules = content.Rules.Select(r => r.Document).ToList();
+        return new ClosureRelease(content.Catalog, (ruleKey, version, memberKey) =>
+        {
+            var rule = rules.FirstOrDefault(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal) && r.Version == version);
+            var member = rule?.Members?.FirstOrDefault(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal));
+            var group = member is null ? null : rule!.ClosureGroups?.FirstOrDefault(g => string.Equals(g.Code, member.ClosureGroup, StringComparison.Ordinal));
+            return member is null || group is null ? null : new ClosureMemberRule(member.CloseMode, member.Class, group.Policy, group.CloseGate);
+        });
+    }
+}
+
+/// <summary>
+/// The run id of a person's close (decision 4): deterministic over ("closure", Task, outcome choice), in <c>RunRecorder.RunIdFor</c>'s style, so
+/// a repeat of the same close names the same run and another outcome names another.
+/// </summary>
+internal static class ClosureRunId
+{
+    internal static Guid For(Guid taskId, int completionOutcomeChoice)
+    {
+        if (taskId == Guid.Empty)
+            throw new ArgumentException("The Task is required.", nameof(taskId));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"rules-closure|{taskId:N}|{completionOutcomeChoice.ToString(System.Globalization.CultureInfo.InvariantCulture)}"));
+        return new Guid(hash.AsSpan(0, 16));
+    }
+}
