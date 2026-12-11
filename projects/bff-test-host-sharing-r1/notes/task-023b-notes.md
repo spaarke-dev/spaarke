@@ -126,3 +126,13 @@ Seeded production regressions (throwaway worktrees at `origin/master` and at thi
 * CAPABILITY-INDEX row 68 wording: §2 above.
 * The per-test constructor of `OfficeJobOwnershipTestWebAppFactory` (always-set mock) now has no test-class consumer. It was left in place (public surface, not part of this brief); a later cleanup can drop it.
 * `origin/master` moved during the work (task 161 merged, including `OfficeEndpointsContractTests.cs` hunks in `OfficeVersionSaveWorld` and a version-save-consumer change in `OfficeHostEmailFilingDecisionSmokeTests`, now on the shared host). The branch was rebased onto it before the evidence runs; no conflict.
+
+## Review (opus adversarial, 2026-12-11)
+
+Verdict clean: no weakened test, no leak, no rule break.
+- **K3:** seed S4 covers the `World.EmailFiling` override path only; the base-field reset is proven by the throwaway must-fire control (§4)
+  alone, since no committed test seeds the base host's `EmailFiling`.
+- **K4 (fixed):** `OfficeVersionSaveOptionalSwapsHost` is sealed, so no host derives from it; wording corrected.
+- **K4:** `OfficeJobOwnershipTestWebAppFactory`'s public per-test constructor has no test-class consumer left; drop at wrap-up 090.
+- Main session applied CAPABILITY-INDEX row 68 (`RegisteredDefault.cs`, `RegisteredDefault.Of<T>`) and conversion-procedure §2 (use
+  `RegisteredDefault.Of<T>`; an unprovable swap needs a named owner exception). #4138 stays open for the two task 021 items.
