@@ -155,3 +155,40 @@ Coordinator decisions on the points the notes above left open, as built in 409a 
 4. **Copied internal-caller filter.** `RequireInternalCloserAsync` copies 422's `RequireInternalCallerAsync` (422 is not merged). Fold the two into one when 422 merges.
 5. **App-only sibling reads.** The block's siblings are read app-only to decide the cascade. Writing them still requires the caller's own Write on each.
 6. **Allowed outside caller of the writer.** `ClosureService` is the one allowed caller outside `Services/Rules/Execution`, for `CloseAsync` and `ClosureStatusFor` (`EngineEventWriterCallerGuardTests`).
+
+## uac-r2 pass 1 on 409a (513405cbe5), 2026-12-11: FIX (queued for the next free agent slot)
+
+**F1: the sibling set is bounded only by columns a person can edit** (`ClosureService.cs:172-187`, `:303-311`). Today it is every row whose `sprk_blockid` and `sprk_closuregroup` match, filtered by `IsEngineStamped`. `sprk_blockid` is predictable, so a forged row can probe whether rows exist, or block a victim's close (a 403, or a 500 through padded provenance).
+- Fix:
+  - bound the candidates to `createdby == target.createdby` AND `sprk_sourceaction == target.sprk_sourceaction`;
+  - refuse a target with 422 when `sprk_blockid != BlockKeys.BlockId(sourceAction, ruleKey, version)`;
+  - add a `TopCount` cap;
+  - count `siblingsAwaitingConfirmation` over the bounded set only.
+- Tests:
+  - a forged row from another creator is never a sibling (no 403, not counted);
+  - a forged target blockid is refused.
+
+**F2: faults reach the global 500, and bulk aborts after earlier items were written** (`ClosureService.cs:85`, `:111`, `:174`, `:213`; `RulesClosuresEndpoints.cs:335`; date check `:79`).
+- Fix:
+  - a 400 for a date before 1900-01-01 or before the Task's `createdon`;
+  - catch non-cancellation exceptions per close and per bulk item, map them to 503 `rules.closure.unavailable`, and let bulk continue.
+- Tests: a thrown fault on a single close, and one in bulk.
+
+**Known limits:**
+- **K1** (acceptable after F1): the residual "an open sibling you cannot write exists" signal.
+- **K2:** answer 422 when exactly one of `sprk_memberkey`/`sprk_blockid` is null.
+- **K3:** document that a cascade gives 403 when a sibling is assigned under user-level Write.
+- **K4:** a sibling deleted mid-close gives 409 `row_changed`, not 404.
+
+**Answers to the six questions:**
+- Q3 (restamp scope) is acceptable. Record the side effect: a re-delivery of the creating run reports AlreadyApplied, and provenance shows a run id with no run row.
+- Q4: fold `RequireInternalCloserAsync` into 422's internal-caller filter. Merge the rules work branch into t409 first. Move the `NonDecidingAttachment` row and its pin, keep 403 on a fault, and keep publishing `CloserItemKey`.
+- Q6: 409b's `ConfirmAsync` gets its own allowance row.
+
+**Extra tests:**
+- forged-marker bounding;
+- thrown faults;
+- bulk under the production right source;
+- no sibling read before the 503.
+
+**Then:** send uac-r2 the fix head for a scoped check plus pass 2.

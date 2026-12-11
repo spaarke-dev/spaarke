@@ -412,6 +412,14 @@ public class RecordOwnerAssignmentCensusTests
             "transaction UpsertRequest of one sprk_invoicecorrection row (Corrected or Confirmed individually) built with a deterministic id",
             "ebilling-r1 task 101 part B1: ResolveOwnerAsync over the row's own question (RecordOwnershipContext.ForChild, the same one the "
             + "secure-child reconciler asks), applied with RecordOwnerResolution.ApplyTo; an unresolved owner refuses before the write, so nothing is created."),
+        // ── spaarke-rules-engine-r1 task 413a-2 (D4): sprk_rulesimulation is a writer-only registry table (CreatedOnlyByItsWriter); not a
+        // child table (uac-r2 review 10.2: no census, lineage or secure-role entry), so it is named here as its typed writer ──────────────
+        new UnscannedWriter("ChangeSetStore.cs",
+            "app-only create of one sprk_rulesimulation row (a recalculation change set) with a deterministic id from the run id",
+            "spaarke-rules-engine-r1 task 413a-2: ResolveOwnerAsync over RecordOwnershipContext.ForRow(sprk_rulesimulation) with NO parents and "
+            + "the acting user (docs/data-model/sprk_rulesimulation.md, uac-r2 review 10.2), asked at write time, applied with "
+            + "RecordOwnerResolution.ApplyTo; a refusal writes nothing. The report is a Stored File created through StoredFileService, whose own "
+            + "owner question decides it."),
         new UnscannedWriter("InvoiceAdjustmentService.cs",
             "transaction CreateRequest of one sprk_billingevent Adjustment line built with a deterministic id",
             "ebilling-r1 task 102: ResolveOwnerAsync ForParents over the invoice's one core record (secure-if-any), applied with "

@@ -1,0 +1,139 @@
+using System.Reflection;
+using FluentAssertions;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
+
+/// <summary>
+/// The recalculation change-set model (spaarke-rules-engine-r1 task 413a-2; <c>notes/task-413-design-escalation.md</c>, 413a decisions 1, 2
+/// and 4, and the uac-r2 answer to D2): items, their invariants, the size limit, and the secure partitions as counts only.
+/// </summary>
+public class ChangeSetModelTests
+{
+    [Fact]
+    public void AChangedItem_CarriesTheTask_TheColumn_BeforeAndAfter_TheMatchingKey_AndTheNewVersionIntentId()
+    {
+        var item = ChangeSets.Changed(7);
+
+        item.Kind.Should().Be(ChangeSetItemKind.Changed);
+        item.TaskId.Should().Be(ChangeSets.TaskId(7));
+        item.Column.Should().Be(EventStateColumns.DueDate);
+        item.Before.Should().Be(new DateOnly(2027, 1, 4));
+        item.After.Should().Be(new DateOnly(2027, 2, 4));
+        item.Key.Should().Be(new ChangeSetMatchKey(ChangeSets.SourceAction, "US-PAT-OA-3MO", "member-7"));
+        item.NewIntentId.Should().Be(ChangeSets.IntentFor(7));
+        item.Problem().Should().BeNull();
+    }
+
+    [Fact]
+    public void TheDateColumns_AreExactlyTheEngineWritersFieldMembers()
+    {
+        // An item can only move a column the engine writer can write (EngineEventUpdate.Fields()).
+        var update = new EngineEventUpdate(Guid.NewGuid(), new EngineEventStamp("k", "1", "r", "sha256:" + new string('0', 64)))
+        {
+            FinalDueDate = new DateOnly(2027, 1, 1),
+            BaseDate = new DateOnly(2027, 1, 1),
+            DueDate = new DateOnly(2027, 1, 1),
+        };
+        ChangeSetItem.DateColumns.Should().BeEquivalentTo(update.Fields().Select(f => f.Column));
+    }
+
+    private static readonly Dictionary<string, ChangeSetItem> InvalidItemCases = new()
+    {
+        ["no Task"] = ChangeSetItem.Changed(Guid.Empty, EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
+        ["a column the writer cannot write"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), "sprk_name", null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
+        ["no change"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
+        ["a malformed intent id"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), "intent-1"),
+        ["no source Action"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), new ChangeSetMatchKey(Guid.Empty, "K", "m"), ChangeSets.IntentFor(1)),
+        ["a blank member key"] = ChangeSetItem.Superseded(ChangeSets.TaskId(1), new ChangeSetMatchKey(ChangeSets.SourceAction, "K", " ")),
+        ["an over-long rule key"] = ChangeSetItem.Superseded(ChangeSets.TaskId(1), new ChangeSetMatchKey(ChangeSets.SourceAction, new string('K', 201), "m")),
+        ["a created item with no intent id"] = ChangeSetItem.Created(ChangeSets.Key(1), "", null),
+        ["a superseded item with no Task"] = ChangeSetItem.Superseded(Guid.Empty, ChangeSets.Key(1)),
+    };
+
+    public static TheoryData<string> InvalidItems => new(InvalidItemCases.Keys);
+
+    public static TheoryData<string> InvalidSets => new(InvalidSetCases.Keys);
+
+    [Theory]
+    [MemberData(nameof(InvalidItems))]
+    public void AnItemMissingWhatItsKindNeeds_IsAProblem(string why)
+    {
+        var item = InvalidItemCases[why];
+        item.Problem().Should().NotBeNull(why);
+        new RecalculationChangeSet(ChangeSets.RunId, [item]).Problem().Should().StartWith("item 0:", why);
+    }
+
+    [Fact]
+    public void CreatedAndSupersededItems_AreListedAndCounted_AndChangedCountsDistinctTasks()
+    {
+        var set = ChangeSets.Mixed();
+
+        set.Problem().Should().BeNull();
+        set.Items.Should().HaveCount(5);
+        set.ChangedTaskCount.Should().Be(2, "two Tasks change, one of them in two columns");
+        set.CreatedCount.Should().Be(1);
+        set.SupersededCount.Should().Be(1);
+        set.Items.Single(i => i.Kind == ChangeSetItemKind.Created).TaskId.Should().BeNull();
+        set.Items.Single(i => i.Kind == ChangeSetItemKind.Superseded).NewIntentId.Should().BeNull();
+    }
+
+    private static readonly Dictionary<string, RecalculationChangeSet> InvalidSetCases = new()
+    {
+        ["no run"] = ChangeSets.OfChanged(1, Guid.Empty),
+        ["a negative count"] = ChangeSets.OfChanged(1) with { HeldCount = -1 },
+        ["a column changed twice"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSets.Changed(1)]),
+        ["a Task superseded twice"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1)), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(2))]),
+        ["an intent created twice"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSetItem.Created(ChangeSets.Key(1), ChangeSets.IntentFor(1), null), ChangeSetItem.Created(ChangeSets.Key(2), ChangeSets.IntentFor(1), null)]),
+        ["a Task both changed and superseded"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
+        ["a secure partition with no items"] = ChangeSets.OfChanged(1) with { SecureWaiting = new SecureWaiting(1, 0) },
+        ["secure items in no partition"] = ChangeSets.OfChanged(1) with { SecureWaiting = new SecureWaiting(0, 3) },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidSets))]
+    public void AnInconsistentChangeSet_IsAProblem(string why) =>
+        InvalidSetCases[why].Problem().Should().NotBeNull(why);
+
+    [Fact]
+    public void TheSizeLimit_Is5000Items_Inclusive()
+    {
+        RecalculationChangeSet.MaxItems.Should().Be(5000);
+        ChangeSets.OfChanged(5000).IsTooLarge.Should().BeFalse();
+        ChangeSets.OfChanged(5001).IsTooLarge.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ASecurePartition_CanHoldCountsOnly_NoIdNameOrValue()
+    {
+        // uac-r2 answer to D2 (2026-12-11): secure partitions are reported "waiting" by COUNT only. Must fire on any member that could carry an
+        // id, a name or a value: every property and constructor parameter of SecureWaiting is an int.
+        var properties = typeof(SecureWaiting).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Where(p => p.Name != "EqualityContract").ToList();
+        properties.Select(p => p.Name).Should().BeEquivalentTo("Partitions", "Items");
+        properties.Should().OnlyContain(p => p.PropertyType == typeof(int));
+        typeof(SecureWaiting).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Should().OnlyContain(f => f.FieldType == typeof(int));
+
+        // And no item can say it is secure: an item has no partition, family or access member, so a secure Task cannot be listed.
+        typeof(ChangeSetItem).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Select(p => p.Name).Where(n => n != "EqualityContract")
+            .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId");
+        typeof(RecalculationChangeSet).GetProperty(nameof(RecalculationChangeSet.SecureWaiting))!.PropertyType.Should().Be(typeof(SecureWaiting));
+    }
+
+    [Fact]
+    public void ASecurePartition_IsNotCountedInTheNonSecureCounts()
+    {
+        var set = ChangeSets.Mixed() with { SecureWaiting = new SecureWaiting(3, 40) };
+
+        set.Problem().Should().BeNull();
+        set.ChangedTaskCount.Should().Be(2);
+        set.CreatedCount.Should().Be(1);
+        set.SupersededCount.Should().Be(1);
+        set.Items.Should().HaveCount(5);
+    }
+}
