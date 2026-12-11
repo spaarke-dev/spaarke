@@ -14,6 +14,9 @@
  * Two optional seams for a host that cannot hold every line or open a record in a modal (the MCP widget): `evidenceLinks` gives an evidence
  * line that names a record (`ref` = `{table}:{guid}`, as the evaluator writes it) an "Open in Spaarke" link through `openRecord`, and
  * `item.evidenceTruncation` says "Showing N of M" under the lines. A line the server withheld never links. Absent: neither, as before.
+ * Owner 2026-12-11: a line that names a DOCUMENT (`sprk_document:{guid}`, e.g. the intake approval's redline and submitted document) links
+ * whenever the host can open a record, with or without `evidenceLinks`, so the reviewer can open what they approve in one click; every
+ * other line keeps the seam's rule.
  */
 
 import * as React from 'react';
@@ -84,8 +87,8 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGICAL_NAME = /^[a-z][a-z0-9_]*$/;
 
 /**
- * The record an evidence line names: its `ref` is `{table}:{guid}` (`SignalEvaluator`). Anything else (a snapshot, a document, a ref that
- * is not that shape) names no record, so it gets no link: the type is never guessed.
+ * The record an evidence line names: its `ref` is `{table}:{guid}` (`SignalEvaluator`). Anything else (a snapshot, a ref that is not
+ * that shape) names no record, so it gets no link: the type is never guessed.
  */
 function evidenceTarget(ref: string): { entity: string; id: string } | null {
   const at = ref.indexOf(':');
@@ -93,6 +96,20 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
   const entity = ref.slice(0, at).trim().toLowerCase();
   const id = cleanGuid(ref.slice(at + 1));
   return LOGICAL_NAME.test(entity) && GUID.test(id) ? { entity, id } : null;
+}
+
+/** The one record table whose evidence lines link without the `evidenceLinks` seam (owner 2026-12-11): a document opens its own form. */
+const ALWAYS_LINKED_ENTITY = 'sprk_document';
+
+/** The record an evidence line links to: none for a withheld line or with no host to open it; a document always; else only under the seam. */
+function evidenceLinkTarget(
+  e: DecisionEvidenceRef,
+  canOpen: boolean,
+  evidenceLinks: boolean | undefined
+): { entity: string; id: string } | null {
+  if (!canOpen || e.withheld) return null;
+  const target = evidenceTarget(e.ref);
+  return target && (evidenceLinks || target.entity === ALWAYS_LINKED_ENTITY) ? target : null;
 }
 
 /** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `all[0].path`, `when`): internal, never shown as it is. */
@@ -296,7 +313,7 @@ export const FoundStep: React.FC = () => {
         ) : (
           evidence.map((e, i) => {
             // A withheld line is on a record the reader may not see: it never links.
-            const target = evidenceLinks && openRecord && !e.withheld ? evidenceTarget(e.ref) : null;
+            const target = evidenceLinkTarget(e, openRecord != null, evidenceLinks);
             return (
               <EvidenceLine
                 key={`${e.kind}-${e.ref}-${i}`}

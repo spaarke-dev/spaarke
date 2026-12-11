@@ -64,6 +64,26 @@ internal sealed class IntakeRunTestBed
     public List<(SignalTriggerKind Kind, string Entity, Guid SubjectId, Guid SourceId)> Triggers { get; } = new();
     public Mock<SignalEvaluationTrigger> Signals { get; }
 
+    /// <summary>Owner 2026-12-11: the context evidence each trigger queued with <see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/>
+    /// carried (the approval's output and submitted documents), in order.</summary>
+    public List<IReadOnlyList<SignalEvidenceRef>> TriggerContexts { get; } = new();
+
+    /// <summary>Sets what <see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/> answers; a queued trigger is recorded in
+    /// <see cref="Triggers"/> (and its context in <see cref="TriggerContexts"/>) exactly as an <c>EnqueueAsync</c> one is.</summary>
+    public void QueueWithContext(bool queued) =>
+        Signals.Setup(s => s.EnqueueWithContextAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+                It.IsAny<IReadOnlyList<SignalEvidenceRef>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, IReadOnlyList<SignalEvidenceRef> context, string? _, CancellationToken _) =>
+            {
+                if (!queued) return;
+                lock (Triggers)
+                {
+                    Triggers.Add((kind, entity, subject, source));
+                    TriggerContexts.Add(context);
+                }
+            })
+            .ReturnsAsync(queued);
+
     public int ClassifyCalls;
     public int TextReads;
 
@@ -76,6 +96,7 @@ internal sealed class IntakeRunTestBed
         Signals.Setup(s => s.EnqueueAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, string? _, CancellationToken _) => { lock (Triggers) { Triggers.Add((kind, entity, subject, source)); } })
             .ReturnsAsync(true);
+        QueueWithContext(queued: true);
 
         var request = new Entity(IntakeRunStore.RequestEntity, RequestId)
         {

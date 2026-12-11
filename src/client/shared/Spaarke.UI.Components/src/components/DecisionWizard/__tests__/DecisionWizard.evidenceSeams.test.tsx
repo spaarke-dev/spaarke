@@ -48,6 +48,43 @@ async function setup(item: DecisionWizardItem, props: Partial<Parameters<typeof 
 const OPEN_FAILED = 'Could not open the record in Spaarke.';
 const links = () => screen.queryAllByRole('button', { name: /^open in spaarke/i });
 
+describe('a document line links without the seam (owner 2026-12-11: the intake approval cites its outputs)', () => {
+  const DOC = 'dddddddd-0000-4000-8000-000000000003';
+  const SUBMITTED = 'dddddddd-0000-4000-8000-000000000004';
+
+  it('the Console (openRecord, no seam) offers Open in Spaarke on a sprk_document line and opens that document', async () => {
+    const openRecord = jest.fn(async () => undefined);
+    await setup(
+      itemWith([
+        line(`sprk_document:${DOC}`, 'External Redline', { kind: 'document' }),
+        line(`sprk_document:${SUBMITTED}`, 'Submitted document', { kind: 'document' }),
+        // Another producer's record line keeps the seam's rule: no link in the Console.
+        line(`sprk_communication:${COMM}`, 'Invoice 4411 dated 3 Oct 2026'),
+      ]),
+      { openRecord }
+    );
+
+    expect(links().map(l => l.getAttribute('aria-label'))).toEqual([
+      'Open in Spaarke: External Redline',
+      'Open in Spaarke: Submitted document',
+    ]);
+    fireEvent.click(links()[0]);
+    expect(openRecord).toHaveBeenLastCalledWith('sprk_document', DOC);
+  });
+
+  it('a withheld document line, or a host that cannot open a record, has no link', async () => {
+    const openRecord = jest.fn(async () => undefined);
+    const withheld = itemWith([line(`sprk_document:${DOC}`, null, { kind: 'document', withheld: true })]);
+
+    const view = await setup(withheld, { openRecord });
+    expect(links()).toHaveLength(0);
+    view.unmount();
+
+    await setup(itemWith([line(`sprk_document:${DOC}`, 'External Redline', { kind: 'document' })]));
+    expect(links()).toHaveLength(0);
+  });
+});
+
 describe('evidenceLinks', () => {
   const evidence = [
     line(`sprk_communication:${COMM}`, 'Invoice 4411 dated 3 Oct 2026'),

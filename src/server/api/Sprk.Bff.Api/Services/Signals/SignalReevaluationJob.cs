@@ -228,7 +228,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
 
     /// <param name="scope">An event trigger's one subject (task 032), or null for the whole policy. A policy's OWN matter scope (task
     /// 102b) is read from <paramref name="policy"/>, never from here.</param>
-    private async Task EvaluatePolicyAsync(PolicyRow policy, RunCounts counts, CancellationToken ct, SubjectScope? scope = null)
+    /// <param name="contextEvidence">An event trigger's context lines for its ONE subject (<see cref="EvaluateSubjectAsync"/>); null on every
+    /// other pass.</param>
+    private async Task EvaluatePolicyAsync(
+        PolicyRow policy, RunCounts counts, CancellationToken ct, SubjectScope? scope = null, IReadOnlyList<SignalEvidenceRef>? contextEvidence = null)
     {
         if (policy.TenantScoped)
         {
@@ -359,6 +362,13 @@ public sealed class SignalReevaluationJob : IScheduledJob
                     "Policy {PolicyCode}: the evaluation confined to {SubjectEntity} {SubjectId} returned another subject; nothing was " +
                     "raised, closed or reconciled for it this run.", policy.Code, confined.Entity, confined.Id);
                 return;
+            }
+
+            if (scope is { } subject && contextEvidence is { Count: > 0 })
+            {
+                // Context lines (no clause) only: appended after the witnesses, never twice for one ref. Applied after the confinement
+                // check, so they can only ever join the trigger's own subject.
+                evaluation = evaluation with { Hits = WithContextEvidence(evaluation.Hits, subject, contextEvidence) };
             }
 
             counts.Hits += evaluation.Hits.Count;
@@ -1423,6 +1433,18 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
     }
 
+    /// <summary>The trigger's context lines appended to <paramref name="subject"/>'s hits (a line whose ref the hit already carries is
+    /// not added again). Each is a context line: its clause is cleared, so it can never read as a tested witness.</summary>
+    internal static IReadOnlyList<SignalHit> WithContextEvidence(
+        IReadOnlyList<SignalHit> hits, SubjectScope subject, IReadOnlyList<SignalEvidenceRef> context) =>
+        hits.Select(h =>
+        {
+            if (!string.Equals(h.SubjectEntity, subject.Entity, StringComparison.Ordinal) || h.SubjectId != subject.Id) return h;
+            var refs = new HashSet<string>(h.Evidence.Select(e => e.Ref), StringComparer.OrdinalIgnoreCase);
+            var added = context.Where(c => refs.Add(c.Ref)).Select(c => c with { Clause = null }).ToList();
+            return added.Count == 0 ? h : h with { Evidence = [.. h.Evidence, .. added] };
+        }).ToList();
+
     // ── Event triggers (task 032) ─────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The one subject an event trigger evaluates (task 032).</summary>
@@ -1439,10 +1461,15 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// <para>Task 228 (#1991): <paramref name="includeDoLane"/> also evaluates the Do-lane policies about the subject (the inquiry
     /// disposition trigger, whose subject is the To Do it just completed), through the same path: a Do-lane Signal closed as
     /// ConditionCleared gets D-145b's one Routine closure record, exactly as on the nightly run.</para>
+    /// <para>spaarke-intake-pipeline-r1 (owner, 2026-12-11): <paramref name="contextEvidence"/>, the trigger's context lines
+    /// (<see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/>), are added to the subject's hit of each Decide-lane policy that holds,
+    /// as context lines (no clause): they are written on a Signal this pass CREATES (the writer writes evidence on create only), and never
+    /// decide a hit, a re-raise (<see cref="SignalEpisodePlanner"/> reads clause lines only) or a close. Null or empty: exactly as before.</para>
     /// </summary>
     /// <exception cref="InvalidOperationException">The enabled policies could not be read; the caller must retry.</exception>
     internal async Task<SubjectEvaluationResult> EvaluateSubjectAsync(
-        string subjectEntity, Guid subjectId, CancellationToken ct, bool includeDoLane = false)
+        string subjectEntity, Guid subjectId, CancellationToken ct, bool includeDoLane = false,
+        IReadOnlyList<SignalEvidenceRef>? contextEvidence = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subjectEntity);
         if (subjectId == Guid.Empty) throw new ArgumentException("A subject id is required.", nameof(subjectId));
@@ -1467,7 +1494,8 @@ public sealed class SignalReevaluationJob : IScheduledJob
         foreach (var policy in policies.Where(p => p.Lane == SignalWriter.LaneDecide || (includeDoLane && p.Lane == SignalWriter.LaneDo)))
         {
             ct.ThrowIfCancellationRequested();
-            await EvaluatePolicyAsync(policy, counts, ct, scope).ConfigureAwait(false);
+            await EvaluatePolicyAsync(policy, counts, ct, scope,
+                policy.Lane == SignalWriter.LaneDecide ? contextEvidence : null).ConfigureAwait(false);
         }
 
         return new SubjectEvaluationResult(
