@@ -33,20 +33,24 @@ internal sealed class IpRuleFactLoaders
 
     private readonly InvoiceFamilyCoreRecordGuard.RecordLookup? _read;
     private readonly IpFilingTypeReader.FilingTypeSiblings? _siblings;
+    private readonly IpClassDesignRules.Siblings? _classRows;
     // Shared by the filing-type and siblings loaders; a registry host may run them in parallel (task 029e). Only reads are cached,
     // never a miss, and each loader still reads keys one at a time in their order, so the BFF's reads are unchanged.
     private readonly ConcurrentDictionary<Guid, IpFilingType> _filingTypes = new();
     private readonly Dictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
 
-    internal IpRuleFactLoaders(InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings)
+    internal IpRuleFactLoaders(
+        InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings,
+        IpClassDesignRules.Siblings? classRows = null)
     {
         _read = read;
         _siblings = siblings;
+        _classRows = classRows;
         IReferenceFactLoader[] loaders =
         [
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
             new StageLoader(this), new SiblingsLoader(this), new RightIpTypeLoader(this), new LinkTypeLoader(this),
-            new StageStatusLoader(this), new ClosedReasonLoader(this),
+            new StageStatusLoader(this), new ClosedReasonLoader(this), new RightClassContextLoader(this), new ClassDesignRowsLoader(this),
         ];
         _loaders = loaders.ToDictionary(l => l.Kind);
     }
@@ -311,6 +315,51 @@ internal sealed class IpRuleFactLoaders
         }
     }
 
+    /// <summary>
+    /// Task 051: the right a class row or design item sits on: its IP type, then its office (with the single-application flags) read
+    /// right after it, so the office's read state travels in the right's fact (its key is a value of the right).
+    /// </summary>
+    private sealed class RightClassContextLoader(IpRuleFactLoaders owner) : CallerLoader<IpRightClassFacts>(owner)
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpRightClassFacts>> Kind => IpRuleFacts.RightClassContext;
+
+        protected override async Task<IpCallerRead<IpRightClassFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
+        {
+            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpNumbering.RightTable, id,
+                [IpNumbering.IpTypeColumn, IpFilingTypeReader.LookupSelect(IpNumbering.OfficeColumn)], ct).ConfigureAwait(false);
+            if (state != IpRuleRow.ReadState.Read)
+                return state == IpRuleRow.ReadState.Missing ? null : IpCallerRead<IpRightClassFacts>.Unreadable;
+
+            IpCallerRead<IpOffice>? office = null;
+            if (IpFilingTypeReader.LookupOf(row!, IpNumbering.OfficeColumn) is { } officeId)
+                office = ToCaller(await IpFilingTypeReader.ReadOfficeWithLimitsAsync(Owner._read, officeId, ct).ConfigureAwait(false))
+                         ?? IpCallerRead<IpOffice>.Missing;
+            return IpCallerRead<IpRightClassFacts>.Of(new IpRightClassFacts(IpFilingTypeReader.NumberOf(row!, IpNumbering.IpTypeColumn), office));
+        }
+    }
+
+    /// <summary>
+    /// Task 051: the class rows (design items) already on a right, listed through the caller's sibling reader. No reader, or a list
+    /// that could not be read, is unreadable: the rule that asked then fails closed.
+    /// </summary>
+    private sealed class ClassDesignRowsLoader(IpRuleFactLoaders owner) : ReferenceFactLoader<IpClassDesignKey, IpCallerRead<IpClassDesignRows>>
+    {
+        public override ReferenceFactKind<IpClassDesignKey, IpCallerRead<IpClassDesignRows>> Kind => IpRuleFacts.ClassDesignRows;
+
+        protected override async Task<IReadOnlyDictionary<IpClassDesignKey, IpCallerRead<IpClassDesignRows>>> LoadAsync(
+            IReadOnlyCollection<IpClassDesignKey> keys, InvariantWriteContext context, CancellationToken ct)
+        {
+            var found = new Dictionary<IpClassDesignKey, IpCallerRead<IpClassDesignRows>>();
+            foreach (var key in keys)
+            {
+                found[key] = owner._classRows is { } list && await list(key.Table, key.RightId, ct).ConfigureAwait(false) is { } ids
+                    ? IpCallerRead<IpClassDesignRows>.Of(new IpClassDesignRows(ids))
+                    : IpCallerRead<IpClassDesignRows>.Unreadable;
+            }
+
+            return found;
+        }
+    }
     private sealed class SiblingsLoader(IpRuleFactLoaders owner) : CallerLoader<IReadOnlyList<IpFilingType>>(owner)
     {
         public override ReferenceFactKind<Guid, IpCallerRead<IReadOnlyList<IpFilingType>>> Kind => IpRuleFacts.FilingTypeSiblings;

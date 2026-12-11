@@ -74,6 +74,23 @@ public static class IpRuleFacts
     /// <see cref="Invariants.InvariantPrincipal.Migration"/> principal. The import host supplies it; the BFF never loads it.
     /// </summary>
     public static readonly ReferenceFactKind<Guid, IpImportBatchState> ImportBatch = new("ip.import-batch");
+
+    // ── Task 051: trademark classes and design items ─────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Task 051: the right a class row or design item sits on: its IP type and its office with the office's read state, keyed by the
+    /// right's id. The office rides in the right's fact because its key is a value of the right, which a fixed snapshot cannot ask for.
+    /// </summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpRightClassFacts>> RightClassContext = new("ip.right-class-context");
+
+    /// <summary>Task 051: the ids of the class rows (design items) already stored on a right, keyed by table and right.</summary>
+    public static readonly ReferenceFactKind<IpClassDesignKey, IpCallerRead<IpClassDesignRows>> ClassDesignRows = new("ip.class-design-rows");
+
+    /// <summary>
+    /// Task 051: the ids of the class rows (design items) a host's batch stages for a right (rows not yet written), keyed by table and
+    /// right. The host supplies it (onboarding: the rows of the same released batch). Absent = none staged.
+    /// </summary>
+    public static readonly ReferenceFactKind<IpClassDesignKey, IpClassDesignRows> StagedClassDesignRows = new("ip.staged-class-design-rows");
 }
 
 /// <summary>A right's IP type (<c>sprk_iptype</c>); <c>null</c> when the right was read but has none readable.</summary>

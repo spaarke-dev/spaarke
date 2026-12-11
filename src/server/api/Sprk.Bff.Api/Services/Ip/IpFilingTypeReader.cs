@@ -288,7 +288,35 @@ internal static class IpFilingTypeReader
         var code = TextOf(row, "sprk_st3code")?.Trim() ?? string.Empty;
         return new IpOffice(row.Id, code, code.Length == 0 ? NoKind : NumberOf(row, "sprk_officekind") ?? NoKind,
             FlagOf(row, "sprk_treatypct"), FlagOf(row, "sprk_treatyepc"), FlagOf(row, "sprk_treatymadrid"), FlagOf(row, "sprk_treatyhague"),
-            FlagOf(row, "sprk_treatyeu"));
+            FlagOf(row, "sprk_treatyeu"), FlagOf(row, OneClassColumn), FlagOf(row, OneDesignColumn));
+    }
+
+    /// <summary>Task 051 (FR-12): the office's one-class and one-design flags.</summary>
+    internal const string OneClassColumn = "sprk_oneclassperapplication";
+
+    /// <summary>Task 051 (FR-12): the office's one-design flag.</summary>
+    internal const string OneDesignColumn = "sprk_onedesignperapplication";
+
+    /// <summary>
+    /// The columns an office is read with by the class and design rules: <see cref="OfficeColumns"/> plus the two single-application
+    /// flags (task 051). Separate from <see cref="OfficeColumns"/> so the office lookup endpoint's select is unchanged.
+    /// </summary>
+    internal static readonly string[] OfficeColumnsWithLimits = [.. OfficeColumns, OneClassColumn, OneDesignColumn];
+
+    /// <summary>
+    /// The office <paramref name="id"/> with its single-application flags, through <paramref name="read"/> (task 051). A flag the row
+    /// does not carry reads No, as for every office flag; a row with no columns at all is unreadable (a caller who may not read it).
+    /// </summary>
+    internal static async Task<IpRecordRead<IpOffice>> ReadOfficeWithLimitsAsync(
+        InvoiceFamilyCoreRecordGuard.RecordLookup? read, Guid id, CancellationToken ct)
+    {
+        var (state, row) = await IpRuleRow.ReadAsync(read, OfficeTable, id, OfficeColumnsWithLimits, ct).ConfigureAwait(false);
+        return state switch
+        {
+            IpRuleRow.ReadState.Missing => IpRecordRead<IpOffice>.Missing,
+            IpRuleRow.ReadState.Read => new IpRecordRead<IpOffice>(IpRuleRow.ReadState.Read, ParseOffice(row!)),
+            _ => IpRecordRead<IpOffice>.Unreadable,
+        };
     }
 
     private const long NoKind = -1;

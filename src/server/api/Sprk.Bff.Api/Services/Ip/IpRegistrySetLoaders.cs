@@ -25,12 +25,17 @@ internal static class IpRegistrySetLoaders
     private const string RightIdColumn = "sprk_iprightid";
     private const string LinkTypeIdColumn = "sprk_iplinktype_refid";
     private const string InventorLinkIdColumn = "sprk_ipinventorlinkid";
+    private const string OfficeIdColumn = "sprk_countryregion_refid";
     private const string CodeAlias = "linktype";
 
     internal static IReadOnlyList<IReferenceFactLoader> For(Func<QueryExpression, CancellationToken, Task<EntityCollection>> query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        return [new RightIpTypeLoader(query), new ExistingLinksLoader(query), new InventorOrdersLoader(query)];
+        return
+        [
+            new RightIpTypeLoader(query), new ExistingLinksLoader(query), new InventorOrdersLoader(query),
+            new RightClassContextLoader(query), new ClassDesignRowsLoader(query),
+        ];
     }
 
     /// <summary>Runs <paramref name="build"/>'s query for each batch of <paramref name="ids"/>; a batch that fails is <c>null</c>.</summary>
@@ -109,6 +114,104 @@ internal static class IpRegistrySetLoaders
         }
     }
 
+    /// <summary>
+    /// Task 051: the right a class row or design item sits on, with its office. Two set queries per batch: the rights (IP type and
+    /// office lookup), then the offices they name (with the single-application flags). A batch whose rights cannot be listed makes every
+    /// right of it unreadable; one whose offices cannot be listed makes the office of each right that names one unreadable.
+    /// </summary>
+    private sealed class RightClassContextLoader(Func<QueryExpression, CancellationToken, Task<EntityCollection>> query)
+        : ReferenceFactLoader<Guid, IpCallerRead<IpRightClassFacts>>
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpRightClassFacts>> Kind => IpRuleFacts.RightClassContext;
+
+        protected override async Task<IReadOnlyDictionary<Guid, IpCallerRead<IpRightClassFacts>>> LoadAsync(
+            IReadOnlyCollection<Guid> keys, InvariantWriteContext context, CancellationToken ct)
+        {
+            var found = new Dictionary<Guid, IpCallerRead<IpRightClassFacts>>();
+            var rights = new List<(Guid Id, long? IpType, Guid? OfficeId)>();
+            foreach (var (ids, rows) in await QueryInBatchesAsync(query, keys,
+                         batch => InQuery(IpNumbering.RightTable, RightIdColumn, batch, RightIdColumn, IpNumbering.IpTypeColumn, IpNumbering.OfficeColumn), ct)
+                         .ConfigureAwait(false))
+            {
+                if (rows is null)
+                {
+                    foreach (var id in ids)
+                        found[id] = IpCallerRead<IpRightClassFacts>.Unreadable;
+                    continue;
+                }
+
+                rights.AddRange(rows.Where(r => ids.Contains(r.Id))
+                    .Select(r => (r.Id, NumberOf(r.GetAttributeValue<object>(IpNumbering.IpTypeColumn)), IdOf(r, IpNumbering.OfficeColumn))));
+            }
+
+            var offices = new Dictionary<Guid, IpCallerRead<IpOffice>>();
+            foreach (var (ids, rows) in await QueryInBatchesAsync(query, rights.Where(r => r.OfficeId is not null).Select(r => r.OfficeId!.Value),
+                         batch => InQuery(IpFilingTypeReader.OfficeTable, OfficeIdColumn, batch, [OfficeIdColumn, .. IpFilingTypeReader.OfficeColumnsWithLimits]), ct)
+                         .ConfigureAwait(false))
+            {
+                foreach (var id in ids)
+                    offices[id] = rows is null ? IpCallerRead<IpOffice>.Unreadable : IpCallerRead<IpOffice>.Missing;
+                foreach (var row in rows ?? [])
+                {
+                    if (ids.Contains(row.Id))
+                        offices[row.Id] = IpCallerRead<IpOffice>.Of(IpFilingTypeReader.ParseOffice(row));
+                }
+            }
+
+            foreach (var (id, ipType, officeId) in rights)
+            {
+                found[id] = IpCallerRead<IpRightClassFacts>.Of(new IpRightClassFacts(ipType,
+                    officeId is { } office ? offices.GetValueOrDefault(office, IpCallerRead<IpOffice>.Unreadable) : null));
+            }
+
+            return found;
+        }
+    }
+
+    /// <summary>Task 051: the ids of the class rows (design items) already stored on each right, one set query per table and batch.</summary>
+    private sealed class ClassDesignRowsLoader(Func<QueryExpression, CancellationToken, Task<EntityCollection>> query)
+        : ReferenceFactLoader<IpClassDesignKey, IpCallerRead<IpClassDesignRows>>
+    {
+        public override ReferenceFactKind<IpClassDesignKey, IpCallerRead<IpClassDesignRows>> Kind => IpRuleFacts.ClassDesignRows;
+
+        protected override async Task<IReadOnlyDictionary<IpClassDesignKey, IpCallerRead<IpClassDesignRows>>> LoadAsync(
+            IReadOnlyCollection<IpClassDesignKey> keys, InvariantWriteContext context, CancellationToken ct)
+        {
+            var found = new Dictionary<IpClassDesignKey, IpCallerRead<IpClassDesignRows>>();
+            foreach (var table in keys.Select(k => k.Table).Distinct(StringComparer.Ordinal))
+            {
+                var ofTable = keys.Where(k => k.Table == table).ToList();
+                if (!IpClassDesign.IsClassOrDesignTable(table))
+                {
+                    foreach (var key in ofTable)
+                        found[key] = IpCallerRead<IpClassDesignRows>.Unreadable;
+                    continue;
+                }
+
+                var idColumn = table == IpClassDesign.ClassTable ? "sprk_iptrademarkclassid" : "sprk_ipdesignitemid";
+                foreach (var (ids, rows) in await QueryInBatchesAsync(query, ofTable.Select(k => k.RightId),
+                             batch => InQuery(table, IpClassDesign.RightColumn, batch, idColumn, IpClassDesign.RightColumn), ct)
+                             .ConfigureAwait(false))
+                {
+                    var byRight = ids.ToDictionary(id => id, _ => new List<Guid>());
+                    foreach (var row in rows ?? [])
+                    {
+                        if (IdOf(row, IpClassDesign.RightColumn) is { } right && byRight.TryGetValue(right, out var list))
+                            list.Add(row.Id);
+                    }
+
+                    foreach (var (right, list) in byRight)
+                    {
+                        found[new IpClassDesignKey(table, right)] = rows is null
+                            ? IpCallerRead<IpClassDesignRows>.Unreadable
+                            : IpCallerRead<IpClassDesignRows>.Of(new IpClassDesignRows(list));
+                    }
+                }
+            }
+
+            return found;
+        }
+    }
     private sealed class ExistingLinksLoader(Func<QueryExpression, CancellationToken, Task<EntityCollection>> query)
         : ReferenceFactLoader<Guid, IpCallerRead<IpLinkCodes>>
     {
