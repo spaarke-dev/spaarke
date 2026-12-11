@@ -2,8 +2,13 @@
 
 > **Format (2026-10-06):** CURRENT state only, REWRITTEN at each checkpoint. Standing directives and gotchas: project `CLAUDE.md` → "Standing directives & gotchas". History: git log and `notes/handoff-history/` (do not load on recovery).
 
-> **NEXT: TASK 162 (#4105), not started.** FULL, opus @ high. POML `tasks/162-copy-of-secure-canonical-placement.poml` (committed bcaaffbee0; owner go 2026-12-11). Start it via task-execute in a fresh short-path worktree from origin/master (it now contains 161). uac-r2 gates (two verifier passes: auth/security).
->
+> **ACTIVE: TASK 162 (#4105), FULL, opus @ high, directional — started 2026-12-11 on the owner's "Yes start".** POML `tasks/162-copy-of-secure-canonical-placement.poml`. Worktree `C:\wt162`, branch `task/wai-162-copy-secure-canonical` from origin/master 93d0b2e7e6 (contains #4112).
+> - **Step:** 1 (map) done. Plan written to `C:\wt162\projects\spaarkeai-word-add-in-r1\notes\162-notes.md` (uncommitted) and SENT to uac-r2 for review; **no code until uac-r2 answers**.
+> - **Findings:** the canonical is identified only by the uploaded item's SPE quickXorHash; Document creates are stamped with a fresh id, so only PassedThrough / Unsupported bytes can be copies. DEV read-only count: 0 active copy rows (0 misplaced).
+> - **Plan:** compute quickXorHash locally before the upload (published algorithm; rclone vectors as unit tests), pre-upload owner question with the canonical, caller Read on the canonical (M5, sprk_documents), container = canonical row's drive verified by `ResolveOwningRecordAsync`, post-upload delete-and-refuse guard for a differing canonical.
+> - **Open with uac-r2:** (i) Graph DELETE leaves the item in the shared container's recycle bin (existing V-fix 3 refusal too); (ii) Compose create-on-save has the same post-upload pattern (listed, not changed).
+> - **Next:** on uac-r2's answer, tests first (new `tests/integration/data-mutation/OfficeVersionSave/OfficeCopyOfSecureCanonicalPlacementTests.cs`, shared host), then the fix.
+
 > **TASK 161 ✅ MERGED.** PR [#4112](https://github.com/spaarke-dev/spaarke/pull/4112) merged 2026-12-11T19:31:47Z as merge commit `b2414faad9` (head 25462c7fac), on the owner's "yes merge".
 > - What it does (ISS-048, #3988, option P from uac-r2): on the Office save's pick path, a secure-owned document is stored in its communication's secure container (the filing stays as picked); refusals before any write; caller Read on C; attachment adds accept the secure container and refuse a mismatched one; #4106 smoke class moved to the shared host.
 > - CI: all green. Tier 1 ArchTests passed; every Tier 2 shard annotated "All tests passed on first run". The two advisory warnings (prettier in 3 shared UI test files, provision-environment SKILL.md length) are not from this PR.
@@ -19,7 +24,7 @@
 
 ## NEXT ACTIONS
 
-1. **#4105: task 162** (see top).
+1. **#4105: task 162, ACTIVE** (see top).
 2. **#3880 (Message Attachment source type):** needs the owner's go first.
    - It rebases onto messaging-r4's 002–005 PR (which merges first): route the document create through `CreateFiling.CreateAsync` inside their try block, and keep the `StageEmbeddedAttachmentNarrowing` pair on the entity.
    - Pinned by `tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs` (rule c).
