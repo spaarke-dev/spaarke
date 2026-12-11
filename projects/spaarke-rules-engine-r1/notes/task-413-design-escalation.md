@@ -77,3 +77,20 @@ Every change set (person-started or job/release-started) and its report Stored F
    - A person-started change set gets the same team.
 
 **Build slot.** This is **413a-2b**, the resolver question plus `ChangeSetStore` using it. It runs at the next free agent slot, before 413a-4. Its resolver diff goes to uac-r2.
+## 413a-3 decisions (main session, 2026-12-11)
+
+- **D7: the new-version claim is a claim-only row (option a).** It follows the UpdateField claim rows: a name only, not a Task, unassigned, with no member key, block id or dates. It is filed under the source Action, with `sprk_intentkey` = the new-version intent id.
+  - Undo ignores it, the way it ignores UpdateField claim rows, using the same marker.
+  - Recalculation matching never counts it, because it has no member key.
+  - Rollback keeps it, so a re-evaluate stays AlreadyApplied and creates no duplicate.
+  - A new lookup column (b) and executor matching (c) were rejected. This is a new engine row kind, so the diff goes to uac-r2.
+- **D8: change sets carry stamps.** The 413a-2 model and report are extended.
+  - At set level: the new `ReleaseId`.
+  - For each changed item: `NewRuleVersion` and `NewContentHash`, plus the Task's own stamp before the change (rule version, release, content hash, and the engine and calendar versions when set), read at compute.
+  - Apply writes the new stamp; rollback writes the earlier stamp back (FR-14).
+  - These are ids and hashes only. The report schema version goes to `recalculation-report/2`. The diff goes to uac-r2.
+- **Secure partition count.** `UpdateFieldHandler.HeldSecureReasonAsync` becomes `internal` and is reused, not copied.
+  - One partition is counted per distinct secure root.
+  - A secure target with no root is its own partition, keyed by its source Action.
+  - Counts only; nothing is stored.
+- **Compute input.** Compute takes already-evaluated input for each Action (action id, `OutcomePlan`, release id). 413a-4's job evaluates; tests supply plans through this seam.
