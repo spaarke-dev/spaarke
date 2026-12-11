@@ -182,3 +182,10 @@ A change set is split into access partitions: one for all non-secure items (Deci
 - Contract `notes/ip-fact-contract-v1.md` 1.4.0 (cd4db7928c); W5 `RecordIpRenewalDecision` in §3.6.
 - Build against `work/spaarke-ip-module-r1` (c07fe5a2e5 or later) with fakes, and merge after IP: **505** now (IP 033 merged on that branch, `IpRightNumberMatcher.Match`; PR #3907 merged); **405** (§3.1–3.4); **410** (§3.6); **406** (template and run id against the 036 preview, commit faked until IP sends 037b's signature); **603** (no overlap left, per ownership split §1; 036 preview, commit faked).
 - IP order: 051 → 037a → 037b → 061 → 062 → 063 → 064; 043 after 037.
+
+## 16. IP 037b commit seam, draft (2026-12-11)
+
+- Signature (draft until 037b slice b2): `internal Task<IpFamilyWizardCommitResult> CommitAsync(IpFamilyWizardRequest request, IpWizardCommitCaller caller, string traceId, CancellationToken ct)`. The result carries runId, familyId, `jobState` (completing / completed / failed) and members[] (index, runKey, status created / already-created / refused / planned, rightId?, errorCode?). It is an in-process seam; member rights are created synchronously, while links, creating Actions and the Decision Record follow in the job (`linksPending` until then).
+- The Decision Record requires a person (uac-r2). **No system-decider variant is needed**: the schema forces `CreateFamilyMembers` and `CreateRecord` to Confirm, so the confirming person (603 Decide lane, or the 409 confirm route) is the caller and decider. The job never calls `CommitAsync`.
+- 406 mapping: created / already-created set the member claim; refused maps the errorCode to a held or refused intent (IP sends the stable code list at b2); planned stays pending until jobState is completed. A member's own rules run from IP's b3 `rules.evaluate` trigger (pass key `ipmember`). The engine's deterministic run id is passed as runId, so a re-confirm gives already-created.
+- 037b slices: b1 run table, b2 synchronous commit, b3 job and trigger, b4 creating Action.
