@@ -89,6 +89,11 @@ public sealed class IntakeWorkItemClaimHandlerTests
 
     private static WorklistClaim OnlyClaim(IReadOnlyDictionary<Guid, WorklistClaim>? claims) => claims![IntakeRunTestBed.RequestId];
 
+    /// <summary>The claim of the bed's one request as the REAL handler answers it for <paramref name="who"/> (for the plan route's tests, which
+    /// read the same fact: a fault must reach the plan exactly as this handler answers it).</summary>
+    internal static async Task<WorklistClaim> RealClaimOfTheRequestAsync(IntakeApprovalTestBed bed, Caller who) =>
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, who)));
+
     [Fact]
     public async Task DescribeAsync_AnUnclaimedRequest_AMemberWithOneContactAndReadWrite_CanClaim_WithOneBatchedRightsLookup()
     {
@@ -119,22 +124,89 @@ public sealed class IntakeWorkItemClaimHandlerTests
         var claim = OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice)));
 
         claim.Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "the item is unclaimed, but not by this caller");
+        SignalReadService.IsWaitingOnOthers(claim).Should().BeTrue("a real 'cannot claim' answer (not a fault) moves the item to waiting");
         bed.RightsBatches.Should().BeEmpty("only a row that passed the team check is probed");
     }
 
     [Fact]
-    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_CannotClaim()
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_IsUnclaimedWithUnknownClaimability_NotWaiting()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         bed.TeamsFault.Add(Alice.UserId);
 
-        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).CanClaim.Should().BeFalse();
+        AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
+    }
+
+    /// <summary>A fault is "no answer": the item is unclaimed and Claim is not offered (so the plan keeps its unsatisfied claim gate), but the
+    /// worklist does not read it as "cannot claim" (it stays in Decide).</summary>
+    private static void AssertUnknownClaimability(WorklistClaim claim)
+    {
+        claim.State.Should().Be(WorkItemClaimStates.Unclaimed);
+        claim.CanClaim.Should().BeFalse();
+        claim.ClaimabilityUnknown.Should().BeTrue("the claimable answer could not be read");
+        SignalReadService.IsWaitingOnOthers(claim).Should().BeFalse("the worklist keeps an unknown-claimability item in the Decide lane");
+
+        // The plan route builds its prerequisite from this same fact: present, unsatisfied, Claim not offered (exactly as before the fault was "no answer").
+        var prerequisite = DecisionPlanPrerequisite.ForClaim(claim);
+        prerequisite.Kind.Should().Be(DecisionPlanPrerequisite.ClaimKind);
+        prerequisite.Satisfied.Should().BeFalse();
+        prerequisite.CanClaim.Should().BeFalse();
+        prerequisite.ClaimedByOther.Should().BeFalse();
+
+        // Never serialized: the worklist row's claim contract is unchanged.
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(claim, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        json.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(["state"], "the marker is server-side only");
+        json.RootElement.GetProperty("state").GetString().Should().Be(WorkItemClaimStates.Unclaimed);
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AHeldRequest_ACallerWhoseTeamReadFaulted_StillSeesTheHolder()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetClaimer(Bob.ContactId);
+        bed.TeamsFault.Add(Alice.UserId);
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).State.Should().Be(WorkItemClaimStates.Other,
+            "who holds a request needs only the caller's contact, not their teams");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseRightsProbeFaulted_IsUnclaimedWithUnknownClaimability_NotWaiting()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.RightsFault.Add(Alice.Token);
+
+        AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ARightsProbeThatCouldNotAnswer_IsUnclaimedWithUnknownClaimability_NotWaiting()
+    {
+        // The real probe answers a throttled (429) or faulted (5xx, transport) lookup with "unknown" (null) through GetCallerRightsForRecordsOrUnknownAsync,
+        // and with AccessRights.None through the plain variant: the describe must ask the first, so a throttled lookup is not read as "cannot claim".
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.RightsUnknown.Add(Alice.Token);
+
+        AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
+        bed.RightsBatches.Should().Equal([1], "still one batched rights question");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ARightsProbeThatAnsweredNone_IsARealCannotClaim_Waiting()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Rights[Alice.Token] = AccessRights.None;
+
+        var claim = OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice)));
+
+        claim.Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a 403 answer is an answer: not claimable, and not 'unknown'");
+        claim.ClaimabilityUnknown.Should().BeFalse();
+        SignalReadService.IsWaitingOnOthers(claim).Should().BeTrue("a real 'no rights' answer moves the item to waiting");
     }
 
     [Theory]
     [InlineData("read-only")]
     [InlineData("no-rights")]
-    [InlineData("probe-fault")]
     public async Task DescribeAsync_AnUnclaimedRequest_WithoutReadAndWrite_CannotClaim_ButTheDescribeStillAnswers(string rights)
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
@@ -142,12 +214,11 @@ public sealed class IntakeWorkItemClaimHandlerTests
         {
             case "read-only": bed.Rights[Alice.Token] = AccessRights.Read; break;
             case "no-rights": bed.Rights[Alice.Token] = AccessRights.None; break;
-            case "probe-fault": bed.RightsFault.Add(Alice.Token); break;
         }
 
         var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
 
-        OnlyClaim(claims).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a per-row rights failure is not claimable, never a failed describe");
+        OnlyClaim(claims).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a rights answer without Read and Write is not claimable");
     }
 
     [Theory]

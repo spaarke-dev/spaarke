@@ -90,7 +90,17 @@ public sealed record SignalReadResult(SignalReadOutcome Outcome, WorklistRespons
 }
 
 /// <summary>The worklist body: always both lanes, each a list of core-record groups (task 051's <c>WorklistCore</c> cards).</summary>
-public sealed record WorklistResponse(string Set, IReadOnlyList<WorklistLaneGroups> Lanes);
+/// <param name="Waiting">spaarke-intake-pipeline-r1 (owner, 2026-12-11): the <c>lanes</c> set's open Decide items the caller cannot act on
+/// now, taken OUT of the Decide lane so "To decide" and its counts list only what the caller can decide: an item whose core table has a
+/// claim handler (<see cref="IWorkItemClaimHandler"/>) and whose claim is someone else's, or unclaimed and not claimable by the caller.
+/// Grouped by core record as the Decide lane is, each row with its <c>claim</c>, so a record's own page (Record Decisions) can say the item
+/// is pending and who holds it without offering it as a decision. Every row here passed the same read rules as a lane row (the caller
+/// read it before this change; nothing new is exposed). Null, and not serialized, in every other set, on a one-Work-Item read, and when
+/// there is none.</param>
+public sealed record WorklistResponse(
+    string Set,
+    IReadOnlyList<WorklistLaneGroups> Lanes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorklistGroup>? Waiting = null);
 
 /// <summary>One lane's groups, in display order.</summary>
 public sealed record WorklistLaneGroups(string Lane, IReadOnlyList<WorklistGroup> Groups);
@@ -647,6 +657,22 @@ public sealed class SignalReadService
                 visible = await ApplyClaimsAsync(visible, catalog, gate, ct).ConfigureAwait(false);
             }
 
+            // (13b) Owner 2026-12-11: "To decide" lists only what the caller can act on. An item whose claim (13) is someone else's, or
+            // unclaimed and not claimable by the caller, moves out of the lanes into the response's Waiting member, so the counts follow.
+            // A list read only: a one-Work-Item read (the plan route, the wizard) still returns it, so its "Claimed by" prerequisite shows.
+            // An item with no claim member stays: no handler (unchanged), no claim needed, or a claim read that FAULTED (fail visible: an
+            // item is never hidden on a state nobody could read).
+            List<VisibleRow>? waiting = null;
+            if (set == WorklistSet.Lanes && onlySignalId is null && _claimHandlers.Count > 0)
+            {
+                waiting = visible.Where(v => IsWaitingOnOthers(v.Claim)).ToList();
+                if (waiting.Count > 0)
+                {
+                    visible = visible.Where(v => !IsWaitingOnOthers(v.Claim)).ToList();
+                    _logger.LogInformation("Signal read: {Count} Decide item(s) another person holds or the caller cannot claim are listed as waiting.", waiting.Count);
+                }
+            }
+
             // (10b) Task 226 (D-231): the Decided set's records with no Signal (email-gate records; task 235, D-234: Record Procedure,
             // billing and assign-firm records), each kept only when the caller's own read returns its core record (or, for a gate record
             // with none, by the communication read that returned it). Listed with no Open.
@@ -671,7 +697,17 @@ public sealed class SignalReadService
                 }
             }
 
-            return Ok(set, Shape(set, visible, cores.Readable, catalog, decisions, unbacked.Listed));
+            var response = Ok(set, Shape(set, visible, cores.Readable, catalog, decisions, unbacked.Listed));
+            return waiting is { Count: > 0 }
+                ? response with
+                {
+                    Response = response.Response! with
+                    {
+                        Waiting = Shape(set, waiting, cores.Readable, catalog, decisions)
+                            .Single(l => l.Lane == LaneName(DecisionLane.Decide)).Groups,
+                    },
+                }
+                : response;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -2762,11 +2798,23 @@ public sealed class SignalReadService
                 claims.TryGetValue((handler.CoreTable, coreId), out claim);
             }
 
-            result.Add(claim is null ? row : row with { Claim = claim });
+            // An unknown claimability (a faulted team read or rights probe) is no answer: the row carries no claim member (the existing
+            // claim-read-fault rule), so it stays in the Decide lane. The plan route reads the same fact itself and keeps its claim gate.
+            result.Add(claim is null || claim.ClaimabilityUnknown ? row : row with { Claim = claim });
         }
 
         return result;
     }
+
+    /// <summary>
+    /// Step (13b), owner 2026-12-11: whether an item's claim says the caller cannot act on it now: someone else holds it, or nobody does and
+    /// the caller could not claim it. Null (no handler, no claim needed, or the claim read faulted) and an unknown claimability (a faulted team read or rights probe) are never waiting: such an item stays
+    /// listed, so a fault shows the item rather than hiding it.
+    /// </summary>
+    internal static bool IsWaitingOnOthers(WorklistClaim? claim) =>
+        claim is { ClaimabilityUnknown: false } c
+        && (string.Equals(c.State, WorkItemClaimStates.Other, StringComparison.Ordinal)
+            || (string.Equals(c.State, WorkItemClaimStates.Unclaimed, StringComparison.Ordinal) && !c.CanClaim));
 
     // ---------------------------------------------------------------------------------------------------------------
     // shaping and D-42 order

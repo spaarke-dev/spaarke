@@ -65,8 +65,6 @@ public sealed class NodeEngineCallerRatchetTests
             "scheduled playbook runs (system); task 064 moves scheduled runs onto the BFF runner",
         ["Sprk.Bff.Api.Services.Ai.PlaybookRuns.DetachedPlaybookRunner"] =
             "Copilot spaarke_run_playbook person run (detached runner); moves with the node-engine retirement (r2, #3663)",
-        ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService"] =
-            "non-default playbook-name fallback branch (design §4, mostly dead); task 066 removes the profile engine fallback",
     };
 
     // =============================================================================================

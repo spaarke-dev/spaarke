@@ -39,3 +39,12 @@ not set one, the host's registered default is used instead of throwing. Conditio
 at their default; every test that sets one asserts the swap took effect; the default comes from the registered descriptor.
 `Slot<T>` itself still throws when unset (FR-03, CAPABILITY-INDEX row 68). Reference: `OfficeVersionSaveOptionalSwapsHost`
 (#4094), used by tasks 011 and 012. Recorded in conversion-procedure §2.
+
+
+## 2026-12-11 — Optional-slot exception: OfficeMatterTypeLookupContractTests.Get_AnUnofferedList_Returns404_AndReadsNothing
+
+Owner, in this session: "Approve and merge" (asked on #4139, task 024 review F3). The three rows set the optional
+`DataverseWebApiClient` override but assert only a 404 and `Times.Never`, so they do not themselves prove the swap. Accepted as a
+named exception to the 2026-12-10 condition: sibling tests on the same host and slot prove the swap with `Times.Once`, seed S5 shows
+the 404 is live, and the pre-conversion test had the same property. Not a general relaxation: any other test that sets an optional
+slot still asserts the swap.

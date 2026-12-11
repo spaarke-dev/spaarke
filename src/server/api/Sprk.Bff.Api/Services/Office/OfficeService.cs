@@ -112,6 +112,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     // Required (ADR-032): CommunicationModule registers it unconditionally (scoped).
     private readonly EmailDocumentFilingMirror _filingMirror;
 
+    // Task 161 A: this environment's Secure Record owner team, for an attachments add whose children's team is not the add's
+    // resolved owner's (SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync, as the field-mapping copy gates ask).
+    private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
+
     public OfficeService(
         OfficeJobStatusService jobs,
         OfficeEmailEnricher emailEnricher,
@@ -136,8 +140,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         EmailAttachmentAddPlanner attachmentAddPlanner,
         Spaarke.Core.Auth.IAuthorizationService authorizationService,
         EmailDocumentFilingMirror filingMirror,
+        Microsoft.Extensions.Configuration.IConfiguration configuration,
         ILogger<OfficeService> logger)
     {
+        _configuration = configuration
+            ?? throw new ArgumentNullException(nameof(configuration));
         _authorizationService = authorizationService
             ?? throw new ArgumentNullException(nameof(authorizationService));
         _filingMirror = filingMirror
@@ -692,7 +699,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     }
                     else
                     {
-                        (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                        // Task 161 F-A / A, over the .eml row's own C (155h): a mismatch is the duplicate answer.
+                        currentContainer = await AttachmentAddExpectedContainerAsync(
+                            request, attachmentAdd, resaveCommunicationId, userId, cancellationToken);
                     }
 
                     if (!string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal))
@@ -875,6 +884,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // Task 155e (F3): an attachments add's copy of its .eml's own filing, carried to the worker for the new children; null
             // for every other save, and for an add whose .eml has no filing or whose children are linked to no communication.
             Workers.Office.Messages.EmailFilingDecisionPayload? copiedEmlFiling = null;
+            // Task 161 (ISS-048, #3988): the owner the created document gets, for the regular container path's secure-owner check
+            // below; null for a version save (it creates no document).
+            Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution? createdDocumentOwner = null;
             if (!IsVersionSave(request))
             {
                 // Task 141 review: a named add's communication is the .eml row's own link, final even when it is none: no lookup
@@ -943,6 +955,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // the plan resolved for the DOCUMENT with that filing staged (the question the mirror asks later), not the pick's.
                 var filedOwner = emailSaveFiling?.FiledOwner;
                 var owner = filedOwner ?? documentOwner;
+                createdDocumentOwner = owner;
                 owningTeamId = owner.IsOwned ? owner.OwningTeamId : null;
                 createdByPersonId = owner.CreatedByPerson;
 
@@ -1078,7 +1091,35 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             }
             else
             {
-                (derivedContainerId, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                bool containerIsSecure;
+                (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+
+                // Task 161 (ISS-048, #3988; uac-r2 2026-12-11, option P): the pick (D3), a Word document save, a standalone
+                // attachment kept on the pick, or a save with no record. The owner was resolved over the document's record AND its
+                // communication, so it can be secure through either one, while this container follows the pick (or the caller's
+                // business unit) alone. A SECURE owner is never placed in a container that is not a secure record's own (SPE
+                // permissions are additive-only): the document stays filed to the pick, and is STORED in the secure container of
+                // the communication its owner was derived from, else refused before any write. The owner is the one the created
+                // document gets (an attachments add, whose team may be the .eml's, never reaches here).
+                if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
+                {
+                    // Task 161 B (uac-r2): C's container is used only for a caller who may Read C, asked as the caller (M5's
+                    // primitive), before any write.
+                    if (await CallerReadOfCommunicationRefusalAsync(emailCommunicationId, httpContext, cancellationToken)
+                        is { } readRefusal)
+                    {
+                        return readRefusal;
+                    }
+
+                    var (secureContainerId, placementRefusal) = await ResolveSecureOwnerContainerAsync(
+                        request, createdDocumentOwner, emailCommunicationId, cancellationToken);
+                    if (placementRefusal is not null)
+                    {
+                        return placementRefusal;
+                    }
+
+                    derivedContainerId = secureContainerId!;
+                }
             }
 
             // The request's METADATA for sprk_payload, never its content (task 060, #1084): the content's base64 made
@@ -2178,6 +2219,267 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     }
 
     /// <summary>
+    /// Task 161 (ISS-048, #3988; uac-r2 2026-12-11, option P): the container of a document on the regular path whose owner is
+    /// secure while the pick's (or the caller's) container is not: the SECURE container of the communication C the owner was
+    /// derived from, read server-side (<see cref="RecordContainerResolver.ResolveForRecordAsync(string, Guid, CancellationToken)"/>
+    /// over <c>sprk_communication</c>; never the pick, the request or the client). Anything but a secure container refuses before
+    /// any write: no C, no container or a container that is not secure is OFFICE_014, not retryable, naming no record. The
+    /// resolver's own refusals and faults propagate to the save's existing answers (<c>secure_record_container_missing</c>, a
+    /// transient 5xx, <c>OFFICE_INTERNAL</c>).
+    /// </summary>
+    private async Task<(string? ContainerId, SaveResponse? Refusal)> ResolveSecureOwnerContainerAsync(
+        SaveRequest request,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner,
+        Guid? communicationId,
+        CancellationToken cancellationToken)
+    {
+        if (communicationId is { } communication && communication != Guid.Empty)
+        {
+            var decision = await _containerResolver
+                .ResolveForRecordAsync("sprk_communication", communication, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedSecure && !string.IsNullOrWhiteSpace(decision.ContainerId))
+            {
+                _logger.LogInformation(
+                    "Office save: the {ContentType} document has a secure owner (team {OwningTeamId}); stored in the secure container "
+                    + "of communication {CommunicationId}, filed to record {RecordId} as picked.",
+                    request.ContentType, owner.OwningTeamId, communication, request.TargetEntity?.EntityId);
+                return (decision.ContainerId, null);
+            }
+        }
+
+        _logger.LogWarning(
+            "Office save refused: the {ContentType} document has a secure owner (team {OwningTeamId}), the container for record "
+            + "{RecordId} is not a secure record's own, and communication {CommunicationId} gives no secure container; nothing was saved.",
+            request.ContentType, owner.OwningTeamId, request.TargetEntity?.EntityId, communicationId);
+        return (null, new SaveResponse
+        {
+            Success = false,
+            Error = new SaveError
+            {
+                Code = OfficeErrorCodes.DataverseError,
+                Message = "This item has to be stored with a secure record, and where to store it could not be determined, "
+                          + "so it was not saved.",
+                Retryable = false,
+            },
+        });
+    }
+
+    /// <summary>
+    /// Task 161 B (uac-r2 2026-12-11): before option P stores a document in communication C's secure container, the CALLER must
+    /// hold Read on C, asked under the caller's token with M5's primitive
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>)
+    /// over the fixed entity set <c>sprk_communications</c> (M5's filing map is not used: it deliberately lists no communication).
+    /// Read only: C is not filed to. No answer (an OBO or transport fault) is M5's retryable undecided refusal; no Read is
+    /// OFFICE_014, not retryable, naming no record. <see langword="null"/> when allowed, and when there is no C (the placement then
+    /// refuses on its own).
+    /// </summary>
+    private async Task<SaveResponse?> CallerReadOfCommunicationRefusalAsync(
+        Guid? communicationId, HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        if (communicationId is not { } communication || communication == Guid.Empty)
+        {
+            return null;
+        }
+
+        var rights = await _callerAccess.GetCallerRightsForRecordsOrUnknownAsync(
+            TokenHelper.ExtractBearerTokenOrNull(httpContext), [(Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.CommunicationEntitySet, communication)], cancellationToken);
+        var held = rights.Count > 0 ? rights[0] : null;
+        if (held is null)
+        {
+            _logger.LogWarning(
+                "Office save refused: the caller's rights on communication {CommunicationId} could not be read; nothing was saved.",
+                communication);
+            return EmailFilingUndecided(EmailDocumentFilingMirror.CreateFiling.CommunicationUnreadable);
+        }
+
+        if (!held.Value.HasFlag(AccessRights.Read))
+        {
+            _logger.LogWarning(
+                "Office save refused: the item has a secure owner and the caller may not read communication {CommunicationId} "
+                + "({Rights}); nothing was saved.", communication, held);
+            return new SaveResponse
+            {
+                Success = false,
+                Error = new SaveError
+                {
+                    Code = OfficeErrorCodes.DataverseError,
+                    Message = "This item belongs with a secure record you do not have access to, so it was not saved.",
+                    Retryable = false,
+                },
+            };
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Task 161 F-A / A: the container an attachments add (task 138's key-matched add when not Filed, task 141's named add) compares
+    /// its <c>.eml</c>'s drive with; a mismatch is the caller's answer (the duplicate, or OFFICE_009). The pick's (or the caller's)
+    /// container (<see cref="ResolveContainerAsync"/>), except when it is not secure and:
+    /// <list type="bullet">
+    /// <item>differs from the drive, and option P stored the <c>.eml</c> in its row's C's secure container
+    /// (<see cref="IsEmlInItsSecureOwnersContainerAsync"/>, F-A): the drive, so the add proceeds there;</item>
+    /// <item>is the drive, and the children may be secure-owned (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>, A: an <c>.eml</c>
+    /// saved before option P; #4103 repairs it): <see cref="string.Empty"/>, so the add gets the mismatch answer.</item>
+    /// </list>
+    /// <paramref name="communicationId"/> is the <c>.eml</c> row's own C, never the request's.
+    /// </summary>
+    private async Task<string> AttachmentAddExpectedContainerAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        var (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+        if (currentIsSecure)
+        {
+            return currentContainer;
+        }
+
+        if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
+        {
+            return await IsEmlInItsSecureOwnersContainerAsync(request, plan, communicationId, userId, cancellationToken)
+                ? plan.DriveId
+                : currentContainer;
+        }
+
+        return await AddsChildrenMayBeSecureOwnedAsync(request, plan, communicationId, userId, cancellationToken)
+            ? string.Empty
+            : currentContainer;
+    }
+
+    /// <summary>
+    /// Task 161 F-A / A: the owner an attachments add resolves (the add's own owner question: the pick, the .eml row's own C, the
+    /// caller; the same <c>DocumentOwnershipOf</c> call its owner step makes) and the team its children get from it: the
+    /// <c>.eml</c> row's own team when its filing is copied (task 155e F3: a C, a copyable filing, a team), else that owner's.
+    /// </summary>
+    private async Task<(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Owner, Guid? ChildrenTeam)> AddOwnerAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        var owner = await _ownershipResolver.ResolveOwnerAsync(
+            OfficeDocumentPersistence.DocumentOwnershipOf(
+                request.TargetEntity?.EntityType,
+                request.TargetEntity?.EntityId,
+                communicationId,
+                Guid.TryParse(userId, out var callerObjectId) ? callerObjectId : null) with
+            {
+                RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
+            },
+            cancellationToken);
+        var childrenTeam = communicationId is { } c && c != Guid.Empty
+            && EmailFilingAtCreate.CopyOfEmlFiling(plan.Filing) is not null && plan.Filing is { OwningTeamId: { } emlTeam }
+                ? emlTeam
+                : owner.IsOwned ? owner.OwningTeamId : null;
+        return (owner, childrenTeam);
+    }
+
+    /// <summary>
+    /// Task 161 A (uac-r2 2026-12-11): whether an attachments add's children MAY be owned by the Secure Record owner team, for an
+    /// <c>.eml</c> kept in the pick's (or the caller's) container that is not a secure record's own: <see langword="true"/> refuses
+    /// the add (an <c>.eml</c> saved before option P; #4103 repairs it). Rule 1: the children's team (<see cref="AddOwnerAsync"/>)
+    /// is the add's resolved owner's: the resolver's own <c>IsSecureOwner</c> answers, with no further read (an ordinary add reads
+    /// nothing new). Rule 2: only the .eml's copied team (155e F3) that differs from it is checked against this environment's
+    /// Secure team, read (<see cref="Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync"/>,
+    /// the field-mapping copy gates' rule) and compared. The Secure team that cannot be told, or any fault, is
+    /// <see langword="true"/> (fail closed); no Secure team in this environment, or another team, is <see langword="false"/>.
+    /// </summary>
+    private async Task<bool> AddsChildrenMayBeSecureOwnedAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (owner, childrenTeam) = await AddOwnerAsync(request, plan, communicationId, userId, cancellationToken);
+            if (childrenTeam is not { } team)
+            {
+                return false; // no team: the add's owner step refuses it (OFFICE_022), as today
+            }
+
+            // Rule 1: the children's team IS the add's resolved owner's: the resolver has decided whether it is secure; no read.
+            if (owner.IsOwned && owner.OwningTeamId == team)
+            {
+                return owner.IsSecureOwner;
+            }
+
+            // Rule 2: the .eml's copied team (155e F3) differs from the resolved owner's: this environment's Secure team is read.
+            var (secureTeam, undetermined) = await Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer
+                .ResolveSecureOwnerTeamForCopyGateAsync(_genericEntityService, _configuration, cancellationToken)
+                .ConfigureAwait(false);
+            if (undetermined is not null)
+            {
+                _logger.LogWarning(
+                    "Email attachments add refused: whether the children of .eml document {DocumentId} are secure-owned could not be "
+                    + "told ({Reason}); nothing is added.", plan.EmlDocumentId, undetermined);
+                return true;
+            }
+
+            return secureTeam == team;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Email attachments add refused: whether the children of .eml document {DocumentId} are secure-owned could not be "
+                + "read; nothing is added.", plan.EmlDocumentId);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Task 161 F-A: whether an attachments add (task 138's key-matched add, task 141's named add) to <paramref name="plan"/>'s
+    /// <c>.eml</c>, whose drive is not the pick's (or the caller's) container, which is not secure, finds the <c>.eml</c> where
+    /// option P stored it: the SECURE container of the <c>.eml</c> row's own communication C (<paramref name="communicationId"/>,
+    /// never the request's Message-ID), for children whose owner is secure. The children's owner is the one the add gives them: the
+    /// <c>.eml</c> row's own team when its filing is copied (task 155e F3), else the add's resolved owner; both are asked the add's
+    /// own owner question (the pick, C, the caller), and the answer must be the Secure Record owner team, and the copied team that
+    /// same team. The container is P's (<see cref="ResolveSecureOwnerContainerAsync"/>) and must equal the <c>.eml</c>'s drive.
+    /// Anything else, and any fault, is <see langword="false"/>: the caller keeps its compare's answer (fail closed).
+    /// </summary>
+    private async Task<bool> IsEmlInItsSecureOwnersContainerAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        if (communicationId is not { } communication || communication == Guid.Empty)
+        {
+            return false;
+        }
+
+        try
+        {
+            var (owner, childrenTeam) = await AddOwnerAsync(request, plan, communication, userId, cancellationToken);
+            if (!owner.IsOwned || !owner.IsSecureOwner || owner.OwningTeamId is not { } secureTeam || childrenTeam != secureTeam)
+            {
+                return false;
+            }
+
+            var (secureContainerId, refusal) = await ResolveSecureOwnerContainerAsync(request, owner, communication, cancellationToken);
+            return refusal is null && string.Equals(secureContainerId, plan.DriveId, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Email attachments add: could not tell whether .eml document {DocumentId} is in its secure owner's container; "
+                + "answering as for a container that differs",
+                plan.EmlDocumentId);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Task 155b-2 / 155e F2 / 155f C2: the container of an email document filed like its Resolved communication — the container
     /// of the record it is placed with (<see cref="EmailSaveFiling.Governing"/>: C's governing record, else the first record of its
     /// filing) — or the refusal, before any write. The ONE derivation for the Filed path: the create (task 155b-2, 155g) and the
@@ -2697,7 +2999,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             // As task 138's add: the children go where the record's documents are kept now. If that is no longer where the .eml
             // is (e.g. the record became secure), nothing is added there.
-            var (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+            // Task 161 F-A / A, over the .eml row's own C (the plan's link): a mismatch is the refusal below (OFFICE_009).
+            var currentContainer = await AttachmentAddExpectedContainerAsync(
+                request, plan, plan.CommunicationId, userId, cancellationToken);
+
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
             {
                 _logger.LogWarning(
