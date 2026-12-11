@@ -134,3 +134,13 @@ None: these files had no `WithWebHostBuilder` call, so the baseline holds no ent
 - `git diff --stat origin/master -- src`: empty. No seed patch is committed. The throwaway worktree was removed with `Remove-WorktreeSafe.ps1`.
 - The pre-commit hook (lint-staged) runs `git stash` for its own backup; the stash entries on the shared stack belong to it.
 - `host-budget.json` is not edited; the proposal is `host-budget/022.md`.
+
+## Review (opus adversarial, 2026-12-11)
+
+Verdict clean: no weakened test, no leak, no rule break.
+- **K4 (accepted):** deviation 1, where the route filter's reference 403 body is read from the shared host through the optional `Probe`
+  override (`DenyEveryRecordProbe`) instead of a second `TodoSourceAccessTestWebAppFactory` host. The filter refuses on
+  `GetCallerRightsAsync` before any privilege or service call, and both probes answer that call alike. The helper's 403 / OFFICE_009 /
+  `source_record_inaccessible` assertions prove the swap. The alternative was a second fixture (2 hosts).
+- **K2 (known limit, fails closed):** `DenyEveryRecordProbe` overrides only `GetCallerRightsAsync`. If the filter ever asked the Create
+  privilege first, the real base method would throw and the helper's assertion would fail loudly, never pass vacuously.
