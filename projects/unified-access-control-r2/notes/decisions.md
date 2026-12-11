@@ -1685,3 +1685,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-11: rules 413 answers.**
   - **Q1:** (c) now (secure partitions "waiting", count only, nothing stored); later (b): child sprk_event items under the Task's source Action, resolver-owned, writer-only values, the simulation row with counts only; rollback follows the K1 rules. Not (a).
   - **Q2:** sprk_intentkey holding values is a K3 breach. For secure or Restricted targets, replace the values with a server-minted opaque token, not a plain hash (low-entropy values can be brute-forced); an HMAC needs an owner-provisioned secret. Must-fire test.
+- **2026-12-11: plain-master candidate 78 ArchTests 3409/3409** (the spike FR-12 failure is gone with the spike).
+- **2026-12-11: rules 404 held-change defect (K3 class, on master via #3971).** `UpdateFieldHandler.WriteFieldAsync` raises a held change with values in the key and description for any engine-event target, including secure and Restricted ones. Not reachable on DEV: the release's 16 UpdateFields target `asset.dates.expiry`, which is refused as `target_not_writable` before the hold (verified at a8eaba0ae6). Accepted as a known limit for 78. The fix (refuse + waiting; must-fire and must-not-fire tests; a DEV count of existing hfc rows) goes in the next candidate; the importer refuses event-date UpdateFields until then.
+- **2026-12-11: IP 046 answers.**
+  - Guards accepted if NFR-05 and no-Global still assert over the IP roles and the replacement scan has a must-fire.
+  - The 022b SourceOnlyTables line goes in 046.
+  - Open: does a Restricted family make its rights Restricted (round 84 floor)? File if not.
+  - Linking: option (b), with a closed IP entity-set list, AppendTo at Read depth, and the owner's go for the live role run.
