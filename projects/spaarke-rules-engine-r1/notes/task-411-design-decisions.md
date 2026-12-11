@@ -19,3 +19,4 @@
    - The notice is 407a's `RulesNotice` with the deterministic outbox id.
 - **Scheduling.** A single `IScheduledJob` runs every 15 minutes in UTC. It works out each zone's local date from `TimeProvider` and NodaTime, and its config flag defaults OFF.
 - **Dependencies:** 409a merged; 407a (Notify); 421's map; the `sprk_officetimezone` column. 411 is blocked until then. Re-run at sonnet/high with this note in the brief.
+- **uac-r2 condition (2026-12-11):** an invalid or unknown `sprk_officetimezone` fails closed for that row: a diagnostic, and no miss. It never falls back to UTC or the server zone. Must-fire test.

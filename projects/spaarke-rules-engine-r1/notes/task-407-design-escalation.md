@@ -62,3 +62,9 @@ messaging-r4 does not own the spine. `NotificationKind` and `OutboxService` belo
   - The duplicate is treated as already delivered.
 - **P5: the draft is filed under the target record** (as proposed), so E1 (an unfiled communication keeps its creator) is not touched. `sprk_communicationtype` is Email, never Message, so thread and Direct logic leave it alone.
 - **Still blocking 407:** 421's closed recipient map. 407a (Notify) can build the kind, the dedupe and the handler against 421's interface once 421's map contract is fixed.
+## uac-r2 conditions on P3 and on 411 (2026-12-11)
+
+- **P3:** the deterministic outbox id is derived from the intent key AND the recipient, so one recipient's row never suppresses another's.
+  - `sprk_notificationoutbox` must be writer-only, or a guessed id could silence a notice: `CreatedOnlyByItsWriter` and refused on every generic create and upsert path.
+  - **Today it has no `RecordTableRules` entry** (grep: none; `OutboxService.cs:56` names the table). 407a adds the registration, with must-fire tests on the generic create, the chat create tool, the Create Record node and upsert. It also checks how the generic paths treat an unregistered table.
+- **411:** an invalid or unknown `sprk_officetimezone` fails closed for that row: a diagnostic, and no miss. It never falls back to UTC or the server zone. Must-fire test.
