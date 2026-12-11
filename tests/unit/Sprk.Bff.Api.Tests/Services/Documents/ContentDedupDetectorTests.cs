@@ -245,6 +245,27 @@ public class ContentDedupDetectorTests
     }
 
     [Fact]
+    public async Task FindCanonicalByHash_OrdersByCreatedOnAscending_SoTheOldestCanonicalIsAlwaysTheAnswer()
+    {
+        // Task 162 fix round 1 (item 3): an unordered top-1 may answer a different canonical on each read when several share the
+        // hash; ordered by createdon ascending, every consumer (dedup, the editable identity, the lookup before an upload) gets
+        // the oldest one.
+        var spe = BuildSpeMock("hashOrder");
+        var ds = new Mock<IGenericEntityService>();
+        QueryExpression? captured = null;
+        ds.Setup(g => g.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback<QueryExpression, CancellationToken>((q, _) => captured = q)
+            .ReturnsAsync(new EntityCollection());
+
+        await Detector(spe, ds).ResolveContentIdentityAsync("drive1", "item2");
+
+        captured.Should().NotBeNull();
+        captured!.TopCount.Should().Be(1);
+        captured.Orders.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new OrderExpression("createdon", OrderType.Ascending));
+    }
+
+    [Fact]
     public async Task NotifyLinkedCopyAsync_ResolvableOwner_EmitsLinkedNotification()
     {
         var canonical = Guid.NewGuid();

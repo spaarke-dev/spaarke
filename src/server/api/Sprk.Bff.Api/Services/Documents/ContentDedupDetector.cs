@@ -160,6 +160,10 @@ public class ContentDedupDetector
         // exclude it so dedup always resolves to the TRUE canonical (never links a third upload to a copy that
         // is about to graduate). A true canonical has sprk_canonicaldocument null.
         query.Criteria.AddCondition("sprk_canonicaldocument", ConditionOperator.Null);
+        // Task 162 fix round 1 (item 3): when several active canonicals share the hash, the OLDEST one is the canonical, every
+        // time (an unordered top-1 could answer a different row on each read, so the lookups before and after an upload could
+        // disagree).
+        query.AddOrder("createdon", OrderType.Ascending);
         var result = await _genericEntityService.RetrieveMultipleAsync(query, ct);
         return result.Entities.Count > 0 ? result.Entities[0].Id : null;
     }
