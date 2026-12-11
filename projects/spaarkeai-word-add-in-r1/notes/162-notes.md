@@ -45,3 +45,102 @@ Verification: the published rclone test vectors (sizes 0–64, 111, 128, 222, 25
 - **The delete fallback leaves a copy in the shared container's recycle bin.** Graph `DELETE` on a drive item moves it to the container's recycle bin. That holds for the existing V-fix 3 refusal too. Placement before the upload (step 1) makes the fallback rare; a permanent delete is not proposed here.
 - **"Fix the class": Compose's create-on-save** (`ComposeCreateOnSavePromoter`) also links a copy after its upload, from the uploaded item's hash. Listed for its owner; not changed here.
 - Escalation triggers: (1) does not fire, the canonical is identified before the upload from the bytes sent; (2) does not fire, the container is the canonical row's own drive verified server-side; (3) does not fire, a copy is moved or refused only when its owner is secure and the pick's container is not, which is misplaced today.
+
+## 6. As built (2026-12-11; rules agreed with uac-r2, option (a) plus the hash-glitch rule)
+
+Scope: Document (editable) CREATE saves only. Version saves, attachment adds, the Filed path and Email/Attachment content are untouched.
+
+**`ContentDedupDetector.FindCanonicalForHashAsync(hash)`** (new, `virtual`): the canonical for a hash the caller computed, through the existing private `FindCanonicalByHashAsync` (the same query: active, `sprk_canonicalhash` equal, `sprk_canonicaldocument` null). A blank hash or a failed lookup answers null (never throws).
+
+**`OfficeService`** (one new constructor dependency, `ContentDedupDetector`, already registered; no new registration, interface or error code):
+- `SaveCoreAsync`, before the owner question (inside `!IsVersionSave`): for a Document save whose content decodes (`DecodeDocumentContentOrNull`), `preAssignedDocumentId` is minted and the stamp computed once (`documentCreateStamp`). For `PassedThrough` / `Unsupported` only, `PreUploadCanonicalAsync` hashes the bytes to be uploaded (`SpeQuickXorHash.Compute`) and looks the canonical up; `Stamped` runs no lookup. Undecided Read refuses (`CopyAccessUndecided`, OFFICE_014, retryable, neutral words) before any write; no Read is no canonical.
+- The owner question now passes `canonicalDocumentId: preUploadCanonicalId`, so `createdDocumentOwner` is the owner the row gets.
+- Container block (regular path): a secure owner with a non-secure pick container AND a pre-upload canonical → `ResolveCanonicalSecureContainerAsync`: the canonical row's own drive (`OfficeDocumentPersistence.ResolveVersionTargetAsync(canonical).DriveId`, server-side), accepted only when `RecordContainerResolver.ResolveOwningRecordAsync(drive)` names a secure claimant; no row, no drive, no claimant, or a fault → `SecureCopyPlacementRefusal` (OFFICE_014, not retryable, task 161's words, names no record), before the job row. With a communication C as well (not reachable today: Document saves resolve no C), C's caller Read and 161's container are asked and must equal the canonical's (`IsSameContainer`), else the same refusal. No canonical: task 161 unchanged. `pickContainerIsSecure` records the regular path's own decision for the guard below.
+- Document arm: a create reuses `documentCreateStamp` (no second stamp); the Corrupt refusal and the Unsupported log stay in the arm, after the job row, as before. A version save stamps there as before.
+- Post-upload (V-fix 3 block): the SPE identity read stays. Not found while a canonical was accepted before the upload: the hash glitch, logged `office_copy_canonical_not_found_after_upload` (job id only); secure container and owner stand, nothing linked. Found and different from the accepted one (or none was accepted): `CallerReadOfCanonicalAsync` — undecided deletes this request's own unreferenced upload, records the job Failed (`CopyAccessUndecided` phase) and refuses retryable; no Read clears `CanonicalDocumentId` in the identity passed to the create (the hash is still stamped) and keeps the pre-upload owner; Read asks `copyOwner` as before, and a secure `copyOwner` outside a secure container for that canonical (`!pickContainerIsSecure && !IsCanonicalsSecureContainerAsync`) deletes the own unreferenced upload, records the job Failed (`SecureCopyPlacement`) and refuses OFFICE_014 with no row. The same canonical as accepted proceeds as before. The `!copyOwner.IsOwned` refusal stays.
+- `DeleteOwnCopyUploadAsync` (rule 5 as amended 2026-12-11, uac-r2 + owner): used by the new guards and by the existing V-fix 3 refusal (`!copyOwner.IsOwned`). (1) The ids are `upload.DriveId` / `upload.ItemId` from this request's own upload result, in memory; no request field and no name/path lookup reaches it. (2) Immediately before the delete, `OfficeDocumentPersistence.IsUploadUnreferencedByAnyRowAsync`: no `sprk_document` (`sprk_graphitemid`, the existing `IsUploadUnreferencedAsync`) and no `sprk_communicationattachment` (`sprk_graphitemid`) references the item; a referenced item or a failed read deletes nothing. `sprk_fileversion` has no drive-item column (its only writer, `DocumentCheckoutService.CreateFileVersionAsync`, stores the document lookup, version number and checkout fields), so a version row reaches a file only through its document, which the first read covers. (3) `OfficeStorageUploader.PermanentDeleteFromSpeAsync` → `SpeFileStore.PermanentDeleteAsync` → `DriveItemOperations.PermanentDeleteFileAsync` (Graph `POST /drives/{d}/items/{i}/permanentDelete`, the client from `SpeContainerOwnershipGuard.ForOwnedContainerAsync`, exactly as `DeleteFileAsync`); success logs `office_copy_upload_permanently_deleted` (Information; job, drive, item, canonical ids). (4) Any failure (not found, refused, not supported, an exception) falls back to the recycle-bin delete (`DeleteFromSpeAsync`) and the error-level `office_copy_upload_in_recycle_bin` alert (same ids). Never a purge from the recycle bin. The dedup (FR-C3) cleanup is unchanged: still the recycle-bin delete with the document-only check.
+- ArchTest `tests/Spaarke.ArchTests/SpePermanentDeleteCallerPinTests.cs` pins each hop to its one caller by type and source method: `DriveItemOperations.PermanentDeleteFileAsync` ← `SpeFileStore.PermanentDeleteAsync` ← `OfficeStorageUploader.PermanentDeleteFromSpeAsync` ← `OfficeService.DeleteOwnCopyUploadAsync`. Must-fire control: a seeded caller elsewhere is reported; must-not-fire control: a call to the recycle-bin `DeleteFileAsync` is not. The pin is two hops deep (via the uploader) because OfficeService reaches SPE only through `OfficeStorageUploader` (ADR-007); the chain ends at OfficeService's one method.
+- `CreateDocumentWithSpePointersAsync` is always passed OfficeService's checked identity for editable content (`editableContentIdentity: editableIdentity`), so it never resolves and links an unchecked canonical on this path.
+
+Consequence worth knowing: a copy stored in the canonical's container under the canonical's own file name collides there (Fail conflict behaviour) and gets the existing name-collision answer ("Keep both" renames).
+
+**Tests.** New `OfficeCopyOfSecureCanonicalPlacementTests` (19 cases) on `OfficeCopyOfSecureCanonicalHost`, a fixture derived from the shared `OfficeVersionSaveTestWebAppFactory` (shared-host mode, one host for the class) whose only addition is a log capture emptied before every test, needed for the alert and glitch codes. The fake world gained default-off seams (`UsesSpeQuickXorHash`, `AnswersSecureContainerClaimants`, `FailPermanentDeletes`, `AttachmentRowsReferenceEveryItem`, `FailAttachmentReferenceLookup`) and records (`CanonicalHashQueries`, `UploadedItems`, `PermanentlyDeletedItems`, `RecycledItemIds`, `AttachmentReferenceQueries`); its SPE double answers `PermanentDeleteAsync` (a permanent delete also counts in `DeletedItemIds`, which holds every removal, so existing "upload removed" assertions keep their meaning). Rule-5 amendment cases: the permanent delete of the own upload (ids equal the upload's, logged with ids only); the fallback when it fails (recycle bin, error alert); a theory where an attachment row references the upload, the attachment read fails, or the document read fails (nothing deleted at all); a request carrying other ids (`IdempotencyKey`, `Title`, `VersionComment` naming the canonical's drive/item) still deletes exactly the upload's ids. uac-r2's `OfficeCopyOfCanonicalOwnershipTests` amended as approved (2026-12-11): the secure-copy test renamed `ACopyOfASecureCanonical_IsStoredInTheCanonicalsSecureContainer_OwnedByTheSecureTeam_AndLinked` (real hash, a secure claimant of `b!doc-drive`, the upload-drive assertion added), and its old world kept as `ACopyOfASecureCanonical_WhoseContainerIsNotASecureRecords_IsRefused_AndItsUploadRemoved`. Two changes beyond the approved list, both required for the approved assertions: the world switch `UsesSpeQuickXorHash = true` (else the read after the upload finds no canonical and nothing is linked), and the canonical seeded under another file name (`Notes (original).txt`; the copy is uploaded into the same drive, where the same name collides).
+
+Beyond the closed set (one line each): the theory pins the C-vs-canonical comparison because that case is not reachable through the route; the no-Read test also asserts the owner is never asked with the canonical (the "reveals nothing" contract).
+
+## 7. Fail-before (seeding proofs; each break applied to `OfficeService.cs`, built, run, restored, file touched)
+
+Run over both classes (19 tests). Batches group breaks whose failing tests do not overlap, except where noted.
+
+| Break | Rule | Tests that failed |
+|---|---|---|
+| a. accept the canonical's drive with no secure claimant | 3 | `ASecureCanonical_WhoseDriveNoSecureRecordClaims_…` |
+| b. undecided Read before the upload treated as no canonical | 2 (undecided) | `ACanonical_TheCallersRightsCannotBeRead_…` (an upload happened) |
+| c. post-upload: a canonical without Read is linked | 4 / 2 | `NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallerMayNotReadIt_…`, `ASecureCanonical_TheCallerMayNotReadIt_…` |
+| d. hash-glitch code not logged | glitch | `ACanonicalAcceptedBeforeTheUpload_NotFoundAfterIt_…` |
+| e. a Stamped create runs the lookup too | must-not-fire | `AStampedWordCreate_RunsNoLookupBeforeTheUpload` |
+| (batch 1 total) | | 6 failed / 13 passed |
+| g. no canonical before the upload | 1 | (a) placement test, no-drive, no-claimant, hash-glitch, uac-r2's renamed secure-copy test |
+| j. recycle-bin alert not logged | 5 | `NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallerMayReadIt_…_Alerted` |
+| (batch 2 total) | | 6 failed / 13 passed |
+| h. a caller without Read keeps the canonical before the upload | 2 (no Read) | `ASecureCanonical_TheCallerMayNotReadIt_…` |
+| i. post-upload secure owner accepted in any container | 4 | `…_TheCallerMayReadIt_OwnUploadRemoved_…_Alerted`, uac-r2's `…_WhoseContainerIsNotASecureRecords_IsRefused_…` |
+| k. containers always compare equal | 3 (C) | the three `false` rows of `CAndTheCanonical_DisagreeingSecureContainers_…` |
+| (batch 3 total) | | 6 failed / 13 passed |
+
+Batches 1–3 ran before the rule-5 amendment (the recycle-bin delete; test `…_OwnUploadRemoved_…_Alerted`, since renamed `…_OwnUploadPermanentlyDeleted_…_Logged`). Restored after each batch (hash-equal to the committed file); that tree passed 19/19.
+
+Rule-5 amendment (permanent delete), run over both classes (24 tests) and the ArchTest class:
+
+| Break | Condition | Tests that failed |
+|---|---|---|
+| p1. only documents re-checked before the delete (attachment rows ignored) | 2 | the theory rows "an attachment row references it" and "the attachment read fails" |
+| p2. no permanent delete (straight to the recycle bin) | 3 | `…_OwnUploadPermanentlyDeleted_…_Logged`, `ARequestCarryingOtherIds_…` |
+| (batch 4 total) | | 4 failed / 20 passed |
+| p3. no fallback when the permanent delete fails | 4 | `ThePermanentDeleteFails_TheOwnUploadGoesToTheRecycleBin_AndTheAlertIsLogged` |
+| p4. the deleted item taken from a request field (`IdempotencyKey`) | 1 | `ARequestCarryingOtherIds_CannotNameTheDeletedItem_…` |
+| (batch 5 total) | | 2 failed / 22 passed |
+| q. a second caller of `SpeFileStore.PermanentDeleteAsync` (a new method in `OfficeStorageUploader`, the allowed type) | 5 (ArchTest) | `OnlyTheOwnUploadRemovalReachesThePermanentDelete` ("reached from […OfficeStorageUploader.RogueSeedQ]"); 1 failed / 2 passed |
+
+Each break restored (hash-equal) and the file touched; the clean tree passes 24/24 and the ArchTest class 3/3.
+
+## 8. Other callers of the editable identity / link path
+
+- `OfficeDocumentPersistence.CreateDocumentWithSpePointersAsync`, public overload (no `editableContentIdentity`): resolves the identity itself and links whatever canonical SPE's hash finds, with no caller-Read check. No `src` caller (tests only); OfficeService always passes its checked identity.
+- `ComposeCreateOnSavePromoter`: `ResolveContentIdentityAsync` after its own upload, then links the canonical and calls `NotifyLinkedCopyAsync`, app-only, no caller-Read check and no secure-placement check. Filed as #4157 (ISS-049); not changed here.
+- `ComposeRecordResolution.GraduateLinkedCopyIfDivergedAsync`: only graduates (clears) a link when the content diverged; never links.
+- `OfficeDocumentPersistence.RecordNewVersionAsync`: graduates a copy on a version save; never links.
+- `OfficeDocumentPersistence.ResolveEditableContentIdentityAsync`: called only by OfficeService (the checked path above) and by the public overload's fallback.
+
+## 9. §11 answers for new surface
+
+**`ContentDedupDetector.FindCanonicalForHashAsync(hash)`** (new public virtual method).
+1. Existing: the private `FindCanonicalByHashAsync` (same query) and `ResolveContentIdentityAsync` (reads SPE's hash of an uploaded item).
+2. Extension: it is a thin public wrapper over the existing private query, adding only the blank-hash and fault-to-null handling; the existing public method needs an uploaded item, which is exactly what must not exist yet.
+3. Cost of doing nothing: the canonical is found only after the upload, so a secure copy's bytes land in a shared container first (SPE permissions are additive-only), the defect #4105 fixes.
+
+**`SpeFileStore.PermanentDeleteAsync(driveId, itemId)`** (with `DriveItemOperations.PermanentDeleteFileAsync` behind it and `OfficeStorageUploader.PermanentDeleteFromSpeAsync` in front).
+1. Existing: `SpeFileStore.DeleteFileAsync` / `DriveItemOperations.DeleteFileAsync` (Graph `DELETE`, recycle bin) and `OfficeStorageUploader.DeleteFromSpeAsync`.
+2. Extension: `DeleteFileAsync` cannot take a "permanent" flag without making every one of its callers able to skip the recycle bin; a separate method keeps the irreversible action on one pinned path (ArchTest) while the existing deletes keep their recoverable behaviour.
+3. Cost of doing nothing: the DEV test (BFF identity, one test item) showed a Graph `DELETE` leaves the removed upload restorable from the container's recycle bin, so the secure content a refused save uploaded stays recoverable in a shared container.
+
+**`OfficeDocumentPersistence.IsUploadUnreferencedByAnyRowAsync(itemId, canonicalId)`** (new method in an existing file).
+1. Existing: `IsUploadUnreferencedAsync` (documents only).
+2. Extension: it calls `IsUploadUnreferencedAsync` and adds the attachment read; widening that method itself would change the dedup cleanup path, which rule 6 keeps unchanged.
+3. Cost of doing nothing: an item referenced by an attachment row could be permanently deleted, which condition 2 of the amendment forbids.
+
+No new DI registration, interface, error code or package: `SpeFileStore`, `DriveItemOperations` and `OfficeStorageUploader` are already registered, and the Graph SDK already carries the `PermanentDelete` request builder.
+
+## 10. Gates
+
+On the committed tree (c3421a49f9), 2026-12-11:
+
+| Gate | Result |
+|---|---|
+| BFF build | 0 warnings, 0 errors |
+| `FullyQualifiedName~Office` | 1611 passed, 0 failed, 7 skipped (1618) |
+| `tests/Spaarke.ArchTests` | 3412 passed, 0 failed (3 new: `SpePermanentDeleteCallerPinTests`) |
+| `SpeQuickXorHashTests` | 70/70 |
+| `Invoke-TestLeakCheck.ps1` on `OfficeCopyOfSecureCanonicalPlacementTests` | IDENTICAL: 19/19 in normal, reversed and each-alone runs |
+| `Compare-TestHostBudget.ps1` (ledger of the Office run) | PASS |
+| `dotnet format --verify-no-changes` on the changed .cs files | clean, except IMPORTS ordering in `OfficeDocumentPersistence.cs`, which is pre-existing on master 93d0b2e7e6 (the `XrmEntityReference` alias sits among the usings; this branch changes no using); whitespace verify on that file is clean |
