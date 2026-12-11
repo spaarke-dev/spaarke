@@ -64,7 +64,7 @@ Adapter and in Fields (two copies of a four-line helper; same deviation as task 
 2. **No mechanical "the swap took effect" check.** A first version of the host counted the identity service's calls and failed a test
    whose request never reached it. Under seed S3 (below) that check made 7 more tests fail on the converted classes than on the
    unconverted ones, i.e. the old tests had never proved the swap was consulted, and the brief requires the seeds to fail the same
-   tests before and after. The check was removed (commit 4 of this task). **Review F3: the optional-slot rule is NOT met for 7 rows** (they set the slot but assert only "no prefill" / "blank"); an owner exception is asked on the PR, see the Review section. Original text: The optional slot rule ("tests that set it assert the swap took
+   tests before and after. The check was removed (commit 4 of this task). **Review F3: the optional-slot rule is NOT met for 7 rows** (they set the slot but assert only "no prefill" / "blank"); the owner approved a named exception (decisions.md 2026-12-11), see the Review section. Original text: The optional slot rule ("tests that set it assert the swap took
    effect") is met by the tests that assert the contact itself (written as default, dropped with a warning, prefilled); the tests that
    set a contact (or none) and assert "no prefill", "left blank", "cannot be read" are unchanged and hold with the production service
    as well. They are listed here for review:
@@ -143,7 +143,7 @@ replaced by the status seed above. The first S3 after-run (with the consulted ch
 
 ## Review (opus adversarial, 2026-12-11)
 
-- **F3 (owner exception asked on the PR):** 7 rows set the optional `IIdentityNormalizationService` slot but their assertions do not
+- **F3 (owner approved the exception 2026-12-11, notes/decisions.md):** 7 rows set the optional `IIdentityNormalizationService` slot but their assertions do not
   show the swap took effect: Adapter `GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows`,
   `Post_WhenTheMakerHasNoLinkedContact_LeavesAssignedToBlank_WithoutAWarning` (matter, project); Fields
   `GetDefaults_WhenTheCallerHasNoAppendToOnTheirContact_ReturnsNoPrefill_SoTheCreateDropsTheMakerDefault`,
