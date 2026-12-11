@@ -26,6 +26,25 @@ internal sealed record InteractiveRefusal(int Status, string ErrorCode, string D
     public static InteractiveRefusal NotFound { get; } = new(StatusCodes.Status404NotFound, "rules.interactive.not_found", "The requested record was not found.", UniformNotFound: true);
 }
 
+/// <summary>What the server knows about the right an Action is about, against the right a commit names (review F1).</summary>
+internal enum ActionRightCheck
+{
+    /// <summary>The server cannot derive the Action's right (no Action-to-right link exists yet): a commit is refused.</summary>
+    Unavailable,
+
+    /// <summary>The Action's own right is the one the commit names.</summary>
+    Matches,
+
+    /// <summary>The Action's own right is another right: the uniform not-found (no signal about either right).</summary>
+    Mismatch,
+}
+
+/// <summary>
+/// The server's source for the right an Action is about (review F1). Today there is none (<see cref="InteractiveRulesService.NoActionRightSource"/>);
+/// option 1 (the Action's right read from IP's regarding-right link, IP 050) replaces only this source.
+/// </summary>
+internal delegate Task<ActionRightCheck> ActionRightSource(Guid actionId, Guid requestedRightId, CancellationToken ct);
+
 /// <summary>An interactive answer: the value, or the refusal. Exactly one is set.</summary>
 internal sealed record InteractiveResult<T>(T? Value, InteractiveRefusal? Refusal) where T : class
 {
@@ -68,6 +87,18 @@ internal sealed class InteractiveRulesService
     public const string PassKey = "interactive";
 
     private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
+
+    /// <summary>
+    /// The only right source today (review F1, option 2): the <c>sprk_event</c> Action row has no link to its right, so the server cannot tell
+    /// whether the right a commit names is the Action's own, and every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>).
+    /// </summary>
+    internal static ActionRightSource NoActionRightSource { get; } = (_, _, _) => Task.FromResult(ActionRightCheck.Unavailable);
+
+    /// <summary>
+    /// The source <see cref="CommitAsync"/> asks before it reads or writes anything. Production never sets it (no Action-to-right link exists);
+    /// the tests set it to drive the executor and run-record path, which option 1 enables in production by replacing this source.
+    /// </summary>
+    internal ActionRightSource RightSource { get; init; } = NoActionRightSource;
 
     private readonly IGenericEntityService _entities;
     private readonly IFactResolver _facts;
@@ -146,6 +177,17 @@ internal sealed class InteractiveRulesService
                 StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId and the planHash of the preview."));
         }
 
+        if (!RequestShape(actionId, request.RightId, request.FamilyId))
+        {
+            return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
+                StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId (and, if given, a familyId)."));
+        }
+
+        // Review F1: the right named in the body drives the facts read and the run id, so it must be the Action's own right. Asked before anything
+        // is read, evaluated or written; the route filter (the caller's Write on the Action) has already answered 403 or the uniform 404.
+        if (await CheckActionRightAsync(actionId, request.RightId, ct).ConfigureAwait(false) is { } rightRefusal)
+            return InteractiveResult<InteractiveCommitResponse>.Refused(rightRefusal);
+
         var evaluated = await EvaluateAsync(actionId, request.RightId, request.FamilyId, request.AsOfDate, user, ct).ConfigureAwait(false);
         if (evaluated.Refusal is { } refusal)
             return InteractiveResult<InteractiveCommitResponse>.Refused(refusal);
@@ -181,6 +223,30 @@ internal sealed class InteractiveRulesService
             .ToList();
         return InteractiveResult<InteractiveCommitResponse>.Ok(new InteractiveCommitResponse(current.Hash, intents));
     }
+
+    /// <summary>
+    /// Review F1: null when the server confirms the right the commit names is the Action's own; otherwise the refusal. Unavailable (today, always)
+    /// is <see cref="InteractiveCodes.CommitUnavailable"/>; a mismatch is the uniform not-found. Nothing is executed, recorded or written.
+    /// </summary>
+    private async Task<InteractiveRefusal?> CheckActionRightAsync(Guid actionId, Guid rightId, CancellationToken ct)
+    {
+        switch (await RightSource(actionId, rightId, ct).ConfigureAwait(false))
+        {
+            case ActionRightCheck.Matches:
+                return null;
+            case ActionRightCheck.Mismatch:
+                _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: the commit names a right that is not the Action's; nothing was committed.", actionId);
+                return InteractiveRefusal.NotFound;
+            default:
+                _logger.LogInformation("[RULES-INTERACTIVE] action {ActionId}: the Action's right cannot be derived on the server; the commit is refused.", actionId);
+                return new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.CommitUnavailable,
+                    "Committing from a preview is not available yet: the Action's right cannot be confirmed. The background evaluation applies the plan.");
+        }
+    }
+
+    /// <summary>The ids a request must carry: an Action, a right, and no empty family.</summary>
+    private static bool RequestShape(Guid actionId, Guid? rightId, Guid? familyId) =>
+        actionId != Guid.Empty && rightId is { } right && right != Guid.Empty && familyId != Guid.Empty;
 
     private sealed record Evaluated(
         OutcomePlan Plan, string Hash, string AsOfText, string ReleaseId, string ReleaseContentHash, string TypeCode, Instant EvaluatedAt,
@@ -359,7 +425,7 @@ internal sealed class InteractiveRulesService
     private async Task<(Evaluated? Value, InteractiveRefusal? Refusal)> EvaluateAsync(
         Guid actionId, Guid? rightId, Guid? familyId, string? asOfDate, ClaimsPrincipal user, CancellationToken ct)
     {
-        if (actionId == Guid.Empty || rightId is not { } right || right == Guid.Empty || familyId == Guid.Empty)
+        if (!RequestShape(actionId, rightId, familyId) || rightId is not { } right)
         {
             return (null, Refusal(StatusCodes.Status400BadRequest, InteractiveCodes.InvalidRequest, "The request needs a rightId (and, if given, a familyId)."));
         }

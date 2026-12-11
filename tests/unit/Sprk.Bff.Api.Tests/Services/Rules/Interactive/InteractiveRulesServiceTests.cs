@@ -35,8 +35,16 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
 
         public required Guid RightId { get; init; }
 
+        /// <summary>The service with the test seam enabled (the server "knows" the Action's right is the one named), so the commit path runs.</summary>
         public InteractiveRulesService Service(IPlanExecutor? executor = null) =>
-            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance);
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance)
+            {
+                RightSource = KnownRight,
+            };
+
+        /// <summary>The service as production builds it: no Action-to-right source, so every commit is refused (review F1, option 2).</summary>
+        public InteractiveRulesService ProductionService() =>
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance);
 
         public InteractivePreviewRequest Preview(string? asOf = null) => new(RightId, null, asOf);
 
@@ -59,6 +67,9 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     }
 
     private static Task<Harness> WithIntentsAsync() => CreateAsync(p => p.Intents.Count > 0);
+
+    /// <summary>The test seam: the server confirms the right a commit names is the Action's own (what option 1 will read from IP's link).</summary>
+    private static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
     // ── Preview ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -375,6 +386,61 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         result.Value!.Intents.Where(i => i.Kind == nameof(IntentKind.CreateTask)).Should().OnlyContain(i => i.State == nameof(IntentState.AlreadyApplied));
     }
 
+    // ── Commit gate (review F1, option 2) ────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408 review F1 (option 2): with no server source for the Action's right, a commit of the previewed plan is 503 commit_unavailable and reads, executes, records and writes nothing")]
+    public async Task Commit_WithNoActionRightSource_IsRefused_AndTouchesNothing()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.ProductionService().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        preview.Intents.Should().NotBeEmpty("preview is unchanged: it still evaluates and explains");
+        var factReads = h.Facts.Requests.Count;
+        var calls = h.Rig.Rows.Calls.Count;
+
+        var result = await h.ProductionService().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Value.Should().BeNull();
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.CommitUnavailable);
+        result.Refusal.UniformNotFound.Should().BeFalse();
+        h.Executor.Requests.Should().BeEmpty("nothing is executed");
+        h.Facts.Requests.Should().HaveCount(factReads, "no fact is read for a refused commit");
+        h.Rig.Rows.Calls.Should().HaveCount(calls, "no Action, run or other row is read or written");
+        h.Rig.Rows.Runs.Should().BeEmpty("no run is recorded");
+    }
+
+    [Fact(DisplayName = "408 review F1: a request with no right is still a 400 (the shape is checked before the right source)")]
+    public async Task Commit_WithNoRight_IsStill400()
+    {
+        var h = await WithIntentsAsync();
+
+        var result = await h.ProductionService().CommitAsync(
+            EvaluationRig.ActionId, new InteractiveCommitRequest(Guid.Empty, "sha256:" + new string('a', 64)), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(400);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.InvalidRequest);
+    }
+
+    [Fact(DisplayName = "408 review F1 (option 1 seam): a right that is not the Action's own is the uniform not-found, and nothing is read or executed")]
+    public async Task Commit_OfAnotherRight_IsTheUniformNotFound()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var factReads = h.Facts.Requests.Count;
+        var service = new InteractiveRulesService(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, NullLogger<InteractiveRulesService>.Instance)
+        {
+            RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Mismatch),
+        };
+
+        var result = await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal.Should().Be(InteractiveRefusal.NotFound);
+        h.Facts.Requests.Should().HaveCount(factReads);
+        h.Executor.Requests.Should().BeEmpty();
+        h.Rig.Rows.Runs.Should().BeEmpty();
+    }
+
     // ── Run record (review F4, NFR-07) ───────────────────────────────────────────────────────────────────────
 
     private static Guid InteractiveRunId(Harness h) => RunRecorder.RunIdFor(EvaluationRig.ActionId, h.RightId, InteractiveRulesService.PassKey);
@@ -475,7 +541,10 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         rig.Rows.AddAction(EvaluationRig.ActionId, "ASSET.FILING.RECORDED", new DateTime(2026, 3, 2, 0, 0, 0, DateTimeKind.Utc));
         var right = Sprk.Bff.Api.Tests.Services.Rules.Facts.SyntheticPortfolioTests.Rights["SYNTHETIC-US-PAT-0001"];
         var executor = new RecordingExecutor();
-        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance);
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance)
+        {
+            RightSource = KnownRight,
+        };
         var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None)).Value!;
         preview.Intents.Should().NotBeEmpty("the synthetic US utility application plans on its filing Action");
 
