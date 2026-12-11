@@ -63,18 +63,34 @@ in practice (no C to store with); if the owner is ever secure while the containe
 | Save, container block, Filed branch (`ResolveFiledContainerAsync`) | Yes | Already covered by 155f C2; unchanged |
 | Save, container block, version save (`versionTarget`) | No: a new SPE version of an existing document; no document created, owner not resolved, no new placement | **Out of scope** |
 | Save, container block, attachments add (`attachmentAdd`, tasks 138/141/155h): `derivedContainerId = attachmentAdd.DriveId` | Children, placed in the existing .eml's own drive, with the .eml's own owner team when it has a filing | **Out of scope**: no new placement decision (the .eml's own drive and owner); see finding F-A |
-| Key-matched add and named add, `ResolveContainerAsync` compares | Compare only (a mismatch drops or refuses the add) | Out of scope |
+| Key-matched add and named add, `ResolveContainerAsync` compares | Compare only (a mismatch drops or refuses the add) | **Fixed (F-A)**: an .eml P stored in C's secure container is expected there (`IsEmlInItsSecureOwnersContainerAsync`) |
 | Editable copy of a canonical (`copyOwner`, UAC 194b V-fix 3) | Yes, owner re-asked AFTER the upload | Out of scope; see finding F-B |
 
 ## 3. Findings outside 161 (reported to the coordinator; not filed here)
 
-- **F-A, attachments add (tasks 138/141, key-matched and named).** The children's owner is the .eml's team when the .eml row has a
-  filing (`copiedEmlFiling`); otherwise `documentOwner`, asked over the pick and the .eml's communication. The container is the .eml's
-  drive, which the add requires to equal `ResolveContainerAsync(request)` (the pick's). So an .eml saved before 161 (or whose
-  communication's ancestry became secure after it was saved) can still receive attachment children with a secure owner in a
-  container that is not secure. New .eml saves are now placed in C's secure container, whose drive then differs from the pick's,
-  so a later add to such an .eml is dropped (key-matched: the duplicate answer) or refused (named add) by the existing compare, not
-  mis-placed. The window is existing .eml rows only.
+- **F-A, attachments add (tasks 138/141, key-matched and named): FIXED in this task (9dd27e7127).** Caused by P: a new .eml
+  with a secure owner is stored in C's secure container, but both add paths required the .eml's drive to equal
+  `ResolveContainerAsync(request)` (the pick's). So a later add was dropped (key-matched: the duplicate answer, the new attachments
+  silently not saved, the class of the Codex P2 fixed in 155h) or refused (named add: 403 OFFICE_009).
+  **Fix.** On both compares (key-matched when `resaveFiling` is null; `PlanNamedEmailAttachmentAddAsync`), when the pick's container
+  is NOT secure and differs from the .eml's drive, the new private helper `IsEmlInItsSecureOwnersContainerAsync` decides the
+  expected container by P's own rule, and the add proceeds only when it returns true:
+  1. C is the .eml row's own communication: the key-matched add's `resaveCommunicationId` (155h `CommunicationOfEmlAsync`), the
+     named add's `plan.CommunicationId` (the row's link); never the request's Message-ID. No C: false.
+  2. The owner is asked the add's own owner question (pick, C, caller; the same `DocumentOwnershipOf` call the owner step makes
+     later). It must be owned and `IsSecureOwner`.
+  3. **Which owner.** The children get the .eml row's own team when its filing is copied (155e F3: C set, `CopyOfEmlFiling` non-null,
+     `Filing.OwningTeamId` set), else the add's resolved owner. Both count: the add's resolved owner is the only source of
+     `IsSecureOwner` (a bare team id says nothing, and asking "is this the Secure team" needs configuration `OfficeService` does not
+     have; no new dependency), and the .eml's team is what the children actually get. So the copied team must EQUAL the resolved
+     Secure team; any difference (the .eml's team is not the one the secure answer names) is false.
+  4. The container is P's: `ResolveSecureOwnerContainerAsync(request, owner, C)` (reused; no new service), which must be
+     `ResolvedSecure` and equal the .eml's drive.
+  Every other outcome keeps today's mismatch answer: no C, an owner that is not secure, a different team, C with no or a non-secure
+  container, a container that is not the .eml's drive, and any exception (logged; fail closed). A secure pick container, the Filed
+  path (155h `ResolveFiledContainerAsync`) and the editable copy (F-B) are unchanged. On a match the children land in the .eml's
+  own drive (`derivedContainerId = attachmentAdd.DriveId`, unchanged). The remaining window (an .eml saved BEFORE 161 with a
+  secure owner in a shared container) is unchanged: its drive equals the pick's, so the compare passes as before.
 - **F-B, editable copy of a secure canonical.** The copy does NOT land in the canonical's drive. The upload goes to
   `derivedContainerId` (`OfficeService.cs:1490`, upload at `:1534`), decided before the upload from `createdDocumentOwner`, which is
   asked without the canonical (the canonical is only known from the uploaded item, `:1622`). The owner is then re-asked with the
@@ -93,7 +109,7 @@ in practice (no C to store with); if the owner is ever secure while the containe
 
 ## 4. Tests
 
-`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (14), on the shared host
+`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (22), on the shared host
 (`SharedHostTest<OfficeVersionSaveEmailFilingHost>` + `EmailFilingSaveHost`; no `WithWebHostBuilder`, no ratchet or budget entry):
 
 - P (202): an email on the pick, and a standalone attachment on the pick, with C Suggested to a secure project X and a secure owner:
@@ -116,13 +132,24 @@ created document's container is C's secure container and not the matter's. Their
 secure container is stated through the world's secure-record stand-in (`World.SecureRecords[("sprk_communication", C)]`); the real
 walk from C to its secure root is covered in the new class.
 
-The Filed path, version saves and attachments adds are pinned by their existing suites (§6).
+F-A (8, 9dd27e7127): a key-matched re-save and a named add to an .eml P stored in C's secure container add B there (202, the
+payload and the worker's child in X's container, owned by the Secure team); fail closed with zero writes (only the first save's job,
+message, document and upload): C's secure root read faults (duplicate), C's secure root has no container (duplicate), C now resolves
+to no secure container (named: 403 OFFICE_009), C's secure container is not the .eml's drive (named: 403); must not fire: the add's
+owner is no longer secure (key-matched duplicate, named 403), and a non-secure .eml on the pick adds as today (both paths, the
+pick's container).
+
+The Filed path, version saves and the other attachments-add cases are pinned by their existing suites (§6).
 
 ## 5. Fail-before evidence
 
 With the P branch disabled (`if (false && …)`), over the new class and `OfficeEmailDocumentCommunicationLinkTests`: 10 failed / 46
 passed. The 10 are the 8 P and must-fire tests of the new class (each saved into the pick's container) and the two 194b tests. Restored
 (file `LastWriteTime` touched): 56 / 56 passed.
+
+F-A: with HEAD 18b3e5eca4's `OfficeService.cs`, the class ran 2 failed / 20 passed: the key-matched add answered the
+duplicate (200, `duplicate: true`) and the named add 403 OFFICE_009 ("This record's documents are now kept somewhere else").
+Restored (file touched): 22 / 22 passed.
 
 ## 6. Gates
 
