@@ -6,14 +6,24 @@
 
 | Field | Value |
 |---|---|
-| **Worktree / branch** | `C:code_filesspaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3`. Master merged in at 2c72bfa2f9 (2026-12-10). Commits after that are NOT pushed. |
-| **Task** | No task in progress. 046 ✅ closed 2026-12-10 (`notes/verification-phase-1-4.md`). Open: 045 (held items, owner decisions) and 090 wrap-up. |
+| **Worktree / branch** | `C:code_filesspaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3`, fast-forwarded to master 604e525e59 (PR #4084 MERGED 2026-12-10 as 42b4147f15). |
+| **Task** | 045 IN PROGRESS (held items, owner answered 2026-12-11). 046 ✅. Then 090 wrap-up. |
 | **Owner questions** | Fix the 8 out-of-scope theme docs (list in notes/task-051-notes.md)? Remove unused spaarkeLight/spaarkeDark in UIC/theme/brand.ts? Document Upload in-app renderer (not proven by spike A; design decision)? |
-| **Next action** | PR #4084 open (D-046 work + CommunicationConversationPanel 1.18.16, which is on dev). Waiting for the owner to say whether to merge it when green. Then 090 wrap-up (test-diet) once the 045 held items are decided. |
+| **Next action** | See "045 close-out (2026-12-11)" below. |
 | **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
 | **Open PR** | none. #3967 merged 2026-12-09 18:30Z (b186641ada); master merged back into this branch. |
 | **Peers** | uac-r2 asked (2026-12-08) to resend a 065 question this session never sent; replied: no open request, 065 not started, will send one request on the owner's go. |
 | **Board** | Project #3375, Tasks Completed 33 / Task Count 36 (064 cancelled). |
+
+## 045 close-out (2026-12-11, owner answers)
+- Office add-ins: owner says no regular release → BUILT locally (Spaarke.Auth + office-addins, workflow env values, rc 0). Owner releases (dispatch deploy-office-addins.yml). Manifests unchanged (Outlook 1.0.24.0, Word 1.0.10.0). Gap to report: the workflow's paths filter misses the aliased UIC sources (SendEmailPane/EmailComposer, LookupField, guid, MicrosoftToDoIcon); LookupField changed after the last add-in deploy. Uncommitted: office-addins/package-lock.json (+esbuild devDep line from npm install).
+- External SPA: DEPLOYED dev from tag external-spa-dev-604e525e59 (run 48723492224 success); rollback tag external-spa-dev-rollback-1d1f0c481e; live checks 200/200/CSP OK.
+- eBilling pages: all four exist on dev (sprk_invoicereviewpage 12-04; sprk_apexport, sprk_recordprocedures, sprk_invoicefiles 12-07). Building from master (bg task) to compare and upload with scripts/Deploy-WebResourceInline.ps1 where they differ. No form references sprk_recordprocedures (owner: "complete the ebilling code pages").
+- EventCommands: an implementer agent (opus, background) is rewriting Complete/Cancel/Reschedule/Reassign to call BFF /api/v1/events/{id}/complete and /due-assignee, wiring the 3 dialogs via navigateTo + sessionStorage, adding buttons to SpaarkeMaster sprk_Event RibbonDiff, tests. It does NOT deploy. Main session then uploads JS + 3 dialogs and imports the Event ribbon (no concurrent ribbon imports). Stale sprk_name → sprk_eventname.
+- Document command bar (owner): keep custom Refresh (clears checkout cache) + custom Delete (BFF delete removes SPE file); hide OOB Delete (Mscrm.Form.sprk_document.Delete) and OOB Refresh (RefreshModernButton); add ModernImage to every legacy-image button (icons in sprk_/icons/cmd/: refresh, delete, open-web, open-desktop, export, document-search, edit; AccessLock; Accept/Cancel). Folds into #3644.
+- Report Card list: order its grid commands like other tables (Refresh before Show Chart).
+- Theme switch: warn about unsaved edits before the reload (owner: yes).
+- Owner: charts stay off (no more work), Navigator off on Event/Document/To Do/Communication, 063 stays.
 
 ## Done recently
 - 046 ✅ 2026-12-10: all SC rows PASS. D-046-1 (PCF portals had no color-scheme) fixed with a static class from `getColorSchemeClassName()` on every PCF FluentProvider, guard rule 9 `pcf-color-scheme`. 18 PCFs + 2 review-fix rebuilds imported on dev and confirmed; live recheck PASS in Dark and Light; C21 To Do save PASS (TEST record kept). CommunicationConversationPanel 1.18.16 (after #4010) is on dev and checked live too.14 carries messaging-communication-app-r4 work not on master) — give it the class when that branch merges and redeploys. Found in passing: DI-007 #4053, DI-008 #4059 (uac-r2 TrackingFieldTrio `sprk_issecure` read on To Do).
@@ -26,12 +36,7 @@
 - 090 wrap-up (test-diet gate).
 
 ## Open owner questions
-- Show Chart on Matter lists: set sprk_matter CanCreateCharts back to true (needs go), or drop Matter charts from the app.
-- Navigator on Event, Document, To Do, Communication.
-- Document form double Refresh (#3644).
-- Report Card list: Refresh before Show Chart.
-- Theme switch reloads the page: warn about unsaved edits?
-- 045 held items (above). 063 Home-grid "New".
+- None open: all answered 2026-12-11 (see 045 close-out).
 
 ## Clean-up after the open tasks
 - Delete duplicate ribbon files (MatterRibbons/customizations.xml, DocumentRibbons SendToIndex dupes, spaarke_containers AddMultiple CustomAction) after checking referencing scripts.
