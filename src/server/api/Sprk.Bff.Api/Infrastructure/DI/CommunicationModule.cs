@@ -525,6 +525,7 @@ public static class CommunicationModule
         services.AddSingleton<IStructuralDetector, ESignCompletionDetector>();
         services.AddSingleton<IStructuralDetector, InvoiceNumberDetector>();
         services.AddSingleton<IStructuralDetector, CourtEFilingDetector>();
+        services.AddSingleton<IStructuralDetector>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice.OfficeNoticeDetector>()); // task 505 (FR-31): office notices, off until Rules:OfficeNotice:Enabled
         services.AddSingleton<IAssociationRung, StructuralDetectorRung>();     // rung 3 — structural detectors
         // rung 3.5 — deterministic record-NAME/number match (email-r4 UAT 2026-07-17). Runs in the
         // deterministic pass; retrieves candidates from the records index (keyword ranking) then VERIFIES an
