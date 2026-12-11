@@ -359,18 +359,32 @@ public class RagIndexingJobHandler : IJobHandler
                             "[ProfileReindex] RAG indexing job {JobId}: the profile wrote document {DocumentId}'s party names while it was being indexed; indexing it again",
                             job.JobId, payload.DocumentId);
 
-                        var again = await _fileIndexingService.IndexFileAppOnlyAsync(request, ct);
-                        if (!again.Success)
+                        // If the second pass fails or throws, the first index is in place but its chunks may lack the names: forget
+                        // the processed marker so the retry indexes again instead of stopping at it.
+                        async Task ForgetProcessedMarkerAsync()
                         {
-                            // The first index is in place but its chunks may lack the names. Forget the processed marker so the
-                            // retry indexes again instead of stopping at it.
                             if (!await _idempotencyService.ClearEventProcessedAsync(idempotencyKey, CancellationToken.None))
                             {
                                 _logger.LogWarning(
                                     "[ProfileReindex] RAG indexing job {JobId}: the second index of document {DocumentId} failed and its processed marker could not be cleared; the chunks keep the earlier party names until the document is indexed again",
                                     job.JobId, payload.DocumentId);
                             }
+                        }
 
+                        FileIndexingResult again;
+                        try
+                        {
+                            again = await _fileIndexingService.IndexFileAppOnlyAsync(request, ct);
+                        }
+                        catch
+                        {
+                            await ForgetProcessedMarkerAsync();
+                            throw;
+                        }
+
+                        if (!again.Success)
+                        {
+                            await ForgetProcessedMarkerAsync();
                             return IndexFailureOutcome(again, job, payload, stopwatch);
                         }
 

@@ -366,6 +366,33 @@ public sealed class Issue3667_ProfileReindexDoubleIndexTests
         _idempotency.Verify(x => x.ClearEventProcessedAsync(FirstIndexKey, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task Overlap_TheSecondPassThrows_TheMarkerIsStillCleared()
+    {
+        _duringFirstIndexPass = async () => await RunProfileAsync();
+        var passes = 0;
+        _files.Setup(f => f.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<FileIndexRequest, CancellationToken>(async (_, _) =>
+            {
+                passes++;
+                _indexReads.Add((_organizations, _people));
+                if (_duringFirstIndexPass is { } hook)
+                {
+                    _duringFirstIndexPass = null;
+                    await hook();
+                }
+
+                return passes == 1
+                    ? new FileIndexingResult { Success = true, ChunksIndexed = 1 }
+                    : throw new HttpRequestException("search unavailable");
+            });
+
+        var outcome = await RunFirstIndexAsync();
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        _idempotency.Verify(x => x.ClearEventProcessedAsync(FirstIndexKey, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── no profile ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
