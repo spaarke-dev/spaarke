@@ -1382,6 +1382,10 @@ public class ExternalDocumentNarrowingGuardTests
         // spaarke-intake-pipeline-r1 task 013: the intake run store's conditional writes (the claim, fenced stage writes, the claim
         // release, the engine-completion record). Every one targets RunEntity (sprk_processingjob) with a payload the store builds
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteGuardedAsync"] = "Writes sprk_processingjob only (RunEntity): the rules run record's result, status and error code (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
+            "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
@@ -1451,6 +1455,11 @@ public class ExternalDocumentNarrowingGuardTests
         // ebilling-r1 task 151c-1a: Email to AP / Mark Sent to AP set the batch's Sent to AP Date once, conditional on the row version read.
         ["Sprk.Bff.Api.Services.Finance.ApExportDeliveryService::SetSentToApDateIfEmptyAsync"] =
             "Writes only sprk_senttoapdate on sprk_billingexport (a literal key, never a document), only when the date was empty, under the version just read.",
+        // spaarke-rules-engine-r1 task 305: the engine route on sprk_event. It cannot ask the refusal: the stamps it writes are the table's
+        // WriterOnlyColumns, which RefuseAppOnlyWrite refuses to every other writer, and this is their writer.
+        ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
+            "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
         ["Sprk.Bff.Api.Services.Finance.Files.StoredFileService::FlipToServableAsync"] =

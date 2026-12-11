@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-CLIENT-006",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Corinne Mallory <corinne@marrowby.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-06-22T08:38:00Z",
+    "subject": "Please abandon the Brazilian filing",
+    "body": "Hi,\n\nAfter the commercial review we have decided not to pursue Brazil. Please abandon the national phase for the family that includes US application 16/657,473 in Brazil, and confirm when this is done. We do not want any further fees paid there.\n\nThanks,\nCorinne Mallory"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "client-instruction",
+    "route": "intake",
+    "routeReason": "Client instruction to abandon; routed to the docketing harness (ip-instruction) for attorney approval.",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16657473",
+      "span": {
+        "part": "email.body",
+        "start": 149,
+        "end": 159,
+        "text": "16/657,473"
+      }
+    }
+  }
+}

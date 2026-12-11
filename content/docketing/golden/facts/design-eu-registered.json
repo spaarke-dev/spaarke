@@ -1,0 +1,143 @@
+{
+  "_fixture": {
+    "id": "design-eu-registered",
+    "covers": ["design", "design-items", "per-design-status", "cross-type-priority-link"],
+    "synthetic": true,
+    "description": "EU registered design with three design items; item 2 is surrendered. Claims priority from a German utility model held in another family (cross-type link).",
+    "derivedFrom": "tests/fixtures/ip-module/design-hague-eu.json (dsg-eu, di-eu-1..3, dsg-de-um)",
+    "nullCases": [
+      "dates.nextRenewal is null: the first renewal term ends 2030-02-01, beyond any engine horizon, so no renewal row exists (contract 1.5: written only by engine output). For the same reason renewal is null (contract 1.3.0 section 1.12: no renewal row, no history).",
+      "parentChain is empty: no procedural parent (the utility model is a priority link).",
+      "family.earliestPriorityDate is 2025-02-01 in the IP fixture but 2024-08-01 here: the IP fixture disagrees with its own right-level priorityDate (2024-08-01). Open question to IP owner (alignment note).",
+      "claimsCount, entitySize, markForm, kindOfMark are null: not applicable to designs."
+    ]
+  },
+  "contractVersion": "1.3.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000160",
+  "ipType": "DESIGN",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000003",
+    "code": "EM-DES-RCD",
+    "routeCode": "EU_WIDE",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": null
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000004",
+    "st3Code": "EM",
+    "kind": "REGIONAL",
+    "treaties": ["EU", "MADRID", "HAGUE", "PARIS"],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "IN_FORCE",
+    "stageCode": "REGISTERED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2025-02-01",
+    "earliestPriority": "2024-08-01",
+    "publication": "2025-03-14",
+    "grant": null,
+    "registration": "2025-02-14",
+    "designation": null,
+    "expiry": "2030-02-01",
+    "nextRenewal": null
+  },
+  "entitySize": null,
+  "markForm": null,
+  "kindOfMark": null,
+  "language": "en",
+  "claimsCount": null,
+  "classes": [],
+  "designItems": [
+    {
+      "designItemId": "de51a900-0000-4000-8000-000000000001",
+      "itemNumber": 1,
+      "locarnoClass": "02-01",
+      "statusCode": "REGISTERED"
+    },
+    {
+      "designItemId": "de51a900-0000-4000-8000-000000000002",
+      "itemNumber": 2,
+      "locarnoClass": "02-01",
+      "statusCode": "SURRENDERED"
+    },
+    {
+      "designItemId": "de51a900-0000-4000-8000-000000000003",
+      "itemNumber": 3,
+      "locarnoClass": "09-01",
+      "statusCode": "REGISTERED"
+    }
+  ],
+  "parent": null,
+  "parentChain": [],
+  "designations": [],
+  "links": [
+    {
+      "linkId": "11a2c0de-0000-4000-8000-000000000002",
+      "direction": "OUTGOING",
+      "linkTypeCode": "PRIORITY",
+      "flags": {
+        "affectsTerm": false,
+        "affectsFilingDeadline": true,
+        "inheritsDatesFromParent": false,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": "5b1c2d3e-0000-4000-8000-000000000161",
+      "otherFilingTypeCode": "XX-UM-APP",
+      "outside": null,
+      "date": "2024-08-01",
+      "claimed": true
+    }
+  ],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000003",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000003",
+        "share": 1.0,
+        "fromDate": "2025-02-01",
+        "recordedAtOfficeDate": null,
+        "inherited": true
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000206",
+    "firstFilingRightId": "5b1c2d3e-0000-4000-8000-000000000160",
+    "earliestPriorityDate": "2024-08-01",
+    "clientId": "c11e2d3e-0000-4000-8000-000000000001"
+  },
+  "numbers": {
+    "applicationNormalised": "0090000010001",
+    "publicationNormalised": null,
+    "registrationNormalised": "0090000010001",
+    "internationalNormalised": null,
+    "identityNumber": "0090000010001",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  },
+  "renewal": null
+}

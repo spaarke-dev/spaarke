@@ -19,9 +19,6 @@ namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 /// <summary>Columns, queries and the option-set parse of the live policy tables (see the file header).</summary>
 internal static class PolicyLiveRead
 {
-    /// <summary><c>sprk_policydomain</c> Docketing (reserved): named in a message only, never ours.</summary>
-    private const int DocketingDomain = 100000002;
-
     /// <summary>The Dataverse Web API root, relative to the environment URL.</summary>
     internal const string Api = "/api/data/v9.2/";
 
@@ -75,7 +72,7 @@ internal static class PolicyLiveRead
         var name = domain switch
         {
             RuleDomains.PolicyDomainBilling => "Billing",
-            DocketingDomain => "Docketing, reserved",
+            RuleDomains.PolicyDomainDocketing => "Docketing",
             _ => "not a known sprk_policydomain value",
         };
         return $"{domain.ToString(System.Globalization.CultureInfo.InvariantCulture)} ({name})";

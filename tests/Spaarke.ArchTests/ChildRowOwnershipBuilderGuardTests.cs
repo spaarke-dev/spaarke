@@ -38,6 +38,8 @@ public class ChildRowOwnershipBuilderGuardTests
     [
         new(Bff("Services.Dataverse.RecordOwnershipContext"), "ContentOf",
             "Content an existing record holds is owned like that record: one record, no child row's filing order."),
+        new(Bff("Services.Dataverse.RecordOwnershipContext"), "ForOfficialRulesRelease",
+            "spaarke-rules-engine-r1 Q-700-1: an Official rules release row names no parent at all (the root's product content team owns it; the resolver refuses the question if it gains one), so no filing order exists. Callers pinned by OfficialRulesReleaseOwnerCallerGuardTests."),
         new(Bff("Services.Signals.GateDecisionRecordSharing"), "AskOwnerAsync",
             "Whether a Decision Record may be shared, not which owner a child row gets."),
         new(Bff("Services.Access.SecureRootInheritance"), "UnsecureOwnerQuestionOf",

@@ -1044,6 +1044,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // Field mapping task 017 (Phase 2d-1): an event filed under another event, an intermediate, so its I-1 stamp
                 // is derived (live navigation property: Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardingevent", "sprk_event", "sprk_RegardingEvent"),
+                // spaarke-rules-engine-r1 task 403: the engine's provenance self-lookup (task 300 script: schema sprk_SourceAction;
+                // live casing checked by task 700 when the column is applied).
+                ("sprk_sourceaction", "sprk_event", "sprk_SourceAction"),
                 // Field mapping task 031: the typed event route's analysis regarding and event type (live navigation properties:
                 // Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardinganalysis", "sprk_analysis", "sprk_RegardingAnalysis"),

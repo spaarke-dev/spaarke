@@ -1,0 +1,200 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-TM-L1479",
+  "version": 1,
+  "title": "Madrid Non-Use Grace Period (migrated legacy rule 1479)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1479
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "AE",
+      "AF",
+      "AG",
+      "AL",
+      "AM",
+      "AT",
+      "AU",
+      "AZ",
+      "BA",
+      "BE",
+      "BG",
+      "BH",
+      "BN",
+      "BQ",
+      "BR",
+      "BT",
+      "BW",
+      "BX",
+      "BY",
+      "BZ",
+      "CA",
+      "CH",
+      "CL",
+      "CN",
+      "CO",
+      "CU",
+      "CV",
+      "CW",
+      "CY",
+      "CZ",
+      "DE",
+      "DK",
+      "DZ",
+      "EE",
+      "EG",
+      "EM",
+      "ES",
+      "FI",
+      "FR",
+      "GB",
+      "GE",
+      "GH",
+      "GM",
+      "GR",
+      "HR",
+      "HU",
+      "ID",
+      "IE",
+      "IL",
+      "IN",
+      "IR",
+      "IS",
+      "IT",
+      "JM",
+      "JP",
+      "KE",
+      "KG",
+      "KH",
+      "KP",
+      "KR",
+      "KZ",
+      "LA",
+      "LI",
+      "LR",
+      "LS",
+      "LT",
+      "LU",
+      "LV",
+      "MA",
+      "MC",
+      "MD",
+      "ME",
+      "MG",
+      "MK",
+      "MN",
+      "MW",
+      "MX",
+      "MY",
+      "MZ",
+      "NA",
+      "NL",
+      "NO",
+      "NZ",
+      "OA",
+      "OM",
+      "PH",
+      "PK",
+      "PL",
+      "PT",
+      "RO",
+      "RS",
+      "RU",
+      "RW",
+      "SD",
+      "SE",
+      "SG",
+      "SI",
+      "SK",
+      "SL",
+      "SM",
+      "ST",
+      "SY",
+      "SZ",
+      "TH",
+      "TJ",
+      "TM",
+      "TN",
+      "TR",
+      "TT",
+      "UA",
+      "US",
+      "UZ",
+      "VN",
+      "WS",
+      "ZM",
+      "ZW"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.CERTIFICATE_OF_INTERNATIONAL_REGISTRATION_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-MD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-TM-L1479",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.MADRID_NON_USE_GRACE_PERIOD",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

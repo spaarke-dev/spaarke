@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "FIX-EPO-BERLIN",
+  "office": "EP",
+  "kind": "office",
+  "timeZone": "Europe/Berlin",
+  "calendarVersion": "2026.1",
+  "description": "Golden-corpus fixture: EPO Berlin filing office closing days for 2027 only (OJ EPO 2026, A30). Which office a single-office day belongs to is inferred (labels say so). Coverage starts in 2024 although only 2027 days are listed: the corpus dates in 2024-2026 were chosen to avoid EPO closing days, so weekends only is correct for them. Not a production calendar (task 204).",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2024-01-01",
+    "to": "2027-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "EPO-OJ-2026-A30",
+      "title": "OJ EPO 2026, A30 - Closing days of EPO filing offices in 2027",
+      "url": "https://www.epo.org/en/legal/official-journal/2026/06/a30",
+      "publishedOn": "2026-05-27"
+    }
+  ],
+  "closedDays": [
+    {
+      "date": "2027-01-01",
+      "label": "New Year's Day (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-03-08",
+      "label": "International Women's Day (this office only; office assignment inferred, confirm from the notice table) [S]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-03-26",
+      "label": "Good Friday (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-03-29",
+      "label": "Easter Monday (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-05-06",
+      "label": "Ascension Day (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-05-17",
+      "label": "Whit Monday (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-24",
+      "label": "Christmas Eve (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-27",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-28",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-29",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-30",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-31",
+      "label": "Year-end closure (all EPO offices) [V]",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    }
+  ]
+}

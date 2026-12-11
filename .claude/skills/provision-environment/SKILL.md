@@ -1588,7 +1588,7 @@ RUN PLAN
     H11       user provisioning — identityPreset + users from Step 1e-bis (every run, both models)
     H11b      guest external flag — classifies each B2B guest by comparing the Entra tenant ids of BOTH its domains (internalemailaddress + UPN) with customerWorkforceTenantIds; flags non-customer guests sprk_isexternal=true; ids in customerStaffSystemUserIds are customer staff (never written or gated). Field security on sprk_accesspermission is checked on every path; on a stamp not proven fresh the external-access switches need owner-go (step 8 whenever any guest holds the external flag). Resumable refusals: external-flag-graph-transient, external-flag-freshness-read-failed; intake refusal: external-flag-customer-staff-ids-invalid
     H12a      AI seed chain (playbooks + embeddings)
-    H12b      playbook consumers seed
+    H12b      app-config seed (incl. docketing-settings: Deferred, not failed, without the rules-engine policy-store schema)
     H12c      agents seed
     H13       acceptance gate (all traps clear + invariants pass + the stamp proved keyless + cost envelope)
     H14       Exchange mailbox roles scoped to the customer's group (T4)

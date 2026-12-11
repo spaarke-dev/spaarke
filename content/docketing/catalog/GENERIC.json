@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "GENERIC",
+  "description": "Shared catalog (seed). Holds the Action types every jurisdiction and area uses and no area owns: the system Actions the engine emits, and the shared asset-date milestones (ASSET.*.RECORDED, moved here from catalog/US-PAT.json and catalog/US-TM.json unchanged, hand-offs of tasks 205 and 207). Area catalogs (catalog/{JUR}-{AREA}.json) hold the rest. Draft - not counsel-verified. Only this file is shared between content tasks.",
+  "assurance": "authored-draft",
+  "actionTypes": [
+    {
+      "code": "SYS.TASK.MISSED",
+      "label": "Task missed",
+      "kind": "system",
+      "scope": { "offices": ["ANY"], "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN", "TRADEMARK", "SPC"] }
+    },
+    {
+      "code": "ASSET.FILING.RECORDED",
+      "label": "Filing date recorded",
+      "kind": "milestone",
+      "scope": { "offices": ["US", "WO"], "ipTypes": ["PATENT", "DESIGN"] },
+      "recordsFact": "asset.dates.filing"
+    },
+    {
+      "code": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+      "label": "National stage entry date recorded",
+      "kind": "milestone",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "recordsFact": "asset.dates.nationalPhaseEntry",
+      "migratedFrom": [3307]
+    },
+    {
+      "code": "ASSET.REGISTRATION.RECORDED",
+      "label": "Registration date recorded",
+      "kind": "milestone",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "recordsFact": "asset.dates.registration",
+      "migratedFrom": [1187, 4005]
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "SYS.HELD_FIELD_CHANGE",
+      "label": "Held field change",
+      "category": "review",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    }
+  ]
+}
