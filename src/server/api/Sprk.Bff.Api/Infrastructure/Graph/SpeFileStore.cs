@@ -137,6 +137,18 @@ public class SpeFileStore : ISpeFileOperations
         CancellationToken ct = default)
         => _driveItemOps.DeleteFileAsync(driveId, itemId, ct);
 
+    /// <summary>
+    /// Task 162 (#4105): permanently deletes a drive item (the driveItem <c>permanentDelete</c> action; no recycle bin), app-only
+    /// behind the container ownership guard. Only the Office save's removal of ITS OWN unreferenced upload may call it
+    /// (<c>OfficeStorageUploader.PermanentDeleteFromSpeAsync</c>, pinned by an ArchTest). <c>virtual</c> for module-boundary test
+    /// doubles, as <see cref="DeleteFileAsync"/>.
+    /// </summary>
+    public virtual Task<bool> PermanentDeleteAsync(
+        string driveId,
+        string itemId,
+        CancellationToken ct = default)
+        => _driveItemOps.PermanentDeleteFileAsync(driveId, itemId, ct);
+
     public Task<FileHandleDto?> GetFileMetadataAsync(
         string driveId,
         string itemId,

@@ -217,6 +217,51 @@ public class DriveItemOperations
         }
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162 (#4105): permanently deletes a drive item — the driveItem <c>permanentDelete</c> action
+    /// (<c>POST /drives/{driveId}/items/{itemId}/permanentDelete</c>), which skips the container's recycle bin. <c>true</c> when
+    /// Graph accepted it, <c>false</c> when the item was not found; any other Graph error throws. App-only through the ownership
+    /// guard, exactly as <see cref="DeleteFileAsync"/>. Ids only in the log.
+    /// </summary>
+    public async Task<bool> PermanentDeleteFileAsync(
+        string driveId,
+        string itemId,
+        CancellationToken ct = default)
+    {
+        var activity = Activity.Current;
+        activity?.SetTag("operation", "PermanentDeleteFile");
+        activity?.SetTag("driveId", driveId);
+        activity?.SetTag("itemId", itemId);
+
+        // Ownership outside the try: a refusal is a 404 spe_container_not_owned, never a silent result (task 227d).
+        var graphClient = await _ownership.ForOwnedContainerAsync(driveId, ct);
+
+        try
+        {
+            await graphClient.Drives[driveId].Items[itemId].PermanentDelete
+                .PostAsync(cancellationToken: ct);
+
+            if (_metadataCache != null)
+            {
+                await _metadataCache.InvalidateFileMetadataAsync(driveId, itemId);
+                await _metadataCache.InvalidateFolderListingAsync(driveId, null);
+            }
+
+            return true;
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == (int)System.Net.HttpStatusCode.NotFound)
+        {
+            _logger.LogWarning("Permanent delete: item {ItemId} not found in drive {DriveId}", itemId, driveId);
+            return false;
+        }
+        catch (ODataError ex)
+        {
+            _logger.LogWarning("Permanent delete of item {ItemId} in drive {DriveId} refused by Graph (status {Status})",
+                itemId, driveId, ex.ResponseStatusCode);
+            throw new InvalidOperationException($"Failed to permanently delete the item (status {ex.ResponseStatusCode}).", ex);
+        }
+    }
+
     public async Task<FileHandleDto?> GetFileMetadataAsync(
         string driveId,
         string itemId,

@@ -167,6 +167,27 @@ public class OfficeStorageUploader
     }
 
     /// <summary>
+    /// Task 162 (#4105): permanently deletes THIS request's own just-uploaded drive item (no recycle bin). <c>true</c> only when
+    /// Graph accepted the permanent delete; <c>false</c> on any failure (not found, refused, not supported, a fault), so the
+    /// caller falls back to <see cref="DeleteFromSpeAsync"/>. The caller proves, immediately before, that no row references the
+    /// item, and passes only the ids its own upload returned. Ids only in the log.
+    /// </summary>
+    public async Task<bool> PermanentDeleteFromSpeAsync(string driveId, string itemId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _speFileStore.PermanentDeleteAsync(driveId, itemId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Permanent delete failed for DriveId={DriveId}, ItemId={ItemId}; the caller falls back to the recycle-bin delete",
+                driveId, itemId);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Outcome of <see cref="WriteNewVersionAsync"/>. <see cref="ErrorCode"/> is an Office error code
     /// (<c>OFFICE_0xx</c>) chosen HERE, where the typed SPE exception is still in hand, so no caller has to
     /// re-derive what went wrong from a message string.
