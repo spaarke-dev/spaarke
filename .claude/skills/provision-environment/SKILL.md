@@ -6,9 +6,12 @@ appliesTo: ["provision-environment", "provision customer", "new customer environ
 alwaysApply: false
 exemplar: none-too-volatile
 last-reviewed: 2026-08-18
+length-justification: One operator procedure for a live, gated customer provisioning run (prerequisites, intake, preflight, confirmation gate, execute and poll, manual gates, resume, handoff report, postmortem). Each step's checks are hard stops that guard live Azure, Entra and Dataverse changes, so they stay in the file an operator follows. The split into scripts plus a short skill is DRAFT PR #2536 (tracking #2537); until it lands, the Contents map below gives the route through the file.
 ---
 
 # Provision Environment
+
+> **Read this file in full** before a provisioning run: every step below runs on every run, and a hard stop skipped because it sat out of view is the failure this skill exists to prevent. Use the Contents map to return to a step during a run.
 
 > **Category**: Provisioning
 > **Last Reviewed**: 2026-08-18 (customer-provisioning-orchestration-r1 task 075)
@@ -27,6 +30,33 @@ Interactive Claude Code skill for provisioning a **new Spaarke customer environm
 - "provision customer {name}"
 - "new customer environment"
 - "new customer stamp"
+
+---
+
+## Contents
+
+| Section | What it covers |
+|---|---|
+| Quick Reference | L2 endpoints, audiences, handler catalog, cost envelope, report path |
+| Critical Rules | MUST / NEVER rules for every run |
+| Procedure: Step 0 | Prerequisites check (tools, operator identity, L2 role, Dataverse MCP, L2 deployment probe): hard stop |
+| Procedure: Step 0.5 | External prerequisites from `scripts/provisioning-prereqs/prereqs.yaml`: hard stop |
+| Procedure: Step 1 | Interactive intake (or batch intake) |
+| Procedure: Step 2 | Client-side dry run and preflight planning (no server writes) |
+| Procedure: Step 2.5 | Fresh-subscription deployment feasibility check |
+| Procedure: Step 3 | Confirmation gate (explicit "proceed" phrase) |
+| Procedure: Step 4 | Execute: the single `POST /api/runs`, then poll |
+| Procedure: Step 5 | Manual gate handling |
+| Resume | Resuming a failed or gated run |
+| Step 6 | Completion handoff: the `runs/{runId}.md` report template and the registry update, with its manual recovery |
+| Step 7 | Postmortem: `lessons-learned.md` (mandatory) |
+| Fallback Matrix | What to do when a tool or connector is unavailable |
+| Tool Matrix, Auth Flow, Dry-Run Mode | Reference for the tools, tokens and dry-run behaviour |
+| Troubleshooting, Failure Modes & Recovery | Known failures and their fixes |
+| Related Skills, Related Documentation, Tips for AI | Pointers |
+| Fresh-Sub Automation Gaps | Lessons from the 2026-08-22 fresh-subscription run |
+
+The `##` headings inside Step 6 and Step 7 (Handler outcomes, Sign-off and so on) belong to the report templates, not to this file's structure.
 
 ---
 
