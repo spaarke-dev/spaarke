@@ -341,7 +341,7 @@ describe('sprk_ipright_form.js: BFF-managed columns are read-only', () => {
 describe('sprk_ipright_form.js: the IP Renewal form (task 060)', () => {
   const PERSON_EDITS = [
     'sprk_name', 'sprk_payerkind', 'sprk_payerreference', 'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis',
-    'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceurl', 'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon',
+    'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid', 'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon',
   ];
 
   it('locks the period, the engine dates, the decision group, the outcome, the pipeline and the basis facts', async () => {

@@ -19,7 +19,7 @@ BeforeAll {
     if ($errors.Count -gt 0) { throw "parse errors in $($script:Schema): $($errors[0].Message)" }
 
     $wantFns = 'S', 'Dt', 'Dtm', 'I', 'B', 'M', 'C', 'L', 'Get-LandingColumns', 'Test-RuleColumn'
-    $wantVars = 'Renewal', 'Right', 'Family', 'DesignItem', 'Office', 'ImportBatchTable', 'RuleColumnPattern', 'RenewalEngineRefAllowed', 'RightRenewalAllowed',
+    $wantVars = 'Renewal', 'Right', 'Family', 'DesignItem', 'Invoice', 'Office', 'ImportBatchTable', 'RuleColumnPattern', 'RenewalEngineRefAllowed', 'RightRenewalAllowed',
         'BasisKindLabels', 'DecisionLabels', 'DecisionActorLabels', 'OutcomeLabels', 'PayerKindLabels', 'AmountBasisLabels', 'PipelineLabels', 'EntitySizeLabels',
         'RenewalColumns', 'Tables'
     # Functions first (the column list calls them), then the top-level assignments in source order.
@@ -55,7 +55,7 @@ Describe 'sprk_iprenewal specification: the closed set of columns (design 9.2, R
             # agent confirmation, payer
             'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon', 'sprk_payerkind', 'sprk_payerreference', 'sprk_paidon',
             # money, pipeline, basis facts
-            'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceurl', 'sprk_pipeline',
+            'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid', 'sprk_pipeline',
             'sprk_entitysizeapplied', 'sprk_claimscount', 'sprk_classordesigncount',
             # engine output reference, family stamp, landing
             'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_regardingipfamily',
@@ -155,6 +155,31 @@ Describe 'Onboarding landing contract and the period key' {
     It 'stamps the family on the row (ADR-034) with a plain, non-hierarchical lookup' {
         $script:Cols['sprk_regardingipfamily'].Target | Should -Be 'sprk_ipfamily'
         @($script:RenewalColumns | Where-Object { $_.K -eq 'Lookup' -and $_.Hier }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The invoice is a lookup to sprk_invoice, not a link column (owner decision 2026-12-11)' {
+    It 'declares sprk_invoiceid as a lookup to sprk_invoice, optional, with a RemoveLink delete behaviour and no cascade of its own' {
+        $c = $script:Cols['sprk_invoiceid']
+        $c.K | Should -Be 'Lookup'
+        $c.Target | Should -Be 'sprk_invoice'
+        $c.Level | Should -Be 'None'
+        $c.Delete | Should -Be 'RemoveLink'
+        $c.Rel | Should -Be 'sprk_invoice_iprenewal_invoice'
+    }
+    It 'has no sprk_invoiceurl column anywhere in the specification, the script or the doc, while the quote and order stay URL text columns' {
+        $script:Cols.ContainsKey('sprk_invoiceurl') | Should -BeFalse
+        $script:Text | Should -Not -Match 'sprk_invoiceurl'
+        (Get-Content $script:Doc -Raw) | Should -Not -Match 'sprk_invoiceurl'
+        foreach ($n in 'sprk_quoteurl', 'sprk_orderurl') { $script:Cols[$n].K | Should -Be 'Str'; $script:Cols[$n].Format | Should -Be 'Url' }
+    }
+    It 'needs sprk_invoice to exist before an -Apply and names it in the prerequisites' {
+        $script:Invoice | Should -Be 'sprk_invoice'
+        $script:Text | Should -Match '\$need in @\(\$Right, \$Family, \$DesignItem, \$Invoice, ''systemuser''\)'
+    }
+    It 'is the only lookup with a RemoveLink delete besides the deciding user; the right, design item and family lookups stay Restrict' {
+        @($script:RenewalColumns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'RemoveLink' } | ForEach-Object { $_.N } | Sort-Object) | Should -Be @('sprk_decidedbyid', 'sprk_invoiceid')
+        foreach ($n in 'sprk_rightid', 'sprk_designitemid', 'sprk_regardingipfamily') { $script:Cols[$n].Delete | Should -Be 'Restrict' }
     }
 }
 

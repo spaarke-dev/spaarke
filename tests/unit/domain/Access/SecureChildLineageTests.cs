@@ -359,6 +359,32 @@ public class SecureChildLineageTests
     }
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 060b (owner decision 2026-12-11): a renewal's invoice CITES an invoice and files nothing. Must fire:
+    /// the invoice is an ownership-parent table that many renewals share, so read as a parent it would file the renewal under the
+    /// invoice's matter and pull an ordinary right's renewal into a Secure invoice's isolation. Must not fire: the right and the family
+    /// stamp stay parents, the right's lookup is no citation, and the invoice is no lineage lookup of the renewal.
+    /// </summary>
+    [Fact]
+    public void ARenewalsInvoice_IsACitation_NotAParent()
+    {
+        var (right, family, secureInvoice) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var renewal = new Microsoft.Xrm.Sdk.Entity("sprk_iprenewal", Guid.NewGuid())
+        {
+            ["sprk_rightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", right),
+            ["sprk_regardingipfamily"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipfamily", family),
+            ["sprk_invoiceid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_invoice", secureInvoice),
+        };
+
+        RecordOwnershipResolver.IsOwnershipParent("sprk_invoice").Should().BeTrue("the invoice is a parent table, which is why the lookup must be declared a citation");
+        RecordOwnershipResolver.IsCitation("sprk_iprenewal", "sprk_invoiceid").Should().BeTrue();
+        RecordOwnershipContext.ParentsOf(renewal).Select(p => p.EntityLogicalName).Should().BeEquivalentTo("sprk_ipright", "sprk_ipfamily");
+        RecordOwnershipContext.ParentsOf(renewal).Select(p => p.RecordId).Should().NotContain(secureInvoice,
+            "a Secure invoice it cites must not decide the renewal's owner or isolation");
+        RecordOwnershipResolver.IsCitation("sprk_iprenewal", "sprk_rightid").Should().BeFalse("the right is the renewal's filing parent");
+        SecureChildLineage.Children["sprk_iprenewal"].Lookups.Keys.Should().BeEquivalentTo("sprk_rightid", "sprk_regardingipfamily");
+    }
+
+    /// <summary>
     /// ebilling-r1 task 089a: an assignment CITES the Procedure, the pinned version and the excluded rule it names; it is filed
     /// only under its core record (must fire: the cited lookups are dropped). A Procedure rule set names no core record, so its
     /// row has no ownership parent (must not fire: it stays outside the secure family).
