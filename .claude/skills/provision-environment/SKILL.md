@@ -2531,7 +2531,8 @@ H7b creates unified-access-control-r2's secure-record configuration on every run
 - the `Secure Record` business unit, with no users and **no container**;
 - the named `Secure Record Owners` team;
 - the `Secure Record Owner` role inside that unit;
-- the BFF-managed field-security memberships and the identity-link memberships.
+- the BFF-managed field-security memberships and the identity-link memberships;
+- the memberless `Spaarke Product Content Owners` Owner team in the ROOT unit and its `Product Content Owner` role (Read at Basic on `config/product-content-owner-role.json`'s tables only), associated last (S31, rules-engine Q-700-1; the BFF's rules release importer owns Official release rows to it). A stamp without `sprk_ruleset` / `sprk_storedfile` refuses earlier at S5 (`secure_setup.privilege_name_mismatch`: import the SpaarkeMaster that carries them, H6, then resume). S31 never strips a team or role that already existed; drift (`secure_setup.product_content_*`) refuses, mostly as a manual gate. If H7b fails with a Dataverse fault after S31 created the team or role, a resume refuses `secure_setup.product_content_team_has_members` / `secure_setup.product_content_role_privileges_differ` until an administrator removes the creator membership (possibly L2's own application user) or the extra privileges; `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -EnvironmentUrl <url> -Verify` shows what is left. Rollback is manual and owner-gated: `projects/spaarke-rules-engine-r1/notes/handoff-provisioning-product-content-team.md` "Rollback".
 
 The operator verifies the result. Run the **§7 verification checklist** of
 [`docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md`](../../../docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md) against THIS

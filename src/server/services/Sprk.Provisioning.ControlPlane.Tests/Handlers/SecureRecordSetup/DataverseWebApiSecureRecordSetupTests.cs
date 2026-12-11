@@ -192,6 +192,44 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         Uri.UnescapeDataString(http.Requests[0].Uri).Should().Contain("$filter=isdefault eq true");
     }
 
+    [Theory]
+    [InlineData("https://attacker.example.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("http://spaarke-acme.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("https://spaarke-acme.crm.dynamics.com:8443/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("/api/data/v9.2/teams?$skiptoken=2")]
+    public async Task W7b_ANextLinkOffTheEnvironmentsHost_IsNotFollowed_AndTheReadFails(string link)
+    {
+        // S31 (condition 8): following it would carry the bearer token to another host; a partial answer is never returned.
+        var http = new Recorder().Respond(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "a", _businessunitid_value = Unit, isdefault = false, teamtype = 0 } },
+            ["@odata.nextLink"] = link,
+        }));
+
+        var read = () => Api(http).FindTeamsByNameAsync("a", CancellationToken.None);
+
+        (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain("not on the environment's host");
+        http.Requests.Should().ContainSingle("the link is never requested");
+    }
+
+    [Fact]
+    public async Task W7c_AFailedSecondPage_FailsTheRead_NeverAPartialAnswer()
+    {
+        var second = $"{EnvUri}api/data/v9.2/teams?$skiptoken=2";
+        var http = new Recorder().Respond(request => request.RequestUri!.ToString().Contains("skiptoken", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "a", _businessunitid_value = Unit, isdefault = false, teamtype = 0 } },
+                ["@odata.nextLink"] = second,
+            }));
+
+        var read = () => Api(http).FindTeamsByNameAsync("a", CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        http.Requests.Should().HaveCount(2);
+    }
+
     [Fact]
     public async Task W10_TeamRoles_SelectAndCarryTheRoleTemplateId()
     {
@@ -698,6 +736,43 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         var none = new Recorder();
         (await Api(none).FindPrivilegesByNameAsync([], CancellationToken.None)).Should().BeEmpty();
         none.Requests.Should().BeEmpty("no names, no request");
+    }
+
+    [Fact]
+    public async Task W38_ErrorAndFaultText_CopiedIntoDiagnostics_NamesNoId()
+    {
+        // H1: Dataverse error text and a transport fault's path are copied into the run's diagnostics and logs; a GUID in
+        // them (e.g. "systemuser With Id = … Does Not Exist", or /systemusers(…)/) becomes {id}.
+        var user = Guid.Parse("44444444-0000-0000-0000-000000000004");
+        var upper = user.ToString().ToUpperInvariant();
+
+        var dataverseError = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{{\"error\":{{\"message\":\"systemuser With Id = {upper} Does Not Exist\"}}}}"),
+        });
+        var detail = (await Api(dataverseError).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail;
+        detail.Should().Contain("systemuser With Id = {id} Does Not Exist").And.NotContainEquivalentOf(upper);
+
+        var transport = new Recorder().Respond(_ => throw new HttpRequestException($"reset while sending for {user}"));
+        var fault = (await FluentActions.Awaiting(() => Api(transport).AssociateUserRoleAsync(user, Role, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+        fault.Message.Should().Contain("/systemusers({id})/").And.Contain("reset while sending for {id}").And.NotContain(user.ToString());
+
+        // A GUID straddling the 300-character cut: redacted before the text is cut, so no fragment of it survives.
+        var straddling = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{{\"error\":{{\"message\":\"{new string('x', 280)} {upper} tail\"}}}}"),
+        });
+        (await Api(straddling).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail.Should().Contain("{id}").And.NotContain("44444444");
+        var straddlingBody = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{new string('x', 280)} {upper} tail"),
+        });
+        (await Api(straddlingBody).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail.Should().Contain("{id}").And.NotContain("44444444");
+
+        var notJson = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html/>") });
+        (await FluentActions.Awaiting(() => Api(notJson).GetUserBusinessUnitAsync(user, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().NotContain(user.ToString());
     }
 
     // ------------------------------------------------------------ P3 (H11c) reads
