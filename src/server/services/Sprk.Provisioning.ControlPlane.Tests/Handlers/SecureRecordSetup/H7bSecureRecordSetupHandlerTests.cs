@@ -52,6 +52,26 @@ public sealed class H7bSecureRecordSetupHandlerTests
     }
 
     [Fact]
+    public async Task HappyPath_RecordsTheProductContentOwnerTeamAndRole_InTheGateEvidence()
+    {
+        // S31: the team and role H7b created or verified are in the gate evidence (ids only; no user is named).
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var repo = new FakeRepository(BuildRun(dv));
+
+        (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        var evidence = repo.LastWrittenRun!.GateStates[H7bSecureRecordSetupHandler.SetupGateId].Evidence!.Value;
+        var owners = evidence.GetProperty("productContentOwners");
+        owners.GetProperty("status").GetString().Should().Be("Configured");
+        owners.GetProperty("teamId").GetString().Should().Be(
+            dv.Team(dv.RootUnitId, FakeSecureRecordSetupDataverse.ProductContentTeamName, isDefault: false)!.Id.ToString());
+        owners.GetProperty("roleId").GetString().Should().Be(
+            dv.Role(dv.RootUnitId, FakeSecureRecordSetupDataverse.ProductContentRoleName)!.Id.ToString());
+        owners.GetProperty("privileges").EnumerateArray().Select(p => p.GetString())
+            .Should().BeEquivalentTo("prvReadsprk_ruleset at Basic", "prvReadsprk_StoredFile at Basic");
+    }
+
+    [Fact]
     public async Task S23_TheRuntimeRoleGoesToInterStepStateSystemUserId_NotToTheAppRegistrationUser()
     {
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
@@ -665,7 +685,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.Class.Should().Be(FailureClass.QuarantineRequired);
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile);
         dv.Writes.Should().BeEmpty();
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=17");
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=18");
     }
 
     [Fact]

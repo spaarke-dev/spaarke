@@ -22,7 +22,10 @@
 // invoice links, and S28 (task 270; field-mapping task 054b): the shipped lock on the message-access columns, both VERIFIED
 // ONLY (S26–S28 share CheckBffManagedColumnLockAsync) — plus S29 (ebilling-r1 DEF-059): the BFF's two application users hold
 // "Spaarke Decision Record Reader" (Read on sprk_decisionrecord, nothing else), shipped in SpaarkeMaster 1.3.1.0; the role's
-// one privilege and its holders are verified only, and only the user-to-role association is written.
+// one privilege and its holders are verified only, and only the user-to-role association is written — plus S30 (the External
+// Collaborators unit and role; ExternalCollaboratorsSetup) and S31 (rules-engine-r1 Q-700-1): the memberless product content
+// owner team and its role in the ROOT unit from config/product-content-owner-role.json (ProductContentOwnerTeamSetup; deferred,
+// nothing written, where metadata lacks a declared table).
 // Every step READS first and writes only what is missing, so a second run against a configured environment performs no
 // write at all.
 //
@@ -38,7 +41,8 @@
 //      application users → S16 identity-link reader profile ↔ every default team but the ontology writer unit's → S17
 //      identity-link writer profile ↔ the BFF's application users → S20 standing-grant profile → S23 runtime role → S24
 //      ontology writer role (its unit's copy) and profiles → S25 "Spaarke Basic User" on the customer unit's default team
-//      → S29 "Spaarke Decision Record Reader" on the BFF's application users → S13 NULL flags.
+//      → S29 "Spaarke Decision Record Reader" on the BFF's application users → S13 NULL flags → S31 product content owner
+//      team, role and privileges, and LAST the root role on that team (the last write of H7b).
 //   3. Verify (S9): re-read the end state; anything but the codified state is a refusal.
 //
 // IDENTITY-LINK WRITERS. The BFF writes contact.sprk_externalobjectid and systemuser.sprk_primarycontact app-only with
@@ -94,6 +98,9 @@ public sealed record SecureRecordSetupRequest(
     /// refusing them.
     /// </summary>
     public ExternalCollaboratorsRunRecord ExternalCollaboratorsCreated { get; init; } = new();
+
+    /// <summary>S31: the product content owner team and role (embedded <c>config/product-content-owner-role.json</c>).</summary>
+    public ProductContentOwnerRoleDefinition ProductContentOwnerRole { get; init; } = ProductContentOwnerRoleDefinition.Embedded;
 }
 
 /// <summary>
@@ -106,7 +113,11 @@ public sealed record SecureRecordSetupState(
     Guid RoleId,
     int PrivilegeCount,
     IReadOnlyList<string> LockedTables,
-    IReadOnlyList<string>? Notes = null);
+    IReadOnlyList<string>? Notes = null)
+{
+    /// <summary>S31: the product content owner team and role — verified, or deferred (a declared table is not in metadata).</summary>
+    public ProductContentOwnerSetupResult? ProductContentOwners { get; init; }
+}
 
 /// <summary>How a setup ended. <see cref="Actions"/> lists the writes performed (or, on a dry run, planned).</summary>
 public abstract record SecureRecordSetupOutcome(IReadOnlyList<string> Actions)
@@ -1052,6 +1063,33 @@ public sealed class SecureRecordSetupProcedure
                 string.Join("; ", ecShape.Findings.Select(f => f.Text)) + $". {ExternalCollaboratorsSetup.Remedy} Nothing was written.");
         }
 
+        // S31 (read half; rules-engine-r1 Q-700-1) — the product content owner team and role in the ROOT unit: each declared Read
+        // privilege from metadata (a table not there defers the step: nothing more is read, nothing is written), then every
+        // team of the name in every unit, the team's members and roles, the role in the root, its privileges and who holds it
+        // or any copy. Every wrong shape refuses here, before any write of any step; only what is missing is written (last).
+        var pcDefinition = request.ProductContentOwnerRole;
+        var (pcWantedOrNull, pcWantedRefusal) = await ProductContentOwnerTeamSetup.ResolveWantedAsync(dv, t, pcDefinition, ct).ConfigureAwait(false);
+        if (pcWantedRefusal is not null)
+        {
+            return Refuse(pcWantedRefusal.Class, pcWantedRefusal.Code, pcWantedRefusal.Diagnostic + " Nothing was written.");
+        }
+        var pcWanted = pcWantedOrNull!;
+        ProductContentOwnerShape? pcShape = null;
+        if (pcWanted.DeferredBecause is { } deferredBecause)
+        {
+            notes.Add(deferredBecause);
+        }
+        else
+        {
+            pcShape = await ProductContentOwnerTeamSetup.ReadShapeAsync(dv, t, pcDefinition, pcWanted, root, ct).ConfigureAwait(false);
+            if (ProductContentOwnerTeamSetup.Refusal(pcShape.Findings.Where(f => !f.Missing).ToArray(),
+                    "OWNER DECISION NEEDED or ambiguous (H7b never changes these and refuses while they stand): ", " Nothing was written.")
+                is { } pcRefusal)
+            {
+                return Refuse(pcRefusal.Class, pcRefusal.Code, pcRefusal.Diagnostic);
+            }
+        }
+
         // S10 — the two BFF-managed profiles ship in SpaarkeMaster: exactly one of each.
         var readerProfile = await ResolveProfileAsync(dv, t, ReaderProfileName, ct).ConfigureAwait(false);
         var writerProfile = await ResolveProfileAsync(dv, t, WriterProfileName, ct).ConfigureAwait(false);
@@ -1894,6 +1932,20 @@ public sealed class SecureRecordSetupProcedure
             }
         }
 
+        // S31 — the product content owner team (its creator's membership removed at once), the role (injected privileges off
+        // after the create and after AddPrivilegesRole), and LAST the root role on the team: the association is the last write
+        // of H7b, so nothing written after it can leave the team holding a role that is not yet in its codified shape.
+        ProductContentOwnerWritten? pcWritten = null;
+        if (pcShape is not null)
+        {
+            pcWritten = await ProductContentOwnerTeamSetup.WriteAsync(dv, t, pcDefinition, pcWanted, root, pcShape, Write, dryRun, actions, ct)
+                .ConfigureAwait(false);
+            if (pcWritten.Refusal is { } pcWriteRefusal)
+            {
+                return Refuse(pcWriteRefusal.Class, pcWriteRefusal.Code, pcWriteRefusal.Diagnostic);
+            }
+        }
+
         if (dryRun)
         {
             return new SecureRecordSetupOutcome.Planned(actions.ToArray());
@@ -2035,8 +2087,29 @@ public sealed class SecureRecordSetupProcedure
                 ". Dataverse may still be applying a write; resume re-runs every step (each reads first).");
         }
 
+        // S31 verify (condition 7): the team in the root, an Owner team, not default, no member, holding the root role alone;
+        // the role holding exactly the file at Basic; the root role and every copy held by no user and by this team only. A
+        // gap that is only "missing" is a write not yet visible (Resumable); anything more refuses QuarantineRequired.
+        ProductContentOwnerSetupResult pcResult;
+        if (pcShape is null)
+        {
+            pcResult = ProductContentOwnerTeamSetup.DeferredResult(pcWanted.DeferredBecause!);
+        }
+        else
+        {
+            var pcAfter = await ProductContentOwnerTeamSetup.ReadShapeAsync(dv, t, pcDefinition, pcWanted, root, ct).ConfigureAwait(false);
+            if (ProductContentOwnerTeamSetup.Verify(pcAfter, pcWritten!, pcDefinition.TeamName, pcDefinition.RoleName) is { } pcVerifyRefusal)
+            {
+                return Refuse(pcVerifyRefusal.Class, pcVerifyRefusal.Code, pcVerifyRefusal.Diagnostic);
+            }
+            pcResult = ProductContentOwnerTeamSetup.ConfiguredResult(pcAfter);
+        }
+
         return new SecureRecordSetupOutcome.Applied(actions.ToArray(), new SecureRecordSetupState(
-            businessUnitId.Value, teamId.Value, roleId.Value, wanted.Count, lockedTables, notes.ToArray()));
+            businessUnitId.Value, teamId.Value, roleId.Value, wanted.Count, lockedTables, notes.ToArray())
+        {
+            ProductContentOwners = pcResult,
+        });
     }
 
     private static async Task<string?> RepairNullFlagsAsync(

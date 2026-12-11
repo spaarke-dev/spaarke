@@ -319,6 +319,16 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.ExternalCollaboratorRole.json</LogicalName>
     </EmbeddedResource>
 
+    <!-- H7b S31 (rules-engine-r1 Q-700-1, owner 2026-12-10): config/product-content-owner-role.json is THE definition of the
+         memberless "Spaarke Product Content Owners" team in the root business unit and its "Product Content Owner" role, the
+         file scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 and the BFF's ProductContentOwnerRoleGuardTests read.
+         Linked from the repository root (never copied); ProductContentOwnerRoleDefinitionTests pins the embedded bytes to the
+         repository file. -->
+    <EmbeddedResource Include="..\..\..\..\config\product-content-owner-role.json"
+                       Link="Handlers\SecureRecordSetup\product-content-owner-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.ProductContentOwnerRole.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- #2429 (H7c): the declared customer owner roles, config/restricted-content-owner-role.json and
          config/customer-configuration-owner-role.json — the files scripts/Set-CustomerOwnerTeams.ps1 reads. Linked from the
          repository root (never copied), so H7c and the script grant exactly the same Read-at-Basic sets
