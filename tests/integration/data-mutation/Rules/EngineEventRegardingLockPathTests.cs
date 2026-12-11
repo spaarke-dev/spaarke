@@ -79,6 +79,8 @@ public class EngineEventRegardingLockPathTests
                 _lockReads++;
                 if (_fault is not null)
                     throw _fault;
+                if (_missing)
+                    return Task.FromResult(new EntityCollection());
                 var row = new Entity(Event, Row);
                 if (_origin is { } origin)
                     row[EngineEventColumns.Source] = new OptionSetValue(origin);
@@ -90,6 +92,26 @@ public class EngineEventRegardingLockPathTests
     }
 
     private void AFault() => _fault = new TimeoutException("Test: Dataverse unavailable.");
+
+    // ── uac-r2 pass 1 (F1-a): a missing row ────────────────────────────────────────────────────────────────────────
+
+    private bool _missing;
+
+    /// <summary>The row does not exist: the lock's read finds nothing, and the update-only write answers 404 (KeyNotFoundException).</summary>
+    private void TheRowIsMissing()
+    {
+        _missing = true;
+        _writes.Setup(w => w.UpdateExistingRecordFieldsAsync(
+                Event, Row, It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new KeyNotFoundException("Test: the row does not exist."));
+    }
+
+    /// <summary>An update naming no locked column (the lock reads nothing; the write itself finds no row).</summary>
+    private static Dictionary<string, object?> AnOrdinaryChange() => new() { ["sprk_description"] = "client called" };
+
+    private bool LockedWriteAttempted => _writes.Invocations.Any(i =>
+        i.Method.Name.StartsWith("Update", StringComparison.Ordinal)
+        && i.Arguments.OfType<Dictionary<string, object?>>().Any(f => f.ContainsKey("sprk_eventtypecode")));
 
     // ── A playbook's output mapping: DataverseUpdateHandler ───────────────────────────────────────────────────────────
 
@@ -137,6 +159,19 @@ public class EngineEventRegardingLockPathTests
 
         (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
         Written.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "408b F1-a: a playbook's output mapping answers a missing id naming a locked column as one naming none (RecordMissing, not retryable)")]
+    public async Task OutputMapping_AMissingRow_GetsTheUsualNotFound()
+    {
+        TheRowIsMissing();
+
+        var withLocked = (await ((Func<Task>)(() => HandlerUpdate(Change("re-type code")))).Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        var without = (await ((Func<Task>)(() => HandlerUpdate(AnOrdinaryChange()))).Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+
+        without.RefusalCode.Should().Be(RecordOwnerRefusal.RecordMissing);
+        (withLocked.RefusalCode, withLocked.Message).Should().Be((without.RefusalCode, without.Message));
+        LockedWriteAttempted.Should().BeFalse("the lock refused before the write");
     }
 
     // ── The Update Record node and the action seam's confirmed proposal: UpdateRecordActionCore ─────────────────────────
@@ -216,15 +251,32 @@ public class EngineEventRegardingLockPathTests
         Written.Should().BeFalse();
     }
 
+    [Fact(DisplayName = "408b F1-a: the Update Record node answers a missing id naming a locked column as one naming none (RecordMissing, not retryable)")]
+    public async Task UpdateRecord_AMissingRow_GetsTheUsualNotFound()
+    {
+        TheRowIsMissing();
+
+        var withLocked = (await ((Func<Task>)(() => CoreUpdate(Change("re-type code")))).Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        var without = (await ((Func<Task>)(() => CoreUpdate(AnOrdinaryChange()))).Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+
+        without.RefusalCode.Should().Be(RecordOwnerRefusal.RecordMissing);
+        (withLocked.RefusalCode, withLocked.Message).Should().Be((without.RefusalCode, without.Message));
+        LockedWriteAttempted.Should().BeFalse("the lock refused before the write");
+    }
+
     // ── The field-mapping push (per child) ─────────────────────────────────────────────────────────────────────────
 
     private static readonly FieldMappingRuleDto TypeCodeRule =
         new() { SourceField = "sprk_name", TargetField = "sprk_eventtypecode", SourceFieldType = "Text", TargetFieldType = "Text" };
 
-    private Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> Push() =>
+    private static readonly FieldMappingRuleDto DescriptionRule =
+        new() { SourceField = "sprk_name", TargetField = "sprk_description", SourceFieldType = "Text", TargetFieldType = "Text" };
+
+    private Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> Push(
+        FieldMappingRuleDto? rule = null) =>
         FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
             Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping.PermissivePushSourceGate.AllowingEveryChild(),
-            _writes.Object, new StampWorld().Restamper, [TypeCodeRule],
+            _writes.Object, new StampWorld().Restamper, [rule ?? TypeCodeRule],
             new Dictionary<string, object?> { ["sprk_name"] = "US-PAT-OTHER" },
             Event, new[] { Row }, Caller, NullLogger.Instance, CancellationToken.None,
             appOnlyEntities: App());
@@ -266,6 +318,22 @@ public class EngineEventRegardingLockPathTests
         (updated, failed).Should().Be((0, 1));
         errors.Should().ContainSingle().Which.ReasonCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
         Written.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "408b F1-a: the field-mapping push answers a missing child naming a locked column as one naming none (its not-found entry)")]
+    public async Task Push_AMissingRow_GetsTheUsualNotFound()
+    {
+        TheRowIsMissing();
+
+        var withLocked = await Push();
+        var without = await Push(DescriptionRule);
+
+        (without.Updated, without.Failed).Should().Be((0, 1));
+        without.Errors.Should().ContainSingle().Which.Error.Should().Contain(RecordOwnerRefusal.RecordMissing);
+        (withLocked.Updated, withLocked.Failed).Should().Be((without.Updated, without.Failed));
+        withLocked.Errors.Should().ContainSingle();
+        (withLocked.Errors[0].Error, withLocked.Errors[0].ReasonCode).Should().Be((without.Errors[0].Error, without.Errors[0].ReasonCode));
+        LockedWriteAttempted.Should().BeFalse("the lock refused before the write");
     }
 
     // ── The re-file core: the browser child routes (ChildRecordEndpoints.UpdateAsync) and the chat update tool ───────────
@@ -332,6 +400,18 @@ public class EngineEventRegardingLockPathTests
 
         (await Refile("re-file right", app: null)).OwnerRefusal!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
         _user.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408b F1-a: the re-file core answers a row the lock does not find with not_found (its callers' usual not-found), never check_unavailable")]
+    public async Task RefileCore_AMissingRow_IsNotFound()
+    {
+        _missing = true;
+
+        var outcome = await Refile("re-file right", App());
+
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(EngineEventRegardingLock.NotFound);
+        outcome.Written.Should().BeFalse();
+        _user.Invocations.Should().BeEmpty("nothing is written as the caller");
     }
 
     // ── The work-product persister: shape only ──────────────────────────────────────────────────────────────────────

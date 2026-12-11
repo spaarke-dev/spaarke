@@ -145,7 +145,9 @@ public static class EventEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            // rules-engine 408b (uac-r2 pass 1, F3): the engine-event lock's origin read could not be made (retryable).
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // POST /api/v1/events/{id}/complete - Mark event as completed
         group.MapPost("/{id:guid}/complete", CompleteEventAsync)

@@ -56,6 +56,22 @@ public sealed partial class RecordRepairModeTests
     }
 
     [Fact]
+    public async Task AnEventTheLockDoesNotFind_IsRepairsUsualNotFound_AsAMissingId_AndNothingIsWritten()
+    {
+        // uac-r2 pass 1 (F1-a): a row gone between Repair's read and the lock's read is Repair's own not-found answer (the answer
+        // of an id that names no row), never the unavailable code's Failed.
+        var id = AnEventTheMatterRetypes(0);
+        _world.EngineEventLockReadFindsNothing = true;
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+        var missing = await _world.RepairAsync("sprk_event", Guid.Parse("e408b000-0000-4000-8000-0000000f1a99"));
+
+        missing.ReasonCode.Should().Be(RecordRepairReason.RowNotFound);
+        (outcome.Status, outcome.ReasonCode).Should().Be((missing.Status, missing.ReasonCode));
+        _world.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task APersonsEvent_IsRetyped()
     {
         // Must not fire: the same repair of a person's event is written.
@@ -73,9 +89,15 @@ internal sealed partial class RepairWorld
     /// <summary>rules-engine task 408b: when set, the engine-event lock's read of an event's origin throws it.</summary>
     public Exception? EngineEventLockReadFault { get; set; }
 
+    /// <summary>uac-r2 pass 1 (F1-a): when set, the engine-event lock's read of an event's origin finds no row (gone since Repair read it).</summary>
+    public bool EngineEventLockReadFindsNothing { get; set; }
+
     private Task<EntityCollection>? EngineEventLockReadAnswer(QueryExpression query) =>
-        EngineEventLockReadFault is { } fault && query.EntityName == EngineEventColumns.Table
-            && query.ColumnSet.Columns.Contains(EngineEventColumns.Source)
-            ? Task.FromException<EntityCollection>(fault)
-            : null;
+        query.EntityName != EngineEventColumns.Table || !query.ColumnSet.Columns.Contains(EngineEventColumns.Source)
+            ? null
+            : EngineEventLockReadFault is { } fault
+                ? Task.FromException<EntityCollection>(fault)
+                : EngineEventLockReadFindsNothing
+                    ? Task.FromResult(new EntityCollection())
+                    : null;
 }

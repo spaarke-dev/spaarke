@@ -13,7 +13,7 @@ Status: built on `work/spaarke-rules-engine-r1-408b`, awaiting the uac-r2 gate. 
 
 `src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventRegardingLock.cs`:
 
-- `RefuseUpdateAsync` (line 116): an update of `sprk_event` naming a locked column (any key form: `col`, `col@odata.bind`, navigation name in any case, `_col_value`) reads the row's `sprk_source` app-only (a `QueryExpression` by `sprk_eventid`, `TopCount` 1). The condition is line 159: origin 1 or 5 (`LockedSources`, line 69) refuses with `record_update.regarding_locked`; any other value, or none, passes. A read fault, a missing row, a value that is not a choice, or no app-only reader refuses with `record_update.regarding_locked.check_unavailable` (it extends the lock code, so a count of `regarding_locked` includes it). An update naming no locked column, or another table, reads nothing.
+- `RefuseUpdateAsync` (line 116): an update of `sprk_event` naming a locked column (any key form: `col`, `col@odata.bind`, navigation name in any case, `_col_value`) reads the row's `sprk_source` app-only (a `QueryExpression` by `sprk_eventid`, `TopCount` 1). The condition is line 159: origin 1 or 5 (`LockedSources`, line 69) refuses with `record_update.regarding_locked`; any other value, or none, passes. A read fault, a value that is not a choice, or no app-only reader refuses with `record_update.regarding_locked.check_unavailable` (it extends the lock code, so a count of `regarding_locked` includes it). A missing row refuses with `record_update.regarding_locked.not_found` (uac-r2 pass 1, F1-a: not retryable; each writer answers it as its usual not-found, see "uac-r2 pass 1 fixes" below). An update naming no locked column, or another table, reads nothing.
 - `RefuseLockedColumns` (line 87): the shape-only refusal for the persister.
 - HTTP: `ProblemDetailsHelper.RecordOwnerRefused` maps the lock code to 409 and the unavailable code to 503 (the private-message guard's precedent), with their own titles. A writer on the "throw" contract throws `RecordOwnerUnresolvedException` with the code (`UpdateRefused`).
 - Why not the shared shape gate: `RecordTableRules.RefuseFixedAfterCreateColumns` takes only the table and the keys (no record id, no reader), so it cannot express a row-conditional lock. The private-message guard is the existing pattern for a row check asked at the generic writers, and the lock copies it.
@@ -32,7 +32,7 @@ Status: built on `work/spaarke-rules-engine-r1-408b`, awaiting the uac-r2 gate. 
 | `RecordCreationService.Repair` | `Services/RecordCreation/RecordCreationService.Repair.cs:267`; lock → Skipped, unavailable → Failed | `RecordRepairModeTests.EngineEventLock` |
 | `WorkProductRecordPersister` | `Services/Ai/WorkProductRecordPersister.cs:190`, shape only (ruling 4) | `WorkProductRecordPersisterTests` |
 
-`EventEndpoints.RefileEventAsync` (`PATCH /api/v1/events/{id}/filing`) passed no app-only reader to the re-file core. It now takes an optional `[FromServices] IGenericEntityService? appOnlyEntities` and passes it on. Without it, every event re-file naming a locked column would fail closed (503), and once IP's columns join the event's filing lineage that would include a person's own re-file to a right. On this branch the route's filing-shape check refuses the locked columns before the core (they are not lineage columns here), so the lock on that route protects the post-merge state.
+`EventEndpoints.RefileEventAsync` (`PATCH /api/v1/events/{id}/filing`) passed no app-only reader to the re-file core. It now takes an optional `[FromServices] IGenericEntityService? appOnlyEntities` and passes it on. Without it, every event re-file naming a locked column would fail closed (503), including a person's own re-file to a right. Correction (uac-r2 pass 1, F3): the route's filing-shape check (`ChildRecordEndpoints.FilingShapeProblem`) accepts any `sprk_regarding*` column, so `sprk_RegardingIPRight@odata.bind` and `sprk_regardingipfamily` reach the re-file core on this branch today; the lock on that route is live now, not only after the IP merge. An earlier version of this note said the shape check refused them; it does not. Route tests: `SecureChildOwnershipAiToolTests.EngineEventLock` (origin 0 written, origin 5 409).
 
 ## Grep proof for ruling 4 (no work-product producer targets a locked column)
 
@@ -69,7 +69,7 @@ No producer sets any of the four columns on an event update, so the shape-only r
 
 - K: the lock is BFF-side. A model-driven form or another direct Dataverse client still writes the columns (no plugins, ADR-002). A form lock or field security on the four columns for origin 1/5 rows is the platform-side counterpart; not in this diff.
 - K: like the private-message guard, the app-only origin read runs before the caller's own row read on some paths (output mapping, Update Record node, push, the chat tool's re-file core), so a refusal can tell a caller that a row they cannot see is an engine or system event. Same exposure as the accepted private-message guard; the browser child route reads the row as the caller first.
-- K: the chat tool words a re-file-core refusal as "the record's owner could not be decided — {reason} ({code})" (its existing `OwnerRefusal` text, shared with the private-message guard); the code is right, the lead-in is generic.
+- Fixed (uac-r2 pass 1, F1-b): the chat tool used to word a lock refusal as "the record's owner could not be decided — {reason} ({code})". It now says "The update was NOT written: {reason} ({code})." for every `regarding_locked*` code and for the private-message guard's two codes.
 - Merge watch (IP branch): IP adds `sprk_regardingipfamily` as a core-ancestor stamp (`CoreAncestorResolver.CoreAncestorLookups`). A re-stamp written through a generic update path (Repair, or a writer that puts the stamp in its payload) on an origin 1/5 event would now be refused. `CoreAncestorRestamper` writes through its own seam and does not ask the lock; check at the IP merge that no family-move re-stamp of an engine Action goes through a guarded path.
 - Owed by the engine (not in this diff): `EngineEventCreator` must set `sprk_regardingipright` in its fixed body on every engine Action about a right, once the column is on master (§17).
 - Next (408b part 2): interactive commit and `EvaluateActionJobHandler` derive the right from the Action's stored `sprk_regardingipright`, read as the app after the caller's check.
@@ -86,3 +86,31 @@ No producer sets any of the four columns on an event update, so the shape-only r
 - Full ArchTests: 3390 passed, 0 failed (the new census included).
 - Gate filter `RecordCreation|Rules` plus the touched path classes (EngineEventRegardingLock, RecordRepair, WorkProductRecordPersister, PrivateMessage, DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints, ChildRecordEndpoints, DataverseUpdateRecordHandler, EventEndpoints, ProblemDetailsHelper, SecureChildOwnershipAiToolTests): 5129 passed, 16 failed. All 16 are `InteractiveAuthTests` (the 408 fix agent's file) and fail at web-host startup in code this diff does not touch: `RulesProvenanceEndpoints.GetTaskProvenance(Guid id, HttpContext, ProvenanceService provenance, ...)` (task 419) has `provenance` inferred as a request body ("Body was inferred but the method does not allow inferred body parameters") because that host does not register `ProvenanceService` (`RulesModule.Provenance.cs`). Reported, not fixed here.
 - Full `Sprk.Bff.Api.Tests` (one run on a loaded machine, 1 h 48 m): 62994 passed, 265 failed, all in web-host contract and seam classes (Office, Documents, Insights, Compose); a rerun of only those 141 classes failed a different set of 98, and a failed class rerun alone passed (`DocumentIdentityByIdContractTests` 11/11). Load-driven, not this diff (none of them updates an event).
+
+## uac-r2 pass 1 fixes (2026-12-11)
+
+Binding findings: `ip-contract-alignment.md`, "uac-r2 pass 1 on the 408b lock". Merged `work/spaarke-rules-engine-r1` first (46f42783d5).
+
+- **F1-a.** A row the lock's read does not find now refuses with `record_update.regarding_locked.not_found` (`EngineEventRegardingLock.NotFound`), not the retryable 503 `check_unavailable`. Read faults, a non-choice value and no reader stay `check_unavailable`. Each writer answers `not_found` as its usual not-found:
+  - `DataverseUpdateHandler` and `UpdateRecordActionCore`: `DataverseUpdateHandler.RecordNotFoundRefusal` (`RecordMissing`, the same message their update-only write gives).
+  - Field-mapping push: the per-child "Not written: the record was not found ... (RecordMissing)" entry.
+  - `RecordCreationService.Repair`: `Skipped` with `row_not_found`.
+  - `OwnedChildWrite.RefileAsync` returns the code, and its two callers map it:
+    - `ChildRecordEndpoints.UpdateAsync` (and so `PATCH /api/v1/events/{id}/filing`): 404 `child_record.not_found` "The event was not found.".
+    - `DataverseUpdateRecordHandler`: reads the row as the caller (the index-only update's precedent) and returns that error. A row the caller can still read keeps the lock's refusal.
+- **F1-b.** `DataverseUpdateRecordHandler.RefileRefusal` has a new arm before the generic owner text. For every code starting `record_update.regarding_locked`, and for the private-message guard's `not_fileable` and `check_unavailable`, it says "The update was NOT written: {reason} ({code}).".
+- **F3.** Route tests for `EventEndpoints.RefileEventAsync`: origin 0 with `sprk_RegardingIPRight@odata.bind` and `sprk_RegardingIPFamily@odata.bind` is 204 and written; origin 5 is 409 `regarding_locked` and nothing is written. The route now declares `.ProducesProblem(503)`. The note's claim about the filing-shape check is corrected above.
+- **Tests:**
+  - `SecureChildOwnershipAiToolTests.EngineEventLock` (new; the scripted client gained the event's two IP lookups and their entity sets).
+  - `EngineEventRegardingLockPathTests`: `*_AMissingRow_*` for the output mapping, the Update Record node, the push and the re-file core.
+  - `RecordRepairModeTests.EngineEventLock`: `AnEventTheLockDoesNotFind_*`.
+  - `EngineEventRegardingLockTests`: `AMissingRow_RefusesWithNotFound`; the fail-closed test no longer counts a missing row.
+  - Every not-found test compares a missing id naming a locked column with a missing id naming none, on the same writer.
+- **Seeding proofs:**
+  1. F1-a: the guard's missing-row answer set back to `CheckUnavailable`. Lock, Repair and world-harness tests: 8 failed / 1152 passed. The 8 are the unit test, the four path tests, Repair, the route race and the chat missing id. Restored: all pass.
+  2. F1-b: the new arm disabled (`&& false`). `SecureChildOwnershipAiToolTests`: 1 failed / 910 passed (the wording test). Restored: all pass.
+- **Gates:**
+  - BFF build: succeeded, 0 warnings.
+  - Gate filter `Rules|RecordCreation|EngineEventRegardingLock|OwnedChildWrite|DataverseUpdate|UpdateRecordAction|FieldMapping|EventEndpoints`: 4561 passed, 0 failed. The `InteractiveAuthTests` host fault is gone after the merge.
+  - Full ArchTests: 3420 passed, 0 failed.
+  - `dotnet format whitespace --folder --include <14 changed .cs files> --verify-no-changes`: clean.

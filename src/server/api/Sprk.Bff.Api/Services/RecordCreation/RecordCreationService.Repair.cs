@@ -267,6 +267,10 @@ internal sealed partial class RecordCreationService
         if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
                 _entities, table, id, patch.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
         {
+            // uac-r2 pass 1 (F1-a): a row gone since it was read is Repair's usual not-found answer, nothing written.
+            if (lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
+                return RecordRepairOutcome.Row(table, id, RecordRepairStatus.Skipped, RecordRepairReason.RowNotFound);
+
             return lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable
                 ? Outcome(RecordRepairStatus.Failed, lockRefusal.RefusalCode)
                 : Outcome(RecordRepairStatus.Skipped, lockRefusal.RefusalCode);

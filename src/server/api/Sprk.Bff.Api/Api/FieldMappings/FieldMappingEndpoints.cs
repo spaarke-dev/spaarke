@@ -1979,6 +1979,21 @@ public static class FieldMappingEndpoints
                     {
                         LogRefileRefusal(logger, "engine-event lock", targetEntity, childRecordId, lockRefusal);
                         failed++;
+                        if (lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
+                        {
+                            // uac-r2 pass 1 (F1-a): a child the lock's read did not find gets the push's usual not-found entry (as the
+                            // update-only write's KeyNotFoundException below), never a retryable answer.
+                            var notFound = Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(
+                                personWording: false,
+                                refersToOtherRecord: Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys));
+                            errors.Add(new PushFieldMappingsError
+                            {
+                                RecordId = childRecordId,
+                                Error = $"Not written: the {notFound}; nothing was written for it ({Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RecordMissing})."
+                            });
+                            continue;
+                        }
+
                         errors.Add(new PushFieldMappingsError
                         {
                             RecordId = childRecordId,

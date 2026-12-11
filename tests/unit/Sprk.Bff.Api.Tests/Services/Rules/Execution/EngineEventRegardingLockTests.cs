@@ -102,17 +102,13 @@ public class EngineEventRegardingLockTests
         _reads.Should().Be(0);
     }
 
-    [Fact(DisplayName = "408b fail closed: a read fault, a missing row, an unreadable origin or no reader refuses with check_unavailable")]
+    [Fact(DisplayName = "408b fail closed: a read fault, an unreadable origin or no reader refuses with check_unavailable")]
     public async Task AnUnreadableOrigin_Refuses()
     {
         _fault = new TimeoutException("Test: Dataverse unavailable.");
         (await Ask("sprk_eventtypecode"))!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
 
         _fault = null;
-        _missing = true;
-        (await Ask("sprk_eventtypecode"))!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
-
-        _missing = false;
         _origin = 5; // an int, not a choice value
         (await Ask("sprk_eventtypecode"))!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
 
@@ -120,6 +116,18 @@ public class EngineEventRegardingLockTests
             .RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
         (await EngineEventRegardingLock.RefuseUpdateAsync(null, Event, Row, ["sprk_description"], NullLogger.Instance, CancellationToken.None))
             .Should().BeNull("no reader is needed for an update naming no locked column");
+    }
+
+    [Fact(DisplayName = "408b F1-a: a missing row refuses with not_found (not retryable), never check_unavailable, and is not the lock's code")]
+    public async Task AMissingRow_RefusesWithNotFound()
+    {
+        _missing = true;
+
+        var refusal = await Ask("sprk_eventtypecode");
+
+        refusal!.RefusalCode.Should().Be(EngineEventRegardingLock.NotFound);
+        refusal.RefusalCode.Should().NotBe(EngineEventRegardingLock.CheckUnavailable).And.NotBe(EngineEventRegardingLock.LockedReasonCode);
+        _reads.Should().Be(1);
     }
 
     [Fact(DisplayName = "408b: the caller's cancellation propagates, never a refusal")]
@@ -158,6 +166,7 @@ public class EngineEventRegardingLockTests
     {
         EngineEventRegardingLock.LockedReasonCode.Should().Be("record_update.regarding_locked");
         EngineEventRegardingLock.CheckUnavailable.Should().StartWith(EngineEventRegardingLock.LockedReasonCode);
+        EngineEventRegardingLock.NotFound.Should().Be("record_update.regarding_locked.not_found");
         EngineEventRegardingLock.LockedColumns.Should().BeEquivalentTo(
             "sprk_regardingipright", "sprk_regardingipfamily", "sprk_eventtypecode", "sprk_eventtype_ref");
     }

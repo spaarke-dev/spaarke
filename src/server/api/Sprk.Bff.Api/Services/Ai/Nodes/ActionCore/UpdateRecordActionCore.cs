@@ -409,7 +409,11 @@ internal sealed class UpdateRecordActionCore
                     lockScope.ServiceProvider.GetService<IGenericEntityService>(), input.EntityLogicalName, input.RecordId,
                     updatePayload.Keys, _logger, cancellationToken).ConfigureAwait(false) is { } lockRefusal)
             {
-                throw Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(input.EntityLogicalName, lockRefusal);
+                // uac-r2 pass 1 (F1-a): a row the lock's read did not find is answered as this node's update-only write answers one.
+                throw lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound
+                    ? DataverseUpdateHandler.RecordNotFoundRefusal(
+                        input.EntityLogicalName, input.ImpersonateSystemUserId, DataverseUpdateHandler.CarriesLookupBind(updatePayload.Keys))
+                    : Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(input.EntityLogicalName, lockRefusal);
             }
         }
 

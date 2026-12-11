@@ -2401,7 +2401,8 @@ internal static class OwnedChildWrite
 
         // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create.
         // Asked once, before both the ordinary update and the re-file, on the columns this PATCH sends (app-only read of the stored origin;
-        // a fault, a missing row, or no app-only reader refuses: 503 check_unavailable; origin 1 or 5: 409 regarding_locked). Nothing written.
+        // a fault or no app-only reader refuses: 503 check_unavailable; origin 1 or 5: 409 regarding_locked; a missing row: not_found, which
+        // each caller answers as its usual not-found, uac-r2 pass 1 F1-a). Nothing written.
         if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
                 appOnlyEntities, table, recordId, item.Columns, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct)
                 .ConfigureAwait(false) is { } lockRefusal)

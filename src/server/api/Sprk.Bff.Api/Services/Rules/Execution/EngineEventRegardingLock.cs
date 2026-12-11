@@ -17,8 +17,9 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// <list type="bullet">
 /// <item>An update naming none of <see cref="LockedColumns"/>, or of another table, reads nothing and passes.</item>
 /// <item>Otherwise the row's origin is read app-only (the caller's own read rights decide nothing, and the request is never trusted
-/// for it). Origin 1 or 5 refuses with <see cref="LockedReasonCode"/> (HTTP 409). A fault of that read, a missing row, an origin of
-/// another type, or no app-only reader refuses with <see cref="CheckUnavailable"/> (HTTP 503): never "not engine, so allow".</item>
+/// for it). Origin 1 or 5 refuses with <see cref="LockedReasonCode"/> (HTTP 409). A fault of that read, an origin of another type, or
+/// no app-only reader refuses with <see cref="CheckUnavailable"/> (HTTP 503); a missing row refuses with <see cref="NotFound"/>, which
+/// each writer answers as its usual not-found: never "not engine, so allow".</item>
 /// </list>
 /// A refusal is a <see cref="RecordOwnerResolution"/>, so an HTTP writer renders it with <c>ProblemDetailsHelper.RecordOwnerRefused</c>,
 /// as it renders the private-message guard's. The writers that ask it are pinned by <c>EngineEventRegardingLockCensusTests</c>.
@@ -40,11 +41,19 @@ internal static class EngineEventRegardingLock
     internal const string LockedReasonCode = "record_update.regarding_locked";
 
     /// <summary>
-    /// The row's origin could not be read (a fault, a missing row, an unreadable value, or no app-only reader), so whether the lock applies
+    /// The row's origin could not be read (a fault, an unreadable value, or no app-only reader), so whether the lock applies
     /// is unknown; nothing was written. It extends <see cref="LockedReasonCode"/>, so a query counting <c>regarding_locked</c> counts it.
     /// HTTP 503.
     /// </summary>
     internal const string CheckUnavailable = LockedReasonCode + ".check_unavailable";
+
+    /// <summary>
+    /// uac-r2 pass 1 on the lock (F1-a): the row the update names was not found, so nothing was written. Not retryable: each writer
+    /// renders it as its usual not-found answer (the browser route's 404, the chat tool's not-found error, the generic writers'
+    /// <c>RecordMissing</c>, the push's per-child not-found, Repair's <c>row_not_found</c>), never as the lock's 409 or the 503 of
+    /// <see cref="CheckUnavailable"/>. It extends <see cref="LockedReasonCode"/> like the unavailable code.
+    /// </summary>
+    internal const string NotFound = LockedReasonCode + ".not_found";
 
     /// <summary>The right the event is about (IP task 015 schema).</summary>
     internal const string RightColumn = "sprk_regardingipright";
@@ -110,7 +119,8 @@ internal static class EngineEventRegardingLock
     /// The pre-write check: <c>null</c> when the update may be written; otherwise the refusal and nothing may be written. An update that
     /// does not <see cref="Triggers"/> reads nothing. Otherwise the row's <c>sprk_source</c> is read through <paramref name="appOnlyEntities"/>
     /// (the app-only service): origin 1 or 5 refuses with <see cref="LockedReasonCode"/>; any other value (or none) passes; a fault, a
-    /// missing row, a value of another type, or a <c>null</c> reader refuses with <see cref="CheckUnavailable"/>. Logs name the row and
+    /// value of another type, or a <c>null</c> reader refuses with <see cref="CheckUnavailable"/>; a missing row refuses with
+    /// <see cref="NotFound"/>. Logs name the row and
     /// the column names, never a value. The caller's cancellation propagates.
     /// </summary>
     internal static async Task<RecordOwnerResolution?> RefuseUpdateAsync(
@@ -135,9 +145,16 @@ internal static class EngineEventRegardingLock
             var answer = await appOnlyEntities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"The read of {EngineEventColumns.Table} {recordId:D} gave no answer.");
 
-            // uac-r2 ruling 1: a missing row refuses too (never "not engine, so allow").
-            var row = answer.Entities.FirstOrDefault()
-                ?? throw new InvalidOperationException($"{EngineEventColumns.Table} {recordId:D} was not found.");
+            // uac-r2 ruling 1: a missing row refuses too (never "not engine, so allow"). uac-r2 pass 1 on the lock (F1-a): with a code
+            // of its own, not retryable, which each writer renders as its usual not-found answer (a retry cannot make the row exist).
+            if (answer.Entities.FirstOrDefault() is not { } row)
+            {
+                logger.LogInformation(
+                    "Refusing the update of {Entity} {RecordId}: the row was not found ({Code}; columns {Columns}). Nothing was written.",
+                    EngineEventColumns.Table, recordId, NotFound, LockedNamed(written));
+                return RecordOwnerResolution.Refused(NotFound, "this event was not found");
+            }
+
             origin = row.Attributes.TryGetValue(EngineEventColumns.Source, out var value)
                 ? value switch
                 {
