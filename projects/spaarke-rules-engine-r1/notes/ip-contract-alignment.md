@@ -192,3 +192,10 @@ A change set is split into access partitions: one for all non-secure items (Deci
 
 - **Run-binding (uac-r2 approved, 2026-12-11).** IP's run row binds to (family, engine run id), not to the person. A second confirmer B is checked fresh as B, can only COMPLETE the run (the stored inputs are replayed), and sees only the members B can read. The Decision Record keeps A as the decider and B as the person who completed it.
 - **uac-r2 condition 1, owed by 406:** a public in-process seam `IEngineRunConfirmation.VerifyAsync(runId, familyId, ct)` returns Known(runId, actionEventId, rightId, familyId, intentId) or a bare NotKnown. It is Known only for a `sprk_processingjob` row with id = runId, job type 9 and integrity Intact (app-created and app-modified), whose stored plan holds a Confirm-gated CreateFamilyMembers or CreateRecord intent and whose right or family lies in familyId. It reads as the APP, and the caller's authority is checked on IP's side. Built on `RunRecorder.ReadAsync`; an optional intentId parameter is offered if uac-r2 wants binding to the exact intent. IP builds 037b against a fake of this interface and wires our implementation when 406 lands.
+
+- **uac-r2 conditions on `IEngineRunConfirmation` (2026-12-11, binding on 406):**
+  1. The signature is `VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)`. It is Known only when intentId is exactly the plan's Confirm-gated CreateFamilyMembers or CreateRecord intent AND that intent is still open (not decided, not withdrawn).
+  2. Family membership is read on the server from the right's own family stamp (`sprk_regardingipfamily` / `sprk_familyid` on `sprk_ipright`), never from the plan's text.
+  3. A row whose created-by OR modified-by is not the app user is NotKnown.
+  4. Must-fire tests, each NotKnown with nothing written: another intent's id on the same run; a decided intent; a tampered row; a right from another family. Add a must-not-fire test (an open intent in this family is Known).
+  IP calls it only after the caller's fresh Write-on-family check, and an IP ArchTest pins its callers to 037b's commit and completion paths.
