@@ -1604,3 +1604,7 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - F2 (both passes): a non-routed unfiled Message plus its new Direct thread are app-owned with no grant, so the sender and recipients can't read it (silent loss; under ACS it failed loudly). Fix: the owner confirms "owner = sender", then (a) the sender owns both or (b) a 409 refusal before the create.
   - Ks: no idempotency; the 503 for every fault; Private default thread → internal-only with no notification.
   - Also: word-add-in task 161 (ISS-048) shape accepted with fail-closed and no-write-before-refusal conditions; field-mapping's DI-017 dev check was inconclusive (pair-only shape = #4083). Leftover empty folder: C:/wtrev-4100a.
+- **2026-12-11: word-add-in task 161 (ISS-048), ruling: P (place securely).**
+  - When the created document's owner is secure and the picked container isn't, resolve the container from the secure owner's source (the communication's secure container), server-side only. Fail closed (none, non-secure, fault or timeout → refuse before any write).
+  - My 194b tests may be edited to also assert the secure container.
+  - Pre-fix .eml rows → file a uac-r2 dev-data audit issue. Copy of a secure canonical: same rule if its drive can differ. Existing refusal codes are acceptable.
