@@ -51,7 +51,7 @@
 | 051 | Class and design item write rules; single-class and single-design refusal (FR-12) | 2 | 🔲 [open] | 050, 022 | W9 |
 | 052 | Family wizard: one right per class at single-class offices, member key office + class, filed-together link | 2 | 🔲 [open] | 051, 037 | W10 |
 | 053 | Family wizard actions: Madrid and Hague designations, EU multi-design (FR-19, NFR-02) | 2 | 🔲 [open] | 052, 002 | W13 |
-| 054 | Matter Management: Trademarks and Designs forms, views, subgrids (FR-24) | 2 | 🔲 [open] | 040, 050 | W9 |
+| 054 | Matter Management: Trademarks and Designs forms, views, subgrids (FR-24) | 2 | 🟡 [merged 2026-12-11; DEV -Apply + IpRibbons import for class/design need owner OK; ui-tests after apply] | 040, 050 | W9 |
 | 055 | Family wizard UI: classes, designs and designations steps (FR-19, FR-26) | 2 | 🔲 [open] | 053, 043 | W14 |
 | 056 | Phase 2 deploy: schema sync, BFF through the uac-r2 gate, wizard page, verification | 2 | 🔲 [open] | 050-055, 048 | W15 |
 | 060 | Schema: sprk_iprenewal (next period only, no rule columns), form, subgrid, views (FR-21) | 3 | 🔲 [open] | 050, 040 | W13 |
