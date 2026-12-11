@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Explanation;
 using Sprk.Bff.Api.Services.Finance;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -133,6 +134,61 @@ public sealed class ProvenanceServiceTests
         result.Outcome.Should().Be(ProvenanceOutcome.Found);
         result.Provenance!.Stamp!.ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
         result.Provenance.Explanation.Should().Contain(RulesReleaseFiles.ReleaseId);
+    }
+
+    [Fact(DisplayName = "Review F3: two lookups of a Task of the APPLIED release read the release bundle zero extra times (the compiled index answers)")]
+    public async Task AppliedRelease_IsAnsweredFromTheCompiledIndex_WithNoBundleRead()
+    {
+        var world = await new ProvenanceWorld().ImportedAsync();
+        world.AddEngineTask(ProvenanceWorld.EngineTaskId);
+        (await world.Rig.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None))
+            .State.Should().Be(RuleStoreLoadState.Loaded, "the evaluator has compiled the applied release");
+        var storageCalls = world.Rig.Files.Gateway.Calls.Count;
+        var builds = world.Rig.Cache.Builds;
+
+        var first = await world.Service().GetAsync(ProvenanceWorld.EngineTaskId, CancellationToken.None);
+        var second = await world.Service().GetAsync(ProvenanceWorld.EngineTaskId, CancellationToken.None);
+
+        first.Outcome.Should().Be(ProvenanceOutcome.Found);
+        second.Provenance.Should().BeEquivalentTo(first.Provenance);
+        world.Rig.Files.Gateway.Calls.Count.Should().Be(storageCalls, "the bundle is not downloaded or verified again");
+        world.Rig.Cache.Builds.Should().Be(builds, "nothing is compiled again");
+        world.Releases.Count.Should().Be(0, "the applied release never needs the history cache");
+    }
+
+    [Fact(DisplayName = "Review F3: a Task of a SUPERSEDED release reads its bundle once; the next lookup is answered from the bounded verified cache")]
+    public async Task SupersededRelease_IsReadOnce_ThenCached()
+    {
+        var world = await new ProvenanceWorld().ImportedAsync();
+        var (bundle, manifest) = RulesReleaseFiles.Another("docketing/us/2027.Q2-draft");
+        world.Rig.Time.Advance(TimeSpan.FromDays(1));
+        (await world.Rig.ImportAsync(bundle, manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        world.AddEngineTask(ProvenanceWorld.EngineTaskId);
+        (await world.Service().GetAsync(ProvenanceWorld.EngineTaskId, CancellationToken.None)).Outcome.Should().Be(ProvenanceOutcome.Found);
+        var storageCalls = world.Rig.Files.Gateway.Calls.Count;
+
+        var again = await world.Service().GetAsync(ProvenanceWorld.EngineTaskId, CancellationToken.None);
+
+        again.Outcome.Should().Be(ProvenanceOutcome.Found);
+        again.Provenance!.Stamp!.ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
+        world.Rig.Files.Gateway.Calls.Count.Should().Be(storageCalls, "the verified bundle of the earlier release is held");
+        world.Releases.Count.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "Review F3: the verified cache is bounded (least recently used dropped) and keyed by release AND content hash")]
+    public void VerifiedReleaseCache_IsBounded_AndKeyedByHash()
+    {
+        var cache = new VerifiedReleaseCache();
+        var content = ReleaseBundleReader.Read(RulesReleaseFiles.CanonicalBundle).Content!;
+        for (var i = 0; i < VerifiedReleaseCache.Capacity + 3; i++)
+        {
+            cache.Add("docketing/us/r" + i, "sha256:" + i, content);
+        }
+
+        cache.Count.Should().Be(VerifiedReleaseCache.Capacity);
+        cache.TryGet("docketing/us/r0", "sha256:0", out _).Should().BeFalse("the oldest entries were dropped");
+        cache.TryGet("docketing/us/r6", "sha256:6", out _).Should().BeTrue();
+        cache.TryGet("docketing/us/r6", "sha256:other", out _).Should().BeFalse("another hash is other bytes, never answered from this entry");
     }
 
     [Fact(DisplayName = "Escalation trigger: a stamp whose release is not stored is a fault with a stable code, never a Task shown with no explanation")]

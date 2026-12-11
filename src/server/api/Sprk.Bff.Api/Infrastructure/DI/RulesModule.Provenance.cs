@@ -11,6 +11,10 @@ public static partial class RulesModule
     static partial void AddProvenance(IServiceCollection services)
     {
         services.AddScoped<ProvenanceService>();
+
+        // Review F3: verified bundles of releases that are not the applied one, by (release id, content hash), bounded. Singleton: shared by
+        // every request (the applied release is answered from the Store area's CompiledIndexCache instead).
+        services.AddSingleton<VerifiedReleaseCache>();
         services.AddScoped<ReportByVersionService>();
     }
 }
