@@ -219,6 +219,7 @@ public class RulesChangeSetOwnerTests
     [Theory(DisplayName = "uac-r2 K1 must fire: a WhoAmI identity that is a PERSON (a resolver built over a user's connection) refuses, never their unit's team")]
     [InlineData(0)] // Read-Write
     [InlineData(1)] // Administrative
+    [InlineData(NonInteractive)] // pass 2 F4: Non-interactive with no application id (SYSTEM, INTEGRATION, a switched person) is not an application user
     public async Task AHumanWhoAmIRow_Refuses(int accessMode)
     {
         // The person is homed under the customer unit, so without the check the walk would succeed and hand back the customer's team.
@@ -232,10 +233,10 @@ public class RulesChangeSetOwnerTests
         directory.QueriedEntities.Should().NotContain("team", "the person's row refuses before any walk or team read");
     }
 
-    [Theory(DisplayName = "uac-r2 K1 must not fire: an application user is known by its application id OR by access mode Non-interactive")]
+    [Theory(DisplayName = "uac-r2 K1 must not fire: an application user is known by its application id, whatever its access mode")]
     [InlineData(true, 0)]
-    [InlineData(false, NonInteractive)]
-    public async Task AnApplicationUser_IsKnownByEitherColumn(bool hasApplicationId, int accessMode)
+    [InlineData(true, NonInteractive)]
+    public async Task AnApplicationUser_IsKnownByItsApplicationId(bool hasApplicationId, int accessMode)
     {
         var directory = World().WithPrincipalKind(AppUser, hasApplicationId ? AppUserApplicationId : null, accessMode);
 

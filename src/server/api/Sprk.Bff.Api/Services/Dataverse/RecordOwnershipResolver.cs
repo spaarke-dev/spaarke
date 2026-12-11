@@ -6298,7 +6298,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         var applicationUserId = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var userQuery = new QueryExpression(SystemUserEntity)
         {
-            ColumnSet = new ColumnSet(BusinessUnitColumn, ApplicationIdColumn, AccessModeColumn),
+            ColumnSet = new ColumnSet(BusinessUnitColumn, ApplicationIdColumn),
             TopCount = 2,
             NoLock = true,
         };
@@ -6349,19 +6349,14 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value);
     }
 
-    /// <summary>systemuser.applicationid (set only for an application user) and systemuser.accessmode, the shared column names.</summary>
+    /// <summary>systemuser.applicationid (set only for an application user), the shared column name.</summary>
     private const string ApplicationIdColumn = Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ApplicationIdColumn;
 
-    private const string AccessModeColumn = Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.AccessModeColumn;
-
-    /// <summary>systemuser.accessmode 4: Non-interactive (an application or service identity, never a person signing in).</summary>
-    private const int NonInteractiveAccessMode = 4;
-
-    /// <summary>uac-r2 pass 1 K1 (413a-2b): a <c>systemuser</c> row is an application user when its <c>applicationid</c> is set or its
-    /// access mode is Non-interactive. Anything else (a person, or a row that returned neither column) is not.</summary>
+    /// <summary>uac-r2 pass 1 K1 and pass 2 F4 (413a-2b): a <c>systemuser</c> row is an application user only when its <c>applicationid</c>
+    /// is set and not empty. Access mode Non-interactive alone is NOT enough: SYSTEM, INTEGRATION and a licensed person an admin has switched
+    /// to Non-interactive all carry it and can still call with a delegated token (SystemUserPerson.cs). Anything else refuses.</summary>
     private static bool IsApplicationUserRow(Entity row) =>
-        (row.GetAttributeValue<Guid?>(ApplicationIdColumn) is { } applicationId && applicationId != Guid.Empty)
-        || row.GetAttributeValue<OptionSetValue>(AccessModeColumn)?.Value == NonInteractiveAccessMode;
+        row.GetAttributeValue<Guid?>(ApplicationIdColumn) is { } applicationId && applicationId != Guid.Empty;
 
     /// <summary>
     /// R4b-2c: the restricted-content owner team for an answer in <paramref name="answerBusinessUnitId"/>: the walk to the

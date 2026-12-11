@@ -77,3 +77,15 @@ Gates (pass-1 fix):
 - `Sprk.Provisioning.ControlPlane.Tests` (embeds the config, `Sprk.Provisioning.ControlPlane.Core.csproj:350`): 5175 passed, 1 skipped, 0 failed.
 - Pester `tests/scripts/Set-CustomerOwnerTeams.Tests.ps1` (Pester 5.7.1, the CI pin): 86/86. `tests/scripts/Set-ProductConfigurationReadDepth.Tests.ps1` (Pester 3.4.0, as its header says; under 5.x it fails on legacy `Should` syntax, unrelated to this change): 13/13.
 - `dotnet format whitespace --folder --include <6 changed .cs> --verify-no-changes`: clean.
+
+## uac-r2 pass 2 (dcd239cafb): FIX, two one-line items, fixed in the main session (2026-12-11)
+
+- **F4:** `IsApplicationUserRow` accepts only a set, non-empty `applicationid`. Access mode 4 alone admits SYSTEM, INTEGRATION and any licensed person an admin switched to Non-interactive, and those can call with a delegated token (`SystemUserPerson.cs`). The WhoAmI read no longer asks for `accessmode`.
+  - Test: `AHumanWhoAmIRow_Refuses` gains the case of access mode 4 with no application id (must fire). The must-not-fire theory is now `AnApplicationUser_IsKnownByItsApplicationId`: an application id with access mode 0 or 4.
+  - Seeding: with access mode 4 accepted again, exactly that case fails (1 of 29). Restored, 29/29 pass.
+- **F4 text:** `docs/data-model/INDEX.md` now says the table is live on spaarkedev1 and ships in SpaarkeMaster 1.3.9.0.
+- **Gates:** BFF build OK; `RulesChangeSetOwner|RecordOwnership|ChangeSet` 3404/3404; format clean.
+- **Known limits recorded from pass 2:**
+  - **K3:** the depth guard takes depth only from the object itself or the file's top level, never from the nearest parent. It doesn't read numeric depths or privilege names used as keys. No current file has those shapes. False positives on removals/excluded lists are the safe direction.
+  - **K4:** the 418 marker must not pass for a privilege inherited through the restricted-content team. That fix is in 418.
+  - **K5:** the caller guard doesn't pin the `OwnerQuestionKind.RulesChangeSet` enum value, the same as the Official path.
