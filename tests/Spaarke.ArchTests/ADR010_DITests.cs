@@ -491,7 +491,15 @@ public class ADR010_DITests
         // adapters follow (task 500 notes, open decisions 1 and 2). The third has a planned second implementation (a reader of a system user's
         // access, for reassign) and is doubled in tests. Accepted. Falsifiable: each drops out of the 1:1 list the moment its second implementation
         // lands, and the ceiling drops by 1 each time.
-        const int knownOneToOneCeiling = 179;
+        // ───────── Ceiling 179 → 181, 2026-12-11 (spaarke-rules-engine-r1 task 505; +2 interfaces) ─────────
+        // IOfficeNumberMatcher -> UnavailableOfficeNumberMatcher and IOfficeAssetSuggester -> NullOfficeAssetSuggester (Services/Rules/Intake/OfficeNotice).
+        // The first mirrors the IP module's IpRightNumberMatcher (spec U-18, one matcher, reused): that class is on the IP project's branch only, and
+        // the Rules area must not take its code before it is on master, so the seam holds today's only implementation, the fail-closed default
+        // (ADR-032); the adapter that calls the IP matcher is the second implementation and drops this entry from the 1:1 list when it lands
+        // (task 505 notes, "Wiring"). The second is the AI Null Object (ADR-018, ADR-032) for the last, suggestion-only asset step; task 508
+        // registers the real one. Accepted. Falsifiable: each drops out of the list the moment its second implementation lands, and the ceiling
+        // drops by 1 each time.
+        const int knownOneToOneCeiling = 181;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,
