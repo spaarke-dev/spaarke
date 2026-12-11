@@ -679,3 +679,4 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   - (3) They choose the trigger signal (Loaded, Released or both); RolledBack discards their build.
 - Proposed v1 fields: 063's five fields plus `triggerPolicyHash` and an optional `releaseId`. Both fields fit 056's extension rule.
 - 417 parity corpus shape agreed: `(table, row, principal) -> accept | (code, column)`.
+- **AGREED, 2026-12-11 (their 2778f33b9f, "agreed v1").** All three points are accepted. v1 adds `triggerPolicyHash` and an optional `releaseId` to the 063 envelope; both are now in the 063 POML scope. Their behaviour: Loaded builds and stages the docket, Released finalises it for 416, RolledBack discards it. Owed to them: the commit of `ImportBatchSignalContract.cs` once it exists, for their contract test.
