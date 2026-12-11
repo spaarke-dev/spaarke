@@ -199,3 +199,10 @@ A change set is split into access partitions: one for all non-secure items (Deci
   3. A row whose created-by OR modified-by is not the app user is NotKnown.
   4. Must-fire tests, each NotKnown with nothing written: another intent's id on the same run; a decided intent; a tampered row; a right from another family. Add a must-not-fire test (an open intent in this family is Known).
   IP calls it only after the caller's fresh Write-on-family check, and an IP ArchTest pins its callers to 037b's commit and completion paths.
+
+## 17. Action to right link: `sprk_event.sprk_regardingipright` (2026-12-11)
+
+- This is the typed regarding lookup for an IP right (IP task 015 schema, live on DEV; it reaches master with the IP branch's PR, after 037b at the earliest). It is set on every Action whose subject is a right; a family-subject Action has only `sprk_regardingipfamily`, which is server-owned and copied from the right's family by `CoreAncestorResolver`. IP's 037b creating Action always sets it.
+- **Owed by the engine:** `EngineEventCreator` sets `sprk_regardingipright` in its fixed body for Actions about a right, once the column is on master.
+- **Not fixed after create today** (no `RecordTableRules` rule). uac-r2 was asked to make it fixed after create; until then the engine compares at call time.
+- **408 F1, option 1 (follow-up after the IP merge):** interactive commit reads the Action's `sprk_regardingipright` as the app, and a mismatch or an empty value gives the uniform 404. `EvaluateActionJobHandler` applies the same check to its payload right. Until then commit is refused (`rules.interactive.commit_unavailable`).
