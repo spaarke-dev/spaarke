@@ -94,3 +94,12 @@ Every change set (person-started or job/release-started) and its report Stored F
   - A secure target with no root is its own partition, keyed by its source Action.
   - Counts only; nothing is stored.
 - **Compute input.** Compute takes already-evaluated input for each Action (action id, `OutcomePlan`, release id). 413a-4's job evaluates; tests supply plans through this seam.
+- **uac-r2, 413a-2 (0dda0f0c87): ACCEPTED** (merged into the rules branch). **Condition for master:** today `ChangeSetStore.CreateRowAsync` owns the row through `ForRow(Table, [], callerSystemUserId: requestedBy)`, and the report file goes through `CreateForAppAsync(..., requestedBy)`. Both take the requester's team, which conflicts with D6. 413a-2b replaces both with `ForRulesChangeSet`. No 413a code reaches master until 2b has passed uac-r2's two passes. Test: neither the row nor the file of a person-started change set is ever owned by the requester's team.
+
+## 413a-3 follow-up decisions (main session, 2026-12-11)
+
+- **D9: undo never lists a claim-only row.** `UndoService` (task 403's area; a narrow change) leaves out rows with the claim-only shape: not a Task, no member key, no block id, no dates. If undo released a claim, the next evaluate would create a duplicate.
+  - Tests: undo after a recalculation apply neither lists nor cancels the claim row; and the control, undo still lists the Tasks.
+- **D10: a version bump that moves no date still claims.** A new change-set item kind, `ClaimOnly`, carries no date change. Apply writes only the D7 claim row for it, and rollback leaves it alone. The report counts these items, and the schema stays `/2`, which has not shipped. Without it, the next evaluate creates a duplicate Task, which is a defect, not a known limit.
+  - Test: a version bump with no date change, then evaluate, creates nothing.
+- **D11: apply writes the full new stamp.** That is the rule version, content hash and release, plus the engine and calendar versions current at compute, which the item now carries. Rollback still writes back the full earlier stamp. Provenance must name the versions that actually produced the date (FR-14).
