@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -23,11 +24,14 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Fail closed (ADR-002).</b> A right, office or list of existing rows that cannot be read is
 /// <see cref="IpErrorCodes.CheckFailed"/> (undecided), never admitted; a right or office that does not exist is the uniform not-found.
 /// No sibling reader (<see cref="IpRuleRow.ClassDesignSiblings"/>) is the same as a list that could not be read.</para>
-/// <para><b>Known limits.</b> (1) <i>Races.</i> Two creates at the same moment both see no class row and both write one: the alternate
-/// key covers the same class number only, and a uniqueness constraint cannot depend on the office's flag. The effect is bounded and the
-/// next create or a review sees two rows. (2) <i>Partial visibility.</i> The existing rows are listed as the caller, so a row the
-/// caller's Read does not reach is not counted; class rows follow their right's access, so a caller who may add a row normally reads
-/// its siblings. Both are as for the inventor order rule (<c>IpPartyChange</c>).</para>
+/// <para><b>Races.</b> Two creates at the same moment can both pass the pre-write count before either row lands. The create path's
+/// <see cref="PostCreateRule"/> closes it: after the create the right's rows are listed again as the app, and if another row sits
+/// beside this one at a flagged office the row just written is removed again and the create refuses with the same code. Both racers
+/// then refuse (neither is kept by an ordering rule: the order of the rows' create times can differ from the order they became
+/// visible, and an ordering rule would then let two survive), so one repeats the create and wins. The second step lists as the app,
+/// so it also counts a row the caller could not read.</para>
+/// <para><b>Known limit: partial visibility.</b> The pre-write check lists the existing rows as the caller, so a row the caller's Read
+/// does not reach is not counted there (the post-create step counts it). As for the inventor order rule (<c>IpPartyChange</c>).</para>
 /// <para><b>Updates.</b> The columns these rules decide on (the right, the class or item number and the filing basis) are fixed after
 /// create (<c>RecordTableRules.Ip.cs</c>), so a stored row is never moved to another right or given another basis. The RIGHT's own key-field
 /// change (office or IP type) is the other way a stored row can fall out of the rules: <c>IpKeyFieldChange</c> lists the right's rows as the
@@ -75,6 +79,56 @@ internal static class IpClassDesignRules
             "spaarke-ip-module-r1 task 051 (FR-12): a class row sits on a trademark right and a design item on a design right; a filing basis exists only at the US office; " +
             "at an office flagged one class (one design) per application a right has at most one class row (design item). Fails closed."),
         CheckAsync);
+
+    /// <summary>
+    /// The create path's post-create rule over <see cref="PostCreateAsync"/>: closes the race two concurrent creates leave at a
+    /// one-class (one-design) office, where each passed the pre-write count before the other's row landed.
+    /// </summary>
+    internal static readonly PostCreateRule PostCreateRule = new(
+        new NamedRule("IpClassDesignAfterCreate",
+            "spaarke-ip-module-r1 task 051 (FR-12): after the create, the right's rows are listed again as the app; a second row at an office flagged one class " +
+            "(one design) per application means a concurrent create landed too, so the row just written is removed again and the create refuses. Fails closed."),
+        PostCreateAsync);
+
+    /// <summary>
+    /// The pre-write check run again on the row just created, as the app: the right, its office and the rows on the right are read
+    /// app-only, and the row itself is excluded from its own siblings (<see cref="IpRuleRow.SelfId"/>). At a flagged office ANY other
+    /// row on the right is a refusal, so when two creates race and both land, each sees the other and both are removed (the user
+    /// repeats the create and one succeeds) instead of an ordering rule that lets two survive when the order of the rows' create times
+    /// differs from the order they became visible. A refusal, an undecided answer or a missing right all remove the row (fail closed).
+    /// </summary>
+    internal static Task<PreWriteResult> PostCreateAsync(PostCreateRow created, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(created);
+        var row = IpRuleRow.FromMapped(created.Table, created.Item) with
+        {
+            SelfId = created.Id,
+            ClassDesignSiblings = AppSiblings(created.Entities),
+        };
+        return CheckAsync(row, (table, id, columns, token) => created.Entities.RetrieveAsync(table, id, columns, token)!, ct);
+    }
+
+    /// <summary><see cref="Siblings"/> as the app: one query of the table's rows on the right (ids only); <c>null</c> when the answer is paged.</summary>
+    internal static Siblings AppSiblings(IGenericEntityService entities)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        return async (table, rightId, ct) =>
+        {
+            var idColumn = table.ToLowerInvariant() switch
+            {
+                ClassTable => "sprk_iptrademarkclassid",
+                DesignItemTable => "sprk_ipdesignitemid",
+                _ => null,
+            };
+            if (idColumn is null)
+                return null;
+
+            var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(table) { ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(idColumn) };
+            query.Criteria.AddCondition(RightColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, rightId);
+            var rows = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            return rows.MoreRecords ? null : [.. rows.Entities.Select(e => e.Id)];
+        };
+    }
 
     /// <summary>
     /// The write-path check on <paramref name="row"/> (any other table is admitted): the shared core (<see cref="IpClassDesign.Plan"/>)

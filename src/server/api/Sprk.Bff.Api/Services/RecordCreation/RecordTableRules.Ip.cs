@@ -187,6 +187,7 @@ internal static partial class RecordTableRules
             MappingProtectedColumns = Columns([familyStamp, .. landing]),
             FixedAfterCreateColumns = Columns([familyStamp, .. IpClassDesignRules.ClassRuleColumns]),
             PreWriteRules = [IpClassDesignRules.Rule],
+            PostCreateRules = [IpClassDesignRules.PostCreateRule],
         };
         yield return new RecordTableRule
         {
@@ -197,6 +198,7 @@ internal static partial class RecordTableRules
             MappingProtectedColumns = Columns([familyStamp, .. landing]),
             FixedAfterCreateColumns = Columns([familyStamp, .. IpClassDesignRules.DesignItemRuleColumns]),
             PreWriteRules = [IpClassDesignRules.Rule],
+            PostCreateRules = [IpClassDesignRules.PostCreateRule],
         };
 
         // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────
