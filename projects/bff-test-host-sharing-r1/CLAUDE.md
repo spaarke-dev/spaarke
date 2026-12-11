@@ -79,6 +79,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec.md "ADR Tensi
 - 2026-12-09 — A factory made with `WithWebHostBuilder` is a new host that lives until its parent fixture is disposed; marks written through the parent are invisible to it (see `MarkFinalizationProcessedAsync` remarks).
 - 2026-12-09 — `gh pr checks` shows Tier 2 shards PASS even when tests failed both passes; read the job annotations/verdict before calling a shard green.
 - 2026-12-09 — PR bodies: write "see #N", never "fixes #N" for PR references (a closing keyword closed a sibling PR).
+- 2026-12-11 — Local Pester: the user-installed Pester 6.2.0 fails every test file (Export-ModuleMember inside Pester); run the script tests with `Import-Module Pester -RequiredVersion 5.7.1` first.
 - 2026-12-09 — Arch-test TRX durations of the pwsh-parity guards are queueing, not work (design §13 R2) — do not chase them.
 
 ## 7. Key documents
