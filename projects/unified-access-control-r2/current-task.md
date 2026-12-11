@@ -10,7 +10,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
 | **Live** | Dev BFF **a8eaba0ae6 (candidate 78 = plain master; owner's choice drops the specialist spike tools and mcp-r2's spike_return_file)**, started 2026-12-11 **17:51:15Z**, .NET 10.0.16, 44.7 MB, hashes OK. Early gate clean. Rollback 95f9c76302 (C:/wtdep77). |
-| **NEXT ACTION** | Background task **b9rx0o3zd** sleeps ~28 min, then runs `gate-now.ps1 2026-12-11T17:51:15Z` + `gate74-extra.ps1` (scratchpad). Read the result. If clean (no 5xx or exceptions from this build; only the known noise), send **GATE PASS** notices to the list below, record it in decisions.md, and wrap_up. After GATE: specialist removes its spike worktree and checks /mcp/legal-operations; messaging-r4 starts 023. |
+| **NEXT ACTION** | 78 GATE PASS 18:22Z. Next: ask the owner for the BUILD go for candidate 79 (master at or after ce25bdb14e: #4124, #4137, field-mapping #4127/#4132 to review first, #4123 files only). Rules 422 pass 2 running. |
 | **Candidate 79 (not built)** | = master incl. **#4124 5e3bd8dfea** (consolidation 063f) + **#4137** (rules K3 fix, accepted; awaiting the owner's merge go in rules' session) + #4112 (word-add-in 161, accepted, not merged). Ask the owner for the build go once #4137 merges. |
 
 ## Gates in flight (all rulings in decisions.md)
