@@ -48,3 +48,12 @@ Both arrive with the IP branch (`work/spaarke-ip-module-r1`: `SecureChildLineage
 Not run: code-review, adr-check and the adversarial pass (task-execute Step 9.5). They belong with the create kind and store, the security-sensitive half, when it is built.
 
 Placement and justification: no new component. One schema column (decided by the main session), one catalog entry, one constant added to an existing list; nothing registered, no package, no endpoint.
+
+## Main session decision (2026-12-11)
+
+- **(a) adopted.** The candidate create kind and the store adapter wait for the IP branch's lineage on master: `sprk_regardingipright` on sprk_event in `SecureChildLineage`, with `sprk_ipright` as an ownership parent. This is the same wait as 408b part B. The Null-Object store and recorder stay registered, so submit and confirm still fail closed.
+- **For the 500b re-run, to decide with uac-r2 then:**
+  - the update kind for `ReplaceAsync`;
+  - the key-changing correction. The main session leans to keeping the first `sprk_intentkey` for life and recording the corrected key in the payload. That needs `FindByKeyAsync` to search both, and is to be designed then.
+  - re-owning on reassign, which is refused today.
+- **Next DEV step:** `sprk_candidatepayload` is applied on DEV through the task 700 path, then copied into the SpaarkeMaster source.
