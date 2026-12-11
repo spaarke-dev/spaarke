@@ -84,6 +84,8 @@ public class AsymmetricRegistrationTests
     {
         ["ToolFrameworkExtensions.cs::AddToolHandler"] =
             "Public library helper (AddToolHandler<T>/AddToolHandler(Type)); the BFF registers its handlers by reflection through AddToolHandlersFromAssembly inside AddToolFramework, whose gate (analysis && docIntel) is the only one that matters and is covered by the runtime oracle.",
+        ["RulesModule.FieldOutcomes.cs::AddUpdateFieldOutcomeHandler"] =
+            "Deliberately uncalled in R1 (spaarke-rules-engine-r1 D-404-1, task 422 D-422-9): the one registration of UpdateFieldHandler as an IOutcomeHandler, and the gate the held-change accept route is mapped behind. The task that gives the handler a writable target calls it from AddFieldOutcomes. BootedBff calls it (every mapping gate on), so the validating boot constructs what it registers.",
     };
 
     /// <summary>Type names that exist more than once in the BFF, so a registration of that name cannot be resolved to one constructor.</summary>
@@ -174,6 +176,12 @@ public class AsymmetricRegistrationTests
             "Registrar method(s) the walk from Program.cs never reaches — their registrations are NOT checked. Fix the call-following, or add a reasoned row to UnreachableRegistrars:\n  " +
             string.Join("\n  ", unexplainedUnreachable));
 
+        // A row explains an unreachable registrar; once the registrar gets a caller (or is gone) the row explains nothing and is deleted with it.
+        var listedButReachable = ListedButReachable(scan, UnreachableRegistrars);
+        Assert.True(listedButReachable.Count == 0,
+            "UnreachableRegistrars row(s) whose registrar the walk from Program.cs now reaches (or that no longer exists) — delete the row:\n  " +
+            string.Join("\n  ", listedButReachable));
+
         var unexplainedAmbiguous = scan.AmbiguousTypes.Where(a => !AmbiguousTypeNames.ContainsKey(a)).ToList();
         Assert.True(unexplainedAmbiguous.Count == 0,
             "Registered type name(s) that match more than one type, so their constructors are skipped: " + string.Join(", ", unexplainedAmbiguous) +
@@ -187,6 +195,35 @@ public class AsymmetricRegistrationTests
         Assert.True(scan.ReachableRegistrationTokens + unreachableTokens == scan.RawRegistrationTokens,
             $"{scan.RawRegistrationTokens} registration tokens in the scanned files but {scan.ReachableRegistrationTokens} reached (+{unreachableTokens} in explained-unreachable methods): " +
             "some registration sits where the walk from Program.cs does not go (a helper that does not take IServiceCollection, a method nothing calls, or a statement the walker skipped).");
+    }
+
+    /// <summary>The <paramref name="listed"/> rows that name no registrar the scan found unreachable: reachable now, or gone.</summary>
+    internal static List<string> ListedButReachable(DiRegistrationScan.Result scan, IReadOnlyDictionary<string, string> listed)
+        => listed.Keys
+            .Where(k => !scan.UnreachableMethodsWithRegistrations.Any(u => u.Replace('\\', '/').Contains(k, StringComparison.Ordinal)))
+            .OrderBy(k => k, StringComparer.Ordinal)
+            .ToList();
+
+    [Fact(DisplayName = "control: an UnreachableRegistrars row fails once its registrar gets a caller, and holds while it has none")]
+    public void Control_ListedButReachable_FiresWhenTheRegistrarGetsACaller()
+    {
+        const string helper = """
+            public static IServiceCollection AddFxHeldRoute(this IServiceCollection services)
+            {
+                services.AddSingleton<IFxDep, FxDep>();
+                return services;
+            }
+            """;
+        var listed = new Dictionary<string, string> { ["FxModule.cs::AddFxHeldRoute"] = "deliberately uncalled" };
+
+        // Must not fire: nothing calls the registrar, so the row explains a real unreachable method.
+        var uncalled = ScanFixture(Module("services.AddSingleton<FxConsumer>();", helper));
+        Assert.Contains(uncalled.UnreachableMethodsWithRegistrations, u => u.Contains("FxModule.cs::AddFxHeldRoute", StringComparison.Ordinal));
+        Assert.Empty(ListedButReachable(uncalled, listed));
+
+        // Must fire: the module now calls it, so the row is stale.
+        var called = ScanFixture(Module("services.AddSingleton<FxConsumer>();\n    AddFxHeldRoute(services);", helper));
+        Assert.Equal(["FxModule.cs::AddFxHeldRoute"], ListedButReachable(called, listed));
     }
 
     // ───────────────────────────────────── controls (negative + positive) ─────────────────────────────────────
