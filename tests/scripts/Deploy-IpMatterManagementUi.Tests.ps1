@@ -26,11 +26,11 @@ BeforeAll {
     $script:ScriptFile = Join-Path $PSScriptRoot '../../src/client/webresources/js/sprk_ipright_form.js'
     foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Parent.Parent -eq $ast }, $false)) {
         $name = $a.Left.VariablePath.UserPath -replace '^script:', ''
-        if ($wantVars -contains $name) { Invoke-Expression ('$script:' + $name + ' = ' + $a.Right.Extent.Text) }
+        if ($wantVars -contains $name) { . ([scriptblock]::Create('$script:' + $name + ' = ' + $a.Right.Extent.Text)) }
     }
     foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Parent.Parent -eq $ast }, $false)) {
         # The whole definition (some functions declare their parameters in the signature, outside the body).
-        if ($wantFns -contains $f.Name) { Invoke-Expression ($f.Extent.Text -replace '^function\s+', 'function script:') }
+        if ($wantFns -contains $f.Name) { . ([scriptblock]::Create(($f.Extent.Text -replace '^function\s+', 'function script:'))) }
     }
     # The two library lists the form reads (the script reads them with Get-LibraryList; same text here).
     $script:RightReadOnly = @('sprk_iptype', 'sprk_markform', 'sprk_kindofmark', 'sprk_register', 'sprk_familyid')
