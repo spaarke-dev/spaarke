@@ -273,7 +273,6 @@
     <RolePrivilege name="prvCreatesprk_Matter" level="Deep" />
     <RolePrivilege name="prvCreatesprk_Memo" level="Deep" />
     <RolePrivilege name="prvCreatesprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvCreatesprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvCreatesprk_Project" level="Deep" />
     <RolePrivilege name="prvCreatesprk_Report" level="Deep" />
     <RolePrivilege name="prvCreatesprk_ReportCard" level="Deep" />
@@ -742,7 +741,6 @@
     <RolePrivilege name="prvWritesprk_Matter" level="Deep" />
     <RolePrivilege name="prvWritesprk_Memo" level="Deep" />
     <RolePrivilege name="prvWritesprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvWritesprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvWritesprk_Project" level="Deep" />
     <RolePrivilege name="prvWritesprk_Report" level="Deep" />
     <RolePrivilege name="prvWritesprk_ServiceRequest" level="Deep" />
