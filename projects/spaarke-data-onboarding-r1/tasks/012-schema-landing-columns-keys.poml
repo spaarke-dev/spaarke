@@ -59,6 +59,7 @@ The Reader profile is separate from the Writer profile (the BFF, for set/clear) 
 - (b) No field security: `sprk_dontmonitor` exists there without IsSecured. It is locked only by the BFF set/clear route (046) and the generic-writer refusal (`AccessColumns`, 043). The Reader-profile and fail-closed conditions do not apply to this table.
 Until the decision, the live apply skips `sprk_budgetrevision` and reports it as pending.</constraint>
     <constraint source="ontology-r1, ebilling-r1 2026-12-08 (amendment)">Scope: coordination before the column lands. Through the main session, tell the owning projects first: ebilling/finance (sprk_invoice, sprk_budget, sprk_budgetrevision), intake (sprk_servicerequest), the communication projects (sprk_communication); record their answers in `notes/coordination-log.md`. The live apply is owner OK table by table.</constraint>
+    <constraint source="owner Q-O5, 2026-12-10">`sprk_externalidentifier` is DROPPED from R1: the R1 table list is 7 tables (sprk_organization, contact, sprk_matter, sprk_project, sprk_event, sprk_communication, sprk_document). Remove it from every R1 table list this task owns, along with its scripts, tests and docs; add a must-not-fire test showing it is absent. A later release loads it through the BFF single path with `InvoiceFamilyCoreRecordGuard` and I-24 unchanged (contract row 14).</constraint>
   </constraints>
 
   <knowledge>

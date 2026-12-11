@@ -48,6 +48,7 @@
     <constraint source="project">Scope: live use. No live run in this task, on any environment. Applying in DEV is task 022, each run with the owner's explicit OK. Any other environment needs a separate owner OK and the `-Environment` value named in the command (the ebilling script's guard).</constraint>
     <constraint source="provisioning.md">Scope: credentials. The scripts use the operator's own `az` token for the Dataverse Web API. They create, read and store no client secret, certificate or Key Vault secret. Read the "KV credential lifecycle" section before writing; it must not be touched.</constraint>
     <constraint source="ADR-038">Scope: tests. Pester tests for the pure plan builder and for argument and guard handling (no network). Live behaviour is verified by `-Verify` in task 022.</constraint>
+    <constraint source="owner Q-O5, 2026-12-10">`sprk_externalidentifier` is DROPPED from R1: the R1 table list is 7 tables (sprk_organization, contact, sprk_matter, sprk_project, sprk_event, sprk_communication, sprk_document). Remove it from every R1 table list this task owns, along with its scripts, tests and docs; add a must-not-fire test showing it is absent. A later release loads it through the BFF single path with `InvoiceFamilyCoreRecordGuard` and I-24 unchanged (contract row 14).</constraint>
   </constraints>
 
   <knowledge>
