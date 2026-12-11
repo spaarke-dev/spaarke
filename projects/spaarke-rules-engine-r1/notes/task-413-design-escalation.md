@@ -94,3 +94,4 @@ Every change set (person-started or job/release-started) and its report Stored F
   - A secure target with no root is its own partition, keyed by its source Action.
   - Counts only; nothing is stored.
 - **Compute input.** Compute takes already-evaluated input for each Action (action id, `OutcomePlan`, release id). 413a-4's job evaluates; tests supply plans through this seam.
+- **uac-r2, 413a-2 (0dda0f0c87): ACCEPTED** (merged into the rules branch). **Condition for master:** today `ChangeSetStore.CreateRowAsync` owns the row through `ForRow(Table, [], callerSystemUserId: requestedBy)`, and the report file goes through `CreateForAppAsync(..., requestedBy)`. Both take the requester's team, which conflicts with D6. 413a-2b replaces both with `ForRulesChangeSet`. No 413a code reaches master until 2b has passed uac-r2's two passes. Test: neither the row nor the file of a person-started change set is ever owned by the requester's team.
