@@ -74,7 +74,7 @@ internal sealed record ChangeSetLoadResult(ChangeSetLoadOutcome Outcome, Recalcu
 /// <summary>
 /// Stores and reads a recalculation change set (spaarke-rules-engine-r1 task 413a-2; <c>notes/task-413-design-escalation.md</c>, 413a
 /// decision 4): one <c>sprk_rulesimulation</c> row, kind Recalculation, carrying counts and statuses only, and the per-line diff ALWAYS as a
-/// Stored File (purpose Rules simulation report, parent the row) through <see cref="StoredFileService.CreateForAppAsync"/>. A change set of
+/// Stored File (purpose Rules simulation report, parent the row) through <see cref="StoredFileService.CreateRulesChangeSetReportFileAsync"/>. A change set of
 /// more than <see cref="RecalculationChangeSet.MaxItems"/> items is refused with <see cref="ChangeSetStoreCodes.TooLarge"/> before anything
 /// is read or written.
 /// </summary>
@@ -82,16 +82,17 @@ internal sealed record ChangeSetLoadResult(ChangeSetLoadOutcome Outcome, Recalcu
 /// <para><b>Secure partitions.</b> Nothing is stored about them, not even their count (uac-r2 answer to D2; 303 condition b and owner
 /// decision U-22: the counts exclude secure events and carry no aggregate for them). <see cref="RecalculationChangeSet.SecureWaiting"/> is
 /// never read here; a loaded change set has it <see langword="null"/>.</para>
-/// <para><b>Owner.</b> The row is owned through <see cref="IRecordOwnershipResolver"/> with no parents (<c>docs/data-model/sprk_rulesimulation.md</c>
-/// "Security", uac-r2 review 10.2), asked at write time with <paramref name="requestedBy"/> as the acting user; a refusal writes nothing. The
-/// report's owner is the Stored File service's own question (its parent files nothing, so the same acting user decides).</para>
+/// <para><b>Owner (413a-2b, D6).</b> The row AND the report are owned by the customer's restricted-content owner team above the BFF
+/// application user's own business unit (<see cref="RecordOwnershipContext.ForRulesChangeSet"/>: the row through <see cref="OwnerQuestionOf"/>,
+/// the report through <see cref="StoredFileService.CreateRulesChangeSetReportFileAsync"/>), for a person-started and a job-started change set
+/// alike. The requester is recorded and decides nothing. A refused row writes nothing; a refused report marks the row Failed.</para>
 /// <para><b>Writer-only table.</b> <c>sprk_rulesimulation</c> is <c>RecordTableRule.CreatedOnlyByItsWriter</c> (task 413a-2, D4): every
 /// generic create, update and delete path refuses it, so this store and the later impact-report writer (414) are its only writers.</para>
 /// <para><b>Retry.</b> The row id and the report file id are derived from the run id
 /// (<see cref="ReleaseManifestRow.RecalculationSimulationIdFor"/>, <see cref="ReleaseManifestRow.RecalculationReportFileIdFor"/>) and the
 /// report bytes are deterministic, so a retry meets its first attempt's row and blob and completes them; a row of the run with other counts
 /// is a <see cref="ChangeSetStoreCodes.Conflict"/>.</para>
-/// <para><b>Component justification (CLAUDE.md §11).</b> Existing — <see cref="StoredFileService"/> (the file, reused as-is) and
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing — <see cref="StoredFileService"/> (the file; 413a-2b adds only its change-set owner question) and
 /// <see cref="IGenericEntityService"/> (the row); no writer of <c>sprk_rulesimulation</c> exists (303 handed it to 413/414). Extension — the
 /// release importer writes a different table with a different owner rule (Official product content), so it cannot be extended to this row.
 /// Cost of doing nothing — a recalculation has nowhere to keep its before-values, so it can be neither approved nor rolled back (FR-24).
@@ -210,7 +211,7 @@ internal sealed class ChangeSetStore
         StoredFileCreateResult file;
         await using (var content = new MemoryStream(bytes, writable: false))
         {
-            file = await _files.CreateForAppAsync(spec, content, requestedBy, ct).ConfigureAwait(false);
+            file = await _files.CreateRulesChangeSetReportFileAsync(spec, content, requestedBy, ct).ConfigureAwait(false);
         }
 
         if (!file.IsCreated)
@@ -301,10 +302,9 @@ internal sealed class ChangeSetStore
     private async Task<(Entity? Row, ChangeSetSaveResult? Refusal)> CreateRowAsync(
         RecalculationChangeSet changeSet, Guid rowId, Guid? requestedBy, CancellationToken ct)
     {
-        // No parents (docs/data-model/sprk_rulesimulation.md "Security"): the acting user's business-unit team, or a refusal when there is
-        // no acting user. Asked at write time, never cached across runs.
-        var owner = await _owners.ResolveOwnerAsync(
-            RecordOwnershipContext.ForRow(Table, [], callerSystemUserId: requestedBy), ct).ConfigureAwait(false);
+        // 413a-2b (D6): the customer's restricted-content owner team above the application user's own business unit (OwnerQuestionOf),
+        // for a person-started and a job-started change set alike; the requester decides nothing. Asked at write time, never cached.
+        var owner = await _owners.ResolveOwnerAsync(OwnerQuestionOf(requestedBy), ct).ConfigureAwait(false);
         if (!owner.IsOwned)
         {
             _logger.LogWarning(
@@ -344,6 +344,14 @@ internal sealed class ChangeSetStore
             return (again, null);
         }
     }
+
+    /// <summary>
+    /// 413a-2b (D6): the simulation row's owner question — <see cref="RecordOwnershipContext.ForRulesChangeSet"/>, no parent, no caller.
+    /// <paramref name="requestedBy"/> is recorded as the person who asked and decides nothing about the owner. The ONE call site of the
+    /// change-set question for a row (<c>RulesChangeSetOwnerCallerGuardTests</c>).
+    /// </summary>
+    internal static RecordOwnershipContext OwnerQuestionOf(Guid? requestedBy) =>
+        RecordOwnershipContext.ForRulesChangeSet(Table) with { RequestedBy = RecordRequester.Of(systemUserId: requestedBy) };
 
     /// <summary>True when <paramref name="row"/> is this run's recalculation row with exactly the counts of <paramref name="changeSet"/>.</summary>
     private static bool SameChangeSet(Entity row, RecalculationChangeSet changeSet) =>
