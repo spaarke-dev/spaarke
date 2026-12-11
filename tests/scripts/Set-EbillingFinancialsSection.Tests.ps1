@@ -22,7 +22,7 @@ BeforeAll {
     if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
 
     $wantedVariables = 'DevHost', 'SectionName', 'ControlName', 'TextClassId', 'PcfClassId', 'FinanceFields', 'RollupFunction', 'RollupLibrary', 'LayoutJson',
-        'RefreshApiPath', 'RefreshEntityPathMap', 'ExpectedForms', 'Tables', 'AccrualSectionName', 'MoneyClassId', 'DateClassId', 'AccrualFields', 'AccrualNames'
+        'RefreshApiPath', 'RefreshEntityPathMap', 'ReloadOnChangeColumn', 'ExpectedForms', 'Tables', 'AccrualSectionName', 'MoneyClassId', 'DateClassId', 'AccrualFields', 'AccrualNames'
     $wantedFunctions = 'Get-PreflightRefusals', 'Set-SortedAttribute', 'ConvertTo-CanonicalXml', 'Get-ControlId', 'Get-ParameterXml', 'Get-ControlDescriptionXml', 'Get-RowsXml',
         'Get-AccrualLabel', 'Get-AccrualSectionXml', 'Get-RequiredColumns', 'Import-Fragment', 'Remove-OwnedParts', 'Test-OnlyOwnedPartsChanged', 'ConvertTo-FormWithFinancialsSection', 'Test-Placed',
         'Read-Dv', 'ConvertTo-FormId', 'Get-ColumnReport', 'Write-ColumnReport', 'Get-State', 'Write-State', 'Get-PublishContext',
@@ -163,8 +163,17 @@ BeforeAll {
         $doc = [xml]$PlacedXml
         foreach ($s in @($doc.SelectNodes("//section[@name='tab_billing_section_accruals']"))) { [void]$s.ParentNode.RemoveChild($s) }
         foreach ($n in @($doc.SelectNodes('//layoutJson'))) { $n.InnerText = $script:OldLayoutJson }
+        foreach ($n in @($doc.SelectNodes('//reloadOnChange'))) { [void]$n.ParentNode.RemoveChild($n) }
         return $doc.OuterXml
     }
+    # The shape the first task 206 commit left (current layout and Accruals section, RecordSection 1.0.1: no reloadOnChange).
+    function New-NoReloadShape([string]$PlacedXml) {
+        $doc = [xml]$PlacedXml
+        foreach ($n in @($doc.SelectNodes('//reloadOnChange'))) { [void]$n.ParentNode.RemoveChild($n) }
+        return $doc.OuterXml
+    }
+    $script:MatterNoReload = New-NoReloadShape $script:MatterPlaced
+    $script:ProjectNoReload = New-NoReloadShape $script:ProjectPlaced
     $script:MatterOld = New-OldShape $script:MatterPlaced
     $script:ProjectOld = New-OldShape $script:ProjectPlaced
 
@@ -256,11 +265,58 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
             Test-Placed $c[0] $c[1] | Should -BeFalse
             $r = ConvertTo-FormWithFinancialsSection $c[0] $c[1]
             $r.Problems | Should -BeNullOrEmpty
-            $r.Changes | Should -Contain 'update the Financials control description (layout)'
+            $r.Changes | Should -Contain 'update the Financials control description (layout, parameters)'
             @($r.Changes | Where-Object { $_ -like 'build section tab_billing_section_accruals*' }).Count | Should -Be 1
             (ConvertTo-CanonicalXml $r.Xml) | Should -BeExactly (ConvertTo-CanonicalXml $c[2])
             Test-Placed $r.Xml $c[1] | Should -BeTrue
         }
+    }
+
+    It 'the control description binds reloadOnChange to modifiedon as a bound DateAndTime property (no static attribute), in every form factor, and writes no other bound column of its own' {
+        foreach ($c in @(@($script:MatterPlaced, $script:MatterSpec), @($script:ProjectPlaced, $script:ProjectSpec))) {
+            $doc = [xml]$c[0]
+            $custom = @($doc.SelectNodes("//controlDescription[@forControl='$($c[1].ControlUid)']/customControl[@name='sprk_Spaarke.Records.RecordSection']"))
+            $custom.Count | Should -Be 3
+            foreach ($cc in $custom) {
+                $p = @($cc.SelectNodes('parameters/reloadOnChange'))
+                $p.Count | Should -Be 1
+                $p[0].GetAttribute('type') | Should -Be 'DateAndTime.DateAndTime'
+                $p[0].HasAttribute('static') | Should -BeFalse
+                $p[0].InnerText | Should -Be 'modifiedon'
+                # The same bound shape as boundField.
+                $cc.SelectSingleNode('parameters/boundField').HasAttribute('static') | Should -BeFalse
+            }
+            $ReloadOnChangeColumn | Should -Be 'modifiedon'
+        }
+    }
+
+    It 'a form placed by the first task 206 commit (no reloadOnChange) is not placed and is rebuilt; the rebuild is idempotent' {
+        foreach ($c in @(@($script:MatterNoReload, $script:MatterSpec, $script:MatterPlaced), @($script:ProjectNoReload, $script:ProjectSpec, $script:ProjectPlaced))) {
+            Test-Placed $c[0] $c[1] | Should -BeFalse
+            $r = ConvertTo-FormWithFinancialsSection $c[0] $c[1]
+            $r.Problems | Should -BeNullOrEmpty
+            @($r.Changes) | Should -Be @('place the Financials section control', 'update the Financials control description (layout, parameters)')
+            (ConvertTo-CanonicalXml $r.Xml) | Should -BeExactly (ConvertTo-CanonicalXml $c[2])
+            Test-Placed $r.Xml $c[1] | Should -BeTrue
+            $again = ConvertTo-FormWithFinancialsSection $r.Xml $c[1]
+            @($again.Changes) | Should -BeNullOrEmpty
+            $again.Xml | Should -BeExactly $r.Xml
+        }
+    }
+
+    It 'notes (never blocks) a form that has no control bound to modifiedon, and says nothing when the form has one' {
+        $without = ConvertTo-FormWithFinancialsSection $script:MatterXml $script:MatterSpec
+        $without.Problems | Should -BeNullOrEmpty
+        @($without.Notes).Count | Should -Be 1
+        $without.Notes[0] | Should -Match 'no control bound to modifiedon'
+        $doc = [xml]$script:MatterXml
+        $hdr = $doc.CreateElement('control'); $hdr.SetAttribute('id', 'header_modifiedon'); $hdr.SetAttribute('datafieldname', 'modifiedon')
+        [void]$doc.SelectSingleNode("//section[@name='invoices']/rows/row").AppendChild($hdr)
+        $with = ConvertTo-FormWithFinancialsSection $doc.OuterXml $script:MatterSpec
+        $with.Problems | Should -BeNullOrEmpty
+        @($with.Notes) | Should -BeNullOrEmpty
+        # The note does not change the form: the text is the same either way (apart from the header control the test added).
+        (Test-Placed $with.Xml $script:MatterSpec) | Should -BeTrue
     }
 
     It 'a form with the new layout but no Accruals section builds only the section (the layout is left alone)' {
@@ -493,7 +549,8 @@ Describe 'the default mode (T2): read-only' {
         @($script:Dev.AttributeReads | ForEach-Object { $_ -replace '^EntityDefinitions\(LogicalName=''([^'']+)''\).*$', '$1' }) | Should -Be @('sprk_matter', 'sprk_project')
         $out | Should -Match 'columns: all 14 layout and accrual columns exist on sprk_matter, sprk_project'
         $out | Should -Match 'VERDICT: READY'
-        $out | Should -Match 'update the Financials control description \(layout\)'
+        $out | Should -Match 'update the Financials control description \(layout, parameters\)'
+        $out | Should -Match 'note: the form has no control bound to modifiedon'
         $out | Should -Match 'build section tab_billing_section_accruals'
         $script:Dev.Writes.Count | Should -Be 0
     }

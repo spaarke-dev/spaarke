@@ -28,6 +28,13 @@
     timeline (span 3). A form already placed with an earlier layout is not "placed": its control description differs, so it is
     rebuilt (the layout lives in the control description) and the Accruals section is added.
 
+    RELOAD AFTER A SAVE (RecordSection 1.0.2). The control description also carries the optional BOUND property reloadOnChange, bound to
+    modifiedon (Modified On). modifiedon is bound ONLY to trigger a reload: every form save changes it, the control then re-reads its
+    values (so Total Incurred Spend, a formula column recomputed on read, changes without a Refresh), and the control never writes it.
+    A form placed before RecordSection 1.0.2 has no reloadOnChange in its control description, so it is not "placed": it is rebuilt.
+    Import RecordSectionPcf 1.0.2 BEFORE -Apply: the placement names a property that 1.0.1 does not have, so the form designer
+    would not know it. If a form has no control bound to modifiedon the report says so as a note (the form is not changed for it).
+
     COLUMN PRE-CHECK. Before anything is written (and in the report), the attributes of sprk_matter and sprk_project are read and every
     column the layout names, plus the two accrual columns, must exist on both. Otherwise the run reports "missing columns:
     table.column, ..." and -Apply refuses (exit 2) before the first write. The same read gives the labels of the two accrual fields.
@@ -163,6 +170,10 @@ $AccrualFields = @(
     @{ Name = 'sprk_accruedreportingdate'; ClassId = $DateClassId; DefaultLabel = 'Accrued Reporting Date' }
 )
 $AccrualNames = @($AccrualFields | ForEach-Object { $_.Name })
+# Task 206 follow-up: the optional bound property reloadOnChange (RecordSection 1.0.2) is bound to Modified On, which every form save changes, so
+# the control re-reads its values after each save (Total Incurred Spend is a formula column, recomputed on read). The control only watches
+# the value; it never writes it.
+$ReloadOnChangeColumn = 'modifiedon'
 $RefreshApiPath = '/api/finance/{entityPath}/{entityId}/recalculate'
 $RefreshEntityPathMap = '{"sprk_matter":"matters","sprk_project":"projects"}'
 
@@ -218,7 +229,8 @@ function ConvertTo-CanonicalXml([string]$Text) {
 
 function Get-ControlId($Spec) { return "$($Spec.BoundField)_financials" }
 
-# The RecordSection parameters, the same for every form factor.
+# The RecordSection parameters, the same for every form factor. A BOUND property (boundField, reloadOnChange) has no static attribute and
+# holds the column's logical name; a static one carries static="true" and its value (the shapes RegardingResolver uses on the Communication form).
 function Get-ParameterXml($Spec) {
     $e = { param($s) [System.Security.SecurityElement]::Escape($s) }
     return "<boundField type=`"SingleLine.Text`">$($Spec.BoundField)</boundField>" +
@@ -229,7 +241,8 @@ function Get-ParameterXml($Spec) {
         '<sectionKey type="SingleLine.Text" static="true">financials</sectionKey>' +
         "<refreshApiPath type=`"SingleLine.Text`" static=`"true`">$(& $e $RefreshApiPath)</refreshApiPath>" +
         "<refreshEntityPathMap type=`"Multiple`" static=`"true`">$(& $e $RefreshEntityPathMap)</refreshEntityPathMap>" +
-        "<refreshOnSubgrids type=`"SingleLine.Text`" static=`"true`">$(& $e $Spec.Subgrids)</refreshOnSubgrids>"
+        "<refreshOnSubgrids type=`"SingleLine.Text`" static=`"true`">$(& $e $Spec.Subgrids)</refreshOnSubgrids>" +
+        "<reloadOnChange type=`"DateAndTime.DateAndTime`">$ReloadOnChangeColumn</reloadOnChange>"
 }
 
 function Get-ControlDescriptionXml($Spec) {
@@ -369,7 +382,7 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     $oldCd = $cds.SelectSingleNode("controlDescription[@forControl='$($Spec.ControlUid)']")
     $cdSame = $oldCd -and ((ConvertTo-CanonicalXml $oldCd.OuterXml) -ceq (ConvertTo-CanonicalXml $newCd.OuterXml))
     if ($oldCd) { [void]$cds.ReplaceChild($newCd, $oldCd) } else { [void]$cds.AppendChild($newCd) }
-    if (-not $cdSame) { $changes.Add('update the Financials control description (layout)') }
+    if (-not $cdSame) { $changes.Add('update the Financials control description (layout, parameters)') }
 
     # The Accruals section goes directly after the Financials section, in the same tab; an existing one (only ever ours, checked above)
     # is replaced, wherever it sat.
@@ -390,11 +403,18 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     }
     $xml = $doc.OuterXml
 
+    # The reloadOnChange column is read from the form's own data: say so when the form has no control bound to it (informational; the form
+    # is not changed for it, and it never blocks a run).
+    $notes = [System.Collections.Generic.List[string]]::new()
+    if (@($doc.SelectNodes("//control[@datafieldname='$ReloadOnChangeColumn']")).Count -eq 0) {
+        $notes.Add("the form has no control bound to $ReloadOnChangeColumn; the Financials section may not reload after a save until the column is on the form (add it by hand, hidden if need be)")
+    }
+
     # Nothing outside the owned parts may differ (refuse on any difference: a script bug or a shape this script does not know).
     if (-not (Test-OnlyOwnedPartsChanged $FormXml $xml $Spec)) { $problems.Add('the edit would change the form outside the Financials section, the Accruals section, the control description and the roll-up handlers') }
 
     if ((ConvertTo-CanonicalXml $FormXml) -cne (ConvertTo-CanonicalXml $xml)) { $changes.Insert(0, 'place the Financials section control') }
-    return [pscustomobject]@{ Xml = $xml; Changes = $changes.ToArray(); Problems = $problems.ToArray() }
+    return [pscustomobject]@{ Xml = $xml; Changes = $changes.ToArray(); Problems = $problems.ToArray(); Notes = $notes.ToArray() }
 }
 
 # True when the text is already the target shape (rebuilding it changes nothing).
@@ -444,7 +464,7 @@ function Get-State($Columns = $null) {
         if ($rows.Count -ne 1) { [pscustomobject]@{ Spec = $e; Found = $false; Placed = $false; NewXml = $null; Changes = @(); Problems = @("form '$($e.Name)' ($($e.Id), type $($e.Type)) was not found") }; continue }
         $res = ConvertTo-FormWithFinancialsSection $rows[0].formxml $e
         [pscustomobject]@{
-            Spec = $e; Found = $true; OldXml = $rows[0].formxml; NewXml = $res.Xml; Changes = $res.Changes; Problems = $res.Problems
+            Spec = $e; Found = $true; OldXml = $rows[0].formxml; NewXml = $res.Xml; Changes = $res.Changes; Problems = $res.Problems; Notes = @($res.Notes)
             Placed = (@($res.Problems).Count -eq 0) -and ((ConvertTo-CanonicalXml $rows[0].formxml) -ceq (ConvertTo-CanonicalXml $res.Xml))
         }
     }
@@ -458,6 +478,7 @@ function Write-State($State) {
         Write-Host "$($s.Table) '$($s.Name)' ($($s.Id)): $status" -ForegroundColor $(if (-not $f.Found) { 'Red' } elseif ($f.Placed) { 'Yellow' } else { 'Cyan' })
         if ($f.Found -and -not $f.Placed) { foreach ($c in @($f.Changes)) { Write-Host "    $c" } }
         foreach ($p in @($f.Problems)) { Write-Host "    problem: $p" -ForegroundColor Red }
+        foreach ($n in @($f.Notes)) { Write-Host "    note: $n" -ForegroundColor Yellow }
     }
 }
 
