@@ -11,3 +11,7 @@
 | Q9 Chat without files | "yes that's ok" | Chat pre-fills from what Copilot read, without saving the file; Cowork is the full path with files |
 
 Still open: Q2 (update adapter target; v0.3 recommends a REST form route, see design §11), Q6, Q7, Q8, Q10, Q11 (partly answered by Q4).
+
+## Coordination note — consolidation-r1 #4146 (task 065) merged e4b139499c (2026-12-11)
+- `MatterPreFillService` / `ProjectPreFillService` run only the Action bound to their Binding; no engine fallback. Signatures and response shapes unchanged; a Binding with no Action returns empty (matter: `ACTION_NOT_CONFIGURED` in `DebugRawAiResponse`; project: log only). Lands on dev in candidate 80 with #4145 and #4148.
+
