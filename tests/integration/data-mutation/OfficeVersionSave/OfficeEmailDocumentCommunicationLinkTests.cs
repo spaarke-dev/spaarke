@@ -609,6 +609,8 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.FiledElsewhere.Add(secure);
         var ownership = SecureWhenAskedAbout(() => secure);
         var world = new OfficeVersionSaveWorld();
+        // uac-r2 2026-12-11, ISS-048 P: stored in C's secure container
+        world.SecureRecords[("sprk_communication", secure)] = "b!c-secure-194b";
         var factory = Host(world, store, documentOwnership: ownership);
         var request = EmailSave();
 
@@ -616,6 +618,9 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
 
         world.CreatedDocumentOwningTeams.Should().Equal(SecureTeam);
         world.CreatedDocumentRequests.Should().ContainSingle().Which.RelatedCommunicationId.Should().Be(secure);
+        // uac-r2 2026-12-11, ISS-048 P: stored in C's secure container
+        world.CreatedDocumentRequests.Single().ContainerId.Should().Be("b!c-secure-194b")
+            .And.NotBe("b!test-office-save-drive", "never the ordinary matter's container");
         Guid.Parse(OfficeVersionSaveWorld.PayloadValue(world.FinalizationPayloads.Should().ContainSingle().Subject, "OwningTeamId")!)
             .Should().Be(SecureTeam, "the worker's attachment children take the same team");
         ownership.Requests.Should().ContainSingle(q => q.Parents.Contains(new RecordOwnershipParent("sprk_communication", secure)))
@@ -633,6 +638,8 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         var secure = store.Seed(RfcId);
         var ownership = SecureWhenAskedAbout(() => secure);
         var world = new OfficeVersionSaveWorld();
+        // uac-r2 2026-12-11, ISS-048 P: stored in C's secure container
+        world.SecureRecords[("sprk_communication", secure)] = "b!c-secure-194b";
         var factory = Host(world, store, new ParentEmailGraph(), documentOwnership: ownership);
 
         (await factory.CreateClient().PostAsJsonAsync("/api/office/save", AttachmentSave(parentEmailId: ItemId)))
@@ -640,6 +647,9 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
 
         world.CreatedDocumentOwningTeams.Should().Equal(SecureTeam);
         world.CreatedDocumentRequests.Should().ContainSingle().Which.RelatedCommunicationId.Should().Be(secure);
+        // uac-r2 2026-12-11, ISS-048 P: stored in C's secure container
+        world.CreatedDocumentRequests.Single().ContainerId.Should().Be("b!c-secure-194b")
+            .And.NotBe("b!test-office-save-drive", "never the ordinary matter's container");
         store.LookedUpIds.Should().Equal(new[] { RfcId }, "one read, before the owner question; the create reuses its answer");
     }
 
