@@ -114,3 +114,13 @@ Binding findings: `ip-contract-alignment.md`, "uac-r2 pass 1 on the 408b lock". 
   - Gate filter `Rules|RecordCreation|EngineEventRegardingLock|OwnedChildWrite|DataverseUpdate|UpdateRecordAction|FieldMapping|EventEndpoints`: 4561 passed, 0 failed. The `InteractiveAuthTests` host fault is gone after the merge.
   - Full ArchTests: 3420 passed, 0 failed.
   - `dotnet format whitespace --folder --include <14 changed .cs files> --verify-no-changes`: clean.
+
+## uac-r2 pass 2 (3fc66ddf3b): ACCEPTED, 2026-12-11. Merged into the rules branch.
+
+- **Part B anchors only on `EngineEventColumns.IsEngineStamped` rows, never on origin 1, and derives the family from the right** (uac-r2 ruling; also `ip-contract-alignment.md` §17). A K1 precondition from the 418 review also applies: before commit is enabled, `PlanExecutor` refuses when a settings loader is registered but nothing was loaded.
+- **Line numbers.** The file:line references above point at the 89354d0985 layout. The current locations are: the guard in `Services/Rules/Execution/EngineEventRegardingLock.cs` (`NotFound` constant, missing-row branch, decision, `RefuseLockedColumns`) and the call sites in `OwnedChildWrite.RefileAsync`, `DataverseUpdateHandler`, `UpdateRecordActionCore`, `FieldMappingEndpoints` (per child), `RecordCreationService.Repair`, `WorkProductRecordPersister` and `EventEndpoints.RefileEventAsync`. Find them with `git grep EngineEventRegardingLock`. Exact numbers drift with every merge.
+- **Known limits:**
+  - **K-1.** In `DataverseUpdateHandler`'s Optimistic mode (`:226` vs `:494-501`), a missing row answers `RecordMissing` and an unreadable row answers with InvalidOperation text. No production caller resolves `IDataverseUpdateHandler` (it is registered only at `FinanceModule.cs:391`) or passes Optimistic. This is left with that handler's dead-registration question; it is not fixed here.
+  - **K-2.** If the BFF app user ever lacked Read on an event, the lock would answer not-found for a row the caller can see. That fails closed, and the app user is System Administrator.
+  - **K5/K6/K7** stay as recorded in `ip-contract-alignment.md` §17.
+- **Master.** Merging to master needs the owner's go; the change travels with the rules branch.
