@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Reads the Dataverse columns a BFF build selects for its record family edges, FROM THE BUILD ITSELF
+    (RecordFamilyEdges.All in the Sprk.Bff.Api.dll of a publish folder), so Deploy-BffApi.ps1 can check the target
+    environment has them before it uploads. There is no committed list to drift: the DLL is the list.
+
+    No ProjectReference to the BFF (the DLL is loaded by path at run time, in its own AssemblyLoadContext), no package
+    reference, and nothing here reaches the BFF publish. Not part of Spaarke.sln; built on demand by the deploy script
+    (scripts/lib/Test-BffEdgeColumns.ps1) and compiled into Spaarke.ArchTests (BffEdgeColumnsToolTests).
+
+    The ASP.NET Core framework reference is for the loaded BFF only: the BFF's types reference Microsoft.AspNetCore.*, and the
+    shared framework must be resolvable when the DLL's static initialisers run.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>BffEdgeColumns</RootNamespace>
+    <AssemblyName>BffEdgeColumns</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

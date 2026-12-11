@@ -701,6 +701,9 @@ for ($i = 0; $i -lt $targetEnvironments.Count; $i++) {
                 AppServiceName    = $env.AppServiceName
                 UseSlotDeploy     = $true
                 SkipBuild         = $true  # Already built in Phase 1
+                # The edge-column probe's target: this environment's registry Dataverse URL (config/environments.json), so the
+                # release never depends on an App Service setting that may be a Key Vault reference.
+                DataverseUrl      = $env.DataverseUrl
             }
 
             if ($PSCmdlet.ShouldProcess("$($env.AppServiceName) (slot: $($env.AppServiceSlot))", "Deploy BFF API")) {

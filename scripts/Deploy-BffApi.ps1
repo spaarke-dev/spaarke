@@ -5,6 +5,11 @@
 .DESCRIPTION
     Multi-environment deployment for the Spaarke BFF API:
     1. Builds the decisions MCP App widget (npm; 3 MB size gate), then the API in Release mode, and verifies the widget is embedded
+    1a. Edge-column probe (pre-deploy, before anything is packaged, uploaded or changed): reads the Dataverse columns the build
+       selects for its record-family edges (RecordFamilyEdges.All, from the Sprk.Bff.Api.dll in the publish folder, via
+       tools/BffEdgeColumns) and checks each exists on the target environment's Dataverse (metadata GETs only). A missing
+       column or table, or any probe fault (no URL, no token, HTTP error), stops the deploy with a non-zero exit. There is
+       no skip switch.
     2. Creates deployment package (zip)
     3. Deploys to target slot (production direct or staging slot)
     4. Verifies health check on deployed slot
@@ -60,6 +65,20 @@
     Override the publish output directory.
     Default: deploy/api-publish (outside project source tree per deployment constraints)
 
+.PARAMETER DataverseUrl
+    The target environment's Dataverse URL for the edge-column probe (https://<org>.crm.dynamics.com).
+    Default: read from the App Service app setting Dataverse__ServiceUrl (fallback Dataverse__EnvironmentUrl) of the target
+    (both the slot and production when -UseSlotDeploy). Required when that setting is a Key Vault reference.
+
+.PARAMETER ProbeOnly
+    Run only the edge-column probe on the existing publish folder (-PublishPath) and exit: 0 when every column is present,
+    1 when one is missing or the probe cannot answer. Builds nothing, uploads nothing, changes nothing; read-only, so it can
+    be run against a live environment before a deploy.
+
+.EXAMPLE
+    .\Deploy-BffApi.ps1 -ProbeOnly -DataverseUrl https://<org>.crm.dynamics.com -PublishPath C:\path\to\api-publish
+    # Check only: do the Dataverse columns this build selects exist on that environment? (read-only; exit 0 or 1)
+
 .EXAMPLE
     .\Deploy-BffApi.ps1
     # Dev deployment: build, deploy directly, verify health check (backward compatible)
@@ -110,14 +129,24 @@ param(
 
     [int]$HealthCheckIntervalSeconds = 5,
 
-    [string]$PublishPath
+    [string]$PublishPath,
+
+    # The Dataverse URL the edge-column probe checks; default: the target App Service's Dataverse__ServiceUrl setting.
+    [string]$DataverseUrl,
+
+    # Run only the edge-column probe on the existing publish folder, then exit (read-only).
+    [switch]$ProbeOnly
 )
 
 $ErrorActionPreference = "Stop"
 
+# The pre-deploy edge-column probe (functions only; see the file header for the rule it enforces).
+. (Join-Path $PSScriptRoot "lib/Test-BffEdgeColumns.ps1")
+
 # The resource-group and app-name defaults are dev's. For any other environment they must be passed
 # explicitly, or a "-Environment staging" deploy would silently land on spaarke-bff-dev (T242b review W8).
-if ($Environment -ne 'dev' -and -not ($PSBoundParameters.ContainsKey('ResourceGroupName') -and $PSBoundParameters.ContainsKey('AppServiceName'))) {
+# (-ProbeOnly with an explicit -DataverseUrl reads no App Service, so it needs neither.)
+if ($Environment -ne 'dev' -and -not ($ProbeOnly -and $DataverseUrl) -and -not ($PSBoundParameters.ContainsKey('ResourceGroupName') -and $PSBoundParameters.ContainsKey('AppServiceName'))) {
     Write-Host "ERROR: -Environment $Environment requires explicit -ResourceGroupName and -AppServiceName (the defaults are dev's: rg-spaarke-dev / spaarke-bff-dev)." -ForegroundColor Red
     exit 2
 }
@@ -138,6 +167,38 @@ $ProductionHealthCheckUrl = "$BaseUrl$HealthCheckPath"
 if ($UseSlotDeploy) {
     $SlotUrl = "https://$AppServiceName-$SlotName.azurewebsites.net"
     $SlotHealthCheckUrl = "$SlotUrl$HealthCheckPath"
+}
+
+# The edge-column probe step: true when every column the build selects is on the target Dataverse. False on a missing column
+# AND on any fault (no URL, no token, HTTP error): the caller exits non-zero before anything is packaged or uploaded.
+function Invoke-EdgeColumnProbeStep {
+    $slots = if ($UseSlotDeploy) { @($null, $SlotName) } else { @($null) }
+    try {
+        $probe = Invoke-BffEdgeColumnProbe -PublishPath $PublishPath -RepoRoot $RepoRoot -DataverseUrl $DataverseUrl `
+            -ResourceGroupName $ResourceGroupName -AppServiceName $AppServiceName -SlotNames $slots
+        return [bool]$probe.Ok
+    }
+    catch {
+        Write-Host ""
+        Write-Host "  EDGE COLUMN PROBE COULD NOT RUN - $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "  The probe fails closed: with no answer the deploy cannot show the target has the columns this build selects." -ForegroundColor Yellow
+        Write-Host "  Fix the cause (sign in with az login; pass -DataverseUrl https://<org>.crm.dynamics.com) and run again. Nothing was uploaded." -ForegroundColor Yellow
+        return $false
+    }
+}
+
+if ($ProbeOnly) {
+    Write-Host ""
+    Write-Host "[probe-only] Edge column probe on '$PublishPath' (read-only; nothing is built, packaged or uploaded)..." -ForegroundColor Cyan
+    if (-not (Test-Path -LiteralPath $PublishPath)) {
+        Write-Host "  Publish folder not found at '$PublishPath'. Pass -PublishPath <folder holding Sprk.Bff.Api.dll>." -ForegroundColor Red
+        exit 1
+    }
+    if (Invoke-EdgeColumnProbeStep) {
+        Write-Host "  Edge column probe passed." -ForegroundColor Green
+        exit 0
+    }
+    exit 1
 }
 
 # --- Display Configuration ---
@@ -305,6 +366,18 @@ if (-not $SkipBuild) {
         }
     }
 }
+
+# --- Pre-deploy: the edge-column probe (before anything is packaged, uploaded or changed on the target) ---
+# RULE: an edge in the build being deployed => its column is live on the target environment. The family reader selects every
+# RecordFamilyEdges column, so a build deployed to an environment missing one breaks every Decision Record family read there.
+# The column list comes from the Sprk.Bff.Api.dll in the exact publish folder that is zipped below (tools/BffEdgeColumns), never
+# from a committed list. Metadata GETs only. A missing column/table, or a probe that cannot answer, stops the deploy here.
+Write-Host ""
+Write-Host "[pre-deploy] Edge column probe (target Dataverse has every column this build selects)..." -ForegroundColor Cyan
+if (-not (Invoke-EdgeColumnProbeStep)) {
+    exit 1
+}
+Write-Host "  Edge column probe passed." -ForegroundColor Green
 
 # --- Step 2: Package ---
 $stepNum++
