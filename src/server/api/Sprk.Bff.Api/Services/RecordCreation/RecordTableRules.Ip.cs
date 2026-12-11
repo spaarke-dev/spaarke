@@ -48,6 +48,12 @@ internal static partial class RecordTableRules
     /// </summary>
     internal static PreWriteRule IpReferenceRowProtected => IpRuleHolder.ReferenceRowProtected;
 
+    /// <summary>Task 037b (b1): why no field mapping is applied to a wizard run row (a property, as the other named rules).</summary>
+    private static NamedRule IpWizardRunIsNotMapped => new(
+        "IpWizardRunIsNotMapped",
+        "spaarke-ip-module-r1 task 037b: a family wizard run row holds the server's validated inputs and results only; it is written " +
+        "by IpWizardRunWriter alone and no field mapping is applied to it.");
+
     /// <summary>
     /// The IP tables' entries, built on each call (see the remarks: never a field of this file). Each entry spells its table as a
     /// string literal: the registry parsers (the census ArchTest and <c>noClientRegistryCreate.test.ts</c>) read that text.
@@ -205,6 +211,19 @@ internal static partial class RecordTableRules
             PostCreateRules = [IpClassDesignRules.PostCreateRule],
             AlternateKeyDuplicate = new AlternateKeyConflict(IpRefusalCodes.DesignItemNumberDuplicate,
                 "This right already has a design item with that item number, so the new design item was not created."),
+        };
+
+        // Task 037b (slice b1; coordinator decision 1, 2026-12-11): a family wizard commit run, the commit's audit anchor (uac-r2 037b
+        // condition 1). Created and changed only by its writer (IpWizardRunWriter, as the application): the generic create, update
+        // and delete paths refuse the table, Repair never sweeps it, and no field mapping is applied to it. A child of the family:
+        // the family stamp is its parent lookup (SecureChildLineage), set by the writer from the family the run is bound to. No
+        // column lists: no generic path writes the table at all (as sprk_budgetrevision).
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipwizardrun",
+            Kind = RecordTableKind.Child,
+            MappingExclusion = IpWizardRunIsNotMapped,
+            CreatedOnlyByItsWriter = true,
         };
 
         // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────

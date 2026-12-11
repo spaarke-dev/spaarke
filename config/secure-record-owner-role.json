@@ -404,6 +404,14 @@
       "reason": "spaarke-ip-module-r1 task 060: a renewal period row is its right's child (sprk_rightid, and its family stamp sprk_regardingipfamily; the design item and the deciding user are citations, not parents). Created by the task 063 engine-output path through RecordCreationService, owned through RecordOwnershipResolver (secure-if-any), so under a walled family it is owned by the Secure Record Owners team.",
       "evidence": "Exception to the probe rule, read-only (task 060 ran under a no-dev-writes rule, so no refusal probe row could be attempted and the table is not yet created in dev): spaarkedev1, 2026-12-11, EntityDefinitions(LogicalName='sprk_iprenewal') answers 404 (the table is created by scripts/Set-IpRenewalSchema.ps1 -Apply at the owner's go). PENDING, in this order, after that apply and BEFORE any renewal write path (task 063) is deployed: (1) the refusal probe as for sprk_iptrademarkclass (POST sprk_iprenewals with ownerid@odata.bind = the Secure Record Owners team must be refused HTTP 403 0x80040299; record the time, the privilege id and the OTC here); (2) scripts/Set-SecureRecordOwnerRolePrivileges.ps1 (dry run, -Apply, -Verify), a security-role change that stays with the owner. This entry is the codified target, as for sprk_budgetbucket.",
       "addedBy": "spaarke-ip-module-r1 task 060"
+    },
+    {
+      "logicalName": "sprk_ipwizardrun",
+      "privilegeName": "prvReadsprk_ipwizardrun",
+      "kind": "child",
+      "reason": "spaarke-ip-module-r1 task 037b: a family wizard commit run is its family's child (its family stamp sprk_regardingipfamily is its one parent; the basis right is a citation and the requesting and completing users are users, not parents). Created and changed only by IpWizardRunWriter as the application, owned through RecordOwnershipResolver (secure-if-any), so under a walled family it is owned by the Secure Record Owners team.",
+      "evidence": "Exception to the probe rule, read-only (task 037b ran under a no-dev-writes rule and the table is not yet created in dev; it is created by scripts/Set-IpWizardRunSchema.ps1 -Apply at the owner's go). PENDING, in this order, after that apply and BEFORE the wizard commit (task 037b) is deployed: (1) the refusal probe as for sprk_iptrademarkclass (POST sprk_ipwizardruns with ownerid@odata.bind = the Secure Record Owners team must be refused HTTP 403 0x80040299; record the time, the privilege id and the OTC here); (2) scripts/Set-SecureRecordOwnerRolePrivileges.ps1 (dry run, -Apply, -Verify), a security-role change that stays with the owner. This entry is the codified target, as for sprk_iprenewal.",
+      "addedBy": "spaarke-ip-module-r1 task 037b"
     }
   ]
 }

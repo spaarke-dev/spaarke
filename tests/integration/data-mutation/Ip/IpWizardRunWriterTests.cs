@@ -1,0 +1,407 @@
+using System.Data;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 037b (slice b1): <see cref="IpWizardRunWriter"/>, the one writer of <c>sprk_ipwizardrun</c>. A run row binds
+/// to (family, run id), never to a person (uac-r2 2026-12-11, run-binding): the same id with the same family, basis, action and inputs
+/// finds the row whoever asks (a retry, or a completer); the same id with another family, basis, action or changed inputs is one
+/// outcome with no reason and nothing written. The row is owned through the resolver as a child of its family; a refused owner writes
+/// nothing. Progress is conditional on the row version; a Completed run is final; the completer is set once.
+/// </summary>
+/// <remarks>The application's Dataverse is the module boundary: a scripted <see cref="IGenericEntityService"/> that holds the rows as
+/// state, enforces the run id key (a second create of one id is the platform's duplicate-key fault) and the row version. KEEP path:
+/// tests/integration/data-mutation (ADR-038).</remarks>
+public sealed class IpWizardRunWriterTests
+{
+    private static readonly Guid RunId = Guid.Parse("037b1000-0000-4000-8000-0000000000a1");
+    private static readonly Guid FamilyId = Guid.Parse("037b1000-0000-4000-8000-0000000000f1");
+    private static readonly Guid OtherFamilyId = Guid.Parse("037b1000-0000-4000-8000-0000000000f2");
+    private static readonly Guid BasisId = Guid.Parse("037b1000-0000-4000-8000-0000000000b0");
+    private static readonly Guid UserA = Guid.Parse("037b1000-0000-4000-8000-00000000000a");
+    private static readonly Guid UserB = Guid.Parse("037b1000-0000-4000-8000-00000000000b");
+    private const string Marker = "MARKER-TITLE-NEVER-LOGGED";
+    private static readonly string Inputs = $$"""{"members":[{"office":"DE","filingType":"x"}],"note":"{{Marker}}"}""";
+
+    private readonly RunWorld _world = new();
+    private readonly RecordOwnershipResolverDouble _resolver = new();
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero));
+    private readonly ListLogger _log = new();
+
+    private IpWizardRunWriter Writer() => new(_world.Entities.Object, _resolver, _time, _log);
+
+    private static IpWizardRunStart Start(
+        Guid? family = null, Guid? basis = null, string action = "paris-filing", Guid? by = null, string? inputs = null, int members = 1) =>
+        new(RunId, family ?? FamilyId, basis ?? BasisId, action, by ?? UserA, inputs ?? Inputs, members);
+
+    // =====================================================================================
+    // Start
+    // =====================================================================================
+
+    [Fact]
+    public async Task ANewRun_IsWritten_Started_OwnedThroughTheResolverAsTheFamilysChild_WithTheServersHash()
+    {
+        var result = await Writer().StartAsync(Start(), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardRunStartOutcome.Created);
+        var row = _world.Rows.Should().ContainSingle().Subject;
+        row.LogicalName.Should().Be("sprk_ipwizardrun");
+        row.GetAttributeValue<string>("sprk_runid").Should().Be(RunId.ToString("D"));
+        row.GetAttributeValue<string>("sprk_name").Should().Be($"Wizard run {RunId:D}");
+        row.GetAttributeValue<EntityReference>("sprk_regardingipfamily").Should().Be(new EntityReference("sprk_ipfamily", FamilyId));
+        row.GetAttributeValue<EntityReference>("sprk_basisrightid").Should().Be(new EntityReference("sprk_ipright", BasisId));
+        row.GetAttributeValue<EntityReference>("sprk_createdbyperson").Should().Be(new EntityReference("systemuser", UserA),
+            "the starter is stamped as the creator person by the owner answer (task 146 c1-r1)");
+        _resolver.Requests.Should().ContainSingle().Which.RequestedBy!.SystemUserId.Should().Be(UserA, "the owner context names the starter");
+        row.Contains("sprk_completedbyid").Should().BeFalse("the starter is not a completer");
+        row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(100000000, "Started is the first label of the choice");
+        row.GetAttributeValue<string>("sprk_inputshash").Should().Be(IpWizardRunWriter.InputsHashOf(Inputs)).And.HaveLength(64);
+        row.GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", RecordOwnershipResolverDouble.DefaultTeamId));
+
+        var asked = _resolver.Requests.Should().ContainSingle().Subject;
+        asked.ChildEntityLogicalName.Should().Be("sprk_ipwizardrun");
+        asked.Parents.Should().ContainSingle("the family is the run's one parent: the basis right is a citation and the users are not parents")
+            .Which.Should().Be(new RecordOwnershipParent("sprk_ipfamily", FamilyId));
+        result.Run!.RunId.Should().Be(RunId);
+        result.Run.Status.Should().Be(IpWizardRunStatus.Started);
+    }
+
+    [Fact]
+    public async Task TheSameRun_FromAnotherPerson_FindsTheRow_AndWritesNothing_TheRowBindsToTheFamilyNotThePerson()
+    {
+        await Writer().StartAsync(Start(by: UserA), CancellationToken.None);
+
+        var again = await Writer().StartAsync(Start(by: UserB), CancellationToken.None);
+
+        again.Outcome.Should().Be(IpWizardRunStartOutcome.Existing);
+        again.Run!.RequestedBy.Should().Be(UserA, "the starter stays the requester; a completer is recorded only by progress");
+        _world.Creates.Should().Be(1);
+    }
+
+    private static IpWizardRunStart NotTheRowsOwn(string because) => because switch
+    {
+        "another family" => Start(family: OtherFamilyId),
+        "another basis right" => Start(basis: Guid.Parse("037b1000-0000-4000-8000-0000000000b9")),
+        "another action" => Start(action: "divisional"),
+        "a changed member" => Start(inputs: Inputs.Replace("\"DE\"", "\"FR\"", StringComparison.Ordinal)),
+        _ => throw new ArgumentOutOfRangeException(nameof(because)),
+    };
+
+    [Theory]
+    [InlineData("another family")]
+    [InlineData("another basis right")]
+    [InlineData("another action")]
+    [InlineData("a changed member")]
+    public async Task TheSameRunId_WithAnythingElse_IsNotBindable_NoRowReturned_NothingWritten(string because)
+    {
+        var start = NotTheRowsOwn(because);
+        await Writer().StartAsync(Start(), CancellationToken.None);
+        var before = _world.Snapshot();
+
+        var result = await Writer().StartAsync(start, CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardRunStartOutcome.NotBindable, because);
+        result.Run.Should().BeNull("the caller learns nothing about the row the id holds");
+        result.OwnerRefusalCode.Should().BeNull();
+        _world.Snapshot().Should().Equal(before, "nothing is written");
+        _world.Creates.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ARefusedOwner_WritesNothing()
+    {
+        _resolver.TeamId = null;
+
+        var result = await Writer().StartAsync(Start(), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardRunStartOutcome.OwnerRefused);
+        result.OwnerRefusalCode.Should().Be(_resolver.RefusalCode);
+        _world.Rows.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARaceForTheRunId_BindsToTheRowThatWon_ExactlyAsARead(bool sameFamily)
+    {
+        var expected = sameFamily ? IpWizardRunStartOutcome.Existing : IpWizardRunStartOutcome.NotBindable;
+        // The other request's row lands between this writer's read and its create (the platform's key refuses the second create).
+        _world.BeforeCreate = () => _world.Put(RowFor(sameFamily ? FamilyId : OtherFamilyId));
+
+        var result = await Writer().StartAsync(Start(), CancellationToken.None);
+
+        result.Outcome.Should().Be(expected);
+        _world.Rows.Should().ContainSingle();
+    }
+
+    private static IpWizardRunStart Malformed(string because) => because switch
+    {
+        "an empty run id" => Start() with { RunId = Guid.Empty },
+        "an empty family" => Start() with { FamilyId = Guid.Empty },
+        "an empty requester" => Start() with { RequestedBy = Guid.Empty },
+        "an empty basis right" => Start() with { BasisRightId = Guid.Empty },
+        "an unknown action" => Start(action: "not-a-wizard-action"),
+        "inputs that are not JSON" => Start(inputs: "not json"),
+        "inputs that are a JSON array" => Start(inputs: "[]"),
+        "no member" => Start(members: 0),
+        "more members than the wizard allows" => Start(members: IpFamilyWizardService.MaxMembers + 1),
+        _ => throw new ArgumentOutOfRangeException(nameof(because)),
+    };
+
+    [Theory]
+    [InlineData("an empty run id")]
+    [InlineData("an empty family")]
+    [InlineData("an empty requester")]
+    [InlineData("an empty basis right")]
+    [InlineData("an unknown action")]
+    [InlineData("inputs that are not JSON")]
+    [InlineData("inputs that are a JSON array")]
+    [InlineData("no member")]
+    [InlineData("more members than the wizard allows")]
+    public async Task AMalformedStart_IsRefused_BeforeAnyReadOrWrite(string because)
+    {
+        var start = Malformed(because);
+        var act = () => Writer().StartAsync(start, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>(because);
+        _world.Reads.Should().Be(0);
+        _world.Rows.Should().BeEmpty();
+        _resolver.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheLogs_CarryIdsAndCodesOnly_NeverTheInputs()
+    {
+        await Writer().StartAsync(Start(), CancellationToken.None);
+        await Writer().StartAsync(Start(family: OtherFamilyId), CancellationToken.None);
+
+        _log.Messages.Should().NotBeEmpty().And.OnlyContain(m => !m.Contains(Marker, StringComparison.Ordinal) && !m.Contains("\"DE\"", StringComparison.Ordinal));
+    }
+
+    // =====================================================================================
+    // Progress
+    // =====================================================================================
+
+    [Fact]
+    public async Task Progress_IsWrittenOnTheRowAsRead_AndACompletionStampsTheCompleterAndTheTime()
+    {
+        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        const string members = """[{"index":0,"rightId":"037b1000-0000-4000-8000-0000000000c1","status":"created","linksPending":false}]""";
+
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, members, false, 1, CompletedBy: UserB), CancellationToken.None);
+
+        var row = _world.Rows.Single();
+        row.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(100000002);
+        row.GetAttributeValue<string>("sprk_members").Should().Be(members);
+        row.GetAttributeValue<int>("sprk_createdcount").Should().Be(1);
+        row.GetAttributeValue<EntityReference>("sprk_completedbyid").Should().Be(new EntityReference("systemuser", UserB));
+        row.GetAttributeValue<EntityReference>("sprk_createdbyperson").Should().Be(new EntityReference("systemuser", UserA), "the starter stays");
+        row.GetAttributeValue<DateTime>("sprk_completedon").Should().Be(_time.GetUtcNow().UtcDateTime);
+    }
+
+    [Fact]
+    public async Task Progress_OnAStaleRead_WritesNothing()
+    {
+        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, null, true, 1), CancellationToken.None);
+        var before = _world.Snapshot();
+
+        var act = () => Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Failed, 0, null, false, 2, "retries_exhausted"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<DBConcurrencyException>();
+        _world.Snapshot().Should().Equal(before);
+    }
+
+    [Fact]
+    public async Task ACompletedRun_IsFinal()
+    {
+        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, null, false, 1), CancellationToken.None);
+        var completed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+
+        var act = () => Writer().UpdateProgressAsync(completed, new IpWizardRunProgress(IpWizardRunStatus.Failed, 1, null, false, 2, "x"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        completed.Status.Should().Be(IpWizardRunStatus.Completed);
+    }
+
+    [Fact]
+    public async Task TheCompleter_IsSetOnce_ASecondPersonIsRefused_TheSamePersonIsNotRewritten()
+    {
+        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 1, CompletedBy: UserB), CancellationToken.None);
+        var held = (await Writer().FindAsync(RunId, CancellationToken.None))!;
+
+        var other = () => Writer().UpdateProgressAsync(held, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 2, CompletedBy: UserA), CancellationToken.None);
+        await other.Should().ThrowAsync<InvalidOperationException>();
+
+        await Writer().UpdateProgressAsync(held, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 2, CompletedBy: UserB), CancellationToken.None);
+        _world.LastUpdate.Should().NotContainKey("sprk_completedbyid");
+    }
+
+    private static IpWizardRunProgress MalformedProgress(string because) => because switch
+    {
+        "an unknown status" => new IpWizardRunProgress(IpWizardRunStatus.Unknown, 0, null, false, 1),
+        "a created count above the members" => new IpWizardRunProgress(IpWizardRunStatus.Completing, 2, null, false, 1),
+        "a reason that is free text" => new IpWizardRunProgress(IpWizardRunStatus.Failed, 0, null, false, 1, "The office said no"),
+        "members that are not a JSON array" => new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, "{}", false, 1),
+        "an empty completer" => new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, false, 1, CompletedBy: Guid.Empty),
+        _ => throw new ArgumentOutOfRangeException(nameof(because)),
+    };
+
+    [Theory]
+    [InlineData("an unknown status")]
+    [InlineData("a created count above the members")]
+    [InlineData("a reason that is free text")]
+    [InlineData("members that are not a JSON array")]
+    [InlineData("an empty completer")]
+    public async Task MalformedProgress_IsRefused_NothingWritten(string because)
+    {
+        var progress = MalformedProgress(because);
+        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var before = _world.Snapshot();
+
+        var act = () => Writer().UpdateProgressAsync(run, progress, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>(because);
+        _world.Snapshot().Should().Equal(before);
+    }
+
+    // =====================================================================================
+    // Registry: the table is the writer's alone
+    // =====================================================================================
+
+    [Fact]
+    public void TheRegistry_RefusesEveryGenericWriteOfTheTable_AndMapsNothingOntoIt()
+    {
+        var rule = RecordTableRules.Get("sprk_ipwizardrun");
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.MappingApplies.Should().BeFalse();
+        rule.Kind.Should().Be(RecordTableKind.Child);
+        RecordRepairPassJob.ExcludedTables.Should().Contain("sprk_ipwizardrun");
+    }
+
+    // =====================================================================================
+    // Harness
+    // =====================================================================================
+
+    private static Entity RowFor(Guid family)
+    {
+        var e = new Entity("sprk_ipwizardrun", Guid.NewGuid())
+        {
+            ["sprk_runid"] = RunId.ToString("D"),
+            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", family),
+            ["sprk_basisrightid"] = new EntityReference("sprk_ipright", BasisId),
+            ["sprk_action"] = "paris-filing",
+            ["sprk_createdbyperson"] = new EntityReference("systemuser", UserA),
+            ["sprk_inputs"] = Inputs,
+            ["sprk_inputshash"] = IpWizardRunWriter.InputsHashOf(Inputs),
+            ["sprk_membercount"] = 1,
+            ["sprk_status"] = new OptionSetValue(100000000),
+        };
+        return e;
+    }
+
+    /// <summary>The application's Dataverse for the run table: rows as state, the run id key and the row version enforced.</summary>
+    private sealed class RunWorld
+    {
+        private readonly List<Entity> _rows = [];
+        private int _version = 1;
+
+        public RunWorld()
+        {
+            Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((QueryExpression q, CancellationToken _) =>
+                {
+                    Reads++;
+                    q.EntityName.Should().Be("sprk_ipwizardrun");
+                    var runId = (string)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_runid").Values.Single();
+                    var found = new EntityCollection();
+                    foreach (var r in _rows.Where(r => (string)r["sprk_runid"] == runId))
+                        found.Entities.Add(Copy(r));
+                    return found;
+                });
+            Entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Entity row, CancellationToken _) =>
+                {
+                    BeforeCreate?.Invoke();
+                    BeforeCreate = null;
+                    if (_rows.Any(r => (string)r["sprk_runid"] == (string)row["sprk_runid"]))
+                        throw new InvalidOperationException("A record with matching key values already exists (0x80060892).");
+                    Creates++;
+                    Put(Copy(row));
+                    return _rows[^1].Id;
+                });
+            Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    "sprk_ipwizardrun", It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    var row = _rows.Single(r => r.Id == id);
+                    if (row.RowVersion != version)
+                        throw new DBConcurrencyException("ConcurrencyVersionMismatch (0x80060882)");
+                    foreach (var (k, v) in fields)
+                        row[k] = v is DBNull ? null : v;
+                    row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    LastUpdate = new Dictionary<string, object>(fields);
+                    return Task.CompletedTask;
+                });
+        }
+
+        public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Strict);
+        public IReadOnlyList<Entity> Rows => _rows;
+        public int Reads { get; private set; }
+        public int Creates { get; private set; }
+        public Action? BeforeCreate { get; set; }
+        public Dictionary<string, object> LastUpdate { get; private set; } = [];
+
+        public void Put(Entity row)
+        {
+            if (row.Id == Guid.Empty)
+                row.Id = Guid.NewGuid();
+            row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _rows.Add(row);
+        }
+
+        /// <summary>Every row's columns as text, for "nothing was written".</summary>
+        public IReadOnlyList<string> Snapshot() =>
+            _rows.Select(r => r.RowVersion + "|" + string.Join(";", r.Attributes.OrderBy(a => a.Key, StringComparer.Ordinal).Select(a => a.Key + "=" + Text(a.Value)))).ToList();
+
+        private static string Text(object? v) => v switch
+        {
+            EntityReference r => r.LogicalName + ":" + r.Id,
+            OptionSetValue o => o.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            null => "null",
+            _ => JsonSerializer.Serialize(v),
+        };
+
+        private static Entity Copy(Entity source)
+        {
+            var e = new Entity(source.LogicalName, source.Id) { RowVersion = source.RowVersion };
+            foreach (var (k, v) in source.Attributes)
+                e[k] = v;
+            return e;
+        }
+    }
+
+    private sealed class ListLogger : ILogger<IpWizardRunWriter>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
+    }
+}

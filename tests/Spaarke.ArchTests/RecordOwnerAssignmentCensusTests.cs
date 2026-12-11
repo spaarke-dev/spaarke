@@ -72,6 +72,9 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-ip-module-r1 task 060: the right's renewal period rows. No server create exists yet; task 063's engine-output
         // path creates them through RecordCreationService, like the rows above.
         "sprk_iprenewal",
+        // spaarke-ip-module-r1 task 037b (b1): the family's wizard run rows, created only by IpWizardRunWriter as the application,
+        // owned through the resolver as the family's child (Routed below).
+        "sprk_ipwizardrun",
     };
 
     private enum Disposition
@@ -224,6 +227,9 @@ public class RecordOwnerAssignmentCensusTests
             + "a 409 rejection."),
         new CensusEntry("MessageAttachmentMaterializer.cs", "sprk_communicationattachment", 1, Disposition.Routed,
             "Chat attachment link row — content of the message, same owner as its document."),
+        new CensusEntry("IpWizardRunWriter.cs", "sprk_ipwizardrun", 1, Disposition.Routed,
+            "spaarke-ip-module-r1 task 037b (b1): a family wizard run row is the family's child (RecordOwnershipContext.ForChild: the basis "
+            + "right is a citation, the users are not parents); a refusal writes nothing (OwnerRefused)."),
         new CensusEntry("CommunicationParticipantIndexer.cs", "sprk_communicationparticipant", 1, Disposition.Routed,
             "Participant index rows name the people on a message — content of it (ContentOf); a refusal writes none "
             + "(best-effort index, self-heals next pass)."),

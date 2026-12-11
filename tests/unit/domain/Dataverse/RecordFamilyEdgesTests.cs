@@ -171,6 +171,8 @@ public class RecordFamilyEdgesTests
         // Task 046 shipped the family, right, link, inventor link, ownership, class and design item tables (their entries are gone).
         // task 060: the renewal table (created in spaarkedev1 at the owner's go; task 067 ships it to SpaarkeMaster).
         "sprk_iprenewal",
+        // task 037b (b1): the wizard run table (created in spaarkedev1 at the owner's go; task 067 ships it to SpaarkeMaster).
+        "sprk_ipwizardrun",
     };
 
     [Fact]

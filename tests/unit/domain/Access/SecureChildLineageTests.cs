@@ -727,6 +727,7 @@ public class SecureChildLineageTests
             ["sprk_iptrademarkclass"] = ExternalMarker.Never,
             ["sprk_ipdesignitem"] = ExternalMarker.Never,
             ["sprk_iprenewal"] = ExternalMarker.Never,
+            ["sprk_ipwizardrun"] = ExternalMarker.Never,
         };
 
         foreach (var table in SecureChildLineage.Children.Values)
@@ -774,7 +775,9 @@ public class SecureChildLineageTests
             // spaarke-ip-module-r1 task 050: the right's class rows and design item rows.
             "sprk_iptrademarkclass", "sprk_ipdesignitem",
             // spaarke-ip-module-r1 task 060: the right's renewal period rows.
-            "sprk_iprenewal");
+            "sprk_iprenewal",
+            // spaarke-ip-module-r1 task 037b (b1): the family's wizard run rows.
+            "sprk_ipwizardrun");
         SecureChildLineage.ExternalMarkerOf("sprk_affinity").Should().Be(ExternalMarker.Never);
         SecureChildLineage.ExternalMarkerOf("sprk_matter").Should().BeNull("a root declares no marker: its own flags decide it");
         SecureChildLineage.ExternalMarkerOf("sprk_unknown").Should().BeNull();

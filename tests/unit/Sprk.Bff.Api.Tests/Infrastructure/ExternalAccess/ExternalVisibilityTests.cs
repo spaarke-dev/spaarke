@@ -993,7 +993,9 @@ public sealed class ExternalVisibilityTests
             // task 050: the right's class rows and design item rows.
             "sprk_iptrademarkclass", "sprk_ipdesignitem",
             // task 060: the right's renewal period rows.
-            "sprk_iprenewal");
+            "sprk_iprenewal",
+            // task 037b (b1): the family's wizard run rows.
+            "sprk_ipwizardrun");
     }
 
     [Fact]

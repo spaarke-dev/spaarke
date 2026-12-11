@@ -31,6 +31,10 @@ public static class IpModule
         // no-engine default answers "no tasks" unless a host registers an engine first (TryAdd); task 062 owns the gateway.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFamilyWizardService>();
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.IIpEngineTasksPreview, Sprk.Bff.Api.Services.Ip.NoEngineTasksPreview>();
+        // Task 037b (b1): the one writer of the wizard run table (sprk_ipwizardrun), as the application. Scoped like the wizard service
+        // that will call it (b2). Justification (CLAUDE.md §11) in IpWizardRunWriter's remarks: no existing component holds a run, a
+        // family column cannot hold several runs, and without it uac-r2's 037b condition 1 (audit anchor, re-drive) cannot be met.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardRunWriter>();
 
         return services;
     }
