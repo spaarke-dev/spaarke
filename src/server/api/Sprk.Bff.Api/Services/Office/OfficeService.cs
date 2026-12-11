@@ -875,6 +875,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // Task 155e (F3): an attachments add's copy of its .eml's own filing, carried to the worker for the new children; null
             // for every other save, and for an add whose .eml has no filing or whose children are linked to no communication.
             Workers.Office.Messages.EmailFilingDecisionPayload? copiedEmlFiling = null;
+            // Task 161 (ISS-048, #3988): the owner the created document gets, for the regular container path's secure-owner check
+            // below; null for a version save (it creates no document).
+            Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution? createdDocumentOwner = null;
             if (!IsVersionSave(request))
             {
                 // Task 141 review: a named add's communication is the .eml row's own link, final even when it is none: no lookup
@@ -943,6 +946,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // the plan resolved for the DOCUMENT with that filing staged (the question the mirror asks later), not the pick's.
                 var filedOwner = emailSaveFiling?.FiledOwner;
                 var owner = filedOwner ?? documentOwner;
+                createdDocumentOwner = owner;
                 owningTeamId = owner.IsOwned ? owner.OwningTeamId : null;
                 createdByPersonId = owner.CreatedByPerson;
 
@@ -1078,7 +1082,37 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             }
             else
             {
-                (derivedContainerId, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                bool containerIsSecure;
+                (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+
+                // Task 161 (ISS-048, #3988; task 155f C2's rule on the regular path): the pick (D3), a Word document save, a
+                // standalone attachment kept on the pick, or a save with no record. The owner was resolved over the document's
+                // record AND its communication, so it can be secure through either one, while this container follows the pick
+                // (or the caller's business unit) alone. A SECURE owner is never placed in a container that is not a secure
+                // record's own: SPE permissions are additive-only, so that cannot be undone. Every answer here other than
+                // ResolvedSecure (a business-unit container, the configured default, the no-record fallbacks) refuses; a
+                // container the resolver cannot determine has already thrown and refused. Before any write; ids only. The owner
+                // is the one the created document gets (an attachments add, whose team may be the .eml's, never reaches here).
+                if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
+                {
+                    _logger.LogWarning(
+                        "Office save refused: the {ContentType} document has a secure owner (team {OwningTeamId}), and the "
+                        + "container for record {RecordId} (communication {CommunicationId}) is not a secure record's own; "
+                        + "nothing was saved.",
+                        request.ContentType, createdDocumentOwner.OwningTeamId, request.TargetEntity?.EntityId,
+                        emailCommunicationId);
+                    return new SaveResponse
+                    {
+                        Success = false,
+                        Error = new SaveError
+                        {
+                            Code = OfficeErrorCodes.DataverseError,
+                            Message = "This item has to be stored with a secure record, and where to store it could not be "
+                                      + "determined, so it was not saved.",
+                            Retryable = false,
+                        },
+                    };
+                }
             }
 
             // The request's METADATA for sprk_payload, never its content (task 060, #1084): the content's base64 made
