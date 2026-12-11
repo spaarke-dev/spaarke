@@ -87,6 +87,7 @@
     <trigger>If IP 034, 036 or 037 is not merged, STOP: blocked (cross-project dependency on spaarke-ip-module-r1).</trigger>
     <trigger>If the IP wizard cannot accept engine-originated requests, STOP and escalate.</trigger>
     <trigger>If the ownership split with IP 043 and 064 is unclear (see task 410), STOP and escalate.</trigger>
+    <trigger>IP owner change 2026-12-11 (notes/ip-contract-alignment.md section 14): member rights exist before their priority links (background job). If it is not settled how the engine avoids evaluating a member in that window (a links-pending marker in the facts, or evaluation from the job's completion), STOP and escalate; do not evaluate a member whose links may be missing.</trigger>
   </escalation>
 
   <justification>
