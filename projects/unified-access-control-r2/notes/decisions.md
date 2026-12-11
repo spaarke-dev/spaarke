@@ -1658,3 +1658,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - the server re-derives everything (no client-computed members); ownership through the resolver; no protected columns from the request;
   - an idempotency key; the Decision Record names the caller; must-fire tests; two passes.
 - **2026-12-11: onboarding 015 step 3b agreed.** The Access, Owner, Creator and BFF-owned communication column sets move from ParentLineage to a shared Spaarke.Dataverse/Invariants/RecordColumnSets.cs, as their own PR. Conditions: identical members and comparer, a pinning snapshot test, immutable sets, no other literal copies, nothing else moves.
+- **2026-12-11: correction for systemuser rights checks.** CheckGranteeNoAccessAsync is the contact form; it passes systemusers unchecked. For a systemuser (063f on-behalf-of, IP 037 approvers) use:
+  - CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync (Read);
+  - SecureShareNoAccessGuard.CheckRecordAndSecureParentsAsync on the governing roots (Walled or Unverifiable refuses);
+  - enabled, plus the stricter NotificationRecipientAccess external rule.
+
+  Prefer calling NotificationRecipientAccess.CheckAsync where it fits. A fault means status only or a refusal.
