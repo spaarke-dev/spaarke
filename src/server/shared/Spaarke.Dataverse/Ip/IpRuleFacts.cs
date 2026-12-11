@@ -62,10 +62,31 @@ public static class IpRuleFacts
 
     /// <summary>The inventor links a host's batch stages for a right or family, keyed by the right or family. Absent = none staged.</summary>
     public static readonly ReferenceFactKind<IpPartyTarget, IpInventorOrders> StagedInventorOrders = new("ip.staged-inventor-orders");
+
+    /// <summary>Task 029d: a stage row as the status core reads it (code, IP type, lifecycle, ST.27 state and stage).</summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpStageFacts>> StageStatus = new("ip.stage-status");
+
+    /// <summary>Task 029d: a closed-reason row as the status core reads it.</summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpClosedReasonFacts>> ClosedReason = new("ip.closed-reason");
+
+    /// <summary>
+    /// Task 029d (uac-r2 ruling, design-4043 §7 (a)): the import batch's release state, keyed by the batch id of the
+    /// <see cref="Invariants.InvariantPrincipal.Migration"/> principal. The import host supplies it; the BFF never loads it.
+    /// </summary>
+    public static readonly ReferenceFactKind<Guid, IpImportBatchState> ImportBatch = new("ip.import-batch");
 }
 
 /// <summary>A right's IP type (<c>sprk_iptype</c>); <c>null</c> when the right was read but has none readable.</summary>
 public sealed record IpRightIpType(long? IpType);
+
+/// <summary>A stage row (<c>sprk_ipstage_ref</c>): the part the status core needs.</summary>
+public sealed record IpStageFacts(Guid Id, string Code, long IpType, long Lifecycle, long? St27State, long? St27Stage);
+
+/// <summary>A closed-reason row (<c>sprk_ipclosedreason_ref</c>): the part the status core and the Decision question need.</summary>
+public sealed record IpClosedReasonFacts(Guid Id, string Code, bool NonRoutine, long? St27State, bool ContinuedInLaterFilings);
+
+/// <summary>An import batch's state: whether it is Released (only a Released batch may land closed rights).</summary>
+public sealed record IpImportBatchState(bool Released);
 
 /// <summary>A link type as the link rule reads it: its code and its applicable right IP types (<c>null</c> when not readable).</summary>
 public sealed record IpLinkTypeFacts(string? Code, IReadOnlyList<long>? Applicable);

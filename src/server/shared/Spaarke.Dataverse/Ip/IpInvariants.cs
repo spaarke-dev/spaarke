@@ -6,7 +6,8 @@ namespace Spaarke.Dataverse.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 task 029 (DEF-24, #4043): the IP invariants in registry shape (contract §2.4), listed in
 /// <c>RecordCreationService</c> pipeline order: per table, every derivation before every check (§2.3). Task 029a adds the numbering
-/// pair; slices 029b to 029d add the family, identity, classification, link, party and status cores; 029e registers the list in
+/// pair; slices 029b to 029d add the family, identity, classification, link, party and status cores (029d's status derivation
+/// carries the import's closed-on-landing rule); 029e registers the list in
 /// onboarding's <c>IRecordInvariantRegistry</c>. <c>IpRuleCoreGuardTests</c> pins the order.
 /// </summary>
 public static class IpInvariants
@@ -18,6 +19,7 @@ public static class IpInvariants
         new(IpNumbering.FamilyTable, 100, IpNumberCollisionCheck.Instance),
         new(IpNumbering.RightTable, 100, IpReferenceNumberDerivation.Instance),
         new(IpNumbering.RightTable, 200, IpIdentityDerivation.Instance),
+        new(IpNumbering.RightTable, 300, IpStatusDerivation.Instance),
         new(IpNumbering.RightTable, 100, IpNumberCollisionCheck.Instance),
         new(IpNumbering.RightTable, 200, IpFamilyRequiredCheck.Instance),
         new(IpNumbering.RightTable, 300, IpClassificationCheck.Instance),

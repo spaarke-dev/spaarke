@@ -1,3 +1,4 @@
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 
@@ -11,9 +12,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpErrorCodes.ClosedReasonWithoutClose"/>) and a stage of another IP type (<see cref="IpErrorCodes.StageIpTypeMismatch"/>).
 /// </summary>
 /// <remarks>
-/// <para><b>Two entry points, one decision.</b> <see cref="Evaluate"/> is the PURE core: the parsed stage and closed reason in, the
-/// derived columns or the first refusal out. <see cref="ResolveAsync"/> reads the stage and closed reason the row names through the
-/// reader it is given and calls it; <see cref="CheckAsync"/> wraps that as the caller-independent write-path core
+/// <para><b>Two entry points, one decision.</b> The PURE core is the shared one (task 029d: <c>IpStatus</c> in
+/// <c>Spaarke.Dataverse.Ip</c>, which onboarding's import runs too): the parsed stage and closed reason in, the derived columns or
+/// the first refusal out. <see cref="ResolveAsync"/> reads the stage and closed reason the row names through the reader it is
+/// given (<see cref="IpRuleFactLoaders"/>, in the order they were read before the move) and runs it; <see cref="CheckAsync"/> wraps that as the caller-independent write-path core
 /// (<see cref="IpRuleRow"/>): the create path runs it through <see cref="Rule"/> and the typed key-field change runs it on the stored
 /// row (<see cref="IpKeyFieldChange"/>); the typed stage change (<see cref="IpStageChange"/>) calls <see cref="ResolveAsync"/>.</para>
 /// <para><b>Where the status is written.</b> On create, the derived columns are added to the row (<see cref="PreWriteResult.Add"/>).
@@ -26,37 +28,37 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Non-routine closes go through the stage change only (task 023 criterion 4, owner option a).</b> A close for a
 /// non-routine reason (<see cref="IpClosedReason.NonRoutine"/>) must be recorded as a Decision Record entry in the same operation:
 /// the typed stage change writes both in one writer transaction; the create refuses it (<see cref="NonRoutineCloseRefusal"/>, 400
-/// <see cref="IpErrorCodes.NonRoutineCloseNeedsStageChange"/>), so no route writes such a close without its decision. A historic
-/// import of an abandoned right creates the right open, then closes it through the stage route (the import contract,
-/// <c>notes/task-023-notes.md</c>).</para>
+/// <see cref="IpErrorCodes.NonRoutineCloseNeedsStageChange"/>), so no route writes such a close without its decision. Task 029d:
+/// onboarding's import is the one writer that may land a right closed without a Decision (owner 2026-12-10, uac-r2 ruling): only as a
+/// Released batch's own landed row, under the Migration principal, through the shared registry form (<c>IpStatusDerivation</c>). No
+/// BFF path takes that branch; landing columns are writer-only here and never read (<c>IpLandingColumnGuardTests</c>).</para>
 /// <para>ADR-010: a static class; no DI registration. ADR-015: nothing here logs; a refusal names codes, never a title or a number.</para>
 /// </remarks>
 internal static class IpStatusRules
 {
     /// <summary>The right's closed-reason lookup.</summary>
-    internal const string ClosedReasonColumn = "sprk_closedreasonid";
+    internal const string ClosedReasonColumn = IpStatus.ClosedReasonColumn;
 
     /// <summary>The right's lifecycle (<c>sprk_iplifecycle</c>): derived from the stage, never written directly.</summary>
-    internal const string LifecycleColumn = "sprk_lifecycle";
+    internal const string LifecycleColumn = IpStatus.LifecycleColumn;
 
     /// <summary>The right's ST.27 state (<c>sprk_ipst27state</c>): from the stage; for a Closed right from the closed reason.</summary>
-    internal const string St27StateColumn = "sprk_st27state";
+    internal const string St27StateColumn = IpStatus.St27StateColumn;
 
     /// <summary>The right's ST.27 stage (<c>sprk_ipst27stage</c>): from the stage row.</summary>
-    internal const string St27StageColumn = "sprk_st27stage";
+    internal const string St27StageColumn = IpStatus.St27StageColumn;
 
     /// <summary>The closed-reason table.</summary>
-    internal const string ClosedReasonTable = "sprk_ipclosedreason_ref";
+    internal const string ClosedReasonTable = IpStatus.ClosedReasonTable;
 
     /// <summary>The lifecycle option of a Closed stage (global choice <c>sprk_iplifecycle</c>: Planned, Pending, In force, Closed).</summary>
-    internal const long ClosedLifecycle = 659490003;
+    internal const long ClosedLifecycle = IpStatus.ClosedLifecycle;
 
     /// <summary>The stage code that stamps the filing-plan approval (design §5.5.6, Helios review R-04).</summary>
     internal const string ApprovedToFileStageCode = "APPROVED_TO_FILE";
 
     /// <summary>The columns this rule derives and writes: never written by a generic writer, and never by the key-field change.</summary>
-    internal static readonly IReadOnlySet<string> DerivedColumns =
-        new HashSet<string>([LifecycleColumn, St27StateColumn, St27StageColumn], StringComparer.OrdinalIgnoreCase);
+    internal static readonly IReadOnlySet<string> DerivedColumns = IpStatus.DerivedColumns;
 
     /// <summary>The create path's pre-write rule over <see cref="CheckAsync"/>.</summary>
     internal static readonly PreWriteRule Rule = IpRuleRow.Rule(
@@ -80,87 +82,10 @@ internal static class IpStatusRules
     internal sealed record Derived(long Lifecycle, long? St27State, long? St27Stage)
     {
         /// <summary>The derived columns as a pre-write result's added columns (a choice value as its number, a missing ST.27 value as a clear).</summary>
-        internal IReadOnlyDictionary<string, object?> AsColumns() => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
-        {
-            [LifecycleColumn] = Lifecycle,
-            [St27StateColumn] = St27State,
-            [St27StageColumn] = St27Stage,
-        };
+        internal IReadOnlyDictionary<string, object?> AsColumns() => new IpStatusValues(Lifecycle, St27State, St27Stage).ToColumns();
 
         /// <summary>Whether the derived lifecycle is Closed.</summary>
-        internal bool IsClosed => Lifecycle == ClosedLifecycle;
-    }
-
-    /// <summary>What <see cref="Evaluate"/> decides on.</summary>
-    /// <param name="Stage">The right's stage; <c>null</c> when it names none.</param>
-    /// <param name="ClosedReason">The right's closed reason; <c>null</c> when it names none, or when it was not read (a stage that does not close).</param>
-    /// <param name="ClosedReasonNamed">Whether the right names a closed reason.</param>
-    /// <param name="RightIpType">The right's IP type (<c>sprk_iptype</c>); <c>null</c> when it names none.</param>
-    /// <param name="LifecycleNamed">Whether the row names the lifecycle (a value or a clear).</param>
-    /// <param name="NamedLifecycle">The lifecycle the row names, when it is a number.</param>
-    internal sealed record Input(
-        IpStage? Stage, IpClosedReason? ClosedReason, bool ClosedReasonNamed, long? RightIpType, bool LifecycleNamed, long? NamedLifecycle);
-
-    /// <summary>
-    /// The derived columns of <paramref name="input"/>, or the first refusal. Pure: reads nothing. A right with no stage has no status:
-    /// it derives nothing (forms and wizards always send a stage, task 042; the right is then a right with no lifecycle).
-    /// </summary>
-    internal static (IpClassificationRules.Finding? Finding, Derived? Derived) Evaluate(Input input)
-    {
-        ArgumentNullException.ThrowIfNull(input);
-        if (input.Stage is null)
-        {
-            if (input.LifecycleNamed)
-            {
-                return (new IpClassificationRules.Finding(IpErrorCodes.LifecycleWrittenDirectly,
-                    "the lifecycle follows the stage and is never written directly, and this right names no stage"), null);
-            }
-
-            return input.ClosedReasonNamed
-                ? (new IpClassificationRules.Finding(IpErrorCodes.ClosedReasonWithoutClose,
-                    "a closed reason belongs to a closing stage, and this right names no stage"), null)
-                : (null, null);
-        }
-
-        var stage = input.Stage;
-        if (input.RightIpType != stage.IpType)
-        {
-            return (new IpClassificationRules.Finding(IpErrorCodes.StageIpTypeMismatch,
-                $"stage {stage.Code} is for a different IP type than this right's"), null);
-        }
-
-        if (input.LifecycleNamed && input.NamedLifecycle != stage.Lifecycle)
-        {
-            return (new IpClassificationRules.Finding(IpErrorCodes.LifecycleWrittenDirectly,
-                $"the lifecycle follows the stage and is never written directly; stage {stage.Code} gives a different one"), null);
-        }
-
-        if (stage.Lifecycle != ClosedLifecycle)
-        {
-            return input.ClosedReasonNamed
-                ? (new IpClassificationRules.Finding(IpErrorCodes.ClosedReasonWithoutClose,
-                    $"stage {stage.Code} does not close the right, so it takes no closed reason"), null)
-                : (null, new Derived(stage.Lifecycle, stage.St27State, stage.St27Stage));
-        }
-
-        if (!input.ClosedReasonNamed)
-        {
-            return (new IpClassificationRules.Finding(IpErrorCodes.CloseWithoutReason,
-                $"stage {stage.Code} closes the right, which needs a closed reason"), null);
-        }
-
-        if (input.ClosedReason is null)
-        {
-            return (new IpClassificationRules.Finding(IpErrorCodes.CheckFailed,
-                "the right's closed reason could not be read, so its status could not be decided", Undecided: true), null);
-        }
-
-        // The ST.27 state of a Closed right is the closed reason's (design §5.5.5): one Closed stage cannot tell a restorable right
-        // from a terminated one. The ST.27 stage stays the Closed stage's.
-        return input.ClosedReason.St27State is { } state
-            ? (null, new Derived(stage.Lifecycle, state, stage.St27Stage))
-            : (new IpClassificationRules.Finding(IpErrorCodes.CheckFailed,
-                $"closed reason {input.ClosedReason.Code} has no ST.27 state, so the right's status could not be decided", Undecided: true), null);
+        internal bool IsClosed => new IpStatusValues(Lifecycle, St27State, St27Stage).IsClosed;
     }
 
     // =====================================================================================
@@ -192,9 +117,6 @@ internal static class IpStatusRules
     /// <summary>What <see cref="ResolveAsync"/> came to: a refusal, or the derived columns with the rows they came from.</summary>
     internal sealed record Resolution(PreWriteRefusal? Refusal, Derived? Derived, IpStage? Stage, IpClosedReason? ClosedReason);
 
-    /// <summary>A stand-in closed reason: lets the cheap rules decide before the closed reason is read.</summary>
-    private static readonly IpClosedReason CheapRulesProbe = new(Guid.Empty, "probe", false, 0, false);
-
     private static readonly string[] StageColumns = ["sprk_code", "sprk_iptype", LifecycleColumn, St27StateColumn, St27StageColumn];
     private static readonly string[] ClosedReasonColumns = ["sprk_code", "sprk_nonroutine", St27StateColumn, "sprk_continuedinlaterfilings"];
 
@@ -208,36 +130,16 @@ internal static class IpStatusRules
         if (!string.Equals(row.Table, IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
             return new Resolution(null, null, null, null);
 
-        var reasonId = row.Lookup(ClosedReasonColumn);
-        var lifecycleNamed = row.Names(LifecycleColumn);
-        var named = row.Number(LifecycleColumn);
+        // Task 029d: the shared core (IpStatus.Plan) decides: the stage, then (for a closing stage whose cheap rules pass) the closed
+        // reason, read as the caller in that order.
+        var input = new IpStatusRow(row.Lookup(IpClassificationRules.StageColumn), row.Lookup(ClosedReasonColumn),
+            row.Number(IpIdentity.IpTypeColumn), row.Names(LifecycleColumn), row.Number(LifecycleColumn));
+        var step = await new IpRuleFactLoaders(read, null).RunAsync(refs => IpStatus.Plan(input, refs), ct).ConfigureAwait(false);
+        if (step is not IpRuleStep.Status { Outcome: var outcome })
+            throw new InvalidOperationException($"The IP status core ended at {step.GetType().Name}, not at a status.");
 
-        IpStage? stage = null;
-        if (row.Lookup(IpClassificationRules.StageColumn) is { } stageId)
-        {
-            var stageRead = await ReadStageAsync(read, stageId, ct).ConfigureAwait(false);
-            if (Unavailable(stageRead.State, "the right's stage") is { } stageRefusal)
-                return new Resolution(stageRefusal, null, null, null);
-            stage = stageRead.Value;
-        }
-
-        IpClosedReason? reason = null;
-        if (stage is { Lifecycle: ClosedLifecycle } && reasonId is { } namedReason
-            && Evaluate(new Input(stage, CheapRulesProbe, true, row.Number(IpIdentity.IpTypeColumn), lifecycleNamed, named)).Finding is null)
-        {
-            // The cheap rules (IP type, lifecycle) passed with a stand-in reason: only now is the closed reason read.
-            var reasonRead = await ReadClosedReasonAsync(read, namedReason, ct).ConfigureAwait(false);
-            if (Unavailable(reasonRead.State, "the right's closed reason") is { } reasonRefusal)
-                return new Resolution(reasonRefusal, null, stage, null);
-            reason = reasonRead.Value;
-        }
-
-        var (finding, derived) = Evaluate(new Input(stage, reason, reasonId is not null, row.Number(IpIdentity.IpTypeColumn), lifecycleNamed, named));
-        return finding is null
-            ? new Resolution(null, derived, stage, reason)
-            : new Resolution(finding.Undecided
-                ? PreWriteRefusal.Undecided(finding.Code, finding.Detail)
-                : PreWriteRefusal.Refused(finding.Code, finding.Detail), null, stage, reason);
+        return new Resolution(IpRuleFactLoaders.ToRefusal(outcome.Finding), FromShared(outcome.Derived),
+            FromShared(outcome.Stage), FromShared(outcome.ClosedReason));
     }
 
     /// <summary>
@@ -265,7 +167,7 @@ internal static class IpStatusRules
     /// Record" instead. Never names the reason's number or a title (ADR-015).
     /// </summary>
     internal static PreWriteRefusal? NonRoutineCloseRefusal(Resolution resolution) =>
-        resolution.Derived is { IsClosed: true } && resolution.ClosedReason is { NonRoutine: true }
+        new IpStatusOutcome(null, ToShared(resolution.Derived), null, ToShared(resolution.ClosedReason)).IsNonRoutineClose
             ? PreWriteRefusal.Refused(IpErrorCodes.NonRoutineCloseNeedsStageChange,
                 "a right cannot be created already closed for this reason, because the close must be recorded as a Decision: "
                 + "create the right open, then close it through PATCH /api/ip/rights/{id}/stage, which records the Decision")
@@ -307,11 +209,27 @@ internal static class IpStatusRules
             : IpRecordRead<IpClosedReason>.Unreadable;
     }
 
-    /// <summary>The refusal for a record that was not read: <c>null</c> when it was read.</summary>
-    private static PreWriteRefusal? Unavailable(IpRuleRow.ReadState state, string what) => state switch
-    {
-        IpRuleRow.ReadState.Read => null,
-        IpRuleRow.ReadState.Missing => PreWriteRefusal.NotFound(),
-        _ => PreWriteRefusal.Undecided(IpErrorCodes.CheckFailed, $"{what} could not be read, so its status could not be decided"),
-    };
+    // =====================================================================================
+    // The shared core's records (task 029d): the BFF keeps its names, so its callers and tests are unchanged
+    // =====================================================================================
+
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(stage))]
+    internal static IpStageFacts? ToShared(IpStage? stage) =>
+        stage is null ? null : new(stage.Id, stage.Code, stage.IpType, stage.Lifecycle, stage.St27State, stage.St27Stage);
+
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(reason))]
+    internal static IpClosedReasonFacts? ToShared(IpClosedReason? reason) =>
+        reason is null ? null : new(reason.Id, reason.Code, reason.NonRoutine, reason.St27State, reason.ContinuedInLaterFilings);
+
+    private static IpStatusValues? ToShared(Derived? derived) =>
+        derived is null ? null : new(derived.Lifecycle, derived.St27State, derived.St27Stage);
+
+    private static IpStage? FromShared(IpStageFacts? stage) =>
+        stage is null ? null : new(stage.Id, stage.Code, stage.IpType, stage.Lifecycle, stage.St27State, stage.St27Stage);
+
+    private static IpClosedReason? FromShared(IpClosedReasonFacts? reason) =>
+        reason is null ? null : new(reason.Id, reason.Code, reason.NonRoutine, reason.St27State, reason.ContinuedInLaterFilings);
+
+    private static Derived? FromShared(IpStatusValues? derived) =>
+        derived is null ? null : new(derived.Lifecycle, derived.St27State, derived.St27Stage);
 }

@@ -1,3 +1,4 @@
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
@@ -28,6 +29,10 @@ namespace Sprk.Bff.Api.Services.RecordCreation;
 /// create through the write path is refused with <see cref="IpErrorCodes.ReferenceRowProtected"/>, and every column a firm may
 /// not change is fixed after create (a firm may rename, hide or re-suffix a filing type only). Repair never touches them
 /// (<c>RecordCreationService.NotCreatedHereTables</c>).</para>
+/// <para><b>Landing columns (task 029d; uac-r2 ruling, design-4043 §7 (c) and (d)).</b> Onboarding's landing columns
+/// (<see cref="IpLanding.Columns"/>: the import batch, source system, source id, source etag and source as-of) are the import
+/// writer's alone: they are <see cref="RecordTableRule.WriterOnlyColumns"/> and mapping-protected on every IP record table here, so
+/// no user request body and no mapping sets them, and nothing on the user path reads them (<c>IpLandingColumnGuardTests</c>).</para>
 /// <para><b>System principals (owner 2026-12-08).</b> Every IP table carries pre-write rules, so a system-principal create is
 /// refused (<c>record_creation.system_principal_unsupported</c>): every BFF create of an IP row in R1 is a user request.
 /// Onboarding's bulk path calls the same caller-independent cores (<see cref="IpRuleRow"/>).</para>
@@ -53,6 +58,9 @@ internal static partial class RecordTableRules
         // A right's trio is writer-only; a family's number may be typed at create (see the family entry).
         string[] referenceNumber = ["sprk_referencenumber", "sprk_referencenumbernorm", "sprk_referencenumberalias"];
 
+        // Task 029d (uac-r2 ruling, design-4043 §7 (d)): the landing columns are the import writer's on every IP record table.
+        IReadOnlyList<string> landing = IpLanding.Columns;
+
         // Task 030 (uac-r2 conditions §3a): the family is a secure ROOT (SecureChildLineage.NonGrantRoots). Its secure flag and
         // access columns are Spaarke's: refused in a caller's create (walls are task 031's typed writer) and never mapped; a
         // root's kind refuses them to the generic update writers (ParentLineage.SecureRootColumns); field-secured in Dataverse
@@ -64,8 +72,8 @@ internal static partial class RecordTableRules
             TableServerOwnedColumns = Columns([.. SecureRootAccessColumns]),
             // Task 024 (FR-15): a user may type the family's number when creating it (it must be unique: the key refuses a held
             // one), so the display number is fixed after create instead of writer-only; its key copy and the alias stay the server's.
-            WriterOnlyColumns = Columns([IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn]),
-            MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns]),
+            WriterOnlyColumns = Columns([IpReferenceNumberAllocator.NormColumn, IpReferenceNumberAllocator.AliasColumn, .. landing]),
+            MappingProtectedColumns = Columns(["ownerid", .. referenceNumber, .. SecureRootAccessColumns, .. landing]),
             FixedAfterCreateColumns = Columns([IpIdentity.IpTypeColumn, IpReferenceNumberAllocator.NumberColumn]),
             PreWriteRules = [IpReferenceNumberAllocator.Rule],
         };
@@ -91,9 +99,12 @@ internal static partial class RecordTableRules
             // FR-14 (task 023): the lifecycle and the ST.27 state and stage are derived from the stage, never written directly.
             // Task 035 (FR-13, FR-20): the list of local fields is the server's alone (IpFieldOwnership): a caller's create or update
             // never sets or clears it, and a mapping rule never targets it; a user's edit adds to it and a confirmed push removes from it.
-            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn]),
+            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing]),
             MappingProtectedColumns = Columns(
-                [.. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn]),
+            [
+                .. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
+                .. landing,
+            ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
             // change only through the typed key-field change. The create takes them all.
@@ -115,7 +126,8 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
             // Task 025: the normalised outside number is the BFF's (a caller's value is replaced, as on the right's derived identity columns).
-            MappingProtectedColumns = Columns(familyStamp, IpLinkRules.OutsideNumberNormColumn),
+            WriterOnlyColumns = Columns([.. landing]),
+            MappingProtectedColumns = Columns([familyStamp, IpLinkRules.OutsideNumberNormColumn, .. landing]),
             // Task 025 (owner 2026-12-08, E1): the columns the link rules decide on are set at create and refused to every generic update, so
             // a stored link is never moved, retyped or re-targeted without them; a typed change runs the rules (DEF-8).
             FixedAfterCreateColumns = Columns([familyStamp, .. IpLinkRules.RuleColumns]),
@@ -123,7 +135,14 @@ internal static partial class RecordTableRules
             // Task 025: a link is removed only by the typed route, which keeps the links a filing type requires (IpLinkChange).
             GenericDeleteOnlyRefused = true,
         };
-        yield return new RecordTableRule { Table = "sprk_ipinventor", Kind = RecordTableKind.Child, PreWriteRules = [IpPartyRules.Rule] };
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipinventor",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns([.. landing]),
+            MappingProtectedColumns = Columns([.. landing]),
+            PreWriteRules = [IpPartyRules.Rule],
+        };
 
         // A row on the family copies the family (CoreCopyColumns); a row on a right takes its right's family (one hop). The family
         // lookup is fixed after create: a moved row would keep the old family's stamp, since nothing is filed under the row to
@@ -133,7 +152,8 @@ internal static partial class RecordTableRules
             Table = "sprk_ipinventorlink",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
-            MappingProtectedColumns = Columns(familyStamp),
+            WriterOnlyColumns = Columns([.. landing]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing]),
             // Task 035 (DEF-6, owner's E1 pattern): the columns the party rules decide on (the target, the order, the share) and the
             // inherited flag are set at create and refused to every generic update; the typed party change (IpPartyChange) changes
             // them and runs the rules on the row as it will be. A row is never moved to another right or family: it is deleted and
@@ -146,7 +166,8 @@ internal static partial class RecordTableRules
             Table = "sprk_ipownership",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
-            MappingProtectedColumns = Columns(familyStamp),
+            WriterOnlyColumns = Columns([.. landing]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing]),
             FixedAfterCreateColumns = Columns([familyStamp, .. IpPartyRules.OwnershipRuleColumns, IpFieldOwnership.InheritedFromFamilyColumn]),
             PreWriteRules = [IpPartyRules.Rule],
         };
