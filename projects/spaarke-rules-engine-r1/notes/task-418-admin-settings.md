@@ -95,13 +95,15 @@ deviations, the gates, and what tasks 700 / 701 and the reviewer must do.
 - **`ruleApplicability.entries` semantics.** The schema says a bulk disable "never reaches a Mandatory rule (service check, 400)" and "most specific
   scope wins (the precedence table of Helios review R14 is task 418's acceptance test)". The notes do not decide whether a bulk entry that covers
   Mandatory rules is a 400 or is applied minus the Mandatory rules, and nothing in the engine applies applicability, profile or kill switches yet.
-  The validator does not refuse bulk entries. Owner / later task.
+  The validator does not refuse bulk entries. Owner / later task. **Decided in the pass 1 fixes: 400** (see below).
 - **Engine-time application** of profile, applicability, kill switches, reminders suppression, severity overrides: not built (only gates are wired).
 - **Remaining schema "service checks"** not built: `pinnedRelease` exists, field allow-list (task 404), `severityOverrides` registry, recordScope client resolve.
 - **A new release is not re-checked against the settings in force** (a later release could make an excluded rule Mandatory). The engine-time
   application must ignore an exclusion of a Mandatory rule.
 - **Interactive path** (`InteractiveRulesService`) still records `"none"` and applies no gate overrides; it now shares the job's index (no thrash).
+  **Pass 1 fixes:** it now records the version in force; gate overrides are still not applied there (known limit).
 - **By-version report route** (`RulesProvenanceEndpoints.cs`, 419): its ledger text says 418 adds the marker; not in this brief, not added.
+  **Pass 1 fixes:** added.
 
 ## Tasks 700 / 701
 
@@ -145,3 +147,104 @@ new `RulesAdminEndpoints.cs`); a count conflict with parallel branches at merge 
 - **CVE:** `dotnet list package --vulnerable --include-transitive` for Sprk.Bff.Api: no vulnerable packages.
 - **Placement:** BFF, per the design's placement section and `.claude/constraints/bff-extensions.md` (admin surface of an existing BFF module; no
   new package, no new hosted service).
+
+## uac-r2 pass 1 fixes (2026-12-11)
+
+Base: `b0e40afb02` merged with `work/spaarke-rules-engine-r1` (`d74dc9abc8`: 413a-2's `sprk_rulesimulation` registry entry, ChangeSetStore and
+the notes; no conflicts). Item by item:
+
+1. **Role depth: HELD for the owner, unchanged here** (the role config and the Organization/Basic text above are as they were). Done regardless
+   of the answer: `("sprk_rulesimulation", "prvReadsprk_RuleSimulation")` is in `SecureBuRoleDepthAssertion.RestrictedContentPrivileges`.
+   The pin test `RestrictedContentPrivileges_CoverTheFiveHardDenyTables_UnderTheirLiveNames` required the depth list to equal the resolver's
+   hard-deny tables exactly; it now names six privileges and requires the hard-deny tables plus `sprk_rulesimulation` (the one entry outside
+   them). **For the owner:** the census grades a depth-list Read like a hard-deny table's, so if the answer is Organization the census will
+   report the Docketing administrator role; with Basic it does not. **K8:** after the merge `sprk_rulesimulation` is NOT in
+   `RecordOwnershipResolver.RestrictedContentTableSet` (sprk_storedfile, sprk_procedureassignment, sprk_ruleset, sprk_policy,
+   sprk_policyversion). 413a-2b (`68762758b9`, branch `...-t413a2b`, not merged here) does not add it there either: it adds a separate
+   `RulesChangeSetTableSet` [sprk_rulesimulation, sprk_storedfile] and says in its comment that `sprk_rulesimulation` "is not a hard-deny table".
+   So K8 as worded does not hold on either branch; the depth list carries the table on its own entry instead.
+2. **Generic writers.** `sprk_rulesimulation` stays CreatedOnlyByItsWriter. `sprk_policy` {`sprk_currentversion`, `sprk_policycode`,
+   `sprk_domain`} and `sprk_policyversion` {`sprk_rulebody`, `sprk_inforcefrom`, `sprk_inforceto`, `sprk_versionnumber`, `sprk_ruletype`,
+   `sprk_policy`} are `WriterOnlyColumns`, with `GenericCreateOnlyRefused` (the `sprk_playbookrun` / DEF-061 precedent) and both tables in
+   `RecordCreationService.NotCreatedHereTables` (Repair and the repair pass skip them, as when they were unregistered).
+   **Not the whole tables.** No generic path writes either table (grep proof below), so whole-table was tried first; the full ArchTests
+   then failed `FeatureRolePrivilegeGuardTests` "native write hardening": a CreatedOnlyByItsWriter table admits no person-role write, and the
+   role files give **Spaarke Billing Administrator** Create/Write (Basic) and **Spaarke Ontology Administrator** Create/Write/Delete (Deep) on
+   both tables, because `RuleSetService`, `ProcedureAssignmentService` and the ontology admin services write them AS the person. Whole-table
+   would mean taking those privileges away (or baselining them), which is not this task's call, so the brief's column set is used. Known
+   limit: a generic **delete** of a policy or version, and a generic update of its other columns (`sprk_name`, description), are not refused.
+   Grep proof (BFF `src/`) that no ontology or billing writer uses the generic paths:
+   - Writers of the two tables are typed: `DocketingSettingsService`/`DocketingSettingsStore`, `RuleSetService`, `ProcedureAssignmentService`,
+     `OntologyAdminAuthoringService`/`OntologyAdminClassificationService`/`OntologyAdminRulesService` (run-as-user POSTs). None of these files
+     references `RecordCreationService`, `UpdateRecordActionCore`, `DataverseUpdateHandler`, `OwnedChildWrite`, `ChildRecordEndpoints` or
+     `IFieldMappingDataverseService`, and none asks `RefuseAppOnlyWrite` / `RefuseWriterOnlyColumns`, so the column refusal does not reach them.
+   - `ChildRecordEndpoints.RefileTables` = todo, memo, invoice, reportcard, analysis; the client's `BFF_CHILD_CREATE_TABLES` has no policy table.
+   - `config/*.json` hits for the two tables are role privilege files only; the H12b / control-plane seeders run outside the BFF.
+   - `RecordCreationService` refused a table with no registry entry, so the generic create of both was already refused; it still is.
+   The chat create tool now refuses the two tables with its own words ("written only from their administration pages"), not the signal
+   wording. Must-fire tests (new): `PolicyRuleColumnsWriterOnlyTests` (every column x 4 key forms x 3 identities; Update Record node set,
+   cleared and as a lookup bind; output mapping typed, text and clear; must-not-fire `sprk_name` and other tables; registry; Repair skips) and
+   `SecureChildOwnershipAiToolTests.PolicyRuleColumns` (chat update at validation and on execute; child-records update core; must-not-fire).
+   Create pipeline: both tables added to `RecordCreationServicePipelineSeamTests.WriterOnlyCreates` (caller Web API, caller mapped, system).
+3. **Concurrent apply.** `ApplyAsync` moves the pointer FIRST (the conditional write on the policy row read), then stamps the proposal's
+   `sprk_inforcefrom` and the replaced version's `sprk_inforceto`. A concurrency fault returns 409 `ConcurrentChange` with nothing written; the
+   undo is gone. The stale check also refuses when the version in force is above 1 and has no `sprk_inforcefrom` (an apply that moved the
+   pointer and stopped before its stamps): every later apply is 409 until the stamp is repaired (fail closed; known limit, no repair path).
+   Tests: `A_concurrent_change_of_the_policy_is_409_and_writes_nothing` (the refused pointer move is the only write attempted),
+   `Of_two_concurrent_applies_the_loser_writes_nothing_and_the_winners_stamps_survive` (replaces the undo test: the winner's apply runs inside
+   the loser's conditional write), `A_later_version_in_force_without_its_in_force_stamp_refuses_every_apply`.
+4. **Cycle override.** `outcomeType: CreateEvent` governs CreateTask AND RaiseRenewal (`DocketingRunSettingsLoader.IntentKindsOf`); an unknown
+   outcome type governs nothing and the settings are unreadable, as before. A watch's lapse Action is a `CreateTaskIntent`
+   (`WatchEvaluator.cs:144`, EventKind SystemAction, gate Auto), so it was already governed by CreateEvent; the cycle's renewal
+   (`CycleScheduleEvaluator.cs:93`, `RaiseRenewalIntent`) was not. Test:
+   `A_CreateEvent_override_governs_the_rules_Tasks_and_Actions_and_a_cycles_renewal`.
+5. **Report route.** `/api/rules/reports/by-version` now carries `RequireDocketingAdministrator()` after `RequireAuthorization("SystemAdmin")`.
+   Must-fire: `ProvenanceAuthTests.Report_AdministratorWithoutTheDocketingPrivilege_IsForbidden` (403 `not_docketing_admin`, privilege asked,
+   nothing read) and `Report_APrivilegeFault_IsForbiddenAsASystemFailure`; the source test pins the order. Route ledger text updated.
+6. **Owner refusal** is 409 `owner_unresolved` (the code returned 500; the census text said 403); the census text for both entries now says 409.
+7. **Created-on test:** `A_proposal_made_before_another_proposal_was_applied_is_stale_by_its_creation_time` (propose v2 and v3, apply v2, v3 is 409).
+- **K2:** a policy with versions above 1 and no pointer reads as Unavailable (`pointer-missing-with-later-versions`) and is never reseeded
+  (`A_policy_with_later_versions_and_no_pointer_is_unavailable_and_is_never_reseeded`).
+- **K5:** the preview row counts only when `createdby` is the BFF application user (`GetCurrentIdentityIdAsync`) and `createdonbehalfby` is
+  empty; an unknown application identity refuses (three new preview-mismatch cases).
+- **418b (a):** a bulk `ruleApplicability` entry with `enabled: false` whose scope reaches a Mandatory rule is 400 `MandatoryRule` at
+  `/ruleApplicability/entries/{i}` (`DocketingSettingsValidator.DisableReaches`: jurisdiction = the rule's offices, ipType = its IP types,
+  ruleType = its rule type). A practice group is a property of the matter, not the rule, so a practice-group disable reaches every rule and is
+  refused whenever the release has a Mandatory rule (fail closed; design point for the engine-time task, which may narrow it). Enabling entries
+  are not refused. A disable with no release applied is 409 `NoRelease`, like the other release checks. This decides the "Undecided" bullet
+  above as **400**.
+- **418b (b):** the interactive commit records the settings version in force (`DocketingRunSettingsLoader.CurrentVersionAsync`, optional
+  constructor argument, resolved by DI), not "none"; a run that already began keeps the version it recorded. Settings that cannot be read stop
+  the commit with 503 `run_unavailable` (reason `rules.settings.unavailable`) before the run is written. The interactive path still applies no
+  gate overrides (the executor is resolved with the default gates): a known limit, a precondition of enabling commit (commit is off in
+  production until 408's right source exists). Tests: `Commit_RecordsTheSettingsVersionInForce`, `Commit_WithUnreadableSettings_Is503_AndExecutesNothing`.
+- **Not changed:** the escalation note, the role config and the Organization/Basic text (item 1 held).
+
+### Pass 1 fix gates
+
+All local; no DEV/Azure call; no push.
+- **BFF build:** 0 warnings, 0 errors.
+- **Affected suites** (Rules filter incl. auth, plus every writer-only, registry, repair, chat, child-route, create-pipeline, persister, push and
+  depth-assertion class): **5443 passed, 0 failed**. First runs found 3 then 3 test-side failures, all fixed (validator practice-group values must match the
+  schema's code pattern; the 409 test now counts the refused conditional write as the one write attempted; three registry inventories pinned
+  elsewhere were extended with the two tables).
+- **Full ArchTests:** **3420 passed, 0 failed** (final run, after the format pass and the mutation restore). The first full run (whole-table registration) failed 3: the CreatedOnlyByItsWriter count pin (6) and the
+  two "native write hardening" role-file guards. That is what moved item 2 to columns (above); the count pin is back to 6. A second run
+  failed only `SourceScanSnapshotTests` because test files were edited while it ran.
+- **Seeding proofs** (one build, seven mutations, then every file restored from a copy and compared byte for byte; 144 failed / 1383 passed
+  under mutation):
+  - Registry entries for the two tables removed -> every `PolicyRuleColumnsWriterOnlyTests` refusal (36 key-form cases x Update Record node,
+    output mapping and `RefuseAppOnlyWrite`), the lookup bind, the registry test, the 18 chat/child-route cases and the GenericCreateRefused pin fail.
+    (The create-pipeline cases still pass: an unregistered table was already refused there.)
+  - Stamp-first ordering restored -> `Of_two_concurrent_applies_the_loser_writes_nothing_and_the_winners_stamps_survive` and
+    `A_concurrent_change_of_the_policy_is_409_and_writes_nothing` fail.
+  - InForceFrom-null stale clause removed -> `A_later_version_in_force_without_its_in_force_stamp_refuses_every_apply` fails.
+  - Preview createdby check removed -> the preview-mismatch theory fails.
+  - Report-route marker removed -> both report must-fire cases and the ADR-008 source test fail.
+  - Bulk-disable check off -> the four refusal cases fail. Interactive path back to "none" -> both 418b interactive tests fail.
+    CreateEvent mapped to CreateTask only -> the cycle-renewal override test fails. K2 off -> the no-pointer test fails.
+- **`dotnet format whitespace --verify-no-changes`** on every changed C# file: clean.
+- **Publish size:** same method as above (Release, framework-dependent linux-x64, pwsh 7 `Compress-Archive -CompressionLevel Optimal`, PDBs
+  included; branch from an export of the working tree with `config/` and `content/docketing/`). Master b5b356aade: 45,193,430 bytes; branch:
+  45,395,979 bytes; **delta +202,549 bytes (+0.20 MB)** (+10,333 over the first round). 188 files both sides. No package added.
+- **CVE:** `dotnet list package --vulnerable --include-transitive` for Sprk.Bff.Api: no vulnerable packages.

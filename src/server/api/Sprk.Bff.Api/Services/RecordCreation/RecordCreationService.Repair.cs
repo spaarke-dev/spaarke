@@ -65,9 +65,11 @@ internal sealed partial class RecordCreationService
     /// does not create (<see cref="RecordRepairReason.TableUnsupported"/>, neutral wording; not "append-only", which it is not).
     /// spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): and <c>sprk_playbookrun</c>, registered only for its two writer-only person
     /// columns; a run row is created, owned and changed by <c>PlaybookRunRecordStore</c> alone.
+    /// spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): and <c>sprk_policy</c> / <c>sprk_policyversion</c>, registered only for the columns that
+    /// decide which rule is in force; their rows are created, owned and changed by their typed writers alone.
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion", "sprk_playbookrun" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion" };
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair

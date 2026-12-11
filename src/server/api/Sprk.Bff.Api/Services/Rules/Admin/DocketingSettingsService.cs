@@ -53,8 +53,9 @@ public sealed record SettingsResult<T>(T? Value, int Status, string? ErrorCode =
 /// </summary>
 /// <remarks>
 /// <para><b>Versions.</b> Every change is a new immutable <c>sprk_policyversion</c> of <c>DK-SETTINGS</c> with the next number; applying it
-/// stamps its <c>sprk_inforcefrom</c>, the replaced version's <c>sprk_inforceto</c>, and moves the policy's <c>sprk_currentversion</c>
-/// only when the policy has not changed since it was read (a conditional write; a concurrent apply is 409 and both stamps are undone).
+/// first moves the policy's <c>sprk_currentversion</c>, only when the policy has not changed since it was read (a conditional write; a
+/// concurrent apply is 409 and writes nothing), then stamps its <c>sprk_inforcefrom</c> and the replaced version's <c>sprk_inforceto</c>
+/// (uac-r2 pass 1 item 3: the winner's stamps are never undone by a loser).
 /// Then the tenant's compiled index is dropped, so the next evaluation runs under the new settings version.</para>
 /// <para><b>Seed.</b> The first proposal on an environment the H12b seed (task 304) has not reached writes <c>DK-SETTINGS</c> and version 1
 /// from the embedded <c>default-settings.json</c>, with the seeder's ids, in force from the seeder's date. An existing policy is found by
@@ -86,7 +87,12 @@ public sealed class DocketingSettingsService
     private static readonly string[] PreviewSensitiveSections = ["profile", "ruleApplicability", "killSwitches"];
 
     private static readonly string[] SimulationColumns =
-        ["sprk_rulesimulationid", RuleDomains.PolicyDomainColumn, "sprk_kind", "sprk_status", "sprk_settingsversion", "sprk_createdbyperson", "sprk_completedon"];
+        ["sprk_rulesimulationid", RuleDomains.PolicyDomainColumn, "sprk_kind", "sprk_status", "sprk_settingsversion", "sprk_createdbyperson", "sprk_completedon",
+            PreviewCreatedByColumn, PreviewCreatedOnBehalfByColumn];
+
+    private const string PreviewCreatedByColumn = "createdby";
+
+    private const string PreviewCreatedOnBehalfByColumn = "createdonbehalfby";
 
     private readonly DocketingSettingsStore _store;
     private readonly IGenericEntityService _entities;
@@ -209,7 +215,8 @@ public sealed class DocketingSettingsService
 
         var inForce = current.Version!;
         if (proposal.InForceFrom is not null || inForce.VersionNumber >= proposal.VersionNumber
-            || (inForce.InForceFrom is { } appliedOn && proposal.CreatedOn is { } proposedOn && appliedOn > proposedOn))
+            || (inForce.InForceFrom is { } appliedOn && proposal.CreatedOn is { } proposedOn && appliedOn > proposedOn)
+            || (inForce.VersionNumber > 1 && inForce.InForceFrom is null))
         {
             return SettingsResult<SettingsApplied>.Refused(StatusCodes.Status409Conflict, DocketingSettingsErrors.StaleProposal,
                 "The proposal was already applied, or other settings were applied after it was made. Make a new proposal.");
@@ -234,30 +241,27 @@ public sealed class DocketingSettingsService
             return Unavailable<SettingsApplied>("policy-row-version-missing");
         }
 
-        var now = _time.GetUtcNow().UtcDateTime;
-        await _store.UpdateAsync(DocketingSettingsStore.VersionTable, proposal.VersionId,
-            new Dictionary<string, object> { [DocketingSettingsStore.InForceFromColumn] = now }, ct).ConfigureAwait(false);
-        await _store.UpdateAsync(DocketingSettingsStore.VersionTable, inForce.VersionId,
-            new Dictionary<string, object> { [DocketingSettingsStore.InForceToColumn] = now }, ct).ConfigureAwait(false);
+        // The pointer moves FIRST, conditionally on the policy row read above: a request that lost a race writes nothing at all, so the
+        // winner's stamps are never touched (uac-r2 pass 1 item 3). Only the winner stamps the two versions. Until its stamps land the
+        // version in force has no InForceFrom, which the stale check above refuses (fail closed), so no apply can follow a half-done one.
         try
         {
             await _store.MovePointerAsync(policyRow.PolicyId, rowVersion, proposal.VersionId, ct).ConfigureAwait(false);
         }
         catch (DBConcurrencyException)
         {
-            await UndoStampsAsync(proposal.VersionId, inForce.VersionId).ConfigureAwait(false);
             _logger.LogWarning("Docketing settings: version {VersionId} was not applied; the policy {PolicyId} changed since it was read",
                 proposal.VersionId, policyRow.PolicyId);
             return SettingsResult<SettingsApplied>.Refused(StatusCodes.Status409Conflict, DocketingSettingsErrors.ConcurrentChange,
                 "The settings were changed by another request; nothing was applied. Read them again.");
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            await UndoStampsAsync(proposal.VersionId, inForce.VersionId).ConfigureAwait(false);
-            throw;
-        }
 
         _cache.Invalidate(EvaluateActionJobHandler.TenantKey);
+        var now = _time.GetUtcNow().UtcDateTime;
+        await _store.UpdateAsync(DocketingSettingsStore.VersionTable, proposal.VersionId,
+            new Dictionary<string, object> { [DocketingSettingsStore.InForceFromColumn] = now }, ct).ConfigureAwait(false);
+        await _store.UpdateAsync(DocketingSettingsStore.VersionTable, inForce.VersionId,
+            new Dictionary<string, object> { [DocketingSettingsStore.InForceToColumn] = now }, ct).ConfigureAwait(false);
         _audit.Applied(policyRow.PolicyId, proposal.VersionId, proposal.VersionNumber ?? 0, inForce.VersionId, previewId, caller.SystemUserId, caller.ObjectId);
         return SettingsResult<SettingsApplied>.Ok(new SettingsApplied(
             proposal.VersionId, proposal.VersionNumber ?? 0, inForce.VersionId, DocketingSettingsStore.SettingsVersionOf(proposal.VersionId)));
@@ -317,7 +321,15 @@ public sealed class DocketingSettingsService
         var query = new QueryExpression(StoredFileSchema.RuleSimulationTable) { ColumnSet = new ColumnSet(SimulationColumns), TopCount = 1 };
         query.Criteria.AddCondition("sprk_rulesimulationid", ConditionOperator.Equal, id);
         var row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+
+        // The preview table is written only by the BFF's own writer (CreatedOnlyByItsWriter), but its owning team can still create a row
+        // in Dataverse directly, and the columns below are just values. So the row counts only when this application created it, not on
+        // anyone's behalf (uac-r2 pass 1 K5; RunRecorder.IntegrityOf's rule). An unknown application identity fails closed.
+        var app = row is null ? Guid.Empty : await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (row is null
+            || app == Guid.Empty
+            || row.GetAttributeValue<EntityReference>(PreviewCreatedByColumn)?.Id != app
+            || row.GetAttributeValue<EntityReference>(PreviewCreatedOnBehalfByColumn) is not null
             || !RuleDomains.IsDomainRow(row, RuleDomains.PolicyDomainDocketing)
             || row.GetAttributeValue<OptionSetValue>("sprk_kind")?.Value != SimulationKindSettingsChange
             || row.GetAttributeValue<OptionSetValue>("sprk_status")?.Value != SimulationStatusCompleted
@@ -502,26 +514,10 @@ public sealed class DocketingSettingsService
         return _owners.ResolveOwnerAsync(question with { RequestedBy = RecordRequester.Of(caller.SystemUserId, caller.ObjectId) }, ct);
     }
 
-    private async Task UndoStampsAsync(Guid proposalId, Guid replacedId)
-    {
-        // Best effort, never on the request's token: a stamp left behind would make the proposal read as applied.
-        try
-        {
-            await _store.UpdateAsync(DocketingSettingsStore.VersionTable, proposalId,
-                new Dictionary<string, object> { [DocketingSettingsStore.InForceFromColumn] = null! }, CancellationToken.None).ConfigureAwait(false);
-            await _store.UpdateAsync(DocketingSettingsStore.VersionTable, replacedId,
-                new Dictionary<string, object> { [DocketingSettingsStore.InForceToColumn] = null! }, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Docketing settings: the in-force stamps of versions {ProposalId} and {ReplacedId} could not be undone", proposalId, replacedId);
-        }
-    }
-
     private SettingsResult<T> OwnerRefused<T>(RecordOwnerResolution owner)
     {
         _logger.LogWarning("Docketing settings: no owner resolved for a settings row ({OwnerCode}); nothing was written", owner.RefusalCode);
-        return SettingsResult<T>.Refused(StatusCodes.Status500InternalServerError, DocketingSettingsErrors.OwnerUnresolved,
+        return SettingsResult<T>.Refused(StatusCodes.Status409Conflict, DocketingSettingsErrors.OwnerUnresolved,
             "No owner could be resolved for the settings row; nothing was written.");
     }
 

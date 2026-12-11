@@ -194,7 +194,8 @@ public partial class RouteAuthorizationGuardTests
             + "marker RequireDocketingAdministrator (the caller's own prvReadsprk_RuleSimulation, asked as the caller; spaarke-rules-engine-r1 task 418, FR-26)."),
         new GovernedFile("Api/Rules/RulesProvenanceEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{id}/provenance (the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
-            + "(SystemAdmin; per-reader counts, aggregate only) under the /api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
+            + "(SystemAdmin, then the docketing administrator marker RequireDocketingAdministrator, task 418; per-reader counts, aggregate only) under the "
+            + "/api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
         new GovernedFile("Api/Rules/RulesInteractiveEndpoints.cs", Scope.GroupGated,
             "/api/rules/actions/{actionId}/preview and /commit — each carries RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
             + "rights on the Action's sprk_event row (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), BEFORE anything is read or "
@@ -2073,8 +2074,8 @@ public partial class RouteAuthorizationGuardTests
             }),
         new AdminOnlyGroup("Api/Rules/RulesProvenanceEndpoints.cs", SystemAdminPolicy,
             "The by-version report (how many Tasks each rule version created and how many are open): aggregate counts only, no Task id or text, read as the caller "
-            + "through the caller's own Dataverse context so a Task the reader cannot read is not counted (spaarke-rules-engine-r1 task 419, FR-27; task 418 later adds the "
-            + "docketing-admin marker). 401/403 proven by tests/integration/auth/Rules/ProvenanceAuthTests.cs. The provenance route beside it is credited by the record-route filter.",
+            + "through the caller's own Dataverse context so a Task the reader cannot read is not counted (spaarke-rules-engine-r1 task 419, FR-27), then task 418's "
+            + "docketing administrator marker (RequireDocketingAdministrator; uac-r2 pass 1 item 5). 401/403 proven by tests/integration/auth/Rules/ProvenanceAuthTests.cs. The provenance route beside it is credited by the record-route filter.",
             new[]
             {
                 "GET /api/rules/reports/by-version",

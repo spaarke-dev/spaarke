@@ -241,7 +241,22 @@ public class DocketingSettingsServiceTests
         rig.CurrentVersionId.Should().Be(VersionId(1));
     }
 
-    public static TheoryData<string> PreviewMismatches => new() { "kind", "status", "domain", "version", "person", "missing", "uncompleted", "future" };
+    public static TheoryData<string> PreviewMismatches => new()
+    {
+        "kind", "status", "domain", "version", "person", "missing", "uncompleted", "future", "created-by-a-person", "created-on-behalf", "app-identity-unknown",
+    };
+
+    private static Entity WithOnBehalf(Entity row)
+    {
+        row["createdonbehalfby"] = new EntityReference("systemuser", OtherPerson);
+        return row;
+    }
+
+    private static Entity Unknown(SettingsRig rig, Entity row)
+    {
+        rig.AppIdentity = Guid.Empty;
+        return row;
+    }
 
     [Theory]
     [MemberData(nameof(PreviewMismatches))]
@@ -260,6 +275,9 @@ public class DocketingSettingsServiceTests
             "person" => Preview(previewId, proposal.ProposalId, OtherPerson, now),
             "uncompleted" => Preview(previewId, proposal.ProposalId, AdminUser, null),
             "future" => Preview(previewId, proposal.ProposalId, AdminUser, now.AddMinutes(5)),
+            "created-by-a-person" => Preview(previewId, proposal.ProposalId, AdminUser, now, createdBy: AdminUser),
+            "created-on-behalf" => WithOnBehalf(Preview(previewId, proposal.ProposalId, AdminUser, now)),
+            "app-identity-unknown" => Unknown(rig, Preview(previewId, proposal.ProposalId, AdminUser, now)),
             _ => null,
         };
         if (row is not null)
@@ -291,20 +309,100 @@ public class DocketingSettingsServiceTests
     }
 
     [Fact]
-    public async Task A_concurrent_change_of_the_policy_is_409_and_both_stamps_are_undone()
+    public async Task A_concurrent_change_of_the_policy_is_409_and_writes_nothing()
     {
         var rig = (await SettingsRig.CreateAsync()).Seeded();
         var proposal = await rig.ProposeAsync(Tightened());
         rig.Rows.BeforeNextConditionalUpdate = row => row["sprk_name"] = "changed by another request";
+        var calls = rig.Rows.Calls.Count;
 
         var result = await rig.Service.ApplyAsync(proposal.ProposalId, null, Caller, CancellationToken.None);
 
         result.Status.Should().Be(StatusCodes.Status409Conflict);
         result.ErrorCode.Should().Be(DocketingSettingsErrors.ConcurrentChange);
         rig.CurrentVersionId.Should().Be(VersionId(1));
+        rig.Rows.Calls.Skip(calls).Where(c => c.StartsWith("create", StringComparison.Ordinal) || c.StartsWith("update", StringComparison.Ordinal))
+            .Should().ContainSingle("the pointer move is the first write, and it lost").Which.Should().StartWith("updateif sprk_policy ");
         rig.Rows.Rows[VersionId(2)].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().BeNull();
         rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto").Should().BeNull();
         rig.AuditLog.Count(RulesAdminEvents.SettingsApplied).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Of_two_concurrent_applies_the_loser_writes_nothing_and_the_winners_stamps_survive()
+    {
+        // uac-r2 pass 1 item 3: both requests read the policy before either moved the pointer. The loser stamped first and undid its
+        // stamps after losing, which wiped the stamp the winner had put on the version it replaced.
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        var winner = await rig.ProposeAsync(Tightened());
+        var loser = await rig.ProposeAsync(Tightened());
+        SettingsResult<SettingsApplied>? won = null;
+        rig.Rows.BeforeNextConditionalUpdate = _ =>
+            won = rig.Service.ApplyAsync(winner.ProposalId, null, Caller, CancellationToken.None).GetAwaiter().GetResult();
+
+        var lost = await rig.Service.ApplyAsync(loser.ProposalId, null, Caller, CancellationToken.None);
+
+        won!.ErrorCode.Should().BeNull(won.Detail);
+        lost.Status.Should().Be(StatusCodes.Status409Conflict);
+        lost.ErrorCode.Should().Be(DocketingSettingsErrors.ConcurrentChange);
+        rig.CurrentVersionId.Should().Be(winner.ProposalId);
+        rig.Rows.Rows[winner.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().Be(rig.Now, "the winner's stamp survives");
+        rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto").Should().Be(rig.Now, "the replaced version's stamp survives");
+        rig.Rows.Rows[loser.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().BeNull();
+        rig.AuditLog.Count(RulesAdminEvents.SettingsApplied).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_proposal_made_before_another_proposal_was_applied_is_stale_by_its_creation_time()
+    {
+        // The stale check's created-on clause (uac-r2 pass 1 item 7): v3 has the higher number, but it was made before v2 went in force.
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        var v2 = await rig.ProposeAsync(Tightened());
+        var v3 = await rig.ProposeAsync(Tightened());
+        v3.VersionNumber.Should().Be(3);
+        rig.Release.Time.Advance(TimeSpan.FromMinutes(1));
+        (await rig.Service.ApplyAsync(v2.ProposalId, null, Caller, CancellationToken.None)).ErrorCode.Should().BeNull();
+        var writes = rig.Rows.Writes;
+
+        var stale = await rig.Service.ApplyAsync(v3.ProposalId, null, Caller, CancellationToken.None);
+
+        stale.Status.Should().Be(StatusCodes.Status409Conflict);
+        stale.ErrorCode.Should().Be(DocketingSettingsErrors.StaleProposal);
+        rig.CurrentVersionId.Should().Be(v2.ProposalId);
+        rig.Rows.Writes.Should().Be(writes);
+    }
+
+    [Fact]
+    public async Task A_later_version_in_force_without_its_in_force_stamp_refuses_every_apply()
+    {
+        // The pointer moved but its stamps never landed (a crash between the two writes): fail closed in the stale check.
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        var applied = await rig.ProposeAsync(Tightened());
+        var next = await rig.ProposeAsync(Tightened());
+        rig.Policy["sprk_currentversion"] = new EntityReference("sprk_policyversion", applied.ProposalId);
+        var writes = rig.Rows.Writes;
+
+        var result = await rig.Service.ApplyAsync(next.ProposalId, null, Caller, CancellationToken.None);
+
+        result.Status.Should().Be(StatusCodes.Status409Conflict);
+        result.ErrorCode.Should().Be(DocketingSettingsErrors.StaleProposal);
+        rig.CurrentVersionId.Should().Be(applied.ProposalId);
+        rig.Rows.Writes.Should().Be(writes);
+    }
+
+    [Fact]
+    public async Task A_policy_with_later_versions_and_no_pointer_is_unavailable_and_is_never_reseeded()
+    {
+        // uac-r2 pass 1 K2: read as "not seeded", the seed would put version 1 back in force.
+        var rig = await SettingsRig.CreateAsync();
+        rig.Rows.Add(Version(1, Text(Defaults()), new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
+        rig.Rows.Add(Version(2, Text(Defaults()), new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc)));
+        rig.Rows.Add(Policy(currentVersion: null));
+
+        (await rig.Service.GetCurrentAsync(CancellationToken.None)).Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        (await rig.Service.ProposeAsync(Tightened(), Caller, CancellationToken.None)).Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        rig.CurrentVersionId.Should().BeNull();
+        rig.Rows.Writes.Should().Be(0);
     }
 
     [Fact]
@@ -339,6 +437,7 @@ public class DocketingSettingsServiceTests
 
         var result = await rig.Service.ProposeAsync(Tightened(), Caller, CancellationToken.None);
 
+        result.Status.Should().Be(StatusCodes.Status409Conflict, "a missing owner team is configuration, not a server fault (uac-r2 pass 1 item 6)");
         result.ErrorCode.Should().Be(DocketingSettingsErrors.OwnerUnresolved);
         rig.Rows.Writes.Should().Be(0);
     }

@@ -69,7 +69,6 @@ public class DocketingRunSettingsLoaderTests
     }
 
     [Theory]
-    [InlineData("CreateEvent", IntentKind.CreateTask)]
     [InlineData("CloseEvent", IntentKind.CloseTask)]
     [InlineData("SupersedeEvent", IntentKind.CloseTask)]
     [InlineData("UpdateField", IntentKind.UpdateField)]
@@ -79,8 +78,31 @@ public class DocketingRunSettingsLoaderTests
     [InlineData("Email", IntentKind.EmailDraft)]
     public void Every_settings_outcome_type_governs_its_intent_kind(string outcomeType, IntentKind kind)
     {
-        DocketingRunSettingsLoader.IntentKindOf(outcomeType).Should().Be(kind);
+        DocketingRunSettingsLoader.IntentKindsOf(outcomeType).Should().Equal(kind);
     }
+
+    [Fact]
+    public void A_CreateEvent_override_governs_the_rules_Tasks_and_Actions_and_a_cycles_renewal()
+    {
+        // A watch's lapse Action is a CreateTask intent (a system Action); a cycle schedule raises its renewal as RaiseRenewal under the
+        // same Cycle.Gate as its Task, so a CreateEvent override of a cycle rule must reach both (uac-r2 pass 1 item 4).
+        DocketingRunSettingsLoader.IntentKindsOf("CreateEvent").Should().BeEquivalentTo([IntentKind.CreateTask, IntentKind.RaiseRenewal]);
+
+        var body = new System.Text.Json.Nodes.JsonObject
+        {
+            ["gateOverrides"] = new System.Text.Json.Nodes.JsonArray(
+                new System.Text.Json.Nodes.JsonObject { ["ruleKey"] = "CYCLE-1", ["outcomeType"] = "CreateEvent", ["gate"] = "Confirm" }),
+        }.ToJsonString();
+        var gates = DocketingRunSettingsLoader.GatesOf(body);
+
+        gates.ByRuleKeyAndKind.Should().Contain(new KeyValuePair<(string, IntentKind), ContentGate>(("CYCLE-1", IntentKind.RaiseRenewal), ContentGate.Confirm));
+        gates.ByRuleKeyAndKind.Should().Contain(new KeyValuePair<(string, IntentKind), ContentGate>(("CYCLE-1", IntentKind.CreateTask), ContentGate.Confirm));
+        GatePolicy.Effective(Intent<CreateTaskIntent>("CYCLE-1", ContentGate.Auto), gates).Should().Be(ContentGate.Confirm);
+    }
+
+    [Fact]
+    public void An_unknown_outcome_type_governs_nothing() =>
+        DocketingRunSettingsLoader.IntentKindsOf("Nonsense").Should().BeEmpty();
 
     [Fact]
     public void A_rule_and_kind_override_tightens_only_that_kind_of_that_rule()

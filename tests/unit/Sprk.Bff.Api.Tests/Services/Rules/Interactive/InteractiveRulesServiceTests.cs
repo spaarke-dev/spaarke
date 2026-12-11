@@ -237,6 +237,58 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         PlanJson.Hash(request.Plan).Should().Be(preview.PlanHash, "the executor is given the plan the user previewed");
     }
 
+    [Fact(DisplayName = "418b (uac-r2 pass 1): a commit records the docketing settings version in force, not none")]
+    public async Task Commit_RecordsTheSettingsVersionInForce()
+    {
+        var h = await WithIntentsAsync();
+        var settings = SettingsWithVersion2InForce();
+        var service = ServiceWithSettings(h, settings);
+        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null,
+            [.. preview.Intents.Select(i => new IntentOutcome(i.IntentId, i.Kind, i.Gate, "Applied", null, Guid.NewGuid()))]);
+
+        var result = await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr-418b", CancellationToken.None);
+
+        result.Refusal.Should().BeNull();
+        h.Executor.Requests.Should().ContainSingle().Which.SettingsVersion
+            .Should().Be(Admin.SettingsTestData.VersionId(2).ToString("D")).And.NotBe(EvaluateActionJobHandler.UnversionedSettings);
+    }
+
+    [Fact(DisplayName = "418b (uac-r2 pass 1): settings that cannot be read stop the commit with 503 before the run is written, and nothing is executed")]
+    public async Task Commit_WithUnreadableSettings_Is503_AndExecutesNothing()
+    {
+        var h = await WithIntentsAsync();
+        var settings = SettingsWithVersion2InForce();
+        settings.Add(Admin.SettingsTestData.Policy(Admin.SettingsTestData.VersionId(1), id: Guid.NewGuid()));
+        var service = ServiceWithSettings(h, settings);
+        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var creates = h.Rig.Rows.Creates;
+
+        var result = await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.RunUnavailable);
+        result.Refusal.ReasonCode.Should().Be(EvaluateActionJobHandler.SettingsUnavailableCode);
+        h.Executor.Requests.Should().BeEmpty();
+        h.Rig.Rows.Creates.Should().Be(creates, "no run row was written");
+    }
+
+    private static Store.RuleSetFake SettingsWithVersion2InForce()
+    {
+        var rows = new Store.RuleSetFake();
+        rows.Add(Admin.SettingsTestData.Version(1, Admin.SettingsTestData.Text(Admin.SettingsTestData.Defaults()), new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
+        rows.Add(Admin.SettingsTestData.Version(2, Admin.SettingsTestData.Text(Admin.SettingsTestData.Defaults()), new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)));
+        rows.Add(Admin.SettingsTestData.Policy(Admin.SettingsTestData.VersionId(2)));
+        return rows;
+    }
+
+    private static InteractiveRulesService ServiceWithSettings(Harness h, Store.RuleSetFake settings) =>
+        new(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, NullLogger<InteractiveRulesService>.Instance,
+            new Sprk.Bff.Api.Services.Rules.Admin.DocketingRunSettingsLoader(new Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore(settings.Service)))
+        {
+            RightSource = KnownRight,
+        };
+
     [Fact(DisplayName = "408 AC3: a commit whose hash is not the current plan's is a 409 stale preview and nothing is executed")]
     public async Task Commit_WithAStaleHash_Is409_AndExecutesNothing()
     {

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Explanation;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
 using Sprk.Bff.Api.Tests.Services.Rules.Provenance;
@@ -76,10 +77,23 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
 
         public void CanRead(params Guid[] ids) => _readable.UnionWith(ids);
 
+        /// <summary>The caller's answer on the docketing administrator privilege (task 418 marker on the report); held unless a test says otherwise.</summary>
+        public CallerPrivilegeAnswer PrivilegeAnswer { get; set; } = CallerPrivilegeAnswer.Held;
+
+        public List<string> PrivilegesAsked { get; } = [];
+
         public void Reset()
         {
             _readable.Clear();
             Asked.Clear();
+            PrivilegeAnswer = CallerPrivilegeAnswer.Held;
+            PrivilegesAsked.Clear();
+        }
+
+        public override Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default)
+        {
+            PrivilegesAsked.Add(privilegeName);
+            return Task.FromResult(PrivilegeAnswer);
         }
 
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
@@ -163,6 +177,34 @@ public sealed class ProvenanceAuthTests : IClassFixture<ProvenanceHostFixture>
         var response = await client.GetAsync(ReportUrl);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact(DisplayName = "Marker (task 418, must-fire): a platform administrator without the docketing privilege is 403 on the report, and nothing is read")]
+    public async Task Report_AdministratorWithoutTheDocketingPrivilege_IsForbidden()
+    {
+        _fixture.User.Add("US-PAT-OA-NONFINAL", "6", "docketing/us/2027.Q1-draft", EventStatusCode.Open, ["insider"]);
+        _fixture.Probe.PrivilegeAnswer = CallerPrivilegeAnswer.NotHeld;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(ReportUrl);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ReadJson(response)).GetProperty("errorCode").GetString().Should().Be(DocketingAdminMarker.NotDocketingAdministrator);
+        _fixture.Probe.PrivilegesAsked.Should().Equal(DocketingAdminMarker.PrivilegeName);
+        NothingReadBehindTheGate();
+    }
+
+    [Fact(DisplayName = "Marker (task 418, must-fire): a privilege check that faults is 403 system_failure on the report, and nothing is read")]
+    public async Task Report_APrivilegeFault_IsForbiddenAsASystemFailure()
+    {
+        _fixture.Probe.PrivilegeAnswer = CallerPrivilegeAnswer.Faulted;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.GetAsync(ReportUrl);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ReadJson(response)).GetProperty("errorCode").GetString().Should().Be(DocketingAdminMarker.SystemFailure);
+        NothingReadBehindTheGate();
     }
 
     // ── uac-r2: the report is per reader ──
@@ -386,6 +428,8 @@ public sealed class ProvenanceAuthTests : IClassFixture<ProvenanceHostFixture>
         var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Api", "Rules", "RulesProvenanceEndpoints.cs"));
 
         source.Split("RequireAuthorization(\"SystemAdmin\")").Length.Should().Be(2, "the report is behind the administrator policy, once");
+        System.Text.RegularExpressions.Regex.Matches(source, @"\.RequireAuthorization\(""SystemAdmin""\)\s*\.RequireDocketingAdministrator\(\)")
+            .Count.Should().Be(1, "the report is behind the docketing administrator marker too, after the policy (task 418)");
         source.Split("AddRecordRouteAccessAuthorizationFilter(").Length.Should().Be(2, "the provenance route asks the caller's Read on the Task, once");
         source.Should().NotContain("AllowAnonymous");
         source.Split("MapGet(").Length.Should().Be(3, "two routes, both gated above");

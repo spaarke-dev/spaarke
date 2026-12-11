@@ -90,6 +90,56 @@ public class DocketingSettingsValidatorTests
             DocketingSettingsErrors.MandatoryRule, "/ruleApplicability/excludedRuleKeys/0", "The rule US-TM-OA-RESPONSE is Mandatory and cannot be switched off."));
     }
 
+    [Theory]
+    [InlineData("jurisdiction", "US")]
+    [InlineData("ipType", "TRADEMARK")]
+    [InlineData("practiceGroup", "TRADEMARKS")]
+    public void A_bulk_disable_that_reaches_a_Mandatory_rule_is_refused(string scopeKind, string value)
+    {
+        // uac-r2 pass 1, 418b: the schema's "never reaches a Mandatory rule" is a 400. A practice group is not a property of a rule, so its
+        // disable reaches every rule (fail closed).
+        var settings = Settings(s => s["ruleApplicability"]!["entries"] = new JsonArray(Entry(scopeKind, value, enabled: false)));
+
+        var problems = DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory(), Optional()]);
+
+        problems.Should().ContainSingle().Which.Should().Match<SettingsProblem>(p =>
+            p.Code == DocketingSettingsErrors.MandatoryRule && p.Pointer == "/ruleApplicability/entries/0" && p.Message.Contains("US-TM-OA-RESPONSE"));
+    }
+
+    [Fact]
+    public void A_bulk_disable_of_the_Mandatory_rules_rule_type_is_refused()
+    {
+        var ruleType = Mandatory().Document.RuleType.ToString();
+        var settings = Settings(s => s["ruleApplicability"]!["entries"] = new JsonArray(Entry("ruleType", ruleType, enabled: false)));
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory()]).Should().ContainSingle()
+            .Which.Code.Should().Be(DocketingSettingsErrors.MandatoryRule);
+    }
+
+    [Theory]
+    [InlineData("jurisdiction", "EP", false)]
+    [InlineData("ipType", "DESIGN", false)]
+    [InlineData("jurisdiction", "US", true)]
+    [InlineData("practiceGroup", "TRADEMARKS", true)]
+    public void A_bulk_entry_that_reaches_no_Mandatory_rule_or_enables_passes(string scopeKind, string value, bool enabled)
+    {
+        var settings = Settings(s => s["ruleApplicability"]!["entries"] = new JsonArray(Entry(scopeKind, value, enabled)));
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory(), Optional()]).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_bulk_disable_with_no_release_applied_cannot_be_checked()
+    {
+        var settings = Settings(s => s["ruleApplicability"]!["entries"] = new JsonArray(Entry("ipType", "DESIGN", enabled: false)));
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, null).Should().ContainSingle()
+            .Which.Code.Should().Be(DocketingSettingsErrors.NoRelease);
+    }
+
+    private static JsonObject Entry(string scopeKind, string value, bool enabled) =>
+        new() { ["scopeKind"] = scopeKind, ["values"] = new JsonArray(value), ["enabled"] = enabled };
+
     [Fact]
     public void Excluding_a_rule_that_is_not_Mandatory_passes()
     {

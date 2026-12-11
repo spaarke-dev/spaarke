@@ -589,6 +589,43 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── Policies and policy versions: the columns that decide which rule is in force (uac-r2 pass 1 on spaarke-rules-engine-r1 task 418, item 2) ──
+        // A sprk_policy row's current-version pointer, code and domain decide which rule body is in force and for whom (the docketing
+        // settings DK-SETTINGS, a billing rule, an ontology policy); a sprk_policyversion row's body, dates, number, type and policy ARE the
+        // rule. The generic writers run app-only, so a playbook's Update Record node, an output mapping or the field-mapping push could
+        // otherwise put settings or a rule in force that no administrator applied. Every generic writer that asks
+        // InheritedAccessPermission.RefuseAppOnlyWrite (and the chat update tool, the child routes and the persister, which ask
+        // RefuseWriterOnlyColumns) is refused a payload naming any of these columns, for every identity. Columns, not the whole table
+        // (CreatedOnlyByItsWriter): the Billing and Ontology Administrator roles write both tables natively, as the person, through
+        // RuleSetService, ProcedureAssignmentService and the ontology admin services, and a writer-only table admits no person-role write
+        // (FeatureRolePrivilegeGuardTests, "native write hardening"). The typed writers ask no refusal (IGenericEntityService or their own
+        // run-as-user client), so they are unaffected. Both tables are created only by those writers, so the generic create stays refused
+        // (GenericCreateOnlyRefused; before the entries it was record_creation.table_unsupported, an unregistered table), and Repair and the
+        // repair pass do not touch them (RecordCreationService.NotCreatedHereTables). Grep proof: task-418-admin-settings.md, "uac-r2 pass 1 fixes".
+        new RecordTableRule
+        {
+            Table = "sprk_policy",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.CurrentVersionColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.PolicyCodeColumn,
+                Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainColumn),
+            GenericCreateOnlyRefused = true,
+        },
+        new RecordTableRule
+        {
+            Table = "sprk_policyversion",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.RuleBodyColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.InForceFromColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.InForceToColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionNumberColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.RuleTypeColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionPolicyColumn),
+            GenericCreateOnlyRefused = true,
+        },
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =

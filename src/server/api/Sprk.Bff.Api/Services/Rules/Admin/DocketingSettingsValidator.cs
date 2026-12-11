@@ -69,7 +69,7 @@ public sealed record SettingsProblem(string Code, string Pointer, string Message
 /// say, against the applied rules release:
 /// <list type="bullet">
 /// <item>a Mandatory rule cannot be switched off: an <c>excludedRuleKeys</c> entry naming one is 400 <see cref="DocketingSettingsErrors.MandatoryRule"/>
-/// (a bulk <c>ruleApplicability</c> entry never reaches a Mandatory rule: the schema's "never reaches a Mandatory rule");</item>
+/// and so is a bulk <c>ruleApplicability</c> entry that disables a scope holding one (<see cref="DisableReaches"/>; uac-r2 pass 1, 418b);</item>
 /// <item>a Mandatory rule's minimum reminders cannot be suppressed: a <c>suppressedReminderSets</c> entry naming a reminder set a Mandatory
 /// member or watch uses is 400 <see cref="DocketingSettingsErrors.MandatoryReminders"/>;</item>
 /// <item>a gate can only be made stricter (owner decision 2026-12-11, <see cref="GatePolicy.Rank"/>: Auto 0, Draft 1, Confirm 2,
@@ -186,9 +186,11 @@ public static class DocketingSettingsValidator
         var excluded = Strings(settings["ruleApplicability"]?["excludedRuleKeys"]);
         var overrides = settings["gateOverrides"] as JsonArray ?? [];
         var suppressed = Strings(settings["reminders"]?["suppressedReminderSets"]);
+        var entries = settings["ruleApplicability"]?["entries"] as JsonArray ?? [];
+        var disables = entries.Count(e => e is JsonObject entry && entry["enabled"] is JsonValue enabled && enabled.TryGetValue<bool>(out var on) && !on);
         if (rules is null)
         {
-            return excluded.Count + overrides.Count + suppressed.Count > 0
+            return excluded.Count + overrides.Count + suppressed.Count + disables > 0
                 ? [new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys and reminder sets cannot be checked. Apply a rules release first.")]
                 : [];
         }
@@ -210,7 +212,27 @@ public static class DocketingSettingsValidator
             }
         }
 
-        var mandatorySets = rules.Select(r => r.Document).Where(IsMandatory).SelectMany(MandatoryReminderSets).ToHashSet(StringComparer.Ordinal);
+        // A bulk disable that reaches a Mandatory rule is refused whole (uac-r2 pass 1, 418b): the schema's "never reaches a Mandatory rule".
+        var mandatory = rules.Select(r => r.Document).Where(IsMandatory).ToList();
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (entries[i] is not JsonObject entry || entry["enabled"] is not JsonValue enabled || !enabled.TryGetValue<bool>(out var on) || on)
+            {
+                continue;
+            }
+
+            var scopeKind = Text(entry["scopeKind"]);
+            var values = Strings(entry["values"]).ToHashSet(StringComparer.Ordinal);
+            var reached = mandatory.Where(rule => DisableReaches(scopeKind, values, rule)).Select(rule => rule.RuleKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            if (reached.Count > 0)
+            {
+                problems.Add(new(DocketingSettingsErrors.MandatoryRule, "/ruleApplicability/entries/" + i.ToString(CultureInfo.InvariantCulture),
+                    "The entry switches off Mandatory rules (" + string.Join(", ", reached.Take(10)) + (reached.Count > 10 ? ", ..." : "")
+                    + "), which cannot be switched off. Narrow the entry or exclude the rules one by one."));
+            }
+        }
+
+        var mandatorySets = mandatory.SelectMany(MandatoryReminderSets).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < suppressed.Count; i++)
         {
             if (mandatorySets.Contains(suppressed[i]))
@@ -256,6 +278,19 @@ public static class DocketingSettingsValidator
 
         return problems;
     }
+
+    /// <summary>
+    /// Whether a bulk disable of <paramref name="scopeKind"/> <paramref name="values"/> reaches <paramref name="rule"/>: a jurisdiction the rule's
+    /// offices name, an IP type it covers, or its rule type. A practice group is not a property of a rule (it is the matter's), so a practice
+    /// group disable can reach any rule on that group's matters, Mandatory ones included: it reaches every rule (fail closed).
+    /// </summary>
+    internal static bool DisableReaches(string? scopeKind, IReadOnlySet<string> values, RuleDocument rule) => scopeKind switch
+    {
+        "jurisdiction" => rule.Scope.Offices.Any(values.Contains),
+        "ipType" => rule.Scope.IpTypes.Any(t => values.Contains(ContentEnumNames.ToSchemaName(t))),
+        "ruleType" => values.Contains(rule.RuleType.ToString()),
+        _ => true,
+    };
 
     /// <summary>True when the rule has a Mandatory task-block member or a Mandatory watch (the classification is the official pack's, D-DK-05).</summary>
     public static bool IsMandatory(RuleDocument rule)

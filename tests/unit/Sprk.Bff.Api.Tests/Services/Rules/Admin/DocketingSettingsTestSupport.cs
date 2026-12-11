@@ -68,9 +68,13 @@ internal static class SettingsTestData
             ["createdon"] = createdOn,
         };
 
-    public static Entity Preview(Guid id, Guid proposalId, Guid person, DateTime? completedOn, int kind = 100000002, int status = 100000002, int domain = RuleDomains.PolicyDomainDocketing) =>
+    /// <summary>The BFF application user (the fake's WhoAmI): the only identity whose preview rows count (uac-r2 pass 1 K5).</summary>
+    public static readonly Guid AppUser = Guid.Parse("a1b2c3d4-0418-4000-8000-0000000000ab");
+
+    public static Entity Preview(Guid id, Guid proposalId, Guid person, DateTime? completedOn, int kind = 100000002, int status = 100000002, int domain = RuleDomains.PolicyDomainDocketing, Guid? createdBy = null) =>
         new("sprk_rulesimulation", id)
         {
+            ["createdby"] = new EntityReference("systemuser", createdBy ?? AppUser),
             [RuleDomains.PolicyDomainColumn] = new OptionSetValue(domain),
             ["sprk_kind"] = new OptionSetValue(kind),
             ["sprk_status"] = new OptionSetValue(status),
@@ -100,6 +104,7 @@ internal sealed class SettingsRig
     {
         Owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => OwnerAnswer);
+        Rows.Mock.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => AppIdentity);
     }
 
     public RulesStoreRig Release { get; } = new();
@@ -109,6 +114,9 @@ internal sealed class SettingsRig
     public Mock<IRecordOwnershipResolver> Owners { get; } = new();
 
     public RecordOwnerResolution OwnerAnswer { get; set; } = RecordOwnerResolution.Owned(SettingsTestData.TeamId);
+
+    /// <summary>What WhoAmI answers for the BFF's connection (Guid.Empty: unknown).</summary>
+    public Guid AppIdentity { get; set; } = SettingsTestData.AppUser;
 
     public CapturingLogger<AdminAuditWriter> AuditLog { get; } = new();
 

@@ -137,12 +137,16 @@ public sealed class DocketingRunSettingsLoader
                 continue;
             }
 
-            if (IntentKindOf(outcomeType) is not { } kind)
+            var kinds = IntentKindsOf(outcomeType);
+            if (kinds.Count == 0)
             {
                 throw new DocketingSettingsUnavailableException("gate-override-unreadable");
             }
 
-            byRuleAndKind[(ruleKey, kind)] = byRuleAndKind.TryGetValue((ruleKey, kind), out var heldForKind) ? GatePolicy.Stricter(heldForKind, gate) : gate;
+            foreach (var kind in kinds)
+            {
+                byRuleAndKind[(ruleKey, kind)] = byRuleAndKind.TryGetValue((ruleKey, kind), out var heldForKind) ? GatePolicy.Stricter(heldForKind, gate) : gate;
+            }
         }
 
         return byRule.Count == 0 && byRuleAndKind.Count == 0
@@ -150,17 +154,22 @@ public sealed class DocketingRunSettingsLoader
             : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind };
     }
 
-    /// <summary>The intent kind a settings <c>outcomeType</c> governs (CloseEvent and SupersedeEvent are both a close intent).</summary>
-    internal static IntentKind? IntentKindOf(string outcomeType) => outcomeType switch
+    /// <summary>
+    /// The intent kinds a settings <c>outcomeType</c> governs, or none when it names no outcome type. <c>CreateEvent</c> is every event the
+    /// rule creates: a Task or a system Action (a block member, a watch, a watch's lapse Action: all <see cref="IntentKind.CreateTask"/>), and a
+    /// cycle schedule's renewal, whose <see cref="IntentKind.RaiseRenewal"/> intent carries the same <c>Cycle.Gate</c> as its Task (uac-r2
+    /// pass 1 item 4). CloseEvent and SupersedeEvent are both a close intent.
+    /// </summary>
+    internal static IReadOnlyList<IntentKind> IntentKindsOf(string outcomeType) => outcomeType switch
     {
-        "CreateEvent" => IntentKind.CreateTask,
-        "CloseEvent" or "SupersedeEvent" => IntentKind.CloseTask,
-        "UpdateField" => IntentKind.UpdateField,
-        "CreateRecord" => IntentKind.CreateRecord,
-        "CreateFamilyMembers" => IntentKind.CreateFamilyMembers,
-        "Notify" => IntentKind.Notify,
-        "Email" => IntentKind.EmailDraft,
-        _ => null,
+        "CreateEvent" => [IntentKind.CreateTask, IntentKind.RaiseRenewal],
+        "CloseEvent" or "SupersedeEvent" => [IntentKind.CloseTask],
+        "UpdateField" => [IntentKind.UpdateField],
+        "CreateRecord" => [IntentKind.CreateRecord],
+        "CreateFamilyMembers" => [IntentKind.CreateFamilyMembers],
+        "Notify" => [IntentKind.Notify],
+        "Email" => [IntentKind.EmailDraft],
+        _ => [],
     };
 
     private void Keep(string version, GateSettings gates)

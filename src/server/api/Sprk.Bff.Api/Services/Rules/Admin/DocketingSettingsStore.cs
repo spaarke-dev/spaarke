@@ -140,9 +140,18 @@ public sealed class DocketingSettingsStore
             return new CurrentSettingsRead(CurrentSettingsState.Unavailable, Reason: unavailable.Reason);
         }
 
-        if (policy is null || policy.CurrentVersionId is not { } currentId)
+        if (policy is null)
         {
             return new CurrentSettingsRead(CurrentSettingsState.NotSeeded, policy);
+        }
+
+        if (policy.CurrentVersionId is not { } currentId)
+        {
+            // A seed that stopped half-way has at most version 1. A policy with later versions and no pointer lost its pointer: it is
+            // never read as unseeded, which would complete the "seed" by putting version 1 back in force (uac-r2 pass 1 K2).
+            return await HighestVersionNumberAsync(policy.PolicyId, ct).ConfigureAwait(false) > 1
+                ? new CurrentSettingsRead(CurrentSettingsState.Unavailable, policy, Reason: "pointer-missing-with-later-versions")
+                : new CurrentSettingsRead(CurrentSettingsState.NotSeeded, policy);
         }
 
         var version = await ReadVersionAsync(currentId, ct).ConfigureAwait(false);
