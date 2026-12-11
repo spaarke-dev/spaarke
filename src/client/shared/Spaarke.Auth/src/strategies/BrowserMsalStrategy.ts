@@ -3,7 +3,10 @@ import type { IAuthConfig, TokenResult } from '../types';
 import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
-import { dataverseUserObjectId, normalizeObjectId } from '../dataverseUser';
+import { dataverseUserObjectId, normalizeObjectId, peekDataverseUserObjectId } from '../dataverseUser';
+
+/** How long a sign-in click waits for the Dataverse user lookup before treating the user as unverified. */
+const CLICK_USER_LOOKUP_MS = 300;
 
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
@@ -151,6 +154,8 @@ export class BrowserMsalStrategy implements AuthStrategy {
    * because on a shared browser it would carry user A's choice over to user B.
    */
   private _pageAccount: { homeAccountId: string; tenantId: string } | null = null;
+  /** After a sign-in as the wrong user: the next popup asks Entra for its account picker. */
+  private _selectAccountNext = false;
   private _instance: PublicClientApplication | null = null;
   private _initPromise: Promise<void> | null = null;
 
@@ -219,7 +224,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
     // Suppressed when `requireSilentOnly` is set (e.g. by a popup/child host
     // like WorkspaceLayoutWizard that does not want to surface an involuntary
     // sign-in dialog every time its window opens with an empty MSAL cache).
-    // Per ADR-028 INV-5: a popup MUST only fire when the user explicitly
+    // Per spaarke-sso-binding INV-10 (popups only from a user action): a popup MUST only fire when the user explicitly
     // triggered an auth-dependent action. A wizard load is NOT explicit
     // user intent to authenticate.
     if (this._requireSilentOnly) {
@@ -248,9 +253,19 @@ export class BrowserMsalStrategy implements AuthStrategy {
    *
    * Same MSAL instance, scope, account choice, `loginHint` rule and `_accept` check (#1656 — a
    * token for anyone but the signed-in Dataverse user is discarded) as `acquire()`. Ignores
-   * `requireSilentOnly`: the user asked for it. Everything before the popup is already
-   * resolved after a failed `acquire()` (MSAL initialised; the Dataverse user id read once per
-   * page), so the click's user activation is still valid when the popup opens.
+   * `requireSilentOnly`: the user asked for it.
+   *
+   * Fails closed inside Dataverse: when the signed-in user's Entra object id cannot be read,
+   * nothing can be checked, so NO popup opens and the failure is 'user_unverified' (ADR-028 A7,
+   * #1656; accepting any account here would also loop: the reload finds no account for an
+   * unreadable id and asks again). A signed-in user who signs in as someone else gets
+   * 'account_mismatch': that account is removed from MSAL's cache, and the next attempt asks
+   * Entra to show the account picker so they can choose another.
+   *
+   * User activation: everything before the popup is already settled after a failed `acquire()`
+   * (MSAL initialised; the Dataverse user id read), so the click's user activation is still
+   * valid when the popup opens. The Dataverse lookup is never started or awaited for long here
+   * (see `_expectedUserOidForClick`).
    */
   async acquireInteractive(): Promise<InteractiveTokenResult> {
     const failed = (failure: InteractiveSignInFailure): InteractiveTokenResult => ({
@@ -262,22 +277,75 @@ export class BrowserMsalStrategy implements AuthStrategy {
     const msal = await this._ensureInitialized();
     if (!msal) return failed('failed');
 
-    const expectedOid = await this._expectedUserOid();
+    const expectedOid = await this._expectedUserOidForClick();
+    if (expectedOid === null) {
+      console.warn(
+        '[BrowserMsalStrategy] the signed-in Dataverse user could not be read; no sign-in popup opened (fails closed, #1656)'
+      );
+      return failed('user_unverified');
+    }
     const account = this._pickAccount(msal, expectedOid);
-    const loginHint = expectedOid === null ? undefined : resolveLoginHint(account);
+    const loginHint = resolveLoginHint(account);
+    const request = {
+      scopes: [this._scope],
+      loginHint,
+      ...(this._selectAccountNext ? { prompt: 'select_account' } : {}),
+    };
 
     try {
       console.info('[BrowserMsalStrategy] user-initiated sign-in: acquireTokenPopup');
-      const result = await msal.acquireTokenPopup({ scopes: [this._scope], loginHint });
+      const result = await msal.acquireTokenPopup(request);
       const token = this._accept(result, expectedOid);
-      if (token) return token;
+      if (token) {
+        this._selectAccountNext = false;
+        return token;
+      }
       if (result?.accessToken && expectedOid && tokenObjectId(result.accessToken) !== expectedOid) {
+        await this._dropWrongAccount(msal, result.account);
+        this._selectAccountNext = true;
         return failed('account_mismatch');
       }
     } catch (err) {
       console.warn('[BrowserMsalStrategy] user-initiated acquireTokenPopup failed:', err);
     }
     return failed('failed');
+  }
+
+  /** Remove another user's account (and its tokens) that a sign-in just cached, so it is never reused. */
+  private async _dropWrongAccount(
+    msal: PublicClientApplication,
+    account: AccountInfo | null | undefined
+  ): Promise<void> {
+    if (!account) return;
+    try {
+      await msal.clearCache({ account });
+    } catch (err) {
+      console.warn('[BrowserMsalStrategy] could not remove the mismatched account from the MSAL cache:', err);
+    }
+  }
+
+  /**
+   * The signed-in Dataverse user's id for a sign-in CLICK (#4110). The popup must open while the
+   * click's user activation lasts (a few seconds), but a fresh lookup can take 2 x 8 s, and a
+   * failed one is retried after a minute. So: use the answer already settled; otherwise give the
+   * lookup (a running one, or the retry) about 300 ms and, if it is still unknown, answer `null`
+   * (unverified: no popup). `undefined` outside a Dataverse host.
+   */
+  private async _expectedUserOidForClick(): Promise<string | null | undefined> {
+    const peek = peekDataverseUserObjectId();
+    if (peek === undefined) return undefined;
+    if (peek.settled && peek.oid !== null) return peek.oid;
+    const lookup = dataverseUserObjectId();
+    if (lookup === undefined) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quick = new Promise<null>(resolve => {
+      timer = setTimeout(() => resolve(null), CLICK_USER_LOOKUP_MS);
+    });
+    try {
+      return await Promise.race([lookup, quick]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   clearCache(): void {
@@ -444,11 +512,23 @@ export class BrowserMsalStrategy implements AuthStrategy {
           }
           const instance = new PCA({ ...this._msalConfig, auth: { ...this._msalConfig.auth, redirectUri } });
           await instance.initialize();
-          await instance.handleRedirectPromise();
+          // handleRedirectPromise() can reject without the instance being unusable: with the
+          // auth state kept in cookies, a leftover `msal.interaction.status` lock (a popup that
+          // was still open when the page reloaded, or one in another tab) makes it throw
+          // `no_token_request_cache_error`, and MSAL has already reset the lock by then. Losing
+          // the whole instance for this page load would leave every later acquisition, including
+          // the sign-in click, with nothing to run on (#4110).
+          try {
+            await instance.handleRedirectPromise();
+          } catch (err) {
+            console.warn('[BrowserMsalStrategy] handleRedirectPromise failed; continuing with the instance:', err);
+          }
           this._instance = instance;
         } catch (err) {
           console.warn('[BrowserMsalStrategy] MSAL initialization failed:', err);
           this._instance = null;
+          // Allow a later call to try again instead of caching this failure for the page load.
+          this._initPromise = null;
         }
       })();
     }
