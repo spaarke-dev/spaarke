@@ -2587,16 +2587,31 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
            && string.Equals(left.Trim(), right.Trim(), StringComparison.Ordinal);
 
     /// <summary>
-    /// Task 162 (rule 5): removes THIS request's own upload of content that matches a canonical whose copy could not be kept, only
-    /// when no document points at the item (<see cref="OfficeDocumentPersistence.IsUploadUnreferencedAsync"/>). The delete moves the
-    /// item to its container's recycle bin, so every such delete raises an error-level alert (ids and a stable code only) for a
-    /// manual purge.
+    /// Task 162 (rule 5, amended 2026-12-11): removes THIS request's own upload of content that matches a canonical whose copy
+    /// could not be kept. Used by the post-upload guards and the V-fix 3 refusal.
+    /// <list type="number">
+    /// <item>The ids are the ones this request's own upload returned (<c>upload.DriveId</c> / <c>upload.ItemId</c>), held in
+    /// memory: never a request field, never a lookup by name or path.</item>
+    /// <item>Immediately before the delete, no row may reference the item (<see cref="OfficeDocumentPersistence.IsUploadUnreferencedByAnyRowAsync"/>:
+    /// documents and attachments). A referenced item, or a failed read, deletes nothing.</item>
+    /// <item>The permanent delete (driveItem <c>permanentDelete</c>, behind the container ownership guard). On any failure, the
+    /// recycle-bin delete, with an error-level alert for a manual purge. Never a purge from the recycle bin.</item>
+    /// </list>
+    /// Ids and a stable code only in the log, never a file name.
     /// </summary>
     private async Task DeleteOwnCopyUploadAsync(
         string driveId, string itemId, Guid canonicalId, Guid jobId, CancellationToken cancellationToken)
     {
-        if (!await _documentPersistence.IsUploadUnreferencedAsync(itemId, canonicalId, cancellationToken))
+        if (!await _documentPersistence.IsUploadUnreferencedByAnyRowAsync(itemId, canonicalId, cancellationToken))
         {
+            return;
+        }
+
+        if (await _storageUploader.PermanentDeleteFromSpeAsync(driveId, itemId, cancellationToken))
+        {
+            _logger.LogInformation(
+                "office_copy_upload_permanently_deleted: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}.",
+                jobId, driveId, itemId, canonicalId);
             return;
         }
 
