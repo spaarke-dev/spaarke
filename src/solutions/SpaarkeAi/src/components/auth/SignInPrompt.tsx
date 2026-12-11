@@ -130,13 +130,20 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
 
   return (
     <div className={styles.root} data-testid="sign-in-prompt">
-      <div className={styles.intro} role="status" aria-live="polite">
+      <div className={styles.intro}>
         <Text as="h1" size={600} weight="semibold">
           Sign in to Spaarke to use the Console
         </Text>
         <Text className={styles.detail}>
           Spaarke could not sign you in automatically. Select Sign in to open the Microsoft sign-in window.
         </Text>
+      </div>
+      <div role="status" aria-live="polite" className={styles.detail} data-testid="sign-in-status">
+        {signingIn
+          ? "Signing in. Complete sign-in in the Microsoft window."
+          : signedIn
+            ? "Signed in. Loading the Console."
+            : ""}
       </div>
       {error && (
         <MessageBar intent="error" className={styles.message} role="alert">

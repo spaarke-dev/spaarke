@@ -300,7 +300,16 @@ export class BrowserMsalStrategy implements AuthStrategy {
         this._selectAccountNext = false;
         return token;
       }
-      if (result?.accessToken && expectedOid && tokenObjectId(result.accessToken) !== expectedOid) {
+      // Drop the account only when the account itself is provably someone else: a token
+      // without a readable oid must never cost the right user their cached account.
+      if (
+        result?.accessToken &&
+        expectedOid &&
+        tokenObjectId(result.accessToken) !== expectedOid &&
+        result.account &&
+        accountObjectId(result.account) !== null &&
+        accountObjectId(result.account) !== expectedOid
+      ) {
         await this._dropWrongAccount(msal, result.account);
         this._selectAccountNext = true;
         return failed('account_mismatch');

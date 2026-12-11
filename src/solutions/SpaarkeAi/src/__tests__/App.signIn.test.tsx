@@ -126,7 +126,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
   });
 
   it("a load that came from the sign-in reload and still needs sign-in does NOT reload again: it re-probes in place and the shell renders", async () => {
-    sessionStorage.setItem("spaarke.console.signInReload", "1"); // this load is the post-sign-in reload
+    sessionStorage.setItem("spaarke.console.signInReload", String(Date.now())); // this load is the post-sign-in reload
     signInInteractive.mockImplementation(async () => {
       token = "tok-from-popup"; // cached by the provider; the page could not find it silently on its own
       return { ok: true };
@@ -141,6 +141,18 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     expect(mockedReload).not.toHaveBeenCalled();
     expect(screen.queryByTestId("sign-in-prompt")).toBeNull();
     expect(hasReloadedForSignIn()).toBe(false);
+  });
+
+  it("a flag left over from an abandoned attempt long ago does not stop a new sign-in from reloading", async () => {
+    sessionStorage.setItem("spaarke.console.signInReload", String(Date.now() - 60 * 60 * 1000)); // an hour old
+    signInInteractive.mockResolvedValue({ ok: true });
+    render(<App />);
+    await exhaustProbe();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => expect(mockedReload).toHaveBeenCalledTimes(1));
+    expect(hasReloadedForSignIn()).toBe(true); // refreshed for this attempt
   });
 
   it("when sessionStorage is unusable the reload cannot be guarded, so it re-probes in place instead of reloading", async () => {
