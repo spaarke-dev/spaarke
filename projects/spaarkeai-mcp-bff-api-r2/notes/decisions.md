@@ -315,3 +315,9 @@ Task 042's plan was 50 live calls per tool as the test user. The owner chose ins
   - `run_playbook` asks which playbook to run when the prompt names none.
 - **User guidance (090 docs pass):** say "from Spaarke" or "in Spaarke", and name the playbook.
 - **Evidence:** `notes/routing-eval-summary.md`, runs C–H.
+
+## D-063-consolidation — answers to consolidation-r1 task 063 design (2026-12-11)
+Asked by consolidation-r1 (design `task-063-design.md` at 0c7beb6eb4, §6 Q-M1..Q-M3). mcp-r2's answers, as owner of the run tools:
+- **Q-M1** `onBehalfOfScope` as a key in `sprk_inputcontextjson` v1 is accepted, no column; for non-Person runs the key is explicit and a missing or unreadable key reads Status (fail closed); Person runs ignore it; a test pins that terminal upserts keep it.
+- **Q-M2** Liveness probe on stale reads accepted only when a job-type-7 row exists; detached Person runs keep the #3178 TimedOut; 3 s bound, a fault keeps TimedOut; `spaarke_get_playbook_run` stays counts-only for waiting runs.
+- **Q-M3** Durable person starts go through the Binding path behind `StartAsCallerAsync`; `spaarke_run_playbook` gets no new argument, schema or description; same `{runId, status, consoleLink}` within 30 s, runId = `sprk_playbookrun` id, idempotent replay; any PR touching RunPlaybookTool, its tests or the MCP ledger is announced first.
