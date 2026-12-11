@@ -89,3 +89,68 @@ Far under the 1 s budget, so the NFR-02 escalation trigger does not fire. This m
 - **Hand-off 415/413.** Decide whether an interactive commit needs a run record (D3).
 
 rework: none task 408
+
+## Review fixes (2026-12-11, branch `work/spaarke-rules-engine-r1-fix408`)
+
+| Finding | Fix | Proof |
+|---|---|---|
+| **F1 security: the right in the body is trusted** | **Option 2 (coordinator decision, 2026-12-11): commit is refused** with 503 `rules.interactive.commit_unavailable` until the server can derive the Action's right. See "F1: current state" below. | 3 unit + 1 auth tests, seeding proof. |
+| **F1: the 16 `InteractiveAuthTests` failed at host start** (419's GET handlers' `ProvenanceService`/`ReportByVersionService` were inferred as bodies) | The bare auth host now calls the real `AddRulesModule()` (every area's registrations, later areas included) and replaces only what the test drives (`RemoveAll` + add). `ProvenanceAuthTests` already runs on the full `Program` host (`AdminSurfaceHostFixture`), so both auth classes now build their services from the real module. | Before: 16 failed, 46 passed (`Auth.Rules`). After: 63 passed, 0 failed. |
+| **F4 NFR-07: commits wrote Tasks with no run row** (was D3) | `InteractiveRulesService.RecordAndExecuteAsync` records the run through `RunRecorder` as the job does: `StartAsync` (owned over the Action, `asOfFromJob: true`), the plan, hash, release, content hash, settings and engine versions, fact source and the capped diagnostics (synthetic-facts diagnostic first when the synthetic portfolio answered), the `Started` marker written BEFORE the executor (`NoteExecutionStartedAsync`), then `FinishAsync` with the plan's status. Run id `RunIdFor(action, right, "interactive")`, the same id the executor stamps. | 5 new unit tests (below). |
+| **K2 hardening** | ArchTest `InteractiveRulesCallerGuardTests`: `PreviewAsync`/`CommitAsync` are called only by `RulesEndpoints.PreviewAction`/`CommitAction` (declared only in `RulesInteractiveEndpoints.cs`), IL scan in the style of `EngineEventWriterCallerGuardTests`. | Must-fire controls (a direct call, a call in a lambda), must-not-fire (`nameof`), armed (both handlers found). |
+| **F4: publish size never measured against fresh master** | Measured (below). | - |
+
+**D3 is superseded.** An interactive commit now has a run row. Decisions in the run record:
+
+- **One plan per run.** The run id has no as-of or hash in it, so the run records one plan. A commit of the recorded plan runs the (idempotent) executor again and leaves a complete run as it is. A commit of another plan once the recorded one began executing, a commit for another as-of date (`PayloadConflict`), a run row not written by this application alone (marked tampered, as the job marks it) and a run another commit completed meanwhile are 409 `rules.interactive.run_conflict`, and nothing is executed. Consequence (known limit): after a person commits an Action, a later change of its facts cannot be committed interactively again under the same right; the background evaluation (its own pass key) covers it.
+- **A commit that does not finish** (executor `Failed` or `NotExecuted`) leaves the run InProgress with the code (`NoteAttemptFailureAsync`); the next commit of the same plan takes it up and finishes it. A run-row write that faults propagates (500); the next commit of the same plan finishes the run.
+- **New codes:** `rules.interactive.run_conflict` (409), `rules.interactive.run_unavailable` (503, no owner resolved for the run), `rules.interactive.plan_too_large` (422, the plan does not fit the run row; the job refuses it the same way with `rules.run.plan_too_large`).
+- **Unchanged:** a plan with no intent records no run and writes nothing; a preview records nothing.
+- `UndoService` still looks up the `evaluate` run only (hand-off 413/415 stands for undoing interactive rows).
+
+**Tests added** (`InteractiveRulesServiceTests`): a commit that writes leaves one run row whose id is the stamp of every row written (real `PlanExecutor`, in-memory claims), recording the previewed plan, and a second commit leaves it as it is; a preview and a stale commit record no run; a commit of another plan under a recorded run is 409 `run_conflict` and executes nothing; an executor failure leaves the run open with its code and the next commit finishes it; a commit over the synthetic portfolio records `rules.facts.synthetic` first and `CompletedWithDiagnostics`.
+
+### F1: current state (option 2) and follow-up (option 1)
+
+**Current state: option 2.** `InteractiveRulesService.CommitAsync` asks one check, `CheckActionRightAsync`, over the `ActionRightSource` seam BEFORE it reads, evaluates, executes, records or writes anything. The only production source, `InteractiveRulesService.NoActionRightSource`, answers `Unavailable`, so every commit is 503 `rules.interactive.commit_unavailable` (ProblemDetails, stable `errorCode`). The check sits after the route filter, where the other checks were already, so a caller without Read gets the uniform 404 and one with Read but not Write gets 403 first; the order leaks nothing. The request shape (400) is checked before the right source. **Preview is unchanged.** The background evaluation still applies plans. The executor and run-record path (review F4) is kept; tests reach it by setting the internal `RightSource` seam to `Matches`.
+
+**Follow-up: option 1.** Once IP 050 gives the Action a server-held link to its right (IP's regarding-right link from `sprk_event` to `sprk_ipright`), replace only `NoActionRightSource`: read the Action's right app-only (with the type code and base date), answer `Matches` when it is the body's right and `Mismatch` otherwise. `Mismatch` is already mapped to `InteractiveRefusal.NotFound` (the uniform 404) and tested through the seam. Then decide whether the body's `rightId` is still needed at all. The same link closes 401's payload trust.
+
+**Tests (option 2):** `Commit_WithNoActionRightSource_IsRefused_AndTouchesNothing` (503 `commit_unavailable`; no fact read, no Dataverse call, no executor call, no run; preview of the same plan still works), `Commit_WithNoRight_IsStill400`, `Commit_OfAnotherRight_IsTheUniformNotFound` (seam set to `Mismatch`); auth: `Writer_Previews_AndTheCommitIsUnavailable` (was the happy-path commit, now 503), `CommitUnavailable_IsReachedOnlyAfterTheRouteFilter` (404 identical to an absent Action, then 403, then 503; nothing read or executed). The stale-hash 409 and walled-right 404 auth tests set the seam, so they still prove those answers for when option 1 lands. **Seeding proof:** making `NoActionRightSource` answer `Matches` failed exactly the three must-fire tests (2 auth, 1 unit) of 100; restored, 100 pass.
+
+### F1: the options as reported (for the record)
+
+What exists today: the `sprk_event` Action row has **no lookup to an IP right** (`notes/dev-synthetic-portfolio.md`: "the right is named by the job, not by the row"). The background path does not derive the right either: `EvaluateActionPayload.RightId` is trusted from the job producer (401 K), and the only producer, `CompletionActionEnqueuer.RecordAsync` (:239), takes `RecordedTaskOutcome.RightId` from its own caller (task 409/405, not built). IP 050 ("verify the Action's right against the payload") is open. So there is nothing server-side to derive or verify the body's right against, and inventing a link was out of scope.
+
+1. **A (recommended): IP 050 lands a server-held link** (a `sprk_event` lookup to `sprk_ipright`, or the IP module recording the Action with its right), then preview and commit read it app-only with the Action's type and base date, and a body right that differs (or the body field itself, once removed) is `InteractiveRefusal.NotFound`. Same check fixes 401's payload trust. Needs a schema change (IP module / owner).
+2. **B (interim, fail closed): refuse commit** until A exists (preview stays: it only shows the caller facts they can read). Closes the integrity hole; interactive commit (FR-16) is unavailable until then.
+3. **C (interim, partial): trust only a right a trusted producer already paired with the Action**, i.e. a run row `RunIdFor(action, right, "evaluate")` intact and written by this application (`RunRecorder.IsTrustedRunOf`). Fails for a freshly recorded Action (no background run yet), which is the main interactive use case.
+4. **D (mitigation only): put the right into the claim key** so a wrong-right commit cannot leave the right-right evaluation `AlreadyApplied`. Does not stop the misfiled Tasks; changes 402's intent-key scheme (shared).
+
+Today's exposure stays bounded by the caller's own access (Write on the Action, facts read as the caller), as recorded in the K above.
+
+### Publish size (fresh master vs this branch)
+
+Measured 2026-12-11, each side from a FRESH worktree at a short path (`C:\wt408m`, `C:\wt408b`, removed afterwards with `scripts/worktree/Remove-WorktreeSafe.ps1`). Command `dotnet publish -c Release -o <wt>\deploy\api-publish` in `src/server/api/Sprk.Bff.Api` (Release, framework-dependent; the project's default RID), zipped with PowerShell `Compress-Archive -CompressionLevel Optimal` over `deploy/api-publish/*`, PDBs included.
+
+| Side | Commit | Files | Zip |
+|---|---|---|---|
+| fresh `origin/master` | `75b7978ab2` | 188 | 45,197,118 bytes = **43.10 MB** |
+| this branch (408 + 419 + review fixes, and the rest of the rules-engine branch not yet on master) | `2a82374459` | 188 | 45,232,248 bytes = **43.14 MB** |
+| delta | | equal | **+35,130 bytes = +0.034 MB** |
+
+Equal file counts (no partial publish). The delta covers the whole rules-engine branch against master (master also carries commits the branch does not), so 408's own share is smaller still. Far under +5 MB, 55 MB and 60 MB. No `*.csproj`/`*.props` change in the fixes (`git diff 46efa3b706 -- '*.csproj' '*.props'` empty), so no new package or CVE surface.
+
+### Gates (review fixes)
+
+- `dotnet build` of the BFF and of `tests/unit/Sprk.Bff.Api.Tests`: 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules`: 2329 passed, 0 failed (the auth tests compile into this project from `tests/integration/auth/**`; `Auth.Rules` alone: 63 passed, 0 failed; before the fixes 16 failed, 46 passed).
+- `tests/Spaarke.ArchTests` (full): 3387 passed, 0 failed.
+- `dotnet format whitespace --folder --include <changed files> --verify-no-changes`: clean.
+- **Seeding proof (2026-12-11).** Four mutations at once (the interactive run record skipped, the applied-release index and the verified cache bypassed in provenance, the report cap back to 413, `AddRulesModule()` removed from the interactive auth host) failed 23 of 150 tests in the Interactive, Provenance and Auth.Rules sets: all 16 interactive auth tests, the 4 run-record tests that must fire, the 2 provenance cache tests and the 422 host test. The must-not-fire tests ("a preview and a stale commit record no run", the bounded-cache unit test) stayed green. Restored: 150 pass.
+
+### Known limits added by the review (not built here)
+
+- **Confirm effect.** Turning a confirmed item into its effect is task 409's `POST /api/rules/tasks/{id}/confirm`; the commit places `AwaitingConfirmation` items only (unchanged).
+- **K1: DEV fixture fact sources ignore the caller.** The fixture and synthetic resolvers answer the same facts for any caller, so "facts read as the caller" is proven only against the resolver contract, not a real walled right, until IP 061's `IIpFactSource` is wired.
+- **F1:** option 2 is in place (commit refused); option 1 is the follow-up (IP 050).

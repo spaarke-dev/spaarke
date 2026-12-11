@@ -49,3 +49,19 @@ The BFF, per design section 16.3: both endpoints need the Dataverse write-path i
 - Shared `UniformRecordNotFound` carries no `errorCode` (ADR-019 says every error has one); deliberate for byte-identity - raise with uac-r2 if they want a code in the shared helper.
 
 rework: none task 419
+
+## Review fixes (2026-12-11, branch `work/spaarke-rules-engine-r1-fix408`)
+
+| Finding | Fix | Proof |
+|---|---|---|
+| **F3: provenance re-downloaded and re-verified the release bundle (about 3.5 MB) on every call** (was known limit 6) | `ProvenanceService.FindRuleAsync`: when the stamp's release is the applied release, the rule comes from the compiled index the evaluator already holds (`RuleStore.LoadCurrentAsync` over `CompiledIndexCache`; it verifies the bundle when it builds). Any other release: the row is still read on every call (so a gone row is `release_missing` at once), and its VERIFIED content is held in the new singleton `VerifiedReleaseCache`, keyed by (release id, content hash), at most 4 entries, least recently used dropped. Only an `Ok` bundle is cached: missing, pending, quarantined and mismatched releases are read again each call. The rule-level hash check (`hash_mismatch`) is unchanged on both paths. | `AppliedRelease_IsAnsweredFromTheCompiledIndex_WithNoBundleRead` (two calls, zero storage calls, zero builds), `SupersededRelease_IsReadOnce_ThenCached`, `VerifiedReleaseCache_IsBounded_AndKeyedByHash`; the existing `release_missing`, files-gone, hash-mismatch and scan-pending tests pass unchanged. |
+| **K4: the report's response cap answered 413** | 422 with `errorCode` `rules.report.too_large`, still no partial counts (`RulesProvenanceEndpoints.cs`; the `Produces` metadata says 422). | Host test `Report_TooLarge_Is422_WithNoCounts` (100,001 readable rows through the real host). |
+| **F1 (auth hosts)** | See task 408's review fixes: the interactive auth host now builds from the real `AddRulesModule()`; this area's `ProvenanceAuthTests` already used the full `Program` host. | Both auth classes green. |
+
+**Behaviour note (F3).** For the applied release the answer now comes from the compiled index in memory, so if that release's files are deleted from storage after the index was built, provenance still explains its Tasks (the evaluator is still evaluating from that same index). A release row that is gone is still `release_missing`, because a non-applied release reads its row on every call and the applied one is the row `LoadCurrentAsync` just read.
+
+**New surface (CLAUDE.md section 11):** `VerifiedReleaseCache` (one singleton in `RulesModule.Provenance.cs`). Existing: `CompiledIndexCache` (one index per tenant, dropped on a new key: used here for the applied release) and `IMemoryCache` (registered with no size limit in this host). Extension: making `CompiledIndexCache` keep history breaks its one-index contract the evaluator relies on. Cost of doing nothing: every lookup of a Task of an earlier release downloads and re-verifies the whole bundle.
+
+**Known limit added by the review (not built here): K3.** The report's live Dataverse query (the `$expand` of `sprk_EventType_Ref` and the `sprk_catalogkind` filter, decision 5 above) is verified only against the fake user client; it needs a DEV run (no live calls in this fix).
+
+**Gates:** see task 408's review-fix gates (one branch): Rules filter 2329 passed, `Auth.Rules` 63 passed, ArchTests 3387 passed, format clean, publish delta +0.034 MB against a fresh master build.

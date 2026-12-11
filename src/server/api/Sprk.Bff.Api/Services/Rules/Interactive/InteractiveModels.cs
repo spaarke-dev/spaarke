@@ -84,4 +84,22 @@ public static class InteractiveCodes
 
     /// <summary>The executor did not finish: nothing is lost, commit again (503).</summary>
     public const string CommitIncomplete = "rules.interactive.commit_incomplete";
+
+    /// <summary>
+    /// The Action's interactive run record cannot take this commit (409): it already recorded another plan (or another as-of date), another
+    /// commit is writing it, or the row is not this application's own. Nothing was executed (NFR-07: every row is traceable to its run's plan).
+    /// </summary>
+    public const string RunConflict = "rules.interactive.run_conflict";
+
+    /// <summary>
+    /// Commit is not available (503, review F1 option 2): the server cannot yet derive the right an Action is about, so it cannot confirm the right
+    /// a commit names is the Action's own. Nothing is read, executed, recorded or written. Preview is unaffected.
+    /// </summary>
+    public const string CommitUnavailable = "rules.interactive.commit_unavailable";
+
+    /// <summary>The run record cannot be written now (no owner resolved for the Action's run) (503). Nothing was executed.</summary>
+    public const string RunUnavailable = "rules.interactive.run_unavailable";
+
+    /// <summary>The plan does not fit the run record, so it is not executed (422; the background path refuses it the same way).</summary>
+    public const string PlanTooLarge = "rules.interactive.plan_too_large";
 }

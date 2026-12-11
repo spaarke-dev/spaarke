@@ -44,7 +44,7 @@ public static partial class RulesEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
 
@@ -71,7 +71,8 @@ public static partial class RulesEndpoints
         return result.Outcome switch
         {
             ReportOutcome.Ok => Results.Ok(result.Report),
-            ReportOutcome.TooLarge => ProvenanceProblem(StatusCodes.Status413PayloadTooLarge, result.ErrorCode!, "More Tasks are readable than one report covers. Narrow it with ruleKey.", http),
+            // Review K4: 413 describes the REQUEST's size; this is a valid request whose answer is too large, so 422 with the stable code and no counts.
+            ReportOutcome.TooLarge => ProvenanceProblem(StatusCodes.Status422UnprocessableEntity, result.ErrorCode!, "More Tasks are readable than one report covers. Narrow it with ruleKey.", http),
             _ => ProvenanceProblem(StatusCodes.Status503ServiceUnavailable, result.ErrorCode!, "The report cannot be read now. Try again.", http),
         };
     }
