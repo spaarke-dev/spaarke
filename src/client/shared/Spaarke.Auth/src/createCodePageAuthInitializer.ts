@@ -70,7 +70,7 @@ export interface CodePageAuthInitConfig {
    * Default `false`.
    *
    * Set `true` for MDA-embedded Code Pages that must NEVER pop an involuntary
-   * sign-in window on load (ADR-028 INV-5 — a popup may only fire from an
+   * sign-in window on load (spaarke-sso-binding INV-10 — a popup may only fire from an
    * explicit user auth action, not a tab/widget mount). The user is already
    * authenticated in the host MDA session, so `ssoSilent` normally succeeds;
    * on the cold-cache edge the fetch degrades to a retryable error rather than
