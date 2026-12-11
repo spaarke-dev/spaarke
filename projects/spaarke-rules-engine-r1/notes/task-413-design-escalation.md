@@ -52,3 +52,45 @@ The 413a executor stopped with nothing built: the slice was too large and seven 
 7. **D1(a) details.** The writer translates `AddDueDate`'s Web API shapes into SDK values, and that translation is the #3933 baseline site. A separate engine-only lookup, `FieldAllowList.FindForWrite`, is used by the guard and `WriteFieldAsync`; `Find` is unchanged, so rules still cannot name the due date.
 
 **Split, run in order, one run each.** 413a-1 (D1(a) plus point 3) waits until the K3 fix's second commit is merged, because both edit `UpdateFieldHandler.cs`. Then 413a-2 (D4 registration plus the change-set model and store; diff to uac-r2), 413a-3 (compute, apply, rollback; K3 tests; secure count only), 413a-4 (job, release handler, module, gates).
+## D6: owner of a change set (uac-r2 ruling, 2026-12-11)
+
+Every change set (person-started or job/release-started) and its report Stored File is owned by the **customer's restricted-content owner team** (`RestrictedContentOwnerTeam`, owner rounds 131/136: no members, in the customer's top business unit, its role grants Read at Basic only). The BFF is the only reader and filters per reader. Options (a), (b) and (c) were rejected: (b) needs a new team per environment; (c), the root unit, holds product data only.
+
+**Binding conditions** (uac-r2 hot path, two review passes):
+1. **A new ownership question.** Add one new question to `RecordOwnershipContext`, modelled on `ForOfficialRulesRelease`.
+   - It is a private-init flag with one factory, `ForRulesChangeSet(table)`, allowed only for `sprk_rulesimulation` and `sprk_storedfile`.
+   - It names no parent and no caller, and the resolver refuses a question that has gained either.
+   - A caller-guard ArchTest pins its callers to `ChangeSetStore`.
+2. **Where the business unit comes from.** The BFF application user's own business unit, read server-side, then walked up to the customer's top unit.
+   - The resolver fails closed when there is no customer unit, when the walk reaches the Secure Record unit, or when the team is missing, ambiguous or has a member.
+   - There is no fallback to a default team, the app user or the requester.
+   - The refusal code is `RestrictedContentOwnerTeamUnresolved` or a code of its own.
+3. **Roles.** No security role grants a business-unit, Deep or Global Read on `sprk_rulesimulation`. This is added to the role census.
+4. **The read route (later).**
+   - An admin or docketing policy is required.
+   - The report's record ids are trimmed, as the caller, to the rows the caller can read.
+   - Everyone else gets counts only, and secure partitions are count-only for everyone.
+   - An unknown id and a denied id get the same answer.
+5. **Tests.**
+   - A must-fire test for each refusal.
+   - The owner is never the requester's team.
+   - A person-started change set gets the same team.
+
+**Build slot.** This is **413a-2b**, the resolver question plus `ChangeSetStore` using it. It runs at the next free agent slot, before 413a-4. Its resolver diff goes to uac-r2.
+## 413a-3 decisions (main session, 2026-12-11)
+
+- **D7: the new-version claim is a claim-only row (option a).** It follows the UpdateField claim rows: a name only, not a Task, unassigned, with no member key, block id or dates. It is filed under the source Action, with `sprk_intentkey` = the new-version intent id.
+  - Undo ignores it, the way it ignores UpdateField claim rows, using the same marker.
+  - Recalculation matching never counts it, because it has no member key.
+  - Rollback keeps it, so a re-evaluate stays AlreadyApplied and creates no duplicate.
+  - A new lookup column (b) and executor matching (c) were rejected. This is a new engine row kind, so the diff goes to uac-r2.
+- **D8: change sets carry stamps.** The 413a-2 model and report are extended.
+  - At set level: the new `ReleaseId`.
+  - For each changed item: `NewRuleVersion` and `NewContentHash`, plus the Task's own stamp before the change (rule version, release, content hash, and the engine and calendar versions when set), read at compute.
+  - Apply writes the new stamp; rollback writes the earlier stamp back (FR-14).
+  - These are ids and hashes only. The report schema version goes to `recalculation-report/2`. The diff goes to uac-r2.
+- **Secure partition count.** `UpdateFieldHandler.HeldSecureReasonAsync` becomes `internal` and is reused, not copied.
+  - One partition is counted per distinct secure root.
+  - A secure target with no root is its own partition, keyed by its source Action.
+  - Counts only; nothing is stored.
+- **Compute input.** Compute takes already-evaluated input for each Action (action id, `OutcomePlan`, release id). 413a-4's job evaluates; tests supply plans through this seam.
