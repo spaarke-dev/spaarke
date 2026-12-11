@@ -41,6 +41,15 @@ internal sealed record FieldWriteRequest(EngineRunRoute Route, Guid TargetId, st
     /// </summary>
     public ExpectedFieldValue? ExpectedCurrent { get; init; }
 
+    /// <summary>Task 413a-3 F1-1: <see cref="EngineEventUpdate.RequireOpenWork"/>, passed to the writer.</summary>
+    public bool RequireOpenWork { get; init; }
+
+    /// <summary>Task 413a-3 F1-2: <see cref="EngineEventUpdate.ExpectedMatch"/>, passed to the writer.</summary>
+    public (Guid SourceActionId, string MemberKey)? ExpectedMatch { get; init; }
+
+    /// <summary>Task 413a-3 F1-3: <see cref="EngineEventUpdate.ExpectedRunId"/>, passed to the writer.</summary>
+    public Guid? ExpectedRunId { get; init; }
+
     /// <summary>The correlation id of the run.</summary>
     public string? CorrelationId { get; init; }
 }
@@ -223,6 +232,9 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             AcceptedBy = request.AcceptedBy,
             RaisedOver = request.RaisedOver,
             ExpectedCurrent = request.ExpectedCurrent,
+            RequireOpenWork = request.RequireOpenWork,
+            ExpectedMatch = request.ExpectedMatch,
+            ExpectedRunId = request.ExpectedRunId,
         };
         update = allowed.Key switch
         {

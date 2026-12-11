@@ -126,6 +126,27 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// </summary>
     public DateOnly? RaisedOver { get; init; }
 
+    /// <summary>
+    /// Task 413a-3 (uac-r2 pass 1 F1-1): the row must still be open work (<see cref="EngineEventWriter.IsOpenWork"/>, the rule recalculation's
+    /// compute moves by) in the row this write reads, the same read the conditional update is bound to. A row that is not (completed, closed,
+    /// cancelled, Pending, or its status not read) is refused <see cref="EngineEventWriter.NotOpenWorkCode"/>: nothing is written.
+    /// </summary>
+    public bool RequireOpenWork { get; init; }
+
+    /// <summary>
+    /// Task 413a-3 (uac-r2 pass 1 F1-2): the source Action (<c>sprk_sourceaction</c>) and member key (<c>sprk_memberkey</c>) the caller matched
+    /// the row on. <see langword="null"/>: not checked. A row that no longer carries both is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>,
+    /// checked in the same read the conditional update is bound to.
+    /// </summary>
+    public (Guid SourceActionId, string MemberKey)? ExpectedMatch { get; init; }
+
+    /// <summary>
+    /// Task 413a-3 (uac-r2 pass 1 F1-3): the run that must have last written the row (<c>sprk_runid</c>). <see langword="null"/>: not checked.
+    /// The route's own run id is accepted too (a repeat, or the next column of the same row in the same run). Any other run, or none, is
+    /// refused <see cref="EngineEventWriter.RunSupersededCode"/>: a later run has taken the row, so nothing is written.
+    /// </summary>
+    public Guid? ExpectedRunId { get; init; }
+
     /// <summary>The allow-listed fields this update asks to change, in a fixed order (column, proposed value).</summary>
     internal IEnumerable<(string Column, DateOnly Value)> Fields()
     {
@@ -193,7 +214,9 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// <see cref="AcceptWithoutPersonCode"/> (task 404); (2) the stamp carries the four required values, well formed, else <see cref="StampIncompleteCode"/>;
 /// (3) the row is read app-only with its row version; absent is <see cref="EngineEventWriteOutcome.NotFound"/>; (4) the row is an engine Task
 /// (<see cref="EngineEventColumns.IsEngineStamped"/>), else <see cref="NotEngineEventCode"/>: the final due date of a person's Task is never
-/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (6) on an
+/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (5a) task
+/// 413a-3: when the caller asks, the row is still open work (<see cref="NotOpenWorkCode"/>), still carries the source Action and member key it
+/// was matched on (<see cref="MatchKeyChangedCode"/>), and was last written by the expected run or this one (<see cref="RunSupersededCode"/>); (6) on an
 /// acceptance, each field still holds the value its held change was raised over (<see cref="EngineEventUpdate.RaisedOver"/>), else refused
 /// stale (task 404); on any other route, a field that no longer holds the caller's expected value (<see cref="EngineEventUpdate.ExpectedCurrent"/>)
 /// is held <see cref="ChangedSinceCode"/> (task 413a-1); then the manual-value guard decides each field (a hold is reported, never
@@ -230,6 +253,15 @@ internal sealed class EngineEventWriter
 
     /// <summary>Task 413a-1: an acceptance named an expected value; it has its raised-over value instead. Refused, nothing written.</summary>
     internal const string ExpectedOnAcceptCode = "engine_write.expected_on_accept";
+
+    /// <summary>Task 413a-3 F1-1: <see cref="EngineEventUpdate.RequireOpenWork"/> and the row is not open work. Refused, nothing written.</summary>
+    internal const string NotOpenWorkCode = "engine_write.not_open_work";
+
+    /// <summary>Task 413a-3 F1-2: the row's source Action or member key is no longer <see cref="EngineEventUpdate.ExpectedMatch"/>. Refused.</summary>
+    internal const string MatchKeyChangedCode = "engine_write.match_key_changed";
+
+    /// <summary>Task 413a-3 F1-3: the row was last written by another run than <see cref="EngineEventUpdate.ExpectedRunId"/>. Refused.</summary>
+    internal const string RunSupersededCode = "engine_write.run_superseded";
 
     private const string VersionNumberColumn = "versionnumber";
 
@@ -311,6 +343,15 @@ internal sealed class EngineEventWriter
             _logger.LogWarning("[RULES-WRITE] Refused an engine write whose rule key is not the event's: event {EventId}, run {RunId}.",
                 update.EventId, route.RunId);
             return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
+        }
+
+        // Task 413a-3 (uac-r2 pass 1 F1-1..F1-3): what the caller decided on at compute must still hold in THIS read, the one the conditional
+        // update below is bound to; otherwise nothing is written.
+        if (RefusalOfCallerExpectations(route, update, row) is { } refusal)
+        {
+            _logger.LogInformation("[RULES-WRITE] Refused an engine write: the event is no longer what the caller decided on ({Code}): event {EventId}, run {RunId}.",
+                refusal, update.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(refusal);
         }
 
         var version = row.RowVersion
@@ -479,6 +520,43 @@ internal sealed class EngineEventWriter
         return columns;
     }
 
+    /// <summary>
+    /// A Task that is open work and not awaiting a person's confirmation: the only kind recalculation moves (task 413a-3, compute's movable
+    /// check, and apply's and rollback's <see cref="EngineEventUpdate.RequireOpenWork"/>: one rule). Open work is
+    /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned) with statecode Active; Completed and Closed
+    /// are Active but finished. A status that was not read is not open work (fail closed).
+    /// </summary>
+    internal static bool IsOpenWork(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
+               && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
+               && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Pending;
+    }
+
+    /// <summary>The refusal code when the row no longer meets what the caller decided on (task 413a-3 F1-1..F1-3), or <see langword="null"/>.</summary>
+    private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row)
+    {
+        if (update.RequireOpenWork && !IsOpenWork(row))
+            return NotOpenWorkCode;
+
+        if (update.ExpectedMatch is { } match
+            && (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != match.SourceActionId
+                || !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), match.MemberKey, StringComparison.Ordinal)))
+        {
+            return MatchKeyChangedCode;
+        }
+
+        if (update.ExpectedRunId is { } expectedRun)
+        {
+            var lastRun = Guid.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RunId), out var run) ? run : Guid.Empty;
+            if (lastRun == Guid.Empty || (lastRun != expectedRun && lastRun != route.RunId))
+                return RunSupersededCode;
+        }
+
+        return null;
+    }
+
     /// <summary>The row with the columns the checks read and its version; <see langword="null"/> when it does not exist.</summary>
     private async Task<Entity?> ReadAsync(Guid eventId, CancellationToken ct)
     {
@@ -488,7 +566,10 @@ internal sealed class EngineEventWriter
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
                 EventStateColumns.DueDate, VersionNumberColumn,
-                "modifiedby", "modifiedon"),
+                "modifiedby", "modifiedon",
+                // Task 413a-3 F1-1..F1-3: the caller's expectations, read in the same row-versioned read.
+                EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState,
+                EngineEventColumns.SourceAction, EngineEventColumns.MemberKey, EngineEventColumns.RunId),
             TopCount = 1,
             NoLock = false,
         };

@@ -13,6 +13,11 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// field changed since the apply is HELD (<c>engine_write.changed_since</c>), never overwritten, through the same hold path (the K3 secure
 /// check, then a held change filed under the Task's own source Action). A field that still holds its before-value (the apply held it) is a
 /// repeat and is written unchanged.</para>
+/// <para><b>Write-time re-checks (uac-r2 pass 1 on 413a-3).</b> Before a Task's first write the K3 check is asked again: a Task that became
+/// secure or Restricted is written nothing, all its items <see cref="RecalculationItemState.HeldSecureWaiting"/> (F1-2). The writer then
+/// refuses, in the read its conditional update is bound to, a Task that is no longer open work (F1-1), one that no longer carries the item's
+/// source Action and member key (F1-2), and one last written by any run but the change set's or this rollback's
+/// (<see cref="RecalculationCodes.RollbackSuperseded"/>, F1-3: a later run took the row, or the set was never applied to it).</para>
 /// <para><b>Empty before-value.</b> The writer cannot clear a date, so such an item is not rolled back: it is reported per item as
 /// <see cref="RecalculationCodes.RollbackEmptyBefore"/> and counted, never cleared and never skipped silently.</para>
 /// <para><b>Stamp.</b> The Task's earlier stamp (<see cref="ChangeSetItem.BeforeStamp"/>) is written back with the before-value (FR-14), under
@@ -49,26 +54,39 @@ internal sealed class RollbackService
         var route = new EngineRunRoute(EngineRunKind.Recalculation, rollbackRunId);
         var derivation = $"Rollback of recalculation run {changeSet.RunId:D}";
         var outcomes = new List<RecalculationItemOutcome>();
-        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed))
+        foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
-            if (item.Before is not { } before)
+            // uac-r2 pass 1 F1-2: a Task that became secure or Restricted since compute is written nothing: every item of it waits for 413c.
+            if (await RecalculationService.HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
             {
-                _logger.LogInformation("[RULES-RECALC] rollback {RunId}: Task {TaskId} is not rolled back: its before-value was empty ({Code}).",
-                    rollbackRunId, item.TaskId, RecalculationCodes.RollbackEmptyBefore);
-                outcomes.Add(new RecalculationItemOutcome(item.TaskId!.Value, item.Column!, RecalculationItemState.EmptyBefore,
-                    RecalculationCodes.RollbackEmptyBefore));
+                outcomes.AddRange(waiting);
                 continue;
             }
 
-            outcomes.Add(await RecalculationService.WriteAsync(_fields, route, item, value: before, expected: item.After, item.EarlierStamp(),
-                derivation, correlationId, ct).ConfigureAwait(false));
+            foreach (var item in task)
+            {
+                if (item.Before is not { } before)
+                {
+                    _logger.LogInformation("[RULES-RECALC] rollback {RunId}: Task {TaskId} is not rolled back: its before-value was empty ({Code}).",
+                        rollbackRunId, item.TaskId, RecalculationCodes.RollbackEmptyBefore);
+                    outcomes.Add(new RecalculationItemOutcome(item.TaskId!.Value, item.Column!, RecalculationItemState.EmptyBefore,
+                        RecalculationCodes.RollbackEmptyBefore));
+                    continue;
+                }
+
+                // F1-1 / F1-2 in the writer's read; F1-3: only a row this change set's run last wrote (or this rollback, a repeat) is restored.
+                var outcome = await RecalculationService.WriteAsync(_fields, route, item, value: before, expected: item.After, item.EarlierStamp(),
+                    derivation, correlationId, expectedRunId: changeSet.RunId, ct).ConfigureAwait(false);
+                outcomes.Add(outcome.Code == EngineEventWriter.RunSupersededCode ? outcome with { Code = RecalculationCodes.RollbackSuperseded } : outcome);
+            }
         }
 
         var result = new RecalculationWriteResult(null, outcomes, []);
         _logger.LogInformation(
-            "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Other} not written.",
+            "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded, {Other} not written.",
             rollbackRunId, changeSet.RunId, result.Count(RecalculationItemState.Written), result.Count(RecalculationItemState.Held),
             result.Count(RecalculationItemState.HeldSecureWaiting), result.Count(RecalculationItemState.EmptyBefore),
+            result.Items.Count(i => i.Code == RecalculationCodes.RollbackSuperseded),
             result.Count(RecalculationItemState.NotFound) + result.Count(RecalculationItemState.Refused) + result.Count(RecalculationItemState.Conflict));
         return result;
     }

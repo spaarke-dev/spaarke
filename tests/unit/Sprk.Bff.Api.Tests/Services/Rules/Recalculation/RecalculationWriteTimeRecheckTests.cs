@@ -1,0 +1,316 @@
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using NodaTime;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Xunit;
+using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
+
+/// <summary>
+/// uac-r2 pass 1 on 413a-3 (<c>notes/task-413-design-escalation.md</c>): apply and rollback no longer trust what compute saw. Each Task is
+/// re-checked when it is written: still open work (F1-1), not secure or Restricted and still carrying its matching key (F1-2), and, for a
+/// rollback, still the change set's run's row (F1-3). A secure Task that errors in compute is counted waiting, never as an error (F4-1).
+/// </summary>
+public class RecalculationWriteTimeRecheckTests
+{
+    private static readonly Guid EvaluationV1 = Guid.Parse("413a3000-0000-4000-8000-0000000e1001");
+    private static readonly Guid RunA = Guid.Parse("413a3000-0000-4000-8000-0000000f1001");
+    private static readonly Guid RunB = Guid.Parse("413a3000-0000-4000-8000-0000000f1002");
+    private static readonly Guid RollbackRun = Guid.Parse("413a3000-0000-4000-8000-0000000f10b1");
+
+    private static readonly LocalDate Due = new(2027, 3, 1);
+    private static readonly LocalDate Final = new(2027, 6, 1);
+    private static readonly LocalDate NewDue = new(2027, 3, 15);
+    private static readonly LocalDate NewFinal = new(2027, 6, 15);
+
+    private static async Task<W> DocketAsync()
+    {
+        var world = new W();
+        (await world.EvaluateAsync(W.Plan(W.Release1, W.TaskIntent("m1", 1, Due, Final)), EvaluationV1, W.Release1)).State
+            .Should().Be(PlanExecutionState.Executed);
+        return world;
+    }
+
+    private static OutcomePlan V2() => W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal));
+
+    private static (DateOnly? Due, DateOnly? Final, string? Run) DatesOf(W world, Guid task) => (
+        W.DateOf(world.Rows[task], EventStateColumns.DueDate), W.DateOf(world.Rows[task], EngineEventColumns.FinalDueDate),
+        world.Rows[task].GetAttributeValue<string>(EngineEventColumns.RunId));
+
+    // ── F1-1: a Task that is no longer open work is not moved by apply or by rollback ──
+
+    public static TheoryData<string> NotOpenWork => new() { "completed", "closed", "pending confirmation" };
+
+    private static void MakeNotOpenWork(W world, Guid task, string state)
+    {
+        switch (state)
+        {
+            case "completed":
+                world.Rows[task][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
+                break;
+            case "closed":
+                world.Rows[task][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Closed);
+                break;
+            default:
+                world.Rows[task][EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Pending);
+                break;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NotOpenWork))]
+    public async Task F1_1_MustFire_ATaskThatStoppedBeingOpenWorkAfterCompute_IsNotMovedByApply(string state)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        set.Items.Should().HaveCount(2).And.OnlyContain(i => i.Kind == ChangeSetItemKind.Changed, "the Task was open work at compute");
+        MakeNotOpenWork(world, task, state);
+        var before = DatesOf(world, task);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
+        world.Updates.Should().BeEmpty("nothing is written to a Task that is not open work");
+        DatesOf(world, task).Should().Be(before);
+    }
+
+    [Theory]
+    [MemberData(nameof(NotOpenWork))]
+    public async Task F1_1_MustFire_ATaskThatStoppedBeingOpenWorkAfterApply_IsNotMovedByRollback(string state)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items.Should().OnlyContain(i => i.State == RecalculationItemState.Written);
+        MakeNotOpenWork(world, task, state);
+        var updates = world.Updates.Count;
+        var before = DatesOf(world, task);
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
+        world.Updates.Should().HaveCount(updates, "nothing is written to a Task that is not open work");
+        DatesOf(world, task).Should().Be(before);
+        before.Due.Should().Be(new DateOnly(2027, 3, 15), "the applied value stays");
+    }
+
+    // ── F1-2: a Task that became secure or Restricted after compute is written nothing; a changed matching key is refused ──
+
+    public static TheoryData<string> SecureShapes => new()
+    {
+        "owned by the Secure Record owner team", "filed under a secure matter", "Restricted",
+    };
+
+    private static void MakeSecure(W world, Guid task, string shape)
+    {
+        switch (shape)
+        {
+            case "owned by the Secure Record owner team":
+                world.Rows[task]["owningteam"] = new EntityReference("team", W.SecureTeam);
+                break;
+            case "filed under a secure matter":
+                world.Rows[task]["sprk_regardingmatter"] = new EntityReference("sprk_matter", W.SecureMatter);
+                break;
+            default:
+                world.Rows[task][InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
+                break;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(SecureShapes))]
+    public async Task F1_2_MustFire_ATaskThatBecameSecureAfterCompute_IsWrittenNothingByApply_AllItsItemsWait(string shape)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        set.Items.Should().HaveCount(2, "the Task was ordinary at compute");
+        MakeSecure(world, task, shape);
+        var rows = world.EngineRows.Count;
+        var before = DatesOf(world, task);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == RecalculationItemState.HeldSecureWaiting && i.Code == UpdateFieldHandler.HeldSecureWaitingCode && i.HeldChangeId == null);
+        applied.Claims.Should().BeEmpty("a secure Task is not claimed, as compute treats one");
+        world.Updates.Should().BeEmpty("nothing is written to the Task");
+        world.EngineRows.Should().HaveCount(rows, "no held change or claim row is created");
+        DatesOf(world, task).Should().Be(before);
+    }
+
+    [Theory]
+    [MemberData(nameof(SecureShapes))]
+    public async Task F1_2_MustFire_ATaskThatBecameSecureAfterApply_IsWrittenNothingByRollback_AllItsItemsWait(string shape)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        MakeSecure(world, task, shape);
+        var rows = world.EngineRows.Count;
+        var updates = world.Updates.Count;
+        var before = DatesOf(world, task);
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i =>
+            i.State == RecalculationItemState.HeldSecureWaiting && i.Code == UpdateFieldHandler.HeldSecureWaitingCode);
+        world.Updates.Should().HaveCount(updates, "nothing is written to the Task");
+        world.EngineRows.Should().HaveCount(rows);
+        DatesOf(world, task).Should().Be(before);
+    }
+
+    public static TheoryData<string> ChangedKeys => new() { "member key", "source Action" };
+
+    private static void ChangeKey(W world, Guid task, string key)
+    {
+        if (key == "member key")
+            world.Rows[task][EngineEventColumns.MemberKey] = "m1-renamed";
+        else
+            world.Rows[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, W.OtherAction);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangedKeys))]
+    public async Task F1_2_MustFire_ATaskWhoseMatchingKeyChangedAfterCompute_IsRefusedByApply(string key)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        ChangeKey(world, task, key);
+        var before = DatesOf(world, task);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
+        world.Updates.Should().BeEmpty();
+        DatesOf(world, task).Should().Be(before);
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangedKeys))]
+    public async Task F1_2_MustFire_ATaskWhoseMatchingKeyChangedAfterApply_IsRefusedByRollback(string key)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        ChangeKey(world, task, key);
+        var updates = world.Updates.Count;
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
+        world.Updates.Should().HaveCount(updates);
+    }
+
+    // ── F1-3: rollback stops when a later run has taken the row ──
+
+    [Fact]
+    public async Task F1_3_MustFire_RollingBackRunA_AfterRunBMovedTheSameTask_IsRefusedSuperseded_AndWritesNothing()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+
+        // Run A moves the due date (a corrected anchor); run B then moves the statutory bar.
+        var runA = await world.ComputeAsync(RunA, W.Plan(W.Release1, W.TaskIntent("m1", 1, NewDue, Final)), W.Release1);
+        runA.Items.Should().ContainSingle().Which.Column.Should().Be(EventStateColumns.DueDate);
+        await world.Service().ApplyAsync(runA, null, CancellationToken.None);
+        var runB = await world.ComputeAsync(RunB, W.Plan(W.Release1, W.TaskIntent("m1", 1, NewDue, NewFinal)), W.Release1);
+        runB.Items.Should().ContainSingle().Which.Column.Should().Be(EngineEventColumns.FinalDueDate);
+        await world.Service().ApplyAsync(runB, null, CancellationToken.None);
+        var updates = world.Updates.Count;
+
+        var rolledBack = await world.Rollback().RollbackAsync(runA, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().ContainSingle().Which.Should().Be(
+            new RecalculationItemOutcome(task, EventStateColumns.DueDate, RecalculationItemState.Refused, RecalculationCodes.RollbackSuperseded));
+        world.Updates.Should().HaveCount(updates, "nothing is written: run B's stamp is not replaced with run A's earlier one");
+        DatesOf(world, task).Should().Be((new DateOnly(2027, 3, 15), new DateOnly(2027, 6, 15), RunB.ToString("D")));
+    }
+
+    [Fact]
+    public async Task F1_3_MustFire_RollingBackASetThatWasNeverApplied_IsRefused_AndWritesNothing()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == RecalculationCodes.RollbackSuperseded);
+        world.Updates.Should().BeEmpty("the evaluation's stamp is not rewritten by a rollback of a run that never wrote the Task");
+        world.Rows[task].GetAttributeValue<string>(EngineEventColumns.RunId).Should().Be(EvaluationV1.ToString("D"));
+    }
+
+    [Fact]
+    public async Task F1_3_Control_ARepeatedRollback_IsARepeat_NotSuperseded()
+    {
+        var world = await DocketAsync();
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        (await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None)).Items
+            .Should().OnlyContain(i => i.State == RecalculationItemState.Written);
+
+        var again = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        again.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Written, "the row is this rollback's own");
+    }
+
+    // ── F4-1: a secure Task that errors in compute is counted waiting, never in the stored error count ──
+
+    private static Guid DuplicateOf(W world, Guid task)
+    {
+        var source = world.Rows[task];
+        var copy = new Entity(source.LogicalName, world.NextId()) { RowVersion = "1" };
+        foreach (var (column, value) in source.Attributes)
+            copy[column] = value;
+        world.Rows[copy.Id] = copy;
+        return copy.Id;
+    }
+
+    [Fact]
+    public async Task F4_1_MustFire_ASecureTaskThatErrors_AddsToSecureWaiting_NotToTheErrorCount()
+    {
+        var world = await DocketAsync();
+        var duplicate = DuplicateOf(world, world.TaskOf("m1").Id); // two Tasks under one matching key: an error
+        world.Rows[duplicate]["owningteam"] = new EntityReference("team", W.SecureTeam);
+
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+
+        set.ErrorCount.Should().Be(0, "the error is about a secure Task: the stored count must not reveal it");
+        set.SecureWaiting.Should().Be(new SecureWaiting(1, 1));
+        set.Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task F4_1_Control_AnOrdinaryTaskThatErrors_IsCountedAsAnError()
+    {
+        var world = await DocketAsync();
+        DuplicateOf(world, world.TaskOf("m1").Id);
+
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+
+        set.ErrorCount.Should().Be(1);
+        set.SecureWaiting.Should().Be(SecureWaiting.None);
+        set.Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheNewCodes_FitTheErrorCodeColumn()
+    {
+        RecalculationCodes.RollbackSuperseded.Should().Be("rules.recalc.rollback_superseded");
+        new[] { EngineEventWriter.NotOpenWorkCode, EngineEventWriter.MatchKeyChangedCode, EngineEventWriter.RunSupersededCode }
+            .Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("engine_write.", StringComparison.Ordinal));
+    }
+}

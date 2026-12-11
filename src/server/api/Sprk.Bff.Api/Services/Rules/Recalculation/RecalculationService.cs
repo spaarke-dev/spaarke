@@ -22,7 +22,13 @@ internal static class RecalculationCodes
     /// <summary>The row kept changing under the write: the item was not written after <see cref="RecalculationService.MaxWriteAttempts"/>.</summary>
     internal const string StillChanging = "rules.recalc.still_changing";
 
-    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging];
+    /// <summary>
+    /// uac-r2 pass 1 F1-3: rollback of an item whose Task was last written by another run than the change set's (a later run took the row, or
+    /// the set was never applied to it): nothing is written.
+    /// </summary>
+    internal const string RollbackSuperseded = "rules.recalc.rollback_superseded";
+
+    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -143,14 +149,14 @@ internal sealed class RecalculationService
         foreach (var input in inputs.OrderBy(i => i.ActionId))
         {
             var action = await ComputeActionAsync(input, ct).ConfigureAwait(false);
-            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0)
+            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0)
                 continue;
 
             // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting.
             var actionAnswer = await _fields.HeldSecureAsync(input.ActionId, ct).ConfigureAwait(false);
             if (actionAnswer.Reason is not null)
             {
-                var count = action.Items.Count;
+                var count = action.Items.Count + action.ErrorTasks.Count;
                 if (count > 0)
                 {
                     secureItems += count;
@@ -161,6 +167,28 @@ internal sealed class RecalculationService
             }
 
             errors += action.Errors;
+
+            // uac-r2 pass 1 F4-1: an error about a Task is K3-checked too; one about a secure Task is counted only as waiting, never in the
+            // stored error count (which would tell a reader a secure Task exists under the Action).
+            foreach (var errored in action.ErrorTasks)
+            {
+                var secure = false;
+                foreach (var task in errored)
+                {
+                    var answer = await _fields.HeldSecureAsync(task, ct).ConfigureAwait(false);
+                    if (answer.Reason is not null)
+                    {
+                        secure = true;
+                        AddPartitions(partitions, answer, input.ActionId);
+                    }
+                }
+
+                if (secure)
+                    secureItems++;
+                else
+                    errors++;
+            }
+
             items.AddRange(action.Items.Where(i => i.Kind == ChangeSetItemKind.Created));
             foreach (var task in action.Items.Where(i => i.TaskId is not null).Select(i => i.TaskId!.Value).Concat(action.Unchanged).Distinct().Order())
             {
@@ -219,11 +247,19 @@ internal sealed class RecalculationService
         var claims = new List<RecalculationClaimOutcome>();
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
+            // uac-r2 pass 1 F1-2: a Task that became secure or Restricted since compute is written nothing and gets no claim (as compute treats a
+            // secure Task): every item of it waits for 413c.
+            if (await HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
+            {
+                outcomes.AddRange(waiting);
+                continue;
+            }
+
             var mine = new List<RecalculationItemOutcome>();
             foreach (var item in task)
             {
                 mine.Add(await WriteAsync(_fields, route, item, value: item.After!.Value, expected: item.Before, item.NewStamp(changeSet.ReleaseId),
-                    derivation, correlationId, ct).ConfigureAwait(false));
+                    derivation, correlationId, expectedRunId: null, ct).ConfigureAwait(false));
             }
 
             outcomes.AddRange(mine);
@@ -244,12 +280,28 @@ internal sealed class RecalculationService
     }
 
     /// <summary>
+    /// uac-r2 pass 1 F1-2, shared by apply and rollback: the K3 check (<see cref="UpdateFieldHandler.HeldSecureAsync"/>, reused) of a Task
+    /// before its first write. When it gives a reason, every item of the Task is <see cref="RecalculationItemState.HeldSecureWaiting"/> and the
+    /// caller writes nothing to it; <see langword="null"/> when the Task is ordinary. Nothing about the Task is logged here.
+    /// </summary>
+    internal static async Task<IReadOnlyList<RecalculationItemOutcome>?> HeldSecureNowAsync(
+        UpdateFieldHandler fields, IGrouping<Guid, ChangeSetItem> task, CancellationToken ct)
+    {
+        if ((await fields.HeldSecureAsync(task.Key, ct).ConfigureAwait(false)).Reason is null)
+            return null;
+        return task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode))
+            .ToList();
+    }
+
+    /// <summary>
     /// One field write through the engine field-write path, retried while the row changed between its read and its update. Shared by apply
-    /// and rollback (<see cref="RollbackService"/>).
+    /// and rollback (<see cref="RollbackService"/>). The writer re-checks, in the read its conditional update is bound to, that the Task is
+    /// still open work (F1-1), still carries the item's source Action and member key (F1-2) and, for a rollback, was last written by
+    /// <paramref name="expectedRunId"/> (F1-3); otherwise nothing is written and the item is Refused with the writer's code.
     /// </summary>
     internal static async Task<RecalculationItemOutcome> WriteAsync(
         UpdateFieldHandler fields, EngineRunRoute route, ChangeSetItem item, DateOnly value, DateOnly? expected, EngineEventStamp stamp,
-        string derivation, string? correlationId, CancellationToken ct)
+        string derivation, string? correlationId, Guid? expectedRunId, CancellationToken ct)
     {
         var taskId = item.TaskId!.Value;
         var column = item.Column!;
@@ -257,6 +309,9 @@ internal sealed class RecalculationService
         {
             Date = value,
             ExpectedCurrent = new ExpectedFieldValue(expected),
+            RequireOpenWork = true,
+            ExpectedMatch = (item.Key.SourceActionId, item.Key.MemberKey),
+            ExpectedRunId = expectedRunId,
             SourceActionId = item.Key.SourceActionId,
             Derivation = derivation,
             CorrelationId = correlationId,
@@ -317,12 +372,15 @@ internal sealed class RecalculationService
             partitions.Add(root);
     }
 
-    /// <summary>One Action's items, its matched unchanged Tasks and its errors, before the secure check.</summary>
-    private sealed record ActionDiff(List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors);
+    /// <summary>
+    /// One Action's items, its matched unchanged Tasks and its errors, before the secure check. <see cref="Errors"/> names no Task (the Action's
+    /// read, the plan); each entry of <see cref="ErrorTasks"/> is one error about the Tasks it names, K3-checked by the caller (F4-1).
+    /// </summary>
+    private sealed record ActionDiff(List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<IReadOnlyList<Guid>> ErrorTasks);
 
     private async Task<ActionDiff> ComputeActionAsync(RecalculationInput input, CancellationToken ct)
     {
-        var diff = new ActionDiff([], [], 0);
+        var diff = new ActionDiff([], [], 0, []);
         var errors = 0;
         var rows = await ReadTasksAsync(input.ActionId, ct).ConfigureAwait(false);
         if (rows.Count > RecalculationChangeSet.MaxItems)
@@ -350,7 +408,7 @@ internal sealed class RecalculationService
             if (group.Count > 1)
             {
                 // Two Tasks under one matching key: the docket is not what the engine made, so nothing is decided for the key.
-                errors++;
+                diff.ErrorTasks.Add(group.Select(r => r.Id).ToList());
                 byKey.Remove(key);
                 continue;
             }
@@ -368,7 +426,7 @@ internal sealed class RecalculationService
             var changes = IsMovable(row) ? Changes(row, intent, matchKey, engineVersion, calendarVersion) : [];
             if (changes is null)
             {
-                errors++;
+                diff.ErrorTasks.Add([row.Id]);
             }
             else if (changes.Count > 0)
             {
@@ -382,7 +440,7 @@ internal sealed class RecalculationService
                 if (claim.Problem() is null)
                     diff.Items.Add(claim);
                 else
-                    errors++;
+                    diff.ErrorTasks.Add([row.Id]);
             }
             else
             {
@@ -489,10 +547,8 @@ internal sealed class RecalculationService
     /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned); Completed and Closed are Active but
     /// finished, so they are never moved (D12: they are only claimed). A status that was not read is not open work (fail closed).
     /// </summary>
-    private static bool IsMovable(Entity row) =>
-        row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
-        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
-        && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Pending;
+    /// <remarks>One rule with apply's and rollback's write-time re-check (<see cref="EngineEventUpdate.RequireOpenWork"/>, uac-r2 pass 1 F1-1).</remarks>
+    private static bool IsMovable(Entity row) => EngineEventWriter.IsOpenWork(row);
 
     private static DateOnly? DateOf(Entity row, string column) =>
         row.GetAttributeValue<DateTime?>(column) is { } stored ? DateOnly.FromDateTime(stored) : null;
