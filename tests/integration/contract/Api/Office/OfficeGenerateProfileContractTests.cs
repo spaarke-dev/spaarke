@@ -205,17 +205,20 @@ public class OfficeGenerateProfileContractTests
     /// <summary>
     /// Coordinator-review fix: the first draft of this trigger ALWAYS returned 202, even when
     /// <c>IDocumentProfileAi</c> was unavailable (the compound AI gate off) — the pane would show
-    /// "Pending" for a job that would never run. This is the one scenario in this file that needs the facade
-    /// UNAVAILABLE rather than a mock standing in for it: <see cref="OfficeGenerateProfileTestWebAppFactory.MakeFacadeUnavailable"/>
-    /// makes the host resolve it to <see langword="null"/> for the rest of the test, which is what
-    /// <c>OfficeProfileQueue</c>'s optional <c>profiling</c> parameter receives when the facade is not registered.
+    /// "Pending" for a job that would never run. Uses its OWN local <see cref="WebApplicationFactory{T}"/>
+    /// (not the class-shared <see cref="_factory"/>) — a per-test factory, the SAME idiom
+    /// <c>OfficeQuickCreateContractTests</c> uses for its own module-boundary doubles — because this is
+    /// the one scenario in this file that needs a DIFFERENT DI shape (the facade genuinely UNREGISTERED,
+    /// not a mock standing in for it) than every other test here. Configured entirely in this file — the
+    /// shared <c>OfficeTestWebAppFactory</c> in <c>OfficeEndpointsContractTests.cs</c> is untouched.
     /// </summary>
     [Fact]
     public async Task Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202()
     {
-        _factory.MakeFacadeUnavailable();
-        _factory.GrantWrite(DocumentId);
-        var client = _factory.CreateClient();
+        // Keeps its own host: the subject is a host with IDocumentProfileAi unregistered (the AI-gate-off deployment shape); a shared host that registers the facade cannot produce it.
+        using var factory = new OfficeGenerateProfileFacadeUnavailableTestWebAppFactory();
+        factory.GrantWrite(DocumentId);
+        var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-caller-token");
 
         var response = await client.PostAsync(RouteForDocument(DocumentId), content: null);
@@ -278,29 +281,21 @@ public class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFactory
     private readonly Dictionary<string, Spaarke.Dataverse.AccessRights> _grants = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<JobContract> _queuedJobs = new();
     private bool _refuseNextSubmit;
-    private bool _facadeUnavailable;
 
     public Mock<IDocumentProfileAi> ProfileAi { get; } = new(MockBehavior.Loose);
 
     /// <summary>The jobs the route put on the job queue, in order.</summary>
     public IReadOnlyList<JobContract> QueuedJobs => _queuedJobs;
 
-    /// <summary>Resets per-test state (grants, the queued jobs, the refusal, the facade's availability and recorded calls).</summary>
+    /// <summary>Resets per-test state (grants, the queued jobs, the refusal, the facade's recorded calls).</summary>
     public void Reset()
     {
         _grants.Clear();
         _queuedJobs.Clear();
         _refuseNextSubmit = false;
-        _facadeUnavailable = false;
         OnSubmit = null;
         ProfileAi.Invocations.Clear();
     }
-
-    /// <summary>
-    /// From now until <see cref="Reset"/>, <see cref="IDocumentProfileAi"/> resolves to <see langword="null"/>: the compound AI
-    /// gate is off, so <c>OfficeProfileQueue</c> (whose <c>profiling</c> parameter is optional) is built without it.
-    /// </summary>
-    public void MakeFacadeUnavailable() => _facadeUnavailable = true;
 
     /// <summary>Runs at the start of each submit, before it records or refuses the job (task 137: a test makes a submit
     /// throw something else, or changes the document while the send is in progress).</summary>
@@ -336,10 +331,9 @@ public class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFactory
             services.RemoveAll<IAccessDataSource>();
             services.AddSingleton(access.Object);
 
-            // Registered, so profiling is available; never called (the profile runs on the job queue). A test that is about the
-            // gate being off makes it resolve to null (MakeFacadeUnavailable).
+            // Registered, so profiling is available; never called (the profile runs on the job queue).
             services.RemoveAll<IDocumentProfileAi>();
-            services.AddScoped<IDocumentProfileAi>(_ => _facadeUnavailable ? null! : ProfileAi.Object);
+            services.AddScoped(_ => ProfileAi.Object);
 
             var queue = new Mock<JobSubmissionService>(
                 MockBehavior.Loose,
@@ -377,7 +371,7 @@ public class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFactory
 /// </summary>
 /// <remarks>
 /// Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): the base shared mode's (ownership double, distributed and
-/// memory caches) and <see cref="OfficeGenerateProfileTestWebAppFactory.Reset"/> (grants, queued jobs, refusal, facade availability,
+/// memory caches) and <see cref="OfficeGenerateProfileTestWebAppFactory.Reset"/> (grants, queued jobs, refusal,
 /// recorded facade calls). Per-test identity needs no reset: <see cref="TestAuthHandler"/> reads it from each request.
 /// </remarks>
 public sealed class OfficeGenerateProfileSharedHost : OfficeGenerateProfileTestWebAppFactory, ISharedHostFixture
@@ -391,4 +385,47 @@ public sealed class OfficeGenerateProfileSharedHost : OfficeGenerateProfileTestW
 
     /// <summary>The reset registry and overlap guard.</summary>
     public SharedHostFixture SharedHost { get; }
+}
+
+/// <summary>
+/// Coordinator-review fix fixture: a host where <see cref="IDocumentProfileAi"/> is REMOVED and never
+/// re-registered — simulating the compound AI gate being off. <c>OfficeProfileQueue</c>'s
+/// <c>profiling</c> constructor parameter is optional-nullable, so DI resolves it to <see langword="null"/>
+/// rather than failing to construct the host, which is exactly the production condition
+/// <see cref="GenerateProfileDispatchOutcome.FacadeUnavailable"/> exists to answer honestly instead of with a false 202.
+/// </summary>
+public sealed class OfficeGenerateProfileFacadeUnavailableTestWebAppFactory : OfficeTestWebAppFactory
+{
+    private readonly Dictionary<string, Spaarke.Dataverse.AccessRights> _grants = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Grants <c>write</c> (and <c>read</c>) on the given document id — the ADR-008 filter passes,
+    /// so the request reaches the handler and this fixture's facade-unavailable condition is what actually
+    /// produces the 503 (not an incidental 403).</summary>
+    public void GrantWrite(Guid documentId) =>
+        _grants[documentId.ToString("D")] = Spaarke.Dataverse.AccessRights.Read | Spaarke.Dataverse.AccessRights.Write;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+
+        builder.ConfigureTestServices(services =>
+        {
+            var access = new Mock<IAccessDataSource>();
+            access
+                .Setup(a => a.GetUserAccessAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string userId, string resourceId, string? _, CancellationToken _) =>
+                    new AccessSnapshot
+                    {
+                        UserId = userId,
+                        ResourceId = resourceId,
+                        AccessRights = _grants.TryGetValue(resourceId, out var rights) ? rights : Spaarke.Dataverse.AccessRights.None,
+                    });
+            services.RemoveAll<IAccessDataSource>();
+            services.AddSingleton(access.Object);
+
+            // The defect under test: remove IDocumentProfileAi and DO NOT re-register anything in its
+            // place. No Mock<IDocumentProfileAi> substitute here — an actual absence, not a stand-in.
+            services.RemoveAll<IDocumentProfileAi>();
+        });
+    }
 }

@@ -10,7 +10,7 @@ Branch `claude/ths-p2-025` (base `75b7978ab2`, Phase 1 and its close-out #4104 m
 |---|---|---|---|
 | `OfficeEndpointAuthorizationContractTests` (8 tests) | new `OfficeJobOwnershipSharedHost : OfficeJobOwnershipTestWebAppFactory, ISharedHostFixture` | base shared mode (`EnableSharedHost`: ownership double, distributed cache, memory cache); `OfficeServiceMock.Reset()`; the `IOfficeService` override slot unset | the five job-ownership tests call `Fixture.UseOfficeServiceMock()` and set up the mock; the three others (two unauthenticated, retired job id) run on the host's own `IOfficeService` |
 | `CommunicationsEndpointsContractTests` (9) | new `OfficeCommunicationsSharedHost : OfficeCommunicationsTestWebAppFactory, ISharedHostFixture` | `EntityServiceMock.Reset()`; `UserClientMock.Reset()` + the empty-page default programmed again (what the constructor does); `Rung.Reset()`; `IDistributedCache` (new `ResettableDistributedCache`, as the base Office factory) and `IMemoryCache` cleared | tests program `SetupUserQuery(..)` / mocks as before; the three unauthenticated tests send `X-Test-Unauthenticated` on their own client |
-| `OfficeGenerateProfileContractTests` (9) | new `OfficeGenerateProfileSharedHost : OfficeGenerateProfileTestWebAppFactory, ISharedHostFixture` | base shared mode + the factory's existing `Reset()` (grants, queued jobs, refusal, `OnSubmit`, recorded facade calls) now also clearing the new facade-unavailable switch | grants/refusal as before; the facade-unavailable test calls `Fixture.MakeFacadeUnavailable()` |
+| `OfficeGenerateProfileContractTests` (9) | new `OfficeGenerateProfileSharedHost : OfficeGenerateProfileTestWebAppFactory, ISharedHostFixture` | base shared mode + the factory's existing `Reset()` (grants, queued jobs, refusal, `OnSubmit`, recorded facade calls) | grants/refusal as before; the facade-unavailable test keeps its own host (below) |
 | `OfficeTestHostHermeticityTests` (3) | unchanged (`IClassFixture<OfficeTestWebAppFactory>`) | | comment only, see §4 |
 
 All three shared fixtures are derived, sealed classes with one public constructor (xUnit needs that); the base factories keep their public
@@ -33,15 +33,15 @@ that mode is unchanged.
 (changing it is an escalation), so `Registered<T>` is copied (15 lines) into `OfficeJobOwnershipTestWebAppFactory`. Both can fold into one helper
 when the base factory file is next edited (see §7).
 
-### The facade-unavailable test (`Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202`)
+### The facade-unavailable test (`Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202`) keeps its own host
 
-Before: a second host (`OfficeGenerateProfileFacadeUnavailableTestWebAppFactory`) with `IDocumentProfileAi` **unregistered**. After: the shared
-host registers `IDocumentProfileAi` as `_ => _facadeUnavailable ? null! : ProfileAi.Object` and the test calls `MakeFacadeUnavailable()`.
-`OfficeProfileQueue` (scoped, built by DI) takes `IDocumentProfileAi? profiling = null`; DI hands it `null` in both cases, and `QueueAsync`'s only
-use of it is `if (_profiling is null) -> FacadeUnavailable`. Seed S4 (below) fires this test identically before and after. This is not a start-up
-assertion, so it is **not** an FR-05 keep. **Deviation / owner attention:** the old fixture proved the route with the registration *absent*; the new one
-proves it with the registration resolving to `null`, which is the same input to the only consumer. `OfficeGenerateProfileFacadeUnavailableTestWebAppFactory`
-(public, used only by this test) was deleted because nothing builds it any more.
+The subject is a host with `IDocumentProfileAi` **unregistered** (the AI-gate-off deployment shape; `AnalysisServicesModule.cs` registers it only
+inside the gate). The shared host registers it, so a switch that makes the registration resolve to `null` is a different DI shape: if
+`OfficeProfileQueue`'s optional `IDocumentProfileAi? profiling = null` parameter became required, the real AI-off deployment would answer 500, but a
+shared-host test would still pass. The first conversion did that (review finding F1); it is reverted. The test builds
+`OfficeGenerateProfileFacadeUnavailableTestWebAppFactory` (restored unchanged from origin/master) as before, with a `// Keeps its own host:` comment.
+`OfficeGenerateProfileTestWebAppFactory` registers `ProfileAi.Object` as it did on origin/master; there is no `MakeFacadeUnavailable`.
+Seed S4 (below) fires this test identically before and after.
 
 ### Communications: header-driven identity
 
@@ -52,7 +52,7 @@ reaches the same 401 through `RequireAuthorization()` and the handler's default 
 
 ## 2. Deviations from the POML and the brief
 
-1. `OfficeGenerateProfileFacadeUnavailableTestWebAppFactory`, `OfficeCommunicationsTestWebAppFactory.CreateAnonymous()` and `DenyAllAuthHandler` deleted (dead after the conversion; no other references).
+1. `OfficeCommunicationsTestWebAppFactory.CreateAnonymous()` and `DenyAllAuthHandler` deleted (dead after the conversion; no other references). `OfficeGenerateProfileFacadeUnavailableTestWebAppFactory` is **kept** (review F1: the original deviation 2, deleting it and moving its test onto the shared host, is reverted).
 2. `OfficeCommunicationsTestWebAppFactory` is no longer `sealed` (its shared mode is a derived fixture).
 3. `Registered<T>` copied, see above.
 4. **No ratchet entry removed.** None of the four files calls `WithWebHostBuilder` (they used per-test `new Factory()`), so `WithWebHostBuilderRatchetTests.cs` has no entry for them and was not edited. `host-budget.json` untouched; rows proposed in `host-budget/025.md`.
@@ -70,9 +70,9 @@ Before = base `75b7978ab2` tests, after = branch `claude/ths-p2-025` at `6b6ebbf
 |---|---|---|---|---|
 | OfficeEndpointAuthorizationContractTests | 8 / 8 | yes | 6 / 1 | 27.3 / 5.9 |
 | CommunicationsEndpointsContractTests | 9 / 9 | yes | 4 / 1 (3 / 0 charged to the class by `Compare-TestHostBudget.ps1`; the class fixture's host is unattributed) | 18.2 / 6.0 |
-| OfficeGenerateProfileContractTests | 9 / 9 | yes | 2 / 1 | 11.1 / 6.0 |
+| OfficeGenerateProfileContractTests | 9 / 9 | yes | 2 / 2 (one keeps its own host, §4) | 11.1 / 15.7 (re-measured alone after F1, two hosts, shared machine) |
 | OfficeTestHostHermeticityTests | 3 / 3 | yes | 2 / 2 (one keeps its own host, §4) | 6.8 / 6.0 |
-| **Total** | 29 / 29 | yes (`diff` of the sorted FQN lists is empty) | 14 / 5 | 63.4 / 23.9 |
+| **Total** | 29 / 29 | yes (`diff` of the sorted FQN lists is empty) | 14 / 6 | 63.4 / 33.6 (with the 15.7 above) |
 
 Wall (the four classes in one run): 41.1 s -> 19.8 s. All 29 pass before and after; none needs the LFS corpus.
 Raw files: scratchpad `ev/before.trx`, `ev/after.trx`, `ev/before.ledger.tsv`, `ev/after.ledger.tsv` (not in the repo).
@@ -124,9 +124,10 @@ only its target class, before and after. `OfficeTestHostHermeticityTests` has no
 
 | Test | Reason |
 |---|---|
+| `OfficeGenerateProfileContractTests.Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202` | `// Keeps its own host:` the subject is a host with `IDocumentProfileAi` unregistered (the AI-gate-off deployment shape); a shared host that registers the facade cannot produce it (review F1). |
 | `OfficeTestHostHermeticityTests.OfficeVersionSaveTestWebAppFactory_InheritsTheFakeGraphClientFactory` | `// Keeps its own host:` the assertion is about what the host of `OfficeVersionSaveTestWebAppFactory` itself binds (a different factory from the class fixture's), so that host is the subject of the test, not a means to it (FR-05). The class's other two tests share the class fixture's one host, as before. |
 
-None is a deferral: no host is kept because another factory lacks a shared mode.
+Neither is a deferral: no host is kept because another factory lacks a shared mode.
 
 ## 5. Ratchet entries removed
 
@@ -154,3 +155,16 @@ None (see §2.4): `WithWebHostBuilderRatchetTests.cs` has no entry for these fou
    shared host has it and `OfficeJobOwnershipTestWebAppFactory` shrinks to the mock). Either is a follow-up of #4133.
 
 A third option (moving the two tests into a class on `OfficeJobOwnershipSharedHost`) renames them and needs the owner's OK; not recommended.
+
+## Review (opus adversarial, 2026-12-11)
+
+- **F1 fixed.** `Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202` ran on a host with `IDocumentProfileAi` unregistered; the
+  conversion moved it to the shared host, which registers the facade and resolved it to `null` (`MakeFacadeUnavailable`). That is a different DI shape (a
+  required `profiling` parameter would 500 on the AI-off deployment and still pass). Restored: `OfficeGenerateProfileFacadeUnavailableTestWebAppFactory`
+  from origin/master, the test's original arrange (`using var factory = new ...`), `services.AddScoped(_ => ProfileAi.Object)`; `MakeFacadeUnavailable`,
+  `_facadeUnavailable` and its `Reset()` line removed. `OfficeGenerateProfileContractTests` is back to 2 hosts (one shared, one kept). Assertions,
+  attributes and names unchanged.
+- **K2 (known limit):** `Registered<T>` is copied into `OfficeJobOwnershipTestWebAppFactory` (§2.3). Follow-up: lift it into `OfficeTestWebAppFactory`
+  with #4133.
+- **K1 (known limit):** in shared mode the base `EnableSharedHost` does not reset `EmailFiling`. No test in these classes seeds or reads it. Flagged for
+  task 023's follow-up (#4133).
