@@ -217,6 +217,26 @@ public sealed class ProvenanceAuthTests : IClassFixture<ProvenanceHostFixture>
         (await ReadJson(response)).GetProperty("errorCode").GetString().Should().Be(ProvenanceErrors.ReportUnavailable);
     }
 
+    [Fact(DisplayName = "Review K4: more readable Tasks than one report covers is 422 rules.report.too_large (not 413), with no partial counts")]
+    public async Task Report_TooLarge_Is422_WithNoCounts()
+    {
+        _fixture.User.PageSize = 5000;
+        for (var i = 0; i < ReportByVersionService.MaxRows + 1; i++)
+        {
+            _fixture.User.Add("US-PAT-OA-NONFINAL", "6", "docketing/us/2027.Q1-draft", EventStatusCode.Open, ["insider"]);
+        }
+
+        using var admin = _fixture.CreateCaller(["Admin"]);
+
+        var response = await admin.GetAsync(ReportUrl);
+        var text = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        JsonDocument.Parse(text).RootElement.GetProperty("errorCode").GetString().Should().Be(ProvenanceErrors.ReportTooLarge);
+        text.Should().NotContain("versions").And.NotContain("US-PAT-OA-NONFINAL", "no partial count is returned");
+    }
+
     [Fact(DisplayName = "ADR-019: a ruleKey that is not a rule key is 400 rules.report.rule_key_invalid, and nothing is read")]
     public async Task Report_BadRuleKey_Is400()
     {
