@@ -31,3 +31,24 @@
 ## Status
 
 407 is **blocked on rulings** from three places: uac-r2 (P2, P5 identity), the messaging-r4 spine owner (P3 lookup or column, P4 kind), and the 421 ordering. Nothing is built.
+## uac-r2 rulings (2026-12-11)
+
+- **P2: accepted, with one change.** Use the existing `NotificationRecipientAccess.CheckAsync`, the recipient question IP's wizard gate uses: eligibility, externals, the Restricted rule, the secure family, Read for that principal. Do not hand-roll `RetrievePrincipalAccess`.
+  - Only Allowed delivers. Denied, NotKnown or a fault drops the recipient with an ids-only diagnostic.
+  - It is asked fresh at delivery time.
+  - Roles come only from 421's closed map, with no related hops. Teams are not resolved in R1.
+- **P5: person ownership is accepted, through the resolver.**
+  1. **Owner.** `ForRow(sprk_communication, target, callerSystemUserId: recipient)`, asked through `RecordCreationService` under the new narrow kind.
+     - A secure family's answer wins, so the draft is never person-owned there.
+     - A refusal means no draft and a diagnostic.
+     - No owner logic lives in the handler.
+  2. **Re-check.** P2 is asked again immediately before the create.
+  3. **Template merge.** It uses only the target's own columns, from a closed list pinned in a test: no field-secured columns, nothing from related records or documents.
+  4. **No send.** There is no send path, and an ArchTest asserts it. The To address is only the resolved person's own; the draft cannot be addressed outward.
+  5. **Writer-only.** Any engine stamps on the draft are writer-only.
+  6. **ArchTest.** The new kind's caller is pinned to the 407 handler, with must-fire and must-not-fire controls.
+  - The code gets two uac-r2 passes.
+- **Consequence to confirm before 407b builds.** Because of P5.4 plus P2's eligibility, an R1 email draft is addressed only to an internal person, for example the responsible attorney. It works as a prepared email they can forward or edit; it is not a draft to the client.
+  - So `CLIENT_CONTACT` as the To of a draft is out of scope in R1.
+  - If the rules content expects client-addressed drafts, that is a scope question for the owner. Check the content library's use of Email outcomes with `CLIENT_CONTACT` first.
+- **Still waiting:** messaging-r4 on P3 (dedupe) and P4 (notification kind).
