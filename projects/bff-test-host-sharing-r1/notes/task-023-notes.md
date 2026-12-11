@@ -17,7 +17,7 @@ change to the base factory file's types.
 |---|---|---|---|
 | `OfficeVersionSaveContractTests` (in `OfficeEndpointsContractTests.cs`) | `OfficeVersionSaveSharedHost` | world | 11 methods / 13 results; its remark ("a fresh factory per test") was updated to say one shared host |
 | `OfficeSaveAddInWireContractTests` (same file) | `OfficeVersionSaveSharedHost` | world, idempotency replays | the pane posts header keys (`revision-2`, `attempt-0`, ...) and body keys: `r3` is sent twice inside one test, which is the replay the test asserts; the reset keeps it from reaching the next test |
-| `OfficeSaveSpineIdempotencyContractTests` (same file) | `OfficeVersionSaveSharedHost` | world, idempotency replays | reuses the header keys `one-header` and `outlook-header`; each test's `IdempotencyFilter` cache entry must be gone for the next, which is the distributed-cache reset |
+| `OfficeSaveSpineIdempotencyContractTests` (same file) | `OfficeVersionSaveSharedHost` | world, idempotency replays | reuses the header keys `one-header` and `outlook-header`; the `IdempotencyFilter` cache entries (distributed cache) are emptied between tests by the reset |
 | `OfficeSaveDocumentStampContractTests` | `OfficeVersionSaveSharedHost` | world | `using ...TestInfrastructure.SharedHost;` added |
 | `OfficeSubmissionEmailSaveContractTests` | `OfficeVersionSaveSharedHost` | world | the tests call `IOfficeSubmissionEmailSave` / `IOfficeService` through `Fixture.Services`, never an HTTP request (the ten "0-req" hosts of the baseline). The static `SaveAsync(OfficeVersionSaveTestWebAppFactory factory, ...)` helper keeps its parameter and is handed `Fixture`. Seven test sites, ten hosts before (the `NotASubmissionSave` theory has four rows) |
 | `OfficeEndpointsContractTests` | unchanged (`IClassFixture<OfficeTestWebAppFactory>`, per-class already) | n/a | see §2 deviation 1 |
@@ -123,4 +123,11 @@ Proposal: `notes/host-budget/023.md` (five classes to 1 host, i.e. delete the ro
 
 ## 7. Runs
 
-See the end of this file (appended after the folder, ArchTests and format runs).
+- **Folder run** (`dotnet test tests/unit/Sprk.Bff.Api.Tests/ --no-build`, filter `Sprk.Bff.Api.Tests.Api.Office.` + `Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.`; this includes
+  every other consumer of the unchanged per-test constructor in those two folders, `OfficeEndpointAuthorizationContractTests` and the quick-create classes): 1046 results, **1039 passed, 0 failed, 7 skipped** (the pre-existing
+  `[Fact(Skip)]`s of `OfficeEndpointsContractTests`), 12.8 min on the shared desktop. No LFS-corpus failure appeared in these folders.
+- **`dotnet test tests/Spaarke.ArchTests/`**: **3409 passed, 0 failed** (includes the `WithWebHostBuilder` ratchet, the `SharedHostTest` derivation guard and the process-local guard).
+- **`dotnet format whitespace . --folder --verify-no-changes --include <the 3 changed .cs files>`**: exit 0.
+- Build: `dotnet build tests/unit/Sprk.Bff.Api.Tests/` 0 warnings, 0 errors (the type-check of the changed files).
+- Consumers outside those folders (RecordOwnership, DocumentModifiedByPerson, regression `Issue1038_`/`Issue1084_`/`Issue1086_`/`Issue975_`, `TestInfrastructure.*`) were not re-run: the factory types
+  and the per-test constructor are unchanged by this task, so they build and behave as before.
