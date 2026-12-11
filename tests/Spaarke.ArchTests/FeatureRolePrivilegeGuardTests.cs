@@ -468,8 +468,10 @@ public class FeatureRolePrivilegeGuardTests
         // Assign task: AppendTo on the Task event type (the type rows are owned outside the users' business units).
         .. For("Decision actions (Console)", [Core, Console], "Global", Bff + "Services/Signals/Actions/DecisionActionExecutors.cs:1462-1463",
             "prvAppendTosprk_EventType_Ref"),
-        // Budget inquiry: a service request created as the caller (CheckCallerMayCreateAsync, then RecordCreationService), filed
-        // under the matter (the core AppendTo row above) and naming the outside firm when the caller picks one.
+        // Budget inquiry: a service request created as the caller through RecordCreationService (its step-5 Create/AppendTo
+        // checks as the caller), filed under the matter (the core AppendTo row above) and naming the outside firm when the caller
+        // picks one. DI-010 (#2484): the preflight asks the same checks without writing (RecordCreationService.DecideOnlyAsync,
+        // steps 1-10), so a caller without these privileges is refused before the decision is recorded.
         .. For("Decision actions (Console)", [Core, Console], "Basic",
             Bff + "Services/Signals/Actions/BudgetInquiryExecutor.cs:146,181,276-282; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:63-90",
             "prvCreatesprk_ServiceRequest", "prvAppendsprk_ServiceRequest"),
