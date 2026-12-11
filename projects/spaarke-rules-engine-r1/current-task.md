@@ -1,18 +1,17 @@
 # Current task: spaarke-rules-engine-r1
 
-> State, not history. Checkpoint 2026-12-11 ~01:30Z (context at 86%). Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, pushed HEAD c80422e1cc. PR #3971 is READY FOR REVIEW (no longer draft), Auto-fix ON. **The OWNER SAID "you can merge #3971"** (2026-12-11), once CI is green and the review findings are fixed. The ontology-r1 gate is cleared at 61ad6e9751.
+> State, not history. Checkpoint 2026-12-11 ~02:50Z. Worktree `C:\code_files\spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`. PR #3971 merged (bbe36750c1).
 
 ## Quick recovery
 
 | Field | Value |
 |---|---|
-| Activity | **Fixing the Codex review findings on #3971 before merging (owner OK to merge).** |
-| In flight | Two implementer agents, working uncommitted in this worktree: (1) opus, P1 `EvaluateActionJobHandler` retry: persist the plan before executing, resume the stored plan on redelivery, fail closed `rules.run.plan_lost`; (2) sonnet, P2 `ReleaseImporter` publish: a row-version-conditional Draft->Published write, so a lost race does not refresh appliedon (new code, e.g. `rules.release.concurrent_change`). |
-| Next action | When both agents report: review the diffs, build, run the Rules unit tests and the full ArchTests, and commit by path. Reply in both Codex inline threads (comment ids 4881709124 P1 and 4881709138 P2) with one line plus "_🤖 Addressed by [Claude Code](https://claude.com/claude-code)_", then resolve them. Push. Wait for CI green; read the Tier 1 and Tier 2 test job annotations (Tier 2 can hide failures). Then `gh pr merge 3971 --merge` (owner OK), and tell provisioning-r1 (local_5ce4ec98...) that #3971 merged, with SpaarkeMaster 1.3.8.0 in source. |
-| Background | The local full ArchTests + unit + Rules tests run (task bqwftx28u) and a `gh pr checks --watch` (bj0w974b6) were started at 61ad6e9751; both are now stale (HEAD moved). |
-| Uncommitted | The agents' edits, plus `content/docketing/migration/reports/coverage.json` (never commit it). |
-
+| Activity | **PR #3971 MERGED to master** 2026-12-11 02:48Z (bbe36750c1), on the owner's "you can merge #3971", with CI green and test annotations clean. provisioning-r1 and ontology-r1 have been told. |
+| Next action | The branch carries on: task 421 build after 418; a DEV candidate with the 404 commits via uac-r2 (needs the owner's goes); the open owner questions. |
+| Uncommitted | `content/docketing/migration/reports/coverage.json` (never commit it). |
 ## Done 2026-12-10/11
+
+- **#3971 review fixes** (9bccfd30a5): a redelivered run resumes the stored plan (plan_lost / plan_too_large fail closed); the release publish is row-version conditional (concurrent_change 409). The F1 owner-code classification is in 1b-fix before 88c9a5343b.
 
 - **Task 421 specced** (ce47cffc03); uac-r2 had no objection to external assignees, conditions recorded in notes/task-421-task-assignment.md (3ef68e86f4); waits on 418.
 - **RuleDomain nit** fixed (bbba24be7d); ontology-r1 accepted it.
