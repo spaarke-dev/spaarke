@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Spaarke.Dataverse;
@@ -27,7 +28,7 @@ public class FieldMappingPushTimeBudgetTests
     private static readonly Guid CallerId = Guid.Parse("04500000-0000-4000-8000-0000000000ca");
 
     private static Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> Apply(
-        List<Guid> written, Func<bool>? budgetSpent, ICollection<Guid>? notAttempted)
+        List<Guid> written, FieldMappingEndpoints.PushChildBudget? budget)
     {
         var writer = new Mock<IFieldMappingDataverseService>();
         writer.Setup(w => w.UpdateExistingRecordFieldsAsync(
@@ -56,23 +57,27 @@ public class FieldMappingPushTimeBudgetTests
             CallerId,
             NullLogger.Instance,
             CancellationToken.None,
-            budgetSpent: budgetSpent,
-            notAttemptedChildIds: notAttempted);
+            budget: budget);
     }
 
     [Fact]
     public async Task WhenTheBudgetIsSpentAfterTheFirstChild_TheRestAreNotStartedAndAreReturned()
     {
         var written = new List<Guid>();
-        var notAttempted = new List<Guid>();
         var asked = 0;
+        // Spent exactly when the first child has been written, not before: the answer follows the writes.
+        var budget = new FieldMappingEndpoints.PushChildBudget(() =>
+        {
+            asked++;
+            return written.Count >= 1;
+        });
 
-        var (updated, failed, skipped, errors, _) = await Apply(written, () => ++asked >= 1, notAttempted);
+        var (updated, failed, skipped, errors, _) = await Apply(written, budget);
 
         (updated, failed, skipped).Should().Be((1, 0, 0));
         errors.Should().BeEmpty();
         written.Should().Equal([Children[0]]);
-        notAttempted.Should().Equal([Children[1], Children[2]]);
+        budget.NotAttempted.Should().Equal([Children[1], Children[2]]);
         asked.Should().Be(1, "the budget is asked between children, and stops the loop the first time it is spent");
     }
 
@@ -80,50 +85,49 @@ public class FieldMappingPushTimeBudgetTests
     public async Task WhenTheBudgetRunsOutPartWay_OnlyTheChildrenNotYetStartedAreReturned()
     {
         var written = new List<Guid>();
-        var notAttempted = new List<Guid>();
-        var asked = 0;
+        var budget = new FieldMappingEndpoints.PushChildBudget(() => written.Count >= 2);
 
-        var (updated, _, _, _, _) = await Apply(written, () => ++asked >= 2, notAttempted);
+        var (updated, _, _, _, _) = await Apply(written, budget);
 
         updated.Should().Be(2);
         written.Should().Equal([Children[0], Children[1]]);
-        notAttempted.Should().Equal([Children[2]]);
+        budget.NotAttempted.Should().Equal([Children[2]]);
     }
 
     [Fact]
     public async Task WhenTheBudgetIsSpentFromTheStart_TheFirstChildIsStillAttemptedAndTheBudgetIsNotAskedBeforeIt()
     {
         var written = new List<Guid>();
-        var notAttempted = new List<Guid>();
+        var budget = new FieldMappingEndpoints.PushChildBudget(() => true);
 
-        var (updated, _, _, _, _) = await Apply(written, () => true, notAttempted);
+        var (updated, _, _, _, _) = await Apply(written, budget);
 
         updated.Should().Be(1);
         written.Should().Equal([Children[0]]);
-        notAttempted.Should().Equal([Children[1], Children[2]]);
+        budget.NotAttempted.Should().Equal([Children[1], Children[2]]);
     }
 
     [Fact]
     public async Task WithNoBudget_EveryChildIsAttempted_AsBefore()
     {
         var written = new List<Guid>();
-        var notAttempted = new List<Guid>();
 
-        var (updated, _, _, _, _) = await Apply(written, budgetSpent: null, notAttempted);
+        var (updated, _, _, _, _) = await Apply(written, budget: null);
 
         updated.Should().Be(3);
         written.Should().Equal(Children);
-        notAttempted.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ASpentBudgetWithNowhereToReport_StillStopsTheLoop()
+    public async Task ABudgetThatIsNeverSpent_AttemptsEveryChild_AndReportsNoneLeft()
     {
         var written = new List<Guid>();
+        var budget = new FieldMappingEndpoints.PushChildBudget(() => false);
 
-        var (updated, _, _, _, _) = await Apply(written, () => true, notAttempted: null);
+        var (updated, _, _, _, _) = await Apply(written, budget);
 
-        updated.Should().Be(1, "the stop does not depend on the caller collecting the ids");
+        updated.Should().Be(3);
+        budget.NotAttempted.Should().BeEmpty();
     }
 
     // ───────────────────────── the setting ─────────────────────────
@@ -154,7 +158,37 @@ public class FieldMappingPushTimeBudgetTests
     [Theory]
     [InlineData("1", 1)]
     [InlineData("60", 60)]
-    [InlineData("200", 200)]
+    [InlineData("180", 180)]
     public void AValidBudgetSetting_IsUsed(string value, int seconds) =>
         FieldMappingEndpoints.ResolveChildWriteBudget(Settings(value)).Should().Be(TimeSpan.FromSeconds(seconds));
+
+    [Theory]
+    [InlineData("181")]
+    [InlineData("200")]
+    [InlineData("1000")]
+    public void ABudgetSettingAboveTheMaximum_ReadsAs180_AndWarnsOnceNamingTheSettingAndTheValue(string value)
+    {
+        var logger = new Mock<ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+
+        FieldMappingEndpoints.ResolveChildWriteBudget(Settings(value), logger.Object).Should().Be(TimeSpan.FromSeconds(180));
+
+        FieldMappingEndpoints.MaxChildWriteBudgetSeconds.Should().Be(180);
+        var warnings = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log) && (LogLevel)i.Arguments[0] == LogLevel.Warning).ToList();
+        warnings.Should().ContainSingle();
+        var message = warnings[0].Arguments[2]!.ToString()!;
+        message.Should().Contain(FieldMappingEndpoints.ChildWriteBudgetConfigKey).And.Contain(value);
+    }
+
+    [Fact]
+    public void AValidBudgetSetting_LogsNoWarning()
+    {
+        var logger = new Mock<ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+
+        FieldMappingEndpoints.ResolveChildWriteBudget(Settings("180"), logger.Object);
+        FieldMappingEndpoints.ResolveChildWriteBudget(Settings(null), logger.Object);
+
+        logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().BeEmpty();
+    }
 }

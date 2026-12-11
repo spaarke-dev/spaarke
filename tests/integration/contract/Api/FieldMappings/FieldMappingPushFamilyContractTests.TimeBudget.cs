@@ -126,6 +126,58 @@ public partial class FieldMappingPushFamilyContractTests
     }
 
     [Fact]
+    public async Task Apply_InFamilyMode_StopsAtTheBudget_AndReturnsTheRemainder()
+    {
+        var clock = new FakeTimeProvider();
+        await using var world = await World.StartAsync(writable: [ChildA, ChildB, ChildC], configure: s => s.AddSingleton<TimeProvider>(clock));
+        MoveClockAfterEveryWrite(world, clock, TimeSpan.FromSeconds(200), () => true);
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_event",
+            childIds = new[] { ChildA, ChildB, ChildC },
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var json = JsonNode.Parse(body)!;
+        NotAttemptedOf(json).Should().Equal([ChildB, ChildC], "a family-mode push returns the remainder to be sent again as childIds");
+        json["totalRecords"]!.GetValue<int>().Should().Be(1);
+        json["updatedCount"]!.GetValue<int>().Should().Be(1);
+        world.Host.Writes.Should().ContainSingle().Which.Id.Should().Be(ChildA);
+    }
+
+    [Fact]
+    public async Task Apply_WithARefusedId_AndABudgetStop_CountsRefusalsWithTheAttempted_AndNeverListsTheRefusedAsNotAttempted()
+    {
+        var clock = new FakeTimeProvider();
+        await using var world = await World.StartAsync(writable: [ChildA, ChildB, ChildC], configure: s => s.AddSingleton<TimeProvider>(clock));
+        MoveClockAfterEveryWrite(world, clock, TimeSpan.FromSeconds(200), () => true);
+
+        var response = await world.PostAsync(new
+        {
+            sourceEntity = "sprk_matter",
+            sourceRecordId = MatterId,
+            targetEntity = "sprk_event",
+            childIds = new[] { ChildA, Stranger, ChildB, ChildC },
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var json = JsonNode.Parse(body)!;
+        var notAttempted = NotAttemptedOf(json);
+        notAttempted.Should().Equal([ChildB, ChildC]);
+        notAttempted.Should().NotContain(Stranger, "a refused id is a failure of its own, not a child left to continue");
+        json["totalRecords"]!.GetValue<int>().Should().Be(2, "one attempted child plus one refusal");
+        json["updatedCount"]!.GetValue<int>().Should().Be(1);
+        json["failedCount"]!.GetValue<int>().Should().Be(1);
+        json["errors"]!.AsArray().Should().ContainSingle().Which!["recordId"]!.GetValue<string>().Should().Be(Stranger.ToString("D"));
+        world.Host.Writes.Should().ContainSingle().Which.Id.Should().Be(ChildA);
+    }
+
+    [Fact]
     public async Task Preview_IgnoresTheBudget_AndListsEveryChild()
     {
         await using var world = await World.StartAsync(

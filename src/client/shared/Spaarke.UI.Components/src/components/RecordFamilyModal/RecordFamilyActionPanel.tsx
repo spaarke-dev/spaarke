@@ -153,8 +153,10 @@ type Phase =
       kind: 'done';
       updatedCount: number;
       failedCount: number;
-      /** DI-045 (#2098): records the push stopped before (time budget, no progress, or a failed continuation); pushing again continues. */
+      /** DI-045 (#2098): records the push stopped before (time budget or no progress); pushing again continues. */
       notPushedCount: number;
+      /** DI-045 (#2098): records left when a follow-up request failed: it is not known whether they were written; pushing again continues. */
+      unconfirmedCount: number;
       errors: IPushError[];
       names: ReadonlyMap<string, string | null>;
       /** Tables whose apply request failed as a whole: nothing is known of what was written there. */
@@ -305,6 +307,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
     let updatedCount = 0;
     let failedCount = 0;
     let notPushedCount = 0;
+    let unconfirmedCount = 0;
     const errors: IPushError[] = [];
     const failedTables: string[] = [];
     const updatedTables: string[] = [];
@@ -322,7 +325,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
         );
         updatedCount += response.updatedCount;
         failedCount += response.failedCount;
-        notPushedCount += response.notPushedCount;
+        if (response.continuationFailed) unconfirmedCount += response.notPushedCount;
+        else notPushedCount += response.notPushedCount;
         errors.push(...response.errors);
         if (response.updatedCount > 0) updatedTables.push(group.table);
       } catch (error) {
@@ -340,7 +344,17 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
     }
     const names = new Map<string, string | null>();
     for (const g of review.groups) for (const c of g.changes) names.set(c.recordId.toLowerCase(), c.name);
-    setPhase({ kind: 'done', updatedCount, failedCount, notPushedCount, errors, names, failedTables, updatedTables });
+    setPhase({
+      kind: 'done',
+      updatedCount,
+      failedCount,
+      notPushedCount,
+      unconfirmedCount,
+      errors,
+      names,
+      failedTables,
+      updatedTables,
+    });
     onApplied?.({ updatedCount, failedCount, failedTables });
   }, [phase, authenticatedFetch, source, includeAssignedTo, onApplied]);
 
@@ -523,7 +537,10 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
           <>
             <MessageBar
               intent={
-                phase.failedCount > 0 || phase.failedTables.length > 0 || phase.notPushedCount > 0
+                phase.failedCount > 0 ||
+                phase.failedTables.length > 0 ||
+                phase.notPushedCount > 0 ||
+                phase.unconfirmedCount > 0
                   ? 'warning'
                   : 'success'
               }
@@ -536,6 +553,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                     : ` ${phase.failedCount} records were not updated.`)}
                 {phase.notPushedCount > 0 &&
                   ` ${phase.notPushedCount === 1 ? '1 record was' : `${phase.notPushedCount} records were`} not pushed because the update took too long. Push again to continue with ${phase.notPushedCount === 1 ? 'it' : 'them'}.`}
+                {phase.unconfirmedCount > 0 &&
+                  ` ${phase.unconfirmedCount === 1 ? '1 record' : `${phase.unconfirmedCount} records`} could not be confirmed. Push again to continue.`}
               </MessageBarBody>
             </MessageBar>
             {phase.failedTables.length > 0 && (

@@ -448,16 +448,45 @@ public static class FieldMappingEndpoints
     /// (about 17 Dataverse calls) and the response.</summary>
     internal const int DefaultChildWriteBudgetSeconds = 150;
 
+    /// <summary>DI-045 (#2098): the most the budget setting may read as; a larger value is read as this, so a mistyped setting cannot
+    /// put the push back over the host's 230 s request limit.</summary>
+    internal const int MaxChildWriteBudgetSeconds = 180;
+
     /// <summary>
     /// DI-045 (#2098): the time a push may spend before it stops starting children, from <see cref="ChildWriteBudgetConfigKey"/>.
-    /// Absent, not a whole number, or not above zero: <see cref="DefaultChildWriteBudgetSeconds"/>.
+    /// Absent, not a whole number, or not above zero: <see cref="DefaultChildWriteBudgetSeconds"/>. Above
+    /// <see cref="MaxChildWriteBudgetSeconds"/>: that maximum, with one Warning naming the setting and the value.
     /// </summary>
-    internal static TimeSpan ResolveChildWriteBudget(IConfiguration configuration) =>
-        TimeSpan.FromSeconds(
-            int.TryParse(configuration[ChildWriteBudgetConfigKey], System.Globalization.NumberStyles.Integer,
-                System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0
-                ? seconds
-                : DefaultChildWriteBudgetSeconds);
+    internal static TimeSpan ResolveChildWriteBudget(IConfiguration configuration, ILogger? logger = null)
+    {
+        if (!int.TryParse(configuration[ChildWriteBudgetConfigKey], System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var seconds) || seconds <= 0)
+            return TimeSpan.FromSeconds(DefaultChildWriteBudgetSeconds);
+
+        if (seconds > MaxChildWriteBudgetSeconds)
+        {
+            logger?.LogWarning(
+                "Setting {Setting} is {Value} s, above the maximum of {Max} s; the push budget is {Max} s",
+                ChildWriteBudgetConfigKey, seconds, MaxChildWriteBudgetSeconds, MaxChildWriteBudgetSeconds);
+            return TimeSpan.FromSeconds(MaxChildWriteBudgetSeconds);
+        }
+
+        return TimeSpan.FromSeconds(seconds);
+    }
+
+    /// <summary>
+    /// DI-045 (#2098): the request time budget of one apply, with the place it reports the children it stopped before. One
+    /// object, so a caller cannot give the check without somewhere for the remainder to go (or the reverse).
+    /// </summary>
+    /// <param name="isSpent">Answers true once the budget is spent; asked only before a child other than the first.</param>
+    internal sealed class PushChildBudget(Func<bool> isSpent)
+    {
+        /// <summary>True once the budget is spent.</summary>
+        public bool IsSpent() => isSpent();
+
+        /// <summary>The ids of the children the apply never started, in order; empty when every child was attempted.</summary>
+        public List<Guid> NotAttempted { get; } = [];
+    }
 
     /// <summary>
     /// Pushes field mappings from a parent record to its related child records: the Copy rules of Manual Refresh, through the
@@ -916,8 +945,9 @@ public static class FieldMappingEndpoints
             var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             // DI-045 (#2098): a push writes one child at a time and must answer before the host's request limit, so it stops
             // starting children once the budget is spent and returns the ones it never started (the client sends them again).
-            var childWriteBudget = ResolveChildWriteBudget(configuration);
-            var notAttemptedChildIds = new List<Guid>();
+            var childWriteBudget = ResolveChildWriteBudget(configuration, logger);
+            var budget = new PushChildBudget(() => clock.GetElapsedTime(pushStarted) >= childWriteBudget);
+            var notAttemptedChildIds = budget.NotAttempted;
             var (updatedCount, failedCount, skippedCount, errors, fieldResults) = await ApplyMappingsToChildRecordsAsync(
                 sourceGate,
                 dataverseService,
@@ -941,8 +971,7 @@ public static class FieldMappingEndpoints
                 // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
                 writableAmong: (ids, token) => CallerWritableAmongAsync(
                     probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token),
-                budgetSpent: () => clock.GetElapsedTime(pushStarted) >= childWriteBudget,
-                notAttemptedChildIds: notAttemptedChildIds);
+                budget: budget);
 
             if (notAttemptedChildIds.Count > 0)
             {
@@ -1587,9 +1616,9 @@ public static class FieldMappingEndpoints
     /// required, non-nullable parameter, so the compiler holds every caller to pass one.</para>
     /// <para>Task 067 (C7): when <paramref name="writtenTargets"/> is given, the target column of each rule that a WRITTEN child's
     /// write carried is added to it (a rule mapped on a child that was refused, or whose key was dropped, is not).</para>
-    /// <para>DI-045 (#2098): when <paramref name="budgetSpent"/> answers true before a child other than the first, no child from that
-    /// one on is started; their ids are added to <paramref name="notAttemptedChildIds"/> and are in none of the counts. With no
-    /// <paramref name="budgetSpent"/> every child is attempted, as before.</para></remarks>
+    /// <para>DI-045 (#2098): when <paramref name="budget"/> says it is spent before a child other than the first, no child from that
+    /// one on is started; their ids are added to <see cref="PushChildBudget.NotAttempted"/> and are in none of the counts. With no
+    /// <paramref name="budget"/> every child is attempted, as before.</para></remarks>
     internal static async Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> ApplyMappingsToChildRecordsAsync(
         FieldMappingPushSourceGate sourceGate,
         IFieldMappingDataverseService dataverseService,
@@ -1610,8 +1639,7 @@ public static class FieldMappingEndpoints
         ISet<string>? writtenTargets = null,
         ISet<string>? emailDocumentSkippedColumns = null,
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
-        Func<bool>? budgetSpent = null,
-        ICollection<Guid>? notAttemptedChildIds = null)
+        PushChildBudget? budget = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -1651,14 +1679,9 @@ public static class FieldMappingEndpoints
             // DI-045 (#2098): checked between children, never inside one, so a child that starts always finishes its follow-up steps
             // (re-file owner step, core-ancestor restamp). The first child is always attempted, so every request makes progress. The
             // children left are reported, not failed: none of them was written, and sending them again continues the push.
-            if (childIndex > 0 && budgetSpent?.Invoke() == true)
+            if (childIndex > 0 && budget?.IsSpent() == true)
             {
-                if (notAttemptedChildIds is not null)
-                {
-                    foreach (var notStarted in childRecordIds[childIndex..])
-                        notAttemptedChildIds.Add(notStarted);
-                }
-
+                budget.NotAttempted.AddRange(childRecordIds[childIndex..]);
                 break;
             }
 

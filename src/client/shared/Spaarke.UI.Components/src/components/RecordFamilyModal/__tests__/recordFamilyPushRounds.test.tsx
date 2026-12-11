@@ -4,8 +4,9 @@
  * The server writes one child at a time and stops starting children once its budget is spent, returning the ones it never
  * started as `notAttemptedChildIds`. The client sends those again as `childIds`, until none remain, and shows one combined result.
  * Covered: the parse of `notAttemptedChildIds` (strings only); the continuation sums the rounds and sends exactly the ids it was
- * given; the no-progress guard; the round cap; a failed continuation keeps what was written; a preview is never continued; the
- * panel shows progress and says how many were not pushed.
+ * given; the no-progress guard; the round cap; a failed continuation keeps what was written and is flagged apart from a time stop;
+ * a request without `childIds` is never continued (no silent switch to family mode); a preview is never continued; the panel
+ * shows progress and says how many were not pushed, or could not be confirmed after a failed continuation.
  */
 
 import * as React from 'react';
@@ -144,6 +145,7 @@ describe('pushFieldMappingsInRounds', () => {
 
     expect(sent).toHaveLength(2);
     expect(result.notPushedCount).toBe(4);
+    expect(result.continuationFailed).toBe(false);
     expect(result.notAttemptedChildIds).toEqual(ids(2, 5));
     expect(result.updatedCount).toBe(1);
   });
@@ -173,6 +175,7 @@ describe('pushFieldMappingsInRounds', () => {
     expect(sent).toHaveLength(10);
     expect(result.updatedCount).toBe(10);
     expect(result.notPushedCount).toBe(10);
+    expect(result.continuationFailed).toBe(false);
   });
 
   it('keeps what the earlier rounds wrote when a later request fails, and reports the rest as not pushed', async () => {
@@ -186,6 +189,29 @@ describe('pushFieldMappingsInRounds', () => {
     expect(sent).toHaveLength(2);
     expect(result.updatedCount).toBe(2);
     expect(result.notPushedCount).toBe(3);
+    expect(result.continuationFailed).toBe(true);
+  });
+
+  it('does not flag a continuation failure when every request succeeds', async () => {
+    const { fetchFn } = scripted([round({ updatedCount: 5 })]);
+
+    expect((await pushFieldMappingsInRounds(fetchFn, REQUEST)).continuationFailed).toBe(false);
+  });
+
+  it('sends a request without childIds once, and reports the children the server did not start as not pushed', async () => {
+    const { fetchFn, sent } = scripted([
+      round({ updatedCount: 2, notAttemptedChildIds: [id(3), id(4)] }),
+      round({ updatedCount: 2 }),
+    ]);
+    const ordinary: IPushRequest = { ...REQUEST, childIds: undefined };
+
+    const result = await pushFieldMappingsInRounds(fetchFn, ordinary);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].childIds).toBeUndefined();
+    expect(result.updatedCount).toBe(2);
+    expect(result.notPushedCount).toBe(2);
+    expect(result.continuationFailed).toBe(false);
   });
 
   it('rejects when the FIRST request fails', async () => {
@@ -284,5 +310,37 @@ describe('RecordFamilyActionPanel — a push that continues', () => {
         /1 record was updated\. 2 records were not pushed because the update took too long\. Push again to continue with them\./
       )
     ).toBeTruthy();
+    expect(screen.queryByText(/could not be confirmed/)).toBeNull();
+  });
+
+  it('says the records could not be confirmed, not that the update took too long, when a follow-up request fails', async () => {
+    const sent: IPushRequest[] = [];
+    let applies = 0;
+    const fetchFn = throwingAuthenticatedFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body)) as IPushRequest;
+      sent.push(body);
+      if (body.preview) return json(200, previewBody);
+      if (applies++ === 0) return json(200, round({ updatedCount: 1, notAttemptedChildIds: [id(2), id(3)] }));
+      throw new Error('network down');
+    });
+    render(
+      <FluentProvider theme={webLightTheme}>
+        <RecordFamilyActionPanel
+          open
+          onClose={jest.fn()}
+          action="push"
+          source={SOURCE}
+          rows={ids(1, 3).map(rowId => ({ table: 'sprk_event', id: rowId }))}
+          authenticatedFetch={fetchFn}
+        />
+      </FluentProvider>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Update 3 records' }));
+
+    expect(
+      await screen.findByText(/1 record was updated\. 2 records could not be confirmed\. Push again to continue\./)
+    ).toBeTruthy();
+    expect(screen.queryByText(/took too long/)).toBeNull();
   });
 });
