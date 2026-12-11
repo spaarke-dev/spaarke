@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="161" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Office save, pick path: a secure owner is never placed in a container that is not secure (ISS-048, #3988)</title>
+    <status>in-progress</status>
+    <phase>7</phase>
+    <tags>bff-api, api, auth, security, testing</tags>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs on the Office save path; tags include bff-api and auth (security: an irreversible SPE placement).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive placement rule on a shared write path (an irreversible outcome); uac-r2 gates it.</model-tier-reason>
+    <effort>high</effort>
+    <estimated-hours>4</estimated-hours>
+    <dependencies>155</dependencies>
+    <issue>#3988 (ISS-048), uac-r2 194b R4-2</issue>
+  </metadata>
+
+  <goal>
+    On every Office save that CREATES a document on the regular (non-Filed) container path, refuse before any write when the
+    document's resolved owner is a Secure Record owner and the resolved container is not a secure record's own. This is the
+    same rule task 155f C2 applies on the Filed path (`ResolveFiledContainerAsync`), now applied to the else branch where
+    the container comes from `ResolveContainerAsync(request, …)` (the pick, or the acting user's business unit when no record).
+  </goal>
+
+  <context>
+    <item>Defect (ISS-048, `notes/defer-issues.md`): on the pick path (D3: an unconfirmed C, or a new capture), the owner can be
+      secure through the communication's or the record's ancestry (`_ownershipResolver.ResolveOwnerAsync(DocumentOwnershipOf(
+      target, relatedCommunicationId, …))`), while the container is resolved from the picked record alone. Nothing compares
+      the two. A secure-owned document can land in a business-unit container, and SPE permissions are additive-only, so it
+      cannot be moved back.</item>
+    <item>Reference implementation to copy: the C2 block at the end of `OfficeService.ResolveFiledContainerAsync`
+      (`filedLike.FiledOwner is { IsSecureOwner: true } &amp;&amp; !containerIsSecure` → `SaveResponse` OFFICE_014
+      `DataverseError`, `Retryable = false`, a message that names no record, a warning log with ids only).
+      `ResolveContainerAsync` already returns `IsSecure` (`ContainerDecisionOutcome.ResolvedSecure`).</item>
+    <item>Where: `src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs`, the container block of the save
+      (`string derivedContainerId; if (versionTarget …) else if (attachmentAdd …) else if (emailSaveFiling is { Governing: not null } …) else { (derivedContainerId, _) = await ResolveContainerAsync(…) }`).
+      Locate by name; line numbers drift. The owner is `documentOwner` / `owner` resolved earlier in the same method.
+      Also check every OTHER `ResolveContainerAsync` call site in the file that creates a document (for example the
+      attachments-add and duplicate paths that compare a container): apply the rule where a document is created with a
+      resolved owner, and record in the notes why any other site is out of scope.</item>
+  </context>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file>
+      <file>projects/spaarkeai-word-add-in-r1/notes/defer-issues.md</file>
+      <file>projects/spaarkeai-word-add-in-r1/notes/155-notes.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/conversion-procedure.md</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint source="ADR-002">One server-side owner per invariant; security fails closed. The refusal happens before any job row, SPE write or document row.</constraint>
+    <constraint source="ADR-008">No change to endpoint filters; this is a placement rule inside the save, as C2 is.</constraint>
+    <constraint source="155f C2">Reuse the C2 rule and refusal shape. Do not add a new error code. Do not change `ResolveFiledContainerAsync`, `ResolveContainerAsync`'s resolution, or `RecordContainerResolver`.</constraint>
+    <constraint source="CLAUDE.md §11">No new service, interface or DI registration. A small private helper shared by the C2 block and this check is allowed if it removes duplication.</constraint>
+    <constraint source="bff-test-host-sharing-r1">New tests use the shared host (`SharedHostTest&lt;…&gt;` over `OfficeVersionSaveEmailFilingHost` or `OfficeVersionSaveSharedHost`). Never add `WithWebHostBuilder` and never add a ratchet baseline entry.</constraint>
+    <constraint source="project">Never edit uac-r2's tests (`tests/integration/auth/UnifiedAccessControl/*`, `SecureBuRoleDepthAssertion*`). The repo is public: name no users.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Read the C2 block and the save's container block; list every document-creating container site in `OfficeService`.</step>
+    <step>Write the tests first (new file `tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs`); show they fail before the fix.</step>
+    <step>Apply the rule on the pick path, copying C2's refusal.</step>
+    <step>Run the gates; record the as-built, the fail-before evidence and the gates in `notes/161-notes.md`.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>An Outlook email save on the pick path (C not Resolved, D3) whose owner resolves to the Secure Record owner team while the picked record's container is not secure: refused with OFFICE_014, `retryable` false, a message naming no record; no job row, no SPE upload, no document row, no communication write.</criterion>
+    <criterion>The same refusal for a standalone attachment save and a Word document save on the regular path when the owner is secure and the container is not.</criterion>
+    <criterion>Negative: a secure owner with a secure record's own container saves as today (202), in that container.</criterion>
+    <criterion>Negative: a non-secure owner with a business-unit container saves as today; a no-record save (acting user's container) saves as today.</criterion>
+    <criterion>Unchanged: the Filed path (155 C2/F2), version saves, attachment adds (tasks 138/141, the .eml's drive) and their existing tests.</criterion>
+    <criterion>A seeding proof: with the new check removed, the refusal tests fail; restored, they pass (file touched after restore).</criterion>
+    <criterion>Gates on the committed tree: BFF build 0/0; `FullyQualifiedName~Office` 0 failed; ArchTests 0 failed; the new class passes `Invoke-TestLeakCheck.ps1`; host budget not exceeded.</criterion>
+    <criterion>Test scope: cover the stated contract plus the negatives above; anything beyond needs a one-line justification in the notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>If the owner on the pick path cannot tell whether it is a Secure Record owner (no `IsSecureOwner` or equivalent on the resolution), STOP and report; do not infer it from team names.</trigger>
+    <trigger>If applying the rule would refuse a save that is placed correctly today (for example a secure record's own container reported as not secure), STOP and report.</trigger>
+  </escalation>
+
+  <outputs>
+    <file role="modified">src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs</file>
+    <file role="new">tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs</file>
+    <file role="new">projects/spaarkeai-word-add-in-r1/notes/161-notes.md</file>
+  </outputs>
+</task>
