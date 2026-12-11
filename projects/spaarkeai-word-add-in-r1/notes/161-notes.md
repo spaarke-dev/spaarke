@@ -75,14 +75,30 @@ A save that does not use C's container (a non-secure D3 save, a secure pick's ow
 nothing new. Consequence: someone who is not a member of the secure team cannot save an email of a secure communication on the pick
 path; they could not read it after saving anyway (it is owned by the Secure team and stored in C's secure container).
 
-### A: not landed (stopped, reported to the coordinator)
+### A: secure-owned children never go into a shared .eml drive (uac-r2 2026-12-11, narrowed by the coordinator)
 
-Implemented per the ruling (the static `SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync` over
-`IGenericEntityService` + an injected `IConfiguration`, at both add compares, before the capture), then set aside: the shared Office
-test world answers every `businessunit` query with its root unit and finds no team, i.e. "the Secure team cannot be told", so the
-fail-closed rule refused ordinary adds; about 30 existing add tests failed across 15 classes. Under the ruled call condition ("unless
-the children's team equals a secure resolved owner") the read also runs on every non-secure add. Landing A needs the world to model
-the Secure unit and team (and a decision on that per-add read). The implementation is kept outside the repo for the next round.
+At both add compares (the key-matched add when not Filed; `PlanNamedEmailAttachmentAddAsync`), before the capture and any write: when
+the .eml's drive IS the pick's (or the caller's) container and that container is not secure, `AddsChildrenMayBeSecureOwnedAsync`
+decides whether the children's team (`AddOwnerAsync`: the .eml's copied team when 155e F3 copies it, else the add's resolved owner,
+asked over the pick, the .eml row's own C and the caller) is secure; if so the add gets today's mismatch answer (key-matched:
+duplicate; named: OFFICE_009). The .eml's drive is then not C's secure container (that case is F-A's, which passes the compare).
+
+- Rule 1: the children's team IS the resolved owner's: the resolver's `IsSecureOwner` answers. No extra read, so an ordinary add reads
+  nothing new. A pre-161 .eml whose C is still secure is refused here.
+- Rule 2: the copied team DIFFERS from the resolved owner's: `SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync`
+  (`_genericEntityService`, an injected `IConfiguration`). Equal to the returned team: refused (a pre-161 .eml whose C stopped being
+  secure). A refusal (cannot be told) or an exception: refused, fail closed. No Secure unit (null, null) or another team: unchanged.
+
+§11. Existing: the static `ResolveSecureOwnerTeamForCopyGateAsync` and its two callers (`FieldMappingPushSourceGate.For`,
+`SendTimeFieldMapping`). Extension: reused as is; `IConfiguration` is framework-registered (no new registration, service or package).
+Cost of doing nothing: secure-owned children keep landing in a shared drive (an .eml saved before option P).
+
+A pre-161 .eml in that state takes no new attachments until #4103's repair.
+
+Test world (ours, `OfficeVersionSaveWorld` in `tests/integration/contract/Api/Office/OfficeEndpointsContractTests.cs`): a
+`businessunit` read by `name` (the Secure unit lookup) now answers none by default, "no Secure Record business unit"; it used to
+answer the root unit, which the lookup read as a unit with no Secure team (a refusal). Opt-ins: `HasSecureRecordBusinessUnit` and
+`SecureRecordOwnerTeamId` (a `team` read in that unit). The hierarchy read and the container `like` read are unchanged.
 
 ## 2. Sites in `OfficeService.cs`
 
@@ -138,7 +154,7 @@ the Secure unit and team (and a decision on that per-add read). The implementati
 
 ## 4. Tests
 
-`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (29), on the shared host
+`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (34), on the shared host
 (`SharedHostTest<OfficeVersionSaveEmailFilingHost>` + `EmailFilingSaveHost`; no `WithWebHostBuilder`, no ratchet or budget entry):
 
 - P (202): an email on the pick, and a standalone attachment on the pick, with C Suggested to a secure project X and a secure owner:
@@ -174,6 +190,11 @@ question the adds ask names the row's C, none C′; the mirror (the .eml's drive
 duplicate on the key-matched add and 403 on the named add, nothing written. (2) The team-mismatch branch: the .eml's copied team
 is not the secure owner's team → the duplicate and 403, nothing written.
 
+A (5): rule 1, a pre-161 .eml (stored in the pick's shared container, the Secure team's, the add's owner secure): key-matched →
+duplicate, named → 403, nothing written; rule 2: the copied team is the Secure team, the add's owner is not → duplicate and 403; the
+copied team is another team → added as today; the Secure team cannot be told → duplicate and 403. Must not fire: a secure team in
+C's secure container (the F-A tests) and a non-secure team (the F-A ordinary test and the 155e suites).
+
 B (4): no Read on C → OFFICE_014 not retryable, nothing written; Read on C → stored in C's secure container; the caller's rights
 on C cannot be read → OFFICE_014 retryable, nothing written; a non-secure owner without Read on C → saved on the pick as today.
 
@@ -195,6 +216,9 @@ Review gaps, seeding proof for (1): with the helper switched to the capture's C 
 
 B seeding proof: with the B call disabled (`if (false && …)`), the class ran 2 failed / 27 passed: exactly the two must-fire B
 tests (no Read on C; the rights cannot be read). Restored (file touched): 29 / 29 passed.
+
+A seeding proof: with both A calls disabled (`&& false &&`), the class ran 4 failed / 30 passed: exactly the four must-fire A
+tests. Restored (file touched): 34 / 34 passed.
 
 ## 6. Gates
 

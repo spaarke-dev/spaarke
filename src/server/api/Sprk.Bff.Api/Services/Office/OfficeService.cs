@@ -112,6 +112,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     // Required (ADR-032): CommunicationModule registers it unconditionally (scoped).
     private readonly EmailDocumentFilingMirror _filingMirror;
 
+    // Task 161 A: this environment's Secure Record owner team, for an attachments add whose children's team is not the add's
+    // resolved owner's (SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync, as the field-mapping copy gates ask).
+    private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
+
     public OfficeService(
         OfficeJobStatusService jobs,
         OfficeEmailEnricher emailEnricher,
@@ -136,8 +140,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         EmailAttachmentAddPlanner attachmentAddPlanner,
         Spaarke.Core.Auth.IAuthorizationService authorizationService,
         EmailDocumentFilingMirror filingMirror,
+        Microsoft.Extensions.Configuration.IConfiguration configuration,
         ILogger<OfficeService> logger)
     {
+        _configuration = configuration
+            ?? throw new ArgumentNullException(nameof(configuration));
         _authorizationService = authorizationService
             ?? throw new ArgumentNullException(nameof(authorizationService));
         _filingMirror = filingMirror
@@ -704,6 +711,16 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                                 request, attachmentAdd, resaveCommunicationId, userId, cancellationToken))
                         {
                             currentContainer = attachmentAdd.DriveId;
+                        }
+                        else if (!currentIsSecure
+                            && string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal)
+                            && await AddsChildrenMayBeSecureOwnedAsync(
+                                request, attachmentAdd, resaveCommunicationId, userId, cancellationToken))
+                        {
+                            // Task 161 A (uac-r2): children with a secure owner are never added to an .eml kept in a container
+                            // that is not a secure record's own (an .eml saved before option P): the duplicate answer, as for a
+                            // container that differs. Repaired by #4103.
+                            currentContainer = string.Empty;
                         }
                     }
 
@@ -2321,6 +2338,90 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     private const string CommunicationEntitySet = "sprk_communications";
 
     /// <summary>
+    /// Task 161 F-A / A: the owner an attachments add resolves (the add's own owner question: the pick, the .eml row's own C, the
+    /// caller; the same <c>DocumentOwnershipOf</c> call its owner step makes) and the team its children get from it: the
+    /// <c>.eml</c> row's own team when its filing is copied (task 155e F3: a C, a copyable filing, a team), else that owner's.
+    /// </summary>
+    private async Task<(Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution Owner, Guid? ChildrenTeam)> AddOwnerAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        var owner = await _ownershipResolver.ResolveOwnerAsync(
+            OfficeDocumentPersistence.DocumentOwnershipOf(
+                request.TargetEntity?.EntityType,
+                request.TargetEntity?.EntityId,
+                communicationId,
+                Guid.TryParse(userId, out var callerObjectId) ? callerObjectId : null) with
+            {
+                RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
+            },
+            cancellationToken);
+        var childrenTeam = communicationId is { } c && c != Guid.Empty
+            && EmailFilingAtCreate.CopyOfEmlFiling(plan.Filing) is not null && plan.Filing is { OwningTeamId: { } emlTeam }
+                ? emlTeam
+                : owner.IsOwned ? owner.OwningTeamId : null;
+        return (owner, childrenTeam);
+    }
+
+    /// <summary>
+    /// Task 161 A (uac-r2 2026-12-11): whether an attachments add's children MAY be owned by the Secure Record owner team, for an
+    /// <c>.eml</c> kept in the pick's (or the caller's) container that is not a secure record's own: <see langword="true"/> refuses
+    /// the add (an <c>.eml</c> saved before option P; #4103 repairs it). Rule 1: the children's team (<see cref="AddOwnerAsync"/>)
+    /// is the add's resolved owner's: the resolver's own <c>IsSecureOwner</c> answers, with no further read (an ordinary add reads
+    /// nothing new). Rule 2: only the .eml's copied team (155e F3) that differs from it is checked against this environment's
+    /// Secure team, read (<see cref="Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync"/>,
+    /// the field-mapping copy gates' rule) and compared. The Secure team that cannot be told, or any fault, is
+    /// <see langword="true"/> (fail closed); no Secure team in this environment, or another team, is <see langword="false"/>.
+    /// </summary>
+    private async Task<bool> AddsChildrenMayBeSecureOwnedAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (owner, childrenTeam) = await AddOwnerAsync(request, plan, communicationId, userId, cancellationToken);
+            if (childrenTeam is not { } team)
+            {
+                return false; // no team: the add's owner step refuses it (OFFICE_022), as today
+            }
+
+            // Rule 1: the children's team IS the add's resolved owner's: the resolver has decided whether it is secure; no read.
+            if (owner.IsOwned && owner.OwningTeamId == team)
+            {
+                return owner.IsSecureOwner;
+            }
+
+            // Rule 2: the .eml's copied team (155e F3) differs from the resolved owner's: this environment's Secure team is read.
+            var (secureTeam, undetermined) = await Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer
+                .ResolveSecureOwnerTeamForCopyGateAsync(_genericEntityService, _configuration, cancellationToken)
+                .ConfigureAwait(false);
+            if (undetermined is not null)
+            {
+                _logger.LogWarning(
+                    "Email attachments add refused: whether the children of .eml document {DocumentId} are secure-owned could not be "
+                    + "told ({Reason}); nothing is added.", plan.EmlDocumentId, undetermined);
+                return true;
+            }
+
+            return secureTeam == team;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Email attachments add refused: whether the children of .eml document {DocumentId} are secure-owned could not be "
+                + "read; nothing is added.", plan.EmlDocumentId);
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Task 161 F-A: whether an attachments add (task 138's key-matched add, task 141's named add) to <paramref name="plan"/>'s
     /// <c>.eml</c>, whose drive is not the pick's (or the caller's) container, which is not secure, finds the <c>.eml</c> where
     /// option P stored it: the SECURE container of the <c>.eml</c> row's own communication C (<paramref name="communicationId"/>,
@@ -2344,27 +2445,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
         try
         {
-            // The same question the add's owner step asks below (relatedCommunicationId = the .eml row's C).
-            var owner = await _ownershipResolver.ResolveOwnerAsync(
-                OfficeDocumentPersistence.DocumentOwnershipOf(
-                    request.TargetEntity?.EntityType,
-                    request.TargetEntity?.EntityId,
-                    communication,
-                    Guid.TryParse(userId, out var callerObjectId) ? callerObjectId : null) with
-                {
-                    RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
-                },
-                cancellationToken);
-            if (!owner.IsOwned || !owner.IsSecureOwner || owner.OwningTeamId is not { } secureTeam)
-            {
-                return false;
-            }
-
-            // The children's team, as the add's owner step sets it (task 155e F3): the .eml's own when its filing is copied.
-            var childrenTeam = EmailFilingAtCreate.CopyOfEmlFiling(plan.Filing) is not null && plan.Filing is { OwningTeamId: { } emlTeam }
-                ? emlTeam
-                : secureTeam;
-            if (childrenTeam != secureTeam)
+            var (owner, childrenTeam) = await AddOwnerAsync(request, plan, communication, userId, cancellationToken);
+            if (!owner.IsOwned || !owner.IsSecureOwner || owner.OwningTeamId is not { } secureTeam || childrenTeam != secureTeam)
             {
                 return false;
             }
@@ -2912,6 +2994,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 && await IsEmlInItsSecureOwnersContainerAsync(request, plan, plan.CommunicationId, userId, cancellationToken))
             {
                 currentContainer = plan.DriveId;
+            }
+            else if (!currentIsSecure
+                && string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal)
+                && await AddsChildrenMayBeSecureOwnedAsync(request, plan, plan.CommunicationId, userId, cancellationToken))
+            {
+                // Task 161 A (uac-r2): as the key-matched add; the refusal below (OFFICE_009), as for a container that differs.
+                currentContainer = string.Empty;
             }
 
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))

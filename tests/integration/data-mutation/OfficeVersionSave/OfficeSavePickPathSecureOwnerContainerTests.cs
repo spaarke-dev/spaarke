@@ -466,6 +466,83 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
     }
 
+    // ── A (uac-r2): secure-owned children are never added to an .eml kept in a shared container (an .eml saved before P) ──
+
+    [Fact]
+    public async Task A_KeyMatchedReSave_SecureChildren_TheEmlInASharedDrive_IsTheDuplicate_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        var emlId = await PreOptionPEmlAsync(host);
+
+        var response = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-a-shared"));
+
+        await ShouldBeTheDuplicateAsync(response);
+        ShouldHaveWrittenNothingMore(host);
+    }
+
+    [Fact]
+    public async Task A_NamedAdd_SecureChildren_TheEmlInASharedDrive_IsRefusedOffice009_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        var emlId = await PreOptionPEmlAsync(host);
+
+        var refused = await host.SendAsync(NamedAdd(emlId, "add-161-a-shared"));
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, refused);
+    }
+
+    [Fact]
+    public async Task A_Rule2_TheCopiedTeamIsTheSecureTeam_TheResolvedOwnerIsNot_TheEmlInASharedDrive_TheAddsAreRefused_NothingWritten()
+    {
+        // A pre-161 .eml whose C stopped being secure: the add's owner is not secure, but the .eml's own (copied) team is the
+        // Secure team, read from this environment's Secure Record unit.
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        var emlId = await FirstSaveAsync(host);
+        host.World.Documents[emlId].OwningTeamId = SecureTeam;
+        host.World.HasSecureRecordBusinessUnit = true;
+        host.World.SecureRecordOwnerTeamId = SecureTeam;
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-a-rule2"));
+        await ShouldBeTheDuplicateAsync(keyMatched);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-a-rule2"));
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
+    }
+
+    [Fact]
+    public async Task A_Rule2_TheCopiedTeamIsAnotherTeam_NotTheSecureTeam_TheAddsAreAsToday()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        var emlId = await FirstSaveAsync(host);
+        host.World.Documents[emlId].OwningTeamId = OtherTeam;
+        host.World.HasSecureRecordBusinessUnit = true;
+        host.World.SecureRecordOwnerTeamId = SecureTeam;
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-a-other"));
+
+        keyMatched.StatusCode.Should().Be(HttpStatusCode.Accepted, await keyMatched.Content.ReadAsStringAsync());
+        var payload = AddPayload(host);
+        OfficeVersionSaveWorld.PayloadValue(payload, "ContainerId").Should().Be(EmailFilingSaveHost.DefaultContainer);
+        Property(payload, "OwningTeamId").GetGuid().Should().Be(OtherTeam, "the .eml's own team, as today (155e F3)");
+    }
+
+    [Fact]
+    public async Task A_Rule2_TheCopiedTeamIsNotTheResolvedOwners_AndTheSecureTeamCannotBeTold_TheAddsAreRefused_NothingWritten()
+    {
+        // The .eml's own team differs from the add's (non-secure) owner, so the Secure team is read: the Secure unit holds no
+        // Secure team, which the lookup refuses (cannot be told): fail closed.
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        var emlId = await FirstSaveAsync(host);
+        host.World.Documents[emlId].OwningTeamId = OtherTeam;
+        host.World.HasSecureRecordBusinessUnit = true;
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-a-untold"));
+        await ShouldBeTheDuplicateAsync(keyMatched);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-a-untold"));
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
+    }
+
     // ── B (uac-r2): the caller's Read on C before P uses C's secure container ───────────────────────────────────────────
 
     [Fact]
@@ -522,6 +599,17 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The state before option P: an .eml stored in the pick's shared container, owned by the Secure team, whose add now
+    /// resolves the same secure owner (rule 1).</summary>
+    private static async Task<Guid> PreOptionPEmlAsync(EmailFilingSaveHost host)
+    {
+        var emlId = await FirstSaveAsync(host);
+        host.World.CreatedDocumentRequests.Should().ContainSingle().Which.ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+        host.World.Documents[emlId].OwningTeamId = SecureTeam;
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        return emlId;
+    }
 
     /// <summary>The .eml row's own communication, set apart from the C the request's Message-ID reconciles to.</summary>
     private static readonly Guid RowsOwnC = Guid.Parse("16100000-0000-4000-8000-0000000000c7");

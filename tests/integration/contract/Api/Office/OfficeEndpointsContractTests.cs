@@ -1545,6 +1545,20 @@ public sealed class OfficeVersionSaveWorld
     public HashSet<(string Entity, Guid Id)> FaultingRecordReads { get; } = new();
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 161 (A): whether this world has a Secure Record business unit, as the Secure team's lookup
+    /// reads it (a <c>businessunit</c> read by <c>name</c>). <see langword="false"/> by default: "no Secure Record business unit"
+    /// (the lookup answers no team and no refusal). A test that needs one opts in, with or without
+    /// <see cref="SecureRecordOwnerTeamId"/> (none: the unit holds no Secure team, which the lookup refuses).
+    /// </summary>
+    public bool HasSecureRecordBusinessUnit { get; set; }
+
+    /// <summary>Task 161 (A): the Secure Record owner team in <see cref="HasSecureRecordBusinessUnit"/>'s unit; none by default.</summary>
+    public Guid? SecureRecordOwnerTeamId { get; set; }
+
+    /// <summary>Task 161 (A): the Secure Record business unit's id, when <see cref="HasSecureRecordBusinessUnit"/>.</summary>
+    public static readonly Guid SecureRecordBusinessUnit = Guid.Parse("16100000-0000-4000-8000-0000000000b5");
+
+    /// <summary>
     /// Task 155b-1: what this world answers to the reads of an email's create-time filing decision — C as an app-only read sees it
     /// (<c>EmailDocumentFilingMirror.CurrentColumns</c>), the access walk's parent reads and the caller's rights per record. A
     /// host built over this world answers through it (<see cref="OfficeVersionSaveTestWebAppFactory"/>). Nothing seeded: C is an unfiled
@@ -1600,6 +1614,14 @@ public sealed class OfficeVersionSaveWorld
     private Microsoft.Xrm.Sdk.EntityCollection BusinessUnits(Microsoft.Xrm.Sdk.Query.QueryExpression query)
     {
         var result = new Microsoft.Xrm.Sdk.EntityCollection();
+        if (query.Criteria.Conditions.Any(c => c.AttributeName == "name" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal))
+        {
+            // Task 161 (A): the Secure Record business unit, read by name: none unless the test opts in.
+            if (HasSecureRecordBusinessUnit)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("businessunit", SecureRecordBusinessUnit));
+            return result;
+        }
+
         var like = query.Criteria.Conditions.FirstOrDefault(c =>
             c.AttributeName == "sprk_containerid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Like);
         if (like is null)
@@ -2163,6 +2185,14 @@ public sealed class OfficeVersionSaveWorld
         var result = new Microsoft.Xrm.Sdk.EntityCollection();
         if (string.Equals(query.EntityName, "businessunit", StringComparison.Ordinal))
             return BusinessUnits(query);
+        if (string.Equals(query.EntityName, "team", StringComparison.Ordinal)
+            && query.Criteria.Conditions.Any(c => c.AttributeName == "businessunitid" && c.Values.Contains(SecureRecordBusinessUnit)))
+        {
+            // Task 161 (A): the Secure Record owner team in the opted-in Secure unit, if the test set one.
+            if (SecureRecordOwnerTeamId is { } secureTeam)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("team", secureTeam));
+            return result;
+        }
         if (!string.Equals(query.EntityName, DocumentEntityName, StringComparison.Ordinal))
         {
             // Task 155b-1: the access walk's parent read answers (Standard unless seeded); any other query answers empty, as before.
