@@ -4,7 +4,7 @@
     <title>Held field change accept endpoint (uac-r2 K1 preconditions)</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>the diff goes to uac-r2 before merge (task 404 access review, 2026-12-11)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and auth: a new endpoint that lets a person overwrite a field on a record, behind a caller-identity Write check.</rigor-reason>
     <model-tier>opus</model-tier>
