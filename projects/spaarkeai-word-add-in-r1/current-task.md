@@ -25,8 +25,10 @@
 > - **B (caller Read on C, P branch only) LANDED: a1b57cb407.** M5's caller-rights call on ("sprk_communications", C). Gates pass: Office 1585/0, filters 609/0, ArchTests 3331/0, leak check identical.
 > - **A (add refusal) re-dispatched with a narrower trigger.** The first try refused about 30 ordinary add tests: the fake world's businessunit answer reads as "cannot be told", and the read ran on every add. Now: children team = resolved owner uses `IsSecureOwner`, no read; only a differing (copied) team calls `ResolveSecureOwnerTeamForCopyGateAsync`. The shared world defaults to "no Secure BU".
 > - **Next:** A's report; send the diff to uac-r2 for a scoped re-check; code-review and adr-check; push and open the PR; the owner's merge go.
-> - **Owner question open:** fold #4106 into the PR?
-> - **Owner question open:** fold #4106 into the PR?
+> - **Owner said (2026-12-11): include #4106 in 161's PR.** Queued to the implementer after A's gates: convert OfficeHostEmailFilingDecisionSmokeTests to the shared host, in its own commit with "fixes #4106".
+> - A committed: f1a8c59fe4 (gates running).
+> - **Owner said (2026-12-11): include #4106 in 161's PR.** Queued to the implementer after A's gates: convert OfficeHostEmailFilingDecisionSmokeTests to the shared host, in its own commit with "fixes #4106".
+> - A committed: f1a8c59fe4 (gates running).
 > **TASK 155 ✅ MERGED.** PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987) merged 2026-12-10T23:43:21Z as merge commit `305544083996` (head 5f92e61c46), on the owner's "Yes, merge on green".
 > - CI: all green. Tier 1 ArchTests passed; every Tier 2 shard annotated "All tests passed on first run"; Dependencies audit and office-scope jobs passed.
 > - Reviews: uac-r2 ACCEPTED (incl. the test-only re-check); field-mapping-r1 OK. The Codex thread is resolved.
