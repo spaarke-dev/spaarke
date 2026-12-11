@@ -32,7 +32,7 @@ BeforeAll {
 
 Describe 'Merge-IpCreateRibbon.ps1' {
     It 'lists exactly the IP tables the task names' {
-        ($script:Config.tables.table | Sort-Object) | Should -Be @('sprk_ipfamily', 'sprk_ipinventor', 'sprk_ipinventorlink', 'sprk_iprightlink', 'sprk_ipownership', 'sprk_ipright', 'sprk_iptrademarkclass', 'sprk_ipdesignitem' | Sort-Object)
+        ($script:Config.tables.table | Sort-Object) | Should -Be @('sprk_ipfamily', 'sprk_ipinventor', 'sprk_ipinventorlink', 'sprk_iprightlink', 'sprk_ipownership', 'sprk_ipright', 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal' | Sort-Object)
     }
 
     It 'dry run writes nothing' {
@@ -79,7 +79,7 @@ Describe 'Merge-IpCreateRibbon.ps1' {
         Remove-Item $p
     }
 
-    It 'hides subgrid Add and every Delete of a link, inventor, inventor link, owner, trademark class or design item table, with no replacement button' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem') {
+    It 'hides subgrid Add and every Delete of a link, inventor, inventor link, owner, trademark class, design item or renewal table, with no replacement button' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal') {
         $p = New-Ribbon
         Merge $p $_ -apply
         $hides = Hides $p
