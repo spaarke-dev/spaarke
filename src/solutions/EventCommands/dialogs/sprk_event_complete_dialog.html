@@ -244,6 +244,10 @@
                 closeDialog(!!result);
             }
 
+            function lastOf(list) {
+                return list && list.length ? list[list.length - 1] : null;
+            }
+
             // Close from inside: click the platform's dialog close button in a same-origin parent frame (the approach of
             // the shared xrmNavigationServiceAdapter.closeDialog). If none is found, the result is already stored, so the
             // dialog says so and the user closes it; the command acts when it closes.
@@ -252,8 +256,10 @@
                 for (var i = 0; i < frames.length; i++) {
                     try {
                         var doc = frames[i] && frames[i].document;
-                        var button = doc && (doc.querySelector('[data-id="dialogCloseIconButton"]') ||
-                            doc.querySelector('.ms-Dialog-button--close'));
+                        // The LAST match: when the Event form itself is in a modal, the outer dialog renders first and
+                        // the topmost (this) dialog last.
+                        var button = doc && (lastOf(doc.querySelectorAll('[data-id="dialogCloseIconButton"]')) ||
+                            lastOf(doc.querySelectorAll('.ms-Dialog-button--close')));
                         if (button) {
                             button.click();
                             return;

@@ -23,7 +23,11 @@ function response(status, body) {
 /**
  * @param {object} o
  * @param {object|null|'reject'} [o.dialog]  What the dialog does: a result object it stores, null (cancel / Escape: stores
- *                                           nothing), or 'reject' (navigateTo rejects).
+ *                                           nothing, navigateTo resolves when the dialog closes), or 'reject' (navigateTo
+ *                                           rejects: the dialog never opened).
+ * @param {number} [o.status]  The saved event's statuscode, as Xrm.WebApi.retrieveRecord("?$select=statuscode") returns it.
+ * @param {boolean} [o.statusFails]  The statuscode read rejects.
+ * @param {boolean} [o.refreshFails]  formContext.data.refresh rejects.
  */
 function setup({
   dialog = { confirmed: true },
@@ -34,8 +38,11 @@ function setup({
   dueDate = null,
   row = {},
   picked = [],
+  status = 659490001, // Open
+  refreshFails = false,
+  statusFails = false,
 } = {}) {
-  const calls = { dialogs: [], fetches: [], alerts: [], notes: [], webApiWrites: 0, setValues: [], order: [], refreshes: 0, ribbons: 0, lookups: [] };
+  const calls = { dialogs: [], fetches: [], alerts: [], notes: [], webApiWrites: 0, setValues: [], order: [], refreshes: 0, ribbons: 0, lookups: [], statusReads: 0 };
   const store = new Map();
   const sessionStorage = {
     getItem: k => (store.has(k) ? store.get(k) : null),
@@ -47,6 +54,12 @@ function setup({
       updateRecord: () => { calls.webApiWrites++; return Promise.resolve({}); },
       createRecord: () => { calls.webApiWrites++; return Promise.resolve({}); },
       retrieveRecord: (entity, id, query) => {
+        if (query === '?$select=statuscode') {
+          calls.statusReads++;
+          calls.statusRead = { entity, id, query };
+          if (statusFails) return Promise.reject(new Error('status read failed'));
+          return Promise.resolve({ statuscode: status });
+        }
         calls.retrieve = { entity, id, query };
         return Promise.resolve(row);
       },
@@ -91,7 +104,7 @@ function setup({
     data: {
       entity: { getId: () => `{${EVENT_ID.toUpperCase()}}`, getIsDirty: () => dirty },
       save: () => { calls.order.push('save'); return Promise.resolve(); },
-      refresh: () => { calls.refreshes++; return Promise.resolve(); },
+      refresh: () => { calls.refreshes++; return refreshFails ? Promise.reject(new Error('refresh failed')) : Promise.resolve(); },
     },
     ui: { refreshRibbon: () => { calls.ribbons++; } },
   };
@@ -134,7 +147,9 @@ test('Complete opens its dialog with navigateTo (target 2) and the event name, t
   assert.equal(ok, true);
   const [d] = calls.dialogs;
   assert.deepEqual(d.page.pageType, 'webresource');
-  assert.equal(d.page.webResourceName, 'sprk_event_complete_dialog.html');
+  assert.equal(d.page.webresourceName, 'sprk_event_complete_dialog.html');
+  assert.equal(d.page.webResourceName, undefined, "Xrm's property is webresourceName (lowercase r)");
+  assert.deepEqual(calls.statusRead, { entity: 'sprk_event', id: EVENT_ID, query: '?$select=statuscode' }, 'the saved status is read first');
   assert.equal(d.options.target, 2);
   assert.equal(d.options.position, 1);
   assert.equal(d.data.eventName, 'Board filing', 'read from sprk_eventname');
@@ -146,7 +161,7 @@ test('Complete opens its dialog with navigateTo (target 2) and the event name, t
   assert.equal(store.size, 0, 'the one-time key is removed after it is read');
 });
 
-for (const [label, dialog] of [['Cancel (nothing stored)', null], ['Escape / close (navigateTo rejects)', 'reject'], ['an unconfirmed result', { confirmed: false }]]) {
+for (const [label, dialog] of [['Cancel (nothing stored)', null], ['Escape / close (nothing stored)', null], ['an unconfirmed result', { confirmed: false }]]) {
   test(`Complete: ${label} sends nothing and writes nothing`, async () => {
     const { Spaarke, calls, form } = setup({ dialog });
     assert.equal(await Spaarke.Event.CompleteEvent(form), null);
@@ -194,7 +209,7 @@ test('Reschedule PATCHes /due-assignee with exactly { dueDate } from the dialog'
   assert.equal(await Spaarke.Event.RescheduleEvent(form), true);
 
   const [d] = calls.dialogs;
-  assert.equal(d.page.webResourceName, 'sprk_event_reschedule_dialog.html');
+  assert.equal(d.page.webresourceName, 'sprk_event_reschedule_dialog.html');
   assert.equal(d.data.dueDate, '2026-10-02');
   assertOneCall(calls, 'PATCH', `/api/v1/events/${EVENT_ID}/due-assignee`, { dueDate: '2026-10-20' });
   assert.equal(calls.refreshes, 1);
@@ -202,7 +217,7 @@ test('Reschedule PATCHes /due-assignee with exactly { dueDate } from the dialog'
 });
 
 test('Reschedule: Cancel / Escape sends nothing and writes nothing', async () => {
-  for (const dialog of [null, 'reject']) {
+  for (const dialog of [null, { confirmed: false }]) {
     const { Spaarke, calls, form } = setup({ dialog, dueDate: new Date(2026, 9, 2) });
     assert.equal(await Spaarke.Event.RescheduleEvent(form), null);
     assertNothingWritten(calls);
@@ -252,7 +267,7 @@ for (const [choice, id] of [['attorney', ATTORNEY], ['paralegal', PARALEGAL]]) {
       query: '?$select=_sprk_assignedto_value,_sprk_assignedattorney1_value,_sprk_assignedparalegal1_value',
     });
     const [d] = calls.dialogs;
-    assert.equal(d.page.webResourceName, 'sprk_event_reassign_dialog.html');
+    assert.equal(d.page.webresourceName, 'sprk_event_reassign_dialog.html');
     assert.equal(d.data.currentName, 'Dana Current');
     assert.equal(d.data.attorneyName, 'Avery Attorney');
     assert.equal(d.data.paralegalName, 'Pat Paralegal');
@@ -276,7 +291,7 @@ test('Reassign to another person picks a CONTACT after the dialog and sends its 
 });
 
 test('Reassign: Cancel, Escape, or no contact picked sends nothing and writes nothing', async () => {
-  for (const options of [{ dialog: null }, { dialog: 'reject' }, { dialog: { confirmed: true, choice: 'other' }, picked: [] }]) {
+  for (const options of [{ dialog: null }, { dialog: { confirmed: false } }, { dialog: { confirmed: true, choice: 'other' }, picked: [] }]) {
     const { Spaarke, calls, form } = setup({ row: PEOPLE, ...options });
     assert.equal(await Spaarke.Event.ReassignEvent(form), null);
     assertNothingWritten(calls);
@@ -290,6 +305,98 @@ test("Reassign: a refused reassign shows the server's message", async () => {
   assert.equal(await Spaarke.Event.ReassignEvent(form), false);
   assert.equal(calls.alerts[0].text, `Failed to reassign event: ${detail}`);
   assert.equal(calls.refreshes, 0);
+});
+
+// ── navigateTo rejecting (the dialog never opened) is NOT a Cancel ──────────────────────────────────────────────────────
+
+const OPENERS = [
+  ['Complete', 'CompleteEvent', 'Complete Event', {}],
+  ['Reschedule', 'RescheduleEvent', 'Reschedule Event', { dueDate: new Date(2026, 9, 2) }],
+  ['Reassign', 'ReassignEvent', 'Reassign Event', { row: PEOPLE }],
+];
+
+for (const [name, fn, title, extra] of OPENERS) {
+  test(`${name}: a rejected navigateTo removes the one-time key, logs, tells the user, and changes nothing`, async () => {
+    const { Spaarke, calls, form, store } = setup({ dialog: 'reject', ...extra });
+    const errors = [];
+    const original = console.error;
+    console.error = (...args) => errors.push(args);
+    try {
+      assert.equal(await Spaarke.Event[fn](form), null);
+    } finally {
+      console.error = original;
+    }
+    assertNothingWritten(calls);
+    assert.equal(calls.dialogs.length, 1);
+    assert.equal(store.size, 0, 'no one-time key left behind');
+    assert.equal(errors.length, 1, 'console.error was called');
+    assert.equal(calls.alerts.length, 1);
+    assert.equal(calls.alerts[0].title, title);
+    assert.equal(calls.alerts[0].text, 'The dialog could not be opened. closed');
+  });
+}
+
+// ── An event that is no longer open work never opens its dialog ──────────────────────────────────────────────────────
+
+for (const [name, fn, title, extra] of OPENERS) {
+  for (const [label, status] of [['Completed', 659490002], ['Closed', 659490003], ['Cancelled', 659490004]]) {
+    test(`${name}: a ${label} event alerts and opens no dialog`, async () => {
+      const { Spaarke, calls, form } = setup({ status, ...extra });
+      assert.equal(await Spaarke.Event[fn](form), null);
+      assert.equal(calls.statusReads, 1);
+      assert.equal(calls.dialogs.length, 0, 'no dialog');
+      assertNothingWritten(calls);
+      assert.equal(calls.alerts.length, 1);
+      assert.equal(calls.alerts[0].title, title);
+      assert.match(calls.alerts[0].text, new RegExp(`^This event is ${label} and cannot be`));
+      assert.match(calls.alerts[0].text, /Nothing was changed\.$/);
+    });
+  }
+
+  for (const [label, status] of [['Draft', 1], ['Open', 659490001], ['On Hold', 659490006], ['Reassigned', 659490007]]) {
+    test(`${name}: a ${label} event opens its dialog`, async () => {
+      const { Spaarke, calls, form } = setup({ status, dialog: null, ...extra });
+      assert.equal(await Spaarke.Event[fn](form), null);
+      assert.equal(calls.statusReads, 1);
+      assert.equal(calls.dialogs.length, 1, 'the dialog opened');
+      assert.equal(calls.alerts.length, 0);
+    });
+  }
+
+  test(`${name}: when the status cannot be read, the user is told and no dialog opens`, async () => {
+    const { Spaarke, calls, form } = setup({ statusFails: true, ...extra });
+    const original = console.error;
+    console.error = () => {};
+    try {
+      assert.equal(await Spaarke.Event[fn](form), null);
+    } finally {
+      console.error = original;
+    }
+    assert.equal(calls.dialogs.length, 0, 'no dialog');
+    assertNothingWritten(calls);
+    assert.equal(calls.alerts.length, 1);
+    assert.match(calls.alerts[0].text, /^The event's status could not be checked: status read failed/);
+  });
+}
+
+// ── A refresh that fails after the server accepted the change is not an action failure ──────────────────────────────────
+
+test('Complete: the server accepted it but the form refresh failed - success text plus "Reload the page", no "Failed to"', async () => {
+  const { Spaarke, calls, form } = setup({ refreshFails: true });
+  const original = console.error;
+  console.error = () => {};
+  let ok;
+  try {
+    ok = await Spaarke.Event.CompleteEvent(form);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(ok, true);
+  assert.equal(calls.fetches.length, 1);
+  assert.equal(calls.alerts.length, 0, 'no error alert');
+  assert.equal(calls.notes.length, 1);
+  assert.equal(calls.notes[0].message, 'Event completed successfully. Reload the page to see the change.');
+  assert.equal(calls.ribbons, 0);
 });
 
 // ── sprk_eventname ───────────────────────────────────────────────────────────────────────────────────────────────────

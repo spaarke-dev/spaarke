@@ -19,6 +19,7 @@ function xrmDouble() {
   return {
     updates,
     WebApi: {
+      retrieveRecord: () => Promise.resolve({ statuscode: 659490001 }), // the open-status guard reads the saved status
       updateRecord: (entity, id, data) => {
         updates.push({ entity, id, data });
         return Promise.resolve({ id });

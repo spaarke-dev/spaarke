@@ -110,6 +110,16 @@ Spaarke.Event.EventStatus = {
 };
 
 /**
+ * Open work (the BFF's EventStatusCode.IsOpenWork): the statuses Complete, Reschedule and Reassign act on.
+ */
+Spaarke.Event.OpenStatuses = [
+    Spaarke.Event.EventStatus.DRAFT,
+    Spaarke.Event.EventStatus.OPEN,
+    Spaarke.Event.EventStatus.ON_HOLD,
+    Spaarke.Event.EventStatus.REASSIGNED
+];
+
+/**
  * OOB State codes (only used when archiving)
  */
 Spaarke.Event.StateCode = {
@@ -253,15 +263,7 @@ Spaarke.Event.IsEventActive = function(formContext) {
         return stateCode && stateCode.getValue() === Spaarke.Event.StateCode.ACTIVE;
     }
 
-    var currentStatus = statusAttr.getValue();
-    // Open work (the BFF's EventStatusCode.IsOpenWork): Draft, Open, On Hold, Reassigned
-    var activeStatuses = [
-        Spaarke.Event.EventStatus.DRAFT,
-        Spaarke.Event.EventStatus.OPEN,
-        Spaarke.Event.EventStatus.ON_HOLD,
-        Spaarke.Event.EventStatus.REASSIGNED
-    ];
-    return activeStatuses.indexOf(currentStatus) !== -1;
+    return Spaarke.Event.OpenStatuses.indexOf(statusAttr.getValue()) !== -1;
 };
 
 /**
@@ -386,13 +388,26 @@ Spaarke.Event._runServerAction = function(formContext, failureText, successText,
     return saved.then(function() {
         return Spaarke.Event._callBff(method, path, body);
     }).then(function() {
-        return Promise.resolve(formContext.data.refresh(false)).then(function() {
+        // The server call succeeded. A refresh that fails after it is NOT an action failure: say so and ask for a reload.
+        return new Promise(function(resolve) { resolve(formContext.data.refresh(false)); }).then(function() {
+            return true;
+        }, function(error) {
+            console.error("[Event Commands] The form refresh failed after the change was saved on the server:", error);
+            return false;
+        });
+    }).then(function(refreshed) {
+        if (refreshed) {
             try {
                 if (formContext.ui && formContext.ui.refreshRibbon) formContext.ui.refreshRibbon();
             } catch (e) { /* the command bar re-evaluates on its own */ }
-            Xrm.App.addGlobalNotification({ type: 2, level: 1, message: successText, showCloseButton: true });
-            return true;
+        }
+        Xrm.App.addGlobalNotification({
+            type: 2,
+            level: 1,
+            message: refreshed ? successText : successText + ". Reload the page to see the change.",
+            showCloseButton: true
         });
+        return true;
     }).catch(function(error) {
         console.error("[Event Commands] " + failureText, error);
         return Promise.resolve(Xrm.Navigation.openAlertDialog({
@@ -426,6 +441,12 @@ Spaarke.Event._openDialog = function(webResourceName, data, size) {
     for (var name in data) {
         if (data.hasOwnProperty(name)) payload[name] = data[name];
     }
+    var forget = function() {
+        var store = Spaarke.Event._sessionStorage();
+        try {
+            if (store) store.removeItem(key);
+        } catch (e) { /* storage unavailable: nothing to remove */ }
+    };
     var read = function() {
         var store = Spaarke.Event._sessionStorage();
         if (!store) return null;
@@ -445,7 +466,7 @@ Spaarke.Event._openDialog = function(webResourceName, data, size) {
         }
     };
     return Xrm.Navigation.navigateTo(
-        { pageType: "webresource", webResourceName: webResourceName, data: JSON.stringify(payload) },
+        { pageType: "webresource", webresourceName: webResourceName, data: JSON.stringify(payload) },
         {
             target: 2,
             position: 1,
@@ -453,7 +474,53 @@ Spaarke.Event._openDialog = function(webResourceName, data, size) {
             height: { value: size.height, unit: "px" },
             title: size.title
         }
-    ).then(read, read);
+    ).then(read, function(error) {
+        // navigateTo rejecting means the dialog never opened (a closed or Escaped dialog resolves): not a Cancel.
+        forget();
+        console.error("[Event Commands] The dialog could not be opened:", error);
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: size.title,
+            text: "The dialog could not be opened. " + (error && error.message ? error.message : String(error))
+        })).then(function() { return null; }, function() { return null; });
+    });
+};
+
+/** The words the open-status guard uses for a status the commands do not act on. */
+Spaarke.Event._statusLabels = {};
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.COMPLETED] = "Completed";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.CLOSED] = "Closed";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.CANCELLED] = "Cancelled";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.TRANSFERRED] = "Transferred";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.ARCHIVED] = "No Further Action";
+
+/**
+ * Before a command opens its dialog: read the SAVED status (the form may not carry statuscode, so the enable rule can show
+ * the button on a finished event) and refuse unless it is open work. The enable rules stay display-only; the server stays
+ * the authority.
+ * @param {string} eventId - The saved event's id
+ * @param {string} title - The alert title
+ * @param {string} verb - What the command does, past tense ("completed")
+ * @returns {Promise<boolean|null>} true to go on; null when the status is not open (the user was told); false when the status could not be read (the user was told)
+ * @private
+ */
+Spaarke.Event._requireOpen = function(eventId, title, verb) {
+    return Promise.resolve(Xrm.WebApi.retrieveRecord("sprk_event", eventId, "?$select=statuscode")).then(function(row) {
+        var status = row ? row.statuscode : null;
+        if (Spaarke.Event.OpenStatuses.indexOf(status) !== -1) return true;
+        var label = Spaarke.Event._statusLabels[status];
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: title,
+            text: "This event" + (label ? " is " + label + " and" : "") + " cannot be " + verb + ". Only open events " +
+                "(Draft, Open, On Hold or Reassigned) can be. Nothing was changed."
+        })).then(function() { return null; });
+    }, function(error) {
+        console.error("[Event Commands] Could not read the event status:", error);
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: title,
+            text: "The event's status could not be checked: " + (error && error.message ? error.message : String(error)) +
+                " Nothing was changed."
+        })).then(function() { return false; });
+    });
 };
 
 /** True for a saved event; otherwise tells the user to save it first and returns false. */
@@ -478,10 +545,13 @@ Spaarke.Event.CompleteEvent = function(formContext) {
     var eventId = Spaarke.Event._eventId(formContext);
     if (!Spaarke.Event._requireSaved(eventId, "Complete Event")) return Promise.resolve(null);
 
-    return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.complete,
-        { eventName: Spaarke.Event._eventName(formContext) },
-        { width: 440, height: 280, title: "Complete Event" }
-    ).then(function(result) {
+    return Spaarke.Event._requireOpen(eventId, "Complete Event", "completed").then(function(open) {
+        if (open !== true) return null;
+        return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.complete,
+            { eventName: Spaarke.Event._eventName(formContext) },
+            { width: 440, height: 280, title: "Complete Event" }
+        );
+    }).then(function(result) {
         return result ? Spaarke.Event._executeComplete(formContext) : null;
     });
 };
@@ -564,14 +634,17 @@ Spaarke.Event.RescheduleEvent = function(formContext) {
     var dueDateAttr = formContext.getAttribute("sprk_duedate");
     var currentDueDate = dueDateAttr ? dueDateAttr.getValue() : null;
 
-    return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.reschedule,
-        {
-            eventName: Spaarke.Event._eventName(formContext),
-            // Task 098: the form's Date Only value is the user's local day - pass it as that calendar date.
-            dueDate: currentDueDate ? Spaarke.Event._toDateOnly(currentDueDate) : ""
-        },
-        { width: 460, height: 360, title: "Reschedule Event" }
-    ).then(function(result) {
+    return Spaarke.Event._requireOpen(eventId, "Reschedule Event", "rescheduled").then(function(open) {
+        if (open !== true) return null;
+        return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.reschedule,
+            {
+                eventName: Spaarke.Event._eventName(formContext),
+                // Task 098: the form's Date Only value is the user's local day - pass it as that calendar date.
+                dueDate: currentDueDate ? Spaarke.Event._toDateOnly(currentDueDate) : ""
+            },
+            { width: 460, height: 360, title: "Reschedule Event" }
+        );
+    }).then(function(result) {
         if (!result) return null;
         return Spaarke.Event._executeReschedule(formContext, result.dueDate);
     });
@@ -622,9 +695,17 @@ Spaarke.Event.ReassignEvent = function(formContext) {
     if (!Spaarke.Event._requireSaved(eventId, "Reassign Event")) return Promise.resolve(null);
 
     var people = null;
-    return Xrm.WebApi.retrieveRecord("sprk_event", eventId,
-        "?$select=_sprk_assignedto_value,_sprk_assignedattorney1_value,_sprk_assignedparalegal1_value"
-    ).then(function(row) {
+    var stopped = false;
+    return Spaarke.Event._requireOpen(eventId, "Reassign Event", "reassigned").then(function(open) {
+        if (open !== true) {
+            stopped = true;
+            return null;
+        }
+        return Xrm.WebApi.retrieveRecord("sprk_event", eventId,
+            "?$select=_sprk_assignedto_value,_sprk_assignedattorney1_value,_sprk_assignedparalegal1_value"
+        );
+    }).then(function(row) {
+        if (stopped) return null;
         people = {
             current: Spaarke.Event._contactOf(row, "sprk_assignedto"),
             attorney: Spaarke.Event._contactOf(row, "sprk_assignedattorney1"),
