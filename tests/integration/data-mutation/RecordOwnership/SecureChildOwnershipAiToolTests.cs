@@ -793,6 +793,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             ["sprk_analysisplaybook"] = "sprk_analysisplaybooks",
             // Task 031 fix round 1 (F3): the typed event route's event-type lookup target (user-owned live: Deep Read grants).
             ["sprk_eventtype_ref"] = "sprk_eventtype_refs",
+            // rules-engine task 408b (uac-r2 pass 1, F3): the IP module's right and family an event is filed under (IP task 015).
+            ["sprk_ipright"] = "sprk_iprights",
+            ["sprk_ipfamily"] = "sprk_ipfamilies",
         };
 
         /// <summary>
@@ -1056,6 +1059,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingaccount", "account", "sprk_RegardingAccount"),
                 ("sprk_regardingcontact", "contact", "sprk_RegardingContact"),
                 ("sprk_eventtype_ref", "sprk_eventtype_ref", "sprk_EventType_Ref"),
+                // rules-engine task 408b (uac-r2 pass 1, F3): the IP right and family an event is filed under (IP task 015; the
+                // navigation names lower-case to the logical names, K7).
+                ("sprk_regardingipright", "sprk_ipright", "sprk_RegardingIPRight"),
+                ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
             },
             // #2084 round 2: a Signal's core matter (sprk_signal.sprk_matter) and the rule it CITES (sprk_signal.sprk_policy).
             ["sprk_signal"] = new[]

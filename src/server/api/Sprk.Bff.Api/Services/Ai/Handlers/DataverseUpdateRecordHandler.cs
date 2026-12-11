@@ -641,6 +641,18 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             _directOwner, lockedFields, _logger)
             .ConfigureAwait(false);
 
+        // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find gets the tool error a normal update of
+        // that id gets: the row is read as the caller (as the index-only update above does) and its failure is the answer. A row the
+        // caller can read after all keeps the lock's refusal (nothing was written either way).
+        if (outcome.OwnerRefusal?.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound)
+        {
+            var rowRead = await _dataverse.GetAsync(
+                $"{entitySetName}({recordId:D})" + (primaryIdAttribute is null ? string.Empty : $"?$select={primaryIdAttribute}"),
+                ct).ConfigureAwait(false);
+            if (!rowRead.IsSuccess)
+                return new RefileStep(MapClientError(tool, rowRead, startedAt), false);
+        }
+
         return outcome switch
         {
             { NotARefile: true } => default,
@@ -855,11 +867,25 @@ public sealed partial class DataverseUpdateRecordHandler : IToolHandler
             { Forbidden: { } forbidden } => Error(tool,
                 $"The update was NOT written. {forbidden.Reason}",
                 forbidden.RefusalCode ?? DataverseUserClientErrorCodes.AccessDenied, startedAt),
+            // rules-engine 408b, uac-r2 pass 1 (F1-b): the engine-event lock and the private-message guard are no owner question, so
+            // their refusals are worded as what they are: the reason and the code, never "the record's owner could not be decided".
+            { OwnerRefusal: { RefusalCode: { } code } refused } when IsRowRuleRefusal(code) => Error(tool,
+                $"The update was NOT written: {refused.Reason} ({code}).", code, startedAt),
             { OwnerRefusal: { } refused } => Error(tool,
                 $"The update was NOT written: the record's owner could not be decided — {refused.Reason} ({refused.RefusalCode}).",
                 refused.RefusalCode ?? ToolErrorCodes.ValidationFailed, startedAt),
             _ => throw new InvalidOperationException("A re-file outcome with no decision."),
         };
+
+    /// <summary>
+    /// rules-engine 408b, uac-r2 pass 1 (F1-b): whether a re-file core refusal is a row rule's, not an owner decision's: the engine-event
+    /// lock (every code extending <see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode"/>) or the
+    /// private-message guard (<see cref="RecordOwnerRefusal.PrivateMessageNotFileable"/>, its unavailable code).
+    /// </summary>
+    private static bool IsRowRuleRefusal(string code) =>
+        code.StartsWith(Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode, StringComparison.Ordinal)
+        || code == RecordOwnerRefusal.PrivateMessageNotFileable
+        || code == Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable;
 
     /// <summary>
     /// #2799 (uac-r2): a locked invoice-family column the caller's update wrote, in this tool's words. Denied (one answer for a
