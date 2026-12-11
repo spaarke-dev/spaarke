@@ -6,9 +6,12 @@
 
 | Field | Value |
 |---|---|
-| Activity | **PR #3971 MERGED to master** 2026-12-11 02:48Z (bbe36750c1), on the owner's "you can merge #3971", with CI green and test annotations clean. provisioning-r1 and ontology-r1 have been told. |
-| Next action | The branch carries on: task 421 build after 418; a DEV candidate with the 404 commits via uac-r2 (needs the owner's goes); the open owner questions. |
-| Uncommitted | `content/docketing/migration/reports/coverage.json` (never commit it). |
+| Owner direction (2026-12-11) | "continue with the 'can start now' tasks. if any of these can run safely in parallel then that's approved. for 'every DEV deployment' if these should be deployed now then they are approved (or if they do not need to be deployed in order to continue then they can hold--your call) for blocked on other projects ensure you are communicating and coordinating so that the project is not unnecessarily held up" |
+| Running (parallel, own worktrees, uncommitted to this branch) | Task **418** in `C:\code_files\spaarke-wt-rre-t418` (branch `work/spaarke-rules-engine-r1-t418`, opus); task **500** in `...-rre-t500` (sonnet); task **413** in `...-rre-t413` (opus; uac-r2 K2/K3/K4 bind; its diff goes to uac-r2 before merge). Agents commit on their branches, do not push, do not touch TASK-INDEX. Plus a **SpaarkeMaster gap fix** agent in THIS worktree (uncommitted): step 10 missed task 300's sprk_event engine columns + key + sprk_source=5, task 301's sprk_eventtype_ref columns, sprk_jobtype 9; copying from scratch `sm-export`. |
+| Next | As each agent reports: review, merge its branch into work/spaarke-rules-engine-r1 (merge commit), update TASK-INDEX row, remove its worktree with scripts/worktree/Remove-WorktreeSafe.ps1. Next waves (cap 4 subagents): 422, 407, 408, 409, 411, 419, 506; then 420/412 after 418, 501/502/510 after 500, 508 after 506. SpaarkeMaster fix: verify, commit, PR to master, tell provisioning-r1 what was missing. |
+| Deploys | 701 = uac-r2 candidate 78 (owner approved deploying now; relay via uac-r2). 702 already done. 703/707/710 nothing built yet: hold. 704/706 owner-only. 700 steps 7-9 blocked (B3, owner). |
+| Coordination | IP (ip-module-r1): 405 (IP 062/063, OQ-1/2/3), 406 (IP 037; trigger shape + codes + origin=1 sent), 410 (IP 064), 505 (IP 033, PR #3907), 603 (IP 043). Onboarding ("Customer data onboarding project"): 015 (002), 415 (056+063), 416 (WP-7, 014-016), 417 (015+016). Owner-only: 006 Excel, 211 dockets, 016-018 perf env, 306 after M8. |
+| Uncommitted | coverage.json (never commit); the SpaarkeMaster agent's files. |
 ## Done 2026-12-10/11
 
 - **#3971 review fixes** (9bccfd30a5): a redelivered run resumes the stored plan (plan_lost / plan_too_large fail closed); the release publish is row-version conditional (concurrent_change 409). The F1 owner-code classification is in 1b-fix before 88c9a5343b.
