@@ -109,7 +109,7 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
             .Should().Contain("Procedure versions are created and published only from the Procedure's versions page")
             .And.NotContain("signal").And.NotContain("decision");
         rule.TableServerOwnedColumns.Should().BeEmpty();
-        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().BeEquivalentTo(["sprk_invoice", Version]);
+        RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table).Should().BeEquivalentTo(["sprk_invoice", Version, "sprk_playbookrun"]);
         RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
     }
 

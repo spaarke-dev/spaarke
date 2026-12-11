@@ -134,8 +134,20 @@ public class OfficeDocumentPersistence
     /// (this Restricted is chosen, not the unidentified-email fallback the caller logs as an Error). This is the ONLY writer
     /// of the marker (SubmissionMarkerWriterGuardTests), and the one save-time owner of an own narrowing stays this method (I-19).
     /// </param>
+    /// <param name="linkedAccess">
+    /// Task 155b-2 (owner rule M6, uac-r2's conditions on the D3 fallback): the Office email save's decided Access Permission for
+    /// its <c>.eml</c> under the communication (<c>EmailDocumentFilingMirror.CreateFiling.DecideAccessOnlyAsync</c>, or a filed
+    /// plan's). Applies to a LINKED create only. <see langword="null"/>: as before, nothing is written. Decided with a value and its
+    /// record: both are written in the create (decided with no value, or Standard without its record, writes none; task 155f: a
+    /// value above Standard without its record — an environment without the record column — is never dropped, it is created as NOT
+    /// decided is). NOT decided: the document is never refused; it is created Restricted with the provisional
+    /// own narrowing (<see cref="Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilEmailIdentified"/>) and keeps its
+    /// link, so the reconciler releases it to what its parents give once they can be read. Returns <see langword="false"/> for
+    /// all of these (the document is linked; the caller logs the undecided case itself).
+    /// </param>
     internal static bool ApplyEmailCommunicationOutcome(
-        CreateDocumentRequest create, Guid? relatedCommunicationId, bool submissionNarrowing = false)
+        CreateDocumentRequest create, Guid? relatedCommunicationId, bool submissionNarrowing = false,
+        Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.CreateFiling.AccessDecision? linkedAccess = null)
     {
         ArgumentNullException.ThrowIfNull(create);
 
@@ -155,22 +167,48 @@ public class OfficeDocumentPersistence
             return false;
         }
 
-        if (relatedCommunicationId is { } communicationId && communicationId != Guid.Empty)
+        var linked = relatedCommunicationId is { } communicationId && communicationId != Guid.Empty;
+        if (linked)
         {
-            create.RelatedCommunicationId = communicationId;
-            create.AccessPermission = null;
-            create.AccessInheritanceRecord = null;
-            return false;
+            create.RelatedCommunicationId = relatedCommunicationId;
+            if (linkedAccess is { Permission: { } decidedPermission, Record: { } decidedRecord, IsDecided: true }
+                && !string.IsNullOrWhiteSpace(decidedRecord))
+            {
+                // Task 155b-2 (M6): the Access Permission decided for the new document, with its record, in the create.
+                create.AccessPermission = decidedPermission;
+                create.AccessInheritanceRecord = decidedRecord;
+                return false;
+            }
+
+            // Task 155f (C1, uac-r2): a decided value above Standard with no record cannot be written (the stager refuses a value
+            // without its record, task 189), and dropping it would create the document WIDER than decided. It takes the provisional
+            // Restricted below instead. A decided Standard with no record writes none: the row's default is that value.
+            var unrecordedNarrowing = linkedAccess is { IsDecided: true, Permission: { } unrecorded }
+                && Sprk.Bff.Api.Services.Access.SecureRootInheritance.RankOf(unrecorded) != 0;
+
+            if (linkedAccess is not { IsDecided: false } && !unrecordedNarrowing)
+            {
+                create.AccessPermission = null;
+                create.AccessInheritanceRecord = null;
+                return false;
+            }
+
+            // Task 155b-2 (the D3 fallback): not decided is never a refusal. The linked document takes the same provisional
+            // Restricted as an unidentified email's below, and keeps its link, so the reconciler releases it to what its
+            // parents give once they can be read.
+        }
+        else
+        {
+            create.RelatedCommunicationId = null;
         }
 
         // UAC-r2 task 189 (D7 T7a): the Restricted is recorded as the document's OWN narrowing in the same create, so the
         // reconciler keeps it when the document's parents are wider. Owner round 122: it is marked provisional, so once the
         // document is linked to a communication the reconciler releases it and the document follows that communication.
-        create.RelatedCommunicationId = null;
         create.AccessPermission = restricted;
         create.AccessInheritanceRecord =
             Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowingUntilEmailIdentified(restricted).Serialize();
-        return true;
+        return !linked;
     }
 
     /// <summary>
@@ -233,7 +271,12 @@ public class OfficeDocumentPersistence
     /// (<see cref="ResolveEmailCommunicationAsync"/>) and asked the owner question over it, so
     /// <paramref name="emailCommunicationId"/> is final: a null is "none", and no second lookup may link the document to a
     /// communication the owner question did not include.</param>
-    public async Task<(Guid DocumentId, bool WasContentDuplicate, Guid? RelatedCommunicationId)> CreateDocumentWithSpePointersAsync(
+    /// <param name="emailFilingAtCreate">Task 155b-2: the Office email save's filing and Access Permission for its <c>.eml</c>
+    /// under the communication, decided by the caller before any write (<see cref="EmailFilingAtCreate"/>). Task 155g: also an
+    /// attachment saved on its own, for its document under its parent email's communication. Email and Attachment saves only,
+    /// never with the submission narrowing, and only with the communication. Internal (this overload was public) because the
+    /// decision's type is the create helper's.</param>
+    internal async Task<(Guid DocumentId, bool WasContentDuplicate, Guid? RelatedCommunicationId)> CreateDocumentWithSpePointersAsync(
         SaveRequest request,
         string driveId,
         string itemId,
@@ -251,11 +294,23 @@ public class OfficeDocumentPersistence
         string? emailMessageIdFallback = null,
         bool emailCommunicationResolved = false,
         EditableContentIdentity? editableContentIdentity = null,
-        bool submissionNarrowing = false)
+        bool submissionNarrowing = false,
+        EmailFilingAtCreate? emailFilingAtCreate = null)
     {
         // Task 095: only an Email save carries the submission narrowing (the from-email route's .eml).
         if (submissionNarrowing && request.ContentType != SaveContentType.Email)
             throw new InvalidOperationException("The submission narrowing applies only to an Email save's .eml (task 095).");
+
+        // Task 155b-2: the filing decided for an email save's .eml under its communication; never with the submission's own rule.
+        // Task 155g: also for an attachment saved on its own, under its parent email's communication (it follows C as the .eml does).
+        if (emailFilingAtCreate is not null
+            && (request.ContentType is not (SaveContentType.Email or SaveContentType.Attachment) || submissionNarrowing
+                || emailCommunicationId is not { } decidedFor || decidedFor == Guid.Empty))
+        {
+            throw new InvalidOperationException(
+                "An email filing at create applies only to an Email save's .eml, or an Attachment save's document, under its "
+                + "communication (tasks 155b-2, 155g).");
+        }
 
         // Task 080 (write-path invariant I-6): an Office document create is ALWAYS team-owned. The writers resolve the
         // team (or refuse) before calling; a null here is a writer that skipped that step, and creating the row anyway
@@ -375,13 +430,25 @@ public class OfficeDocumentPersistence
             },
             // Task 030b: the SPE pointer is part of the CREATE. The upload above ran first, so it is final here.
             FilePointer = new DocumentFilePointer(driveId, itemId, webUrl),
+            // Task 155g (uac-r2): the email classification is part of the CREATE, so the document follows its communication from
+            // its first write: an Email save's .eml is its archive; an attachment saved on its own is an Email Attachment (for
+            // every such save: the classifier also requires the communication link, so an unlinked one stays as it is). Written
+            // in a follow-up update, a failed update left it hand-linked, and it stayed on a looser record when C was re-filed.
+            IsEmailArchive = request.ContentType == SaveContentType.Email && request.Email != null ? true : null,
+            SourceType = request.ContentType == SaveContentType.Attachment
+                ? Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeEmailAttachment
+                : null,
         };
 
         // Task 030b (field-mapping-server-write-path-r1, FR-18, word gaps G1/G2): the association is part of the CREATE, so
         // the document is filed — its root (I-1) and the record its owner was decided over (I-6) — from its first write, and
         // no longer depends on the follow-up update below. Shared map — see Spaarke.Dataverse.DocumentAssociationMap for why
         // four copies of this switch became one.
-        if (request.TargetEntity != null
+        // Task 155b-2: an .eml filed like its Resolved communication carries the communication's filing instead (below), never
+        // the pick: a governing event or contact puts nothing direct, so the pick's direct lookup would otherwise stay. Task 155g:
+        // so does an attachment saved on its own under the same communication.
+        var filedLikeCommunication = emailFilingAtCreate?.Targets.Values.Any(target => target is not null) == true;
+        if (request.TargetEntity != null && !filedLikeCommunication
             && !DocumentAssociationMap.TryApply(createRequest, request.TargetEntity.EntityType, request.TargetEntity.EntityId))
         {
             _logger.LogWarning(
@@ -394,8 +461,18 @@ public class OfficeDocumentPersistence
         // could be identified — Restricted. In the create itself, so no document exists, even briefly, with neither.
         // A Document save is untouched: no link, its Access Permission left at the default.
         // Task 095: the from-email submission's .eml instead carries its own non-provisional Restricted and the marker.
+        // Task 155b-2: with the Access Permission the caller decided for it (M6), or the provisional Restricted when it could not.
         var createdRestricted = IsEmailDerived(request.ContentType)
-            && ApplyEmailCommunicationOutcome(createRequest, canonicalCommunicationId, submissionNarrowing);
+            && ApplyEmailCommunicationOutcome(createRequest, canonicalCommunicationId, submissionNarrowing, emailFilingAtCreate?.Access);
+
+        // Task 155b-2: the Resolved communication's filing, after the outcome (which never touches the filing columns). The caller
+        // ran the same apply on a scratch request before any write, so a refusal here is a defect, and nothing is created.
+        if (filedLikeCommunication && !EmailDocumentFilingMap.TryApply(createRequest, emailFilingAtCreate!.Targets))
+        {
+            throw new InvalidOperationException(
+                "The communication's filing could not be applied to the email document's create (tasks 155b-2, 155g); it was checked "
+                + "before any write.");
+        }
 
         var documentIdString = await _documentService.CreateDocumentAsync(createRequest, cancellationToken);
         var documentId = Guid.Parse(documentIdString);
@@ -403,6 +480,15 @@ public class OfficeDocumentPersistence
         if (createdRestricted)
         {
             LogCreatedRestricted(_logger, documentId, jobId, HasUsableMessageId(messageIdLookupKey));
+        }
+        else if (emailFilingAtCreate is { Access.IsDecided: false })
+        {
+            // Task 155b-2 (the D3 fallback): ids and the reason only. Task 155g: an .eml or an attachment saved on its own.
+            _logger.LogWarning(
+                "Email document sprk_document {DocumentId} (job {JobId}) of communication {CommunicationId} was created Restricted "
+                + "(provisional, linked): its Access Permission could not be decided ({ReasonCode}). The reconciler releases it "
+                + "once its parents can be read.",
+                documentId, jobId, canonicalCommunicationId, emailFilingAtCreate.Access.ReasonCode);
         }
 
         // Update with the file metadata. Never the association or the SPE pointer (task 030b: both are in the create above).
@@ -432,7 +518,7 @@ public class OfficeDocumentPersistence
             // Task 121: the RFC Message-ID (an older pane's item id is still stored as before — see the resolver).
             updateRequest.EmailMessageId = OfficeEmailEnricher.ResolveStoredMessageId(request.Email);
             updateRequest.EmailConversationIndex = request.Email.ConversationId;
-            updateRequest.IsEmailArchive = true;
+            // Task 155g: IsEmailArchive is written in the create above (one writer), no longer here.
         }
 
         await _documentService.UpdateDocumentAsync(documentIdString, updateRequest, cancellationToken);
@@ -1178,3 +1264,159 @@ public class OfficeDocumentPersistence
 /// its live hash and the canonical it is byte-identical to, if any.
 /// </summary>
 public sealed record EditableContentIdentity(string? CanonicalHash, Guid? CanonicalDocumentId);
+
+/// <summary>
+/// Spaarkeai-word-add-in-r1 task 155b-2: what an Office email save decided, before any write, for its <c>.eml</c> under the
+/// email's communication C. <see cref="Targets"/>: C's filing (the create helper's filed plan's record lookups, placed by
+/// <see cref="EmailDocumentFilingMap.TryApply(CreateDocumentRequest, IReadOnlyDictionary{string, XrmEntityReference})"/>), or empty
+/// when the .eml stays on the pane's pick (owner D3). <see cref="Access"/>: its Access Permission (owner rule M6), written in the
+/// same create through <see cref="OfficeDocumentPersistence.ApplyEmailCommunicationOutcome"/>.
+/// </summary>
+/// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — the create helper's <c>Plan</c> and <c>AccessDecision</c>,
+/// which the create already writes through its own entity create. (2) Extension — this carries exactly those two into the
+/// Office save's typed create, which stages them in its one create call; no new decision. (3) Cost of doing nothing — the .eml
+/// of a Resolved email would be filed to the pick and created with no Access Permission, visible to the pick's external
+/// contacts until a reconciler pass.</remarks>
+internal sealed record EmailFilingAtCreate(
+    IReadOnlyDictionary<string, XrmEntityReference?> Targets,
+    EmailDocumentFilingMirror.CreateFiling.AccessDecision Access)
+{
+    private const string AssociationStatusColumn = "sprk_associationstatus";
+
+    /// <summary>Whether the <c>.eml</c> is filed like its Resolved communication (any filing target), not on the pick.</summary>
+    internal bool IsFiled => Targets.Values.Any(target => target is not null);
+
+    /// <summary>
+    /// Task 155c: this decision as the job payload carries it to the worker (<see cref="Workers.Office.Messages.UploadFinalizationPayload.EmailFilingDecision"/>),
+    /// so the documents the worker creates for the save take it unchanged. <paramref name="plannedOn"/> is C as the save's plan read
+    /// it; required when filed (the after-create check of each new document compares against it).
+    /// </summary>
+    internal Workers.Office.Messages.EmailFilingDecisionPayload ToPayload(Entity? plannedOn)
+    {
+        if (IsFiled && plannedOn is null)
+            throw new InvalidOperationException("A filed decision is carried with C as its plan read it (task 155c).");
+
+        return new Workers.Office.Messages.EmailFilingDecisionPayload
+        {
+            Outcome = IsFiled
+                ? Workers.Office.Messages.EmailFilingDecisionOutcome.Filed
+                : Access.IsDecided
+                    ? Workers.Office.Messages.EmailFilingDecisionOutcome.Pick
+                    : Workers.Office.Messages.EmailFilingDecisionOutcome.Provisional,
+            Targets = IsFiled
+                ? Targets
+                    .Where(target => target.Value is not null)
+                    .Select(target => new Workers.Office.Messages.RecordLinkPayload
+                    {
+                        Column = target.Key,
+                        LogicalName = target.Value!.LogicalName,
+                        Id = target.Value.Id,
+                    })
+                    .ToArray()
+                : null,
+            AccessPermission = Access.IsDecided ? Access.Permission : null,
+            AccessRecord = Access.IsDecided ? Access.Record : null,
+            PlannedOn = IsFiled
+                ? new Workers.Office.Messages.CommunicationFilingSnapshotPayload
+                {
+                    Regarding = Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All
+                        .Select(map => (map.RegardingField, Record: plannedOn!.GetAttributeValue<XrmEntityReference>(map.RegardingField)))
+                        .Where(column => column.Record is { } record && record.Id != Guid.Empty)
+                        .Select(column => new Workers.Office.Messages.RecordLinkPayload
+                        {
+                            Column = column.RegardingField,
+                            LogicalName = column.Record!.LogicalName,
+                            Id = column.Record.Id,
+                        })
+                        .ToArray(),
+                    PairId = plannedOn!.GetAttributeValue<string>(EmailDocumentFilingMap.RegardingRecordIdColumn),
+                    AssociationStatus = plannedOn.GetAttributeValue<OptionSetValue>(AssociationStatusColumn)?.Value,
+                }
+                : null,
+        };
+    }
+
+    /// <summary>
+    /// Task 155e (F3): what an attachments add (tasks 138 and 141) carries to the worker for its new children: the existing
+    /// <c>.eml</c> row's own filing, as <see cref="EmailAttachmentAddPlanner.FilingOf"/> read it with the row — its filing lookups
+    /// and its Access Permission with its record — as a <see cref="Workers.Office.Messages.EmailFilingDecisionOutcome.Pick"/> with
+    /// explicit targets (the worker applies them and runs no after-create step: nothing about C is planned here).
+    /// <see langword="null"/> when the <c>.eml</c> has no filing (the add then runs as before), or when its lookups cannot be applied
+    /// to a create (two direct columns, a wrong table): then nothing is copied, never a part of it.
+    /// </summary>
+    internal static Workers.Office.Messages.EmailFilingDecisionPayload? CopyOfEmlFiling(EmailAttachmentAddPlanner.EmlFiling? filing)
+    {
+        if (filing is null
+            || !EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = "probe", ContainerId = "probe" }, filing.Targets))
+            return null;
+
+        return new Workers.Office.Messages.EmailFilingDecisionPayload
+        {
+            Outcome = Workers.Office.Messages.EmailFilingDecisionOutcome.Pick,
+            Targets = filing.Targets
+                .Where(target => target.Value is not null)
+                .Select(target => new Workers.Office.Messages.RecordLinkPayload
+                {
+                    Column = target.Key,
+                    LogicalName = target.Value!.LogicalName,
+                    Id = target.Value.Id,
+                })
+                .ToArray(),
+            AccessPermission = filing.AccessPermission,
+            AccessRecord = filing.AccessRecord,
+        };
+    }
+
+    /// <summary>
+    /// Task 155c: the decision the save carried (<see cref="ToPayload"/>), for a document the worker creates under communication
+    /// <paramref name="communicationId"/>; <see langword="null"/> when none was carried (a message from before task 155c, or a save
+    /// that decides none). <paramref name="plannedOn"/>: C as the save's plan read it, for a filed decision; else null. A carried
+    /// decision that is not whole (filed with no target or no C) throws: the document is never created on a filing nobody decided.
+    /// </summary>
+    internal static EmailFilingAtCreate? FromPayload(
+        Workers.Office.Messages.EmailFilingDecisionPayload? carried, Guid communicationId, out Entity? plannedOn)
+    {
+        plannedOn = null;
+        if (carried is null)
+            return null;
+
+        var targets = new Dictionary<string, XrmEntityReference?>(StringComparer.OrdinalIgnoreCase);
+        switch (carried.Outcome)
+        {
+            case Workers.Office.Messages.EmailFilingDecisionOutcome.Filed:
+                if (carried.Targets is not { Count: > 0 } filing || carried.PlannedOn is not { } snapshot)
+                    throw new InvalidOperationException("A carried filed decision names its targets and C as planned (task 155c).");
+
+                foreach (var link in filing)
+                    targets[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
+
+                var planned = new Entity("sprk_communication", communicationId);
+                foreach (var link in snapshot.Regarding)
+                    planned[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
+                if (snapshot.PairId is not null)
+                    planned[EmailDocumentFilingMap.RegardingRecordIdColumn] = snapshot.PairId;
+                if (snapshot.AssociationStatus is { } status)
+                    planned[AssociationStatusColumn] = new OptionSetValue(status);
+                plannedOn = planned;
+                return new EmailFilingAtCreate(
+                    targets,
+                    new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));
+
+            case Workers.Office.Messages.EmailFilingDecisionOutcome.Pick:
+                // Task 155e (F3): an attachments add's Pick names the .eml's own filing lookups (CopyOfEmlFiling); a first save's
+                // names none, and its documents stay on the pick.
+                foreach (var link in carried.Targets ?? Array.Empty<Workers.Office.Messages.RecordLinkPayload>())
+                    targets[link.Column] = new XrmEntityReference(link.LogicalName, link.Id);
+
+                return new EmailFilingAtCreate(
+                    targets,
+                    new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, carried.AccessPermission, carried.AccessRecord, null));
+
+            default:
+                return new EmailFilingAtCreate(
+                    targets,
+                    new EmailDocumentFilingMirror.CreateFiling.AccessDecision(
+                        false, null, null, EmailDocumentFilingMirror.CreateFiling.AccessUndecided));
+        }
+    }
+}

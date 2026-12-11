@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -29,7 +30,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeImmutableSaveFileSafetyTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeImmutableSaveFileSafetyTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     /// <summary>Where a matter-targeted save lands in this fixture (<c>EmailProcessing:DefaultContainerId</c>).</summary>
     private const string SaveContainer = "b!test-office-save-drive";
 
@@ -90,13 +99,12 @@ public class OfficeImmutableSaveFileSafetyTests
     [Fact]
     public async Task ByteIdenticalTypedNameEmailSave_UnderTheCanonicalsNameInItsContainer_LeavesTheCanonicalsFileIntact()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var request = TypedNameEmailSave();
         var emlBytes = EmlBytesOf(request);
         var (canonicalId, canonicalItemId) = world.SeedDocument(SaveContainer, TypedName, emlBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.UploadSmallCalls.Should().Be(1, "precondition: the save reached SPE");
@@ -113,11 +121,10 @@ public class OfficeImmutableSaveFileSafetyTests
     {
         // AC2: the guard changes only the cleanup. The save is still a content duplicate of the canonical: no second
         // document, no finalization, and the completed job names the canonical so the pane opens it.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var request = TypedNameEmailSave();
         var (canonicalId, _) = world.SeedDocument(SaveContainer, TypedName, EmlBytesOf(request));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", request);
 
@@ -140,16 +147,15 @@ public class OfficeImmutableSaveFileSafetyTests
         // The same defect, one row removed: the item the upload lands on belongs to a hash-linked COPY. The detector
         // (which excludes copies) resolves the TRUE canonical elsewhere, so comparing against the canonical's item
         // alone would still have deleted the copy's file.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var request = TypedNameEmailSave();
         var emlBytes = EmlBytesOf(request);
         var (canonicalId, canonicalItemId) = world.SeedDocument("b!doc-drive", "Original.eml", emlBytes);
         var (copyId, copyItemId) = world.SeedDocument(
             SaveContainer, TypedName, emlBytes,
             linkedToCanonical: canonicalId, linkedHash: OfficeVersionSaveWorld.Hash(emlBytes));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.DocumentCreates.Should().Be(0, "precondition: the immutable duplicate branch ran");
@@ -165,10 +171,9 @@ public class OfficeImmutableSaveFileSafetyTests
     {
         // Fail-safe direction: the cleanup deletes only an item it has PROVEN no document points at. A different
         // name means the upload is a genuinely transient blob, but the reference lookup fails, so nothing is proven.
-        var world = new OfficeVersionSaveWorld { FailDocumentReferenceLookup = true };
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { FailDocumentReferenceLookup = true });
         world.SeedDocument("b!doc-drive", "Exhibit A.pdf", ExhibitBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync(
             "/api/office/save", AttachmentSave("Exhibit A - received.pdf", ExhibitBytes));

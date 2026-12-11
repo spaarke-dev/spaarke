@@ -3,10 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -23,6 +21,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
@@ -43,7 +42,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-140-word-add-in-r1")]
 public class OfficeSaveConfirmsSuggestedFilingTests
+    : SharedHostTest<OfficeVersionSaveCaptureHost>, IClassFixture<OfficeVersionSaveCaptureHost>
 {
+    // bff-test-host-sharing-r1 task 013: one host for the class (OfficeVersionSaveCaptureHost); each test's Host(..) gives it a fresh
+    // world and its own capture, filing and communication store through the fixture's slots.
+    public OfficeSaveConfirmsSuggestedFilingTests(OfficeVersionSaveCaptureHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-140@mail.example.com>";
     private const string CallerToken = "test-caller-token-140";
     private static readonly Guid MatterM = Guid.Parse("14000000-0000-4000-8000-0000000000a1");
@@ -57,7 +64,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -77,7 +84,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.PendingReview);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -90,7 +97,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var response = await PostAsync(factory, EmailSave(MatterM));
 
@@ -108,7 +115,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.DenyWrite();
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -123,7 +130,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.FaultCheck();
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -137,7 +144,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore { FailWrites = true };
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -154,7 +161,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
             var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
             refuse(store);
             var world = new OfficeVersionSaveWorld();
-            using var factory = Host(store, world);
+            var factory = Host(store, world);
 
             var response = await PostAsync(factory, EmailSave(MatterM));
 
@@ -173,7 +180,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterN, AssociationStatusCodes.Suggested);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -192,7 +199,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         // Filed (typed lookup) to N; the pair names M: the primary regarding is not unambiguously the save's record.
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterN, AssociationStatusCodes.Suggested, pair: MatterM);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -206,7 +213,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         // The typed lookup holds M, but the pair (the primary) is a project.
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested, pair: Guid.NewGuid());
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -220,7 +227,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Resolved);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -238,7 +245,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.AfterCheck = () => store.SetStatus(id, AssociationStatusCodes.Resolved);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -252,7 +259,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.AfterCheck = () => store.Refile(id, MatterN);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -271,7 +278,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.AddRegarding(id, "sprk_regardingorganization", new EntityReference("sprk_organization", OrganizationO));
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -290,7 +297,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.AfterCheck = () =>
             store.AddRegarding(id, "sprk_regardingorganization", new EntityReference("sprk_organization", OrganizationO));
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -304,7 +311,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested, pairType: store.RecordType("sprk_matter"));
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -317,7 +324,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested, pairType: store.RecordType("sprk_project"));
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -333,7 +340,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.MoveRegarding(id, "sprk_regardingmatter", "sprk_regardingproject", "sprk_project");
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -348,7 +355,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Ambiguous);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -363,7 +370,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested);
         store.AfterCheck = () => store.SetStatus(id, AssociationStatusCodes.Ambiguous);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -394,7 +401,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         if (row == "beside another record")
             store.AddRegarding(id, "sprk_regardingorganization", new EntityReference("sprk_organization", OrganizationO));
         var statusBefore = store.Status(id);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var response = await PostAsync(factory, EmailSave(MatterM));
 
@@ -413,7 +420,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         ReconciledEmailFiling.RequirePairType.Should().BeTrue("the reviewer's decision (task 140 review pass 2)");
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested, withoutPairType: true);
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -431,7 +438,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested, pairType: store.UnreadableRecordType());
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -446,7 +453,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedFiled(RfcId, MatterM, AssociationStatusCodes.Suggested, pairType: store.MissingRecordType());
-        using var factory = Host(store);
+        var factory = Host(store);
 
         var (_, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -464,7 +471,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
     {
         var store = new CommunicationStore();
         var id = store.SeedUnfiled(RfcId);
-        using var factory = Host(store, autoFileEnabled: autoFileEnabled);
+        var factory = Host(store, autoFileEnabled: autoFileEnabled);
 
         var (capture, result) = await FileAsync(factory, EmailSave(MatterM));
 
@@ -541,7 +548,7 @@ public class OfficeSaveConfirmsSuggestedFilingTests
         // The unfiled path with auto-file off and a second rung-0 regarding (an organization) beside the save's matter.
         var store = new CommunicationStore();
         var id = store.SeedUnfiled(RfcId);
-        using var factory = Host(store, autoFileEnabled: false);
+        var factory = Host(store, autoFileEnabled: false);
         var request = EmailSave(MatterM);
 
         using var scope = factory.Services.CreateScope();
@@ -653,7 +660,10 @@ public class OfficeSaveConfirmsSuggestedFilingTests
 
     /// <summary>The Office save host with the email capture and the filing over <paramref name="store"/> (as
     /// <c>OfficeEmailDocumentCommunicationLinkTests</c> builds it), and the tenant's auto-file switch as given.</summary>
-    private static WebApplicationFactory<Program> Host(
+    /// <remarks>bff-test-host-sharing-r1 task 013: the class's one host (<see cref="OfficeVersionSaveCaptureHost"/>), with a fresh world and
+    /// everything this test's capture and filing need set on its slots. Nothing is built per call but the capture, the resolver and the
+    /// world; the host itself is the fixture, and a test does not dispose it.</remarks>
+    private WebApplicationFactory<Program> Host(
         CommunicationStore store, OfficeVersionSaveWorld? world = null, bool autoFileEnabled = true)
     {
         var dataverse = store.Dataverse;
@@ -665,19 +675,19 @@ public class OfficeSaveConfirmsSuggestedFilingTests
                 NullLogger<AssociationStatusMapper>.Instance),
             CoreAncestorResolverFixtures.Inert(), ownership, NullLogger<IncomingAssociationResolver>.Instance);
 
-        return new OfficeVersionSaveTestWebAppFactory(world ?? new OfficeVersionSaveWorld()).WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<EmailUploadCaptureService>();
-            services.AddSingleton(new EmailUploadCaptureService(
+        Fixture.UseWorld(world ?? new OfficeVersionSaveWorld());
+        Fixture.Communications.Set(dataverse.Object);
+        Fixture.Capture.Set(new OfficeVersionSaveCaptureHost.CaptureArrangement(
+            new EmailUploadCaptureService(
                 dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
-                NullLogger<EmailUploadCaptureService>.Instance));
-            services.RemoveAll<ICommunicationDataverseService>();
-            services.AddSingleton<ICommunicationDataverseService>(dataverse.Object);
-            services.RemoveAll<ReconciledEmailFiling>();
-            services.AddScoped(sp => new ReconciledEmailFiling(
-                resolver, dataverse.Object, store.Probe.Object, sp.GetRequiredService<SecureChildReconciler>(),
-                sp.GetRequiredService<CoreAncestorRestamper>(), NullLogger<ReconciledEmailFiling>.Instance));
-        }));
+                NullLogger<EmailUploadCaptureService>.Instance),
+            dataverse.Object,
+            resolver,
+            store.Probe.Object,
+            null,
+            null));
+
+        return Fixture;
     }
 
     /// <summary>

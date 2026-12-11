@@ -26,3 +26,4 @@
 ## reuse
 - **2026-12-07, owner**: run arguments extend the run-start parameters and `sprk_inputcontextjson` (declared per workflow, versioned, references only); "on behalf of" is a separate server-set column; intake maps its request into it ("Yes, adopt it").
 - **2026-12-07, owner**: index retry through `RagIndexingJobHandler` plus an `IScheduledJob` sweep like `DeletedDocumentIndexSweepJob`; `ScheduledRagIndexingService` not extended.
+- **2026-12-08, mcp-r2 (recorded by task 062)**: the "on behalf of" column is `sprk_onbehalfofuser`, display "On Behalf Of User", a lookup to `systemuser`, RequiredLevel none, modelled on `sprk_triggeredby`. Not `sprk_onbehalfof` (reads like the platform's `createdonbehalfby` / `modifiedonbehalfby`). Not one of the specialist's six columns.

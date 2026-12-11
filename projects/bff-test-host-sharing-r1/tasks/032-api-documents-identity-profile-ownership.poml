@@ -126,7 +126,7 @@
     <criterion testable="true">Test scope: the converted classes' existing tests and the behaviours they already assert; no new test method is added to these classes.</criterion>
   </acceptance-criteria>
 
-  <notes>~44 hosts, api-seam shard.</notes>
+  <notes>~44 hosts, api-seam shard. Also owns the ratchet entry for tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs (owner "032", added by task 014 review F2): once DocumentIdentityTestWebAppFactory has a shared mode, convert that class's identity-route test (TheIdentityRoute_ReportsEachAttachmentSavedOnItsOwn_UnderTheAttachmentsOwnFileName, IdentityHost(..)) onto it, remove the entry, and lower the class's host-budget row from 2 to 1.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
