@@ -606,6 +606,65 @@ public sealed class ReleaseImporterTests
         clean.Calls.Single().Content.Calendars!.CalendarIds.Should().BeEquivalentTo(bundleCalendars);
     }
 
+    // ── uac-r2 K3, TEMPORARY until 413c (notes/fix-404-k3-held-secure.md): no release that writes an engine-event date by UpdateField ──
+
+    [Theory(DisplayName = "K3 (must-fire): a bundle with an UpdateField outcome on the engine event's final due date or base date is refused 422 held_change_unsafe, nothing written")]
+    [InlineData("sprk_finalduedate")]
+    [InlineData("sprk_basedate")]
+    public async Task AnEngineEventDateUpdateField_IsRefused_NothingWritten(string field)
+    {
+        var rig = new RulesStoreRig();
+        var ruleKey = "";
+        var bundle = RulesReleaseFiles.Edited(root =>
+        {
+            var artifact = root["artifacts"]!.AsArray().First(a => a!["kind"]!.GetValue<string>() == "rule")!;
+            var content = artifact["content"]!.AsObject();
+            ruleKey = content["ruleKey"]!.GetValue<string>();
+            content["outcomes"] = JsonNode.Parse(
+                "[{\"field\":\"" + field + "\",\"formula\":[{\"fact\":\"asset.dates.grant\",\"kind\":\"assetDate\",\"op\":\"anchor\"},"
+                + "{\"op\":\"plus\",\"period\":\"P20Y\"},{\"mode\":\"none\",\"op\":\"roll\"}],\"gate\":\"Confirm\",\"type\":\"UpdateField\",\"valueKind\":\"date\"}]");
+            artifact["hash"] = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(content.ToJsonString())));
+        });
+
+        var result = await rig.ImportAsync(bundle, ManifestFor(bundle));
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Refused);
+        result.ErrorCode.Should().Be(ReleaseImportErrors.HeldChangeUnsafe);
+        result.Detail.Should().Contain(ruleKey);
+        Sprk.Bff.Api.Api.Rules.RulesEndpoints.StatusOf(result.ErrorCode).Should().Be(422);
+        AssertNothingWritten(rig);
+    }
+
+    [Fact(DisplayName = "K3 (must-not-fire): the committed 2027.Q1-full-draft release (14 UpdateFields, all asset.dates.expiry) still imports and applies")]
+    public async Task TheCommittedExpiryRelease_StillImports()
+    {
+        var root = FullDraftRoot();
+        var bundle = File.ReadAllBytes(Path.Combine(root, "bundle.json"));
+        var manifest = File.ReadAllBytes(Path.Combine(root, "manifest.json"));
+        var content = ReleaseBundleReader.Read(CanonicalJson.Canonicalize(bundle)).Content!;
+        content.Rules.SelectMany(r => r.Document.Outcomes ?? []).OfType<Spaarke.Rules.Model.UpdateFieldOutcome>()
+            .Select(o => o.Field).Should().HaveCount(14).And.OnlyContain(f => f == "asset.dates.expiry");
+        ReleaseImporter.HeldChangeUnsafeRules(content).Should().BeEmpty();
+
+        var result = await new RulesStoreRig().ImportAsync(bundle, manifest);
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Applied, result.Detail);
+    }
+
+    private static string FullDraftRoot()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "content", "docketing", "releases", "2027.Q1-full-draft");
+            if (File.Exists(Path.Combine(candidate, "bundle.json")))
+            {
+                return candidate;
+            }
+        }
+
+        throw new DirectoryNotFoundException("content/docketing/releases/2027.Q1-full-draft was not found above " + AppContext.BaseDirectory);
+    }
+
     private static void AssertNothingWritten(RulesStoreRig rig)
     {
         rig.RuleSets.Rows.Should().BeEmpty();

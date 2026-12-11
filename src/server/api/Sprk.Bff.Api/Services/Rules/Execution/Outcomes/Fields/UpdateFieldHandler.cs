@@ -1,5 +1,10 @@
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
@@ -75,6 +80,15 @@ internal sealed record FieldWriteResult(FieldWriteOutcome Outcome, string? Code,
 /// <para><b>Idempotent on the intent id (task 402 D4).</b> A refusal is decided from the intent alone, so a repeat delivery refuses again and
 /// writes nothing. On the write path, a repeat finds the value already written (unchanged: no provenance change), and a repeat hold finds its
 /// held change already raised (keyed by row, field, the value it was raised over and the proposed value).</para>
+/// <para><b>No held change on a secure or Restricted target (uac-r2 K3, notes/fix-404-k3-held-secure.md).</b> A held change carries the
+/// current and proposed values in its key (<c>sprk_intentkey</c>, not field-secured) and its description. So before one is raised the target
+/// is read and asked, by the definitions the codebase already uses (<see cref="HeldSecureReasonAsync"/>): Restricted on the row itself
+/// (<see cref="InheritedAccessPermission.RanksAsRestricted"/>: Restricted or no known level), under a secure root of its family
+/// (<see cref="SecureChildShareSynchronizer.SecureRootsAboveAsync"/>, the ownership resolver's upward walk), or isolated itself (owned by the
+/// Secure Record owner team, <see cref="SecureChildShareSynchronizer.IsSecureOwnerTeamAsync"/>), the composition
+/// <c>ExistingDocumentIsolationCheck</c> uses. Any of them, or an answer that cannot be told (a missing row, an undetermined family, an
+/// ambiguous Secure Record owner team), raises nothing and refuses with <see cref="HeldSecureWaitingCode"/>; a read fault propagates, so the
+/// run is retried. Ids and codes only are logged. Secure targets wait for 413c's opaque-token storage.</para>
 /// <para><b>Claim row.</b> The executor claims every intent with a <c>sprk_event</c> row; this handler's is named for the field
 /// (<see cref="ClaimColumns"/>). No draft form (<see cref="CanDraft"/> false).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the field-mapping writers (copy at create time, no trust order),
@@ -93,18 +107,41 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     internal const string ProposalUnkeyableCode = "rules.field.proposal_unkeyable";
     internal const string NoSourceActionCode = "rules.field.no_source_action";
 
+    /// <summary>
+    /// uac-r2 K3: the write was held, and the target is secure or Restricted (or that cannot be told), so no held change is raised: its key and
+    /// description would carry the values. It waits for 413c's opaque-token storage.
+    /// </summary>
+    internal const string HeldSecureWaitingCode = "rules.field.held_secure_waiting";
+
     /// <summary>Every code of this handler, for the length test (each fits <c>sprk_errorcode</c>, 50).</summary>
     internal static readonly IReadOnlyList<string> Codes =
-        [NotAllowListedCode, TargetNotWritableCode, NoTargetCode, ValueKindCode, ProposalUnkeyableCode, NoSourceActionCode];
+        [NotAllowListedCode, TargetNotWritableCode, NoTargetCode, ValueKindCode, ProposalUnkeyableCode, NoSourceActionCode, HeldSecureWaitingCode];
+
+    private const string OwningTeamColumn = "owningteam";
+    private const string OwningUserColumn = "owninguser";
+
+    /// <summary>
+    /// The columns the K3 check reads of the target: its lineage columns (<see cref="SecureChildLineage"/>, the one map; a column not read
+    /// counts as absent and could only leave a root out), its owner, and its Access Permission.
+    /// </summary>
+    internal static readonly string[] HeldSecureColumns =
+    [
+        .. SecureChildLineage.Children[EngineEventColumns.Table].LineageColumns, OwningTeamColumn, OwningUserColumn, InheritedAccessPermission.Column,
+    ];
 
     private readonly EngineEventWriter _writer;
     private readonly HeldFieldChange _held;
+    private readonly IGenericEntityService _dataverse;
+    private readonly SecureChildShareSynchronizer _shares;
     private readonly ILogger<UpdateFieldHandler> _logger;
 
-    public UpdateFieldHandler(EngineEventWriter writer, HeldFieldChange held, ILogger<UpdateFieldHandler> logger)
+    public UpdateFieldHandler(
+        EngineEventWriter writer, HeldFieldChange held, IGenericEntityService dataverse, SecureChildShareSynchronizer shares, ILogger<UpdateFieldHandler> logger)
     {
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _held = held ?? throw new ArgumentNullException(nameof(held));
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+        _shares = shares ?? throw new ArgumentNullException(nameof(shares));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -179,6 +216,14 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
         if (request.SourceActionId == Guid.Empty)
             return new FieldWriteResult(FieldWriteOutcome.Refused, NoSourceActionCode, request.Field);
 
+        // uac-r2 K3: never a held change (values in its key and description) on a secure or Restricted target, or one that cannot be told.
+        if (await HeldSecureReasonAsync(request.TargetId, ct).ConfigureAwait(false) is { } reason)
+        {
+            _logger.LogWarning("[RULES-FIELD] No held change raised for event {TargetId}, run {RunId}: the target is {Reason} ({Code}).",
+                request.TargetId, request.Route.RunId, reason, HeldSecureWaitingCode);
+            return new FieldWriteResult(FieldWriteOutcome.Refused, HeldSecureWaitingCode, request.Field);
+        }
+
         var hold = written.Held.FirstOrDefault(h => h.Column == allowed.Key);
         var raised = await _held.RaiseAsync(request.Route, new HeldFieldChangeRequest(
             request.SourceActionId, request.Stamp, request.TargetId, allowed.Key,
@@ -197,6 +242,46 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             // A check of the create faulted: a fault, so the caller's run is retried (the value is still unwritten).
             _ => throw new InvalidOperationException("rules.field.held_change_unavailable: the held change could not be created; retry."),
         };
+    }
+
+    /// <summary>
+    /// uac-r2 K3: why no held change may be raised on <paramref name="targetId"/> (a fixed word for the log), or <see langword="null"/> when it
+    /// may. The definitions are the codebase's, composed as <c>ExistingDocumentIsolationCheck</c> composes them: Restricted on the row itself
+    /// (<see cref="InheritedAccessPermission.RanksAsRestricted"/>), a secure root above it (<see cref="SecureChildShareSynchronizer.SecureRootsAboveAsync"/>),
+    /// or the row itself owned by the Secure Record owner team (<see cref="SecureChildShareSynchronizer.IsSecureOwnerTeamAsync"/>). An answer
+    /// that cannot be told is a reason too (fail closed). A Dataverse fault propagates: nothing was written, and the run is retried.
+    /// </summary>
+    private async Task<string?> HeldSecureReasonAsync(Guid targetId, CancellationToken ct)
+    {
+        var lineage = SecureChildLineage.Children[EngineEventColumns.Table];
+        var query = new QueryExpression(lineage.LogicalName) { ColumnSet = new ColumnSet(HeldSecureColumns), TopCount = 1, NoLock = false };
+        query.Criteria.AddCondition(lineage.IdColumn, ConditionOperator.Equal, targetId);
+        var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        if (row is null)
+            return "unreadable";
+        if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
+            return "restricted";
+
+        var above = await _shares.SecureRootsAboveAsync([row], ct).ConfigureAwait(false);
+        switch (above.Status)
+        {
+            case SecureChildShareSyncStatus.NotApplicable:
+                return null; // no Secure Record owner team in this environment: no record is secure
+            case SecureChildShareSyncStatus.Completed:
+                break;
+            default:
+                return "undecided"; // the Secure Record owner team cannot be told
+        }
+
+        if (above.Undetermined.Count > 0)
+            return "undetermined";
+        if (above.Roots.Count > 0)
+            return "secure";
+
+        return row.GetAttributeValue<EntityReference>(OwningTeamColumn)?.Id is { } team && team != Guid.Empty
+               && await _shares.IsSecureOwnerTeamAsync(team, ct).ConfigureAwait(false)
+            ? "secure"
+            : null;
     }
 
     private static AllowedField? FieldList(string? field) => FieldAllowList.Find(field);
