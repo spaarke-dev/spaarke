@@ -25,3 +25,17 @@ Not blocking:
 - **413b:** approval endpoint, one Decision Record per partition, the approver's Write check per right at apply, four-eyes. Needs 410 and 418.
 - **413c:** secure partitions, after uac-r2 decides D2.
 - **405 (after OQ-8):** renewal-row recalculation and rollback.
+
+## Answers (2026-12-11)
+
+- **uac-r2, D2:** (c) is accepted for the first slice. Secure partitions are reported as "waiting" by COUNT only: no ids, names or values, and nothing stored. Later it is **(b)**, not (a), with these conditions:
+  - the item is a child `sprk_event` under the Task's source Action, owned through `RecordOwnershipResolver`;
+  - K3 holds (the target is a child of that same Action);
+  - the item's value columns are writer-only;
+  - the simulation row carries only counts and statuses for secure partitions;
+  - rollback reads as the app, but only for a caller authorized on the target, and the K1 rules apply to any rollback endpoint. This is 413c.
+- **uac-r2, K3 key:** a breach. A hash is not acceptable either, because low-entropy values can be guessed back from it. For secure or Restricted targets, the key carries a server-generated opaque GUID token per distinct (raised-over, proposed) pair. The mapping lives only in the secure-owned (b) item, and the same proposal reuses its token through an app-side lookup of the open item. The HMAC alternative is rejected, because it needs a Key Vault secret the owner would have to provision.
+  - **In 413a:** a held change on a secure or Restricted target is not raised. It is counted as "waiting", nothing is stored, and the token arrives with 413c.
+  - **Must-fire test:** for a secure target, neither value appears in the key, the description or any Task column.
+- **Main session, D1, D3, D4, D5:** the recommendations are adopted: D1(a), D3 (services now, endpoint in 413b), D4 (413 registers `sprk_rulesimulation`), D5 (`sprk_event` Tasks only; renewal rows go to 405 after OQ-8).
+- **413a is startable** with these answers. 413b needs 410 and 418; 413c is the (b) storage plus the tokens.

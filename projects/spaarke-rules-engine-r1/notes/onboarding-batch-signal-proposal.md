@@ -1,26 +1,34 @@
-# Docket-build batch signal: rules-engine proposal for onboarding 063 (2026-12-11)
+# Docket-build batch signal: agreed with data-onboarding 063 (2026-12-11)
 
-Proposed to data-onboarding-r1 as the contract input for its task 063 (batch signals), consumed by this project's task 415. Both sides pin it with a contract test. Status: **proposed**.
+Contract input for onboarding task 063 (batch signals), consumed by this project's task 415. Status: **agreed v1**, revised after data-onboarding-r1's review. The first proposal (beb60539df) used main-queue chunk messages and was withdrawn. Both sides pin the envelope with a contract test.
 
-## Transport
+## Transport (onboarding owns it)
 
-A queue job on the main Service Bus queue, submitted through `JobSubmissionService.SubmitJobAsync` (ADR-004), job type `rules.docketbuild.batch` (owned and handled by task 415). Ids only (ADR-015, ADR-044 canonical GUIDs); no names, no fact values, no rule text.
+- **Queue:** `onboarding-batch-signals`, a JSON envelope defined in `src/server/shared/Contracts/ImportBatchSignalContract.cs` (a linked file, so no BFF reference is needed).
+- **Claim:** the engine is a consumer. It claims each signal with `ImportBatchSignalClaim.TryClaimAsync(consumer, batchId, signalType)`, which writes one deterministic `sprk_processingjob` row (ADR-004 A2).
+- **Run:** after claiming, 415 submits its own ADR-004 job, `rules.docketbuild.batch`, through `JobSubmissionService`, with an ids-only payload.
 
-## Payload (one message per chunk)
+## Envelope v1 (body ≤ 4 KB, ids only)
 
-| Field | Type | Meaning |
-|---|---|---|
-| `schemaVersion` | string | `"1.0"`; a consumer refuses an unknown major version (dead-letter with a diagnostic). |
-| `signalId` | GUID | Unique per message; the consumer's idempotency key with `chunkIndex`. |
-| `batchId` | GUID | The `sprk_importbatch` row. |
-| `triggerPolicyHash` | string | The batch's `sprk_triggerpolicyhash` fixed at approval; the consumer refuses a mismatch with the row. |
-| `cutoverDate` | `yyyy-MM-dd` | The as-of date the docket build evaluates at (`EvaluateActionPayload.AsOfDate`). |
-| `chunkIndex` / `chunkCount` | int | For resume and completeness (a kill at chunk 3 resumes from 3). |
-| `rightIds` | GUID[] | The IP rights in this chunk; at most 500. Rights only: the engine reads each right's facts itself through `IFactResolver`. |
-| `releaseId` | string, optional | The rules release the batch was approved against; when present and not the applied release, the consumer holds the batch (no evaluation) with a diagnostic. |
+| Field | Meaning |
+|---|---|
+| `contractVersion` | `1`; the engine refuses an unknown major version (dead-letter with a diagnostic). |
+| `batchId` | The `sprk_importbatch` row. |
+| `customerId` | The customer the batch belongs to. |
+| `cutoverDate` | `yyyy-MM-dd`, the as-of date (`EvaluateActionPayload.AsOfDate`). |
+| `signalType` | `Loaded` / `Released` / `RolledBack`. |
+| `triggerPolicyHash` | Must equal the row's `sprk_triggerpolicyhash` (fixed at Approved); a mismatch is refused. |
+| `releaseId` (optional) | The rules release approved against; when it is not the applied release, the build is held with a diagnostic. |
 
-The job's `CorrelationId` carries the onboarding run id.
+The correlation id follows `^[A-Za-z0-9._:|-]{1,128}$`.
+
+## Engine side (415)
+
+- **Rights:** the engine reads the batch's rights itself, paged, from `sprk_ipright` filtered by `sprk_importbatchid` (IP 029, #3938). It does its own chunking and resume; chunk state stays in the engine's job.
+- **Loaded:** builds and stages the expected docket. Nothing is written to `sprk_event`. The 416 reconciliation diff runs against this build.
+- **Released:** marks that build final, which 416's bulk apply requires. With no Loaded build, Released builds first.
+- **RolledBack:** discards every staged build for the batch.
 
 ## Parity corpus shape (417)
 
-`(table, row, principal) -> expected accept | (code, column)`; data-onboarding adopts this shape for `InvariantParityTests` (its 015 step 5).
+`(table, row, principal) -> expected accept | (code, column)`. Data-onboarding adopts this shape for `InvariantParityTests` (its 015 step 5).
