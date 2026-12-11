@@ -87,7 +87,7 @@
     <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
   </acceptance-criteria>
 
-  <notes>Pass 1 deployed 2026-12-08 (decisions.md). Remaining: the agreement-position-plan consumer row after task 041 deploys the BFF; the Action rows of tasks 021-023 under a new owner go.</notes>
+  <notes>Pass 1 deployed 2026-12-08 (decisions.md). Pass 2 deployed 2026-12-11: the Action rows of tasks 021-023. Remaining: the four Binding rows after task 041 deploys the BFF.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

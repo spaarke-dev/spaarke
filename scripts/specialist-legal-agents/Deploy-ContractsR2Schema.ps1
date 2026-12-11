@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     specialist-legal-agents-contracts-r2 task 040 - additive DEV Dataverse deploy: the two agent-profile tables, the
-    sprk_playbookrun columns, the msa / dpa agreement types, the agreement-position-plan Action row and its Binding row.
+    sprk_playbookrun columns, the msa / dpa agreement types, and the project's four Action rows (agreement-position-plan, -redline-summary,
+    -key-terms, -obligations) and their Binding rows (-ActionCodes selects; default all four).
     PLAN MODE BY DEFAULT: it only reads. Writes happen only with -Apply.
 
 .DESCRIPTION
@@ -23,16 +24,18 @@
       AgreementTypes 3  rows msa and dpa in sprk_agreementtype (pre-minted ids from infra/dataverse/sprk_agreementtype-rows.json).
                         The practice map infra/dataverse/agreement-practice-map.json has NO Dataverse target (a repo file; nothing
                         in src reads it at run time), so nothing is loaded for it.
-      Action         4a the agreement-position-plan Action row, through scripts/ebilling/Ensure-ActionRow.ps1 (which calls
-                        scripts/Deploy-ActionMirrors.ps1 -Filter agreement-position-plan: prompt, output schema, input schema).
-      Consumer       4b ONLY the agreement-position-plan/default/* row of sprk_playbookconsumer (alternate-key upsert). The shared
+      Action         4a each selected Action row, through scripts/ebilling/Ensure-ActionRow.ps1 (which calls
+                        scripts/Deploy-ActionMirrors.ps1 -Filter <code>: prompt, output schema, input schema).
+      Consumer       4b ONLY the <code>/default/* row of sprk_playbookconsumer for each selected code (alternate-key upsert).
+                        Load these only after the DEV BFF carries the consumer types (task 041): a Binding row whose consumer type the
+                        running BFF lacks makes /healthz/catalog return 503. The shared
                         loader scripts/dataverse/Seed-PlaybookConsumers.ps1 cannot be scoped to one row (it upserts every mirror row
                         and its -DryRun makes no Dataverse call), so this script carries the one-row upsert.
       Roles          5  NOT here. Roles go through scripts/Set-FeatureRolePrivileges.ps1 driven by config/feature-role-privileges.json
                         (gap CR2-AGENTPROFILE), which also pins the role XML files in tests. See the task 040 report.
 
     Safety: refuses any environment but spaarkedev1; refuses to write the sprk_analysisaction / Binding row keyed
-    agreement-review (production); the only Action it can write is agreement-position-plan. Publishes only the entities it touched.
+    agreement-review (production); the only Actions it can write are the four in -ActionCodes. Publishes only the entities it touched.
 
     Baseline of the production row (read-only, run before and after the deploy):
       -BaselinePath <file>        write id, modifiedon, versionnumber of the agreement-review Action and every Binding that uses it
@@ -59,6 +62,9 @@ param(
     [string]$EnvironmentUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
     [string]$SolutionUniqueName = 'SpaarkeMaster',
     [ValidateSet('All', 'Tables', 'PlaybookRun', 'AgreementTypes', 'Action', 'Consumer')][string[]]$Item = @('All'),
+    # The project's Actions (tasks 010, 021, 022, 023). The Action and Consumer items run once per code listed here.
+    [ValidateSet('agreement-position-plan', 'agreement-redline-summary', 'agreement-key-terms', 'agreement-obligations')]
+    [string[]]$ActionCodes = @('agreement-position-plan', 'agreement-redline-summary', 'agreement-key-terms', 'agreement-obligations'),
     [switch]$Apply,
     [string]$BaselinePath,
     [string]$VerifyBaselinePath
@@ -71,8 +77,9 @@ if ($EnvironmentUrl -ne 'https://spaarkedev1.crm.dynamics.com') { throw "This sc
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $EntitiesDir = Join-Path $RepoRoot 'src\dataverse\solutions\SpaarkeMaster\Entities'
 $ProductionKey = 'agreement-review'
-$ActionCode = 'agreement-position-plan'
-$ConsumerKey = @{ Type = 'agreement-position-plan'; Code = 'default'; Env = '*' }
+# Set per code by Invoke-AllPasses; the Action and Consumer passes read these two.
+$ActionCode = $null
+$ConsumerKey = $null
 $all = $Item -contains 'All'
 function Want([string]$n) { return $all -or ($Item -contains $n) }
 
@@ -495,8 +502,12 @@ function Invoke-AllPasses([bool]$Dry) {
     Set-Variable -Name State -Scope Script -Value $script:State2
     Invoke-TablesPass
     if (Want 'AgreementTypes') { Invoke-AgreementTypesPass }
-    if (Want 'Action') { Invoke-ActionPass }
-    if (Want 'Consumer') { Invoke-ConsumerPass }
+    foreach ($code in $ActionCodes) {
+        $script:ActionCode = $code
+        $script:ConsumerKey = @{ Type = $code; Code = 'default'; Env = '*' }
+        if (Want 'Action') { Invoke-ActionPass }
+        if (Want 'Consumer') { Invoke-ConsumerPass }
+    }
 }
 
 function Show-Plan([string]$Title) {
