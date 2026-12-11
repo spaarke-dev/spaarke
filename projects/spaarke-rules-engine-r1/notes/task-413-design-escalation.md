@@ -39,3 +39,16 @@ Not blocking:
   - **Must-fire test:** for a secure target, neither value appears in the key, the description or any Task column.
 - **Main session, D1, D3, D4, D5:** the recommendations are adopted: D1(a), D3 (services now, endpoint in 413b), D4 (413 registers `sprk_rulesimulation`), D5 (`sprk_event` Tasks only; renewal rows go to 405 after OQ-8).
 - **413a is startable** with these answers. 413b needs 410 and 418; 413c is the (b) storage plus the tokens.
+## 413a second escalation: decisions (main session, 2026-12-11)
+
+The 413a executor stopped with nothing built: the slice was too large and seven points were undecided. All seven are decided here; the executor's recommendations are adopted unless noted.
+
+1. **Matching after a release change.** Match on (`sprk_sourceaction`, `sprk_rulekey`, `sprk_memberkey`). `sprk_intentkey` is never rewritten. **Added:** when recalculation applies to a matched Task, it also writes the executor claim for the NEW-version intent id, pointing at that Task. A later `rules.evaluate` of the same Action then gets AlreadyApplied instead of creating a duplicate (the wave-3a interplay). Must-fire test: recalculate after a version bump, then re-evaluate the Action; nothing new is created.
+2. **What 413a applies.** Date changes on matched Tasks only. Created and superseded items are counted and listed, never applied, until the status-field owner exists (Q-404-1/2).
+3. **"Changed since".** An expected-current check in `EngineEventWriter`, modelled on `RaisedOver`: apply expects the before-value, rollback expects the after-value. A mismatch is Held, which goes through `WriteFieldAsync` and the existing K3 secure check, not a copy of it.
+4. **Storage.** The per-line diff is always the Stored File (`StoredFileService.CreateForAppAsync`, purpose Rules simulation report); the `sprk_rulesimulation` row carries counts only. Size limit: at most 5,000 items per change set; above that it is refused with `rules.recalc.too_large`.
+5. **Four-eyes with no requester.** A change set started by a job or the release handler has no requester, so any authorized approver passes. Four-eyes is always on until DK-SETTINGS (418) exists.
+6. **Release handler.** Only enqueues `rules.recalculate` (ids only: the rule-set id); the job pages through the affected Actions.
+7. **D1(a) details.** The writer translates `AddDueDate`'s Web API shapes into SDK values, and that translation is the #3933 baseline site. A separate engine-only lookup, `FieldAllowList.FindForWrite`, is used by the guard and `WriteFieldAsync`; `Find` is unchanged, so rules still cannot name the due date.
+
+**Split, run in order, one run each.** 413a-1 (D1(a) plus point 3) waits until the K3 fix's second commit is merged, because both edit `UpdateFieldHandler.cs`. Then 413a-2 (D4 registration plus the change-set model and store; diff to uac-r2), 413a-3 (compute, apply, rollback; K3 tests; secure count only), 413a-4 (job, release handler, module, gates).
