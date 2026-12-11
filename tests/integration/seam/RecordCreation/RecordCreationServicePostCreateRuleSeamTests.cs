@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Spaarke.Dataverse;
@@ -110,5 +111,58 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         Journal().Should().NotContain("delete");
+    }
+
+    // =====================================================================================
+    // Task 051: a create rejected by one of the table's alternate keys is the table's declared 409, not a raw fault
+    // =====================================================================================
+
+    /// <summary>The event table, as a stand-in for a table with a declared duplicate-key refusal (no autonumber to retry).</summary>
+    private void WithDuplicateKeyRefusal(bool declared = true)
+    {
+        var rule = RecordTableRules.Get("sprk_event") with
+        {
+            AutonumberColumn = null,
+            AlternateKeyDuplicate = declared ? new AlternateKeyConflict("ip_class_number_duplicate", "That class number is already on this right.") : null,
+        };
+        _tableRules = t => t == "sprk_event" ? rule : RecordTableRules.Find(t);
+    }
+
+    private static HttpRequestException PreconditionFailed() => new("duplicate key", null, System.Net.HttpStatusCode.PreconditionFailed);
+
+    [Fact]
+    public async Task CreateAsync_ADuplicateAlternateKey_OnATableThatDeclaresARefusal_Is409WithItsCode_AndWritesNothing()
+    {
+        WithDuplicateKeyRefusal();
+        _createFaults.Enqueue(PreconditionFailed());
+
+        var outcome = await Service().CreateAsync(EventRequest(OrdinaryMatter), AsCaller(), CancellationToken.None);
+
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.Conflict);
+        outcome.Refusal.Code.Should().Be("ip_class_number_duplicate");
+        Problem(outcome, "sprk_event").Status.Should().Be(StatusCodes.Status409Conflict);
+        _creates.Should().BeEmpty("Dataverse rejected the create whole");
+        _createAttempts.Should().ContainSingle("a duplicate is never retried");
+        Journal().Should().NotContain(new[] { "restamp", "mirror", "delete" });
+    }
+
+    [Fact]
+    public async Task CreateAsync_ADuplicateAlternateKey_OnATableThatDeclaresNone_StillPropagatesTheFault()
+    {
+        WithDuplicateKeyRefusal(declared: false);
+        _createFaults.Enqueue(PreconditionFailed());
+
+        await FluentActions.Awaiting(() => Service().CreateAsync(EventRequest(OrdinaryMatter), AsCaller(), CancellationToken.None))
+            .Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [Fact]
+    public async Task CreateAsync_AFaultThatIsNotADuplicateKey_OnATableThatDeclaresARefusal_StillPropagates()
+    {
+        WithDuplicateKeyRefusal();
+        _createFaults.Enqueue(new InvalidOperationException("some other fault"));
+
+        await FluentActions.Awaiting(() => Service().CreateAsync(EventRequest(OrdinaryMatter), AsCaller(), CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>();
     }
 }

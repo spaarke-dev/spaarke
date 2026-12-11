@@ -54,7 +54,7 @@ The office flags are read only at step 5's branch; at an office with no flag the
 
 - Script: `scripts/Test-IpSecureOwnerAssignment.ps1`. Dry run by default; `-Apply` creates 2 families, 2 rights, 1 class row and 1 design item (test rows named `IP051 PROBE ...`), assigns both families and both children to the Secure Record Owners team with a PATCH of `ownerid`, reads each owner back, deletes everything (children first, Restrict relationships) and checks each row reads as gone.
 - Dry run executed against `spaarkedev1` (read-only; nothing written), 2026-12-11: team found (one team, `6eabc7f9-...`), its single role `Secure Record Owner` found, and the role holds `prvReadsprk_ipfamily`, `prvReadsprk_ipright`, `prvReadsprk_iptrademarkclass` and `prvReadsprk_ipdesignitem`. "Prerequisites hold."
-- **LIVE STEP (not run):** `pwsh scripts/Test-IpSecureOwnerAssignment.ps1 -Apply` writes and deletes test rows in DEV. Needs the owner's OK; uac-r2 records the result here. "As the owning caller": the probe runs as the signed-in user, who creates and so owns the rows before assigning them.
+- **LIVE STEP: RUN, PASSED.** `pwsh scripts/Test-IpSecureOwnerAssignment.ps1 -Apply` was run in DEV by uac-r2 with the owner's go and passed (the 6 test rows, 2 families, 2 rights, 1 class row and 1 design item, were assigned, read back and deleted). I only ran the dry run. "As the owning caller": the probe runs as the signed-in user, who creates and so owns the rows before assigning them.
 
 ## Tests
 
@@ -67,6 +67,28 @@ See the report. New: `tests/unit/domain/Ip/IpClassDesignRulesTests.cs` (rules, f
 - **F2-3, F2-4 fixed:** loader tests (`RightClassContextLoader`, `ClassDesignRowsLoader`: failed or paged is Unreadable, missing right, unreadable office), the registry check with staged rows, and the `negative-cases.json` theory (`neg-second-class-single-class-office`, `neg-second-design-single-design-office`).
 - **K-class (documented, not fixed):** inactive rows count as siblings (the list does not filter state; a deactivated row still occupies the one slot); the caller's list does not follow `@odata.nextLink` (a paged list fails closed instead); an office row with no flag defaults to "not flagged"; the class-row-on-a-patent-right refusal reuses `ip_filingtype_iptype_mismatch` (its detail names class rows or design items).
 
+## Concurrent-create race (coordinator review 2026-12-11; commit f36722c5c9)
+
+Two creates at a one-class (one-design) office could both pass the pre-write count before either row landed. Fixed with a **post-create rule**, a new registry surface:
+
+- `RecordTableRule.PostCreateRules` (`PostCreateRule`, `PostCreateRow`, `PostCreateCheck` in `RecordTableRules.cs`): runs in `RecordCreationService` after the one app-only create and before the stamp, I-16 and mirror steps. A refusal, or a check that faults, removes the row just written (app-only, `CancellationToken.None`) and the create answers with the refusal. A row that cannot be removed is logged at error level with its id and the create still refuses.
+- The class and design item tables register `IpClassDesignRules.PostCreateRule`: the pre-write check again on the row as created, read as the app, excluding the row itself. At a flagged office any other row on the right is `ip_single_class_exceeded` or `ip_single_design_exceeded`. A paged list or an unreadable right or office fails closed.
+- **Tie-break (a deliberate difference from "keep the earliest createdon then id").** When both racers see each other, both refuse, and one repeats the create. An ordering rule can leave two rows: racer A lists before B's row is visible and keeps its own; B, whose `createdon` is earlier but whose row became visible later, lists, sees A, ranks first and also keeps. `createdon` is set at the request, not at commit, so the two orders can differ. Refusing both cannot leave two rows: of two racers that each write and then list, the later list always sees the other's committed row. The cost is a retry in the rare case both lists run after both writes.
+- Placement: the same BFF write path (ADR-002), no new DI registration, no package. Existing: the pre-write rule and `RunPreWriteRulesAsync` (the post-create step is the same rule run again, as the app). Extension: the registry has no hook after the create, and the pre-write count cannot see a row that has not landed. Cost of doing nothing: FR-12 breaks on two simultaneous creates.
+- Tests: `IpClassDesignPostCreateTests` (an in-memory store interleaved step by step: both land before either checks, A checks before B lands, pre-write admits both, design items, unflagged office, paged list, registration) and `RecordCreationServicePostCreateRuleSeamTests` (the service's step: refusal removes the written row before any later step, an admitting rule keeps it, a faulting rule fails closed without leaking the fault, a delete that fails still refuses and logs the id, a table with no rule never deletes). Fail-before: the service call and the table registration removed gives 6 failures; restored.
+
+## Review round 2 (code-review skill, whole range)
+
+Scope `0d8949a4a0..HEAD`, standard depth. Steps run: 2.5 metrics (no file past a cohesion concern; `IpClassDesign.cs` and `IpClassDesignRules.cs` are single-responsibility), 2.6 direction (every changed file Neutral; new files have no baseline), 3 security (no secret, no caller data in logs; the post-create read and delete are app-only on a row the app created), 4 performance (one extra app-only list at a flagged office only), 4.5 lint (`dotnet format` clean, build clean), 5.5 AI smells (two `ThrowIfNull` on non-nullable public parameters, Suggestion, repo style), 6 ADR (002, 010, 015, 034, 038 compliant), 6.5 BFF hygiene (Placement above, publish delta recorded, no package), 6.55 enforcement (guards and census tests updated, must-fire controls via the fail-before runs), 6.6 component justification (the post-create hook answered above), 6.7 POML (status only), 7 .NET and Dataverse write path (no plugin; one server-side owner per invariant; fails closed).
+Findings: no F-class finding. K-class: item 11 above (K3), and the reused `ip_filingtype_iptype_mismatch` code for a class row on the wrong IP type (K4).
+## uac-r2 review round (accepted the access design; fixes in the next commit)
+
+- **F2 (duplicate number is a raw 500):** a second class row with the same class number, or design item with the same item number, on one right hits the alternate keys `sprk_iptrademarkclass_rightclass` and `sprk_ipdesignitem_rightitem`. `RecordTableRule.AlternateKeyDuplicate` (an `AlternateKeyConflict` code and detail) now declares the 409 for a table; `RecordCreationService` answers a duplicate-key fault on a table that declares one with it, nothing written, never retried. Codes `ip_class_number_duplicate` and `ip_design_item_number_duplicate` (`IpRefusalCodes`). A table that declares none still propagates the fault. The post-create re-list stays for different numbers over the office limit.
+- **K2 (backfill):** `scripts/Backfill-CoreAncestorStamps.ps1` skips `sprk_ipdesignitem|sprk_representationdocumentid` when it collects child lookups, as `RecordOwnershipResolver.CitationLookups` does, so a cited document is never a stamp source.
+- **K4:** `sprk_designnumbernorm` is writer-only and mapping-protected on the design item (`IpClassDesignRules.DesignNumberNormColumn`). Reason: the BFF derives it; no caller's create, generic update or mapping profile may set it. No census list pinned it.
+- **K5:** `IpFamilyStampTests.ADesignItemUnderASecureRight_CitingAnOrdinaryDocument_IsOwnedBySecureTeam_LikeItsRight` pins the other side of the citation.
+- **Guard list:** `WriterOnlyTablesDeleteGuardTests.FixedTableDeletes` lists `RecordCreationService.RunPostCreateRulesAsync` (it deletes the row this create just wrote, in the table the create wrote).
+- **Probe text:** "7 rows" corrected to 6.
 ## Publish-size delta (NFR-06; `dotnet publish -c Release -r linux-x64 --self-contained false`, fresh detached worktrees, Optimal zip)
 
 | Build | Folder | Zip |
@@ -77,24 +99,26 @@ See the report. New: `tests/unit/domain/Ip/IpClassDesignRulesTests.cs` (rules, f
 
 Task 051's own delta is +0.04 MB (folder) and +0.02 MB (zip); no package added. The branch is below master because master carries work this branch has not merged yet. Total is under the 55 MB review line.
 
-## Gates
+## Gates (final, after the uac-r2 round)
 
-- Unit tests (filtered to IP, CoreAncestor, RecordTableRules, ChildRecord, RecordContainerResolver, SecureChild, Ownership, StampFreshness): see the report.
-- Full `tests/Spaarke.ArchTests/`: 3418 passed, 4 failed; the known three (ISS-039, Core User linking ratchet, Task 022b) plus `SourceScanSnapshotTests` (a source file was edited while the run was in progress); that test passes on its own (5 of 5).
-- `adr-check`: ADR-002 (fail closed, server-side, no plugin), ADR-010 (static classes, no DI registration), ADR-015 (logs carry ids and codes only), ADR-034 (stamp one hop from the right, C#, TS and backfill in lockstep), ADR-038 (tests placed under unit/integration by type): compliant. No violations.
-
+- Unit tests (IP, CoreAncestor, RecordTableRules, ChildRecord, RecordContainerResolver, SecureChild, Ownership, StampFreshness, RecordCreationService, RecordCreationProblemMap): 10900 passed, 0 failed, 10 skipped.
+- Full `tests/Spaarke.ArchTests/`, no edits during the run: 3419 passed, 3 failed (ISS-039, Core User linking ratchet, Task 022b: the known three). An earlier run failed `WriterOnlyTablesDeleteGuardTests` on `RunPostCreateRulesAsync`; fixed by listing it with its reason.
+- jest (`PolymorphicResolverService.coreAncestor`, `bffChildWriteAdapter`): 2 suites, 109 tests passed, run with a scratch config pointing at the main checkout's `node_modules`.
+- `adr-check` and `code-review`: no violations, no F-class finding (see "Review round 2").
 ## Deferred items
 
 1. **No typed change route for a class row's filing basis, class number or right, nor a design item's number or right.** These columns are fixed after create (generic update refuses them). A correction today is delete and re-create. Needed by the IP record screens (task 054/043); a typed change route would re-run `IpClassDesign.Plan` at `Stored` scope with `SelfId` (the core already excludes self).
 2. **`sprk_designnumbernorm` and `sprk_name` are not derived** by this task (the normalised design number needs the shared number normaliser's design rule, FR-10; the title is the caller's). Task 050's schema notes list both as BFF-written; nothing writes them yet.
 3. **`sprk_maxclasses` (an office's class cap) is not enforced.** FR-12 here is the one-per-application flag only. The cap needs a count over the right's rows; the core already lists them.
-4. **Race at a flagged office.** Two creates at the same moment both see no row and both write one: the alternate key covers the same class number only. A uniqueness constraint cannot depend on the office's flag. Bounded; the next create refuses and a review sees two rows. Known limit, in the rules' remarks.
-5. **Partial visibility.** Rows already on the right are listed as the caller; a row the caller's Read does not reach is not counted. Class rows follow their right's access, so a caller who may add a row normally reads its siblings (same limit as the inventor order rule).
+4. **Race at a flagged office: CLOSED (f36722c5c9).** See "Concurrent-create race" above. What remains is the narrow window between a class create and a key-field change to a flagged office (item 11).
+5. **Partial visibility.** The pre-write check lists the rows as the caller, so a row the caller's Read does not reach is not counted there (the post-create step counts it, as the app). Class rows follow their right's access, so a caller who may add a row normally reads its siblings (same limit as the inventor order rule).
 6. **D4 from task 050 (for tasks 036 and 021):** the wizard's and compensation's deletes of a right must remove its class and design item rows first (Restrict relationships).
 7. **Onboarding must supply `IpRuleFacts.StagedClassDesignRows`** (host-supplied kind, `IpInvariantRegistration.HostSuppliedKinds`) for its batch, as it does for `StagedLinkTypes` and `StagedInventorOrders`; without it the staged rows are not counted (the stored rows are).
 8. **`ip_filing_basis_invalid_at_office` is not in `IpErrorCodes`** (the ProblemDetails catalogue). Add it with the wizard task if the client must branch on it.
 9. **jest not run in this worktree** (no `node_modules`; `npm install` was not run for two list edits). The two TS lists are mirrored by C# parser tests that pass (`IntermediateRootColumns_MatchTheTypeScriptSide`, `ChildRecordEntities_ArePinnedLiterally`); the two jest expectations were edited to match. Run `npx jest PolymorphicResolverService.coreAncestor bffChildWriteAdapter` in `src/client/shared/Spaarke.UI.Components` once a worktree has dependencies.
 10. **The class rows and design items are never external** (`ExternalMarker.Never`, task 050): no external-access change here.
+
+11. **Window between a class create and a key-field change.** A class row create that passed its pre-write check at an unflagged office, and a key-field change of the right to a flagged office, can both complete if the change lists the right's rows before the new row lands and its write lands after the create's post-create check read the office. It needs two operations on the same right within about a second and an office change to a flagged one. Not closed; the next create, change or review sees two rows. K-class by the review (narrow, no known real path); filing it as an issue is for the operator.
 
 ## Rework line
 

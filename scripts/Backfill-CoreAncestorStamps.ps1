@@ -164,6 +164,7 @@ $CoreEntities = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_se
 # sprk_memo joined the CHILD set in unified-access-control-r2 task 147 (pinned by CoreAncestorResolverTests.
 # Taxonomy_MatchesTheStampBackfillScript, so this line cannot drift from the resolvers again).
 $ChildEntities = @('sprk_invoice', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_todo', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem')
+$CitationLookups = @('sprk_ipdesignitem|sprk_representationdocumentid')
 $AncestorLookupToEntity = [ordered]@{
     'sprk_regardingproject'        = 'sprk_project'
     'sprk_regardingmatter'         = 'sprk_matter'
@@ -367,6 +368,9 @@ function Get-ChildEntitySchema {
 
     $childLookups = @()
     foreach ($rel in $r.Records) {
+        # A citation is a plain reference, never a filing: a cited record must not become a stamp source. Mirrors
+        # RecordOwnershipResolver.CitationLookups (spaarke-ip-module-r1 task 051, uac-r2 K2).
+        if ($CitationLookups -contains "$LogicalName|$($rel.ReferencingAttribute)") { continue }
         if ($ChildEntities -contains $rel.ReferencedEntity) {
             $childLookups += [pscustomobject]@{ Attribute = $rel.ReferencingAttribute; Target = $rel.ReferencedEntity }
         }

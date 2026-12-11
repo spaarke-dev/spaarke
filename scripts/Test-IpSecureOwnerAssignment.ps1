@@ -83,7 +83,7 @@ foreach ($t in $Tables) {
 }
 if ($DryRun) {
     Write-Host ''
-    Write-Host 'WOULD WRITE (with -Apply): 2 families, 2 rights, 1 class row, 1 design item; assign the 2 families and the 2 children to the team; read the owners back; delete all 7 rows.' -ForegroundColor Cyan
+    Write-Host 'WOULD WRITE (with -Apply): 2 families, 2 rights, 1 class row, 1 design item; assign the 2 families and the 2 children to the team; read the owners back; delete all 6 rows.' -ForegroundColor Cyan
     Write-Host $(if ($failed) { 'DRY RUN: a prerequisite above is missing; -Apply would be refused.' } else { 'DRY RUN: prerequisites hold. Nothing was written.' }) -ForegroundColor $(if ($failed) { 'Red' } else { 'Green' })
     if ($failed) { exit 1 }
     exit 0

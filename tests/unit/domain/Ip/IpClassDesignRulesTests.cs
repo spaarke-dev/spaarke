@@ -440,6 +440,19 @@ public class IpClassDesignRulesTests
         RecordTableRules.Get("sprk_iptrademarkclass").FixedAfterCreateColumns.Should().Contain("sprk_filingbasis");
     }
 
+    [Fact]
+    public void BothTables_AnswerADuplicateNumberKeyAs409Codes_AndTheNormalisedDesignNumberIsTheBffsAlone()
+    {
+        RecordTableRules.Get("sprk_iptrademarkclass").AlternateKeyDuplicate!.Code.Should().Be(IpRefusalCodes.ClassNumberDuplicate);
+        RecordTableRules.Get("sprk_ipdesignitem").AlternateKeyDuplicate!.Code.Should().Be(IpRefusalCodes.DesignItemNumberDuplicate);
+        IpRefusalCodes.ClassNumberDuplicate.Should().NotBe(IpRefusalCodes.DesignItemNumberDuplicate);
+
+        // sprk_designnumbernorm: no caller's create or generic update sets it, and a mapping profile cannot fill it.
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_ipdesignitem", ["sprk_designnumbernorm"]).Should().NotBeNull();
+        RecordTableRules.RefuseWriterOnlyColumns("sprk_ipdesignitem", ["sprk_itemnumber"]).Should().BeNull("only the derived column is the BFF's");
+        RecordTableRules.Get("sprk_ipdesignitem").MappingProtectedColumns.Should().Contain("sprk_designnumbernorm");
+    }
+
     // =====================================================================================
     // The shared core (what onboarding's import runs)
     // =====================================================================================

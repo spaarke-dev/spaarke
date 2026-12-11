@@ -188,17 +188,23 @@ internal static partial class RecordTableRules
             FixedAfterCreateColumns = Columns([familyStamp, .. IpClassDesignRules.ClassRuleColumns]),
             PreWriteRules = [IpClassDesignRules.Rule],
             PostCreateRules = [IpClassDesignRules.PostCreateRule],
+            AlternateKeyDuplicate = new AlternateKeyConflict(IpRefusalCodes.ClassNumberDuplicate,
+                "This right already has a class row with that class number, so the new class row was not created."),
         };
         yield return new RecordTableRule
         {
             Table = "sprk_ipdesignitem",
             Kind = RecordTableKind.Child,
             TableServerOwnedColumns = Columns(familyStamp),
-            WriterOnlyColumns = Columns([.. landing]),
-            MappingProtectedColumns = Columns([familyStamp, .. landing]),
+            // The normalised design number is the BFF's (derived from the item number with the shared number normaliser, FR-10): no
+            // caller or mapping sets it.
+            WriterOnlyColumns = Columns([.. landing, IpClassDesignRules.DesignNumberNormColumn]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing, IpClassDesignRules.DesignNumberNormColumn]),
             FixedAfterCreateColumns = Columns([familyStamp, .. IpClassDesignRules.DesignItemRuleColumns]),
             PreWriteRules = [IpClassDesignRules.Rule],
             PostCreateRules = [IpClassDesignRules.PostCreateRule],
+            AlternateKeyDuplicate = new AlternateKeyConflict(IpRefusalCodes.DesignItemNumberDuplicate,
+                "This right already has a design item with that item number, so the new design item was not created."),
         };
 
         // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────

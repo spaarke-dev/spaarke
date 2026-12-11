@@ -55,6 +55,9 @@ internal static class IpClassDesignRules
     /// <summary>The right a class row or design item sits on.</summary>
     internal const string RightColumn = IpClassDesign.RightColumn;
 
+    /// <summary>The design item's normalised design number: the BFF's column (writer-only; nothing derives it yet, task 051 notes).</summary>
+    internal const string DesignNumberNormColumn = "sprk_designnumbernorm";
+
     /// <summary>A class row's filing basis.</summary>
     internal const string FilingBasisColumn = IpClassDesign.FilingBasisColumn;
 

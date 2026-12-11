@@ -1233,6 +1233,13 @@ internal delegate Task<PreWriteResult> PostCreateCheck(PostCreateRow row, Cancel
 /// </summary>
 internal sealed record PostCreateRule(NamedRule Rule, PostCreateCheck Check);
 
+/// <summary>
+/// What a create answers when the one app-only create is rejected by an alternate key of the table other than the autonumber
+/// (<see cref="RecordTableRule.AlternateKeyDuplicate"/>): a 409 with this stable code, and nothing written (Dataverse rejects such a
+/// create whole). spaarke-ip-module-r1 task 051.
+/// </summary>
+internal sealed record AlternateKeyConflict(string Code, string Detail);
+
 /// <summary>One table's create rules (see <see cref="RecordTableRules"/>).</summary>
 internal sealed record RecordTableRule
 {
@@ -1336,6 +1343,12 @@ internal sealed record RecordTableRule
 
     /// <summary>Table-keyed rules on the row after its create (see <see cref="PostCreateRule"/>). Empty when none.</summary>
     public IReadOnlyList<PostCreateRule> PostCreateRules { get; init; } = [];
+
+    /// <summary>
+    /// The refusal for a create rejected by one of the table's alternate keys (a duplicate), or <c>null</c> when the table declares none
+    /// (the fault then propagates as before). The right table has its own confirmation of the identity key and does not use this.
+    /// </summary>
+    public AlternateKeyConflict? AlternateKeyDuplicate { get; init; }
 
     /// <summary>
     /// Whether the table's rows are created only by the table's own writer, never by <see cref="RecordCreationService"/>

@@ -329,6 +329,16 @@ internal sealed partial class RecordCreationService
                     "(correlationId={CorrelationId})", table, correlationId);
                 throw;
             }
+            catch (Exception ex) when (!retriesTheNumber && IsAlternateKeyDuplicate(ex) && rule.AlternateKeyDuplicate is not null)
+            {
+                // spaarke-ip-module-r1 task 051: a second class row or design item with the same number on one right. Dataverse rejects the
+                // create whole, so nothing landed; the table's declared refusal answers it (409), never a raw fault.
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "an alternate key is held by another row");
+                _logger.LogWarning("[RECORD-CREATE] create of {Table} refused: an alternate key is held by another row (correlationId={CorrelationId})",
+                    table, correlationId);
+                return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict,
+                    rule.AlternateKeyDuplicate.Code, rule.AlternateKeyDuplicate.Detail));
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before.
