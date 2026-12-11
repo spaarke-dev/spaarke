@@ -2,7 +2,7 @@
 <task id="161" project="spaarkeai-word-add-in-r1">
   <metadata>
     <title>Office save, pick path: a secure owner is never placed in a container that is not secure (ISS-048, #3988)</title>
-    <status>in-progress</status>
+    <status>completed</status>
     <phase>7</phase>
     <tags>bff-api, api, auth, security, testing</tags>
     <rigor>FULL</rigor>
