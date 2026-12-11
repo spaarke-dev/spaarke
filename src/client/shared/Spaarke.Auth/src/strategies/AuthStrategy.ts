@@ -2,12 +2,22 @@ import type { TokenResult } from '../types';
 
 /**
  * Why a user-initiated sign-in produced no token (see AuthStrategy.acquireInteractive):
- *   - 'unsupported'      the strategy has no interactive path (e.g. Office NAA);
+ *   - 'unsupported'      the strategy has no interactive path (it does not define
+ *                        `acquireInteractive`);
  *   - 'account_mismatch' the user signed in as someone other than the signed-in Dataverse
  *                        user (#1656) — the token was discarded;
+ *   - 'user_unverified'  the signed-in Dataverse user could not be read, so no account can be
+ *                        checked: no popup was opened (fail closed, #1656);
+ *   - 'busy'             another acquisition was still running after a short wait;
  *   - 'failed'           the popup was blocked, closed, or MSAL reported an error.
  */
-export type InteractiveSignInFailure = 'unsupported' | 'account_mismatch' | 'failed';
+export type InteractiveSignInFailure = 'unsupported' | 'account_mismatch' | 'user_unverified' | 'busy' | 'failed';
+
+/** What `SpaarkeAuthProvider.signInInteractive()` resolves with. `failure` is set only when `ok` is false. */
+export interface SignInResult {
+  ok: boolean;
+  failure?: InteractiveSignInFailure;
+}
 
 /** A `TokenResult` from a user-initiated sign-in. `failure` is set only when no token was produced. */
 export interface InteractiveTokenResult extends TokenResult {
@@ -44,12 +54,16 @@ export interface AuthStrategy {
    * OPTIONAL. User-initiated sign-in: run the interactive (popup) flow NOW, skipping the silent
    * steps of `acquire()`. The caller MUST invoke it from a user gesture (a click handler) —
    * browsers block a popup that no gesture asked for, which is exactly why `acquire()`'s own
-   * last-resort popup cannot rescue a page whose silent sign-in failed (ADR-028 INV-5, #4110).
+   * last-resort popup cannot rescue a page whose silent sign-in failed (spaarke-sso-binding INV-10:
+   * popups only from a user action; #4110).
    *
-   * Same account rules as `acquire()` (a token for anyone but the signed-in Dataverse user is
+   * BrowserMsalStrategy opens the popup at once. A strategy may try silent steps first:
+   * OfficeNaaStrategy asks silently with `forceRefresh` and only then opens its popup. Same
+   * account rules as `acquire()` (a token for anyone but the signed-in Dataverse user is
    * discarded, #1656). Ignores `requireSilentOnly`: the user asked for it. Never throws: returns
-   * `{ accessToken: '', expiresOn: 0, failure }` when no token was produced. A strategy without
-   * an interactive path leaves this undefined.
+   * `{ accessToken: '', expiresOn: 0, failure }` when no token was produced (a plain
+   * `TokenResult` with no token also counts, as 'failed'). A strategy without an interactive
+   * path leaves this undefined.
    */
   acquireInteractive?(): Promise<InteractiveTokenResult>;
 

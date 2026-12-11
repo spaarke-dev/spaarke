@@ -32,7 +32,7 @@ class ColdStrategy implements AuthStrategy {
   logout = jest.fn(async () => {});
 }
 
-/** A strategy with NO interactive path (e.g. Office NAA). */
+/** A strategy that does not define acquireInteractive (no interactive path). */
 class SilentOnlyStrategy implements AuthStrategy {
   readonly name = 'silent-only';
   acquire = jest.fn(async (): Promise<TokenResult> => EMPTY);
@@ -55,7 +55,7 @@ beforeEach(() => {
 afterEach(() => spies.forEach(s => s.mockRestore()));
 
 describe('SpaarkeAuthProvider.signInInteractive (#4110)', () => {
-  it('returns true, caches the token, and later getAccessToken() calls need no further acquisition', async () => {
+  it('returns ok, caches the token, and later getAccessToken() calls need no further acquisition', async () => {
     const strategy = new ColdStrategy();
     const token = freshJwt();
     strategy.interactive = fresh(token);
@@ -66,60 +66,54 @@ describe('SpaarkeAuthProvider.signInInteractive (#4110)', () => {
     expect(provider.isAuthenticated()).toBe(false);
 
     // The click.
-    expect(await provider.signInInteractive()).toBe(true);
+    expect(await provider.signInInteractive()).toEqual({ ok: true });
 
     expect(provider.isAuthenticated()).toBe(true);
     expect(await provider.getAccessToken()).toBe(token);
     expect(strategy.acquire).toHaveBeenCalledTimes(1); // the probe only
     expect(strategy.acquireInteractive).toHaveBeenCalledTimes(1);
-    expect(provider.getLastSignInFailure()).toBeNull();
   });
 
-  it('returns false and logs when the strategy has no interactive path', async () => {
+  it('returns unsupported and logs when the strategy has no interactive path', async () => {
     const strategy = new SilentOnlyStrategy();
     const provider = new SpaarkeAuthProvider(config, strategy);
 
-    expect(await provider.signInInteractive()).toBe(false);
+    expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'unsupported' });
 
     expect(provider.isAuthenticated()).toBe(false);
-    expect(provider.getLastSignInFailure()).toBe('unsupported');
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('did not complete: unsupported'));
   });
 
-  it('returns false when the popup fails or is closed, and a retry can still succeed', async () => {
+  it('returns failed when the popup fails or is closed, and a retry can still succeed', async () => {
     const strategy = new ColdStrategy();
     strategy.interactive = { ...EMPTY, failure: 'failed' };
     const provider = new SpaarkeAuthProvider(config, strategy);
 
-    expect(await provider.signInInteractive()).toBe(false);
+    expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'failed' });
     expect(provider.isAuthenticated()).toBe(false);
-    expect(provider.getLastSignInFailure()).toBe('failed');
 
     strategy.interactive = fresh();
-    expect(await provider.signInInteractive()).toBe(true);
+    expect(await provider.signInInteractive()).toEqual({ ok: true });
     expect(provider.isAuthenticated()).toBe(true);
-    expect(provider.getLastSignInFailure()).toBeNull();
   });
 
-  it('returns false and reports account_mismatch when the strategy discarded another user (#1656, fail closed)', async () => {
+  it('reports account_mismatch when the strategy discarded another user (#1656, fail closed)', async () => {
     const strategy = new ColdStrategy();
     strategy.interactive = { ...EMPTY, failure: 'account_mismatch' };
     const provider = new SpaarkeAuthProvider(config, strategy);
 
-    expect(await provider.signInInteractive()).toBe(false);
+    expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'account_mismatch' });
 
     expect(provider.isAuthenticated()).toBe(false);
     expect(await provider.getAccessToken()).toBe(''); // acquire() still cold: nothing leaked into the cache
-    expect(provider.getLastSignInFailure()).toBe('account_mismatch');
   });
 
-  it('returns false (never rejects) when the strategy throws', async () => {
+  it('returns failed (never rejects) when the strategy throws', async () => {
     const strategy = new ColdStrategy();
     strategy.acquireInteractive.mockRejectedValueOnce(new Error('boom'));
     const provider = new SpaarkeAuthProvider(config, strategy);
 
-    await expect(provider.signInInteractive()).resolves.toBe(false);
-    expect(provider.getLastSignInFailure()).toBe('failed');
+    await expect(provider.signInInteractive()).resolves.toEqual({ ok: false, failure: 'failed' });
   });
 
   it('does not change acquire(): the silent chain still runs, and a later success is cached as before', async () => {
@@ -143,7 +137,7 @@ describe('SpaarkeAuthProvider.signInInteractive (#4110)', () => {
     const newProvider = new SpaarkeAuthProvider(config, newStrategy);
     oldProvider.supersede(newProvider);
 
-    expect(await oldProvider.signInInteractive()).toBe(true);
+    expect(await oldProvider.signInInteractive()).toEqual({ ok: true });
 
     expect(oldStrategy.acquireInteractive).not.toHaveBeenCalled();
     expect(newStrategy.acquireInteractive).toHaveBeenCalledTimes(1);
@@ -151,8 +145,7 @@ describe('SpaarkeAuthProvider.signInInteractive (#4110)', () => {
 
     newStrategy.interactive = { ...EMPTY, failure: 'account_mismatch' };
     newProvider.clearAllCaches();
-    expect(await oldProvider.signInInteractive()).toBe(false);
-    expect(oldProvider.getLastSignInFailure()).toBe('account_mismatch');
+    expect(await oldProvider.signInInteractive()).toEqual({ ok: false, failure: 'account_mismatch' });
   });
 });
 
@@ -260,8 +253,47 @@ describe('InMemoryCache.acquireInteractive (#4110)', () => {
     await Promise.resolve();
     cache.clearCache();
     release(fresh());
-    await click;
+    const result = await click;
 
     expect(cache.getCachedToken()).toBeNull();
+    // Reporting success would leave the caller signed in to nothing.
+    expect(result).toEqual({ accessToken: '', expiresOn: 0, failure: 'failed' });
+  });
+
+  describe('bounded wait for an in-flight acquisition', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it("answers 'busy' after about 1 s and never opens a popup beside the stuck acquisition", async () => {
+      const strategy = new ColdStrategy();
+      const cache = new InMemoryCache(strategy);
+      heldSilent(strategy); // never released: a probe whose popup stays open
+
+      void cache.acquire();
+      await jest.advanceTimersByTimeAsync(0);
+      const click = cache.acquireInteractive();
+      await jest.advanceTimersByTimeAsync(900);
+      let settled = false;
+      void click.then(() => (settled = true));
+      await jest.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false); // still inside the wait
+
+      await jest.advanceTimersByTimeAsync(200);
+
+      expect(await click).toEqual({ accessToken: '', expiresOn: 0, failure: 'busy' });
+      expect(strategy.acquireInteractive).not.toHaveBeenCalled();
+    });
+
+    it('with nothing in flight starts no timer at all (the popup opens through microtasks only)', async () => {
+      const strategy = new ColdStrategy();
+      const cache = new InMemoryCache(strategy);
+
+      const click = cache.acquireInteractive();
+      for (let i = 0; i < 10; i++) await Promise.resolve(); // microtasks only: the fake clock never advances
+
+      expect(strategy.acquireInteractive).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+      await click;
+    });
   });
 });
