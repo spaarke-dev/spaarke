@@ -2,8 +2,8 @@
 source: |
   https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/Accessibility/AccessibleComponents.mdx
   https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/Accessibility/AccessibleExperiences.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: §1 component-level accessibility (WCAG 2.1, ARIA, tabster, axe-core testing); §2 application-level checklist (landmarks, focus moves, focus traps, high contrast).
 loadWhen: any UI feature with user interaction OR accessibility audit. §2 checklist is the operational lift; §1 is contextual.
 notes: |
