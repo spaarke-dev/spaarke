@@ -307,3 +307,18 @@ Each task is 2-4 h. "I" = intake-r1 agrees the PR before merge; "U" = uac-r2 rev
 | 063m | Notes (`runner-extraction.md`, deviations), CAPABILITY-INDEX rows 34/36 text to the main session, TASK-INDEX, publish size, notices (specialist-legal-agents-r1: 022 can start; intake-r1; mcp-r2) | 2 | 063j (063k if kept) | — |
 
 **First generic run on any environment.** It needs 063e's real owner rule, which uac-r2 must approve (Q-U1). Until then the refusing default ships, and the seam tests register a test-only rule.
+
+## 8. uac-r2 answers (2026-12-11), binding on 063
+
+1. **Ownership of generic durable rows** (job type 7, no service request): each row is a child of the run's subject.
+   - Ownership goes through `RecordOwnershipResolver` as that subject's child, so a secure subject gives the Secure owner team.
+   - If there is no subject, the start is refused BEFORE any run record or row is written, with a visible job failure, never a silent drop. → 063e
+2. **Full scope** for the on-behalf-of user: an app-only principal-access check is NOT enough.
+   - Ask the BFF's unified evaluator, as that user, over the request and every subject document. Its vetoes count: the No Access list, Restricted for flagged-external users, and secure suppressing derived terms.
+   - Full scope needs at least Read on all of them after the vetoes. Anything else, including a fault or timeout, gives status only. → 063f
+3. **Status reach for an intake run** is the readers of the REQUEST only; a subject document alone gives nothing.
+   - Why: a document can be filed or linked beyond its request (#3310: "never more exposed than its request").
+   - Status must not name or reveal the request to someone who can't read it.
+   - This narrows 031's subject-reader rule for runs with TriggerSource Intake. `DecideReadAsync` asks the record check on `sprk_servicerequest`, not the document check. → 063g, with a must-fire test that a document-only reader of an intake run gets the unknown-run answer.
+4. **K-a is fixed in 063:** `isdisabled` is checked at read time, inside the bounded, caught on-behalf-of lookup (a fault counts as None), so a disabled on-behalf-of user gets no full scope. The runner already refuses to start for a disabled user. → 063f
+5. **Reviews:** uac-r2 reviews 063a and 063e–l before each merge, and 063's authorization paths get two passes.
