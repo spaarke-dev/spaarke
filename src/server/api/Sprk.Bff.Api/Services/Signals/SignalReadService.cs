@@ -2127,7 +2127,8 @@ public sealed class SignalReadService
     /// Each returned row's stored witness lines, judged now (<see cref="SignalSuppressionService.WitnessDetailShownOnReadAsync"/>): a
     /// line that carries a <c>text</c> or <c>source</c> keeps them only when the caller's own read returns its witness
     /// (<see cref="WitnessesTheCallerReadsAsync"/>, D-142) AND its witness is in the Signal's own known secure family (D-123);
-    /// otherwise both are removed and the line carries <c>"withheld": true</c> (kind, ref, tier, as-of and clause stay). A fault in
+    /// otherwise both are removed and the line carries <c>"withheld": true</c> (kind, ref, tier, as-of and clause stay). A context line
+    /// (a witness-table ref with no clause) in that case is left out of the response instead, in the order of the rest. A fault in
     /// either judgement withholds every such line (fail closed; the list itself is unchanged). Stored evidence that is not a JSON array
     /// is returned as null: what it holds cannot be judged line by line.
     /// </summary>
@@ -2167,6 +2168,7 @@ public sealed class SignalReadService
         }
 
         var withheld = 0;
+        var dropped = 0;
         var result = new List<VisibleRow>(rows.Count);
         foreach (var row in rows)
         {
@@ -2184,10 +2186,25 @@ public sealed class SignalReadService
 
             var keep = shown is not null && shown.TryGetValue(row.Row.SignalId, out var set) ? set : null;
             var copy = (JsonArray)lines.DeepClone();
-            foreach (var line in copy.OfType<JsonObject>().Where(HasDetail))
+            for (var i = copy.Count - 1; i >= 0; i--)
             {
+                if (copy[i] is not JsonObject line || !HasDetail(line))
+                {
+                    continue;
+                }
+
                 if (keep is not null && RefOf(line) is { } reference && keep.Contains(reference))
                 {
+                    continue;
+                }
+
+                // A context line (a witness row's ref, no clause: the intake approval's documents and clause table) whose detail the
+                // reader cannot see is left out of the response; its bare ref would still name a row the reader may not see. A line
+                // with a clause keeps the withheld shape (D-142).
+                if (IsContextLine(line))
+                {
+                    copy.RemoveAt(i);
+                    dropped++;
                     continue;
                 }
 
@@ -2200,14 +2217,19 @@ public sealed class SignalReadService
             result.Add(row with { Row = row.Row with { EvidenceRefs = copy.ToJsonString() } });
         }
 
-        if (withheld > 0)
+        if (withheld > 0 || dropped > 0)
         {
-            _logger.LogInformation("Signal read: the detail of {Count} witness line(s) is withheld (a witness the caller cannot read, or another or an undetermined secure family; D-142, D-123).", withheld);
+            _logger.LogInformation("Signal read: the detail of {Count} witness line(s) is withheld and {Dropped} context line(s) are left out (a witness the caller cannot read, or another or an undetermined secure family; D-142, D-123).", withheld, dropped);
         }
 
         return result;
 
         static bool HasDetail(JsonObject line) => line["text"] is not null || line["source"] is not null;
+
+        // No clause and a witness-table ref ({table}:{id}). Billing lines (refs that name no witness row) are not context lines.
+        static bool IsContextLine(JsonObject line) =>
+            (line["clause"] is null || (line["clause"] is JsonValue c && c.TryGetValue<string>(out var text) && string.IsNullOrWhiteSpace(text)))
+            && SignalSuppressionService.WitnessOf(RefOf(line)) is not null;
 
         static string? RefOf(JsonObject line) => line["ref"] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     }
