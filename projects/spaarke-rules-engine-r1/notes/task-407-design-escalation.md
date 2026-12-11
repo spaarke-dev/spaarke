@@ -68,3 +68,8 @@ messaging-r4 does not own the spine. `NotificationKind` and `OutboxService` belo
   - `sprk_notificationoutbox` must be writer-only, or a guessed id could silence a notice: `CreatedOnlyByItsWriter` and refused on every generic create and upsert path.
   - **Today it has no `RecordTableRules` entry** (grep: none; `OutboxService.cs:56` names the table). 407a adds the registration, with must-fire tests on the generic create, the chat create tool, the Create Record node and upsert. It also checks how the generic paths treat an unregistered table.
 - **411:** an invalid or unknown `sprk_officetimezone` fails closed for that row: a diagnostic, and no miss. It never falls back to UTC or the server zone. Must-fire test.
+## Outbox forgery check on DEV (2026-12-11, read-only, no identities recorded)
+
+- **Count:** two person-created `sprk_notificationoutbox` rows (of 481), both kind `suggestion`, created 2026-07-23 by one user. One is self-addressed and was dismissed the same day. The other is addressed to another user and was never dismissed or delivered.
+- **Neither can reach anyone now.** Both have `sprk_expiresat` = 2026-07-29, and the inbox read (`OutboxService.GetPendingAsync`, owner + not dismissed + not expired) drops expired rows. There is no other reader (`NotificationsEndpoints` only).
+- **Disposal:** both rows are left untouched; removal is the owner's call. Tracked under #4168.
