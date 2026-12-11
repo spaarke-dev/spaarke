@@ -96,3 +96,9 @@ Outside the change:
 - ISS-008 #4163 bulk send downloads the attachments once per recipient (pre-existing).
 - ISS-009 #4164 MCP send-email tool holds a pre-send attachment read failure as "outcome unknown" (pre-existing).
 - Minor: in the new tests the `GetDocumentAsync` Never check cannot fail (the scope probe throws first); harmless.
+
+## uac-r2 (2026-12-11)
+
+ACCEPTED #4166 at 90b5317a5e after a scoped check: pure reorder; per-document checks and the post-send count increment unchanged;
+a sender-first refusal tells a caller less about the documents. Raised a pre-existing item, filed as ISS-010 #4167 (the daily limit
+is skipped when the sender account cannot be read).

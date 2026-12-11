@@ -228,6 +228,31 @@ Mark the download's own pre-send failures as not sent, or document the conservat
 
 ---
 
+### ISS-010 — Shared-mailbox send proceeds without the daily limit when the sender account cannot be read
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | uac-r2 review of #4166 (task 023) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4167 |
+
+**Description**
+
+A fault reading the sender account logs and sends without the daily limit; the other sender checks refuse on a failed read. Owner to
+decide: refuse (503) or keep and document.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` SendAsync shared-mailbox Step 2b
+
+**Estimated effort**: hours with a test
+**Blockers**: owner decision
+**Related**: task 023, #4166
+
+---
+
 ## In Progress
 
 *None.*
