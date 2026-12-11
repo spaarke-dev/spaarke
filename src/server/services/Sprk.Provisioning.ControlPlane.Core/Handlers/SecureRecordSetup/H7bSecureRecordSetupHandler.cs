@@ -299,7 +299,7 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
                 _ => SecureRecordSetupRejectionCodes.DataverseInvocationFailed,
             };
             return await FailAsync(run, etag, FailureClass.Resumable, code,
-                $"{ex.Message} Every step reads before it writes — resuming re-runs H7b safely.", null, cancellationToken)
+                $"{ex.Message} {ex.ResumeAdvice ?? "Every step reads before it writes — resuming re-runs H7b safely."}", null, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex)

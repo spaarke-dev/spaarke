@@ -13,9 +13,19 @@
 //      platform adds the creator) and read again; a member left stops the step before any role is associated;
 //   2. the role, in the root (Dataverse copies it into every child unit) — then everything outside the file comes off;
 //   3. each declared Read privilege at Basic (AddPrivilegesRole) — then, again, everything outside the file comes off
-//      (AddPrivilegesRole re-injects the SharePoint four; setup guide 5.4);
+//      (AddPrivilegesRole re-injects the SharePoint four; setup guide 5.4). A role that was already there is RE-READ first
+//      (phase 1's read is minutes old by now): anything outside the file, or a declared privilege at another depth, refuses;
+//      after the add only what was absent from that re-read (what the add injected) comes off;
 //   4. LAST: the root role on the team (teamroles_association). In SecureRecordSetupProcedure this is the last write of H7b.
+//      The WHOLE shape (members, team roles, privileges, holders of the root role and every copy) is RE-READ immediately
+//      before it; any gap but the missing association refuses.
 // A role that still holds a privilege outside the file after step 3 is never associated.
+//
+// CONCURRENCY: two H7b runs on one environment race — each can create a team and a role (both memberless, neither
+// associated), and every later run refuses TEAM DUPLICATE / ROLE DUPLICATE until an administrator removes one. Model 1 is
+// one customer per environment, so one run targets an environment at a time; nothing here locks against a second.
+// ROLL-OUT: S31 applies on the next H7b apply run of ANY stamp (ProcedureVersion 18 changes the set hash, so a completed H7b
+// runs again); there is no opt-out. A stamp whose metadata lacks a declared table defers (nothing written).
 //
 // NEVER: strip a member, a privilege or a holder from a team or role that was already there (condition 4) — it refuses.
 // WRONG SHAPES REFUSE BEFORE ANY WRITE (the script's exit 2 list): TEAM PLACE, TEAM DUPLICATE, TEAM TYPE / DEFAULT, TEAM
@@ -38,8 +48,12 @@
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 
-/// <summary>One gap between the environment and the definition. <paramref name="Missing"/>: something H7b creates (never a refusal at the read).</summary>
-internal sealed record ProductContentOwnerFinding(string Code, FailureClass Class, string Text, bool Missing = false);
+/// <summary>
+/// One gap between the environment and the definition. <paramref name="Missing"/>: something H7b creates (never a refusal at
+/// the read). <paramref name="AssociationMissing"/>: the gap is the root role not yet on the team — the one gap the re-read
+/// immediately before the association accepts.
+/// </summary>
+internal sealed record ProductContentOwnerFinding(string Code, FailureClass Class, string Text, bool Missing = false, bool AssociationMissing = false);
 
 /// <summary>The declared privileges resolved from metadata, or why the step is deferred (a declared table is not in metadata).</summary>
 internal sealed record ProductContentOwnerWanted(IReadOnlyList<SecureSetupPrivilege> Privileges, string? DeferredBecause);
@@ -230,7 +244,9 @@ internal static class ProductContentOwnerTeamSetup
             role = roles[0];
         }
 
-        foreach (var other in teamRoles.Where(r => role is null || r.Id != role.Id))
+        // While the role is ambiguous (ROLE DUPLICATE) the team's roles are not judged against it: one of the duplicates may be
+        // the right one, so only the ambiguity is reported (Resumable), never a TEAM ROLE (QuarantineRequired) beside it.
+        foreach (var other in roles.Count > 1 ? [] : teamRoles.Where(r => role is null || r.Id != role.Id))
         {
             findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentTeamHoldsOtherRole, FailureClass.QuarantineRequired,
                 $"TEAM ROLE: '{teamName}' holds another role '{other.Name}' ({other.Id}); it holds only the root '{roleName}'"));
@@ -243,7 +259,8 @@ internal static class ProductContentOwnerTeamSetup
             if (team is not null && teamRoles.All(r => r.Id != role.Id))
             {
                 findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentNotConfigured, FailureClass.Resumable,
-                    $"ROLE NOT ASSIGNED: the root role '{roleName}' ({role.Id}) is not associated to '{teamName}' ({team.Id})", Missing: true));
+                    $"ROLE NOT ASSIGNED: the root role '{roleName}' ({role.Id}) is not associated to '{teamName}' ({team.Id})", Missing: true,
+                    AssociationMissing: true));
             }
 
             // Who holds the root role or ANY business-unit copy of it: no user, and no team but this one (condition 7).
@@ -322,15 +339,74 @@ internal static class ProductContentOwnerTeamSetup
 
     /// <summary>
     /// Writes what is missing, in the order of conditions 3, 6 and 7: the team (and at once the removal of the member the create
-    /// added, read back), the role (then everything outside the file off), the declared privileges at Basic (then everything
-    /// outside the file off again), and LAST the root role on the team. A refusal stops before the association.
-    /// <paramref name="shape"/> is the read before the writes, which refused every wrong shape, so a privilege outside the file
-    /// after this run's own write to the role was put there by that write.
+    /// added, read back), the role (then everything outside the file off), the declared privileges at Basic (then what that
+    /// add injected off), and LAST the root role on the team. A refusal stops before the association.
+    /// <paramref name="shape"/> is phase 1's read, taken before every other H7b write — minutes before these — so it decides
+    /// only what to create: a role that was already there is re-read immediately before its privileges are added (anything
+    /// outside the file refuses; after the add only what was absent from that re-read comes off), and the whole shape is
+    /// re-read immediately before the association (any gap but the missing association refuses; condition 4).
+    /// A Dataverse fault after this run created the team or the role carries <see cref="SecureRecordSetupDataverseException.ResumeAdvice"/>:
+    /// the next run reads them as pre-existing and refuses until an administrator repairs them.
     /// </summary>
     internal static async Task<ProductContentOwnerWritten> WriteAsync(
         ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, ProductContentOwnerRoleDefinition definition,
         ProductContentOwnerWanted wanted, SecureSetupBusinessUnit root, ProductContentOwnerShape shape,
         Func<string, Func<Task>, Task> write, bool dryRun, List<string> actions, CancellationToken ct)
+    {
+        var created = new CreatedHere();
+        try
+        {
+            return await WriteCoreAsync(dv, t, definition, wanted, root, shape, write, dryRun, actions, created, ct).ConfigureAwait(false);
+        }
+        catch (SecureRecordSetupDataverseException ex) when (!dryRun && created.Any && ex.ResumeAdvice is null)
+        {
+            throw new SecureRecordSetupDataverseException(ex.Kind, ex.Message, ex)
+            {
+                ResumeAdvice = InterruptedCreateAdvice(definition, created),
+            };
+        }
+    }
+
+    /// <summary>What this run created (or attempted to: a create whose response was lost may still have created it).</summary>
+    private sealed class CreatedHere
+    {
+        internal bool Team { get; set; }
+
+        internal bool Role { get; set; }
+
+        internal bool Any => Team || Role;
+    }
+
+    /// <summary>
+    /// H2: the resume advice after this run created the team or the role and stopped before S31 finished. No state is kept
+    /// (condition 4 reads them as pre-existing), so the next run refuses what the platform left on them.
+    /// </summary>
+    private static string InterruptedCreateAdvice(ProductContentOwnerRoleDefinition definition, CreatedHere created)
+    {
+        var what = created.Team && created.Role ? $"the team '{definition.TeamName}' and the role '{definition.RoleName}'"
+            : created.Team ? $"the team '{definition.TeamName}'" : $"the role '{definition.RoleName}'";
+        var refusals = new List<string>();
+        if (created.Team)
+        {
+            refusals.Add($"'{SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers}' while the team has a member (the platform adds " +
+                         "the team's creator — it may be L2's own application user; an administrator removes it with Manage Members on the team)");
+        }
+        if (created.Role)
+        {
+            refusals.Add($"'{SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer}' while the role holds a privilege outside " +
+                         "the file (the create injects platform privileges; an administrator sets each to None on the ROOT unit's role, per " +
+                         "the 'Interrupted after the role is created' recovery steps)");
+        }
+        return $"S31: this run created {what} and stopped before it finished. A resume does NOT simply carry on: H7b keeps no record " +
+               $"of what it created, so the next run reads it as already there and refuses (condition 4) — {string.Join("; and ", refusals)}. " +
+               "Run scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -EnvironmentUrl <url> -Verify (read only) to see what is " +
+               "left, repair it, then resume; if nothing is left, the resume finishes S31.";
+    }
+
+    private static async Task<ProductContentOwnerWritten> WriteCoreAsync(
+        ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, ProductContentOwnerRoleDefinition definition,
+        ProductContentOwnerWanted wanted, SecureSetupBusinessUnit root, ProductContentOwnerShape shape,
+        Func<string, Func<Task>, Task> write, bool dryRun, List<string> actions, CreatedHere created, CancellationToken ct)
     {
         var teamName = definition.TeamName;
         var roleName = definition.RoleName;
@@ -340,6 +416,7 @@ internal static class ProductContentOwnerTeamSetup
         var teamId = shape.Team?.Id;
         if (shape.Team is null)
         {
+            created.Team = true;
             await write($"create the Owner team '{teamName}' (teamtype 0, not default) in the root business unit '{root.Name}' ({root.Id}), " +
                         "with no members (S31)",
                 async () => teamId = await dv.CreateOwnerTeamAsync(t, root.Id, teamName, TeamDescription, ct).ConfigureAwait(false))
@@ -350,19 +427,19 @@ internal static class ProductContentOwnerTeamSetup
             }
             else
             {
-                var created = teamId!.Value;
-                var added = await dv.ListTeamMembersAsync(t, created, MemberReadLimit, ct).ConfigureAwait(false);
+                var newTeam = teamId!.Value;
+                var added = await dv.ListTeamMembersAsync(t, newTeam, MemberReadLimit, ct).ConfigureAwait(false);
                 if (added.Count > 0)
                 {
-                    await write($"remove the {added.Count} member(s) the create added to '{teamName}' ({created})",
-                        () => dv.RemoveTeamMembersAsync(t, created, added, ct)).ConfigureAwait(false);
+                    await write($"remove the {added.Count} member(s) the create added to '{teamName}' ({newTeam})",
+                        () => dv.RemoveTeamMembersAsync(t, newTeam, added, ct)).ConfigureAwait(false);
                 }
-                var left = await dv.ListTeamMembersAsync(t, created, MemberReadLimit, ct).ConfigureAwait(false);
+                var left = await dv.ListTeamMembersAsync(t, newTeam, MemberReadLimit, ct).ConfigureAwait(false);
                 if (left.Count > 0)
                 {
                     return new(teamId, shape.Role?.Id, new ProductContentOwnerRefusal(FailureClass.Resumable,
                         SecureRecordSetupRejectionCodes.ProductContentCreatorNotRemoved,
-                        $"'{teamName}' ({created}), created here, still has {Count(left.Count, MemberReadLimit)} member(s) after the " +
+                        $"'{teamName}' ({newTeam}), created here, still has {Count(left.Count, MemberReadLimit)} member(s) after the " +
                         "creator's membership was removed. The role was NOT associated (nothing further was written for S31). An " +
                         "administrator removes the member by hand (Manage Members on the team), then resume; until then H7b refuses " +
                         $"'{SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers}'."));
@@ -375,19 +452,37 @@ internal static class ProductContentOwnerTeamSetup
         var roleCreated = false;
         if (shape.Role is null)
         {
+            created.Role = true;
             await write($"create the role '{roleName}' in the root business unit '{root.Name}' (Dataverse copies it into every child " +
                         "unit; the copies are held by nobody)",
                 async () => roleId = await dv.CreateRoleAsync(t, root.Id, roleName, RoleDescription, ct).ConfigureAwait(false))
                 .ConfigureAwait(false);
             roleCreated = true;
-            await StripOutsideAsync(dv, t, roleName, roleId, wantedIds, "the create injected", write, dryRun, actions, ct).ConfigureAwait(false);
+            await StripOutsideAsync(dv, t, roleName, roleId, wantedIds, null, "the create injected", write, dryRun, actions, ct).ConfigureAwait(false);
         }
 
-        // 3. The declared privileges at Basic. A pre-existing role holding one at another depth was refused at the read; a role
-        // created here holds one at another depth only if the create injected it — it comes off and is added again at Basic.
-        IReadOnlyList<SecureSetupHeldPrivilege> held = roleCreated
-            ? dryRun ? [] : await dv.GetRolePrivilegesAsync(t, roleId!.Value, ct).ConfigureAwait(false)
-            : shape.Held;
+        // 3. The declared privileges at Basic. A role created here holds one at another depth only if the create injected it —
+        // it comes off and is added again at Basic. A role that was already there is RE-READ immediately before the add (phase
+        // 1's read is minutes old): anything outside the file or at another depth refuses (condition 4: never taken off).
+        IReadOnlyList<SecureSetupHeldPrivilege> held;
+        if (roleCreated)
+        {
+            held = dryRun ? [] : await dv.GetRolePrivilegesAsync(t, roleId!.Value, ct).ConfigureAwait(false);
+        }
+        else if (dryRun || wanted.Privileges.All(w => shape.Held.Any(h => h.PrivilegeId == w.Id && IsBasic(h.Depth))))
+        {
+            held = shape.Held;
+        }
+        else
+        {
+            held = await dv.GetRolePrivilegesAsync(t, roleId!.Value, ct).ConfigureAwait(false);
+            if (Refusal(PrivilegeFindings(definition, wanted, held).Where(f => !f.Missing).ToArray(),
+                    $"'{roleName}' ({roleId}), re-read immediately before its declared privileges are added, is not the file: ",
+                    " Nothing was added to the role, nothing was taken off it, and it was NOT associated to the team.") is { } changed)
+            {
+                return new(teamId, roleId, changed);
+            }
+        }
         foreach (var w in wanted.Privileges.Where(w => held.Any(h => h.PrivilegeId == w.Id && !IsBasic(h.Depth))))
         {
             await write($"remove {w.Name} from '{roleName}' (the create injected it at another depth) to add it at Basic",
@@ -398,7 +493,10 @@ internal static class ProductContentOwnerTeamSetup
         {
             await write($"add Read at Basic to '{roleName}' (AddPrivilegesRole): {string.Join(", ", toAdd.Select(p => p.Name))}",
                 () => dv.AddBasicPrivilegesAsync(t, roleId!.Value, root.Id, toAdd, ct)).ConfigureAwait(false);
-            await StripOutsideAsync(dv, t, roleName, roleId, wantedIds, "AddPrivilegesRole re-injected", write, dryRun, actions, ct).ConfigureAwait(false);
+            // A role created here: everything outside the file. A role that was already there: only what was absent from the
+            // read just taken — what this add injected.
+            await StripOutsideAsync(dv, t, roleName, roleId, wantedIds, roleCreated ? null : held.Select(h => h.PrivilegeId).ToHashSet(),
+                "AddPrivilegesRole re-injected", write, dryRun, actions, ct).ConfigureAwait(false);
         }
 
         // Before the association: the role holds nothing outside the file (a removal not yet visible stops here, never associated).
@@ -416,12 +514,30 @@ internal static class ProductContentOwnerTeamSetup
             }
         }
 
-        // 4. LAST: the root role on the team (condition 7).
+        // 4. LAST: the root role on the team (condition 7) — only after the WHOLE shape is re-read: a member, another role, a
+        // privilege or a holder that appeared since phase 1 (or since this run's own writes) refuses; nothing is associated.
         if (shape.Team is null || shape.Role is null || shape.TeamRoles.All(r => r.Id != shape.Role.Id))
         {
-            await write($"associate the root role '{roleName}' ({roleId?.ToString() ?? "new"}) to '{teamName}' " +
-                        $"({teamId?.ToString() ?? "new"}) — the last write",
-                () => dv.AssociateTeamRoleAsync(t, teamId!.Value, roleId!.Value, ct)).ConfigureAwait(false);
+            var associate = $"associate the root role '{roleName}' ({roleId?.ToString() ?? "new"}) to '{teamName}' " +
+                            $"({teamId?.ToString() ?? "new"}) — the last write";
+            if (dryRun)
+            {
+                await write(associate, () => dv.AssociateTeamRoleAsync(t, teamId!.Value, roleId!.Value, ct)).ConfigureAwait(false);
+                return new(teamId, roleId, null);
+            }
+
+            var now = await ReadShapeAsync(dv, t, definition, wanted, root, ct).ConfigureAwait(false);
+            var gaps = now.Findings.Where(f => !f.AssociationMissing).Concat(IdFindings(now, teamId, roleId, teamName, roleName)).ToArray();
+            if (Refusal(gaps, "The re-read immediately before the association is not the codified product content owner state: ",
+                    " The role was NOT associated to the team." + (created.Any ? " " + InterruptedCreateAdvice(definition, created) : string.Empty))
+                is { } refusal)
+            {
+                return new(teamId, roleId, refusal);
+            }
+            if (now.Findings.Any(f => f.AssociationMissing))
+            {
+                await write(associate, () => dv.AssociateTeamRoleAsync(t, teamId!.Value, roleId!.Value, ct)).ConfigureAwait(false);
+            }
         }
 
         return new(teamId, roleId, null);
@@ -432,19 +548,23 @@ internal static class ProductContentOwnerTeamSetup
     /// Null when the environment is in the codified state.
     /// </summary>
     internal static ProductContentOwnerRefusal? Verify(ProductContentOwnerShape after, ProductContentOwnerWritten written, string teamName, string roleName)
+        => Refusal(after.Findings.Concat(IdFindings(after, written.TeamId, written.RoleId, teamName, roleName)).ToArray(),
+            "The re-read after the writes is not the codified product content owner state: ", string.Empty);
+
+    /// <summary>The team and role found are not the ones H7b read or created (null = none known yet).</summary>
+    private static IEnumerable<ProductContentOwnerFinding> IdFindings(
+        ProductContentOwnerShape after, Guid? teamId, Guid? roleId, string teamName, string roleName)
     {
-        var findings = after.Findings.ToList();
-        if (after.Team is not null && written.TeamId is { } teamId && after.Team.Id != teamId)
+        if (after.Team is not null && teamId is { } expectedTeam && after.Team.Id != expectedTeam)
         {
-            findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentTeamAmbiguous, FailureClass.Resumable,
-                $"'{teamName}' found after the writes is {after.Team.Id}, not the team H7b read or created ({teamId})"));
+            yield return new(SecureRecordSetupRejectionCodes.ProductContentTeamAmbiguous, FailureClass.Resumable,
+                $"'{teamName}' found is {after.Team.Id}, not the team H7b read or created ({expectedTeam})");
         }
-        if (after.Role is not null && written.RoleId is { } roleId && after.Role.Id != roleId)
+        if (after.Role is not null && roleId is { } expectedRole && after.Role.Id != expectedRole)
         {
-            findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentRoleAmbiguous, FailureClass.Resumable,
-                $"'{roleName}' found after the writes is {after.Role.Id}, not the role H7b read or created ({roleId})"));
+            yield return new(SecureRecordSetupRejectionCodes.ProductContentRoleAmbiguous, FailureClass.Resumable,
+                $"'{roleName}' found is {after.Role.Id}, not the role H7b read or created ({expectedRole})");
         }
-        return Refusal(findings, "The re-read after the writes is not the codified product content owner state: ", string.Empty);
     }
 
     /// <summary>The verified result for the gate evidence.</summary>
@@ -455,9 +575,13 @@ internal static class ProductContentOwnerTeamSetup
     /// <summary>The deferred result for the gate evidence.</summary>
     internal static ProductContentOwnerSetupResult DeferredResult(string because) => new(Deferred, null, null, 0, [], because);
 
+    /// <summary>
+    /// Removes every privilege outside the file, except those in <paramref name="keep"/> (null = none kept): for a role that was
+    /// already there, the privileges its re-read held before this run's add, so only what the add injected comes off.
+    /// </summary>
     private static async Task StripOutsideAsync(
-        ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, string roleName, Guid? roleId, HashSet<Guid> wantedIds, string cause,
-        Func<string, Func<Task>, Task> write, bool dryRun, List<string> actions, CancellationToken ct)
+        ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, string roleName, Guid? roleId, HashSet<Guid> wantedIds,
+        HashSet<Guid>? keep, string cause, Func<string, Func<Task>, Task> write, bool dryRun, List<string> actions, CancellationToken ct)
     {
         if (dryRun)
         {
@@ -465,7 +589,7 @@ internal static class ProductContentOwnerTeamSetup
             return;
         }
         var now = await dv.GetRolePrivilegesAsync(t, roleId!.Value, ct).ConfigureAwait(false);
-        foreach (var outside in now.Where(h => !wantedIds.Contains(h.PrivilegeId)).ToArray())
+        foreach (var outside in now.Where(h => !wantedIds.Contains(h.PrivilegeId) && keep?.Contains(h.PrivilegeId) != true).ToArray())
         {
             await write($"remove {outside.Name ?? outside.PrivilegeId.ToString()} ({outside.Depth}) from '{roleName}' — {cause} it, outside the file",
                 () => dv.RemovePrivilegeAsync(t, roleId.Value, outside.PrivilegeId, ct)).ConfigureAwait(false);

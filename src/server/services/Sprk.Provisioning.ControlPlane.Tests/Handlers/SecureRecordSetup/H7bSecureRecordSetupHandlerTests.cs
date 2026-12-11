@@ -809,6 +809,55 @@ public sealed class H7bSecureRecordSetupHandlerTests
         failure.Class.Should().Be(FailureClass.Resumable);
     }
 
+    public static TheoryData<string, string> S31FaultsAfterACreate() => new()
+    {
+        // the team was created and its creator's removal faulted: the next run refuses the member (team_has_members)
+        { "RemoveTeamMembers", SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers },
+        // the role create's response was lost (the role may exist with the privileges the create injected)
+        { "CreateRole", SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer },
+    };
+
+    [Theory]
+    [MemberData(nameof(S31FaultsAfterACreate))]
+    public async Task S31_AFaultAfterThisRunCreatedTheTeamOrRole_SaysTheNextRunRefusesUntilAnAdministratorRepairsIt(string faulting, string nextRunCode)
+    {
+        // H2: "resuming re-runs H7b safely" is not true here — the resume refuses (condition 4) until an administrator acts.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var pcTeam = dv.Teams.Single(t => t.Name == FakeSecureRecordSetupDataverse.ProductContentTeamName).Id;
+        dv.Teams.RemoveAll(t => t.Id == pcTeam);
+        dv.TeamMembers.Remove(pcTeam);
+        dv.TeamRoles.Remove(pcTeam);
+        dv.Roles.RemoveAll(r => r.Name == FakeSecureRecordSetupDataverse.ProductContentRoleName);
+        dv.CreateOwnerTeamAddsMember = dv.BffAppUser;
+        dv.Fault = member => member == faulting
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{member} returned 503 ServiceUnavailable.")
+            : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.DataverseInvocationFailed);
+        failure.Diagnostic.Should().Contain($"{faulting} returned 503").And.Contain(nextRunCode).And.Contain("application user")
+            .And.NotContain("re-runs H7b safely");
+    }
+
+    [Fact]
+    public async Task AFaultBeforeS31CreatesAnything_StillSaysResumingIsSafe()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        dv.Fault = member => member == nameof(ISecureRecordSetupDataverse.ProbeNoAccessEntryAsync)
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "boom")
+            : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.Diagnostic.Should().Contain("resuming re-runs H7b safely")
+            .And.NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers);
+    }
+
     [Fact]
     public async Task InviteCodeHashReadFault_FailsResumable_NotSuccess()
     {

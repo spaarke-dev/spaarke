@@ -227,14 +227,28 @@ public sealed class ProductContentOwnerTeamSetupTests
     }
 
     [Fact]
+    public async Task APreExistingTeamAndRoleThatAreNotAssociated_AreAssociatedWithExactlyOneWrite()
+    {
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, roleId) = dv.AddProductContentOwnerSetup();
+        dv.TeamRoles[teamId].Clear();
+
+        var applied = Applied(await RunAsync(dv));
+
+        dv.Writes.Should().Equal($"AssociateTeamRole {teamId} {roleId}");
+        dv.TeamRoles[teamId].Should().Equal(roleId);
+        applied.State.ProductContentOwners!.Status.Should().Be("Configured");
+    }
+
+    [Fact]
     public async Task AStampWithoutSprkRuleset_CreatesNoProductContentTeamOrRole()
     {
-        // sprk_ruleset is in the Secure Record Owners set too: S5 refuses such a stamp before S31 reads anything. Whatever
-        // the outcome, nothing of S31 is created.
+        // sprk_ruleset is in the Secure Record Owners set too: S5 refuses such a stamp (privilege_name_mismatch, Resumable)
+        // before S31 reads anything, so nothing of S31 is created.
         var dv = await ConfiguredEnvAsync();
         dv.TableReadPrivileges.Remove("sprk_ruleset");
 
-        await RunAsync(dv);
+        Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.PrivilegeNameMismatch, FailureClass.Resumable);
 
         dv.Writes.Should().BeEmpty();
         dv.Teams.Should().NotContain(t => t.Name == TeamName);
@@ -372,6 +386,19 @@ public sealed class ProductContentOwnerTeamSetupTests
 
         RefusedBeforeAnyWrite(dv, await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentRoleAmbiguous, FailureClass.Resumable)
             .Diagnostic.Should().Contain("ROLE DUPLICATE");
+    }
+
+    [Fact]
+    public async Task TwoRolesOfTheNameInTheRoot_OneOnTheTeam_RefuseAsAmbiguousOnly_NotAsATeamRole()
+    {
+        // While the role is ambiguous the team's roles are not judged against it: the team's correct root role is not a
+        // TEAM ROLE (QuarantineRequired), only the duplicate is reported (Resumable).
+        var dv = await ConfiguredEnvAsync();
+        dv.AddProductContentOwnerSetup();
+        dv.AddRole(dv.RootUnitId, RoleName);
+
+        RefusedBeforeAnyWrite(dv, await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentRoleAmbiguous, FailureClass.Resumable)
+            .Diagnostic.Should().Contain("ROLE DUPLICATE").And.NotContain("TEAM ROLE");
     }
 
     [Fact]
@@ -515,5 +542,95 @@ public sealed class ProductContentOwnerTeamSetupTests
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentRoleWrongHolder, FailureClass.QuarantineRequired);
 
         refused.Diagnostic.Should().Contain("re-read after the writes").And.NotContain(intruder.ToString());
+    }
+
+    // ------------------------------------------------------------ must-fire: a change between the phase-1 read and S31's writes
+
+    [Fact]
+    public async Task AMemberAddedToAPreExistingTeamDuringAnEarlierH7bWrite_IsRefusedBeforeTheAssociation_AndNeverRemoved()
+    {
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, _) = dv.AddProductContentOwnerSetup();
+        dv.TeamRoles[teamId].Clear();   // only the association is missing
+        var member = dv.AddUser(dv.RootUnitId, isApplicationUser: false);
+        OnAnEarlierH7bWrite(dv, () => dv.TeamMembers[teamId].Add(member));
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers, FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain("TEAM MEMBERS").And.Contain("NOT associated");
+        NamesNoUser(dv, refused.Diagnostic);
+        dv.Writes.Should().NotContain(x => x.StartsWith("AssociateTeamRole", StringComparison.Ordinal), "condition 7: never associated");
+        dv.Writes.Should().NotContain(x => x.StartsWith("RemoveTeamMembers", StringComparison.Ordinal), "condition 4: never removed");
+        dv.TeamMembers[teamId].Should().Equal(member);
+        dv.TeamRoles[teamId].Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AUserGivenThePreExistingRoleDuringAnEarlierH7bWrite_WhenOnlyTheTeamIsCreated_IsRefusedBeforeTheAssociation()
+    {
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, roleId) = dv.AddProductContentOwnerSetup();
+        dv.Teams.RemoveAll(t => t.Id == teamId);
+        dv.TeamMembers.Remove(teamId);
+        dv.TeamRoles.Remove(teamId);
+        var intruder = dv.AddUser(dv.CustomerUnitId, isApplicationUser: false);
+        OnAnEarlierH7bWrite(dv, () => dv.UserRoles[intruder] = [roleId]);
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentRoleWrongHolder, FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain("ROLE HELD BY USER").And.Contain("NOT associated").And.NotContain(intruder.ToString());
+        dv.Writes.Should().Contain($"CreateOwnerTeam {TeamName}");
+        dv.Writes.Should().NotContain(x => x.StartsWith("AssociateTeamRole", StringComparison.Ordinal), "condition 7: never associated");
+        dv.UserRoles[intruder].Should().Equal(roleId);
+    }
+
+    [Fact]
+    public async Task APrivilegeAddedToAPreExistingRoleDuringAnEarlierH7bWrite_IsRefusedBeforeTheAdd_AndNeverStripped()
+    {
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, roleId) = dv.AddProductContentOwnerSetup();
+        dv.RolePrivileges[roleId].Remove(dv.StoredFileReadPrivilegeId);   // S31 would add it
+        var adminAdded = Guid.NewGuid();
+        OnAnEarlierH7bWrite(dv, () => dv.RolePrivileges[roleId][adminAdded] = ("prvReadAccount", "Basic"));
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer, FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain("PRIVILEGE OUTSIDE THE FILE: 'Product Content Owner' holds prvReadAccount at Basic");
+        dv.RolePrivileges[roleId].Should().ContainKey(adminAdded, "condition 4: a privilege on a role that was already there is never stripped");
+        dv.Writes.Should().NotContain(x => x.StartsWith("AddBasicPrivileges", StringComparison.Ordinal)
+                                            || x.StartsWith("RemovePrivilege", StringComparison.Ordinal)
+                                            || x.StartsWith("AssociateTeamRole", StringComparison.Ordinal));
+        dv.TeamRoles[teamId].Should().Equal(roleId);
+    }
+
+    [Fact]
+    public async Task S31sOwnPrivilegeAddThatDoesNotShow_IsRefusedResumableAtTheReRead_AndNeverAssociated()
+    {
+        var dv = await ConfiguredEnvAsync();
+        dv.AddPrivilegesIsIgnored = true;
+
+        var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentNotConfigured, FailureClass.Resumable);
+
+        refused.Diagnostic.Should().Contain("re-read immediately before the association").And.Contain("PRIVILEGE MISSING")
+            .And.Contain("NOT associated").And.Contain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers);
+        dv.Writes.Should().NotContain(x => x.StartsWith("AssociateTeamRole", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Makes an H7b step before S31 write (S11: the customer unit's default team back into the reader profile) and runs
+    /// <paramref name="change"/> right after that write — between S31's phase-1 read and its own writes.
+    /// </summary>
+    private static void OnAnEarlierH7bWrite(FakeSecureRecordSetupDataverse dv, Action change)
+    {
+        dv.ProfileTeams[dv.ReaderProfileId].Remove(dv.CustomerDefaultTeamId).Should().BeTrue("the configured reader profile holds that team");
+        var done = false;
+        dv.OnWrite = write =>
+        {
+            if (!done && write.StartsWith("AssociateProfileTeam ", StringComparison.Ordinal))
+            {
+                done = true;
+                change();
+            }
+        };
     }
 }
