@@ -84,6 +84,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 406 | `CreateFamilyMembers` and `CreateRecord` via IP family wizard | 1 | 🔲 [open] | 405 | gated | true | opus / high | FULL | bff-api | FR-18 | **blocked**: IP 034, 036, 037 merged (U-08) |
 | 407 | `Notify` and `Email`-draft outcomes | 1 | 🔲 [open] | 402 | W10a | true | sonnet / high | FULL | bff-api | FR-18 | startable after 402 |
 | 408 | Interactive preview and commit endpoints | 1 | 🔲 [open] | 400, 403 | W11a | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-16 | startable after deps |
+| 408b | Action-to-right lock on sprk_event, then commit from the stored right | 1 | 🔲 [open] | 408 | W11d | true | opus / high | FULL | bff-api, auth, dataverse, testing | 408 review F1; uac-r2 (2026-12-11) | part A running; part B after IP merge |
 | 409 | Closure endpoints: quick, bulk quick, confirm | 1 | 🔲 [open] | 401, 403 | W11b | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-19, FR-23 | startable after deps |
 | 410 | Decision closures on the Decide lane (PCT national phase, pay-or-abandon) | 1 | 🔲 [open] | 405, 406, 409 | gated | true | opus / high | FULL | bff-api | FR-19, FR-23 | **blocked**: IP 064; ownership split with IP (see brief) |
 | 411 | Miss sweep | 1 | 🔲 [open] | 403 | W11b | true | sonnet / high | FULL | bff-api, job | FR-21 | startable after 403 |
@@ -94,7 +95,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 416 | Docket build II: reconciliation diff and bulk apply | 1 | 🔲 [open] | 415, 417 | gated | true | opus / high | FULL | bff-api, job, dataverse | FR-23, FR-25 | **blocked**: WP-7 merged (U-07); onboarding 014/015/016 on master |
 | 417 | Bulk-entry contribution: `EngineRun` principal, parity corpus rows, MigrationGuard kind | 1 | 🔲 [open] | 300, 305 | gated | true | sonnet / xhigh | FULL | bff-api, dataverse, testing | FR-25 | **blocked**: onboarding 015 + 016 on master |
 | 418 | Administrator settings service and admin endpoints | 1 | 🔲 [open] | 303, 402 | W10b | true | opus / high | FULL | bff-api, endpoints, auth | FR-26, NFR-12 | startable after deps |
-| 419 | Provenance and reporting-by-version endpoints | 1 | 🔲 [open] | 112, 403 | W11a | true | sonnet / high | FULL | bff-api, endpoints | FR-27 | startable after deps |
+| 419 | Provenance and reporting-by-version endpoints | 1 | ✅ [done] | 112, 403 | W11a | true | sonnet / high | FULL | bff-api, endpoints | FR-27 | startable after deps |
 | 420 | Timeline endpoint (projected on read) | 1 | 🔲 [open] | 114, 400, 418 | W11a | true | sonnet / high | FULL | bff-api, endpoints | FR-20, FR-37 | startable after deps |
 | 421 | Rule-defined Event task assignment (Assigned To / 1 / 2 from role fields) | 1 | 🔲 [open] | 404, 418 | W11c | false | opus / high | FULL | bff-api, settings, testing | owner 2026-12-10 | uac-r2 design review first (external assignees) |
 | 422 | Held field change accept endpoint (uac-r2 K1) | 1 | 🔲 [open] | 404 | W11d | true | opus / high | FULL | bff-api, auth, endpoints, testing | uac-r2 K1 (2026-12-11) | diff to uac-r2 before merge |
