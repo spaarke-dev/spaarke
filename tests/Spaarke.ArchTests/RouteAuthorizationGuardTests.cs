@@ -6884,7 +6884,7 @@ public partial class RouteAuthorizationGuardTests
             @"AuthorizeCallerTablePrivilegeAsync\s*\(\s*context\s*,\s*next\s*,\s*SharePlaybookPrivilege\s*\)",
             "AuthorizeRecordRightsAsync(context, next, GetCallerRecordAccessAsync)"),
         "AddEndpointFilter(RequireInternalCallerAsync)" => Regex.Replace(raw,
-            @"(http\.Items\[HeldChangeAcceptorItemKey\]\s*=\s*systemUserId\s*;\s*)",
+            @"(http\.Items\[InternalCallerItemKey\]\s*=\s*systemUserId\s*;\s*)",
             "$1var rights = await http.RequestServices.GetRequiredService<CallerRecordAccessProbe>().GetCallerRightsAsync(token, set, id, ct);\n        "),
         _ => raw + "\ninternal sealed class SeededDecision { private readonly CallerRecordAccessProbe _probe = null!; "
                  + "private readonly AuthorizationService _authorizationService = null!; void M() { _ = RetrievePrincipalAccess; } }",

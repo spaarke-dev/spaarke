@@ -28,6 +28,13 @@ internal enum EngineRunKind
     /// (<see cref="EngineEventUpdate.AcceptedBy"/> is required), recorded as an override in the field's provenance.
     /// </summary>
     HeldChangeAccept = 5,
+
+    /// <summary>
+    /// A person closing a Task (task 409a, design D1): the run id is <c>ClosureRunId.For</c>(Task, outcome), and the write is the person's
+    /// (<see cref="EngineEventUpdate.ClosedBy"/> is required). Only <see cref="EngineEventWriter.CloseAsync"/> takes this route;
+    /// <see cref="EngineEventWriter.UpdateAsync"/> refuses it.
+    /// </summary>
+    Closure = 6,
 }
 
 /// <summary>
@@ -125,6 +132,38 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// reads, the same read the conditional update is bound to, so a newer value is never overwritten by an older proposal (task 404 review F1).
     /// </summary>
     public DateOnly? RaisedOver { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only (task 409a, D1): the <c>sprk_completionoutcome</c> choice value the close records
+    /// (<c>CompletionOutcomeChoice</c>). Refused on any other route.
+    /// </summary>
+    public int? CompletionOutcome { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only: the status the close moves the row to, which must be
+    /// <see cref="EngineEventWriter.ClosureStatusFor"/> of <see cref="CompletionOutcome"/> (Completed, or Closed for every other outcome). Built
+    /// by its one owner, <see cref="EventStateColumns.AddStatus"/>, with its statecode. Refused on any other route.
+    /// </summary>
+    public int? StatusCode { get; init; }
+
+    /// <summary><see cref="EngineRunKind.Closure"/> only: the completion date, given exactly when <see cref="StatusCode"/> is Completed.</summary>
+    public DateOnly? CompletedDate { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only, and required there: the person (system user id) closing the Task, recorded in the outcome's
+    /// field provenance (no closed-by column, D1).
+    /// </summary>
+    public Guid? ClosedBy { get; init; }
+
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only, and required there: the date of the close for every outcome (uac-r2 409a pass 2 F1), recorded in the
+    /// outcome's field provenance so a repeat close reads it back. With Completed it equals <see cref="CompletedDate"/>.
+    /// </summary>
+    public DateOnly? ClosedOn { get; init; }
+
+    /// <summary>Whether this update names any closure member (those are <see cref="EngineEventWriter.CloseAsync"/>'s alone).</summary>
+    internal bool NamesClosure =>
+        CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null || ClosedOn is not null;
 
     /// <summary>The allow-listed fields this update asks to change, in a fixed order (column, proposed value).</summary>
     internal IEnumerable<(string Column, DateOnly Value)> Fields()
@@ -231,6 +270,18 @@ internal sealed class EngineEventWriter
     /// <summary>Task 413a-1: an acceptance named an expected value; it has its raised-over value instead. Refused, nothing written.</summary>
     internal const string ExpectedOnAcceptCode = "engine_write.expected_on_accept";
 
+    /// <summary>Task 409a: a close reached <see cref="UpdateAsync"/>, or a field update reached <see cref="CloseAsync"/>. Refused, nothing written.</summary>
+    internal const string CloseRouteCode = "engine_write.close_route";
+
+    /// <summary>Task 409a: a close is malformed (no person, no outcome, a status that is not the outcome's, a date with a non-Completed status, a repeated row). Refused, nothing written.</summary>
+    internal const string CloseShapeCode = "engine_write.close_shape";
+
+    /// <summary>Task 409a: a row the close names is not open work (<see cref="EventStatusCode.IsOpenWork"/>) in the read the write is bound to. Refused, nothing written.</summary>
+    internal const string NotOpenCode = "engine_write.not_open";
+
+    /// <summary>Task 409a (uac-r2 pass 2 F1): the form of <see cref="Outcomes.Fields.FieldProvenanceEntry.ClosedOn"/>.</summary>
+    internal const string ClosedOnFormat = "yyyy-MM-dd";
+
     private const string VersionNumberColumn = "versionnumber";
 
     private readonly IGenericEntityService _dataverse;
@@ -275,6 +326,10 @@ internal sealed class EngineEventWriter
 
         if (update.EventId == Guid.Empty)
             return EngineEventWriteResult.Refused(InvalidEventCode);
+
+        // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update.
+        if (route.Kind == EngineRunKind.Closure || update.NamesClosure)
+            return EngineEventWriteResult.Refused(CloseRouteCode);
 
         // Task 404: only an acceptance writes as a person, and it must name that person.
         if ((route.Kind == EngineRunKind.HeldChangeAccept) != (update.AcceptedBy is { } person && person != Guid.Empty))
@@ -423,6 +478,189 @@ internal sealed class EngineEventWriter
         {
             HeldCurrentValues = heldValues,
         };
+    }
+
+    /// <summary>
+    /// Task 409a (D1 status mapping): the status a close with <paramref name="completionOutcomeChoice"/> moves the row to. Completed is
+    /// <see cref="EventStatusCode.Completed"/> (with <c>sprk_completeddate</c>); every other outcome, Closed by block included, is
+    /// <see cref="EventStatusCode.Closed"/> with no completed date: the precise outcome stays in <c>sprk_completionoutcome</c>.
+    /// </summary>
+    internal static int ClosureStatusFor(int completionOutcomeChoice) =>
+        completionOutcomeChoice == Outcomes.Events.CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Completed)
+            ? EventStatusCode.Completed
+            : EventStatusCode.Closed;
+
+    /// <summary>Every <c>sprk_completionoutcome</c> value a close may write: the catalog outcomes and Closed by block.</summary>
+    private static readonly IReadOnlySet<int> CloseOutcomeChoices = Enum.GetValues<Spaarke.Rules.Model.ContentCompletionOutcome>()
+        .Select(Outcomes.Events.CompletionOutcomeChoice.Of)
+        .Append(Outcomes.Events.CompletionOutcomeChoice.ClosedByBlock)
+        .ToHashSet();
+
+    /// <summary>
+    /// Task 409a (design D1, decision 3): closes <paramref name="closes"/> (the person's Task first, then the <c>firstCompletes</c> siblings it
+    /// closes by block) in ONE all-or-nothing conditional write (<see cref="IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync"/>). Each row
+    /// gets its outcome (<c>sprk_completionoutcome</c>), its status triple built by the owner (<see cref="EventStateColumns.AddStatus"/>,
+    /// translated into SDK values; #3933's owner unchanged), the close's run id (<c>sprk_runid</c> only: no rule stamp, as an acceptance) and the
+    /// closing person in the outcome's field provenance.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.Closure"/>
+    /// route, else <see cref="RouteUnknownCode"/>; (2) every close names one distinct row, a person, a valid outcome and the outcome's own status
+    /// (<see cref="ClosureStatusFor"/>), a completed date exactly with Completed, and no field member, else <see cref="CloseShapeCode"/>; (3) each
+    /// stamp is complete, else <see cref="StampIncompleteCode"/>; (4) each row is read app-only with its row version: absent is
+    /// <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine Task is <see cref="NotEngineEventCode"/>, another rule key is
+    /// <see cref="RuleKeyMismatchCode"/>, not open work is <see cref="NotOpenCode"/>; (5) one conditional write of every row, applied only while
+    /// every row is at the version read: a change in between is <see cref="EngineEventWriteOutcome.Conflict"/>, a row deleted in between is
+    /// <see cref="EngineEventWriteOutcome.NotFound"/>, and either way NO row is written.</para>
+    /// </remarks>
+    internal async Task<EngineEventWriteResult> CloseAsync(EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(closes);
+
+        if (route is null || !route.IsKnown || route.Kind != EngineRunKind.Closure)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a close with no known closure route.");
+            return EngineEventWriteResult.Refused(route is { IsKnown: true } ? CloseRouteCode : RouteUnknownCode);
+        }
+
+        if (closes.Count == 0 || closes.Any(c => c is null || !IsCloseShape(c)) || closes.Select(c => c.EventId).Distinct().Count() != closes.Count)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a malformed close: run {RunId}.", route.RunId);
+            return EngineEventWriteResult.Refused(CloseShapeCode);
+        }
+
+        if (closes.Any(c => c.Stamp is null || c.Stamp.Problem() is not null))
+            return EngineEventWriteResult.Refused(StampIncompleteCode);
+
+        var updates = new List<(Guid id, Dictionary<string, object> fields, long rowVersion)>(closes.Count);
+        foreach (var close in closes)
+        {
+            var row = await ReadForCloseAsync(close.EventId, ct).ConfigureAwait(false);
+            if (row is null)
+                return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+
+            if (!EngineEventColumns.IsEngineStamped(row))
+            {
+                _logger.LogWarning("[RULES-WRITE] Refused a close of an event that is not an engine Task: event {EventId}, run {RunId}.", close.EventId, route.RunId);
+                return EngineEventWriteResult.Refused(NotEngineEventCode);
+            }
+
+            if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), close.Stamp.RuleKey, StringComparison.Ordinal))
+                return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
+
+            if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value is not { } status || !EventStatusCode.IsOpenWork(status))
+            {
+                _logger.LogInformation("[RULES-WRITE] Refused a close of an event that is not open work: event {EventId}, run {RunId}.", close.EventId, route.RunId);
+                return EngineEventWriteResult.Refused(NotOpenCode);
+            }
+
+            if (!TryRowVersion(row, out var version))
+                return EngineEventWriteResult.Refused(RowVersionUnknownCode);
+
+            var fields = new Dictionary<string, object>(StringComparer.Ordinal);
+            AddStatus(fields, close.StatusCode!.Value, close.CompletedDate);
+            var outcome = close.CompletionOutcome!.Value;
+            fields[EngineEventColumns.CompletionOutcome] = new OptionSetValue(outcome);
+            fields[EngineEventColumns.RunId] = route.RunId.ToString("D");
+            fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(
+                row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance),
+                [(EngineEventColumns.CompletionOutcome,
+                  Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Human, outcome, route.RunId) with
+                  {
+                      ClosedBy = close.ClosedBy!.Value.ToString("D"),
+                      ClosedOn = close.ClosedOn!.Value.ToString(ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
+                  })]);
+            updates.Add((close.EventId, fields, version));
+        }
+
+        try
+        {
+            await _dataverse.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, updates, ct).ConfigureAwait(false);
+        }
+        catch (DBConcurrencyException)
+        {
+            _logger.LogInformation("[RULES-WRITE] A row changed between the read and the close; nothing written: run {RunId}, {Count} row(s).", route.RunId, updates.Count);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && DataverseServiceClientImpl.IsRecordNotFound(ex))
+        {
+            _logger.LogInformation("[RULES-WRITE] A row was deleted between the read and the close; nothing written: run {RunId}.", route.RunId);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+        }
+
+        _logger.LogInformation("[RULES-WRITE] Close applied: run {RunId}, {Count} row(s).", route.RunId, updates.Count);
+        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, updates[0].fields.Keys.Order(StringComparer.Ordinal).ToList(), []);
+    }
+
+    /// <summary>Task 409a: a close names a person, a valid outcome with its own status, a date exactly with Completed, and no field member.</summary>
+    private static bool IsCloseShape(EngineEventUpdate close) =>
+        close.EventId != Guid.Empty
+        && close.ClosedBy is { } person && person != Guid.Empty
+        && close.CompletionOutcome is { } outcome && CloseOutcomeChoices.Contains(outcome)
+        && close.StatusCode == ClosureStatusFor(outcome)
+        && (close.CompletedDate is not null) == (close.StatusCode == EventStatusCode.Completed)
+        && close.ClosedOn is { } closedOn && (close.CompletedDate is null || close.CompletedDate == closedOn)
+        && close.FinalDueDate is null && close.BaseDate is null && close.DueDate is null
+        && close.ExpectedCurrent is null && close.AcceptedBy is null && close.RaisedOver is null;
+
+    /// <summary>The row version as a number (the bulk conditional write's form), from the SDK row version or <c>versionnumber</c>.</summary>
+    private static bool TryRowVersion(Entity row, out long version)
+    {
+        if (row.RowVersion is { } text && long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out version))
+            return true;
+        if (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number)
+        {
+            version = number;
+            return true;
+        }
+
+        version = 0;
+        return false;
+    }
+
+    /// <summary>The row a close checks, with its status and provenance; <see langword="null"/> when it does not exist.</summary>
+    private async Task<Entity?> ReadForCloseAsync(Guid eventId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(
+                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
+                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome,
+                EventStateColumns.StatusCode, EventStateColumns.StateCode, VersionNumberColumn),
+            TopCount = 1,
+            NoLock = false,
+        };
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);
+        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Task 409a (D1, Q-404-2's "SDK form of AddStatus"): the status triple, built by its one owner (<see cref="EventStateColumns.AddStatus"/>,
+    /// #3933) and translated from its Web API shapes into the SDK values this conditional write sends: the status and state as option values,
+    /// the completed date's <c>yyyy-MM-dd</c> into a calendar date. A column the owner adds that is not translated here fails the close (fail
+    /// closed). This translation is a reviewed baseline site of the #3933 guard in this file (<c>EventStateWriteOwnerGuardTests</c>).
+    /// </summary>
+    private static void AddStatus(Dictionary<string, object> fields, int statusCode, DateOnly? completedDate)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
+        EventStateColumns.AddStatus(body, statusCode, completedDate);
+        foreach (var (column, value) in body)
+        {
+            switch (column)
+            {
+                case EventStateColumns.StatusCode when value is int status:
+                    fields[EventStateColumns.StatusCode] = new OptionSetValue(status);
+                    break;
+                case EventStateColumns.StateCode when value is int state:
+                    fields[EventStateColumns.StateCode] = new OptionSetValue(state);
+                    break;
+                case EventStateColumns.CompletedDate when value is string text:
+                    fields[EventStateColumns.CompletedDate] = AsCalendarDate(DataverseDateOnly.Parse(text));
+                    break;
+                default:
+                    throw new InvalidOperationException($"engine_write.status_shape: the status owner built {column}, which the engine writer does not translate.");
+            }
+        }
     }
 
     /// <summary>

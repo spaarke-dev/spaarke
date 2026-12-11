@@ -55,6 +55,107 @@ The first 409 executor (sonnet) stopped before writing any code. The POML names 
 - The route ledger is updated.
 - The diff goes to uac-r2 before merge.
 
+## 409a decisions (2026-12-11)
+
+Coordinator decisions on the points the notes above left open, as built in 409a (`work/spaarke-rules-engine-r1-t409`):
+
+1. **Right source: B2, sharing 408's seam.** `ClosureService.RightSource` is the existing `ActionRightSource` delegate, asked for the Task's own Action (`sprk_sourceaction`, falling back to the regarding Action) and the body's `rightId`. The production default is `InteractiveRulesService.NoActionRightSource` (Unavailable), so in production every close and bulk item answers 503 `rules.closure.unavailable` after the route filters and the shape checks and before any write. A mismatch is the uniform 404. Tests set the internal hook.
+2. **Write first, then enqueue.** The close is written, then `CompletionActionEnqueuer.RecordAsync` runs (cause Person, the close's completion date). An enqueue failure answers 503 `rules.closure.completion_not_enqueued` with the close kept. The same outcome again on a closed Task is 200 (`repeated: true`) and re-runs the enqueue (the recorder resumes its own claim). Another outcome is 409 `rules.closure.already_closed`, with nothing written.
+3. **Cascade.** The caller needs Write, as the caller, on the target (route filter) and on every sibling the close would write (`ClosureCaller.CanWrite`, the same `DecideRouteRecordAsync`). Every row goes in ONE all-or-nothing `BulkUpdateIfRowVersionsMatchAsync`. Any sibling refusal or fault writes nothing and answers 403 `rules.closure.sibling_not_writable`, naming no sibling.
+4. **Run id and stamp.** `ClosureRunId.For(taskId, outcomeChoice)` is SHA-256 over `rules-closure|{taskId:N}|{choice}` (first 16 bytes), in the `RunRecorder.RunIdFor` style. A close writes `sprk_runid` and the provenance entry with `closedBy`; it rewrites no rule stamp. The siblings carry the same run id.
+5. **Period.** A known limit: the completion key falls back as today; hand-off to 405.
+
+**Correction to the first 409a report.** That report said the closure mode is stored only on the plan intent. That was wrong: the applied release stores each member's `CloseMode` and `Class` (`RuleTaskMember`) and each group's `Policy` and `CloseGate` (`RuleClosureGroup`). The binding note makes the Mandatory rule conditional on the mode being stored, so 409a enforces it, and the "Mandatory rule as a known limit" adoption no longer applies:
+- a Mandatory member closed with any outcome other than Completed is 400 `rules.closure.needs_confirm`;
+- a `decision` member is 400 `rules.closure.decision_member`, for single closes as well as bulk (design §8.7: decision members are never quick-closed);
+- a Task whose member is not in the applied release is 422 `rules.closure.member_unknown`.
+
+### As built
+
+- **Writer** (`Services/Rules/Execution/EngineEventWriter.cs`, additive):
+  - `EngineRunKind.Closure = 6` (line 37);
+  - the close members on `EngineEventUpdate` (line 140 on);
+  - `ClosureStatusFor` (line 478): Completed → `659490002` + `sprk_completeddate`; every other outcome, Closed by block included → Closed `659490003`, with no date;
+  - `CloseAsync` (line 506): one conditional bulk write of the outcome, the status triple built by `EventStateColumns.AddStatus` and translated to SDK values, `sprk_runid`, and the provenance entry (Human, `closedBy`);
+  - `UpdateAsync` refuses a Closure route or a close member with `engine_write.close_route` (line 322).
+- **Routes** (`Api/Rules/RulesClosuresEndpoints.cs`):
+  - `POST /api/rules/tasks/{taskId}/close`: internal callers only (task 422's logic, copied), then `RecordRouteAccessAuthorizationFilter("write", sprk_events, taskId)`;
+  - `POST /api/rules/tasks/close-bulk`: internal callers only, then a per-item `DecideRouteRecordAsync` in the handler. No Read gives `notFound` (identical to an absent Task); Read without Write gives `forbidden`; neither is written. The cap is `Rules:Closures:BulkCap` (default 200, validated 1–1000, `ValidateOnStart`).
+- **Release:** the catalog, member rules and group policy come from `RuleStore.LoadCurrentAsync` (`ClosureRelease.From`).
+- **Siblings:** a block's siblings are read app-only, by `sprk_blockid` and `sprk_closuregroup`. Only the open ones that `SiblingsClosedBy` names are closed, and only when the group's close gate is Auto. Otherwise they stay open and are counted in `siblingsAwaitingConfirmation`.
+
+### Known limits (409a)
+
+- **Period:** → 405 (decision 5).
+- **Confirm or Draft close gate:** the siblings of a group with such a gate are left open; confirming them is 409b.
+- **Confirm-mode members:** they are quick-closable today. Design §8.7 does not say whether `CloseMode.Confirm` needs the 409b confirm (open question for 409b).
+- **Late completion:** a backdated or late completion is accepted and not flagged for review.
+- **Release version:** the catalog and member rules are read from the CURRENT applied release, not the release the Task was created under. A Task from an older rule version whose member is gone is refused (422 `member_unknown`).
+- **Bulk outages:** in bulk, an outage (503) is reported per item and does not abort the request.
+
+### Placement Justification and component justification (CLAUDE.md §10, §11)
+
+- **Placement:** BFF. Design §16.3 puts the closure routes with the other rules routes, and the close is a Dataverse write through the engine writer (`.claude/constraints/bff-extensions.md`: no new package, no background work).
+- **`ClosureService` (new scoped service):**
+  - Existing: `InteractiveRulesService` (commit) and `CompletionActionEnqueuer` (record).
+  - Extension: neither closes a Task; this service orders the checks, the write and the enqueue.
+  - Cost of doing nothing: FR-19 has no close path.
+- **`EngineEventWriter.CloseAsync` (new method on an existing component):**
+  - Existing: `UpdateAsync`.
+  - Extension: `UpdateAsync` writes one row's fields; a close must write the target and its siblings atomically, with the status triple.
+  - Cost of doing nothing: a cascade that half-applies.
+- **`ClosureOptions` (`Rules:Closures:BulkCap`):** the bulk cap §8.7 requires. Without it, bulk is unbounded.
+- **The two routes:** FR-19 and FR-23. No other route closes a Task.
+
+### Tests, seeding proofs and gates (409a)
+
+**New tests (62, all passing):**
+- `ClosureServiceTests` (25);
+- `EngineEventWriterCloseTests` (20);
+- `ClosureReleaseTests` (1, over the committed release);
+- `tests/integration/auth/Rules/ClosureAuthTests.cs` (16: real filters and service over the in-memory `sprk_event` rig).
+
+**ArchTests updated:**
+- **`EngineEventWriterCallerGuardTests`:** `ClosureService` is the one reviewed outside caller, for `CloseAsync` and the pure `ClosureStatusFor` mapping. Must-fire and must-not-fire controls are included.
+- **`EventStateWriteOwnerGuardTests`:** the `EngineEventWriter.cs` baseline goes from 1 to 4 (the due-date and status-triple translations), plus a must-fire control.
+- **Route ledger:**
+  - a GovernedFile for `RulesClosuresEndpoints.cs`;
+  - endpoint file count 166 → 167;
+  - a NonDecidingAttachment for `RequireInternalCloserAsync`, with its pin and negative control;
+  - a HandlerDecision for `POST /api/rules/tasks/close-bulk` (`RulesClosuresEndpoints.cs:156`).
+
+**Seeding proofs** (each mutation applied, built and run, then restored; source verified restored):
+
+| Mutation | Tests that fail |
+|---|---|
+| Remove the close route's Write filter | 5 auth tests (no rights 404, fault and timeout, AC1, B2 order). The strengthened `ReadWithoutWrite_Is403` (a lone Task) also fails: 1/1. The first version passed because the sibling check also answered 403; it was fixed. |
+| Make the writer's bulk write per row (non-atomic) | 6 (including the cascade all-or-nothing test and "one write") |
+| Skip the sibling Write check | 5 (sibling read-only 403, sibling check fault, AC1 in both suites) |
+
+**Gates:**
+- BFF and test builds succeeded.
+- `--filter Rules`: 2607/2607 (base 2545, +62).
+- Auth suite: 1409/1409.
+- Full ArchTests: 3420/3420.
+- `dotnet format whitespace --verify-no-changes` on the 16 changed `.cs` files: clean.
+- No `.csproj` or props change.
+- **CVE:** `dotnet list package --vulnerable --include-transitive` reports no vulnerable packages.
+- **Publish size:**
+  - The method is task 422's: `dotnet publish -c Release`, framework-dependent, then `Compress-Archive Optimal`.
+  - This branch: zip 43.25 MB, unzipped 142.73 MB, 188 files.
+  - That is +0.11 MB against task 422's measurement of its branch 2407229c3a (43.14 MB). This branch includes that commit plus later rules-engine commits.
+  - No new package. Far below the +5 MB, 55 MB and 60 MB thresholds.
+  - Master was not rebuilt for this slice.
+
+### For uac-r2 review (409a)
+
+1. **Sibling-exists signal.** A caller with Write on a Task but not on a sibling gets 403 `sibling_not_writable`, which reveals that an unwritable sibling exists. No sibling id is given. `siblingsClosed` / `siblingsAwaitingConfirmation` in a 200 also count siblings. Siblings are read app-only.
+2. **Per-item bulk answers.** Per item, `notFound` (no Read, absent, or probe fault) and `forbidden` (Read without Write) are distinct. `notFound` is byte-identical to an absent Task, so it gives no existence signal.
+3. **The close run's restamp scope.** A close writes only `sprk_runid` plus a provenance entry with `closedBy` (decision 4); the rule stamps are untouched.
+4. **Copied internal-caller filter.** `RequireInternalCloserAsync` copies 422's `RequireInternalCallerAsync` (422 is not merged). Fold the two into one when 422 merges.
+5. **App-only sibling reads.** The block's siblings are read app-only to decide the cascade. Writing them still requires the caller's own Write on each.
+6. **Allowed outside caller of the writer.** `ClosureService` is the one allowed caller outside `Services/Rules/Execution`, for `CloseAsync` and `ClosureStatusFor` (`EngineEventWriterCallerGuardTests`).
+
 ## uac-r2 pass 1 on 409a (513405cbe5), 2026-12-11: FIX (queued for the next free agent slot)
 
 **F1: the sibling set is bounded only by columns a person can edit** (`ClosureService.cs:172-187`, `:303-311`). Today it is every row whose `sprk_blockid` and `sprk_closuregroup` match, filtered by `IsEngineStamped`. `sprk_blockid` is predictable, so a forged row can probe whether rows exist, or block a victim's close (a 403, or a 500 through padded provenance).
@@ -91,6 +192,75 @@ The first 409 executor (sonnet) stopped before writing any code. The POML names 
 - no sibling read before the 503.
 
 **Then:** send uac-r2 the fix head for a scoped check plus pass 2.
+
+## 409a fix round for uac-r2 pass 1 (2026-12-11)
+
+The rules work branch was merged in first (`git merge --no-ff work/spaarke-rules-engine-r1`). The only conflict was this notes file, where both sides were kept. No endpoint file was added, so the ledger count stays at 167.
+
+### F1: sibling bounding (`Services/Rules/Closures/ClosureService.cs`)
+- **Candidates:** `ReadBlockAsync` adds the conditions `sprk_sourceaction == the Task's source Action` and `createdby == the Task's creator`. It re-checks both conditions, and the block id, on the rows that come back.
+- **Cap:** `TopCount = MaxBlockCandidates + 1` (50 + 1). More than 50 candidates is refused (422 `rules.closure.block_mismatch`), never truncated: a truncated set would close some siblings and leave others open.
+- **Target block id:** a block member's `sprk_blockid` must equal `BlockKeys.BlockId(sourceAction "D", ruleKey, version)`, or the close is 422 `rules.closure.block_mismatch`. This check runs before any sibling read.
+- **Unknown creator:** a block member with no `createdby` is 422.
+- **Awaiting-confirmation count:** `siblingsAwaitingConfirmation` is now counted over the bounded set.
+- **Tests:**
+  - a forged row from another creator is not checked, not closed and not counted, including under a Confirm gate;
+  - a row under another Action is not a sibling;
+  - a forged target block id gives 422 with no sibling read;
+  - an oversized block gives 422.
+
+### F2: faults and dates
+- **Date bounds:** a completion date before 1900-01-01 is 400 `rules.closure.completion_before_task`, and so is a date before the Task's `createdon`.
+  - `createdon` is UTC, so the bound is its UTC date less one day: a caller west of UTC can still be on the previous local date.
+  - Tests cover 1899-12-31, a date before creation, and the creation eve being accepted.
+- **Fault mapping:**
+  - `ClosureService.CloseAsync` wraps the close. Any non-cancellation exception answers 503 `rules.closure.unavailable` rather than the global 500.
+  - The bulk handler also catches per item (`RulesClosuresEndpoints.cs`, `CloseTasksInBulk` → `CloseBulkItemAsync`): a faulting item answers `failed` 503 `rules.closure.unavailable` and the other items go on. Earlier items' closes stand; each is its own write.
+  - Tests: a fault reading the Task (single close, service and HTTP), a fault reading the siblings, and a fault on one bulk item while the others close.
+
+### K2, K3, K4
+- **K2:** a Task with exactly one of `sprk_memberkey` / `sprk_blockid` is 422 `rules.closure.block_mismatch`. Tested both ways.
+- **K3 (documented, known limit):** the cascade asks the caller's own Write on every sibling. In an organization that grants `sprk_event` Write at USER level, a sibling assigned to another person (task 418, or a reassignment) is not writable by the caller. The close is then 403 `rules.closure.sibling_not_writable` and nothing is written, even though the caller can write the Task itself. A person who can write every sibling, or 409b's confirm flow, closes the group.
+- **K4:** a sibling deleted between the read and the write gives 409 `rules.closure.row_changed`, not 404, with nothing written. This holds whether the sibling disappears before the writer's read or at the transaction. Test: `SiblingDeletedMidClose_Is409`.
+
+### Q3: side effect, recorded
+- **What a close writes:** a close writes `sprk_runid` = the close's deterministic run id (decision 4) on the Task and its siblings. No run row is recorded for that id.
+- **Consequences:**
+  - A re-delivery of the run that CREATED the Task finds the row stamped with another run id and reports it AlreadyApplied. It does not re-create or rewrite the row, which is the intended outcome after a person's close.
+  - The provenance shows a run id with no run row behind it. The provenance entry's `closedBy` (and `source: Human`) says who closed the Task.
+- Accepted by uac-r2.
+
+### Q4: one internal-caller filter
+- **Filter:** the closure routes attach task 422's `RequireInternalCallerAsync` (`Api/Rules/RulesFieldOutcomesEndpoints.cs`); the copy `RequireInternalCloserAsync` is removed. A fault is still 403 `system_failure`.
+- **Item key:** the filter publishes the caller's systemuserid under `InternalCallerItemKey`. `HeldChangeAcceptorItemKey` (422) and `CloserItemKey` (409a) are properties returning that key: properties, because static field initializer order across partial-class files is unspecified.
+- **Wording:** the filter's refusal text no longer names one route ("make this change"), and its log tag is `[RULES]`.
+- **Ledger:**
+  - the `NonDecidingAttachment` row, its pin and its negative control for `RequireInternalCloserAsync` are removed;
+  - the shared row's comment now names the closure routes;
+  - the shared negative control matches `InternalCallerItemKey`;
+  - the bulk HandlerDecision cites `RulesClosuresEndpoints.cs:142` (`CloseBulkItemAsync`).
+
+### Extra tests
+- **Bulk under the production right source:** each authorized item is 503 `rules.closure.unavailable`, an unauthorized item is still `notFound`, nothing is written, and no block is read (`ClosureAuthTests.Bulk_ProductionRightSource_Is503PerItem`).
+- **Single close under the production right source:** asserts no block read (`ProductionRightSource_Is503_BeforeAnyWrite`).
+
+### Fix-round seeding proofs and gates
+**Seeding proofs** (each mutation applied, built and run, then restored; source verified restored):
+
+| Mutation | Tests that fail |
+|---|---|
+| Drop the creator and source-Action bound (query conditions and re-check) | 3: the forged-creator sibling, the forged row counted as awaiting confirmation, and the row under another Action |
+| Drop the target block-id check | 1: the forged target block id |
+| Drop the fault mapping (service wrapper and bulk per-item catch) | 4: a fault reading the Task, a fault reading the siblings, a single-close HTTP fault, and a bulk item fault |
+
+**Gates:**
+- BFF and test builds succeeded.
+- `--filter Rules`: 2683/2683.
+- Auth suite: 1415/1415.
+- Full ArchTests: 3421/3421.
+- `dotnet format whitespace --verify-no-changes` on the 9 changed `.cs` files: clean.
+- No package or project-file change.
+
 ## How strong the creator bound is (answer for uac-r2 pass 2, 2026-12-11)
 
 `createdby` is the BFF app user for engine Tasks AND for every person-made `sprk_event` the BFF creates as the app. So the real bound is `sprk_sourceaction` + `sprk_blockid` + `sprk_memberkey`, plus `IsEngineStamped` (origin 5 plus the required stamps).
@@ -128,3 +298,52 @@ Every pass-1 finding is closed.
   - **K4 (optional):** tests for the 1900 floor on a row without `createdon`, and for the bulk per-item catch. Add them if they are cheap.
   - **K1:** the creator bound assumes the BFF app user never changes. MI-as-FIC keeps the same app registration (auth v4).
 - **Then:** the fix sha goes to uac-r2, and a scoped check closes 409a.
+
+## 409a fix round for uac-r2 pass 2 (2026-12-11)
+
+The rules work branch was merged in first, bringing 408b's `EngineEventRegardingLock`. The only conflict was this notes file, where both sides were kept. The lock does not touch the closure path, and the full ArchTests below run with it in place.
+
+### F1: a repeat close records under the STORED date (`Services/Rules/Closures/ClosureService.cs`)
+- **Writer:** every close now carries `EngineEventUpdate.ClosedOn` (required by the close shape; equal to `CompletedDate` when Completed). The writer records it as `closedOn` (`yyyy-MM-dd`) on the outcome's provenance entry (`FieldProvenanceEntry.ClosedOn`), for the Task and its siblings.
+- **Repeat date source:** `ClosureService.StoredCloseDate` reads the date. Completed uses `sprk_completeddate`; the other outcomes use the provenance `closedOn`.
+- **Repeat answers:**
+  - a repeat with no date records the completion under the stored date;
+  - a repeat naming another date is 409 `rules.closure.completed_date_mismatch` and records nothing;
+  - a closed Task whose date cannot be read refuses a repeat with the same 409, rather than guess a date.
+- **Tests** (`ClosureServiceTests`):
+  - Completed on 01-05, then the completion create fails before the claim. A retry naming 01-10 is 409. A retry with no date enqueues with base date 01-05, not the retry's today (01-20).
+  - A NotApplicable close stores and reads back `closedOn`: another date is 409, while no date or the same date is a 200 repeat.
+  - A missing stored date is 409.
+  - Writer shape refusals: no `ClosedOn`, and a `ClosedOn` that differs from `CompletedDate`.
+
+### K2: `sprk_sourceaction` only, no fallback to `sprk_regardingevent`
+- **Close:** a Task with no `sprk_sourceaction` is 422 `rules.closure.no_source_action`, before the right seam is asked (`ClosureServiceTests.OnlyARegardingAction_Is422`).
+- **Task 403's `CompletionActionEnqueuer`:** the same rule. It returns Refused `NoSourceAction` and no longer reads the regarding column (`CompletionActionEnqueuerTests.ATaskWithOnlyARegardingAction_IsRefused_NoFallback`).
+
+### K4 (optional): both tests added
+- **1900 floor without `createdon`:** the floor holds on a row with no `createdon` (`FloorHolds_WithoutCreatedOn`).
+- **Bulk per-item catch:** a fault in a bulk item OUTSIDE the close service is answered by the endpoint's per-item catch: that item is 503 `rules.closure.unavailable`, and the other items close (`ClosureAuthTests.Bulk_FaultOutsideTheService_AnswersThatItem_AndGoesOn`). The fault is a throwing log sink on the record decision.
+
+### K1, K3: recorded (known limits)
+- **K1:** the creator bound assumes the BFF app user never changes. If the BFF's Dataverse identity changes, Tasks created before the change have the old `createdby`, and a close of a new Task does not see them as siblings. That fails safe: siblings are left open, not wrongly closed. Auth v4's MI-as-FIC keeps the same app registration, so the bound holds through it. A future identity change must migrate or widen this bound.
+- **K3:** there is a window of milliseconds between the sibling Write check (as the caller) and the conditional write (as the app). A sibling whose sharing changes in that window is written. The row-version condition does not cover a change of access, since sharing does not change the row. Accepted: the caller held Write when asked, and the write is the engine's own close.
+
+### Pass-2 seeding proofs and gates
+**Seeding proofs** (each mutation applied, built and run, then restored; source verified restored):
+
+| Mutation | Tests that fail |
+|---|---|
+| A repeat uses the request's date (or today) and skips the mismatch check | 2: the Completed retry and the non-Completed retry |
+| Restore the `sprk_regardingevent` fallback in the close and in the enqueuer | 2: one K2 test each |
+
+The first F1 mutation used `if (false)`, which does not compile in this build (CS0162 is an error here), so that run tested the unmutated build and proved nothing. It was redone with a non-constant condition, which fails the 2 tests above. After restoring, `ClosureServiceTests` passes 41/41.
+
+**Gates:**
+- Builds succeeded.
+- `--filter Rules`: 2767/2767.
+- Auth suite: 1416/1416.
+- Full ArchTests: 3423/3423, with 408b's lock merged.
+- `dotnet format whitespace --verify-no-changes` on the 10 changed `.cs` files: clean.
+- No package or project-file change.
+
+**Left as is:** `ClosureService`'s read column set still names `sprk_regardingevent`, which is unused now. It is harmless; drop it with the next edit of that file.

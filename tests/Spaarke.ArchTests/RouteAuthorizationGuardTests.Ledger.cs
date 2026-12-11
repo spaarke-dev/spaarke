@@ -204,6 +204,12 @@ public partial class RouteAuthorizationGuardTests
             + "(no Read, an absent row or a probe fault: the uniform 404; Read without Write on the target: 403). An unknown held change and one naming another row "
             + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
             + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{taskId}/close and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close carries RecordRouteAccessAuthorizationFilter(\"write\", "
+            + "sprk_events, taskId) (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), the bulk close asks the same decision "
+            + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
+            + "(spaarke-rules-engine-r1 task 409a). 401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -1418,7 +1424,10 @@ public partial class RouteAuthorizationGuardTests
     // 165 -> 166 (2026-12-11, spaarke-rules-engine-r1 task 422, uac-r2 K1). Net +1: Api/Rules/RulesFieldOutcomesEndpoints.cs ADDED --
     // POST /api/rules/events/{targetId}/held-changes/{heldChangeId}/accept under the /api/rules group (the internal-caller filter, then the credited
     // AddRecordRouteAccessAuthorizationFilter("read", sprk_events, heldChangeId) and ("write", sprk_events, targetId)). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 166;
+    // 166 -> 167 (2026-12-11, spaarke-rules-engine-r1 task 409a, FR-19). Net +1: Api/Rules/RulesClosuresEndpoints.cs ADDED --
+    // POST /api/rules/tasks/{taskId}/close (the internal-caller filter, then the credited AddRecordRouteAccessAuthorizationFilter("write", sprk_events, taskId))
+    // and POST /api/rules/tasks/close-bulk (the internal-caller filter; the per-item Write decision in the handler: HandlerDecisions). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 167;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1754,8 +1763,10 @@ public partial class RouteAuthorizationGuardTests
             + "changes it is decided by the Share table privilege; the route's per-record decision is its owner filter.",
             "changesPublicFlag ? await AuthorizeCallerTablePrivilegeAsync(context, next, SharePlaybookPrivilege) : await "
             + "next(context) (PlaybookAuthorizationFilter.cs, AuthorizePublicFlagChangeAsync)"),
-        // spaarke-rules-engine-r1 task 422 (uac-r2 K1): the held-change accept route admits internal users only. An identity precondition by
-        // design (never a record); the route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls.
+        // spaarke-rules-engine-r1 task 422 (uac-r2 K1) and task 409a (uac-r2 409a Q4: the closure routes attach the SAME filter, so the row and its pin
+        // moved here from a copied RequireInternalCloserAsync): the held-change accept and closure routes admit internal users only. An identity precondition by
+        // design (never a record); the accept route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls, the
+        // close route's its one, and the bulk close's its handler's (HandlerDecisions).
         new NonDecidingAttachment("AddEndpointFilter(RequireInternalCallerAsync)", "Api/Rules/RulesFieldOutcomesEndpoints.cs", "-",
             "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
             + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
@@ -2350,6 +2361,11 @@ public partial class RouteAuthorizationGuardTests
 
     private static readonly IReadOnlyList<HandlerDecision> HandlerDecisions = new[]
     {
+        new HandlerDecision("POST /api/rules/tasks/close-bulk", "CloseTasksInBulk", "CallerRecordAccessProbe", Array.Empty<string>(),
+            "spaarke-rules-engine-r1 task 409a: every item's taskId (the only caller-chosen record) is decided AS THE CALLER with the record-route filter's own "
+            + "decision, RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(\"write\", sprk_events, taskId) over CallerRecordAccessProbe "
+            + "(RulesClosuresEndpoints.cs:142, CloseBulkItemAsync, one hop from CloseTasksInBulk), before that item is closed: no Read (absent, fault) is the item's notFound, Read without Write its "
+            + "forbidden, and neither is written. The body's rightId is checked by the service against the Task's own Action (ActionRightSource; refused today)."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "
             + "(AuthorizationService.GetCallerRecordAccessAsync, RagEndpoints.cs:765) before any read, and the "

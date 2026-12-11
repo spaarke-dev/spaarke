@@ -106,19 +106,59 @@ public class EngineEventWriterCallerGuardTests
         Assert.Empty(Setters([typeof(EngineWriterControlNameOnly)]));
     }
 
+    /// <summary>
+    /// The reviewed callers outside the engine's namespace, each allowed ONE route method only (task 409a, design D1, notes/task-409-closure-endpoints.md):
+    /// <see cref="Sprk.Bff.Api.Services.Rules.Closures.ClosureService"/> calls <see cref="EngineEventWriter.CloseAsync"/>, which takes only the
+    /// <see cref="EngineRunKind.Closure"/> route and requires the closing person; the closing route checks the caller's Write on the Task (route filter)
+    /// and on every sibling the close writes, as the caller, before it is reached. Any other route method from it (an update, a create) still fires.
+    /// </summary>
+    private static readonly (Type Caller, Type Route, string Method, string Reason)[] AllowedOutsideCalls =
+    [
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync),
+            "task 409a D1: a person's quick close; the route checks Write as the caller on the Task and every sibling first"),
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ClosureStatusFor),
+            "task 409a D1: the outcome-to-status mapping the writer enforces, read so the service builds a close the writer accepts; a pure function that writes nothing"),
+    ];
+
+    /// <summary>Whether <paramref name="caller"/> calling <paramref name="route"/>.<paramref name="method"/> is a reviewed outside call.</summary>
+    internal static bool IsAllowedOutsideCall(Type caller, Type? route, string method) =>
+        AllowedOutsideCalls.Any(a => a.Caller == caller && a.Route == route && a.Method == method);
+
+    [Fact(DisplayName = "409a guard: the closure service calls the engine writer's CloseAsync (and its pure status mapping) and nothing else of the routes")]
+    public void TheClosureService_CallsOnlyTheCloseRoute()
+    {
+        var calls = Callers(BffTypes.Value).Where(c => c.Type == typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService)).ToArray();
+
+        Assert.NotEmpty(calls);
+        Assert.Contains(calls, c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.CloseAsync));
+        Assert.All(calls, c => Assert.True(IsAllowedOutsideCall(c.Type, c.Route, c.Target),
+            $"ClosureService calls {c.Route?.Name}.{c.Target}; only EngineEventWriter.CloseAsync and ClosureStatusFor are reviewed"));
+    }
+
+    [Fact(DisplayName = "409a guard controls: the close route from any other class fires; any other route method from the closure service is not allowed")]
+    public void CloseRouteAllowance_MustFireAndMustNotFire()
+    {
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlCloseCall))).Length > 0, "an outsider calling CloseAsync must fire");
+        Assert.True(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.UpdateAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(IEngineEventCreator), nameof(IEngineEventCreator.CreateAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(EngineWriterControlCloseCall), typeof(EngineEventWriter), nameof(EngineEventWriter.CloseAsync)));
+    }
+
     private static string[] Outside(IEnumerable<Type> types) =>
         Callers(types)
             .Where(c => c.Type.Namespace is not { } ns || (ns != EngineNamespace && !ns.StartsWith(EngineNamespace + ".", StringComparison.Ordinal)))
+            .Where(c => !IsAllowedOutsideCall(c.Type, c.Route, c.Target))
             .Select(c => $"{c.Type.FullName}.{c.Method}")
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
 
-    private static IReadOnlyList<(Type Type, string Method)> Callers(IEnumerable<Type> types) =>
+    private static IReadOnlyList<(Type Type, string Method, Type? Route, string Target)> Callers(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types)
             .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"
                         && Routes.All(route => IlCallScan.Outermost(r.Caller) != route))
-            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
+            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod), r.Target.DeclaringType, r.Target.Name))
             .ToArray();
 
     private static IReadOnlyList<(Type Type, string Method)> Setters(IEnumerable<Type> types) =>
@@ -149,6 +189,13 @@ internal static class EngineWriterControlSeamCall
 {
     internal static Task<bool> Run(IEngineEventCreator creator, EngineRunRoute route) =>
         creator.ReleaseClaimAsync(route, Guid.NewGuid(), "k", CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 409a): an outside caller of the close route that is not the reviewed closure service.</summary>
+internal static class EngineWriterControlCloseCall
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes) =>
+        writer.CloseAsync(route, closes, CancellationToken.None);
 }
 
 /// <summary>MUST NOT FIRE: only names the routes.</summary>
