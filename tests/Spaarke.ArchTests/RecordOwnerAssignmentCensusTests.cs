@@ -519,6 +519,21 @@ public class RecordOwnerAssignmentCensusTests
             + "before its participants are granted and any other share revoked; filing a Direct record keeps its participants' Read."),
     };
 
+    /// <summary>
+    /// The typed writers of a writer-only PER-USER registry table, by (file, table): a table <c>RecordTableRule.GenericCreateRefused</c>
+    /// flags (so the service refuses it) whose rows are owned by their one user by design (<c>OwnedChildWrite.PerUserTables</c>), so its
+    /// writer asks no resolver and cannot be an <see cref="UnscannedWriters"/> entry. Task 061 excuses the pair only; each entry must
+    /// also have a <see cref="OwnerWriteKind.PerUser"/> owner-write entry for its file (<see cref="EveryPerUserWriterOnlyCreatorIsConsistent"/>).
+    /// </summary>
+    private sealed record PerUserWriterOnlyCreator(string FileName, string Table, string Reason);
+
+    private static readonly IReadOnlyList<PerUserWriterOnlyCreator> PerUserWriterOnlyCreators = new[]
+    {
+        new PerUserWriterOnlyCreator("OutboxService.cs", "sprk_notificationoutbox",
+            "See #4168: the notification outbox is writer-only (the chat create tool posted forged rows as the caller). OutboxService.WriteAsync "
+            + "creates each row app-only, owned by its recipient user (the PerUser owner write), and is the table's only creator."),
+    };
+
     /// <summary>Seams that must refuse an owner-less create, by the method that builds the row.</summary>
     private sealed record OwnerSeam(string FileName, string Method, Regex Guard);
 
@@ -3380,7 +3395,9 @@ public class RecordOwnerAssignmentCensusTests
         IReadOnlyCollection<string> registryTables,
         IReadOnlySet<string> writerOnlyTables,
         IReadOnlySet<(string File, string Table)> censusExceptions,
-        IReadOnlySet<string> unscannedWriterFiles)
+        IReadOnlySet<string> unscannedWriterFiles,
+        IReadOnlySet<(string File, string Table)>? perUserWriters = null,
+        IReadOnlySet<string>? perUserTables = null)
     {
         var problems = new List<string>();
         foreach (var ((fileName, table), lines) in ScanSites(files, registryTables)
@@ -3394,7 +3411,11 @@ public class RecordOwnerAssignmentCensusTests
             // actually creates, and a writer-only table has no other legitimate creator, so the gap is a second writer-only table
             // created in a file that is already a named typed writer. A per-table list would be a second list; not added.
             var namedAsItsWriter = writerOnlyTables.Contains(table) && unscannedWriterFiles.Contains(fileName);
-            if (!namedByCensus && !namedAsItsWriter)
+            // See #4168: a writer-only PER-USER table's typed writer, by (file, table) — never a file-wide pass, never a team-owned table.
+            var namedAsItsPerUserWriter = writerOnlyTables.Contains(table)
+                && perUserTables is not null && perUserTables.Contains(table)
+                && perUserWriters is not null && perUserWriters.Contains((fileName, table));
+            if (!namedByCensus && !namedAsItsWriter && !namedAsItsPerUserWriter)
                 problems.Add($"{fileName} creates {table} (line{(lines.Count > 1 ? "s" : string.Empty)} {string.Join(", ", lines)})");
         }
 
@@ -3413,7 +3434,72 @@ public class RecordOwnerAssignmentCensusTests
             rules.Select(r => r.Table).ToList(),
             rules.Where(r => r.GenericCreateRefused).Select(r => r.Table).ToHashSet(StringComparer.Ordinal),
             Census.Where(e => !string.IsNullOrWhiteSpace(e.Reason)).Select(e => (e.FileName, e.Table)).ToHashSet(),
-            UnscannedWriters.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => w.FileName).ToHashSet(StringComparer.Ordinal));
+            UnscannedWriters.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => w.FileName).ToHashSet(StringComparer.Ordinal),
+            PerUserWriterOnlyCreators.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => (w.FileName, w.Table)).ToHashSet(),
+            Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.PerUserTables.ToHashSet(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "#4168: every per-user writer-only creator names a writer-only per-user table and a PerUser owner write in its file")]
+    public void EveryPerUserWriterOnlyCreatorIsConsistent()
+    {
+        Assert.NotEmpty(PerUserWriterOnlyCreators);
+        var problems = new List<string>();
+        foreach (var w in PerUserWriterOnlyCreators)
+        {
+            if (string.IsNullOrWhiteSpace(w.Reason) || w.Reason.Trim().Length < 60)
+                problems.Add($"{w.FileName}/{w.Table}: no substantive reason");
+            if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.Find(w.Table) is not { GenericCreateRefused: true })
+                problems.Add($"{w.FileName}/{w.Table}: the table is not writer-only in the registry (RecordTableRule.GenericCreateRefused)");
+            if (!Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.PerUserTables.Contains(w.Table))
+                problems.Add($"{w.FileName}/{w.Table}: the table is not per-user (OwnedChildWrite.PerUserTables)");
+            if (!OwnerWrites.Any(o => o.FileName == w.FileName && o.Kind == OwnerWriteKind.PerUser))
+                problems.Add($"{w.FileName}/{w.Table}: no PerUser owner-write entry for the file");
+        }
+
+        Assert.True(problems.Count == 0, "A per-user writer-only creator is not what it claims:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "#4168: control — a per-user writer-only creator excuses its own (file, table) only, and only for a writer-only per-user table")]
+    public void RegistryCreateGuard_PerUserWriterExcusesItsOwnPairOnly()
+    {
+        var registry = new[] { "sprk_notificationoutbox", "sprk_signal", "sprk_workspacelayout" };
+        var files = new Dictionary<string, string>
+        {
+            // must not fire: the listed pair.
+            ["OutboxService.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class OutboxService",
+                "{",
+                "    void A() { var o = new Entity(\"sprk_notificationoutbox\"); }",
+                // must fire: the same file creating another writer-only table (not per-user).
+                "    void B() { var s = new Entity(\"sprk_signal\"); }",
+                "}",
+            }),
+            // must fire: the per-user writer-only table created by a file that is not its listed writer.
+            ["Forger.cs"] = SourceScan.CodeText(new[] { "internal sealed class Forger", "{", "    void A() { var o = new Entity(\"sprk_notificationoutbox\"); }", "}" }),
+            // must fire: a listed pair whose table is per-user but NOT writer-only.
+            ["LayoutWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class LayoutWriter", "{", "    void A() { var l = new Entity(\"sprk_workspacelayout\"); }", "}" }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_notificationoutbox", "sprk_signal" },
+            censusExceptions: new HashSet<(string, string)>(),
+            unscannedWriterFiles: new HashSet<string>(),
+            perUserWriters: new HashSet<(string, string)> { ("OutboxService.cs", "sprk_notificationoutbox"), ("LayoutWriter.cs", "sprk_workspacelayout") },
+            perUserTables: new HashSet<string> { "sprk_notificationoutbox", "sprk_workspacelayout" });
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("OutboxService.cs creates sprk_signal", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Forger.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("LayoutWriter.cs creates sprk_workspacelayout", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith("OutboxService.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+
+        // must fire: the listed pair is not excused when the table is not per-user.
+        Assert.Contains(
+            RegistryCreateProblems(files, registry, new HashSet<string> { "sprk_notificationoutbox", "sprk_signal" }, new HashSet<(string, string)>(),
+                new HashSet<string>(), new HashSet<(string, string)> { ("OutboxService.cs", "sprk_notificationoutbox") }, new HashSet<string>()),
+            p => p.StartsWith("OutboxService.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "Task 061 (FR-27): every server create of a registry table goes through RecordCreationService or is a named exception")]

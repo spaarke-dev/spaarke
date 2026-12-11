@@ -1622,6 +1622,14 @@ public class FeatureRolePrivilegeGuardTests
         // Owner-ruled, ontology D-160/D-162 and D-204, reaffirmed 2026-11-05 (designated cleanup role).
         (OntologyAdmin, "prvDeletesprk_BudgetRevision", "Deep"),
         (OntologyAdmin, "prvWritesprk_BudgetRevision", "Deep"),
+        // OPEN, NOT RULED (see #4168): sprk_notificationoutbox became writer-only. OutboxService creates and dismisses its rows app-only and no
+        // client writes the table, so nothing in the product needs these. Removing them is a role change (the role file, then a managed upgrade
+        // or scripts/Set-FeatureRolePrivileges.ps1 -Remove on a live environment). Listed so the debt stays visible and cannot deepen; delete an
+        // entry WITH its removal (the ratchet fails stale otherwise).
+        (Core, "prvCreatesprk_notificationoutbox", "Deep"),
+        (Core, "prvDeletesprk_notificationoutbox", "Deep"),
+        (Core, "prvSharesprk_notificationoutbox", "Deep"),
+        (Core, "prvWritesprk_notificationoutbox", "Deep"),
     ];
 
     /// <summary>The gap of the config's removals for this section (<c>scripts/Set-FeatureRolePrivileges.ps1 -Remove -Gap ISS028</c>).</summary>

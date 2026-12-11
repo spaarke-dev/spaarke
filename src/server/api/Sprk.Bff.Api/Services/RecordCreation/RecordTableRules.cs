@@ -571,6 +571,20 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── The notification outbox: written only by OutboxService (see #4168) ──────────────────────────────────────────
+        // A sprk_notificationoutbox row is a pending notice the delivery drain pushes to its owner. Its one writer is OutboxService, which
+        // creates (WriteAsync) and dismisses (DismissAsync) through IGenericEntityService, the BFF's app-only connection, and asks no generic
+        // refusal. Before this entry the table was unregistered and per-user (OwnedChildWrite.PerUserTables), so the chat create tool posted a
+        // caller's row as the caller: any user could forge a notice to anyone. So every generic create, update and delete of the table is
+        // refused (CreatedOnlyByItsWriter), for every identity. Nothing else about the table is declared: it is not mapped, owned or repaired
+        // here (the repair pass skips a writer-only table).
+        new RecordTableRule
+        {
+            Table = "sprk_notificationoutbox",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =

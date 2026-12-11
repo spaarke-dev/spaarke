@@ -93,6 +93,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_processingjob")]
+    [InlineData("sprk_notificationoutbox")] // see #4168
     public async Task CreateRecord_ATableOnlyItsWriterCreates_IsRefused_WithNoCreateCall(string table)
     {
         _user.Held.UnionWith([$"prvCreate{table}", $"prvAppend{table}"]);
@@ -114,6 +115,7 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_processingjob")]
+    [InlineData("sprk_notificationoutbox")] // see #4168
     [InlineData("SPRK_Signal")]
     public void ValidateChat_ATableOnlyItsWriterCreates_IsRefusedBeforeTheConfirmation(string table)
     {
@@ -124,6 +126,28 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
         result.Errors.Should().ContainSingle()
             .Which.Should().Be(DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table.ToLowerInvariant()));
         _reads.Should().BeEmpty();
+    }
+
+    // ── see #4168: a forged notification outbox row ──────────────────────────────────────────────────────────────────
+    // The outbox is per-user (OwnedChildWrite.PerUserTables), so before it was registered writer-only the tool posted the row as the
+    // caller (the run-as-user path) with the caller's own Create on the table, and the delivery drain pushed it to its owner.
+
+    [Fact(DisplayName = "#4168 (must fire): chat execute refuses a forged notification outbox row, with nothing posted as the caller or the app")]
+    public async Task CreateRecord_AForgedNotificationOutboxRow_IsRefused_NothingIsPosted()
+    {
+        _user.Held.UnionWith(["prvCreatesprk_notificationoutbox", "prvAppendsprk_notificationoutbox"]);
+
+        var result = await CreateRecord("sprk_notificationoutbox",
+            ("sprk_kind", JsonSerializer.SerializeToElement("communication-arrived")),
+            ("sprk_envelope", JsonSerializer.SerializeToElement("{\"subject\":\"Reset your password here\"}")));
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        result.ErrorMessage.Should().Be(DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_notificationoutbox"));
+        _user.Posts.Should().BeEmpty("the run-as-user POST is never reached");
+        _appCreates.Should().BeEmpty("nor is the row created by the application");
+        _reads.Should().BeEmpty("refused before any Dataverse call, metadata included");
+        _user.PrivilegeQuestions.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "042c fix round 4 (D-204, must not fire): the invoice-family block keeps its own words, and an ordinary table is not writer-only")]
