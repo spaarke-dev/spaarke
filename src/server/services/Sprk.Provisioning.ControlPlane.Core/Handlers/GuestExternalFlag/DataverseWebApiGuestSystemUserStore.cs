@@ -27,6 +27,7 @@ using System.Text.Json;
 using Azure.Core;
 using Azure.Identity;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 using Sprk.Provisioning.ControlPlane.Handlers.UserProvisioning;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
@@ -156,7 +157,7 @@ public sealed class DataverseWebApiGuestSystemUserStore : IGuestSystemUserStore
                 if (!response.IsSuccessStatusCode)
                 {
                     return new FlaggedExternalSystemUserListOutcome.Failure(
-                        $"GET systemusers (flagged) failed: {(int)response.StatusCode} {response.StatusCode}. Body: {Truncate(body, 300)}");
+                        $"GET systemusers (flagged) failed: {(int)response.StatusCode} {response.StatusCode}. Body: {SecureRecordSetupWebApi.RedactIds(Truncate(body, 300))}");
                 }
                 using var doc = JsonDocument.Parse(body);
                 if (!doc.RootElement.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)

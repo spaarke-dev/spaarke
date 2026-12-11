@@ -32,7 +32,7 @@ public static class BillingAdminRoleModule
     public static IServiceCollection AddH11cBillingAdminRoleHandler(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddHttpClient(DataverseWebApiSecureRecordSetup.HttpClientName);
+        services.AddHttpClient(DataverseWebApiSecureRecordSetup.HttpClientName).RemoveAllLoggers(); // request paths carry systemuser ids (D15)
         services.AddScoped<IBillingAdminRoleDataverse, DataverseWebApiSecureRecordSetup>();
         services.AddScoped<H11cBillingAdminRoleHandler>();
         return services;
