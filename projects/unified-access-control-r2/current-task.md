@@ -27,7 +27,7 @@
 
 ## Owner questions open
 
-- Deleting the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402, C:/wtrev-ip32c, C:/wtrev-4019, C:/wtrev-4100a; C:/wtdep70-75 can go (keep 76 as rollback, 77 live).
+- (done 2026-12-11: the empty review folders, C:/wtrv402 and C:/wtdep70-75 removed with the owner's go; 76 is kept as rollback, 77 live)
 
 ## Notice list
 - **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, rules-engine d24ab78c.
