@@ -1692,3 +1692,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The 022b SourceOnlyTables line goes in 046.
   - Open: does a Restricted family make its rights Restricted (round 84 floor)? File if not.
   - Linking: option (b), with a closed IP entity-set list, AppendTo at Read depth, and the owner's go for the live role run.
+- **2026-12-11: rules confirmed for 78.** DEV has one release (14 UpdateFields, all `asset.dates.expiry`, none event-date); 0 `hfc:` rows on DEV. Until candidate 79, no event-date UpdateField is published (their written commitment); in 79 `ReleaseImporter` refuses one (`rules.release.held_change_unsafe`) together with the WriteFieldAsync fix.
