@@ -95,3 +95,59 @@ Every change set (person-started or job/release-started) and its report Stored F
   - Counts only; nothing is stored.
 - **Compute input.** Compute takes already-evaluated input for each Action (action id, `OutcomePlan`, release id). 413a-4's job evaluates; tests supply plans through this seam.
 - **uac-r2, 413a-2 (0dda0f0c87): ACCEPTED** (merged into the rules branch). **Condition for master:** today `ChangeSetStore.CreateRowAsync` owns the row through `ForRow(Table, [], callerSystemUserId: requestedBy)`, and the report file goes through `CreateForAppAsync(..., requestedBy)`. Both take the requester's team, which conflicts with D6. 413a-2b replaces both with `ForRulesChangeSet`. No 413a code reaches master until 2b has passed uac-r2's two passes. Test: neither the row nor the file of a person-started change set is ever owned by the requester's team.
+
+## 413a-3 follow-up decisions (main session, 2026-12-11)
+
+- **D9: undo never lists a claim-only row.** `UndoService` (task 403's area; a narrow change) leaves out rows with the claim-only shape: not a Task, no member key, no block id, no dates. If undo released a claim, the next evaluate would create a duplicate.
+  - Tests: undo after a recalculation apply neither lists nor cancels the claim row; and the control, undo still lists the Tasks.
+- **D10: a version bump that moves no date still claims.** A new change-set item kind, `ClaimOnly`, carries no date change. Apply writes only the D7 claim row for it, and rollback leaves it alone. The report counts these items, and the schema stays `/2`, which has not shipped. Without it, the next evaluate creates a duplicate Task, which is a defect, not a known limit.
+  - Test: a version bump with no date change, then evaluate, creates nothing.
+- **D11: apply writes the full new stamp.** That is the rule version, content hash and release, plus the engine and calendar versions current at compute, which the item now carries. Rollback still writes back the full earlier stamp. Provenance must name the versions that actually produced the date (FR-14).
+- **413a-2b built** (`68762758b9`; with uac-r2 for two passes). **Master precondition added:** `config/restricted-content-owner-role.json` now grants Basic Read on `sprk_rulesimulation`. `Set-CustomerOwnerTeams.ps1` reads each table's privilege from metadata, so it throws in any environment without the table.
+  - So `sprk_rulesimulation` must be in SpaarkeMaster and applied on DEV (task 700) BEFORE any 413a code reaches master. Otherwise every provisioning run breaks.
+  - provisioning-r1 is told when 413a is near master.
+- **D12 (2026-12-11): a version bump claims for closed and Pending Tasks too.**
+  - A `ClaimOnly` item is listed for every matched Task whose new-version intent id is not yet held, whatever its state (Open with no date move, Completed, Closed, Pending). Apply writes only the claim. Dates and status are never touched.
+  - Why: a rule version change must not bring back an obligation that is already completed, closed or awaiting confirmation. A new version that really adds an obligation has a different member key, so it is a different intent and is still created.
+  - A secure Task is counted only. Tests: must-fire for a Completed and a Pending Task (bump, apply, evaluate creates nothing), plus the duplicate control.
+## uac-r2 pass 1 on 413a-2b (68762758b9), 2026-12-11: FIX (queued; a fresh worktree from the pushed branch `work/spaarke-rules-engine-r1-t413a2b`)
+
+**F4: the precondition was wrong.** `sprk_rulesimulation` is already in SpaarkeMaster source (61ad6e9751), but the latest RELEASED SpaarkeMaster (1.3.8.0, c5f183c22d) predates it.
+- The control plane embeds `config/restricted-content-owner-role.json` (`Sprk.Provisioning.ControlPlane.Core.csproj:350`). `CustomerOwnerTeamsProcedure.ReadDeclaredAsync:1006-1025` throws `PrivilegeNameMismatch` when the table is missing.
+- So H7c and H13 would fail on every stamp still on 1.3.8, ACME included.
+- **Real precondition:** a SpaarkeMaster release carrying the table is published and imported on every stamp H7c targets BEFORE a control plane with this config deploys.
+- On DEV, `Set-CustomerOwnerTeams -Apply` then `-Verify` runs before any BFF with 413a-4's wiring. That is a live change; the owner's go comes in the session that runs it.
+- Tell provisioning-r1 and the release owner.
+- Fix the text in `docs/data-model/sprk_rulesimulation.md:54,127` and in these notes.
+- Add gates: `Sprk.Provisioning.ControlPlane.Tests`, `Set-CustomerOwnerTeams.Tests.ps1`, `Set-ProductConfigurationReadDepth.Tests.ps1`.
+
+**F4: the Docketing administrator role** is Basic (owner question pending) and is shipped in `SpaarkeMaster/Roles`, not created live only.
+
+**F3:**
+- The depth guard misses privilege names in string arrays (`RuleSimulationReadDepthGuardTests.cs:154-158`; for example `writerRole { depth, privileges: [...] }`). Fix it, with a must-fire control.
+- Add tests for `UnfiledFrom`, `UnsecuringRoot` and `PlannedOwningTeams` (`RulesChangeSetOwnerTests.cs:224-233`), and the remaining 5 of 10 file-side refusals in `StoredFileServiceTests`.
+- `ChangeSetStore.cs:77` doc still says `CreateForAppAsync`.
+
+**K1 (build now):** at `RecordOwnershipResolver.cs:6299-6305`, the WhoAmI row must be an application user (`applicationid` set or `accessmode` 4). `ChangeSetStore` gets the singleton resolver when 413a-4 wires it.
+
+**Recorded:**
+- **K2:** single customer per app registration.
+- **K3:** platform and live-only roles are outside the census. Task 701 adds a live `-Verify` of Read depth.
+- **K4:** a member later added to the team inherits Read; H7c and H13 detect it.
+- **K5:** before 413a-4 deploys, confirm DEV has no change-set rows or files.
+- **K6:** task 414's writers ask `ForRulesChangeSet` (a new allow-list entry, uac-r2 review).
+- **K7:** reflection is out of the guard's reach.
+
+**Read-route slice (task 414) must:**
+- require SystemAdmin plus the marker, with a probe fault giving 403;
+- load app-only through `ChangeSetStore.LoadAsync`, never through the finance file routes;
+- trim every record id as the caller, with a timing-equalised probe, dropping the values of trimmed items;
+- give counts only for secure partitions;
+- answer unknown, denied, NotCompleted and ReportPending with one uniform 404;
+- never let `sprk_createdbyperson` alone grant a read;
+- audit every read.
+- **Facts for the 413a-2b F4 text fix (2026-12-11):**
+  - `sprk_rulesimulation` is LIVE on spaarkedev1, and `prvReadsprk_RuleSimulation` matches the config entry exactly (read-only checks by both this session and uac-r2).
+  - SpaarkeMaster **1.3.9.0** (base master 1e77eb8a03, containing 61ad6e9751) carries the table; provisioning-r1 is building it.
+  - The fix corrects `config/restricted-content-owner-role.json:55` `evidence` and `docs/data-model/sprk_rulesimulation.md:54,127`, and drops `not applied to any environment yet`.
+  - **Precondition:** 1.3.9.0 is published AND imported on every H7c stamp before a control plane with this config deploys, with no manifest rollback below it. On DEV, `Set-CustomerOwnerTeams -Apply` then `-Verify` runs before the 413a-4 BFF.
