@@ -416,17 +416,16 @@ public static class CommunicationModule
         // messaging sender (020), membership reconcile (041), and outbound send (051).
         services.AddAcsThreadPlane();
 
-        // Messaging (ACS Chat) channel seam (messaging-communication-app-r1 task 020 / FR-01). The SECOND
+        // Messaging channel seam (messaging-communication-app-r1 task 020 / FR-01). The SECOND
         // implementation of each ADR-045 seam, keyed to CommunicationType.Message — proving "add a channel
         // by additive keyed registration alone" (NFR-04): the dispatcher's ToDictionary(SupportedType) picks
         // these up with NO change to the dispatch site in CommunicationService, the Association Engine, the
         // enrichment service, the regarding model, or the review UI. Registered UNCONDITIONALLY (ADR-010 /
-        // ADR-032 — the dispatcher consumes them unconditionally; no feature gate). MessagingChannelSender
-        // transmits server-side over ACS Chat using the task-010/011 identity + thread planes registered
-        // above, returning the ACS message id as ProviderMessageId (the echo-dedup key, FR-04);
+        // ADR-032 — the dispatcher consumes them unconditionally; no feature gate). MessagingChannelSender is
+        // the Spaarke-native sender (ADR-046 A1, messaging-communication-app-r4 task 022): it transmits nothing
+        // and depends on no ACS service, so a Message send works where ACS is not configured.
         // MessagingArchiver emits a chat-transcript artifact archived to SPE via the same
-        // ICommunicationArchiver → SpeFileStore flow as email's .eml (ADR-007). Placed after the ACS planes
-        // because the sender depends on IAcsIdentityService + IAcsThreadService.
+        // ICommunicationArchiver → SpeFileStore flow as email's .eml (ADR-007).
         services.AddSingleton<ICommunicationChannelSender, MessagingChannelSender>();
         services.AddSingleton<ICommunicationArchiver, MessagingArchiver>();
 
@@ -525,6 +524,7 @@ public static class CommunicationModule
         services.AddSingleton<IStructuralDetector, ESignCompletionDetector>();
         services.AddSingleton<IStructuralDetector, InvoiceNumberDetector>();
         services.AddSingleton<IStructuralDetector, CourtEFilingDetector>();
+        services.AddSingleton<IStructuralDetector>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice.OfficeNoticeDetector>()); // task 505 (FR-31): office notices, off until Rules:OfficeNotice:Enabled
         services.AddSingleton<IAssociationRung, StructuralDetectorRung>();     // rung 3 — structural detectors
         // rung 3.5 — deterministic record-NAME/number match (email-r4 UAT 2026-07-17). Runs in the
         // deterministic pass; retrieves candidates from the records index (keyword ranking) then VERIFIES an

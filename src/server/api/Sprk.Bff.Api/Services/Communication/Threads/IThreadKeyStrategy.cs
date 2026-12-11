@@ -31,8 +31,8 @@ public interface IThreadKeyStrategy
 
 /// <summary>
 /// Outcome of <see cref="IThreadKeyStrategy.ResolveAsync"/>: either JOIN an existing thread, CREATE a new
-/// one when absent, or SKIP entirely (the message has no groupable key — e.g. a chat message with no ACS
-/// thread id — so no thread is created, avoiding an ungroupable orphan).
+/// one when absent, or SKIP the channel key (the message has no groupable key — e.g. a Message filed under a record), so the
+/// resolver descends its fallback ladder (the record's default thread, else the owner's catch-all).
 /// </summary>
 public readonly record struct ThreadKeyResolution(Guid? ExistingThreadId, bool CreateWhenAbsent)
 {
@@ -42,6 +42,6 @@ public readonly record struct ThreadKeyResolution(Guid? ExistingThreadId, bool C
     /// <summary>No existing thread found — create a new one (e.g. a fresh email = a new thread).</summary>
     public static readonly ThreadKeyResolution CreateNew = new(null, true);
 
-    /// <summary>No groupable key — do nothing (no create, no assign).</summary>
+    /// <summary>No groupable key — the resolver falls to its fallback ladder (no channel-keyed create).</summary>
     public static readonly ThreadKeyResolution Skip = new(null, false);
 }

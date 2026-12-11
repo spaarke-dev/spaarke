@@ -70,6 +70,53 @@ public sealed class ArtifactManifestVerifierTests
         verified.Manifest.Gates["graphAppRoleParity"].Should().Be("Skipped");
     }
 
+    // ---------- P3 the requiredAncestors map (uac-r2 ruling 5) ----------
+
+    [Fact]
+    public async Task VerifyAsync_RequiredAncestorsMap_IsParsed_AndAMalformedEntryIsLeftOut()
+    {
+        var json = AllGreenManifestJson().TrimEnd().TrimEnd('}') + """
+              ,
+              "requiredAncestors": {
+                "placement-job-3786": { "sha": "e92d5898167646344595fe9b430612a83c5fd1d5", "isAncestor": true },
+                "not-in-build": { "sha": "0123456789012345678901234567890123456789", "isAncestor": false },
+                "string-flag": { "sha": "0123456789012345678901234567890123456789", "isAncestor": "true" },
+                "no-sha": { "isAncestor": true }
+              }
+            }
+            """;
+        var verifier = new ArtifactManifestVerifier(
+            ArmSdkTestFakes.NewBlobContainerClient(ArmSdkTestFakes.NewHandler(_ => ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, json))),
+            Options.Create(NewOptions()),
+            NullLogger<ArtifactManifestVerifier>.Instance);
+
+        var result = await verifier.VerifyAsync(new ArtifactManifestVerificationRequest(null), CancellationToken.None);
+
+        var manifest = result.Should().BeOfType<ArtifactManifestVerificationResult.Verified>().Subject.Manifest;
+        manifest.Sha.Should().Be("abc123def456");
+        manifest.RequiredAncestors.Should().NotBeNull();
+        manifest.RequiredAncestors!.Keys.Should().BeEquivalentTo(["placement-job-3786", "not-in-build"],
+            "an entry without a string sha and a boolean isAncestor reads as missing, never as an ancestor");
+        manifest.RequiredAncestors["placement-job-3786"].Should().Be(
+            new Sprk.Provisioning.ControlPlane.Models.BffRequiredAncestor("e92d5898167646344595fe9b430612a83c5fd1d5", true));
+        manifest.RequiredAncestors["not-in-build"].IsAncestor.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task VerifyAsync_NoRequiredAncestorsMap_IsVerified_WithANullMap()
+    {
+        // A build published before P3: never an error in H9 — H11c refuses at its own gate.
+        var verifier = new ArtifactManifestVerifier(
+            ArmSdkTestFakes.NewBlobContainerClient(ArmSdkTestFakes.NewHandler(_ =>
+                ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, AllGreenManifestJson()))),
+            Options.Create(NewOptions()),
+            NullLogger<ArtifactManifestVerifier>.Instance);
+
+        var result = await verifier.VerifyAsync(new ArtifactManifestVerificationRequest(null), CancellationToken.None);
+
+        result.Should().BeOfType<ArtifactManifestVerificationResult.Verified>().Subject.Manifest.RequiredAncestors.Should().BeNull();
+    }
+
     // ---------- T2 manifest blob not found ----------
 
     [Fact]

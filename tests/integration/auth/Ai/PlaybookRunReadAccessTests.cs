@@ -581,6 +581,18 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
             httpContextAccessor: sp.GetRequiredService<IHttpContextAccessor>(),
             timeProvider: _time));
 
+        // Task 063f (uac-r2 F2): the evaluator's shared No Access step, which the store asks for the on-behalf-of person of a run no person
+        // started whose stored scope is "full". Scripted by NoAccess (default: nothing walls anyone); its own composition is pinned in
+        // NotificationRecipientAccessTests and RunOnBehalfOfResolverCompositionTests.
+        var noAccess = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
+        noAccess.Setup(a => a.CheckNoAccessAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid user, string? table, Guid id, CancellationToken _) =>
+            {
+                NoAccessCalls.Enqueue((user, table!, id));
+                return NoAccess?.Invoke(table!, id) ?? Task.FromResult(NotificationRecipientDecision.Allowed);
+            });
+        services.AddSingleton(noAccess.Object);
+
         services.AddSingleton(DataverseUser.Object);
         services.AddSingleton(Mock.Of<IHostApplicationLifetime>());
         services.AddSingleton(Mock.Of<IAnalysisStartAi>());
@@ -620,6 +632,12 @@ internal sealed class RunReadAccessWorld : IAsyncDisposable
 
     /// <summary>The access data source throws (<see cref="FaultText"/>), as a faulted Dataverse call would.</summary>
     public bool ThrowAccess { get; set; }
+
+    /// <summary>Task 063f: the No Access step's answer per (table, record); <see langword="null"/> answers Allowed for every record.</summary>
+    public Func<string, Guid, Task<NotificationRecipientDecision>>? NoAccess { get; set; }
+
+    /// <summary>Task 063f: every No Access question the store asked: for whom, about which record.</summary>
+    public ConcurrentQueue<(Guid User, string Table, Guid Id)> NoAccessCalls { get; } = new();
 
     public static string TokenOf(string oid) => "caller-token-" + oid;
 

@@ -22,30 +22,20 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Services.Communication;
 
 /// <summary>
-/// Behavior of the OUTBOUND MESSAGE (ACS Chat) send path on <see cref="CommunicationService"/>
-/// (task 051 / FR-04 / ADR-045 rule 3). These protect the load-bearing, correctness-critical properties that
-/// would regress silently:
-///   (a) a Message-typed send DISPATCHES through <see cref="CommunicationChannelDispatcher.ResolveSender"/>
-///       (as the sending participant) and persists EXACTLY ONE <c>sprk_communication</c> (type=Message,
-///       Direction=Outgoing) recording the ACS message id + thread id under the AS-BUILT schema names;
-///   (b) ECHO-DEDUP: the outbound send MARKS the SAME idempotency key the inbound handler dedupes on
-///       (<see cref="IncomingMessagingJobHandler.IdempotencyKeyFor"/>) — so the Event Grid echo of our own
-///       message, delivered through the REAL inbound handler, is a no-op ⇒ exactly one persisted record;
-///   (c) a DUPLICATE echo delivery still yields exactly one record;
+/// Behavior of the OUTBOUND MESSAGE send path on <see cref="CommunicationService"/> (task 051 / ADR-045 rule 3; Spaarke-native
+/// since messaging-communication-app-r4 task 022, ADR-046 A1). These protect the properties that would regress silently:
+///   (a) a Message-typed send DISPATCHES through <see cref="CommunicationChannelDispatcher.ResolveSender"/> (as the sending
+///       participant) and persists EXACTLY ONE <c>sprk_communication</c> (type=Message, Direction=Outgoing);
+///   (b) with the REAL native sender and no ACS configuration the send succeeds, writes no ACS id and marks no echo key;
 ///   (d) BEST-EFFORT: a thread-assignment or enrichment exception does NOT fail the send (NFR-02);
-///   (e) NEGATIVE: no ACS token / admin capability is returned to the caller (NFR-04/NFR-05).
+///   (e) NEGATIVE: no token / admin capability is returned to the caller (NFR-04/NFR-05).
 ///
-/// The send path is exercised end-to-end through the REAL dispatcher, REAL idempotency wiring
-/// (<see cref="MarkOutboundEchoProcessedAsync"/> via a real <see cref="IServiceScopeFactory"/>), and — for the
-/// echo tests — the REAL <see cref="IncomingMessagingJobHandler"/> + REAL <see cref="MessagingIngestor"/>.
-/// Only the Dataverse persist boundary (<see cref="IGenericEntityService"/>), the ACS transmit (the messaging
-/// sender is a recording double — the live ACS behavior is covered by MessagingChannelSenderTests), and the
-/// systemuser lookup are doubled. The persisted-record count is <c>IGenericEntityService.CreateAsync</c> call count.
+/// Only the Dataverse persist boundary (<see cref="IGenericEntityService"/>), the channel sender (a recording double, except in
+/// (b)) and the systemuser lookup are doubled. The persisted-record count is <c>IGenericEntityService.CreateAsync</c> call count.
+/// Task 022 removed the ACS echo-dedup tests: an outbound Message sends nothing to ACS, so no echo arrives.
 /// </summary>
 public class CommunicationServiceMessageSendTests
 {
-    private const string AcsMessageId = "1784231661455"; // the task's canonical ACS message id (numeric string)
-    private const string AcsThreadId = "19:acs:thread_00000000000000000000000000000009@thread.v2";
     private const string SenderEmail = "author@spaarke.com";
     private const string SenderOid = "11111111-1111-1111-1111-111111111111";
     private const string MintedChatToken = "SUPER-SECRET-ACS-CHAT-TOKEN"; // must NEVER surface to the caller
@@ -56,7 +46,7 @@ public class CommunicationServiceMessageSendTests
         private readonly HashSet<string> _processed = new();
         private readonly HashSet<string> _locks = new();
 
-        public bool IsProcessed(string key) => _processed.Contains(key);
+        public IReadOnlyCollection<string> MarkedKeys => _processed;
 
         public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken ct = default)
             => Task.FromResult(_processed.Contains(eventId));
@@ -78,9 +68,8 @@ public class CommunicationServiceMessageSendTests
     }
 
     /// <summary>
-    /// Recording messaging sender (<c>SupportedType = Message</c>): captures the <see cref="ChannelSendRequest"/>
-    /// (so tests can assert the sender acts AS the participant) and returns a canned ACS message + thread id — the
-    /// ACS transmit + token-minting behavior itself is covered by <c>MessagingChannelSenderTests</c>.
+    /// Recording messaging sender (<c>SupportedType = Message</c>): captures the <see cref="ChannelSendRequest"/> (so tests can
+    /// assert the sender acts AS the participant) and, like the native sender, returns no provider id.
     /// </summary>
     private sealed class RecordingMessagingSender : ICommunicationChannelSender
     {
@@ -90,14 +79,7 @@ public class CommunicationServiceMessageSendTests
         public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default)
         {
             LastRequest = request;
-            // The sender mints a chat token internally to post AS the participant; ChannelSendResult carries only
-            // ids — never the token (NFR-05). Returning the ids the way the real sender does.
-            return Task.FromResult(new ChannelSendResult
-            {
-                FromAddress = "8:acs:res_" + SenderOid,
-                ProviderMessageId = AcsMessageId,
-                ProviderThreadId = AcsThreadId
-            });
+            return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress });
         }
     }
 
@@ -197,9 +179,9 @@ public class CommunicationServiceMessageSendTests
         return entity;
     }
 
-    // ── (a) dispatch + persist-on-send: exactly one record with the ACS correlation ids ──
+    // ── (a) dispatch + persist: exactly one record ──
     [Fact]
-    public async Task SendAsync_ForMessageType_DispatchesToMessagingSenderAndPersistsOneRecordWithAcsIds()
+    public async Task SendAsync_ForMessageType_DispatchesToMessagingSenderAndPersistsOneRecord()
     {
         var sender = new RecordingMessagingSender();
         var entity = EntityServiceCreating();
@@ -222,67 +204,35 @@ public class CommunicationServiceMessageSendTests
         persisted.Should().NotBeNull();
         persisted!.GetAttributeValue<OptionSetValue>("sprk_communicationtype").Value.Should().Be((int)CommunicationType.Message);
         persisted.GetAttributeValue<OptionSetValue>("sprk_direction").Value.Should().Be((int)CommunicationDirection.Outgoing);
-        persisted.GetAttributeValue<string>("sprk_acsmessageid").Should().Be(AcsMessageId);
-        persisted.GetAttributeValue<string>("sprk_acsthreadid").Should().Be(AcsThreadId);
 
         response.CommunicationId.Should().NotBeNull();
         response.Status.Should().Be(CommunicationStatus.Send);
         response.From.Should().Be(SenderEmail);
     }
 
-    // ── (b) echo-dedup mark: the SAME key the inbound handler dedupes on is marked ──
+    // ── (b) native send: the REAL Message sender, no ACS configuration, no ACS id written and no echo key marked ──
     [Fact]
-    public async Task SendAsync_ForMessageType_MarksInboundEchoDedupKey()
+    public async Task SendAsync_ForMessageType_WithTheNativeSenderAndNoAcsConfiguration_PersistsOneRecordWithNoAcsIdOrEchoMark()
     {
-        var idempotency = new FakeIdempotencyService();
-        var sut = BuildOutboundSut(new RecordingMessagingSender(), EntityServiceCreating().Object, idempotency);
-
-        await sut.SendAsync(MessageRequest(), AuthenticatedContext(), CancellationToken.None);
-
-        idempotency.IsProcessed(IncomingMessagingJobHandler.IdempotencyKeyFor(AcsMessageId)).Should().BeTrue();
-        idempotency.IsProcessed($"acs-msg:{AcsMessageId}").Should().BeTrue(); // exact contract shape
-    }
-
-    // ── (b) end-to-end exactly-once: send, then deliver the ACS echo through the REAL inbound handler ⇒ one record ──
-    [Fact]
-    public async Task SendThenAcsEcho_DeliveredThroughInboundHandler_YieldsExactlyOnePersistedRecord()
-    {
-        // Shared state across the outbound + inbound legs: one Dataverse boundary (persist count) + one idempotency store.
+        // r4 task 022 acceptance: the native sender takes no ACS service, option or credential, so nothing ACS can be constructed.
         var idempotency = new FakeIdempotencyService();
         var entity = EntityServiceCreating();
+        Entity? persisted = null;
+        entity.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => persisted = e)
+            .ReturnsAsync(Guid.NewGuid());
+        var sut = BuildOutboundSut(new MessagingChannelSender(Mock.Of<ILogger<MessagingChannelSender>>()), entity.Object, idempotency);
 
-        var outboundSut = BuildOutboundSut(new RecordingMessagingSender(), entity.Object, idempotency);
-        var inboundHandler = BuildInboundHandler(entity.Object, idempotency);
+        var response = await sut.SendAsync(MessageRequest(), AuthenticatedContext(), CancellationToken.None);
 
-        // 1) Outbound persist-on-send (persist #1) + echo-dedup mark.
-        await outboundSut.SendAsync(MessageRequest(), AuthenticatedContext(), CancellationToken.None);
-
-        // 2) ACS echoes our own message back via Event Grid → inbound handler sees the key already marked → no-op.
-        var echo = await inboundHandler.ProcessAsync(EchoJob(), CancellationToken.None);
-
-        echo.Status.Should().Be(JobStatus.Completed);
-        entity.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once); // EXACTLY ONE
+        response.CommunicationId.Should().NotBeNull();
+        response.Status.Should().Be(CommunicationStatus.Send);
+        response.From.Should().Be(SenderEmail);
+        entity.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
+        persisted!.Contains("sprk_acsmessageid").Should().BeFalse();
+        persisted.Contains("sprk_acsthreadid").Should().BeFalse();
+        idempotency.MarkedKeys.Should().BeEmpty("an outbound Message sends nothing to ACS, so there is no echo to dedupe");
     }
-
-    // ── (c) a duplicate echo delivery still yields exactly one record (idempotent) ──
-    [Fact]
-    public async Task SendThenDuplicateAcsEcho_YieldsExactlyOnePersistedRecord()
-    {
-        var idempotency = new FakeIdempotencyService();
-        var entity = EntityServiceCreating();
-
-        var outboundSut = BuildOutboundSut(new RecordingMessagingSender(), entity.Object, idempotency);
-        var inboundHandler = BuildInboundHandler(entity.Object, idempotency);
-
-        await outboundSut.SendAsync(MessageRequest(), AuthenticatedContext(), CancellationToken.None);
-        var echo1 = await inboundHandler.ProcessAsync(EchoJob(), CancellationToken.None);
-        var echo2 = await inboundHandler.ProcessAsync(EchoJob(), CancellationToken.None);
-
-        echo1.Status.Should().Be(JobStatus.Completed);
-        echo2.Status.Should().Be(JobStatus.Completed);
-        entity.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once); // still ONE
-    }
-
     // ── (d) best-effort: a thread-assignment exception does NOT fail the send (NFR-02) ──
     [Fact]
     public async Task SendAsync_ForMessageType_WhenThreadResolverThrows_StillPersistsAndSucceeds()
@@ -300,7 +250,6 @@ public class CommunicationServiceMessageSendTests
 
         response.CommunicationId.Should().NotBeNull(); // send succeeded despite the thread failure
         entity.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);
-        idempotency.IsProcessed(IncomingMessagingJobHandler.IdempotencyKeyFor(AcsMessageId)).Should().BeTrue();
     }
 
     // ── (d) best-effort: an enrichment exception does NOT fail the send (NFR-02) ──
@@ -832,64 +781,5 @@ public class CommunicationServiceMessageSendTests
             AuthenticatedContext(), CancellationToken.None);
 
         persisted!.GetAttributeValue<bool?>("sprk_isinternalonly").Should().Be(expected);
-    }
-
-    // ── Inbound-echo scaffolding: the REAL handler + REAL ingestor over the shared boundary ──
-    private static IncomingMessagingJobHandler BuildInboundHandler(
-        IGenericEntityService entityService, IIdempotencyService idempotency)
-    {
-        var ingestor = new MessagingIngestor(
-            entityService, Mock.Of<ICommunicationEnrichmentService>(), Mock.Of<ILogger<MessagingIngestor>>());
-
-        var dispatcher = new CommunicationChannelDispatcher(
-            senders: Enumerable.Empty<ICommunicationChannelSender>(),
-            archivers: Enumerable.Empty<ICommunicationArchiver>(),
-            ingestors: new ICommunicationChannelIngestor[] { ingestor });
-
-        return new IncomingMessagingJobHandler(
-            new AcsEventNormalizer(), dispatcher, idempotency, Mock.Of<ILogger<IncomingMessagingJobHandler>>());
-    }
-
-    private static JobContract EchoJob()
-    {
-        const string eventType = "Microsoft.Communication.ChatMessageReceivedInThread";
-        var data = new Dictionary<string, object?>
-        {
-            ["messageId"] = AcsMessageId,
-            ["threadId"] = AcsThreadId,
-            ["messageBody"] = "hello there",
-            ["messageType"] = "Text",
-            ["senderCommunicationIdentifier"] = new Dictionary<string, object?> { ["rawId"] = "8:acs:res_" + SenderOid },
-            ["composeTime"] = "2026-07-16T12:00:01Z",
-        };
-        var evt = new Dictionary<string, object?>
-        {
-            ["id"] = "evt-echo",
-            ["eventType"] = eventType,
-            ["subject"] = $"thread/{AcsThreadId}",
-            ["eventTime"] = "2026-07-16T12:00:02Z",
-            ["data"] = data,
-        };
-
-        var payload = new IncomingMessagingJobPayload
-        {
-            AcsMessageId = AcsMessageId,
-            AcsThreadId = AcsThreadId,
-            EventType = eventType,
-            EventId = "evt-echo",
-            EventTime = DateTimeOffset.Parse("2026-07-16T12:00:02Z"),
-            RawEvent = JsonSerializer.SerializeToElement(evt),
-        };
-
-        return new JobContract
-        {
-            JobType = IncomingMessagingJobHandler.JobTypeName,
-            SubjectId = AcsMessageId,
-            CorrelationId = "corr-051-echo",
-            IdempotencyKey = $"Messaging:{eventType}:{AcsMessageId}",
-            Attempt = 1,
-            MaxAttempts = 3,
-            Payload = JsonSerializer.SerializeToDocument(payload),
-        };
     }
 }

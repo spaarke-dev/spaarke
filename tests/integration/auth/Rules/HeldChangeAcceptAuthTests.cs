@@ -6,6 +6,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,11 +18,13 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Rules;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
@@ -47,6 +50,9 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
     private const string Hash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     private static readonly Guid Person = Guid.Parse("42200000-0000-4000-8000-000000000001");
+
+    /// <summary>The BFF application's own systemuser: the creator and last modifier of a genuine held change.</summary>
+    private static readonly Guid App = Guid.Parse("42200000-0000-4000-8000-0000000000a9");
     private static readonly Guid TargetId = Guid.Parse("42200000-0000-4000-8000-0000000000e1");
     private static readonly Guid OtherTargetId = Guid.Parse("42200000-0000-4000-8000-0000000000e2");
     private static readonly Guid HeldId = Guid.Parse("42200000-0000-4000-8000-0000000000c1");
@@ -68,14 +74,23 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
     /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
     private string Caller { get; set; } = "internal";
 
-    public async Task InitializeAsync()
+    public Task InitializeAsync()
     {
         Rows[TargetId] = EngineRow(TargetId, Stored);
         Rows[OtherTargetId] = EngineRow(OtherTargetId, Stored);
         Rows[HeldId] = HeldRow(HeldId, TargetId);
         Rows[PlainEventId] = EngineRow(PlainEventId, Stored);
+        return StartHostAsync(handlerRegistered: true);
+    }
 
+    /// <summary>
+    /// The host. <paramref name="handlerRegistered"/>: <c>RulesModule.AddUpdateFieldOutcomeHandler</c> ran, the one registration the accept route is
+    /// mapped behind (uac-r2 second pass).
+    /// </summary>
+    private async Task StartHostAsync(bool handlerRegistered)
+    {
         var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
         dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns<QueryExpression, CancellationToken>((query, _) =>
             {
@@ -133,6 +148,8 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
                 NullLogger<UpdateFieldHandler>.Instance);
             return new AcceptHeldChangeService(dataverse.Object, handler, NullLogger<AcceptHeldChangeService>.Instance);
         });
+        if (handlerRegistered)
+            builder.Services.AddUpdateFieldOutcomeHandler();
 
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -264,28 +281,74 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
         NothingTouched();
     }
 
-    // ── AC6: one answer for no such held change and a held change for another row ──
+    // ── AC6 (as decided by uac-r2, D-422-10): the filters' refusals are the uniform 404; after them, one 409 that never says which ──
 
-    [Fact(DisplayName = "422 AC6: an unknown held change id, an event that is not a held change, and a held change naming another row are the same status and body")]
-    public async Task NoSuchHeldChange_AndAnotherRow_AreOneAnswer()
+    [Fact(DisplayName = "422 AC6 / D-422-10: an unknown id and an unreadable held change are one 404; a readable non-held-change and a held change for another row are one 409 not_acceptable")]
+    public async Task NoSuchHeldChange_IsOne404_AndNotAcceptable_IsOne409()
     {
-        Probe.Grant(HeldId, AccessRights.Read);
         Probe.Grant(PlainEventId, AccessRights.Read);
         Probe.Grant(OtherTargetId, AccessRights.Read | AccessRights.Write);
 
         var unknown = await AcceptAsync(OtherTargetId, Guid.Parse("42200000-0000-4000-8000-0000000000ff"));
+        var unreadable = await AcceptAsync(OtherTargetId, HeldId);
+        Probe.Grant(HeldId, AccessRights.Read);
         var notHeld = await AcceptAsync(OtherTargetId, PlainEventId);
         var anotherRow = await AcceptAsync(OtherTargetId, HeldId);
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        notHeld.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        anotherRow.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var expected = await Normalised(unknown);
-        (await Normalised(anotherRow)).Should().Be(expected, "no byte tells a held change for another row from one that does not exist");
-        (await Normalised(notHeld)).Should().Be(expected);
+        (await Normalised(unreadable)).Should().Be(await Normalised(unknown), "no byte tells a held change the caller cannot read from one that does not exist");
+        unreadable.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        notHeld.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        anotherRow.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCode(notHeld)).Should().Be(RulesEndpoints.HeldChangeNotAcceptableCode);
+        (await Normalised(anotherRow)).Should().Be(await Normalised(notHeld), "after filter 2 one answer covers every unacceptable row and never says which");
         Updates.Should().BeEmpty();
         Value(OtherTargetId).Should().Be(Stored);
         Value(TargetId).Should().Be(Stored);
+    }
+
+    // ── uac-r2: a held change a person created or last wrote is not acceptable ──
+
+    [Theory(DisplayName = "422 (uac-r2): a held change a person created or last modified is the 409 not_acceptable and nothing is written; the app's own is accepted")]
+    [InlineData("created by a person")]
+    [InlineData("modified by a person")]
+    public async Task AHeldChangeNotWrittenByTheAppAlone_IsNotAcceptable_AndWritesNothing(string kind)
+    {
+        Allow();
+        Probe.Grant(PlainEventId, AccessRights.Read);
+        var notHeld = await AcceptAsync(TargetId, PlainEventId);
+        Rows[HeldId][kind == "created by a person" ? RunRecorder.CreatedByColumn : RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", Person);
+
+        var forged = await AcceptAsync(TargetId, HeldId);
+
+        forged.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Normalised(forged)).Should().Be(await Normalised(notHeld), "a forged held change answers exactly as any other unacceptable row");
+        Updates.Should().BeEmpty();
+        Value(TargetId).Should().Be(Stored);
+
+        // Must not fire: the same row, created and last modified by the app alone, is accepted.
+        Rows[HeldId] = HeldRow(HeldId, TargetId);
+        (await AcceptAsync(TargetId, HeldId)).StatusCode.Should().Be(HttpStatusCode.OK);
+        Value(TargetId).Should().Be(Proposed);
+    }
+
+    // ── uac-r2 second pass: no accept route before UpdateFieldHandler is a registered outcome handler ──
+
+    [Fact(DisplayName = "422 (uac-r2): where UpdateFieldHandler is not a registered outcome handler the accept route is not mapped: 404, nothing asked or written")]
+    public async Task WithoutTheHandlerRegistration_TheRouteIsNotMapped()
+    {
+        await DisposeAsync();
+        await StartHostAsync(handlerRegistered: false);
+        Allow();
+
+        var response = await AcceptAsync(TargetId, HeldId);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty("no endpoint answered: routing found nothing");
+        _app.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .Select(e => e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName).Should().NotContain("AcceptRulesHeldFieldChange");
+        Probe.Calls.Should().BeEmpty();
+        NothingTouched();
     }
 
     // ── AC7: sign-in ──
@@ -330,6 +393,9 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
     private static async Task<string> ReasonCode(HttpResponseMessage response) =>
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!["reasonCode"]!.GetValue<string>();
 
+    private static async Task<string> ErrorCode(HttpResponseMessage response) =>
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>();
+
     /// <summary>The body with its per-request correlation id removed: everything else must be byte-identical.</summary>
     private static async Task<string> Normalised(HttpResponseMessage response)
     {
@@ -351,6 +417,10 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
             [EngineEventColumns.FinalDueDate] = finalDue.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified),
             [EventStateColumns.StateCode] = new OptionSetValue(0),
             ["versionnumber"] = 42L,
+
+            // Written by the engine's app-only route: created and last modified by the application's own systemuser.
+            [RunRecorder.CreatedByColumn] = new EntityReference("systemuser", App),
+            [RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", App),
         };
         row.RowVersion = "42";
         return row;

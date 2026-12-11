@@ -500,6 +500,7 @@ public sealed class SecureRecordSetupProcedureTests
     public async Task Verify_RefusesWhenTheGrantDidNotStick()
     {
         var dv = NewEnv();
+        dv.AddProductContentOwnerSetup();   // S31 configured: its own add (which would also not stick) refuses before S9 otherwise
         dv.AddPrivilegesIsIgnored = true;
 
         Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.VerifyFailed, FailureClass.Resumable)

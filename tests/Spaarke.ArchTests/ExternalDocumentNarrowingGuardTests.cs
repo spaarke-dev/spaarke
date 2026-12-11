@@ -1399,6 +1399,20 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
+        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
+        // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::WriteFencedAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state plus the run columns its caller passes (status, stage, dates, codes); the table is the store's constant.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::RecordRedriveAsync"] =
+            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time, under the row version read.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::StopAwaitedStepAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::FailHeldRunAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
         // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.

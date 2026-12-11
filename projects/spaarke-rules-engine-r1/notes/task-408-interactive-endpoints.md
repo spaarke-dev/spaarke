@@ -154,3 +154,7 @@ Equal file counts (no partial publish). The delta covers the whole rules-engine 
 - **Confirm effect.** Turning a confirmed item into its effect is task 409's `POST /api/rules/tasks/{id}/confirm`; the commit places `AwaitingConfirmation` items only (unchanged).
 - **K1: DEV fixture fact sources ignore the caller.** The fixture and synthetic resolvers answer the same facts for any caller, so "facts read as the caller" is proven only against the resolver contract, not a real walled right, until IP 061's `IIpFactSource` is wired.
 - **F1:** option 2 is in place (commit refused); option 1 is the follow-up (IP 050).
+
+## uac-r2 review of the fix diff (2026-12-11)
+
+The diff 376e5d8520..117b3c95d5 was ACCEPTED on a scoped check. The commit order (shape check, then `CheckActionRightAsync`, then reads, execution and writes) is fine, as are the run conflict, the real module in the auth hosts, the caller guard and the 422 report-too-large. Preview reads as the caller (`FactCaller.ForUser`), which is acceptable. Binding on 408b part B: `RightSource` stays `internal init` and settable only by tests until part B, and part B replaces `NoActionRightSource` through DI with the stored-regarding check, only once the lock is in place.
