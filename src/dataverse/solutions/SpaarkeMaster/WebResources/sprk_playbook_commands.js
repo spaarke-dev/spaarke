@@ -370,42 +370,9 @@ function Spaarke_ShowPlaybookBuilderButtons() {
 /*
 RIBBON CONFIGURATION:
 
-================================================================================
-1. LIST VIEW COMMAND BAR (sprk_analysisplaybook HomepageGrid)
-================================================================================
-
-Location: Mscrm.HomepageGrid.sprk_analysisplaybook.MainTab.Actions.Controls._children
-
-Button: "+ New"
-  - Command: Spaarke.Playbook.NewFromList.Command
-  - Function: Spaarke_NewPlaybookFromList
-  - Enable: Spaarke_EnableNewPlaybookBuilder (always true)
-  - Icon: Add (or GridAdd)
-
-================================================================================
-2. FORM COMMAND BAR (sprk_analysisplaybook Form)
-================================================================================
-
-Location: Mscrm.Form.sprk_analysisplaybook.MainTab.Actions.Controls._children
-
-Menu: "Analysis Builder"
-  - Icon: Flow (or similar workflow icon)
-
-  Submenu Items:
-
-  a) "Open"
-     - Command: Spaarke.Playbook.Open.Command
-     - Function: Spaarke_OpenPlaybookBuilder
-     - CrmParameter: PrimaryControl
-     - Enable: Spaarke_EnableOpenPlaybookBuilder
-     - Icon: OpenFile or GridExpand
-
-  b) "+ New"
-     - Command: Spaarke.Playbook.NewFromForm.Command
-     - Function: Spaarke_NewPlaybookBuilder
-     - CrmParameter: PrimaryControl
-     - Enable: Spaarke_EnableNewPlaybookBuilder (always true)
-     - Icon: Add
+No ribbon button calls the ribbon functions in this file today. The "+ New" list button
+(Spaarke.Playbook.NewFromList) and the "Analysis Builder" form menu (Spaarke.Playbook.BuilderMenu)
+were source-only, never deployed, and were deleted from source (#3645).
 
 ================================================================================
 CODE PAGE WEB RESOURCE (replaces Custom Page since v2.0.0)

@@ -8,7 +8,7 @@ This folder contains the ribbon customization for Event entity command bar butto
 |------|---------|
 | `sprk_event_ribbon_commands.js` | JavaScript web resource for button actions (mirror: `src/dataverse/solutions/SpaarkeMaster/WebResources/`, kept identical) |
 | `dialogs/sprk_event_{complete,reschedule,reassign}_dialog.html` | Dialog web resources, uploaded under their file names |
-| `EventRibbonDiffXml.xml` | OLDER copy. The ribbon source of truth is `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/RibbonDiff.xml` |
+| (ribbon) | No ribbon file in this folder. The Event form Complete, Reschedule and Reassign buttons are defined by `infrastructure/dataverse/ribbon/EventRibbons/event-status-commands.xml` and deployed by the command-bar standard (`infrastructure/dataverse/ribbon/ThemeSwitch/`). The deployed ribbon is `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/RibbonDiff.xml`. |
 
 ## Buttons Included
 
@@ -48,23 +48,7 @@ open with `Xrm.Navigation.navigateTo` and return their result through `sessionSt
 
 ### Step 2: Add Ribbon Customization
 
-**Option A: Using Ribbon Workbench (Recommended)**
-
-1. Install Ribbon Workbench from XrmToolBox
-2. Open solution containing Event entity
-3. Click **Import XML**
-4. Paste contents of `EventRibbonDiffXml.xml`
-5. Publish customizations
-
-**Option B: Manual XML Editing**
-
-1. Export the solution containing Event entity
-2. Extract the solution zip
-3. Edit `customizations.xml`
-4. Find the `<Entity>` node for `sprk_event`
-5. Add the `<RibbonDiffXml>` content inside the Entity node
-6. Repackage and import the solution
-7. Publish customizations
+The buttons come from `infrastructure/dataverse/ribbon/EventRibbons/event-status-commands.xml` (a RibbonDiffXml fragment; its commands name the library `$webresource:sprk_event_ribbon_commands.js`, with the extension, as on the environment). It is an `add` row of the command-bar standard, so deploy it with `infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1` (see `ThemeSwitch/README.md`), not by pasting XML into a solution by hand.
 
 ### Step 3: Configure Icons (Optional)
 
