@@ -39,6 +39,7 @@
     <constraint source="ADR-027">Scope: SpaarkeMaster. Unpacked source, version bump, no ZIP in git.</constraint>
     <constraint source="project">Scope: live writes. Each import needs the owner's OK; test records removed afterwards with the owner's OK.</constraint>
     <constraint source="FR-23">Scope: dev configuration. The no-engine default stays registered on dev; the stub is never deployed.</constraint>
+    <constraint source="uac-r2 2026-12-11 (#4128 close condition)">Scope: every environment the IP module is deployed to, including a new customer environment. The deploy runs scripts/Set-IpPartySchema.ps1 -Verify, then -ApplyRoles with the customer business unit named (-CustomerBusinessUnitName/-CustomerBusinessUnitId; the placement assertion runs before any grant and a refused move stops the grant), then -Verify three times and a census of every holder of the IP roles, with the evidence sent to uac-r2. Add the same step to the customer provisioning flow (coordinate with customer-provisioning-orchestration-r1) and cite the line. #4128 closes only when that step exists. The re-run after the renewal table exists adds the renewal privileges.</constraint>
   </constraints>
 
   <knowledge>
