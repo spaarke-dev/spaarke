@@ -45,10 +45,15 @@ public class RulesChangeSetOwnerTests
             .WithTeam(OtherCustomerDefaultTeam, OtherCustomerBu, isDefault: true, teamType: 0, "Other Customer")
             .WithTeam(OtherCustomerContentTeam, OtherCustomerBu, isDefault: false, teamType: 0, RestrictedContentOwnerTeam.DefaultOwnerTeamName)
             .WithUser(AppUser, Guid.NewGuid(), appUserUnit ?? FakeDirectory.CustomerChildBu)
-            .WithUser(Requester, RequesterOid, OtherCustomerBu);
+            .WithUser(Requester, RequesterOid, OtherCustomerBu)
+            .WithPrincipalKind(AppUser, AppUserApplicationId, NonInteractive);
         directory.ApplicationUserId = AppUser;
         return directory;
     }
+
+    /// <summary>The application user's Entra application id, and access mode Non-interactive (as Dataverse stores an application user).</summary>
+    private static readonly Guid AppUserApplicationId = Guid.Parse("413a2b00-0000-4000-8000-0000000000a2");
+    private const int NonInteractive = 4;
 
     private static Task<RecordOwnerResolution> AskAsync(FakeDirectory directory, RecordOwnershipContext context) =>
         directory.Resolver().ResolveOwnerAsync(context, CancellationToken.None);
@@ -211,6 +216,35 @@ public class RulesChangeSetOwnerTests
         }
     }
 
+    [Theory(DisplayName = "uac-r2 K1 must fire: a WhoAmI identity that is a PERSON (a resolver built over a user's connection) refuses, never their unit's team")]
+    [InlineData(0)] // Read-Write
+    [InlineData(1)] // Administrative
+    public async Task AHumanWhoAmIRow_Refuses(int accessMode)
+    {
+        // The person is homed under the customer unit, so without the check the walk would succeed and hand back the customer's team.
+        var person = Guid.NewGuid();
+        var directory = World().WithUser(person, Guid.NewGuid(), CustomerChildBu).WithPrincipalKind(person, applicationId: null, accessMode);
+        directory.ApplicationUserId = person;
+
+        var resolution = await AskAsync(directory, RecordOwnershipContext.ForRulesChangeSet("sprk_rulesimulation"));
+
+        ShouldRefuse(resolution, "not an application user");
+        directory.QueriedEntities.Should().NotContain("team", "the person's row refuses before any walk or team read");
+    }
+
+    [Theory(DisplayName = "uac-r2 K1 must not fire: an application user is known by its application id OR by access mode Non-interactive")]
+    [InlineData(true, 0)]
+    [InlineData(false, NonInteractive)]
+    public async Task AnApplicationUser_IsKnownByEitherColumn(bool hasApplicationId, int accessMode)
+    {
+        var directory = World().WithPrincipalKind(AppUser, hasApplicationId ? AppUserApplicationId : null, accessMode);
+
+        var resolution = await AskAsync(directory, RecordOwnershipContext.ForRulesChangeSet("sprk_storedfile"));
+
+        resolution.IsOwned.Should().BeTrue();
+        resolution.OwningTeamId.Should().Be(CustomerContentTeam);
+    }
+
     [Fact(DisplayName = "D6 fail closed: a WhoAmI fault propagates (never a refusal that names a team, never a fallback)")]
     public async Task WhoAmIFault_Propagates()
     {
@@ -245,6 +279,36 @@ public class RulesChangeSetOwnerTests
             ShouldRefuse(resolution);
             directory.UserKeyColumns.Should().BeEmpty("the shape is checked before the application user is read");
         }
+    }
+
+    // uac-r2 pass 1 F3: one must-fire test per remaining widening clause, each the ONLY difference from the store's own question.
+    [Fact(DisplayName = "D6 fail closed: a question that has gained an unfiled-communication rule (UnfiledFrom) refuses before any read")]
+    public Task AQuestionWithUnfiledFrom_Refuses() =>
+        WidenedRefusesBeforeAnyRead(RecordOwnershipContext.ForRulesChangeSet("sprk_rulesimulation")
+            with
+        { UnfiledFrom = UnfiledCommunicationFacts.Keep(Guid.NewGuid(), "test") });
+
+    [Fact(DisplayName = "D6 fail closed: a question that names an unsecuring root (UnsecuringRoot) refuses before any read")]
+    public Task AQuestionWithAnUnsecuringRoot_Refuses() =>
+        WidenedRefusesBeforeAnyRead(RecordOwnershipContext.ForRulesChangeSet("sprk_storedfile")
+            with
+        { UnsecuringRoot = new RecordOwnershipParent("sprk_matter", Guid.NewGuid()) });
+
+    [Fact(DisplayName = "D6 fail closed: a question that carries planned owners (PlannedOwningTeams) refuses before any read")]
+    public Task AQuestionWithPlannedOwningTeams_Refuses() =>
+        WidenedRefusesBeforeAnyRead(RecordOwnershipContext.ForRulesChangeSet("sprk_rulesimulation")
+            with
+        { PlannedOwningTeams = new Dictionary<RecordOwnershipParent, Guid> { [new RecordOwnershipParent("sprk_matter", Guid.NewGuid())] = CustomerContentTeam } });
+
+    private static async Task WidenedRefusesBeforeAnyRead(RecordOwnershipContext context)
+    {
+        var directory = World();
+
+        var resolution = await AskAsync(directory, context);
+
+        ShouldRefuse(resolution, "change-set store's own question");
+        directory.UserKeyColumns.Should().BeEmpty("the shape is checked before the application user is read");
+        directory.QueriedEntities.Should().BeEmpty("nothing is read for a widened question");
     }
 
     [Theory(DisplayName = "D6: only the two change-set tables can be asked the change-set question")]

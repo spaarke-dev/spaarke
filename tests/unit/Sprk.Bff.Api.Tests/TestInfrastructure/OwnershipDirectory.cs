@@ -522,6 +522,18 @@ internal sealed class OwnershipDirectory
     /// <summary>413a-2b: the systemuserid WhoAmI answers on the app-only connection (the BFF application user); null: WhoAmI throws.</summary>
     public Guid? ApplicationUserId { get; set; }
 
+    /// <summary>413a-2b (uac-r2 K1): the stored <c>applicationid</c> / <c>accessmode</c> of seeded systemusers (absent: a person, as
+    /// Dataverse answers for one: no application id, access mode Read-Write).</summary>
+    private readonly Dictionary<Guid, (Guid? ApplicationId, int AccessMode)> _principalKinds = new();
+
+    /// <summary>413a-2b (uac-r2 K1): store <c>applicationid</c> and <c>accessmode</c> on a seeded systemuser (an application user has
+    /// an application id and access mode Non-interactive, 4).</summary>
+    public OwnershipDirectory WithPrincipalKind(Guid systemUserId, Guid? applicationId, int accessMode)
+    {
+        _principalKinds[systemUserId] = (applicationId, accessMode);
+        return this;
+    }
+
     /// <summary>uac-r2 191c: the External Collaborators unit (191e's name, a child of the root) and its default owner team.</summary>
     public static readonly Guid ExternalCollaboratorsBu = Guid.Parse("0e5c0e5c-0191-4191-8191-0000000000e1");
     public static readonly Guid ExternalCollaboratorsTeam = Guid.Parse("0e5c0e5c-0191-4191-8191-0000000000e2");
@@ -684,6 +696,12 @@ internal sealed class OwnershipDirectory
                 if ((columns.AllColumns || columns.Columns.Contains("sprk_isexternal", StringComparer.OrdinalIgnoreCase))
                     && _externalFlags.TryGetValue(u.SystemUserId, out var flagged))
                     row["sprk_isexternal"] = flagged;
+                // 413a-2b (uac-r2 K1): only when asked for; a person has no application id and access mode Read-Write (0).
+                var kind = _principalKinds.TryGetValue(u.SystemUserId, out var seeded) ? seeded : (null, 0);
+                if ((columns.AllColumns || columns.Columns.Contains("applicationid", StringComparer.OrdinalIgnoreCase)) && kind.ApplicationId is { } app)
+                    row["applicationid"] = app;
+                if (columns.AllColumns || columns.Columns.Contains("accessmode", StringComparer.OrdinalIgnoreCase))
+                    row["accessmode"] = new OptionSetValue(kind.AccessMode);
                 return row;
             });
     }

@@ -6273,7 +6273,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// FAIL CLOSED with <see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>: a question that is not exactly the
     /// factory's (another table, a parent, a Secure-only parent, an unfiled rule, a caller, a planned owner — only
     /// <see cref="RecordOwnershipContext.RequestedBy"/>, which decides nothing, may be added); an application user with no single enabled
-    /// row or no business unit; no customer unit (the application user is homed in the root); a walk that reaches the Secure Record
+    /// row or no business unit; a WhoAmI identity whose row is not an application user (a person: this resolver was built over a user's
+    /// connection, uac-r2 K1); no customer unit (the application user is homed in the root); a walk that reaches the Secure Record
     /// unit, cannot be read or loops; and a team that is missing, ambiguous or has a member. There is no fallback: never a default team,
     /// the application user, the requester or the requester's team. A Dataverse fault (WhoAmI included) propagates.
     /// </summary>
@@ -6297,13 +6298,29 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         var applicationUserId = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var userQuery = new QueryExpression(SystemUserEntity)
         {
-            ColumnSet = new ColumnSet(BusinessUnitColumn),
+            ColumnSet = new ColumnSet(BusinessUnitColumn, ApplicationIdColumn, AccessModeColumn),
             TopCount = 2,
             NoLock = true,
         };
         userQuery.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, applicationUserId);
         userQuery.Criteria.AddCondition("isdisabled", ConditionOperator.Equal, false);
         var users = (await _dataverse.RetrieveMultipleAsync(userQuery, ct).ConfigureAwait(false)).Entities;
+
+        // uac-r2 pass 1 K1 (413a-2b): WhoAmI names THIS connection's identity. Only on the app-only (singleton) connection is that the BFF
+        // application user; on a user's connection it is the person, whose unit would then decide the owner (D6 forbids it). So the row must
+        // be an application user — applicationid set, or access mode Non-interactive (4) — or the question refuses, with the same code.
+        if (users.Count == 1 && !IsApplicationUserRow(users[0]))
+        {
+            _logger.LogError(
+                "Refusing to resolve an owning team for a rules change set {Table} row: the connection's identity {SystemUserId} is not an "
+                + "application user (no applicationid, access mode not Non-interactive); the change-set store must use the app-only "
+                + "resolver (413a-2b D6, uac-r2 K1).",
+                context.ChildEntityLogicalName, applicationUserId);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "the connection's identity is not an application user, so the customer's restricted-content owner team cannot be found");
+        }
+
         var applicationBusinessUnit = users.Count == 1 ? users[0].GetAttributeValue<EntityReference>(BusinessUnitColumn)?.Id : null;
         if (applicationBusinessUnit is not { } answerBusinessUnitId || answerBusinessUnitId == Guid.Empty)
         {
@@ -6331,6 +6348,20 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value);
     }
+
+    /// <summary>systemuser.applicationid (set only for an application user) and systemuser.accessmode, the shared column names.</summary>
+    private const string ApplicationIdColumn = Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ApplicationIdColumn;
+
+    private const string AccessModeColumn = Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.AccessModeColumn;
+
+    /// <summary>systemuser.accessmode 4: Non-interactive (an application or service identity, never a person signing in).</summary>
+    private const int NonInteractiveAccessMode = 4;
+
+    /// <summary>uac-r2 pass 1 K1 (413a-2b): a <c>systemuser</c> row is an application user when its <c>applicationid</c> is set or its
+    /// access mode is Non-interactive. Anything else (a person, or a row that returned neither column) is not.</summary>
+    private static bool IsApplicationUserRow(Entity row) =>
+        (row.GetAttributeValue<Guid?>(ApplicationIdColumn) is { } applicationId && applicationId != Guid.Empty)
+        || row.GetAttributeValue<OptionSetValue>(AccessModeColumn)?.Value == NonInteractiveAccessMode;
 
     /// <summary>
     /// R4b-2c: the restricted-content owner team for an answer in <paramref name="answerBusinessUnitId"/>: the walk to the

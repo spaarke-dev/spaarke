@@ -1182,6 +1182,41 @@ public sealed class StoredFileServiceTests
         }
     }
 
+    // uac-r2 pass 1 F3: the remaining refusal clauses of CreateRulesChangeSetReportFileAsync, one case each. Every case is a report
+    // spec that passes StoredFileRowSpec.Invalid() and every other clause, so only its own clause can refuse it (the first case, an
+    // empty file id, is the Invalid() clause itself).
+    [Theory(DisplayName = "413a-2b (D6, must fire): each remaining refusal clause of the change-set report create refuses on its own, before any read or write")]
+    [InlineData("invalid spec (no file id)")]
+    [InlineData("source communication")]
+    [InlineData("source attachment identity")]
+    [InlineData("source version")]
+    [InlineData("source SHA-256")]
+    [InlineData("submission id")]
+    public async Task CreateRulesChangeSetReportFile_RefusesEachRemainingClause(string clause)
+    {
+        var report = ChangeSetReportSpec();
+        var spec = clause switch
+        {
+            "invalid spec (no file id)" => report with { FileId = Guid.Empty },
+            "source communication" => report with { SourceCommunicationId = Guid.NewGuid() },
+            "source attachment identity" => report with { SourceAttachmentIdentity = "attachment-1" },
+            "source version" => report with { SourceVersion = 1 },
+            "source SHA-256" => report with { SourceSha256 = new string('a', 64) },
+            "submission id" => report with { SubmissionId = Guid.NewGuid() },
+            _ => throw new ArgumentOutOfRangeException(nameof(clause), clause, null),
+        };
+        if (clause != "invalid spec (no file id)")
+            spec.Invalid().Should().BeNull("the case must reach its own clause, not the spec check");
+        var rig = new StoredFileRig();
+
+        var result = await rig.Service.CreateRulesChangeSetReportFileAsync(spec, new MemoryStream(Pdf), Guid.NewGuid(), CancellationToken.None);
+
+        result.RefusalCode.Should().Be(StoredFileRefusal.InvalidRequest);
+        rig.OwnerContexts.Should().BeEmpty();
+        rig.Gateway.StorageCalls.Should().Be(0);
+        rig.Dataverse.Writes.Should().Be(0);
+    }
+
     [Fact(DisplayName = "413a-2b (D6, must not fire): a change-set report through the generic create keeps the row's own question")]
     public async Task CreateForApp_RulesSimulationReport_KeepsItsOwnQuestion()
     {

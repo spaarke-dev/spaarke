@@ -74,7 +74,7 @@ internal sealed record ChangeSetLoadResult(ChangeSetLoadOutcome Outcome, Recalcu
 /// <summary>
 /// Stores and reads a recalculation change set (spaarke-rules-engine-r1 task 413a-2; <c>notes/task-413-design-escalation.md</c>, 413a
 /// decision 4): one <c>sprk_rulesimulation</c> row, kind Recalculation, carrying counts and statuses only, and the per-line diff ALWAYS as a
-/// Stored File (purpose Rules simulation report, parent the row) through <see cref="StoredFileService.CreateForAppAsync"/>. A change set of
+/// Stored File (purpose Rules simulation report, parent the row) through <see cref="StoredFileService.CreateRulesChangeSetReportFileAsync"/>. A change set of
 /// more than <see cref="RecalculationChangeSet.MaxItems"/> items is refused with <see cref="ChangeSetStoreCodes.TooLarge"/> before anything
 /// is read or written.
 /// </summary>

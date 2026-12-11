@@ -15,7 +15,8 @@ namespace Spaarke.ArchTests;
 /// <para>Two sources, the role census: every role definition under <c>src/dataverse/solutions/**/Roles/*.xml</c>
 /// (<see cref="ProcedureRolePrivilegeGuardTests.RoleFiles"/>), and every declared role file <c>config/*role*.json</c> — an entry that
 /// names the table (or its Read privilege) must sit at <c>depth</c> Basic (its own, else the file's); an entry naming another verb's
-/// privilege is skipped.</para>
+/// privilege is skipped. A name inside a string array (<c>writerRole { depth, privileges: [ ... ] }</c>) is judged at the depth of the
+/// object holding the array (uac-r2 pass 1 F3).</para>
 /// Enforced by: this guard (Stop hook and CI), with must-fire and must-not-fire controls.
 /// </summary>
 public class RuleSimulationReadDepthGuardTests
@@ -122,6 +123,28 @@ public class RuleSimulationReadDepthGuardTests
         Assert.Equal(0, JsonFindings(otherTable).Mentions);
     }
 
+    [Fact(DisplayName = "413a-2b D6 must fire / must not fire: a Read privilege inside a string array is judged at its object's depth (writerRole { depth, privileges: [...] })")]
+    public void JsonGuard_JudgesPrivilegeArraysAtTheirObjectsDepth()
+    {
+        // The shape of config/contact-organization-membership-role.json's writerRole (uac-r2 pass 1 F3).
+        const string globalArray = """{ "writerRole": { "roleName": "Spaarke Example", "depth": "Global", "privileges": [ "prvCreatesprk_RuleSimulation", "PRVREADSPRK_RULESIMULATION" ] } }""";
+        const string inheritedDeep = """{ "depth": "Deep", "writerRole": { "roleName": "Spaarke Example", "privileges": [ "prvReadsprk_RuleSimulation" ] } }""";
+        const string nestedArray = """{ "role": { "depth": "Local", "grants": [ [ "prvReadsprk_RuleSimulation" ] ] } }""";
+        Assert.Single(JsonFindings(globalArray).Findings);
+        Assert.Contains("'Global'", JsonFindings(globalArray).Findings[0], StringComparison.Ordinal);
+        Assert.Single(JsonFindings(inheritedDeep).Findings);
+        Assert.Single(JsonFindings(nestedArray).Findings);
+
+        const string basicArray = """{ "writerRole": { "depth": "Basic", "privileges": [ "prvReadsprk_RuleSimulation" ] } }""";
+        const string otherVerbs = """{ "writerRole": { "depth": "Global", "privileges": [ "prvWritesprk_RuleSimulation", "prvReadsprk_RuleSimulationX", "prvReadsprk_ruleset" ] } }""";
+        var basic = JsonFindings(basicArray);
+        Assert.Empty(basic.Findings);
+        Assert.Equal(1, basic.Mentions);
+        var other = JsonFindings(otherVerbs);
+        Assert.Empty(other.Findings);
+        Assert.Equal(0, other.Mentions);
+    }
+
     /// <summary>Every Read of <c>sprk_rulesimulation</c> above Basic in one role definition, as "name (level)".</summary>
     internal static List<string> XmlFindings(string roleXml) =>
         XDocument.Parse(roleXml)
@@ -135,8 +158,9 @@ public class RuleSimulationReadDepthGuardTests
 
     /// <summary>
     /// The entries of one declared role file that name <c>sprk_rulesimulation</c> or its Read privilege (an object holding either as a
-    /// string value), and of those the ones not at Basic — the entry's own <c>depth</c>, else the file's. An entry whose
-    /// <c>privilege</c> / <c>privilegeName</c> is another verb's is skipped (not a mention).
+    /// string value, or as an element of a string array it holds, at any array nesting), and of those the ones not at Basic — the
+    /// entry's own <c>depth</c>, else the file's. An entry whose <c>privilege</c> / <c>privilegeName</c> is another verb's is skipped
+    /// (not a mention).
     /// </summary>
     internal static (int Mentions, List<string> Findings) JsonFindings(string json)
     {
@@ -146,7 +170,7 @@ public class RuleSimulationReadDepthGuardTests
         var findings = new List<string>();
         foreach (var entry in Objects(root))
         {
-            var values = entry.Select(p => p.Value is JsonValue v && v.TryGetValue<string>(out var s) ? s : null).OfType<string>().ToArray();
+            var values = entry.SelectMany(p => Strings(p.Value)).ToArray();
             if (!values.Any(v => string.Equals(v, Table, StringComparison.OrdinalIgnoreCase) || string.Equals(v, ReadPrivilege, StringComparison.OrdinalIgnoreCase)))
                 continue;
             var privilege = Text(entry, "privilege") ?? Text(entry, "privilegeName");
@@ -177,6 +201,14 @@ public class RuleSimulationReadDepthGuardTests
                 break;
         }
     }
+
+    /// <summary>A string value, or every string in an array (arrays inside arrays too); an object is its own entry, never this one's.</summary>
+    private static IEnumerable<string> Strings(JsonNode? node) => node switch
+    {
+        JsonValue v when v.TryGetValue<string>(out var s) => [s],
+        JsonArray a => a.SelectMany(Strings),
+        _ => [],
+    };
 
     private static string? Text(JsonObject o, string name) => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 }

@@ -29,7 +29,7 @@ No DI registration, no endpoint, no package: no publish-size or CVE delta.
 1. **Refusal code:** `RestrictedContentOwnerTeamUnresolved` for every refusal, including the widened question and the unreadable application user (the Official route also uses one code for both). `ApExportService` treats this code as "no retry changes it"; it never asks this question.
 2. **Application user lookup:** `isdisabled = false` and TOP 2, as `ResolveFromUserAsync` reads an acting user. The external-collaborator redirect in that method does not apply (the application user is never flagged external), so it is not reused.
 3. **The walk's pass cache** (`LookupCache`) is honoured as for every restricted-content answer; the store passes none.
-4. **Role entry, not hard-deny:** listed above. Consequence: `scripts/Set-CustomerOwnerTeams.ps1` reads the table's Read privilege from metadata and throws on an environment that does not have `sprk_rulesimulation` yet. Task 700 applies the table first (data model doc updated). Until then the script must not be re-run on DEV for another reason without the table — flagged here as an operational ordering item, not a code defect.
+4. **Role entry, not hard-deny:** listed above. Consequence: `scripts/Set-CustomerOwnerTeams.ps1` AND the control plane (which embeds `config/restricted-content-owner-role.json`, `Sprk.Provisioning.ControlPlane.Core.csproj:350`; `CustomerOwnerTeamsProcedure.ReadDeclaredAsync` refuses `PrivilegeNameMismatch`) read the table's Read privilege from metadata and refuse on a stamp without `sprk_rulesimulation`. *(Corrected after uac-r2 pass 1 F4; the first text said the table was not applied anywhere.)* Facts: the table is LIVE on spaarkedev1 and metadata names `prvReadsprk_RuleSimulation`, an ordinal match for the config entry (read-only checks, this project and uac-r2, 2026-12-11); SpaarkeMaster **1.3.9.0** carries it, 1.3.8.0 (the latest released when 413a-2b was built) does not. **Precondition:** 1.3.9.0 is published AND imported on every stamp H7c targets before a control plane with this config deploys, with no manifest rollback below 1.3.9.0; on DEV, `Set-CustomerOwnerTeams.ps1 -Apply` then `-Verify` runs before the 413a-4 BFF (a live step: the owner's go in the session that runs it).
 
 ## 4. Known limits
 
@@ -45,3 +45,35 @@ Seeding proofs (each reverted, files restored from scratch copies):
 - B: the application-user refusal replaced by an arbitrary team: its test failed. An extra `ForRulesChangeSet` caller in `ReleaseImporter`: the caller guard failed. `prvReadsprk_RuleSimulation` at Global in `Spaarke Basic User.xml`: the role census failed.
 
 Gates: BFF build 0 warnings / 0 errors; `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules|FullyQualifiedName~RecordCreation|FullyQualifiedName~Ownership"` 7054/7054; full ArchTests 3425/3425; `dotnet format whitespace --verify-no-changes` clean on every changed C# file. One run of the filtered unit suite before the final code had a single failure that did not reproduce in two later runs (its name was lost to the output filter); recorded here, not chased.
+
+## 6. uac-r2 pass 1 fixes (2026-12-11)
+
+Binding list: `notes/task-413-design-escalation.md`, "uac-r2 pass 1 on 413a-2b" and "Facts for the 413a-2b F4 text fix". The Docketing administrator role and its depth are NOT changed (owner question pending).
+
+| Finding | Before | After |
+|---|---|---|
+| F4 text | `config/restricted-content-owner-role.json:55` `evidence` said "not applied to any environment yet (task 700)"; `docs/data-model/sprk_rulesimulation.md:5,54,127` and §3 item 4 above said the same. | The table is LIVE on spaarkedev1 with `prvReadsprk_RuleSimulation` (ordinal match); SpaarkeMaster 1.3.9.0 carries it, 1.3.8.0 does not. Precondition stated in all three places: 1.3.9.0 published AND imported on every H7c stamp before a control plane with this config deploys; no manifest rollback below it; on DEV `Set-CustomerOwnerTeams.ps1 -Apply` then `-Verify` before the 413a-4 BFF. |
+| F3 depth guard | `RuleSimulationReadDepthGuardTests.JsonFindings` read only an object's direct string values, so `writerRole { depth, privileges: [ "prvReadsprk_RuleSimulation" ] }` (the shape of `config/contact-organization-membership-role.json`) was never a mention. | String elements of an object's arrays (any array nesting) are that object's values, judged at its own depth, else the file's. New must-fire/must-not-fire control `JsonGuard_JudgesPrivilegeArraysAtTheirObjectsDepth` (Global array, inherited Deep, nested array; Basic array and other verbs / look-alikes not reported). |
+| F3 resolver tests | `UnfiledFrom`, `UnsecuringRoot`, `PlannedOwningTeams` (resolver widening clauses) had no test. | One must-fire test each in `RulesChangeSetOwnerTests` (`AQuestionWithUnfiledFrom_Refuses`, `AQuestionWithAnUnsecuringRoot_Refuses`, `AQuestionWithPlannedOwningTeams_Refuses`): the clause is the only difference from the store's question; refused, nothing read. |
+| F3 file tests | `StoredFileServiceTests` covered 5 of the 10 refusal clauses of `CreateRulesChangeSetReportFileAsync`. | Theory `CreateRulesChangeSetReportFile_RefusesEachRemainingClause`: `Invalid()` (empty file id), `SourceCommunicationId`, `SourceAttachmentIdentity`, `SourceVersion`, `SourceSha256`, `SubmissionId`; each other case asserts the spec passes `Invalid()` so only its own clause can refuse. (Purpose and parent clauses are also caught by `Invalid()`'s purpose/parent pairing; the earlier test covers them.) |
+| F3 doc | `ChangeSetStore.cs:77` said the report goes through `CreateForAppAsync`. | `CreateRulesChangeSetReportFileAsync`. |
+| K1 (built) | `RecordOwnershipResolver.RulesChangeSetOwnerAsync` took the WhoAmI row's unit whatever the row was: a resolver over a USER's connection would answer from that person's unit. | The `systemuser` read also selects `applicationid` and `accessmode` (shared column names from `RecordContainerResolver`); a row with neither an application id nor access mode Non-interactive (4) refuses `RestrictedContentOwnerTeamUnresolved` ("not an application user") before any walk or team read (`IsApplicationUserRow`). |
+
+**413a-4 must give `ChangeSetStore` the singleton (app-only) `IRecordOwnershipResolver`**, never one built over a user's connection; K1 now refuses the latter at run time, but the wiring must not depend on that refusal.
+
+Test harness: `OwnershipDirectory.WithPrincipalKind(systemUserId, applicationId, accessMode)`; a systemuser returns `applicationid` / `accessmode` only when asked (a person: no application id, access mode 0). `RulesChangeSetOwnerTests.World()` seeds the application user with an application id and access mode 4.
+
+New tests: `AHumanWhoAmIRow_Refuses` (access mode 0 and 1, the person homed under the customer unit so the walk would otherwise succeed), `AnApplicationUser_IsKnownByEitherColumn` (application id alone; access mode 4 alone: owned), the three widening tests, the six-case file theory, the guard control.
+
+Seeding proofs (each reverted; files restored from scratch copies, `cmp` clean):
+- K1 check disabled (`if (false && ...)`), the three widening clauses removed from the resolver, and `Invalid()` plus the five source clauses removed from `CreateRulesChangeSetReportFileAsync`: **11 failed** (2 K1, 3 widening, 6 file clauses), 202 passed.
+- Guard back to the direct-values reader: the new array control failed (1).
+- `prvReadsprk_RuleSimulation` added to `contact-organization-membership-role.json`'s `writerRole.privileges` (Global): `NoDeclaredRoleFileGrantsWideReadOnRuleSimulations` failed, naming the file at 'Global'.
+
+Gates (pass-1 fix):
+- BFF build: 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules|FullyQualifiedName~RecordCreation|FullyQualifiedName~Ownership|FullyQualifiedName~StoredFile"`: 7381/7381.
+- Full ArchTests: 3426/3426.
+- `Sprk.Provisioning.ControlPlane.Tests` (embeds the config, `Sprk.Provisioning.ControlPlane.Core.csproj:350`): 5175 passed, 1 skipped, 0 failed.
+- Pester `tests/scripts/Set-CustomerOwnerTeams.Tests.ps1` (Pester 5.7.1, the CI pin): 86/86. `tests/scripts/Set-ProductConfigurationReadDepth.Tests.ps1` (Pester 3.4.0, as its header says; under 5.x it fails on legacy `Should` syntax, unrelated to this change): 13/13.
+- `dotnet format whitespace --folder --include <6 changed .cs> --verify-no-changes`: clean.
