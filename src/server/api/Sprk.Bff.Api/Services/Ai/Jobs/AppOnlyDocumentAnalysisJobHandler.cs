@@ -30,7 +30,8 @@ namespace Sprk.Bff.Api.Services.Ai.Jobs;
 /// index stamps on every chunk, and on the app-only upload paths the first index is queued with the upload, before the profile
 /// exists: those chunks keep empty party lists until something indexes the document again. So, once the profile is Completed,
 /// this handler queues ONE <c>RagIndexing</c> job for the document through <see cref="IPostUploadIndexingEnqueuer"/>, whose job
-/// reads the names from the row. See <see cref="ReindexDiscriminator"/> for the key and <see cref="QueueReindexAsync"/> for the
+/// reads the names from the row, when the document already has a completed index (GitHub #3667: otherwise its first index is
+/// still to come and reads the names itself). See <see cref="ReindexDiscriminator"/> for the key and <see cref="QueueReindexAsync"/> for the
 /// rules.</para>
 /// </remarks>
 public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
@@ -282,6 +283,13 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     /// it runs, so it needs no names in the payload, and it recovers the chunks' parent from the row too.</para>
     /// <para>Nothing is queued for a document with no file pointer, and nothing is queued without a tenant: both are logged and the
     /// profile stands.</para>
+    /// <para><b>Only when the document already has a completed index</b> (GitHub #3667, see <see cref="HasCompletedIndex"/>). A
+    /// document whose first index has not completed is left to that index: it reads the profile's fields from the row when it runs,
+    /// so a re-index here would index the same content twice (dev, 2026-12-11: the profile finished before the post-send job queued
+    /// the email's first index, and both indexed the same chunk). A first index already running when the profile lands, which read
+    /// the row before the profile wrote it, is <c>RagIndexingJobHandler</c>'s to catch: it reads the names again after its completion
+    /// stamp and indexes once more when they changed. Between the two, exactly one index reads the row after the profile in every
+    /// order; the proof is in <c>RagIndexingJobHandler.PartyNamesChangedDuringIndex</c>.</para>
     /// </remarks>
     private async Task QueueReindexAsync(JobContract job, Guid documentId)
     {
@@ -314,6 +322,17 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             {
                 _logger.LogInformation(
                     "[ProfileReindex] No re-index after the profile: the document row has no file pointer (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    documentId, job.JobId, correlationId);
+                return;
+            }
+
+            if (!HasCompletedIndex(document))
+            {
+                // GitHub #3667: no index of this document has completed, so none wrote chunks without the names the profile just
+                // wrote. The first index is still to come and reads them from the row when it runs; one already running that read
+                // the row before the profile is caught by RagIndexingJobHandler, which reads the names again after its stamp.
+                _logger.LogInformation(
+                    "[ProfileReindex] No re-index after the profile: the document has no completed index yet, so its first index reads the profile's fields (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
                     documentId, job.JobId, correlationId);
                 return;
             }
@@ -362,6 +381,14 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                 ex.GetType().Name, documentId, job.JobId, correlationId);
         }
     }
+
+    /// <summary>
+    /// Whether any index of the document has completed (GitHub #3667): the completion stamp every indexer writes
+    /// (<c>sprk_searchindexcompletedon</c>), or either legacy stamp a document indexed before R3's lifecycle columns carries
+    /// (<c>sprk_searchindexedon</c>, <c>sprk_searchindexed</c>). All three are already in the row <see cref="QueueReindexAsync"/> reads.
+    /// </summary>
+    internal static bool HasCompletedIndex(DocumentEntity document) =>
+        document.SearchIndexCompletedOn.HasValue || document.SearchIndexedOn.HasValue || document.SearchIndexed == true;
 
     /// <summary>
     /// Moves a Generate Profile request's job row (issue #3136) to <paramref name="status"/>, so the pane that polls
