@@ -52,7 +52,7 @@ const config: Required<IAuthConfig> = {
   bffBaseUrl: 'https://bff.test',
   proactiveRefresh: false,
   requireXrm: false,
-  requireSilentOnly: true, // the Console-like popup-suppressing setting: the click must still get its popup
+  requireSilentOnly: true, // a silent-only host (form scripts, silent code pages): the click must still get its popup
   requireTenantAuthority: true,
 };
 
@@ -179,22 +179,167 @@ describe('BrowserMsalStrategy.acquireInteractive (#4110)', () => {
       expect(result).toEqual({ accessToken: '', expiresOn: 0, failure: 'account_mismatch' });
     });
 
-    it('the signed-in user cannot be read: no loginHint is used (ADR-028 A7), as in acquire()', async () => {
-      (global as any).fetch = jest.fn(async () => ({ ok: false, status: 403, json: async () => ({}) }));
-      win.Xrm = {
-        Utility: {
-          getGlobalContext: () => ({
-            getClientUrl: () => ORG,
-            userSettings: { userId: `{${SYSTEMUSER_ID}}`, userPrincipalName: 'stale@spaarke.test' },
-          }),
-        },
-      };
-      mockMsal.getAllAccounts.mockReturnValue([B]);
+    describe('the signed-in user cannot be read: fails closed (ADR-028 A7, #1656)', () => {
+      function unreadable(): void {
+        (global as any).fetch = jest.fn(async () => ({ ok: false, status: 403, json: async () => ({}) }));
+        win.Xrm = {
+          Utility: {
+            getGlobalContext: () => ({
+              getClientUrl: () => ORG,
+              userSettings: { userId: `{${SYSTEMUSER_ID}}`, userPrincipalName: 'stale@spaarke.test' },
+            }),
+          },
+        };
+      }
+
+      it("opens NO popup and reports 'user_unverified' (accepting any account would be fail-open, and would loop)", async () => {
+        unreadable();
+        mockMsal.getAllAccounts.mockReturnValue([B]);
+        mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_B), B));
+
+        const result = await load().acquireInteractive();
+
+        expect(result).toEqual({ accessToken: '', expiresOn: 0, failure: 'user_unverified' });
+        expect(mockMsal.acquireTokenPopup).not.toHaveBeenCalled();
+      });
+
+      it('a later page load that can read the user signs in as normal (the reload the prompt asks for)', async () => {
+        unreadable();
+        await load().acquireInteractive();
+        inDataverseAs(OID_B);
+        mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_B), B));
+
+        const result = await load().acquireInteractive();
+
+        expect(result.accessToken).toBe(jwt(OID_B));
+      });
+
+      it('a lookup that has not answered within about 300 ms counts as unverified: no popup, user activation kept', async () => {
+        jest.useFakeTimers();
+        try {
+          (global as any).fetch = jest.fn(() => new Promise(() => undefined)); // a hung Dataverse lookup
+          win.Xrm = {
+            Utility: {
+              getGlobalContext: () => ({
+                getClientUrl: () => ORG,
+                userSettings: { userId: `{${SYSTEMUSER_ID.toUpperCase()}}` },
+              }),
+            },
+          };
+          const click = load().acquireInteractive();
+
+          await jest.advanceTimersByTimeAsync(350);
+
+          expect(await click).toEqual({ accessToken: '', expiresOn: 0, failure: 'user_unverified' });
+          expect(mockMsal.acquireTokenPopup).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+    });
+
+    it('with the Dataverse user already read, the popup opens through microtasks only (no timer, no lookup): the click keeps its user activation', async () => {
+      inDataverseAs(OID_B);
+      mockMsal.acquireTokenSilent.mockRejectedValue(new Error('no account'));
+      mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
       mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_B), B));
+      const strategy = load();
+      await strategy.acquire(); // the page-load probe: initialises MSAL and reads the Dataverse user once
+      (global as any).fetch.mockClear();
 
-      await load().acquireInteractive();
+      jest.useFakeTimers();
+      try {
+        const click = strategy.acquireInteractive();
+        for (let i = 0; i < 20; i++) await Promise.resolve(); // microtasks only: the fake clock never advances
 
-      expect(mockMsal.acquireTokenPopup).toHaveBeenCalledWith(expect.objectContaining({ loginHint: undefined }));
+        expect(mockMsal.acquireTokenPopup).toHaveBeenCalledTimes(1);
+        expect(jest.getTimerCount()).toBe(0);
+        expect((global as any).fetch).not.toHaveBeenCalled();
+        expect((await click).accessToken).toBe(jwt(OID_B));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    describe("on 'account_mismatch'", () => {
+      it('removes the wrong account from the MSAL cache and asks Entra for the account picker next time', async () => {
+        inDataverseAs(OID_B);
+        const strategy = load();
+        mockMsal.acquireTokenPopup.mockResolvedValueOnce(ok(jwt(OID_A), A));
+
+        const first = await strategy.acquireInteractive();
+
+        expect(first.failure).toBe('account_mismatch');
+        expect(mockMsal.clearCache).toHaveBeenCalledWith({ account: A });
+        expect(mockMsal.acquireTokenPopup.mock.calls[0][0]).not.toHaveProperty('prompt');
+
+        mockMsal.acquireTokenPopup.mockResolvedValueOnce(ok(jwt(OID_B), B));
+        const second = await strategy.acquireInteractive();
+
+        expect(mockMsal.acquireTokenPopup.mock.calls[1][0]).toEqual(
+          expect.objectContaining({ prompt: 'select_account' })
+        );
+        expect(second.accessToken).toBe(jwt(OID_B));
+
+        // Signed in properly: the picker is not forced again.
+        mockMsal.acquireTokenPopup.mockResolvedValueOnce(ok(jwt(OID_B), B));
+        await strategy.acquireInteractive();
+        expect(mockMsal.acquireTokenPopup.mock.calls[2][0]).not.toHaveProperty('prompt');
+      });
+    });
+
+    describe('after the user-initiated sign-in the reloaded page is silent', () => {
+      it('a NEW strategy instance (the page after the reload) gets the token with acquireTokenSilent on account B; no ssoSilent, no popup', async () => {
+        inDataverseAs(OID_B);
+        mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_B), B));
+        const beforeReload = load();
+        await beforeReload.acquireInteractive();
+        // MSAL's localStorage cache now holds B; the popup has been used once.
+        mockMsal.getAllAccounts.mockReturnValue([B]);
+        mockMsal.acquireTokenSilent.mockImplementation(async (req: { account: { localAccountId: string } }) =>
+          ok(jwt(req.account.localAccountId), req.account)
+        );
+        mockMsal.acquireTokenPopup.mockClear();
+
+        const afterReload = load();
+        const result = await afterReload.acquire();
+
+        expect(result.accessToken).toBe(jwt(OID_B));
+        expect(mockMsal.acquireTokenSilent).toHaveBeenCalledTimes(1);
+        expect(mockMsal.acquireTokenSilent).toHaveBeenCalledWith(expect.objectContaining({ account: B }));
+        expect(mockMsal.ssoSilent).not.toHaveBeenCalled();
+        expect(mockMsal.acquireTokenPopup).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('a failing handleRedirectPromise does not kill MSAL for the page load (leftover interaction lock)', () => {
+    it('acquire() and acquireInteractive() still run on the initialised instance', async () => {
+      mockMsal.handleRedirectPromise.mockRejectedValueOnce(new Error('no_token_request_cache_error'));
+      mockMsal.acquireTokenSilent.mockRejectedValue(new Error('no account'));
+      mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
+      mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_B), B));
+      const strategy = load();
+
+      expect((await strategy.acquire()).accessToken).toBe(''); // silent-only: no popup, but MSAL was reached
+      expect(mockMsal.acquireTokenSilent).not.toHaveBeenCalled(); // no cached account
+      expect(mockMsal.ssoSilent).toHaveBeenCalledTimes(1);
+
+      const click = await strategy.acquireInteractive();
+
+      expect(click.accessToken).toBe(jwt(OID_B));
+      expect(mockMsal.acquireTokenPopup).toHaveBeenCalledTimes(1);
+    });
+
+    it('an initialisation that failed is retried by a later call instead of failing for the whole page load', async () => {
+      mockMsal.initialize.mockRejectedValueOnce(new Error('storage unavailable'));
+      mockMsal.acquireTokenPopup.mockResolvedValue(ok(jwt(OID_B), B));
+      const strategy = load();
+
+      expect((await strategy.acquireInteractive()).failure).toBe('failed');
+      expect(mockMsal.acquireTokenPopup).not.toHaveBeenCalled();
+
+      expect((await strategy.acquireInteractive()).accessToken).toBe(jwt(OID_B));
     });
   });
 });

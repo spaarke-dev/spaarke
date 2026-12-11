@@ -4,6 +4,9 @@ import type { AuthStrategy, InteractiveTokenResult } from './AuthStrategy';
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 
+/** How long a user-initiated sign-in waits for an in-flight acquisition before answering 'busy'. */
+const INTERACTIVE_WAIT_MS = 1000;
+
 /**
  * Decode a JWT and return its `exp` claim as a Unix-ms timestamp.
  * Returns 0 if the token is malformed or has no `exp` claim.
@@ -84,22 +87,45 @@ export class InMemoryCache implements AuthStrategy {
    * User-initiated sign-in (#4110): run the inner strategy's interactive path. Call it from a
    * click handler. Resolves with `failure: 'unsupported'` when the inner strategy has none.
    *
-   * Waits for any in-flight acquisition first (never opens a popup beside another one) and
-   * returns the cached token when that acquisition produced one. Awaits nothing else before the
-   * popup opens, so the click's user activation is still valid.
+   * Waits (at most INTERACTIVE_WAIT_MS, then `failure: 'busy'`) for any in-flight acquisition
+   * first, so it never opens a popup beside another one, and returns the cached token when that
+   * acquisition produced one. With nothing in flight it awaits nothing before the popup opens, so
+   * the click's user activation is still valid.
    */
   async acquireInteractive(): Promise<InteractiveTokenResult> {
     const interactive = this._inner.acquireInteractive?.bind(this._inner);
     if (!interactive) return { accessToken: '', expiresOn: 0, failure: 'unsupported' };
 
-    // Another acquisition may start between two waits; loop until none is in flight.
-    while (this._inFlight) await this.whenIdle();
+    // Another acquisition may start between two waits; loop until none is in flight. The wait is
+    // bounded: a button that never answers is worse than "busy, try again".
+    const deadline = Date.now() + INTERACTIVE_WAIT_MS;
+    while (this._inFlight) {
+      const left = deadline - Date.now();
+      if (left <= 0 || !(await this._idleWithin(left))) return { accessToken: '', expiresOn: 0, failure: 'busy' };
+    }
     if (this._cached && this._isFresh(this._cached)) return this._cached;
 
     const generation = this._generation;
     const run = Promise.resolve().then(() => this._acquireFromInner(generation, interactive));
     this._inFlight = run;
-    return run;
+    const result = await run;
+    // A logout (or clearCache) landed while the popup was open: the token was not cached, so
+    // reporting success would leave the caller signed in to nothing.
+    if (generation !== this._generation) return { accessToken: '', expiresOn: 0, failure: 'failed' };
+    return result;
+  }
+
+  /** `whenIdle()`, giving up after `ms`: true when idle, false on timeout. */
+  private async _idleWithin(ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>(resolve => {
+      timer = setTimeout(() => resolve(false), ms);
+    });
+    try {
+      return await Promise.race([this.whenIdle().then(() => true), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
