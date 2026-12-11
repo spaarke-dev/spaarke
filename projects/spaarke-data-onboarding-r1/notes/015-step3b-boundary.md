@@ -45,3 +45,29 @@ The pure cores move whole, because they are already pure:
 2. Move the `CreateTimeFieldMapping` pure core (field-mapping review).
 3. Move the `ApplyStamps` pure core.
 4. Add `RecordInvariantRegistry` and the E checks and derivations, plus the uac-r2 producer ArchTest and the IP wiring in the same diff (uac-r2 review).
+
+## uac-r2 agreement, 2026-12-11 (the `ParentLineage` sets): a PR of its own, a single review pass
+
+- **Same members:** each moved set keeps exactly its members and comparer (`OrdinalIgnoreCase` where it is today). A snapshot test pins each set's exact contents and says that edits go to uac-r2.
+- **Immutable:** `FrozenSet` / `IReadOnlySet` only, never a mutable `HashSet`.
+- **One source:** `ParentLineage` references the shared sets and keeps no local copy. Grep `src` for any other literal copy of those lists; point it at the shared sets, or list it in the PR.
+- **Nothing else moves:** `RefuseAppOnlyWrite`, the secure predicate and every call site stay where they are.
+- **Tests:** uac-r2's existing tests pass unchanged, and the full ArchTests run.
+
+## field-mapping-r1 agreement, 2026-12-11 (checked against origin/master): boundary agreed, with conditions
+
+1. **Step 1 is not "every test unchanged".** `OverriddenCreatedOnWriteGuardTests` pins the only `overriddencreatedon` mention to `RecordTableRules.cs`, inside `CommonServerOwnedColumns` (`RefusalListFile`, `Baseline`, `TheBaselineMention_IsTheRefusalList`). Move its file and baseline to `RecordColumnSets.cs` in the same commit, and keep the must-fire.
+2. **The mapping core is not self-contained.** `CreateTimeFieldMapping.RegardingPairAndResolverColumns` uses `SecureRootInheritance.PairIdColumn` / `PairTypeColumn` (uac-r2's file, which field-mapping must not edit). Put both names in `RecordColumnSets`, with a test pinning them equal to the `SecureRootInheritance` constants. Do not repoint `SecureRootInheritance` without uac-r2. `ILogger` is fine.
+3. **The protections live in the callers, not the core**: the source mask, the field-secured split, the access-model column rule, and the `protectedAttributes` set (`RecordCreationService.Mapping.cs:240-252`). So:
+   - **a.** Add the bulk writer to `FieldSecuredSourceRuleGuardTests.RequiredCalls` in the diff that first calls the core.
+   - **b.** `MappingSourceCallerMaskGuardTests` scans `src/server`, so an unmasked bulk call fails, which is correct. An app-only exemption for onboarding needs an owner decision with uac-r2's agreement, never just a guard edit.
+   - **c.** Move that guard's `Allowlist` entry to the core's new path.
+   - **d.** Build the protected set ONCE, from `RecordColumnSets`, with both paths calling that builder.
+4. `PrivateMessageWriteGuardCensusTests` lists `IsCopyInvariantColumn` in `RecordCreationService.Mapping.cs`. Keep it there as the reader of the moved set, or move the census entry in the same diff.
+5. **Step 3:** `CoreAncestorResolverTests` pins the stamp taxonomy against `PolymorphicResolverService.ts` and `scripts/Backfill-CoreAncestorStamps.ps1`. Keep those pins on whatever holds the taxonomy after the move.
+
+**PRs:**
+- **Step 1:** one PR, reviewed by uac-r2 (`ParentLineage` sets) and field-mapping-r1 (the `RecordTableRules` and mapping sets).
+- **Step 2 (mapping core):** its own PR, reviewed by field-mapping-r1.
+- **Step 3 (stamp core):** its own small PR, reviewed by field-mapping-r1.
+- Each merge needs that owner's go.
