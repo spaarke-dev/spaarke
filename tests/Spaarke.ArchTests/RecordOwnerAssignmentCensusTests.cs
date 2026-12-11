@@ -833,6 +833,9 @@ public class RecordOwnerAssignmentCensusTests
             "appnotification from a playbook — owned by its recipient."),
         new OwnerWriteEntry("DirectThreadAccessService.cs", "FindOrCreateDirectThreadAsync", 1, OwnerWriteKind.PerUser,
             "A Direct (two-party) thread — per-participant by design (E2)."),
+        new OwnerWriteEntry("ThreadResolver.cs", "OwnDirectThreadBy", 1, OwnerWriteKind.PerUser,
+            "messaging-r4 task 022 (owner 2026-12-11, uac-r2 F2): the new Direct thread of an unfiled Message not routed to a pair — "
+            + "owned by its sender so the Direct grant lets them read what they sent (E2); never a record thread (no anchor)."),
         new OwnerWriteEntry("PlaybookService.cs", "BuildCreatePayload", 1, OwnerWriteKind.PerUser,
             "sprk_analysisplaybook — a playbook definition owned by the person who created it, so task 164's OwnerOnly "
             + "(caller systemuserid == _ownerid_value) admits its creator; never a business record's child (dev gate D-G6-2)."),
