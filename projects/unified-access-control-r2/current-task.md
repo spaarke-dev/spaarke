@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-11 ~21:30Z (uac-r2; candidate 79 testing; many gate reviews in flight).
+> **Last Updated**: 2026-12-11 ~23:30Z (uac-r2). OWNER QUESTIONS OPEN: (1) deploy go for 79 b2414faad9; (2) 418 Docketing admin role depth on sprk_rulesimulation, Basic (recommended) vs Organization; (3) later: remove 2 expired person-created DEV outbox rows (#4168).
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -11,7 +11,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
 | **Live** | Dev BFF **a8eaba0ae6 (candidate 78)**, started 17:51:15Z, GATE PASS 18:22Z. Rollback 95f9c76302 (C:/wtdep77). |
 | **Candidate 79** | **master b2414faad9** in `C:/wtdep79`. VERIFIED: Release 0/0, ArchTests 3409/3409, unit clean after starvation re-runs. Awaiting the owner deploy go. |
-| **NEXT ACTION** | When bmk31x03j finishes: read `test79b.log`. If failures are only TaskCanceled starvation (>3 min), re-run those classes in Release from C:/wtdep79. Then record "79 VERIFIED" and ask the owner for the **deploy go for b2414faad9** (deploy flow: BEFORE notices → `rm -rf src/server/api/Sprk.Bff.Api/publish` → t0 → `pwsh -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` in background → "All 4 critical files match" + health → App Insights "Application started" via scratchpad `start78.ps1` pattern → `gate-now.ps1 <start>` + `gate74-extra.ps1 <start>` after 30 min → LIVE/GATE notices). |
+| **NEXT ACTION** | Waiting on the owner deploy go for 79 (b2414faad9). Gates in flight (see decisions.md 2026-12-11): rules 408b part A ACCEPTED; 409a pass 2 FIX (retry date + no fallback) → scoped check; 413a-2b pass 1 FIX → pass 2; 418 pass 1 FIX → scoped + pass 2; #4168 outbox fix inline review; IP 037b2a fixes accepted except F4 (wizard action from intent) → then pass 2 b1+b2a; word-add-in 162 code two passes; provisioning 1.3.9.0 PR roles review. Candidate 80 = master after 79 gate (intake #4120+#4162, consolidation #4145/#4146/#4148/#4160, field-mapping #4152). bff-performance-r1 = local_e7d45967-7931-4892-9c8b-97950e139188 joins notices from 80. |
 | **Candidate 80 (next)** | master incl. intake #4120 (b5c06972fc; fix `fix/intake-evidence-withheld-drop` owed + scoped check), consolidation #4148 (83557829bd, accepted) + #4145 (9d06740afc, OK), field-mapping #4152 (accepted; merge waits for the owner's go in their session), maybe #4146 (065; review if access-relevant). |
 
 ## Gates in flight (rulings in decisions.md)
