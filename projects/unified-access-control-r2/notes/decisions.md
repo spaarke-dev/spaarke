@@ -1702,3 +1702,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **Accepted K2:** the 3 s budget makes large runs Status.
   - **To file:** the notification log label.
   - **Pass 2** after the fix commit.
+- **2026-12-11: IP 060b (0263223eea) ACCEPTED** (the invoice is a citation in CitationLookups, with a must-fire test; lineage unchanged; RemoveLink). The narrowing pin becomes three tables after 051; the second merger applies it.
