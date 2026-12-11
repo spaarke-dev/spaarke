@@ -138,6 +138,20 @@ Describe 'Clean-DevMachine.ps1 worktrees' {
             Add-File (Join-Path $p $case.File) '{"changed":true}'
             $script:Local[$case.Name] = $p
         }
+        $p = New-Worktree $f 'rollbackzip'
+        Add-File "$p\deploy\api-publish-rollback.zip"
+        $script:Local['rollbackzip'] = $p
+        # detached, with a commit left behind that only this worktree's reflog holds
+        $script:Stranded = New-Worktree $f 'stranded'
+        Invoke-Git $script:Stranded @('checkout', '-q', '--detach') | Out-Null
+        Invoke-Git $script:Stranded @('commit', '-q', '--allow-empty', '-m', 'left behind') | Out-Null
+        Invoke-Git $script:Stranded @('checkout', '-q', '--detach', 'origin/master') | Out-Null
+        # must remove: detached on master, nothing left behind
+        $script:Detached = New-Worktree $f 'detached'
+        Invoke-Git $script:Detached @('checkout', '-q', '--detach') | Out-Null
+        # another worktree inside it
+        $script:Parent = New-Worktree $f 'parent'
+        New-Worktree $f 'child' -OwnCommit -Under "$($script:Parent)\dist" | Out-Null
         $script:Busy = New-Worktree $f 'busy'
         Add-File "$($script:Busy)\bin\tool.txt"
         $f.Sleepers += Start-Sleeper -Cwd "$($script:Busy)\bin" -Mention 'cwd inside'
@@ -168,6 +182,15 @@ Describe 'Clean-DevMachine.ps1 worktrees' {
         { Invoke-Git $script:F.Main @('rev-parse', '--verify', 'refs/heads/task/squashed') } | Should -Not -Throw
     }
 
+    It 'keeps a detached worktree holding a commit no branch has, and removes one that does not' {
+        Test-Reported $script:R $script:Stranded 'detached, with 1 commit'
+        Test-Path -LiteralPath $script:Detached | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'keeps a worktree with another worktree inside it' {
+        Test-Reported $script:R $script:Parent 'another worktree is inside it'
+    }
+
     It 'does not delete through the junction of a removed worktree' {
         Test-Path -LiteralPath "$($script:F.Victim)\precious.txt" | Should -BeTrue
     }
@@ -189,7 +212,8 @@ Describe 'Clean-DevMachine.ps1 worktrees' {
         @{ name = 'vscode'; listed = '\.vscode/settings\.json' }
         @{ name = 'rollbackdir'; listed = 'deploy/rollback/api\.zip' }
         @{ name = 'otherlocal'; listed = 'deploy/notes\.txt' }
-        @{ name = 'settings'; listed = '\.claude/settings\.local\.json' }) {
+        @{ name = 'settings'; listed = '\.claude/settings\.local\.json' }
+        @{ name = 'rollbackzip'; listed = 'deploy/api-publish-rollback\.zip' }) {
         Test-Reported $script:R $script:Local[$name] "local ignored files \(1\): $listed"
     }
 
@@ -226,6 +250,50 @@ Describe 'Clean-DevMachine.ps1 worktree idle window' {
     }
 }
 
+Describe 'Clean-DevMachine.ps1 recent activity on an old commit' {
+    BeforeAll {
+        $script:F = New-Fixture
+        try {
+            $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = '2020-01-02T00:00:00Z'
+            Invoke-Git $script:F.Main @('commit', '--amend', '--allow-empty', '-q', '-m', 'old init') | Out-Null
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        Invoke-Git $script:F.Main @('push', '-q', '--force', 'origin', 'master') | Out-Null
+        # created today on a 2020 commit: only the reflog entry says it is in use
+        $script:Fresh = New-Worktree $script:F 'checkedout-today'
+        $script:R = Invoke-Clean $script:F -MinIdleDays 14
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps it' { Test-Reported $script:R $script:Fresh 'active 0 day' }
+}
+
+Describe 'Clean-DevMachine.ps1 failed removal' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Stuck = New-Worktree $script:F 'stuck'
+        $script:Denied = "$($script:Stuck)\node_modules\blocked"
+        New-Item -ItemType Directory -Path $script:Denied | Out-Null
+        $script:Sid = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls $script:Denied /deny "$($script:Sid):(RD)" | Out-Null
+        $script:R = Invoke-Clean $script:F
+    }
+    AfterAll {
+        & icacls $script:Denied /remove:d $script:Sid | Out-Null
+        Remove-Fixture $script:F
+    }
+
+    It 'exits 1 with a FAILED line carrying the refusal, and keeps the worktree' {
+        $script:R.Code | Should -Be 1 -Because $script:R.Out
+        $script:R.Out | Should -Match 'FAILED: worktree .*stuck : .*cannot enumerate'
+        Test-Path -LiteralPath $script:Stuck | Should -BeTrue
+    }
+
+    It 'never passes -Force to Remove-WorktreeSafe.ps1' {
+        Get-Content -LiteralPath $script:Script -Raw | Should -Not -Match "['`"]-Force"
+    }
+}
+
 Describe 'Clean-DevMachine.ps1 scratch folders' {
     BeforeAll {
         $f = $script:F = New-Fixture
@@ -257,6 +325,9 @@ Describe 'Clean-DevMachine.ps1 scratch folders' {
             Add-File "$($f.Tmp)\$n\a.txt"; "$($f.Tmp)\$n"
         }
         Add-File "$($f.Tmp)\release\rollback\api.zip"
+        Add-File "$($f.Tmp)\edit\bak\Service.cs"
+        # must keep: a tool install whose name looks like a scratch name
+        Add-File "$($f.Drive)\w64devkit\a.txt"
         # must keep: a candidate that is itself a link
         New-Item -ItemType Junction -Path "$($f.Tmp)\linked" -Target $f.Victim | Out-Null
         # must keep: in use (current folder; command line)
@@ -307,6 +378,8 @@ Describe 'Clean-DevMachine.ps1 scratch folders' {
     It 'keeps folders named like, or holding, a backup or rollback' {
         foreach ($p in $script:Named) { Test-Reported $script:R $p 'named like a backup or rollback' }
         Test-Reported $script:R "$($script:F.Tmp)\release" 'holds a backup or rollback folder'
+        Test-Reported $script:R "$($script:F.Tmp)\edit" 'holds a backup or rollback folder'
+        Test-Path -LiteralPath "$($script:F.Drive)\w64devkit\a.txt" | Should -BeTrue
     }
 
     It 'keeps a candidate that is a link' {
@@ -333,6 +406,13 @@ Describe 'Clean-DevMachine.ps1 scratch idle window' {
                 $i.LastWriteTimeUtc = $then
             }
         }
+        # written long ago but created today (copied or extracted today)
+        $script:Copied = "$($script:F.Tmp)\copied"
+        Add-File "$($script:Copied)\a.txt"
+        (Get-Item -LiteralPath "$($script:Copied)\a.txt").LastWriteTimeUtc = $then
+        $dir = Get-Item -LiteralPath $script:Copied
+        $dir.CreationTimeUtc = $then
+        $dir.LastWriteTimeUtc = $then
         # one old folder with one file written today, deep inside
         (Get-Item -LiteralPath "$($script:Touched)\sub\a.txt").LastWriteTimeUtc = [DateTime]::UtcNow
         $script:Old = $old
@@ -344,5 +424,6 @@ Describe 'Clean-DevMachine.ps1 scratch idle window' {
         $script:R.Code | Should -Be 0 -Because $script:R.Out
         Test-Path -LiteralPath $script:Old | Should -BeFalse -Because $script:R.Out
         Test-Reported $script:R $script:Touched 'written in the last 7 day'
+        Test-Reported $script:R $script:Copied 'written in the last 7 day'
     }
 }

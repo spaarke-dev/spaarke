@@ -94,11 +94,16 @@ Every task that touches `src/server/api/Sprk.Bff.Api/` (or `Spaarke.Core` / `Spa
 
 ```powershell
 $id = '<task or PR number>'; $s = "C:\tmp\pubsize\$id"; $repo = (git rev-parse --show-toplevel)
+# A copy left from an earlier run would be published as if it were today's: refuse before touching it.
+if ((Test-Path "$s\m") -or (Test-Path "$s\b")) { throw "$s already holds a copy: remove it or use another id" }
 New-Item -ItemType Directory -Force $s | Out-Null
 try {
     git fetch -q origin master
+    if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
     git worktree add -q --detach "$s\m" origin/master
+    if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed on side m' }
     git worktree add -q --detach "$s\b" HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'git worktree add failed on side b' }
     foreach ($side in 'm', 'b') {
         dotnet publish -c Release "$s\$side\src\server\api\Sprk.Bff.Api" -o "$s\$side\deploy\api-publish"
         if ($LASTEXITCODE -ne 0) { throw "publish failed on side $side" }

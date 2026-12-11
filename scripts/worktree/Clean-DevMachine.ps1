@@ -10,7 +10,8 @@
     WORKTREES (every registered worktree of the repository, wherever it is). Removed only when ALL hold:
       1. not the main checkout, not locked, not holding the folder this script runs from, no other worktree inside it;
       2. idle at least -MinIdleDays (newest of the HEAD commit and the newest reflog entry);
-      3. HEAD is on origin/master, or GitHub shows a MERGED pull request that contains it (`gh api`);
+      3. HEAD is on origin/master, or GitHub shows a MERGED pull request that contains it (`gh api`). A detached
+         worktree also keeps when its HEAD history holds a commit that no branch or tag has;
       4. `git status` succeeds without warnings and shows no uncommitted or untracked files;
       5. every git-ignored file in it is build output. Anything else (.env*, media, .vscode, rollback or backup
          folders, local config, data) keeps the worktree and is listed. One exception: a .claude\settings.local.json
@@ -21,7 +22,8 @@
     SCRATCH FOLDERS: every folder directly under -ScratchRoot, and the folders directly under -DriveRoot whose name
     looks like a session scratch folder (p<digits>*, w<digits>*, t<digits>*, wt<digits>*, wtrv*, wtrev*, ...).
     Deleted only when ALL hold:
-      1. the folder is not a link, and neither it nor a folder directly inside it is named like a backup or rollback;
+      1. the folder is not a link or on PATH, and neither it nor a folder directly inside it is named like a backup or
+         rollback;
       2. it holds no git repository or worktree at any depth;
       3. nothing in it was created or written for -ScratchMinIdleDays;
       4. no process is using it.
@@ -30,9 +32,16 @@
 
     Anything the script cannot read or decide is kept.
 
-    Known limits: processes of other users or elevated processes cannot be inspected; a process that only holds an open
-    file (current folder and command line elsewhere) is not seen, so its delete fails and is reported; files hidden with
-    `git update-index --assume-unchanged / --skip-worktree` are not seen.
+    Known limits:
+      - ignored files under node_modules, bin, obj, __pycache__ and .vs are never inspected, and media under a build
+        output folder (dist, out, build, ...) counts as build output;
+      - a scratch folder's age is its files' created and written times: a folder MOVED into -ScratchRoot keeps its old
+        times and gets no grace period; backup folders deeper than one level and loose *.bak files go with the folder;
+      - a branch worktree's commits that were amended or rebased away stay only in its reflog and go with it;
+      - processes of other users or elevated processes cannot be inspected; a process that only holds an open file
+        (current folder and command line elsewhere) is not seen, so its delete fails and is reported;
+      - files hidden with `git update-index --assume-unchanged / --skip-worktree` are not seen;
+      - -WhatIf does not fetch origin/master, so a real run can remove a few more worktrees than the preview listed.
 
 .PARAMETER RepoRoot
     Any folder inside the repository whose worktrees are cleaned. Default: the repository this script is in.
@@ -67,7 +76,9 @@ $ErrorActionPreference = 'Stop'
 
 # Folder names at the drive root that sessions use for throw-away work. Anything else at the root is never considered.
 $RootScratchName = '^(?:(?:p|t|w|ps|pubf?|wb|wt|wvf|wvs|wtcp|wtdep|wtpg|wtss)\d|wtre?v)'
-$BackupName = 'bak|bkp|\dbk|backup|roll[-_ ]?back|revert|restore|snapshot|keep|hold|save|orig'
+$BackupName = 'bak|bkp|\dbk|backup|roll[-_ ]?back|revert|restore|snapshot|keep|hold|save|orig|quarantine'
+# Tool installs whose names look like scratch names (w64devkit, t32, p4).
+$ToolName = '^(?:w64|w32)|^(?:p4|t32)$'
 # Ignored folders that only ever hold dependencies or compiler output: their contents are not inspected.
 $OpaqueOutput = @('node_modules', 'bin', 'obj', '__pycache__', '.vs')
 # Ignored folders that hold build output. They are still searched for .env*, .vscode and rollback/backup folders.
@@ -204,6 +215,7 @@ function Test-LocalFile([string]$relative) {
     $leaf = $segments[-1]
     $folders = @($segments | Select-Object -SkipLast 1)
     if ($leaf -like '.env*') { return $true }
+    if ($leaf -match '(?:roll[-_ ]?back|backup).*\.(?:zip|7z|tar|gz|bak)$') { return $true }   # a hand-made copy
     if ($folders | Where-Object { $_ -ieq '.vscode' -or $_ -match 'roll[-_ ]?back|backup' }) { return $true }
     if ($folders | Where-Object { $_ -match $OutputDir }) { return $false }
     foreach ($pattern in $OutputPath) { if ($relative -match $pattern) { return $false } }
@@ -249,10 +261,11 @@ function Get-LocalIgnored([string]$worktree, [string]$main) {
     }
 }
 
-$removedWorktrees = [Collections.Generic.List[string]]::new()
-$removedScratch = [Collections.Generic.List[string]]::new()
-$kept = [Collections.Generic.List[string]]::new()
-$failed = [Collections.Generic.List[string]]::new()
+# Each line is printed as it happens, so a run that is cut off has still said what it removed.
+$verb = if ($WhatIfPreference) { 'would remove' } else { 'removed' }
+$count = @{ Worktrees = 0; Scratch = 0; Kept = 0; Failed = 0 }
+function Write-Kept([string]$text) { $count.Kept++; "  kept: $text" }
+function Write-Failed([string]$text) { $count.Failed++; "  FAILED: $text" }
 $bytes = @{ Worktrees = [long]0; Scratch = [long]0 }
 
 # --- worktrees -------------------------------------------------------------------------------------------------------
@@ -304,6 +317,18 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
     $merged = Test-Merged $wt.Head
     if ($merged) { return $merged }
 
+    # detached: a commit made here and then left behind is held only by this worktree's own reflog
+    & git -C $wt.Path symbolic-ref -q HEAD 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        $seen = @(& git -C $wt.Path reflog --format=%H 2>$null | Select-Object -Unique)
+        if ($LASTEXITCODE -ne 0) { return 'cannot read its reflog' }
+        if ($seen) {
+            $only = @(& git -C $wt.Path rev-list @seen --not --branches --remotes --tags $wt.Head 2>$null)
+            if ($LASTEXITCODE -ne 0) { return 'cannot check its reflog commits' }
+            if ($only) { return "detached, with $($only.Count) commit(s) that no branch or tag holds" }
+        }
+    }
+
     $status = @(& git -C $wt.Path status --porcelain --untracked-files=normal 2>&1)
     if ($LASTEXITCODE -ne 0) { return 'git status failed' }
     if ($status | Where-Object { $_ -is [Management.Automation.ErrorRecord] }) { return 'git status warned' }
@@ -321,15 +346,20 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
 }
 
 foreach ($wt in ($worktrees | Select-Object -Skip 1)) {
-    $reason = Get-WorktreeKeepReason $wt
-    if ($reason) { $kept.Add("worktree $($wt.Path) : $reason"); continue }
-    $size = (Get-Tree $wt.Path).Bytes
-    $a = @('-NoProfile', '-NonInteractive', '-File', $safe, '-Path', $wt.Path)
-    if ($WhatIfPreference) { $a += '-WhatIf' }
-    $out = & $pwsh @a 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { $failed.Add("worktree $($wt.Path) : $($out.Trim() -replace '\s+', ' ')"); continue }
-    $removedWorktrees.Add("$($wt.Path) ($(Format-GB $size))")
-    $bytes.Worktrees += $size
+    try {
+        $reason = Get-WorktreeKeepReason $wt
+        if ($reason) { Write-Kept "worktree $($wt.Path) : $reason"; continue }
+        $size = (Get-Tree $wt.Path).Bytes
+        $a = @('-NoProfile', '-NonInteractive', '-File', $safe, '-Path', $wt.Path)
+        if ($WhatIfPreference) { $a += '-WhatIf' }
+        elseif (-not $PSCmdlet.ShouldProcess($wt.Path, 'Remove finished worktree')) { Write-Kept "worktree $($wt.Path) : declined"; continue }
+        $out = & $pwsh @a 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { Write-Failed "worktree $($wt.Path) : $($out.Trim() -replace '\s+', ' ')"; continue }
+        "  $verb worktree: $($wt.Path) ($(Format-GB $size))"
+        $count.Worktrees++
+        $bytes.Worktrees += $size
+    }
+    catch { Write-Failed "worktree $($wt.Path) : $($_.Exception.Message)" }
 }
 
 # --- scratch folders -------------------------------------------------------------------------------------------------
@@ -340,43 +370,45 @@ if ($ScratchRoot -and (Test-Path -LiteralPath $scratchFull)) {
 }
 if ($DriveRoot -and (Test-Path -LiteralPath $DriveRoot)) {
     foreach ($d in [IO.DirectoryInfo]::new((ConvertTo-NormalPath $DriveRoot)).EnumerateDirectories()) {
-        if ($d.Name -match $RootScratchName -and $d.FullName -ine $scratchFull) { $candidates.Add($d) }
+        if ($d.Name -match $RootScratchName -and $d.Name -notmatch $ToolName -and $d.FullName -ine $scratchFull) { $candidates.Add($d) }
     }
 }
 $registered = @($worktrees | ForEach-Object { $_.Path })
 $cutoff = [DateTime]::UtcNow.AddDays(-$ScratchMinIdleDays)
+$onPath = @(($env:PATH, [Environment]::GetEnvironmentVariable('Path', 'User'), [Environment]::GetEnvironmentVariable('Path', 'Machine')) -split ';' |
+    Where-Object { $_ -and [IO.Path]::IsPathRooted($_) } | ForEach-Object { ConvertTo-NormalPath $_ })
 
 foreach ($d in $candidates) {
     $path = $d.FullName
     try {
-        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { $kept.Add("scratch $path : is a link"); continue }
-        if ($d.Name -match $BackupName) { $kept.Add("scratch $path : named like a backup or rollback"); continue }
-        $inner = $d.EnumerateDirectories() | Where-Object { $_.Name -match 'backup|roll[-_ ]?back' } | Select-Object -First 1
-        if ($inner) { $kept.Add("scratch $path : holds a backup or rollback folder ($($inner.Name))"); continue }
-        if ($registered | Where-Object { Test-AtOrUnder $_ $path }) { $kept.Add("scratch $path : holds a registered git worktree"); continue }
-        if ($here | Where-Object { Test-AtOrUnder $_ $path }) { $kept.Add("scratch $path : this script is running from it"); continue }
+        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { Write-Kept "scratch $path : is a link"; continue }
+        if ($d.Name -match $BackupName) { Write-Kept "scratch $path : named like a backup or rollback"; continue }
+        $inner = $d.EnumerateDirectories() | Where-Object { $_.Name -match $BackupName } | Select-Object -First 1
+        if ($inner) { Write-Kept "scratch $path : holds a backup or rollback folder ($($inner.Name))"; continue }
+        if ($onPath | Where-Object { Test-AtOrUnder $_ $path }) { Write-Kept "scratch $path : is on PATH"; continue }
+        if ($registered | Where-Object { Test-AtOrUnder $_ $path }) { Write-Kept "scratch $path : holds a registered git worktree"; continue }
+        if ($here | Where-Object { Test-AtOrUnder $_ $path }) { Write-Kept "scratch $path : this script is running from it"; continue }
         $tree = Get-Tree $path -IdleBefore $cutoff -RefuseGit
-        if ($tree.Keep -eq 'recent') { $kept.Add("scratch $path : written in the last $ScratchMinIdleDays day(s)"); continue }
-        if ($tree.Keep) { $kept.Add("scratch $path : $($tree.Keep)"); continue }
+        if ($tree.Keep -eq 'recent') { Write-Kept "scratch $path : written in the last $ScratchMinIdleDays day(s)"; continue }
+        if ($tree.Keep) { Write-Kept "scratch $path : $($tree.Keep)"; continue }
         $user = Get-UsingProcess $path
-        if ($user) { $kept.Add("scratch $path : in use by $user"); continue }
-        if ($PSCmdlet.ShouldProcess($path, 'Delete idle scratch folder')) { Remove-Tree $path $tree }
-        $removedScratch.Add("$path ($(Format-GB $tree.Bytes))")
+        if ($user) { Write-Kept "scratch $path : in use by $user"; continue }
+        if (-not $WhatIfPreference) {
+            if (-not $PSCmdlet.ShouldProcess($path, 'Delete idle scratch folder')) { Write-Kept "scratch $path : declined"; continue }
+            Remove-Tree $path $tree
+        }
+        "  $verb scratch: $path ($(Format-GB $tree.Bytes))"
+        $count.Scratch++
         $bytes.Scratch += $tree.Bytes
     }
-    catch { $failed.Add("scratch $path : $($_.Exception.Message)") }
+    catch { Write-Failed "scratch $path : $($_.Exception.Message)" }
 }
 
 # --- report ----------------------------------------------------------------------------------------------------------
-$verb = if ($WhatIfPreference) { 'would remove' } else { 'removed' }
 $freed = if ($WhatIfPreference) { 'would free' } else { 'freed' }
-$removedWorktrees | ForEach-Object { "  $verb worktree: $_" }
-$removedScratch | ForEach-Object { "  $verb scratch: $_" }
-$kept | ForEach-Object { "  kept: $_" }
-$failed | ForEach-Object { "  FAILED: $_" }
 Write-Output ("Worktrees: {0} {1} of {2}. Scratch folders: {3} {4} of {5}. Kept {6}, failed {7}." -f
-    $verb, $removedWorktrees.Count, ($worktrees.Count - 1), $verb, $removedScratch.Count, $candidates.Count, $kept.Count, $failed.Count)
+    $verb, $count.Worktrees, ($worktrees.Count - 1), $verb, $count.Scratch, $candidates.Count, $count.Kept, $count.Failed)
 Write-Output ("Disk: {0} {1} (worktrees {2}, scratch {3})." -f
     $freed, (Format-GB ($bytes.Worktrees + $bytes.Scratch)), (Format-GB $bytes.Worktrees), (Format-GB $bytes.Scratch))
-if ($failed.Count) { exit 1 }
+if ($count.Failed) { exit 1 }
 exit 0
