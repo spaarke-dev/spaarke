@@ -40,7 +40,7 @@
 2. Delete the 3 dev-only tables (sprk_patentclassification, sprk_technologyarea, sprk_workassignmenttype; 0 rows, unreferenced) from dev.
 3. Worker Graph grant `CrossTenantInformation.ReadBasic.All` (before any Worker deploy with P2).
 4. ACME BFF move: ask uac-r2 to gate a pure master SHA now (brings the .NET 10.0.16 Bcl.Cryptography pin; #3971 rules-engine not on master yet) OR wait until P3 merges and move once (P3 build adds the requiredAncestors map ACME's build 256 lacks). Asked 2026-12-10, unanswered.
-5. Merge go: #3982 (sidecar SARIF, all green; owner said "Wait") and #4090 (skill-length justification, CI pending).
+5. Merge go: #3982 (sidecar SARIF, all green; owner said "Wait"). #4090 MERGED 2026-12-11 `604e525e59` (owner go; the skill-length check passes on the merged result). Temp worktrees wt-p3, wt-h7b-pco, wt-skill-len removed (Remove-WorktreeSafe.ps1).
 6. Older: POL-COMMIT-BUDGET severity; seed inactive playbooks; ISS-074 action mirrors; ISS-072 per-key; DirectMessage settings on ACME.
 
 ## Issues
