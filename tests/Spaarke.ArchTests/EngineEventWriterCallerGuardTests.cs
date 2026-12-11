@@ -2,6 +2,7 @@ using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Interactive;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -45,17 +46,38 @@ public class EngineEventWriterCallerGuardTests
     [Fact(DisplayName = "402 C1 (review F2-1): only the rules evaluation job runs a plan (IPlanExecutor), so no endpoint can hand the executor a made-up plan")]
     public void OnlyTheEvaluationJobRunsAPlan()
     {
+        var callers = PlanRunners(BffTypes.Value);
+        var outside = callers.Where(c => !AllowedPlanRunners.Contains(c)).ToArray();
+
+        Assert.True(outside.Length == 0,
+            "Only the rules evaluation job (task 401) and the interactive service (task 408, which evaluates the plan itself, never takes one from a request) " +
+            "may run a plan; the executor writes engine rows app-only under the plan's Action. Found:\n" +
+            string.Join("\n", outside.Select(c => c.FullName)));
+
+        // The guard is armed: both allowed callers are found calling it.
+        Assert.Contains(typeof(EvaluateActionJobHandler), callers);
+        Assert.Contains(typeof(InteractiveRulesService), callers);
+    }
+
+    [Fact(DisplayName = "408 guard controls: a plan run from any other class fires; naming the executor does not")]
+    public void PlanRunnerDetector_MustFireAndMustNotFire()
+    {
+        Assert.Contains(typeof(PlanRunnerControlOutsider), PlanRunners(IlCallScan.WithNested(typeof(PlanRunnerControlOutsider))));
+        Assert.Empty(PlanRunners([typeof(PlanRunnerControlNameOnly)]));
+        Assert.DoesNotContain(typeof(PlanRunnerControlOutsider), AllowedPlanRunners);
+    }
+
+    /// <summary>The only classes that hand a plan to the executor: the background job (401) and the interactive service (408).</summary>
+    private static readonly Type[] AllowedPlanRunners = [typeof(EvaluateActionJobHandler), typeof(InteractiveRulesService)];
+
+    private static Type[] PlanRunners(IEnumerable<Type> types)
+    {
         Type[] executors = [typeof(IPlanExecutor), typeof(PlanExecutor), typeof(NullPlanExecutor)];
-        var callers = IlCallScan.MethodReferences(BffTypes.Value)
+        return IlCallScan.MethodReferences(types)
             .Where(r => executors.Contains(r.Target.DeclaringType) && r.Target.Name == nameof(IPlanExecutor.ExecuteAsync))
             .Select(r => IlCallScan.Outermost(r.Caller))
             .Distinct()
             .ToArray();
-
-        Assert.True(callers.All(c => c == typeof(EvaluateActionJobHandler)),
-            "Only the rules evaluation job (task 401) may run a plan; the executor writes engine rows app-only under the plan's Action. Found:\n" +
-            string.Join("\n", callers.Select(c => c.FullName)));
-        Assert.NotEmpty(callers);
     }
 
     [Fact(DisplayName = "402 C3: only EngineEventCreator.CreateAsync sets RecordCreationRequest.EngineRoute")]
@@ -140,4 +162,17 @@ internal static class EngineWriterControlRouteSetter
 {
     internal static RecordCreationRequest Build(RecordCreationPayload payload) =>
         new("sprk_event", payload) { EngineRoute = new EngineRunRoute(EngineRunKind.Evaluation, Guid.NewGuid()) };
+}
+
+/// <summary>MUST FIRE (task 408): a class that is not an allowed plan runner hands the executor a plan.</summary>
+internal static class PlanRunnerControlOutsider
+{
+    internal static Task<PlanExecutionResult> Run(IPlanExecutor executor, PlanExecutionRequest request) =>
+        executor.ExecuteAsync(request, CancellationToken.None);
+}
+
+/// <summary>MUST NOT FIRE (task 408): only names the executor's method.</summary>
+internal static class PlanRunnerControlNameOnly
+{
+    internal static string Name() => nameof(IPlanExecutor.ExecuteAsync);
 }

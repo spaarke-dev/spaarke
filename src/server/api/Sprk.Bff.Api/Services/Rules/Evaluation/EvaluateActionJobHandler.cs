@@ -713,7 +713,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private static string SettingsVersionOf() => UnversionedSettings;
 
     /// <summary>The <c>Spaarke.Rules</c> assembly's informational version without its build metadata: the engine version a plan is stamped with.</summary>
-    private static string EngineVersion { get; } = EngineVersionOf(typeof(Evaluator).Assembly);
+    internal static string EngineVersion { get; } = EngineVersionOf(typeof(Evaluator).Assembly);
 
     private static string EngineVersionOf(Assembly assembly)
     {
