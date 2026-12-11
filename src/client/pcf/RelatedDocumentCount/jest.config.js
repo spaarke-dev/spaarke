@@ -15,6 +15,13 @@ module.exports = {
     moduleNameMapper: {
         // Handle CSS imports (if any)
         "\\.(css|less|scss|sass)$": "identity-obj-proxy",
+        // Deep shared-lib imports (`@spaarke/ui-components/dist/utils/themeStorage`, task 046) resolve to
+        // compiled ESM that ts-jest does not transform; map them onto the shared TS source, as
+        // SemanticSearchControl/jest.config.js does, and pin React to this PCF's React 16 copy.
+        "^@spaarke/ui-components/dist/(.*)$": "<rootDir>/../../shared/Spaarke.UI.Components/src/$1",
+        "^react$": "<rootDir>/node_modules/react",
+        "^react-dom$": "<rootDir>/node_modules/react-dom",
+        "^react/jsx-runtime$": "<rootDir>/node_modules/react/jsx-runtime",
     },
     setupFilesAfterEnv: ["<rootDir>/jest.setup.ts"],
     transform: {

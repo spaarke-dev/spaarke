@@ -139,7 +139,12 @@ describe('dispatchConfirmedAction — gate-resolve outcome contract (R2-A)', () 
     const outcome = await rejectPendingAction(
       pendingAction,
       'https://bff.example',
-      fetchReturning(400, { title: 'Bad Request', status: 400, errorCode: 'gate.invalid', detail: 'Gate is malformed.' })
+      fetchReturning(400, {
+        title: 'Bad Request',
+        status: 400,
+        errorCode: 'gate.invalid',
+        detail: 'Gate is malformed.',
+      })
     );
 
     expect(outcome).toEqual({
@@ -150,7 +155,11 @@ describe('dispatchConfirmedAction — gate-resolve outcome contract (R2-A)', () 
   });
 
   it('falls back to gate.resolve-failed when the failure body is not ProblemDetails', async () => {
-    const outcome = await dispatchConfirmedAction(pendingAction, 'https://bff.example', fetchReturning(500, 'not json'));
+    const outcome = await dispatchConfirmedAction(
+      pendingAction,
+      'https://bff.example',
+      fetchReturning(500, 'not json')
+    );
 
     expect(outcome.errorCode).toBe('gate.resolve-failed');
     expect(outcome.message).toBe('SYS-Dataverse Create Record could not be dispatched (gate.resolve-failed).');

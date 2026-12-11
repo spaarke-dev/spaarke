@@ -84,6 +84,40 @@ public static class StartupDiagnostics
             startupLogger.LogError(ex, "Failed to register trace sampling startup log: {Error}", ex.Message);
         }
 
+        // spaarke-rules-engine-r1 (DEV slice before IP 061): the rules engine's synthetic IP portfolio. A Warning whenever it is switched on,
+        // served or refused, naming the mode with counts only (never a URL or a right). Logged on ApplicationStarted, as above.
+        try
+        {
+            app.Lifetime.ApplicationStarted.Register(() =>
+            {
+                try
+                {
+                    var portfolio = app.Services.GetRequiredService<Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio>();
+                    var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio));
+                    if (portfolio.IsServed)
+                    {
+                        logger.LogWarning(
+                            "Rules facts: SYNTHETIC PORTFOLIO mode - {RightCount} synthetic rights, {AllowedUrlCount} allowed Dataverse environment(s); every rules run reads fake facts and carries {DiagnosticCode}. Development only.",
+                            portfolio.Reader.RightCount, portfolio.AllowedUrlCount, Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio.DiagnosticCode);
+                    }
+                    else if (portfolio.Decision != Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolioDecision.Disabled)
+                    {
+                        logger.LogWarning(
+                            "Rules facts: synthetic portfolio switched on but REFUSED ({Decision}; {AllowedUrlCount} allowed Dataverse environment(s)); the fact source is unchanged.",
+                            portfolio.Decision, portfolio.AllowedUrlCount);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    startupLogger.LogError(ex, "Failed to log the rules synthetic portfolio mode: {Error}", ex.Message);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            startupLogger.LogError(ex, "Failed to register the rules synthetic portfolio startup log: {Error}", ex.Message);
+        }
+
         // Test IToolHandlerRegistry
         try
         {

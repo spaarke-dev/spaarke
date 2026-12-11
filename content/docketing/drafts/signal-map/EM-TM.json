@@ -1,0 +1,864 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "EM-TM",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of EM; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "EM-TM-0001",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B201A",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECEIPT_OF_NOTICE_OF_OPPOSITION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3631
+      ]
+    },
+    {
+      "id": "EM-TM-0002",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B206A",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_OPPOSITION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1570
+      ]
+    },
+    {
+      "id": "EM-TM-0003",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B206B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_OPPOSITION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1570
+      ]
+    },
+    {
+      "id": "EM-TM-0004",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B211",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1566
+      ]
+    },
+    {
+      "id": "EM-TM-0005",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B212",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1566
+      ]
+    },
+    {
+      "id": "EM-TM-0006",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B214A",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY_EXTENDED_PERIOD_GRANTED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3632
+      ]
+    },
+    {
+      "id": "EM-TM-0007",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "B214B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY_EXTENDED_PERIOD_GRANTED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3632
+      ]
+    },
+    {
+      "id": "EM-TM-0008",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "Certificate",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REGISTRATION_CERTIFICATE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3624
+      ]
+    },
+    {
+      "id": "EM-TM-0009",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L103",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1415
+      ]
+    },
+    {
+      "id": "EM-TM-0010",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L104",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0011",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L108",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUIREMENT_TO_AMEND_CLASSIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3634
+      ]
+    },
+    {
+      "id": "EM-TM-0012",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L108B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1415
+      ]
+    },
+    {
+      "id": "EM-TM-0013",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "L109",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SEARCH_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3626
+      ]
+    },
+    {
+      "id": "EM-TM-0014",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L110",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.EXAMINATION_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1413
+      ]
+    },
+    {
+      "id": "EM-TM-0015",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L112",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1415
+      ]
+    },
+    {
+      "id": "EM-TM-0016",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L115",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.EXAMINATION_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1413
+      ]
+    },
+    {
+      "id": "EM-TM-0017",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L117",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0018",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L118",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        1415
+      ]
+    },
+    {
+      "id": "EM-TM-0019",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L124",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_ACCEPTANCE_EUTM_FORM_NO_L124",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3629
+      ]
+    },
+    {
+      "id": "EM-TM-0020",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L140",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0021",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L141",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0022",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L142",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0023",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "L167",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CONFIRMATION_OF_RESTRICTED_GOODS_AND_SERVICES",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3627
+      ]
+    },
+    {
+      "id": "EM-TM-0024",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L303",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0025",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L607A",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3633
+      ]
+    },
+    {
+      "id": "EM-TM-0026",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L607B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3633
+      ]
+    },
+    {
+      "id": "EM-TM-0027",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L608A",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3633
+      ]
+    },
+    {
+      "id": "EM-TM-0028",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "L608B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3633
+      ]
+    },
+    {
+      "id": "EM-TM-0029",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "LSU01",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INFORMATION_TO_PROPRIETORS_OF_EARLIER_APPLICATIONS_REGISTRATIONS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3628
+      ]
+    },
+    {
+      "id": "EM-TM-0030",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "M106",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0031",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "R415A",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0032",
+      "source": "EUIPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "R415B",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3635
+      ]
+    },
+    {
+      "id": "EM-TM-0033",
+      "source": "EUIPO",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "L10F - Receipt of an application for European Union trade mark (EUTM) and notification that a pro",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECEIPT_OF_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3625
+      ]
+    },
+    {
+      "id": "EM-TM-0034",
+      "source": "EUIPO",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "exact",
+      "value": "L304 - Cover letter for registration certificate",
+      "scope": {
+        "offices": [
+          "EM"
+        ],
+        "ipTypes": [
+          "TRADEMARK"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COVER_LETTER_FOR_REGISTRATION_CERTIFICATE_EUTM_FORM_NO_L304",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3623
+      ]
+    }
+  ]
+}

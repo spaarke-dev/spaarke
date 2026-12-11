@@ -1,0 +1,189 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "tsdr",
+  "feed": "trademark status prosecutionHistory entries",
+  "shapeNote": "Synthetic. Shaped like the public USPTO API, written from the documented field names; not copied from a live response. The ODP and TSDR data dictionaries could not be retrieved when this was authored (task 209 notes), so field names and entry wording are unverified.",
+  "adapter": { "title": "entryDescription", "date": "entryDate", "office": "US", "source": "USPTO_TRADEMARKS" },
+  "items": [
+    {
+      "id": "TSDR-001",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 1,
+        "entryCode": "SYN01",
+        "entryType": "S",
+        "entryDescription": "NON-FINAL ACTION E-MAILED",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.TM.OA.ISSUED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "TSDR-002",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 2,
+        "entryCode": "SYN02",
+        "entryType": "S",
+        "entryDescription": "FINAL REFUSAL E-MAILED",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.TM.OA.FINAL.ISSUED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "TSDR-003",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 3,
+        "entryCode": "SYN03",
+        "entryType": "S",
+        "entryDescription": "NOA E-MAILED - SOU REQUIRED FROM APPLICANT",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.TM.NOA.ISSUED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "TSDR-004",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 4,
+        "entryCode": "SYN04",
+        "entryType": "S",
+        "entryDescription": "ABANDONMENT NOTICE E-MAILED - FAILURE TO RESPOND",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "TSDR-005",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 5,
+        "entryCode": "SYN05",
+        "entryType": "S",
+        "entryDescription": "PUBLISHED FOR OPPOSITION",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.TM.PUBLISHED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "TSDR-006",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 6,
+        "entryCode": "SYN06",
+        "entryType": "S",
+        "entryDescription": "REGISTERED-PRINCIPAL REGISTER",
+        "entryDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": "ASSET.REGISTRATION.RECORDED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "TSDR-007",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 7,
+        "entryCode": "SYN07",
+        "entryType": "S",
+        "entryDescription": "NEW APPLICATION OFFICE SUPPLIED DATA ENTERED IN TRAM",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "a status entry with no Action" }
+    },
+    {
+      "id": "TSDR-008",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 8,
+        "entryCode": "SYN08",
+        "entryType": "S",
+        "entryDescription": "ASSIGNED TO EXAMINER",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "a status entry with no Action" }
+    },
+    {
+      "id": "TSDR-009",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 9,
+        "entryCode": "SYN09",
+        "entryType": "S",
+        "entryDescription": "NOTIFICATION OF NOTICE OF PUBLICATION E-MAILED",
+        "entryDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "notice of publication: the opposition period counts from the publication date, a different date (G209-01); the PUBLISHED FOR OPPOSITION entry is mapped"
+      }
+    },
+    {
+      "id": "TSDR-010",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 10,
+        "entryCode": "SYN10",
+        "entryType": "S",
+        "entryDescription": "SUSPENSION LETTER WRITTEN",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the suspension notice (G209-08)" }
+    },
+    {
+      "id": "TSDR-011",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 11,
+        "entryCode": "SYN11",
+        "entryType": "S",
+        "entryDescription": "POST REGISTRATION ACTION E-MAILED",
+        "entryDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "no catalog Action for the post-registration Office action (G207-03, G209-08)"
+      }
+    },
+    {
+      "id": "TSDR-012",
+      "ipType": "TRADEMARK",
+      "filingTypeCode": "US-TM-APP",
+      "payload": {
+        "entryNumber": 12,
+        "entryCode": "SYN12",
+        "entryType": "S",
+        "entryDescription": "non-final action e-mailed",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.TM.OA.ISSUED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "TSDR-013",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "entryNumber": 13,
+        "entryCode": "SYN13",
+        "entryType": "S",
+        "entryDescription": "PUBLISHED FOR OPPOSITION",
+        "entryDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "a trademark entry on a patent right is out of scope" }
+    }
+  ]
+}

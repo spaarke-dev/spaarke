@@ -99,7 +99,7 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     public static TheoryData<string, bool> WriterOnlyTablesAndApproval()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_iprightlink" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_iprightlink" })
         {
             data.Add(table, true);
             data.Add(table, false);

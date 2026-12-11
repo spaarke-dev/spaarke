@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor7.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-17T18:39:00Z",
+    "subject": "Whitepaper: valuing a patent portfolio",
+    "body": "Download our new whitepaper to learn how to value patent portfolios for financing and licensing. The paper includes a worked example and a template spreadsheet."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

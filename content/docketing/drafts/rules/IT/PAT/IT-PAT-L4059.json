@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "IT-PAT-L4059",
+  "version": 1,
+  "title": "File Response to Search Report & Patentability Opinion - 21/23m deadline (migrated legacy rule 4059)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    4059
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "IT"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.SEARCH_REPORT_PATENTABILITY_OPINION_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-PAT-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "IT-PAT-L4059",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_RESPONSE_TO_SEARCH_REPORT_PATENTABILITY_OPINION_21_23M_DEADLINE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y9M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TASK.FILE_RESPONSE_TO_SEARCH_REPORT_PATENTABILITY_OPINION_21_23M_DEADLINE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y11M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

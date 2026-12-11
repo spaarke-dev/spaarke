@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-006",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor6.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-11-23T18:51:00Z",
+    "subject": "Price list update from your translation provider",
+    "body": "Dear customer,\n\nOur 2027 price list for patent and trademark translations is attached. Rates for the most requested language pairs are unchanged. Contact your account manager with questions."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

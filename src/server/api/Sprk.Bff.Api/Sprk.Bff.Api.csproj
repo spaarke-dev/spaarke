@@ -247,6 +247,8 @@
     <ProjectReference Include="..\..\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
     <!-- R3 task 010 (FR-2.1): Spaarke.Scheduling in-process job host (~50KB Cronos). -->
     <ProjectReference Include="..\..\shared\Spaarke.Scheduling\Spaarke.Scheduling.csproj" />
+    <!-- spaarke-rules-engine-r1 task 400 (FR-03): the pure rules core (evaluator inputs, fact snapshot). Its only package is NodaTime. -->
+    <ProjectReference Include="..\..\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
   </ItemGroup>
 
   <!-- Insights Engine playbook node configs (.json) — loaded at runtime by the
@@ -349,6 +351,16 @@
     <EmbeddedResource Include="..\..\..\..\config\secure-record-owner-role.json"
                       LogicalName="Sprk.Bff.Api.SecureRecordOwnerRole.json"
                       Link="Infrastructure\Dataverse\secure-record-owner-role.json" />
+  </ItemGroup>
+
+  <!-- spaarke-rules-engine-r1 (DEV vertical slice before IP task 061): the development-only synthetic IP portfolio, one IP fact document
+       per file, LINKED (not copied) from content/docketing/synthetic/dev-portfolio/ and embedded so it travels with the publish
+       (content/ is not in the publish). Served only when Rules:Facts:SyntheticPortfolio is enabled AND this BFF's Dataverse environment
+       is on its allowlist (SyntheticPortfolio.cs). Remove with the portfolio when IP 061 lands (notes/dev-synthetic-portfolio.md). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\..\content\docketing\synthetic\dev-portfolio\*.json"
+                      LogicalName="Sprk.Bff.Api.Rules.SyntheticPortfolio.%(Filename)%(Extension)"
+                      Link="Services\Rules\Facts\SyntheticPortfolio\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- Exclude template config from publish - all config comes from Azure App Settings -->

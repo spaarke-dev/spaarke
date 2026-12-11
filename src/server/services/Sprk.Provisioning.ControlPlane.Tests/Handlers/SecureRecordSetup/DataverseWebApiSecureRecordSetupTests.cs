@@ -14,6 +14,8 @@
 //   W8 a table's Read privileges: 404 = none; only PrivilegeType Read.
 //   W9 a transport fault or a timeout is the seam's exception; the caller's cancellation propagates.
 //   W10 a role read selects and carries its role template id (S8/S9 match System Administrator by it).
+//   W36/W37 (S30) a table's ownership and privileges (absent table = null; only JSON true is a grantable depth), and
+//   privileges by name through the In filter. Shaped after scripts/Set-ExternalCollaboratorRole.ps1, not verified live here.
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -188,6 +190,44 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         teams.Select(t => t.Name).Should().Equal("a", "b");
         http.Requests.Should().HaveCount(2);
         Uri.UnescapeDataString(http.Requests[0].Uri).Should().Contain("$filter=isdefault eq true");
+    }
+
+    [Theory]
+    [InlineData("https://attacker.example.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("http://spaarke-acme.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("https://spaarke-acme.crm.dynamics.com:8443/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("/api/data/v9.2/teams?$skiptoken=2")]
+    public async Task W7b_ANextLinkOffTheEnvironmentsHost_IsNotFollowed_AndTheReadFails(string link)
+    {
+        // S31 (condition 8): following it would carry the bearer token to another host; a partial answer is never returned.
+        var http = new Recorder().Respond(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "a", _businessunitid_value = Unit, isdefault = false, teamtype = 0 } },
+            ["@odata.nextLink"] = link,
+        }));
+
+        var read = () => Api(http).FindTeamsByNameAsync("a", CancellationToken.None);
+
+        (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain("not on the environment's host");
+        http.Requests.Should().ContainSingle("the link is never requested");
+    }
+
+    [Fact]
+    public async Task W7c_AFailedSecondPage_FailsTheRead_NeverAPartialAnswer()
+    {
+        var second = $"{EnvUri}api/data/v9.2/teams?$skiptoken=2";
+        var http = new Recorder().Respond(request => request.RequestUri!.ToString().Contains("skiptoken", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "a", _businessunitid_value = Unit, isdefault = false, teamtype = 0 } },
+                ["@odata.nextLink"] = second,
+            }));
+
+        var read = () => Api(http).FindTeamsByNameAsync("a", CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        http.Requests.Should().HaveCount(2);
     }
 
     [Fact]
@@ -646,6 +686,202 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         var orgBody = JsonDocument.Parse(http.Requests[2].Body!).RootElement;
         orgBody.EnumerateObject().Select(p => p.Name).Should().Equal("orgdborgsettings");
         JsonDocument.Parse(http.Requests[3].Body!).RootElement.GetProperty("Privileges")[0].GetProperty("Depth").GetString().Should().Be("Deep");
+    }
+
+    [Fact]
+    public async Task W36_TableMetadata_AbsentTableIsNull_ElseOwnershipAndEveryPrivilegeWithItsDepths()
+    {
+        var absent = new Recorder().Respond(_ => Json(new { value = Array.Empty<object>() }));
+        (await Api(absent).GetTableMetadataAsync("sprk_procedure", CancellationToken.None)).Should().BeNull();
+        absent.Requests.Should().ContainSingle("an absent table reads no privileges");
+        Uri.UnescapeDataString(absent.Requests[0].Uri).Should()
+            .Contain("EntityDefinitions?$select=LogicalName,OwnershipType&$filter=LogicalName eq 'sprk_procedure'");
+
+        var http = new Recorder().Respond(request => request.RequestUri!.AbsoluteUri.Contains("/Privileges", StringComparison.Ordinal)
+            ? Json(new
+            {
+                value = new object[]
+                {
+                    new { PrivilegeId = Privilege, Name = "prvReadsprk_Matter", PrivilegeType = "Read", CanBeBasic = true, CanBeLocal = true, CanBeDeep = true, CanBeGlobal = true },
+                    new { PrivilegeId = Role, Name = "prvSharesprk_Matter", PrivilegeType = "Share", CanBeBasic = "true", CanBeLocal = false },
+                },
+            })
+            : Json(new { value = new object[] { new { LogicalName = "sprk_matter", OwnershipType = "UserOwned" } } }));
+
+        var metadata = (await Api(http).GetTableMetadataAsync("sprk_matter", CancellationToken.None))!;
+
+        metadata.OwnershipType.Should().Be("UserOwned");
+        metadata.Privileges.Should().Equal(
+            new SecureSetupPrivilegeDefinition(Privilege, "prvReadsprk_Matter", "Read", true, true, true, true),
+            new SecureSetupPrivilegeDefinition(Role, "prvSharesprk_Matter", "Share", false, false, false, false));
+        http.Requests[1].Uri.Should().EndWith("/EntityDefinitions(LogicalName='sprk_matter')/Privileges");
+        http.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get);
+    }
+
+    [Fact]
+    public async Task W37_PrivilegesByName_UseTheInFilter_WithEscapedNames()
+    {
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = new object[] { new { privilegeid = Privilege, name = "prvReadUser", canbebasic = false, canbelocal = true, canbedeep = true, canbeglobal = true } },
+        }));
+
+        var found = await Api(http).FindPrivilegesByNameAsync(["prvReadUser", "prvO'Brien"], CancellationToken.None);
+
+        found.Should().Equal(new SecureSetupPrivilegeDefinition(Privilege, "prvReadUser", string.Empty, false, true, true, true));
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain(
+            "privileges?$select=privilegeid,name,canbebasic,canbelocal,canbedeep,canbeglobal" +
+            "&$filter=Microsoft.Dynamics.CRM.In(PropertyName='name',PropertyValues=['prvReadUser','prvO''Brien'])");
+
+        var none = new Recorder();
+        (await Api(none).FindPrivilegesByNameAsync([], CancellationToken.None)).Should().BeEmpty();
+        none.Requests.Should().BeEmpty("no names, no request");
+    }
+
+    [Fact]
+    public async Task W38_ErrorAndFaultText_CopiedIntoDiagnostics_NamesNoId()
+    {
+        // H1: Dataverse error text and a transport fault's path are copied into the run's diagnostics and logs; a GUID in
+        // them (e.g. "systemuser With Id = … Does Not Exist", or /systemusers(…)/) becomes {id}.
+        var user = Guid.Parse("44444444-0000-0000-0000-000000000004");
+        var upper = user.ToString().ToUpperInvariant();
+
+        var dataverseError = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{{\"error\":{{\"message\":\"systemuser With Id = {upper} Does Not Exist\"}}}}"),
+        });
+        var detail = (await Api(dataverseError).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail;
+        detail.Should().Contain("systemuser With Id = {id} Does Not Exist").And.NotContainEquivalentOf(upper);
+
+        var transport = new Recorder().Respond(_ => throw new HttpRequestException($"reset while sending for {user}"));
+        var fault = (await FluentActions.Awaiting(() => Api(transport).AssociateUserRoleAsync(user, Role, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+        fault.Message.Should().Contain("/systemusers({id})/").And.Contain("reset while sending for {id}").And.NotContain(user.ToString());
+
+        // A GUID straddling the 300-character cut: redacted before the text is cut, so no fragment of it survives.
+        var straddling = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{{\"error\":{{\"message\":\"{new string('x', 280)} {upper} tail\"}}}}"),
+        });
+        (await Api(straddling).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail.Should().Contain("{id}").And.NotContain("44444444");
+        var straddlingBody = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{new string('x', 280)} {upper} tail"),
+        });
+        (await Api(straddlingBody).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail.Should().Contain("{id}").And.NotContain("44444444");
+
+        var notJson = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html/>") });
+        (await FluentActions.Awaiting(() => Api(notJson).GetUserBusinessUnitAsync(user, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().NotContain(user.ToString());
+    }
+
+    // ------------------------------------------------------------ P3 (H11c) reads
+
+    [Fact]
+    public async Task P3_GetRole_ReadsTheRoleById_AndANotFoundIsNull()
+    {
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            roleid = Role,
+            name = "Spaarke Billing Administrator",
+            _businessunitid_value = Unit,
+            _parentrootroleid_value = Role,
+        }));
+
+        var role = await Api(http).GetRoleAsync(Role, CancellationToken.None);
+
+        role.Should().Be(new SecureSetupRole(Role, "Spaarke Billing Administrator", Unit, Role, null));
+        var request = http.Requests.Single();
+        request.Method.Should().Be(HttpMethod.Get);
+        Uri.UnescapeDataString(request.Uri).Should().EndWith(
+            $"/roles({Role})?$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value");
+
+        (await Api(new Recorder()).GetRoleAsync(Role, CancellationToken.None)).Should().BeNull("404 = no such role");
+    }
+
+    [Fact]
+    public async Task P3_ListGroupTeams_FiltersOnTypes2And3_AndReadsTheType()
+    {
+        var team = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = new[] { new { teamid = team, name = "Finance", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+        }));
+
+        var teams = await Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        teams.Should().Equal(new SecureSetupTypedTeam(team, "Finance", Unit, false, 2));
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain("teams?$filter=teamtype eq 2 or teamtype eq 3");
+    }
+
+    [Fact]
+    public async Task P3_ListPrivilegeRoleHolders_ReadsTheRoleIds_Distinct()
+    {
+        var other = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new { value = new[] { new { roleid = Role }, new { roleid = other }, new { roleid = Role } } }));
+
+        var holders = await Api(http).ListPrivilegeRoleHoldersAsync(Privilege, CancellationToken.None);
+
+        holders.Should().Equal(Role, other);
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain($"roleprivilegescollection?$filter=privilegeid eq {Privilege}&$select=roleid");
+    }
+
+    [Fact]
+    public async Task P3_AFailedRead_Throws_NeverAnEmptyList()
+    {
+        var http = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+
+        var read = () => Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+    }
+
+    [Fact]
+    public async Task P3_ATransportFault_NamesNoIdFromThePathOrTheMessage()
+    {
+        var user = Guid.Parse("44444444-0000-0000-0000-000000000004");
+        var broken = new Recorder().Respond(r => throw new HttpRequestException($"reset while reading {r.RequestUri}"));
+
+        var fault = (await FluentActions.Awaiting(() => Api(broken).ListUserRolesAsync(user, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+
+        fault.Kind.Should().Be(SecureRecordSetupFaultKind.Other);
+        fault.Message.Should().NotContain(user.ToString("D")).And.Contain("systemusers({id})");
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("http://spaarke-acme.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2")]
+    public async Task P3_ANextLinkOnAnotherSchemeOrHost_Throws_AndIsNeverRequested(string nextLink)
+    {
+        var http = new Recorder().Respond(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "Finance", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+            ["@odata.nextLink"] = nextLink,
+        }));
+
+        var read = () => Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        http.Requests.Should().ContainSingle("the token is never sent to the other host");
+    }
+
+    [Fact]
+    public async Task P3_ANextLinkOnTheSameHost_IsFollowed()
+    {
+        var calls = 0;
+        var http = new Recorder().Respond(_ => ++calls == 1
+            ? Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "A", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+                ["@odata.nextLink"] = "https://SPAARKE-ACME.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2",
+            })
+            : Json(new { value = new[] { new { teamid = Guid.NewGuid(), name = "B", teamtype = 3, isdefault = false, _businessunitid_value = Unit } } }));
+
+        var teams = await Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        teams.Select(t => t.Name).Should().Equal("A", "B");
+        http.Requests.Should().HaveCount(2);
     }
 
     // ------------------------------------------------------------ helpers

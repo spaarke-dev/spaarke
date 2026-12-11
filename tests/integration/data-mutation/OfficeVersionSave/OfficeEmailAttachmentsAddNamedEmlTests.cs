@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -23,7 +24,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddNamedEmlTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached.
+    public OfficeEmailAttachmentsAddNamedEmlTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-141-named@mail.example.com>";
     private const string ConversationOfTheSavedEmail = "AAQkADconversation-of-the-saved-email";
     private const string A = "Settlement terms.pdf";
@@ -41,9 +50,8 @@ public class OfficeEmailAttachmentsAddNamedEmlTests
     [Fact]
     public async Task SameAddRepeated_UnderTheSameHeader_AfterItsChildWasRemoved_ReachesTheServiceAndQueuesTheAddAgain()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
 
         var first = await client.SendAsync(Add(emlId, new[] { B }, "add-b-same-header"));
@@ -68,9 +76,8 @@ public class OfficeEmailAttachmentsAddNamedEmlTests
     [Fact]
     public async Task Add_NamingAForwardedEmlThatIsAnAttachmentChild_IsRefused_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var eml = world.Documents[emlId];
 
@@ -96,9 +103,8 @@ public class OfficeEmailAttachmentsAddNamedEmlTests
     [Fact]
     public async Task Add_WhoseRequestCarriesAnotherConversationId_QueuesTheChildrenWithTheRowsConversationIndex()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.Documents[emlId].EmailConversationIndex.Should().Be(ConversationOfTheSavedEmail, "the first save stored it");
 
@@ -113,9 +119,8 @@ public class OfficeEmailAttachmentsAddNamedEmlTests
     [Fact]
     public async Task Add_ToAnEmlWhoseRowKeysItselfDifferently_QueuesTheChildrenWithTheRowsMessageId_NotTheRequests()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         // The row's own key differs from the request's (it was saved by another path); the request is still THIS email, found
         // through the row's communication (IsTheNamedEmailAsync).
@@ -134,9 +139,8 @@ public class OfficeEmailAttachmentsAddNamedEmlTests
     [Fact]
     public async Task Add_ToAnInvoiceSubmissionsEml_IsRefused_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.Documents[emlId].RestrictedBySubmission = true;
         var jobsBefore = world.Jobs.Count;

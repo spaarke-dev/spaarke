@@ -285,7 +285,10 @@ describe('PdfHighlightViewer', () => {
     });
 
     it('shows the error state when the PDF cannot be parsed', async () => {
-      mockGetDocument.mockImplementation(() => ({ promise: Promise.reject(new Error('Invalid PDF structure')), destroy: mockDestroy }));
+      mockGetDocument.mockImplementation(() => ({
+        promise: Promise.reject(new Error('Invalid PDF structure')),
+        destroy: mockDestroy,
+      }));
       renderViewer();
       expect(await screen.findByText('Preview not available')).toBeInTheDocument();
       expect(screen.getByText('Invalid PDF structure')).toBeInTheDocument();
@@ -342,7 +345,12 @@ describe('PdfHighlightViewer', () => {
       expect(row.className).not.toBe('');
       expect(row.firstElementChild).not.toBeNull();
       // No hard-coded colour reaches an inline style on any overlay.
-      [row, row.firstElementChild as HTMLElement, screen.getByTestId('pdf-highlight-field'), screen.getByTestId('pdf-highlight-label')].forEach(el => {
+      [
+        row,
+        row.firstElementChild as HTMLElement,
+        screen.getByTestId('pdf-highlight-field'),
+        screen.getByTestId('pdf-highlight-label'),
+      ].forEach(el => {
         expect(el.getAttribute('style') ?? '').not.toMatch(/#[0-9a-f]{3,8}|rgb\(|hsl\(/i);
       });
     });
@@ -372,7 +380,12 @@ describe('PdfHighlightViewer', () => {
 
     it('clamps out-of-range coordinates to the page', async () => {
       renderViewer({
-        highlight: { page: 1, row: { x: -0.1, y: 0.9, w: 2, h: 0.5 }, field: { x: 0.9, y: 0.5, w: 0.5, h: 0.1 }, label: 'Hours' },
+        highlight: {
+          page: 1,
+          row: { x: -0.1, y: 0.9, w: 2, h: 0.5 },
+          field: { x: 0.9, y: 0.5, w: 0.5, h: 0.1 },
+          label: 'Hours',
+        },
       });
       await waitReady();
       const row = screen.getByTestId('pdf-highlight-row');
@@ -455,7 +468,8 @@ describe('PdfHighlightViewer', () => {
   });
 
   describe('lazy page rendering (NFR-02)', () => {
-    const renderedPages = () => Array.from(new Set(mockRender.mock.calls.map(c => c[0] as number))).sort((a, b) => a - b);
+    const renderedPages = () =>
+      Array.from(new Set(mockRender.mock.calls.map(c => c[0] as number))).sort((a, b) => a - b);
 
     it('renders only the visible page and its neighbours, and more as the user scrolls', async () => {
       mockNumPages = 20;

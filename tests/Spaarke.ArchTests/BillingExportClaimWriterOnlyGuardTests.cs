@@ -22,7 +22,7 @@ namespace Spaarke.ArchTests;
 /// member that does ask the refusal is stale and fails, so the list can only shrink. <c>RecordTableRules.RefuseWriterOnlyColumns</c> is asked from
 /// <c>RefuseAppOnlyWrite</c> (the single extension of uac-r2's refusal) and from the exact callers in <see cref="DirectColumnAskers"/>: the two
 /// create-path members of <c>RecordCreationService</c> (the CREATE is not an update and asks no table-level check), the work-product persister
-/// (its target column comes from a registry row, configuration, #2257) and the four writers that write AS the person (uac-r2 U1, option A: the
+/// (its target column comes from a registry row, configuration, #2257) and the five writers that write AS the person (uac-r2 U1, option A: the
 /// column check alone, never the full refusal). The pin checks MEMBERS, not branches: a member in the list that asks
 /// the refusal for only one of its identities or modes still passes it.</para>
 /// <para><b>U4 - AP export writes through its own path.</b> <see cref="ApExportService"/> never asks <c>RefuseAppOnlyWrite</c> or
@@ -30,7 +30,7 @@ namespace Spaarke.ArchTests;
 /// (an IL string load, so the inlined constant is found) is exactly the reviewed one, so a new writer must be reviewed before it can name the
 /// claim (approach of <c>InvoiceMoneyColumnsAppOnlyWriteGuardTests</c>).</para>
 /// <para><b>Not covered</b> (code-review concerns): a writer that builds the column name at run time; the confirmed-proposal apply of the action
-/// seam (it skips the app-only refusal by design: the person confirmed the exact payload), and a native write by a person with Write on the
+/// seam skips the app-only refusal by design (the person confirmed the exact payload) but asks the column check since task 305; and a native write by a person with Write on the
 /// invoice, which the column's field security would close (the 165d notes, known limit U5: an owner question, not built here). Enforced by: this guard (CI and the Stop hook),
 /// with must-fire and must-not-fire controls below.</para>
 /// </remarks>
@@ -66,6 +66,8 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
             "The browser child-record update writes AS the caller (IDataverseUserClient): the column check alone.",
         ["Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.RefileAsync"] =
             "The re-file core applies the caller's own PATCH AS the caller: the column check alone.",
+        ["Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore.UpdateAsync"] =
+            "The action seam's confirmed proposal is written AS its person: the column check alone (spaarke-rules-engine-r1 task 305). Configuration payloads ask RefuseAppOnlyWrite.",
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.CallerBlockedColumnRefusal"] =
             "The caller's create (and the chat create tool's pre-suspend check): an invoice must not be created already claimed.",
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.DecideAsync"] =

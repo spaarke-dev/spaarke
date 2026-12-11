@@ -96,16 +96,18 @@ import { usePcfTheme } from "@spaarke/ui-components/dist/pcf-safe";
 import { FluentProvider } from "@fluentui/react-components";
 
 const Host: React.FC<{ context: unknown }> = ({ context }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
   return (
-    <FluentProvider theme={theme} style={{ colorScheme: isDark ? "dark" : "light" }}>
+    // color-scheme as a class, not an inline style: Fluent copies the provider's classes (not its style) to dialogs,
+    // menus and popovers it portals to <body>; on a form the page root is the platform's (task 046, D-046-1).
+    <FluentProvider theme={theme} className={colorSchemeClassName}>
       ...
     </FluentProvider>
   );
 };
 ```
 
-Class-based `ReactControl` hosts use `PcfThemeHost` (`UIC/utils/pcfThemeHost.ts`): create it in `init`, call `refresh(context)` in `updateView`, `dispose()` in `destroy`.
+Class-based `ReactControl` hosts use `PcfThemeHost` (`UIC/utils/pcfThemeHost.ts`): create it in `init`, call `refresh(context)` in `updateView`, `dispose()` in `destroy`, and give the provider `className: getColorSchemeClassName()` (`UIC/utils/themeStorage.ts`). Every PCF `FluentProvider` carries that class (guard rule `pcf-color-scheme`).
 
 ### Code page
 
@@ -138,6 +140,8 @@ A page without React state can use `resolveCodePageTheme()` with `setupCodePageT
 | `resolveThemeWithUserPreference(context?)` | PCF | `webDarkTheme` or `webLightTheme` from the stored choice |
 | `resolveCodePageTheme()` | Code pages | Same, and sets CSS `color-scheme` on the page root |
 | `applyColorScheme(isDark, root?)` | Code pages | Set CSS `color-scheme` on one root |
+| `getColorSchemeClassName(isDark?, doc?)` | PCF | Class for a `FluentProvider` that sets `color-scheme` (reaches its portals); default is the stored choice |
+| `COLOR_SCHEME_CLASS_NAMES` | PCF, tests | The two class names (`sprk-color-scheme-dark` / `-light`) |
 | `setupThemeListener(onChange, context?)` | PCF | Same-tab event and cross-tab `storage` listener; returns cleanup |
 | `setupCodePageThemeListener(onChange)` | Code pages | Same, for the theme and Display size keys; returns cleanup |
 | `buildMdaThemeUrl(url, theme)` | `applyMdaTheme`, tests | Build the shell URL with the flag (pure) |

@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-06-18T10:31:00Z",
+    "subject": "Notice of Abandonment Under 37 CFR 1.53 - Application 19/887440",
+    "body": "Please find attached the official communication for application 19/887440.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Abandonment Under 37 CFR 1.53\nDocument Code: ABN5\nMail Date: 2026-06-15\nApplication No.: 19/887440\nExaminer: Isolde Brannock    Art Unit: 3711\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: HPM-2903\n\nThe above-identified application became abandoned due to failure to reply in time to the Office action (Office action of 2026-01-14). See the attached form for petition procedures. Delay in filing a petition may cause it to be denied.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ABN5",
+          "span": {
+            "part": "attachment.0",
+            "start": 97,
+            "end": 101,
+            "text": "ABN5"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment Under 37 CFR 1.53",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 39,
+            "text": "Notice of Abandonment Under 37 CFR 1.53"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-15",
+      "span": {
+        "part": "attachment.0",
+        "start": 113,
+        "end": 123,
+        "text": "2026-06-15"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-01-14",
+        "span": {
+          "part": "attachment.0",
+          "start": 389,
+          "end": 399,
+          "text": "2026-01-14"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "attachment.0",
+          "start": 325,
+          "end": 370,
+          "text": "failure to reply in time to the Office action"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19887440",
+      "span": {
+        "part": "email.subject",
+        "start": 54,
+        "end": 63,
+        "text": "19/887440"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

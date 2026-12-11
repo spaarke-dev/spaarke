@@ -21,7 +21,7 @@
 | 026 | D7-4: one review-rule list for skill text and server prompt | 2b D7 | 🔲 [open] | none (#3857 merged 2026-12-08) | — |
 | 027 | D7-3: accelerator profile validates against the positions schema | 2b D7 | 🔲 [open] | gate: specialist positions schema merged | — |
 | 030 | Every run kind writes a run row with its trigger source | 3 Run record | ✅ [done] | 013, 032; mcp-r2 agrees schema | — |
-| 031 | Run-row read rule: admins, starter, document access | 3 Run record | 🔲 [open] | 030 | — |
+| 031 | Run-row read rule: admins, starter, document access | 3 Run record | ✅ [done] | 030 | — |
 | 032 | No empty analysis row; delete dead AI code | 3 Run record | ✅ [done] | none | Group B |
 | 033 | Delete AutoEnqueueAi and AutoIndexToRag | 3 Run record | ✅ [done] | none (stamp check first) | Group B |
 | 034 | Deploy Phase 3 to dev; measure run-row load | 3 Run record | 🔲 [open] | 030, 031, 032, 033 | — (deploy, uac-r2) |
@@ -36,7 +36,7 @@
 | 053 | Deploy Phase 5 to dev and verify parity | 5 Pairs | 🔲 [open] | 050, 051, 052 | — (deploy, uac-r2) |
 | 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | ✅ [done] | none | — (main session) |
 | 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | ✅ [done] | 013; tell mcp-r2 first | — |
-| 062 | "On behalf of" column on the run row | 6 Durable | 🔲 [open] | 031, 061; mcp-r2 agrees name | — |
+| 062 | "On behalf of" column on the run row | 6 Durable | ✅ [done] | 031, 061; mcp-r2 agrees name | — |
 | 063 | Extract intake's runner core behind the contract | 6 Durable | 🔲 [open] | 001, 060, 061, 062; gate: intake-r1 Phase 1 closed, #3857 merged, intake-r1 agrees | — |
 | 064 | Scheduled playbook runs on the BFF runner | 6 Durable | 🔲 [open] | 063 | — |
 | 065 | Move pre-fill off the node engine | 6 Durable | 🔲 [open] | 020 | Group E |

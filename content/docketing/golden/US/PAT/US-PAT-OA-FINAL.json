@@ -1,0 +1,108 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-OA-FINAL",
+  "description": "Draft - not counsel-verified. Final rejection response block (task 004 block 2). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "final-mailed",
+      "title": "Advisory 2-month member, SSP rolled from Sunday, extensions and bar",
+      "source": "37 CFR 1.113; 37 CFR 1.134; MPEP 706.07(f); 35 U.S.C. 133; rule US-PAT-OA-FINAL",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2027-02-16"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.OA.FINAL",
+            "class": "Mandatory",
+            "computed": "2027-05-16",
+            "due": "2027-05-17",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "advisory",
+            "taskType": "PAT.RESP.OA.FINAL.ADVISORY",
+            "class": "Recommended",
+            "computed": "2027-04-16",
+            "due": "2027-04-16",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.OA.FINAL",
+            "class": "Recommended",
+            "computed": "2027-06-16",
+            "due": "2027-06-16",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.OA.FINAL",
+            "class": "Recommended",
+            "computed": "2027-07-16",
+            "due": "2027-07-16",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.OA.FINAL",
+            "class": "Mandatory",
+            "computed": "2027-08-16",
+            "due": "2027-08-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "rce-filed-closes-block",
+      "title": "An RCE filed closes the response group (MS-04 kept as Completed)",
+      "source": "rule US-PAT-OA-FINAL closing Action; migration gap MS-04",
+      "action": {
+        "typeCode": "US.PAT.RCE.FILED",
+        "baseDate": "2027-04-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-final-1",
+          "ruleKey": "US-PAT-OA-FINAL",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.RESP.OA.FINAL", "PAT.RESP.OA.FINAL.ADVISORY"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "trademark-out-of-scope",
+      "title": "Negative: a trademark right is outside the rule scope",
+      "source": "rule US-PAT-OA-FINAL scope (PATENT, DESIGN)",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2027-02-16"
+      },
+      "facts": {
+        "asset.ipType": "TRADEMARK",
+        "asset.filingType.code": "US-TM-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

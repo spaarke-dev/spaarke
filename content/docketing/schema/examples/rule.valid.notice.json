@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-GRANT-NOTICE",
+  "version": 1,
+  "title": "US patent granted: tell the team and draft the client report",
+  "description": "Schema example only. Draft - not counsel-verified. A Notice under Collect: an in-app notification and an external email that is a draft for human release (R1).",
+  "ruleType": "Notice",
+  "assurance": "authored-draft",
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "US.PAT.GRANTED",
+    "tests": []
+  },
+  "hitPolicy": "Collect",
+  "slot": "US-PAT-GRANT-NOTICE",
+  "outcomes": [
+    { "type": "Notify", "gate": "Auto", "template": "PAT-GRANT-INTERNAL", "recipientRole": "RESPONSIBLE_ATTORNEY", "channel": "inApp" },
+    { "type": "Email", "gate": "Draft", "template": "PAT-GRANT-CLIENT", "recipientRole": "CLIENT_CONTACT", "external": true }
+  ],
+  "sources": [
+    { "authorityCode": "35USC153", "part": "trigger", "locator": "35 U.S.C. 153" }
+  ]
+}

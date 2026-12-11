@@ -9,6 +9,9 @@
  *      (build artifact - do NOT hand-edit; it is copied from out/ after build)
  *   5. Solution/pack.ps1                                ($version = "X.Y.Z.0")
  *
+ * 1.0.1 (2026-12-10) - rebuild for the D-046 color-scheme deploy (spaarke-mda-darkmode-theme-r3), no change to
+ *   this control's behaviour: picks up the shared-library changes since 1.0.0 (@spaarke/ui-components).
+ *
  * 1.0.0 (2026-12-07) - initial release (ebilling-r1 task 200). A READ-ONLY
  *   record section for any Dataverse form: a titled grid of stored values
  *   (text, number, currency, percent, date, boolean, option set, lookup and a
@@ -17,4 +20,4 @@
  *   slots. A separate control from RecordHeader (owner decision 2026-12-07):
  *   RecordHeader is unchanged.
  */
-export const CONTROL_VERSION = '1.0.0';
+export const CONTROL_VERSION = '1.0.1';

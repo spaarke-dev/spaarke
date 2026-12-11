@@ -1,0 +1,70 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-missing-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 09/23/2026\nApplication No.: 16/746,837\nExaminer: Casimir Dunleavy    Art Unit: 2227\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: QDA-5649\n\nThe office has received the application but says it is not complete: it still needs an executed oath or declaration. The applicant has 2 months from 09/23/2026 to provide them, after which the case will be treated as dropped.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-23",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "09/23/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "document",
+          "start": 366,
+          "end": 374,
+          "text": "2 months"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "OATH_DECLARATION"
+        ],
+        "span": {
+          "part": "document",
+          "start": 315,
+          "end": 346,
+          "text": "an executed oath or declaration"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16746837",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "16/746,837"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

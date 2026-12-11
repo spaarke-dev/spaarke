@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-LOOK-004",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-05-05T17:53:00Z",
+    "subject": "Patent Center scheduled maintenance this weekend",
+    "body": "Patent Center will be unavailable from Saturday 10 p.m. until Sunday 6 a.m. Eastern for scheduled maintenance. Filings submitted during the outage will be rejected and should be resubmitted afterwards. No action is needed on any application."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "office-lookalike",
+    "route": "ignore",
+    "routeReason": "Solicitation imitating an office notice, or a non-docketable office administrative message."
+  }
+}

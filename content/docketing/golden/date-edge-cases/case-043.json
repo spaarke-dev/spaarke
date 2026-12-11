@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-043",
+  "title": "Per-rule end-of-month: the same arithmetic with and without endOfMonth",
+  "category": "operator-extension",
+  "origin": {
+    "kind": "fr-02-extension",
+    "item": "per-rule end-of-month"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "anchorDate"
+    },
+    {
+      "op": "plus",
+      "period": "P6M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "anchorDate": "2027-04-30"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-10-30",
+    "rolled": "2027-11-01",
+    "rollReason": "2027-10-30 Saturday; 31 Sunday"
+  },
+  "variants": [
+    {
+      "key": "ep-with-endofmonth",
+      "title": "EP renewal surcharge rule applies endOfMonth: 31 October",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "anchorDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "endOfMonth"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "calendarRefs": [
+        "FIX-EPO"
+      ],
+      "expected": {
+        "computed": "2027-10-31",
+        "rolled": "2027-11-02",
+        "rollReason": "2027-10-31 Sunday; 2027-11-01 EPO Munich closed"
+      }
+    },
+    {
+      "key": "ep-due-leap-filing",
+      "title": "EP due date for a 29 Feb filing in a leap year (no roll step)",
+      "inputs": {
+        "dates": {
+          "anchorDate": "2020-02-29"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "anchorDate"
+        },
+        {
+          "op": "anniversary",
+          "years": 8
+        },
+        {
+          "op": "endOfMonth"
+        }
+      ],
+      "calendarRefs": [],
+      "expected": {
+        "computed": "2028-02-29",
+        "rolled": "2028-02-29"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.01(a) (statutory period computed by calendar date from the date on the action)",
+      "evidence": "S",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-02 (date library acceptance extensions)",
+      "evidence": "spec"
+    }
+  ]
+}

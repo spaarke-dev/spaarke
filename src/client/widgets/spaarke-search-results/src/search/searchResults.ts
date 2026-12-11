@@ -183,8 +183,7 @@ export function parseSearchResult(
 /** What to tell the reader when a document's links cannot be had and the tool gave no text of its own. */
 export const DOCUMENT_NOT_OPENABLE = "This document can't be opened from here. Open it from the Spaarke Console.";
 
-export type ParsedDocumentLinks =
-  { status: 'links'; webUrl?: string } | { status: 'error'; message: string };
+export type ParsedDocumentLinks = { status: 'links'; webUrl?: string } | { status: 'error'; message: string };
 
 /**
  * Reads the answer of `spaarke_get_document`. `links` is read only from a successful call; its `webUrl` is checked (`safeLink`) and dropped if

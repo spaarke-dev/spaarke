@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-10-12T19:26:00Z",
+    "subject": "Trademark Office Action - Serial 97/592483",
+    "body": "Please find attached the official communication for serial 97/592483.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nTrademark Office Action\nSerial Number: 97/592483\nMark: QUILLAVEX\nIssue Date: 2026-10-08\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: BRX-5591\n\nThis is a nonfinal action. Issues raised: the mark is merely descriptive under Section 2(e)(1). The applicant must respond within THREE MONTHS from the date of issue, and may request a single extension for a fee. If no response is received the application will be abandoned.\n\nGoods and services: Class 30: roasted coffee and tea blends.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Trademark Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 23,
+            "text": "Trademark Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-08",
+      "span": {
+        "part": "attachment.0",
+        "start": 119,
+        "end": 129,
+        "text": "2026-10-08"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 334,
+          "end": 346,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DESCRIPTIVE_2E1"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 246,
+          "end": 298,
+          "text": "the mark is merely descriptive under Section 2(e)(1)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "QUILLAVEX",
+        "span": {
+          "part": "attachment.0",
+          "start": 97,
+          "end": 106,
+          "text": "QUILLAVEX"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97592483",
+      "span": {
+        "part": "email.subject",
+        "start": 33,
+        "end": 42,
+        "text": "97/592483"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

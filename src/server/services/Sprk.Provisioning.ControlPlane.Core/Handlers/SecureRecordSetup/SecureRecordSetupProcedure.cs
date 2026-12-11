@@ -22,7 +22,10 @@
 // invoice links, and S28 (task 270; field-mapping task 054b): the shipped lock on the message-access columns, both VERIFIED
 // ONLY (S26–S28 share CheckBffManagedColumnLockAsync) — plus S29 (ebilling-r1 DEF-059): the BFF's two application users hold
 // "Spaarke Decision Record Reader" (Read on sprk_decisionrecord, nothing else), shipped in SpaarkeMaster 1.3.1.0; the role's
-// one privilege and its holders are verified only, and only the user-to-role association is written.
+// one privilege and its holders are verified only, and only the user-to-role association is written — plus S30 (the External
+// Collaborators unit and role; ExternalCollaboratorsSetup) and S31 (rules-engine-r1 Q-700-1): the memberless product content
+// owner team and its role in the ROOT unit from config/product-content-owner-role.json (ProductContentOwnerTeamSetup; deferred,
+// nothing written, where metadata lacks a declared table).
 // Every step READS first and writes only what is missing, so a second run against a configured environment performs no
 // write at all.
 //
@@ -38,7 +41,8 @@
 //      application users → S16 identity-link reader profile ↔ every default team but the ontology writer unit's → S17
 //      identity-link writer profile ↔ the BFF's application users → S20 standing-grant profile → S23 runtime role → S24
 //      ontology writer role (its unit's copy) and profiles → S25 "Spaarke Basic User" on the customer unit's default team
-//      → S29 "Spaarke Decision Record Reader" on the BFF's application users → S13 NULL flags.
+//      → S29 "Spaarke Decision Record Reader" on the BFF's application users → S13 NULL flags → S31 product content owner
+//      team, role and privileges, and LAST the root role on that team (the last write of H7b).
 //   3. Verify (S9): re-read the end state; anything but the codified state is a refusal.
 //
 // IDENTITY-LINK WRITERS. The BFF writes contact.sprk_externalobjectid and systemuser.sprk_primarycontact app-only with
@@ -83,7 +87,21 @@ public sealed record SecureRecordSetupRequest(
     Guid OntologyWriterApplicationUserId,
     Guid CustomerBusinessUnitId,
     Guid OntologyWriterBusinessUnitId,
-    bool DryRun);
+    bool DryRun)
+{
+    /// <summary>S30: the External Collaborators unit and role (embedded <c>config/external-collaborator-role.json</c>).</summary>
+    public ExternalCollaboratorRoleDefinition ExternalCollaboratorRole { get; init; } = ExternalCollaboratorRoleDefinition.Embedded;
+
+    /// <summary>
+    /// S30: the External Collaborators unit and role this RUN created (seeded from InterStepState by H7b, updated by the
+    /// procedure the moment each create returns, copied back by H7b on every exit) — a resume finishes them instead of
+    /// refusing them.
+    /// </summary>
+    public ExternalCollaboratorsRunRecord ExternalCollaboratorsCreated { get; init; } = new();
+
+    /// <summary>S31: the product content owner team and role (embedded <c>config/product-content-owner-role.json</c>).</summary>
+    public ProductContentOwnerRoleDefinition ProductContentOwnerRole { get; init; } = ProductContentOwnerRoleDefinition.Embedded;
+}
 
 /// <summary>
 /// The configured objects, for the handler's gate evidence. <paramref name="Notes"/> are read-only observations that are
@@ -95,7 +113,11 @@ public sealed record SecureRecordSetupState(
     Guid RoleId,
     int PrivilegeCount,
     IReadOnlyList<string> LockedTables,
-    IReadOnlyList<string>? Notes = null);
+    IReadOnlyList<string>? Notes = null)
+{
+    /// <summary>S31: the product content owner team and role — verified, or deferred (a declared table is not in metadata).</summary>
+    public ProductContentOwnerSetupResult? ProductContentOwners { get; init; }
+}
 
 /// <summary>How a setup ended. <see cref="Actions"/> lists the writes performed (or, on a dry run, planned).</summary>
 public abstract record SecureRecordSetupOutcome(IReadOnlyList<string> Actions)
@@ -1006,6 +1028,68 @@ public sealed class SecureRecordSetupProcedure
             }
         }
 
+        // S30 (read half; owner decision 2026-12-08) — the External Collaborators unit, its default team and the role, on every
+        // stamp. The unit is never the Secure Record unit (by id, and by the Secure Record Owner role it would hold: a renamed
+        // Secure Record unit is no longer found by name) nor the ontology writer's (by id); S24 above has already refused a
+        // unit that is the customer's, not a direct child of the root (so never under the Secure Record unit), ambiguous, or
+        // whose team is in a profile. Then the role's privileges from metadata, and every wrong shape — refused, never repaired.
+        var ecDefinition = request.ExternalCollaboratorRole;
+        if (externalUnit is not null)
+        {
+            var reserved = externalUnit.Id == unit?.Id ? $"the Secure Record unit '{set.BusinessUnitName}'"
+                : externalUnit.Id == writerBusinessUnit.Id ? "the ontology writer's own unit"
+                : (await dv.FindRolesAsync(t, set.RoleName, externalUnit.Id, ct).ConfigureAwait(false)).Count > 0
+                    ? $"a unit holding the '{set.RoleName}' role (the Secure Record unit under another name)"
+                    : null;
+            if (reserved is not null)
+            {
+                return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.ExternalCollaboratorsBusinessUnitIsReservedUnit,
+                    $"The business unit Dataverse finds for the External Collaborators name ({externalUnit.Id}, '{externalUnit.Name}') is " +
+                    $"{reserved}. Flagged external users can never be homed there; renaming a unit is an owner decision. Nothing was written.");
+            }
+        }
+        var (ecWantedOrNull, ecWantedRefusal) = await ExternalCollaboratorsSetup.ResolveWantedAsync(dv, t, ecDefinition, ct).ConfigureAwait(false);
+        if (ecWantedRefusal is not null)
+        {
+            return Refuse(ecWantedRefusal.Class, ecWantedRefusal.Code, ecWantedRefusal.Diagnostic + " Nothing was written.");
+        }
+        var ecWanted = ecWantedOrNull!;
+        notes.AddRange(ecWanted.Notes);
+        var ecShape = await ExternalCollaboratorsSetup.ReadShapeAsync(dv, t, ecDefinition, ecWanted, externalUnit, externalDefaultTeam, ct,
+            request.ExternalCollaboratorsCreated).ConfigureAwait(false);
+        if (ecShape.Findings.Count > 0)
+        {
+            return Refuse(FailureClass.QuarantineRequired, ecShape.Findings[0].Code,
+                string.Join("; ", ecShape.Findings.Select(f => f.Text)) + $". {ExternalCollaboratorsSetup.Remedy} Nothing was written.");
+        }
+
+        // S31 (read half; rules-engine-r1 Q-700-1) — the product content owner team and role in the ROOT unit: each declared Read
+        // privilege from metadata (a table not there defers the step: nothing more is read, nothing is written), then every
+        // team of the name in every unit, the team's members and roles, the role in the root, its privileges and who holds it
+        // or any copy. Every wrong shape refuses here, before any write of any step; only what is missing is written (last).
+        var pcDefinition = request.ProductContentOwnerRole;
+        var (pcWantedOrNull, pcWantedRefusal) = await ProductContentOwnerTeamSetup.ResolveWantedAsync(dv, t, pcDefinition, ct).ConfigureAwait(false);
+        if (pcWantedRefusal is not null)
+        {
+            return Refuse(pcWantedRefusal.Class, pcWantedRefusal.Code, pcWantedRefusal.Diagnostic + " Nothing was written.");
+        }
+        var pcWanted = pcWantedOrNull!;
+        ProductContentOwnerShape? pcShape = null;
+        if (pcWanted.DeferredBecause is { } deferredBecause)
+        {
+            notes.Add(deferredBecause);
+        }
+        else
+        {
+            pcShape = await ProductContentOwnerTeamSetup.ReadShapeAsync(dv, t, pcDefinition, pcWanted, root, ct).ConfigureAwait(false);
+            if (ProductContentOwnerTeamSetup.Refusal(pcShape.Findings.Where(f => !f.Missing).ToArray(),
+                    "OWNER DECISION NEEDED or ambiguous (H7b never changes these and refuses while they stand): ", " Nothing was written.")
+                is { } pcRefusal)
+            {
+                return Refuse(pcRefusal.Class, pcRefusal.Code, pcRefusal.Diagnostic);
+            }
+        }
+
         // S10 — the two BFF-managed profiles ship in SpaarkeMaster: exactly one of each.
         var readerProfile = await ResolveProfileAsync(dv, t, ReaderProfileName, ct).ConfigureAwait(false);
         var writerProfile = await ResolveProfileAsync(dv, t, WriterProfileName, ct).ConfigureAwait(false);
@@ -1737,12 +1821,22 @@ public sealed class SecureRecordSetupProcedure
             actions.Add($"remove '{SystemAdministratorRoleName}' from the new unit's default team if it arrives holding it");
         }
 
+        // S30 — the External Collaborators unit (and its default team), the role and its privileges: only what is missing.
+        // BEFORE S11/S16, so the unit created here is known and its default team is left out of every profile.
+        var ecWritten = await ExternalCollaboratorsSetup.WriteAsync(dv, t, ecDefinition, ecWanted, root, externalUnit,
+            externalDefaultTeam, ecShape.Role, Write, dryRun, actions, ct, request.ExternalCollaboratorsCreated).ConfigureAwait(false);
+        if (ecWritten.Refusal is { } ecWriteRefusal)
+        {
+            return Refuse(ecWriteRefusal.Class, ecWriteRefusal.Code, ecWriteRefusal.Diagnostic);
+        }
+
         // S11 — every business unit's default team reads the BFF-managed columns (a new unit is a re-run of this step) —
         // except the ontology writer unit's (task 267): it is in NO field-security profile, so the writer inherits none —
-        // and the External Collaborators unit's (#3780, OQ-1 (a)), for the same reason: flagged users inherit none.
+        // and the External Collaborators unit's (#3780, OQ-1 (a)), for the same reason: flagged users inherit none (S30
+        // created it above when it was missing).
         var allDefaultTeams = (await dv.FindDefaultTeamsAsync(t, null, ct).ConfigureAwait(false))
             .Where(d => d.Id != writerDefaultTeam.Id && d.BusinessUnitId != writerBusinessUnit.Id)
-            .Where(d => externalUnit is null || (d.Id != externalDefaultTeam!.Id && d.BusinessUnitId != externalUnit.Id))
+            .Where(d => d.Id != ecWritten.DefaultTeamId && d.BusinessUnitId != ecWritten.UnitId)
             .ToArray();
         var readerTeams = await dv.ListProfileTeamsAsync(t, readerProfileId, ct).ConfigureAwait(false);
         foreach (var defaultTeam in allDefaultTeams.Where(d => !readerTeams.Contains(d.Id)).ToArray())
@@ -1838,6 +1932,20 @@ public sealed class SecureRecordSetupProcedure
             }
         }
 
+        // S31 — the product content owner team (its creator's membership removed at once), the role (injected privileges off
+        // after the create and after AddPrivilegesRole), and LAST the root role on the team: the association is the last write
+        // of H7b, so nothing written after it can leave the team holding a role that is not yet in its codified shape.
+        ProductContentOwnerWritten? pcWritten = null;
+        if (pcShape is not null)
+        {
+            pcWritten = await ProductContentOwnerTeamSetup.WriteAsync(dv, t, pcDefinition, pcWanted, root, pcShape, Write, dryRun, actions, ct)
+                .ConfigureAwait(false);
+            if (pcWritten.Refusal is { } pcWriteRefusal)
+            {
+                return Refuse(pcWriteRefusal.Class, pcWriteRefusal.Code, pcWriteRefusal.Diagnostic);
+            }
+        }
+
         if (dryRun)
         {
             return new SecureRecordSetupOutcome.Planned(actions.ToArray());
@@ -1852,7 +1960,7 @@ public sealed class SecureRecordSetupProcedure
             defaultTeamId!.Value, [(readerProfileId, ReaderProfileName), (linkReaderProfileId, IdentityLinkReaderProfileName)],
             [(writerProfileId, WriterProfileName), (linkWriterProfileId, IdentityLinkWriterProfileName)],
             standingProfileId, bffUsers, lockedIdentities, writerDefaultTeam.Id,
-            [.. new[] { externalDefaultTeam?.Id, externalAfter.DefaultTeam?.Id }.OfType<Guid>()], ct).ConfigureAwait(false);
+            [.. new[] { externalDefaultTeam?.Id, ecWritten.DefaultTeamId, externalAfter.DefaultTeam?.Id }.OfType<Guid>()], ct).ConfigureAwait(false);
         // S25 verify: the association is visible (missing = a write not yet visible, Resumable).
         var basicUserHeld = (await dv.ListTeamRolesAsync(t, customerDefaultTeam.Id, ct).ConfigureAwait(false))
             .Any(r => r.Id == basicUserRole.Id);
@@ -1933,11 +2041,36 @@ public sealed class SecureRecordSetupProcedure
             && await ExternalCollaboratorsTeamProfilesAsync(dv, t, externalTeamAfter, resolvedProfileNames, ct).ConfigureAwait(false)
                 is { } externalVerifyAccess)
         {
-            var cause = externalDefaultTeam is null
-                ? "The unit did not exist when H7b read the environment, so S11/S16 added its team as an ordinary default team."
-                : "Something added it between the read and the re-read (H7b never does for a unit it found at the read).";
+            var cause = externalTeamAfter.Id != ecWritten.DefaultTeamId
+                ? "The unit is not the one H7b read or created, so S11/S16 added its team as an ordinary default team."
+                : "Something added it between the read and the re-read (H7b never adds this unit's team to a profile).";
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile,
                 $"The {externalVerifyAccess} after the writes. {cause} {ExternalCollaboratorsTeamRemedy} Nothing is removed here.");
+        }
+        // S30 verify: the unit H7b read or created is the one Dataverse finds by name, and its team and role have the codified
+        // shape. Declared privileges not yet visible are a write still applying (Resumable); any other gap appeared between the
+        // read and now, and nothing here removes it (QuarantineRequired).
+        if (externalAfter.Unit is null || externalAfter.Unit.Id != ecWritten.UnitId)
+        {
+            problems.Add($"the External Collaborators unit {ecWritten.UnitId} is not the one Dataverse finds by name after the writes " +
+                         $"({externalAfter.Unit?.Id.ToString() ?? "none"})");
+        }
+        else
+        {
+            var ecAfter = await ExternalCollaboratorsSetup.ReadShapeAsync(dv, t, ecDefinition, ecWanted, externalAfter.Unit,
+                externalAfter.DefaultTeam, ct).ConfigureAwait(false);
+            if (ecAfter.Role is null || ecAfter.Role.Id != ecWritten.RoleId)
+            {
+                problems.Add($"'{ecDefinition.RoleName}' {ecWritten.RoleId} is not the role found in the External Collaborators unit " +
+                             $"after the writes ({ecAfter.Role?.Id.ToString() ?? "none"})");
+            }
+            var ecGaps = ecAfter.Findings.Where(f => !f.MissingOnly).ToArray();
+            if (ecGaps.Length > 0)
+            {
+                return Refuse(FailureClass.QuarantineRequired, ecGaps[0].Code,
+                    "After the writes: " + string.Join("; ", ecGaps.Select(f => f.Text)) + $". {ExternalCollaboratorsSetup.Remedy}");
+            }
+            problems.AddRange(ecAfter.Findings.Select(f => f.Text));
         }
         problems.AddRange(writerProblems);
         if (problems.Count > 0)
@@ -1954,8 +2087,29 @@ public sealed class SecureRecordSetupProcedure
                 ". Dataverse may still be applying a write; resume re-runs every step (each reads first).");
         }
 
+        // S31 verify (condition 7): the team in the root, an Owner team, not default, no member, holding the root role alone;
+        // the role holding exactly the file at Basic; the root role and every copy held by no user and by this team only. A
+        // gap that is only "missing" is a write not yet visible (Resumable); anything more refuses QuarantineRequired.
+        ProductContentOwnerSetupResult pcResult;
+        if (pcShape is null)
+        {
+            pcResult = ProductContentOwnerTeamSetup.DeferredResult(pcWanted.DeferredBecause!);
+        }
+        else
+        {
+            var pcAfter = await ProductContentOwnerTeamSetup.ReadShapeAsync(dv, t, pcDefinition, pcWanted, root, ct).ConfigureAwait(false);
+            if (ProductContentOwnerTeamSetup.Verify(pcAfter, pcWritten!, pcDefinition.TeamName, pcDefinition.RoleName) is { } pcVerifyRefusal)
+            {
+                return Refuse(pcVerifyRefusal.Class, pcVerifyRefusal.Code, pcVerifyRefusal.Diagnostic);
+            }
+            pcResult = ProductContentOwnerTeamSetup.ConfiguredResult(pcAfter);
+        }
+
         return new SecureRecordSetupOutcome.Applied(actions.ToArray(), new SecureRecordSetupState(
-            businessUnitId.Value, teamId.Value, roleId.Value, wanted.Count, lockedTables, notes.ToArray()));
+            businessUnitId.Value, teamId.Value, roleId.Value, wanted.Count, lockedTables, notes.ToArray())
+        {
+            ProductContentOwners = pcResult,
+        });
     }
 
     private static async Task<string?> RepairNullFlagsAsync(

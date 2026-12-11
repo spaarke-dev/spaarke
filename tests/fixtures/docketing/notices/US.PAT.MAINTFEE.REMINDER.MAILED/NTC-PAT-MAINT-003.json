@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-08-17T18:02:00Z",
+    "subject": "FW: Notice of Maintenance Fee Due - Patent 11,927,494",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: August 17, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Maintenance Fee Due\nNotice Date: August 14, 2026\nPatent No.: 11,927,494\nPatentee: Quillon Drift Analytics Inc.\nAttorney Docket No.: FVB-8358\n\nMaintenance Fee Reminder\n\nThe 11.5-year maintenance fee for this patent can be paid without surcharge through February 10, 2027. After that date the fee may still be paid with a surcharge until August 10, 2027. If the fee is not paid by August 10, 2027, the patent will expire.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Maintenance Fee Due",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 33,
+            "text": "Notice of Maintenance Fee Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-08-14",
+      "span": {
+        "part": "email.body",
+        "start": 340,
+        "end": 355,
+        "text": "August 14, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "11.5",
+        "span": {
+          "part": "email.body",
+          "start": 479,
+          "end": 488,
+          "text": "11.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2027-02-10",
+        "span": {
+          "part": "email.body",
+          "start": 559,
+          "end": 576,
+          "text": "February 10, 2027"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-08-10",
+        "span": {
+          "part": "email.body",
+          "start": 643,
+          "end": 658,
+          "text": "August 10, 2027"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11927494",
+      "span": {
+        "part": "email.subject",
+        "start": 43,
+        "end": 53,
+        "text": "11,927,494"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

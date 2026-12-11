@@ -2,6 +2,8 @@
 
 > **Version**: 1.0
 > **Date**: 2026-06-10
+> **Last Reviewed**: 2026-12-10
+> **Reviewed By**: field-mapping-server-write-path-r1 DI-017 (#2556): the regarding-lookup rows and the FR-13 section, checked against `TodoRegardingBuilder` and `TodoRegardingUpdateBuilder.ts` (12 lookups). Other sections were not re-reviewed.
 > **Project**: smart-todo-decoupling-r3 (PR #373, squash-merged to master `e328beaf`)
 > **Status**: Implementation Complete
 > **Supersedes**: [`event-to-do-architecture.md`](event-to-do-architecture.md) — the event-coupled model retired.

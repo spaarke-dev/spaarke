@@ -10,7 +10,7 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// <summary>
 /// The release half of every door's Return (spaarke-intake-pipeline-r1 tasks 021b and 022, FR-13 b/c, FR-14): on the Return stage of an
 /// approved run, the approved ReturnRoles outputs become visible to the requester on the request, all or nothing. A door adds only what it
-/// does after the release (the Front Door posts one message; the Console posts none).
+/// does after the release (the Front Door posts one message; the Console sends its submitter one in-app notification).
 /// </summary>
 /// <remarks>
 /// <para><b>Which documents.</b> Only the run's <see cref="IntakeReturnContext.ReturnDocumentRoles"/>, each a role the NDA harness returns

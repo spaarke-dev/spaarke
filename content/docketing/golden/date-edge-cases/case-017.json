@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-017",
+  "title": "EUIPO outage shorter than 6 hours (no extension) vs 6 hours or more (extension)",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "17"
+  },
+  "jurisdiction": "EM",
+  "assurance": "authored-draft",
+  "status": "unconfirmed",
+  "statusReason": "EUIPO is outside R1 and the 6-hour threshold and the extension end (next working day) are not confirmed from the decision text.",
+  "phase": 3,
+  "description": "Modelled as data: an outage below the threshold is recorded with closed=false; one at or above it, with an Executive Director extension, is closed=true.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "limitDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EUIPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "limitDate": "2027-03-10"
+    },
+    "calendarKnownAt": "2027-03-31T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EUIPO"
+  ],
+  "expected": {
+    "computed": "2027-03-10",
+    "rolled": "2027-03-10",
+    "rollReason": "5-hour outage recorded; no extension decision"
+  },
+  "variants": [
+    {
+      "key": "outage-7h",
+      "title": "7-hour outage with an extension decision: extends to the next working day",
+      "inputs": {
+        "dates": {
+          "limitDate": "2027-03-17"
+        },
+        "calendarKnownAt": "2027-03-31T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-03-17",
+        "rolled": "2027-03-18",
+        "rollReason": "2027-03-17 outage extension"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "official-notice",
+      "citation": "EUIPO Executive Director decisions on extension of time limits after IT outages (6+ consecutive hours within a working day)",
+      "evidence": "S",
+      "note": "Research section 3.1 [S]."
+    },
+    {
+      "kind": "regulation",
+      "citation": "Delegated Regulation (EU) 2018/625, time-limit provisions on expiry in special cases",
+      "evidence": "U"
+    }
+  ],
+  "openQuestions": [
+    "Confirm the threshold and that the extension runs to the next working day, from the current EUIPO decision."
+  ]
+}

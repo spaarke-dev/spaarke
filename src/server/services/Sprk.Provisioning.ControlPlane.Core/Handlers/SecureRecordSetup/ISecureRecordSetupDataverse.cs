@@ -52,6 +52,17 @@ public sealed record SecureSetupPrivilege(Guid Id, string Name);
 /// <summary>A privilege a role holds, at a depth (<c>Basic</c>, <c>Local</c>, <c>Deep</c>, <c>Global</c>).</summary>
 public sealed record SecureSetupHeldPrivilege(Guid PrivilegeId, string? Name, string Depth);
 
+/// <summary>
+/// H7b External Collaborators: a privilege with its type and the depths it can be granted at (entity metadata
+/// <c>SecurityPrivilegeMetadata</c>, or a <c>privilege</c> row). <paramref name="PrivilegeType"/> is empty for a privilege
+/// read by name.
+/// </summary>
+public sealed record SecureSetupPrivilegeDefinition(
+    Guid Id, string Name, string PrivilegeType, bool CanBeBasic, bool CanBeLocal, bool CanBeDeep, bool CanBeGlobal);
+
+/// <summary>H7b External Collaborators: a table's ownership (<c>UserOwned</c>, <c>OrganizationOwned</c>, …) and every privilege on it.</summary>
+public sealed record SecureSetupTableMetadata(string LogicalName, string OwnershipType, IReadOnlyList<SecureSetupPrivilegeDefinition> Privileges);
+
 /// <summary>A user member of a field-security profile.</summary>
 public sealed record SecureSetupProfileUser(Guid UserId, Guid? ApplicationId);
 
@@ -95,6 +106,12 @@ public sealed class SecureRecordSetupDataverseException : Exception
 
     /// <summary>The fault class.</summary>
     public SecureRecordSetupFaultKind Kind { get; }
+
+    /// <summary>
+    /// What a resume will meet, when it is not "every step reads first, so resuming is safe" (S31: a team or role this run
+    /// created and did not finish is refused by the next run until an administrator repairs it). Null = the default advice.
+    /// </summary>
+    public string? ResumeAdvice { get; init; }
 }
 
 /// <summary>Dataverse reads and writes the Secure Record setup needs — one member per call.</summary>
@@ -230,6 +247,18 @@ public interface ISecureRecordSetupDataverse
     /// root role in every child unit (the root role itself included when Dataverse reports it as its own root), every page.
     /// </summary>
     Task<IReadOnlyList<SecureSetupRole>> ListRoleCopiesAsync(SecureRecordSetupTarget target, Guid rootRoleId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// H7b External Collaborators: the table's ownership type and every privilege on it, from entity metadata; null when the
+    /// table does not exist.
+    /// </summary>
+    Task<SecureSetupTableMetadata?> GetTableMetadataAsync(SecureRecordSetupTarget target, string logicalName, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// H7b External Collaborators: the <c>privilege</c> rows with these exact names (every page); a name with no row is
+    /// simply absent from the result.
+    /// </summary>
+    Task<IReadOnlyList<SecureSetupPrivilegeDefinition>> FindPrivilegesByNameAsync(SecureRecordSetupTarget target, IReadOnlyCollection<string> names, CancellationToken cancellationToken);
 
     // ---------------- writes ----------------
 

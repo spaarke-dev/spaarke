@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-371-FORMALITIES",
+  "description": "Draft - not counsel-verified. National stage notice of missing requirements (task 004 block 5). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-NS"
+  },
+  "cases": [
+    {
+      "key": "notice-mailed",
+      "title": "Two months land on 4 Jul 2027 (Sunday, observed Monday 5 Jul): due Tuesday; Labor Day and month ends roll too",
+      "source": "37 CFR 1.495(c); 37 CFR 1.136(a); rule US-PAT-371-FORMALITIES",
+      "action": {
+        "typeCode": "US.PAT.371.FORMALITIES.MAILED",
+        "baseDate": "2027-05-04"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.371.FORMALITIES",
+            "class": "Mandatory",
+            "computed": "2027-07-04",
+            "due": "2027-07-06",
+            "finalDue": "2027-12-06"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.371.FORMALITIES",
+            "class": "Recommended",
+            "computed": "2027-08-04",
+            "due": "2027-08-04",
+            "finalDue": "2027-12-06"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.371.FORMALITIES",
+            "class": "Recommended",
+            "computed": "2027-09-04",
+            "due": "2027-09-07",
+            "finalDue": "2027-12-06"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.RESP.371.FORMALITIES",
+            "class": "Recommended",
+            "computed": "2027-10-04",
+            "due": "2027-10-04",
+            "finalDue": "2027-12-06"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.RESP.371.FORMALITIES",
+            "class": "Recommended",
+            "computed": "2027-11-04",
+            "due": "2027-11-04",
+            "finalDue": "2027-12-06"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.371.FORMALITIES",
+            "class": "Mandatory",
+            "computed": "2027-12-04",
+            "due": "2027-12-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "trademark-out-of-scope",
+      "title": "Negative: not a patent",
+      "source": "rule US-PAT-371-FORMALITIES scope (PATENT)",
+      "action": {
+        "typeCode": "US.PAT.371.FORMALITIES.MAILED",
+        "baseDate": "2027-05-04"
+      },
+      "facts": {
+        "asset.ipType": "TRADEMARK",
+        "asset.filingType.code": "US-TM-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}
