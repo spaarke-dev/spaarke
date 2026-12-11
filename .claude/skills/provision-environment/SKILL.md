@@ -1605,6 +1605,8 @@ RUN PLAN
     - H11b other-directory guests review — h11b-other-tenant-guests-review — stamp not proven fresh: guests of a non-customer directory would be flagged; evidence lists directory ids + counts; if one is a customer directory start a new run with it in customerWorkforceTenantIds, else re-read the listed directories immediately before advancing, then advance (the advance approves the list as it stands at that moment; ISS-082 #3978)
     - H11b access-marker field security — h11b-access-marker-field-security-unverified — §7.7 step 5: secure sprk_accesspermission on every carrying table, then advance
     - H11b external-access switches owner-go — h11b-external-access-switches-owner-go — existing stamp: turn the switches on per §7.7 steps 5–8 (step 8 on both slots whenever any guest holds sprk_isexternal=true; #3943), then advance
+    - H11c BFF placement-job ancestry — h11c-bff-placement-job-ancestry — the deployed BFF does not provably contain #3786 (its manifest has no requiredAncestors entry, or it is false): publish a BFF from a master commit that contains it, move the stamp to it, then advance
+    - H11c placement switch off — h11c-placement-switch-off — ExternalAccess__FlaggedUserPlacement__WritesEnabled is not true on the production slot: turn it on per §7.7, then advance. H11c (Billing Administrator role) runs only when eBilling is deployed; Model 2 skips. Its billing-admin-* refusals are Resumable; billing-admin-role-missing / billing-admin-role-mismatch mean import a SpaarkeMaster carrying the role (H6), then resume
 
   DESTRUCTIVE OPERATIONS: none in fresh-provisioning mode. Upgrade mode may
   overwrite Bicep-managed resources with drift; if this is an upgrade run,
