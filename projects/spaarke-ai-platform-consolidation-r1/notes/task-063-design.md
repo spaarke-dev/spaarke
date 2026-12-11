@@ -370,3 +370,18 @@ Intake agrees the §2 boundary and the §5 pure-delegation rule.
 3. **The core sets no deadline on waits for external jobs.** Each workflow and its dispatcher own their own deadline, as intake's do today.
 4. **Run output files** are kept for 90 days, with a cap of 50 MB per run (063k).
 5. **contracts-r2's two-step review runs:** contracts-r2 builds its run steps on the core directly wherever its timing allows. Anything it has already shipped on its own mechanism moves onto the core in 063l. The owner's words: "Yes, build on the core where possible".
+## 12. contracts-r2 scope for 063l (2026-12-11)
+
+- **Already built on its own mechanism (sizes 063l).** These are on `work/specialist-legal-agents-contracts-r2`, none merged, and its merge waits for umbrella task 031:
+  - 020 `spaarke_review_agreement` and 021 `spaarke_summarize_redline` (operation `markup`), which start, then report status;
+  - the code behind them: `Services/Ai/ContractEngine/ContractReviewJob.cs`, `ContractReviewJobHandler.cs`, `ContractEngineCompletionHandler.cs` and `ContractEngineTimeoutJobHandler.cs`;
+  - run rows, review id and route code through `PlaybookRunRecordStore` and `ReviewIdentityService`.
+  - Task 014's engine-job operations (markup, library grid, export playbook) stay on the engine side; the core calls them.
+- **Built on the core from the start:**
+  - 022 key-term compare: its run, tool and grid output;
+  - 023 obligations: its extract and confirm tools and its run;
+  - 025 export: start and completion need 063i; file delivery needs 063k;
+  - 024 document checks.
+- **Decision (consolidation-r1): 020/021 move AFTER contracts-r2's first master merge,** so that merge stays reviewable.
+  - 063l is a separate PR raised straight after that merge, not left for later.
+  - Until 063l merges, `ContractReviewJobHandler` is the one allowed exception in the "no third runner" census, pinned with a reason that names 063l.
