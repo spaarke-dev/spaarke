@@ -17,7 +17,9 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// CRUD callers, each with a method of its own: the relocator (<see cref="ReindexRelocatedFileAsync"/>), and the
 /// email-document filing mirror, task 154 (<see cref="RefreshRefiledDocumentIndexAsync"/>), whose documents keep their item
 /// but change filing, so the index job must re-read the document row's parent (ADR-013 path C: the mirror is CRUD code and
-/// takes this facade, not the enqueuer).</para>
+/// takes this facade, not the enqueuer). A third family, BFF app-only uploads (the external upload routes and the Console
+/// intake door, through the shared <c>PostUploadFollowUp</c>), indexes a newly written file with
+/// <see cref="IndexBffUploadedDocumentAsync"/>.</para>
 /// </remarks>
 public interface IRelocatedFileIndexing
 {
@@ -44,6 +46,21 @@ public interface IRelocatedFileIndexing
     /// otherwise the reason. Never throws for an indexing failure.</returns>
     Task<RelocatedFileIndexOutcome> RefreshRefiledDocumentIndexAsync(
         RefiledDocumentIndexRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Queues the app-only index job for a file the BFF itself just wrote (an MI upload), or for the first file a person just
+    /// attached to the document they created (the document attach route, bff-performance-r1 FR-02; the job reads it app-only
+    /// after the document-pointer check, task 171): a new document, so there is nothing to re-key and no chunk to delete. The
+    /// job resolves the governing parent from the document row when it RUNS, so no parent is passed. Best effort for the
+    /// upload that triggered it: the file and the row are already committed.
+    /// </summary>
+    /// <remarks>Every value is server-side (the pointers of the file just uploaded and the id of the row just created); the tenant
+    /// is read from configuration here, as every app-only indexing producer reads it, unless the attach route passes the
+    /// caller's validated tenant (<see cref="UploadedDocumentIndexRequest.CallerTenantId"/>).</remarks>
+    /// <returns><see cref="RelocatedFileIndexOutcome.Settled"/> when the job was enqueued or the file is not indexable (or indexing
+    /// is switched off: not a failure of this upload); otherwise the enqueue failure's reason. Never throws for an indexing failure.</returns>
+    Task<RelocatedFileIndexOutcome> IndexBffUploadedDocumentAsync(
+        UploadedDocumentIndexRequest request, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Input of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/>.</summary>
@@ -82,8 +99,39 @@ public sealed record RefiledDocumentIndexRequest(
     string Source,
     string VersionDiscriminator);
 
-/// <summary>The result of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/> and
-/// <see cref="IRelocatedFileIndexing.RefreshRefiledDocumentIndexAsync"/>.</summary>
+/// <summary>Input of <see cref="IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/>.</summary>
+/// <param name="DriveId">The drive of the file the BFF just uploaded.</param>
+/// <param name="ItemId">The uploaded item.</param>
+/// <param name="FileName">The item's name (indexability by extension).</param>
+/// <param name="FileSizeBytes">The item's size when known.</param>
+/// <param name="ContentType">The uploaded content type, when known.</param>
+/// <param name="DocumentId">The created <c>sprk_document</c> id as text, when known (the job reads the row's parent from it).</param>
+/// <param name="Source">The <c>Source</c> tag of the index job (telemetry / debugging): the caller's name.</param>
+/// <param name="CorrelationId">The caller's correlation id.</param>
+/// <param name="UploaderObjectId">bff-performance-r1 FR-02: the Entra object id of the person who attached the file, from the
+/// validated token of the document attach route (<c>POST /api/v1/documents/{id}/file</c>), which is the only caller that sets
+/// it. The index job sends that person one bell if it fails on its final delivery. Null: no bell.</param>
+/// <param name="CallerTenantId">bff-performance-r1 FR-02: the attaching caller's tenant from their validated token — the tenant the
+/// inline <c>index-file</c> route this job replaces writes the chunks under, so search finds them for the same callers. Null (every
+/// other caller): the configured tenant, as every app-only producer uses.</param>
+/// <param name="FirstIndex">bff-performance-r1 task 030 review: the attach route's file is always a first index, so the job clears no
+/// parent when the document row names no record. False (every other caller): unchanged.</param>
+public sealed record UploadedDocumentIndexRequest(
+    string DriveId,
+    string ItemId,
+    string FileName,
+    long? FileSizeBytes,
+    string? ContentType,
+    string? DocumentId,
+    string Source,
+    string CorrelationId,
+    string? UploaderObjectId = null,
+    string? CallerTenantId = null,
+    bool FirstIndex = false);
+
+/// <summary>The result of <see cref="IRelocatedFileIndexing.ReindexRelocatedFileAsync"/>,
+/// <see cref="IRelocatedFileIndexing.RefreshRefiledDocumentIndexAsync"/> and
+/// <see cref="IRelocatedFileIndexing.IndexBffUploadedDocumentAsync"/>.</summary>
 /// <param name="Settled">The index is true to the document's new item.</param>
 /// <param name="Detail">What was done, or why it is still pending.</param>
 public sealed record RelocatedFileIndexOutcome(bool Settled, string Detail)

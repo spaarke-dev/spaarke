@@ -189,6 +189,12 @@ $ScopeKnown = [System.Collections.Generic.SortedDictionary[int, string]]::new()
 $ScopeKnown.Add(100000000, 'Client default'); $ScopeKnown.Add(100000001, 'Firm')
 $ScopeNew = [System.Collections.Generic.SortedDictionary[int, string]]::new()
 $ScopeNew.Add(100000002, 'Record'); $ScopeNew.Add(100000003, 'Firm record')
+# Accepted, never inserted or required here: Official 100000004, the release-manifest scope of spaarke-rules-engine-r1 (task 302,
+# U-06 approved 2026-12-09 with ebilling-r1's review). scripts/rules/Deploy-RulesPolicyStoreSchema.ps1 inserts it. When present it must
+# keep its label and must survive the securing of sprk_scope; when absent nothing here needs it.
+$ScopeAccepted = [System.Collections.Generic.SortedDictionary[int, string]]::new()
+$ScopeAccepted.Add(100000004, 'Official')
+$script:ScopeAcceptedPresent = @()   # the accepted values the pre-flight (0e) found, filled there
 
 # P1: the five global choices, in the order of the task. Values are assigned 100000000, 100000001, ... in label order.
 $GlobalChoices = @(
@@ -931,7 +937,8 @@ function Write-MaskedRecovery([string]$Table, [string]$Column, [string]$Cause) {
 # Review K4: securing a choice sends its whole definition back. Right after sprk_ruleset.sprk_scope is secured, re-read its options and
 # fail when any of 100000000-100000003 is gone. Inside Invoke-ColumnSecurity's try, so a failure reverts the column to not secured.
 function Assert-ScopeOptionsIntact {
-    $want = (@($ScopeKnown.Keys) + @($ScopeNew.Keys)) | ForEach-Object { [int]$_ }
+    # An accepted option (Official 100000004) that the pre-flight read is held to the same rule: securing must not lose it.
+    $want = (@($ScopeKnown.Keys) + @($ScopeNew.Keys) + @($script:ScopeAcceptedPresent)) | ForEach-Object { [int]$_ }
     $missing = @()
     for ($n = 0; $n -lt 3; $n++) {
         $missing = @(Get-MissingOptionValue (Get-ScopeOptions) $want)
@@ -1229,7 +1236,14 @@ try {
         $cur = $have | Where-Object { $_.Value -eq [int]$v }
         if ($cur -and (ConvertTo-LabelKey $cur.Label) -ne $key) { throw [EscalationException]::new("Value $v is labelled '$($cur.Label)', expected '$($ScopeNew[$v])'. Owner decision needed; nothing relabelled.") }
     }
-    $other = @($have | Where-Object { $_.Value -notin @($ScopeKnown.Keys) + @($ScopeNew.Keys) })
+    foreach ($v in $ScopeAccepted.Keys) {
+        $cur = $have | Where-Object { $_.Value -eq [int]$v }
+        if (-not $cur) { continue }
+        if ((ConvertTo-LabelKey $cur.Label) -ne (ConvertTo-LabelKey $ScopeAccepted[$v])) { throw [EscalationException]::new("Value $v is labelled '$($cur.Label)', expected '$($ScopeAccepted[$v])' (spaarke-rules-engine-r1). Owner decision needed; nothing relabelled.") }
+        $script:ScopeAcceptedPresent += [int]$v
+        Write-Host "  $RuleSet.$ScopeColumn has the accepted option $v $($ScopeAccepted[$v]) (spaarke-rules-engine-r1; never inserted here)"
+    }
+    $other = @($have | Where-Object { $_.Value -notin @($ScopeKnown.Keys) + @($ScopeNew.Keys) + @($ScopeAccepted.Keys) })
     if ($other.Count -gt 0) { Write-Host "  note: $RuleSet.$ScopeColumn has options outside the set this task knows: $(Format-Options $other)" -ForegroundColor Yellow }
     Write-Host "  no existing item conflicts" -ForegroundColor Green
 
@@ -1473,11 +1487,18 @@ try {
             if ($pp.Count -eq 0) { Write-Host "  $($pt[0]).$($pt[1]) is the only parental relationship on $($pt[0]); no other Cascade there" }
         }
 
-        # sprk_scope options exactly 100000000-100000003; one record lookup per FilingCores table.
+        # sprk_scope options exactly 100000000-100000003, plus the accepted Official 100000004 (spaarke-rules-engine-r1) when present;
+        # one record lookup per FilingCores table.
         $now = Get-ScopeOptions
         Write-Host "  $RuleSet.$ScopeColumn options: $(Format-Options $now)"
         $want = @($ScopeKnown.Keys) + @($ScopeNew.Keys) | ForEach-Object { [int]$_ }
-        if (@($now | Where-Object { $_.Value -notin $want }).Count -gt 0 -or @($want | Where-Object { $_ -notin $now.Value }).Count -gt 0) { $bad.Add("$RuleSet.$ScopeColumn options are not exactly 100000000-100000003") }
+        $allowed = @($want) + @($ScopeAccepted.Keys | ForEach-Object { [int]$_ })
+        if (@($now | Where-Object { $_.Value -notin $allowed }).Count -gt 0 -or @($want | Where-Object { $_ -notin $now.Value }).Count -gt 0) { $bad.Add("$RuleSet.$ScopeColumn options are not exactly 100000000-100000003 (plus the accepted 100000004 Official)") }
+        foreach ($v in $ScopeAccepted.Keys) {
+            $cur = $now | Where-Object { $_.Value -eq [int]$v }
+            if ($cur -and (ConvertTo-LabelKey $cur.Label) -ne (ConvertTo-LabelKey $ScopeAccepted[$v])) { $bad.Add("$RuleSet.$ScopeColumn option $v is '$($cur.Label)', expected '$($ScopeAccepted[$v])'") }
+            if (-not $cur -and $script:ScopeAcceptedPresent -contains [int]$v) { $bad.Add("$RuleSet.$ScopeColumn lost the accepted option $v $($ScopeAccepted[$v]) during this run") }
+        }
         foreach ($c in $script:Cores) {
             $n = @((Get-DvOrNull "EntityDefinitions(LogicalName='$RuleSet')/ManyToOneRelationships?`$select=SchemaName&`$filter=ReferencedEntity eq '$($c.Table)'").value).Count
             if ($n -ne 1) { $bad.Add("$RuleSet has $n lookups to $($c.Table), expected exactly 1") }

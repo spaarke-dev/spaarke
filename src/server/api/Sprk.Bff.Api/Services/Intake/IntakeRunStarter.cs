@@ -317,9 +317,22 @@ public class IntakeRunStarter
             }
 
             var claimOwner = IntakeRunStore.ClaimOwner(Guid.NewGuid());
-            if (await _store.TryClaimAsync(run, claimOwner, budget.Token).ConfigureAwait(false) is null)
+            var claimed = await _store.TryClaimAsync(run, claimOwner, budget.Token).ConfigureAwait(false);
+            if (claimed is null)
             {
-                _logger.LogInformation("{Door} submit: run {RunId} was claimed by a delivery; not held", pass.Label, runId);
+                // As the orchestrator does after a refused claim (#3688): a refusal on the row version alone is not proof that a delivery
+                // took the run (a concurrent submit's hold may have claimed it, failed its write and released). One re-read and at most one
+                // retry, never a loop; a run that no longer awaits its first send, or that a live claim holds, is accounted for.
+                var fresh = await _store.ReadRunAsync(runId, budget.Token).ConfigureAwait(false);
+                if (fresh is not null && AwaitsItsFirstSend(pass, fresh, requestId) && !_store.IsClaimedByAnother(fresh, claimOwner))
+                {
+                    claimed = await _store.TryClaimAsync(fresh, claimOwner, budget.Token).ConfigureAwait(false);
+                }
+            }
+
+            if (claimed is null)
+            {
+                _logger.LogInformation("{Door} submit: run {RunId} was not claimed for the hold (a delivery or another submit holds it, or it changed); not held", pass.Label, runId);
                 return true;
             }
 

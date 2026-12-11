@@ -15,6 +15,9 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 /// the item stays, only the document's filing changed, so it queues one app-only job whose handler re-reads the parent
 /// from the document row, and it deletes no chunks. The Order and Indexes notes below apply to the relocator method
 /// only.</para>
+/// <para><b>Third caller family.</b> <see cref="IndexBffUploadedDocumentAsync"/> serves the BFF app-only uploads (the external upload
+/// routes and the Console intake door, via <c>PostUploadFollowUp</c>) and the document attach route (bff-performance-r1 FR-02, with
+/// the uploader for the final-failure bell): one app-only job for a newly written file, nothing deleted.</para>
 /// <para><b>Order.</b> The old chunks are removed only after the new item's index job is ENQUEUED (durable on Service
 /// Bus). An enqueue that fails or is switched off leaves the old chunks in place and answers pending, so the document is
 /// never made unsearchable by a re-index that will not come; the relocator's repeat call retries both steps (the enqueue
@@ -207,5 +210,58 @@ public sealed class RelocatedFileIndexing : IRelocatedFileIndexing
 
         // The file itself is not indexable (empty, too large, a non-text type): there is nothing to refresh for it.
         return RelocatedFileIndexOutcome.Done($"the document is not indexable ({enqueued.SkipReason})");
+    }
+
+    /// <inheritdoc />
+    public async Task<RelocatedFileIndexOutcome> IndexBffUploadedDocumentAsync(
+        UploadedDocumentIndexRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        // Identical to what the shared post-upload follow-up always sent: no tenant configured is passed as "" and the enqueuer
+        // skips it (MissingTenantId, a skip not a failure), the ParentEntity is null (the app-only handler resolves the governing
+        // parent from the document row), and no VersionDiscriminator (a new file's own item key is the idempotency key).
+        PostUploadIndexingResult enqueued;
+        try
+        {
+            enqueued = await _enqueuer.EnqueueAppOnlyIfApplicableAsync(
+                new PostUploadIndexingRequest(
+                    TenantId: string.IsNullOrWhiteSpace(request.CallerTenantId)
+                        ? _configuration["TENANT_ID"] ?? _configuration["AzureAd:TenantId"] ?? ""
+                        : request.CallerTenantId,
+                    DriveId: request.DriveId,
+                    ItemId: request.ItemId,
+                    FileName: request.FileName,
+                    FileSizeBytes: request.FileSizeBytes,
+                    ContentType: request.ContentType,
+                    DocumentId: request.DocumentId,
+                    ParentEntity: null,
+                    Source: request.Source,
+                    CorrelationId: request.CorrelationId,
+                    UploaderObjectId: request.UploaderObjectId,
+                    FirstIndex: request.FirstIndex),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Debug, not Warning: the outcome below carries the exception type to the caller (PostUploadFollowUp), which logs the one Warning.
+            _logger.LogDebug(ex, "[UPLOAD-INDEX] the index job of uploaded document {DocumentId} could not be enqueued.",
+                request.DocumentId);
+            return RelocatedFileIndexOutcome.Pending($"the index job could not be enqueued ({ex.GetType().Name})");
+        }
+
+        if (enqueued.FailureReason is { } failure)
+        {
+            // The production enqueuer reports its own failure as a result rather than throwing: the reason is the detail.
+            // The upload has no repeat call, and none is needed: the document row exists with no sprk_searchindexcompletedon,
+            // which is what UnindexedDocumentCatchUpJob selects (task 043, GitHub #3657), so the refused enqueue is repeated there.
+            return RelocatedFileIndexOutcome.Pending(failure);
+        }
+
+        // Enqueued, or skipped (indexing off, no tenant, or the file is not indexable): neither is a failure of this upload,
+        // and the upload has no repeat call to retry with, so both are settled.
+        return RelocatedFileIndexOutcome.Done(enqueued.JobSubmitted
+            ? $"index job of {request.ItemId} enqueued (job {enqueued.JobId})"
+            : $"not indexed ({enqueued.SkipReason})");
     }
 }

@@ -1,0 +1,90 @@
+Rule US-PAT-OA-NONFINAL version 1
+Title: US non-final rejection: response block
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+Assembled from the legacy rules 88, 67, 68, 69, 544, 633
+Migration confidence: medium
+Open gaps that affect this rule: SV-01, SV-03
+Sources: 2 authorities cited
+  1. 35 U.S.C. 133 (35USC133), supports the offset of member bar
+  2. 37 CFR 1.136(a) (37CFR1.136), supports an extension
+
+Rule type: DeadlineFamily (a block of related Tasks created from one trigger)
+Domain: Docketing
+Applies to: offices US; IP types PATENT
+Effective: from 1 Jan 2020, with no end date
+This version is chosen by the base date of the triggering Action
+
+When this rule applies:
+  It applies when the Action US.PAT.OA.NONFINAL.MAILED is recorded and all of these hold:
+    - asset.status.lifecycle is one of PENDING
+    - asset.parent.routeCode is none of PCT_INTL (a missing value matches)
+
+Hit policy: Unique in the slot US-PAT-OA-RESPONSE: at most one rule of the slot may match, and more than one is a conflict that produces no outcomes
+
+Tasks created together as one block (7 members):
+  1. Member ssp: Task type PAT.RESP.OA, Mandatory, closure group RESPONSE.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: confirm (close with a confirmation)
+    Its final due date is the due date of member bar.
+    Reminders: STD-PATENT-RESPONSE
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 3 months to the anchor date
+      3. Roll the date forward to the next open day of the USPTO calendar
+  2. Member ext1: Task type PAT.RESP.OA, Recommended, closure group RESPONSE.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: confirm (close with a confirmation)
+    Its final due date is the due date of member bar.
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 4 months to the anchor date
+      3. Roll the date forward to the next open day of the USPTO calendar
+  3. Member ext2: Task type PAT.RESP.OA, Recommended, closure group RESPONSE.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: confirm (close with a confirmation)
+    Its final due date is the due date of member bar.
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 5 months to the anchor date
+      3. Roll the date forward to the next open day of the USPTO calendar
+  4. Member bar: Task type PAT.RESP.OA, Mandatory, closure group RESPONSE.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: confirm (close with a confirmation)
+    This member is the statutory bar of its group.
+    Reminders: STD-PATENT-RESPONSE
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 6 months to the anchor date
+      3. Roll the date forward to the next open day of the USPTO calendar
+  5. Member internalTarget: Task type PAT.RESP.OA.INTERNAL, Optional, closure group WORK.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the computed (unrolled) due date of member ssp
+      2. Subtract 1 month from the anchor date
+      3. Roll the date back to the previous open day of the USPTO calendar
+  6. Member reportClient: Task type PAT.REPORT.CLIENT, Recommended, closure group WORK.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 14 days to the anchor date
+      3. Do not roll the date: it stays as computed
+  7. Member considerIds: Task type PAT.IDS.CONSIDER, Optional, closure group WORK.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 1 month to the anchor date
+      3. Do not roll the date: it stays as computed
+
+How the Tasks close:
+  - Group RESPONSE: completing any member closes the rest of the group as Closed by block; automatic closes use the gate Confirm (a person confirms first)
+    This group was inferred by migration and has not been reviewed.
+    The Action US.PAT.OA.RESPONSE.FILED closes all open members as Completed, with the Action's base date as the completion date.
+    The Action US.PAT.EXTENSION.FILED closes the earliest open member as Extended, with the Action's base date as the completion date.
+  - Group WORK: each member closes on its own; automatic closes use the gate Auto (applied without a person)
+
+Actions that close every open member of the whole block:
+  - US.PAT.ABANDONMENT.MAILED closes them as Not applicable

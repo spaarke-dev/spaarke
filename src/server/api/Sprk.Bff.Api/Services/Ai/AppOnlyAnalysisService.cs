@@ -23,6 +23,8 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// 3. Extract text via ITextExtractor
 /// 4. Load playbook by name (e.g., "Document Profile") and execute tools
 /// 5. Update Document Profile fields in Dataverse
+///
+/// A <c>sprk_analysis</c> row is created only where an output is stored on it, never before the run (#3652).
 /// </remarks>
 public class AppOnlyAnalysisService : IAppOnlyAnalysisService
 {
@@ -46,6 +48,10 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     private readonly IActionResolver? _actionResolver;
     private readonly IActionRunner? _actionRunner;
     private readonly ILogger<AppOnlyAnalysisService> _logger;
+
+    // FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): the one run-record writer. Optional so fixtures construct without it;
+    // null means no run row (as before task 030).
+    private readonly PlaybookRuns.PlaybookRunRecordStore? _runRecordStore;
 
     // unified-access-control-r2 task 146: the analysis rows this service creates are owned by the analysed document's
     // team (record-first; the named Secure team for a document of a secure record), never by the application user.
@@ -71,6 +77,13 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     /// </remarks>
     public const string DefaultPlaybookName = "Document Profile";
 
+    /// <summary>
+    /// Well-known playbook name for Email Analysis. Still a routed name in <see cref="ResolvePlaybookAsync"/> (it resolves
+    /// through <see cref="ConsumerTypes.EmailAnalysis"/>); the email-analysis entry point that used it had no caller and
+    /// was deleted (#3653).
+    /// </summary>
+    public const string EmailAnalysisPlaybookName = "Email Analysis";
+
     // FR-P3-01 (spaarke-ai-architecture-redesign-r1 task 040): the FR-1R-05
     // hardcoded fallback playbook GUIDs (Document Profile / Email Analysis)
     // were DELETED. The `sprk_playbookconsumer` Binding table is the single
@@ -93,7 +106,8 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         ILogger<AppOnlyAnalysisService> logger,
         RecordContainerResolver containerResolver,
         IActionResolver? actionResolver = null,
-        IActionRunner? actionRunner = null)
+        IActionRunner? actionRunner = null,
+        PlaybookRuns.PlaybookRunRecordStore? runRecordStore = null)
     {
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _documentService = documentService;
@@ -111,6 +125,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         _actionResolver = actionResolver;
         _actionRunner = actionRunner;
         _logger = logger;
+        _runRecordStore = runRecordStore;
     }
 
     /// <summary>
@@ -255,6 +270,11 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             "Starting app-only document analysis for {DocumentId} using playbook '{PlaybookName}'",
             documentId, effectivePlaybookName);
 
+        // FR-14 (task 030): the run row of this analysis, when it runs off the node engine (the engine writes its own). Begun where the
+        // analysis starts its AI work (ExecutePlaybookAnalysisAsync); ended in the finally below, with the analysis's own outcome.
+        var run = new AppOnlyRun(documentId);
+        AppOnlyDocumentAnalysisResult? outcome = null;
+
         try
         {
             // 1. Get document metadata from Dataverse
@@ -334,66 +354,24 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
                 "Extracted {CharCount} characters from document {DocumentId}",
                 extractionResult.Text.Length, documentId);
 
-            // 5a. Load playbook to get its ID for the Analysis record (FR-P3-01: well-known
-            // names resolve via the sprk_playbookconsumer Binding table; custom names fall
-            // back to legacy by-name during the FR-03 deprecation window).
-            Guid? playbookId = null;
-            try
-            {
-                var playbook = await ResolvePlaybookAsync(effectivePlaybookName, cancellationToken);
-                playbookId = playbook.Id;
-                _logger.LogInformation(
-                    "Loaded playbook '{PlaybookName}' with ID {PlaybookId}",
-                    effectivePlaybookName, playbookId);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex,
-                    "Failed to load playbook '{PlaybookName}'. Analysis record will be created without playbook reference.",
-                    effectivePlaybookName);
-            }
-
-            // 5b. Create Analysis record in Dataverse (best effort - don't block on failure)
-            Guid? dataverseAnalysisId = null;
-            try
-            {
-                dataverseAnalysisId = await TryCreateOwnedAnalysisAsync(
-                    documentId,
-                    $"Document Profile - {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
-                    playbookId,
-                    cancellationToken);
-
-                if (dataverseAnalysisId is not null)
-                {
-                    _logger.LogInformation(
-                        "Created Analysis record {AnalysisId} for document {DocumentId} with playbook {PlaybookId}",
-                        dataverseAnalysisId, documentId, playbookId);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex,
-                    "Failed to create Analysis record for document {DocumentId}. Continuing with analysis.",
-                    documentId);
-                // Continue with analysis even if Dataverse write fails
-            }
-
-            // 6. Execute playbook-based analysis
+            // 5. Execute playbook-based analysis. No sprk_analysis row is created here (#3652): a row is created only
+            // where an output is stored on it (ExecutePlaybookAnalysisAsync, tool path), so a profile with nothing to
+            // store leaves no empty row behind.
             var analysisResult = await ExecutePlaybookAnalysisAsync(
                 documentId,
                 document.Name ?? fileName,
                 fileName,
                 extractionResult.Text,
                 effectivePlaybookName,
-                dataverseAnalysisId,
                 cancellationToken,
                 graphDriveId: document.GraphDriveId,
-                graphItemId: document.GraphItemId);
+                graphItemId: document.GraphItemId,
+                run: run);
 
             if (!analysisResult.IsSuccess)
             {
                 await UpdateSummaryStatusAsync(documentId, SummaryStatusFailed, cancellationToken);
-                return analysisResult;
+                return outcome = analysisResult;
             }
 
             // Mark as completed
@@ -411,7 +389,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
                 "Document Profile updated for {DocumentId} via playbook '{PlaybookName}'",
                 documentId, effectivePlaybookName);
 
-            return analysisResult;
+            return outcome = analysisResult;
         }
         catch (Exception ex)
         {
@@ -427,108 +405,12 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
                 _logger.LogWarning(updateEx, "Failed to update summary status for document {DocumentId}", documentId);
             }
 
-            return AppOnlyDocumentAnalysisResult.Failed(documentId, ex.Message);
+            return outcome = AppOnlyDocumentAnalysisResult.Failed(documentId, ex.Message);
         }
-    }
-
-    /// <summary>
-    /// Analyze a document from an existing stream (e.g., from email attachment).
-    /// Useful when the file is already in memory and doesn't need to be downloaded from SPE.
-    /// </summary>
-    /// <param name="documentId">The Dataverse Document ID to update.</param>
-    /// <param name="fileName">The file name for extension detection.</param>
-    /// <param name="fileStream">The file content stream.</param>
-    /// <param name="playbookName">Optional playbook name override (default: "Document Profile").</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <param name="graphDriveId">
-    /// Optional SPE drive id, forwarded into the node-based execution's <c>DocumentContext.Metadata</c>
-    /// so DeliverToIndex-style nodes have the same pointers the app-only
-    /// <see cref="AnalyzeDocumentAsync"/> path supplies. Without it a pointer-dependent node fails and
-    /// aborts the whole run (GitHub #233), skipping the profile field-write.
-    /// </param>
-    /// <param name="graphItemId">Optional SPE drive-item id (see <paramref name="graphDriveId"/>).</param>
-    /// <returns>Analysis result with success status and any generated profile data.</returns>
-    public async Task<AppOnlyDocumentAnalysisResult> AnalyzeDocumentFromStreamAsync(
-        Guid documentId,
-        string fileName,
-        Stream fileStream,
-        string? playbookName = null,
-        CancellationToken cancellationToken = default,
-        string? graphDriveId = null,
-        string? graphItemId = null)
-    {
-        var effectivePlaybookName = playbookName ?? DefaultPlaybookName;
-        _logger.LogInformation(
-            "Starting stream-based document analysis for {DocumentId} using playbook '{PlaybookName}'",
-            documentId, effectivePlaybookName);
-
-        try
+        finally
         {
-            // Check if file type is supported
-            var extension = Path.GetExtension(fileName)?.ToLowerInvariant() ?? string.Empty;
-
-            if (!_textExtractor.IsSupported(extension))
-            {
-                _logger.LogWarning(
-                    "File type {Extension} not supported for text extraction (Document: {DocumentId})",
-                    extension, documentId);
-                return AppOnlyDocumentAnalysisResult.Failed(documentId, $"File type '{extension}' not supported");
-            }
-
-            // Extract text
-            var extractionResult = await _textExtractor.ExtractAsync(fileStream, fileName, cancellationToken);
-
-            if (!extractionResult.Success || string.IsNullOrWhiteSpace(extractionResult.Text))
-            {
-                _logger.LogWarning(
-                    "Text extraction failed for document {DocumentId}: {Error}",
-                    documentId, extractionResult.ErrorMessage);
-                return AppOnlyDocumentAnalysisResult.Failed(documentId, extractionResult.ErrorMessage ?? "Text extraction failed");
-            }
-
-            _logger.LogInformation(
-                "Extracted {CharCount} characters from document {DocumentId}",
-                extractionResult.Text.Length, documentId);
-
-            // Execute playbook-based analysis (no Analysis record for stream-based analysis).
-            // Forward the SPE pointers so a node-based profile playbook (e.g. one with a
-            // DeliverToIndex node) has the SAME DocumentContext.Metadata the proven app-only
-            // AnalyzeDocumentAsync path supplies. Without them a pointer-dependent node fails and
-            // aborts the entire run (no ContinueOnError — GitHub #233), which would skip the
-            // profile field-write below and leave the profile blank.
-            var analysisResult = await ExecutePlaybookAnalysisAsync(
-                documentId,
-                fileName,
-                fileName,
-                extractionResult.Text,
-                effectivePlaybookName,
-                dataverseAnalysisId: null,
-                cancellationToken,
-                graphDriveId: graphDriveId,
-                graphItemId: graphItemId);
-
-            if (!analysisResult.IsSuccess)
-            {
-                return analysisResult;
-            }
-
-            // Update Document Profile
-            if (analysisResult.ProfileUpdate != null)
-            {
-                analysisResult.ProfileUpdate.SummaryStatus = SummaryStatusCompleted;
-                await _documentService.UpdateDocumentAsync(documentId.ToString(), analysisResult.ProfileUpdate, cancellationToken);
-            }
-
-            _logger.LogInformation(
-                "Document Profile updated for {DocumentId} from stream analysis via playbook '{PlaybookName}'",
-                documentId, effectivePlaybookName);
-
-            return analysisResult;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error analyzing document {DocumentId} from stream", documentId);
-            return AppOnlyDocumentAnalysisResult.Failed(documentId, ex.Message);
+            // FR-14 / NFR-02: never throws and never changes the outcome returned above.
+            await EndRunRecordAsync(run, outcome, cancellationToken.IsCancellationRequested);
         }
     }
 
@@ -550,12 +432,15 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         string extractedText,
         string? graphDriveId,
         string? graphItemId,
-        Guid? dataverseAnalysisId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        AppOnlyRun? run = null)
     {
         // Resolve the "Document Profiler" Action (ACT-011) via the document-profile Binding — the
         // SAME single routing surface (sprk_playbookconsumer) the wizard + Compose paths use.
         var action = await _actionResolver!.ResolveAsync(ConsumerTypes.DocumentProfile, cancellationToken);
+
+        // FR-14 (task 030): the run row of this prompted run names the Action it ran (on its final write).
+        run?.RanAction(action.Id);
 
         // Wrap the already-extracted text as the Document-channel operand (no OBO text source).
         var documentText = new DocumentText
@@ -595,28 +480,33 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         // Persist app-only via the SDK-based document service (same interface the node path writes with).
         await _documentService.UpdateDocumentFieldsAsync(documentId.ToString(), fields, cancellationToken);
 
-        // Stamp Completed here so BOTH callers converge: AnalyzeDocumentAsync also stamps Completed
-        // when ProfileUpdate is null (redundant, harmless), but AnalyzeDocumentFromStreamAsync does
-        // NOT — so a self-contained stamp is required for the stream / email-attachment path.
+        // Stamp Completed here so the method is self-contained: AnalyzeDocumentAsync also stamps Completed
+        // when ProfileUpdate is null (redundant, harmless).
         await UpdateSummaryStatusAsync(documentId, SummaryStatusCompleted, cancellationToken);
 
         _logger.LogInformation(
             "App-only document-profile: {DocumentId} profiled + {FieldCount} fields written [{Fields}].",
             documentId, fields.Count, string.Join(",", fields.Keys));
 
-        // ProfileUpdate=null → success without a typed profile-update (fields already persisted above).
-        return AppOnlyDocumentAnalysisResult.Success(documentId, profileUpdate: null, dataverseAnalysisId);
+        // ProfileUpdate=null → success without a typed profile-update (fields already persisted above). No
+        // sprk_analysis row (#3652): this spine stores its output on the document only, so there is nothing to put on a
+        // row, and AnalysisId stays null.
+        return AppOnlyDocumentAnalysisResult.Success(documentId, profileUpdate: null);
     }
 
     /// <summary>
     /// Execute playbook-based analysis using tools from the specified playbook.
     /// </summary>
+    /// <remarks>
+    /// #3652: only the tool path (below) stores outputs on a <c>sprk_analysis</c> row, and it creates that row at the point
+    /// it has an output to store. The direct-Action spine and the node path put their output on the document only, so
+    /// they create no row.
+    /// </remarks>
     /// <param name="documentId">The Dataverse Document ID.</param>
     /// <param name="documentName">The document name for display.</param>
     /// <param name="fileName">The file name for extension detection.</param>
     /// <param name="documentText">The extracted document text.</param>
     /// <param name="playbookName">The playbook name to execute.</param>
-    /// <param name="dataverseAnalysisId">The Dataverse Analysis record ID (for linking outputs in task 003).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     private async Task<AppOnlyDocumentAnalysisResult> ExecutePlaybookAnalysisAsync(
         Guid documentId,
@@ -624,10 +514,10 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         string fileName,
         string documentText,
         string playbookName,
-        Guid? dataverseAnalysisId,
         CancellationToken cancellationToken,
         string? graphDriveId = null,
-        string? graphItemId = null)
+        string? graphItemId = null,
+        AppOnlyRun? run = null)
     {
         // Convergence (GitHub #919 / Fix Option 3): the document-profile consumer runs on the
         // direct-Action (ADR-043) completion-engine spine — the SAME ACT-011 "Document Profiler"
@@ -644,9 +534,11 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             _logger.LogInformation(
                 "Playbook '{PlaybookName}' routed to the direct-Action profiling spine (ADR-043) for document {DocumentId}.",
                 playbookName, documentId);
+
+            // FR-14 (task 030): one prompted Action run (no playbook).
+            await BeginRunRecordAsync(run, PlaybookRuns.PlaybookRunKind.Prompted, playbookId: null);
             return await ProfileViaLinearActionAsync(
-                documentId, fileName, documentText, graphDriveId, graphItemId,
-                dataverseAnalysisId, cancellationToken);
+                documentId, fileName, documentText, graphDriveId, graphItemId, cancellationToken, run);
         }
 
         // 1. Load playbook — FR-P3-01: well-known names resolve via the
@@ -675,7 +567,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
 
             return await ExecuteNodeBasedAnalysisAsync(
                 documentId, documentName, fileName, documentText,
-                playbook.Id, dataverseAnalysisId, cancellationToken,
+                playbook.Id, cancellationToken,
                 graphDriveId, graphItemId);
         }
 
@@ -683,6 +575,10 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         _logger.LogInformation(
             "Playbook '{PlaybookName}' (Id={PlaybookId}) has no nodes — using legacy sequential tool execution",
             playbookName, playbook.Id);
+
+        // FR-14 (task 030): a playbook run off the node engine is recorded as the engine records its own no-node (legacy mode) run: Engine,
+        // with the playbook. (The node path above is recorded by the engine itself, with trigger source AppOnly.)
+        await BeginRunRecordAsync(run, PlaybookRuns.PlaybookRunKind.Engine, playbook.Id);
 
         var scopes = await _scopeResolver.ResolvePlaybookScopesAsync(playbook.Id, cancellationToken);
         _logger.LogDebug(
@@ -807,57 +703,74 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             return AppOnlyDocumentAnalysisResult.Failed(documentId, "No tools executed successfully");
         }
 
-        // 5. Create AnalysisOutput records in Dataverse (best effort - dual-write pattern)
-        if (dataverseAnalysisId.HasValue)
+        // 5. Create the Analysis record and its AnalysisOutput records in Dataverse (best effort - dual-write pattern).
+        //    #3652: the row is created HERE, and only when there is an output to store on it — never before the run, so a
+        //    profile that yields nothing leaves no empty row. A refused or failed create skips the outputs and never fails
+        //    the profile; the document update below still runs.
+        Guid? dataverseAnalysisId = null;
+        if (structuredOutputs.Values.Any(v => !string.IsNullOrWhiteSpace(v)))
         {
             try
             {
-                // Task 146: outputs are owned like their analysis (record-first from it). A refusal skips the outputs
-                // — best-effort, never a failed profile; the document update below still runs.
-                var outputOwner = await _ownership.ResolveOwnerAsync(
-                    new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext
-                    {
-                        TargetEntityLogicalName = "sprk_analysis",
-                        TargetRecordId = dataverseAnalysisId.Value,
-                    },
+                dataverseAnalysisId = await TryCreateOwnedAnalysisAsync(
+                    documentId,
+                    $"Document Profile - {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
+                    playbook.Id,
                     cancellationToken);
-                if (!outputOwner.IsOwned)
-                {
-                    throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_analysisoutput", outputOwner);
-                }
 
-                var sortOrder = 0;
-                foreach (var (outputTypeName, value) in structuredOutputs)
+                if (dataverseAnalysisId is not null)
                 {
-                    if (string.IsNullOrWhiteSpace(value))
+                    _logger.LogInformation(
+                        "Created Analysis record {AnalysisId} for document {DocumentId} with playbook {PlaybookId}",
+                        dataverseAnalysisId, documentId, playbook.Id);
+
+                    // Task 146: outputs are owned like their analysis (record-first from it). A refusal skips the outputs
+                    // — best-effort, never a failed profile.
+                    var outputOwner = await _ownership.ResolveOwnerAsync(
+                        new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext
+                        {
+                            TargetEntityLogicalName = "sprk_analysis",
+                            TargetRecordId = dataverseAnalysisId.Value,
+                        },
+                        cancellationToken);
+                    if (!outputOwner.IsOwned)
                     {
-                        continue;
+                        throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_analysisoutput", outputOwner);
                     }
 
-                    var output = new AnalysisOutputEntity
+                    var sortOrder = 0;
+                    foreach (var (outputTypeName, value) in structuredOutputs)
                     {
-                        Name = outputTypeName,
-                        Value = value,
-                        AnalysisId = dataverseAnalysisId.Value,
-                        OutputTypeId = null, // Output type lookup optional for Phase 1
-                        SortOrder = sortOrder++,
-                        OwningTeamId = outputOwner.OwningTeamId,
-                    };
+                        if (string.IsNullOrWhiteSpace(value))
+                        {
+                            continue;
+                        }
 
-                    await _analysisService.CreateAnalysisOutputAsync(output, cancellationToken);
-                    _logger.LogDebug("Stored output {OutputType} in sprk_analysisoutput", outputTypeName);
+                        var output = new AnalysisOutputEntity
+                        {
+                            Name = outputTypeName,
+                            Value = value,
+                            AnalysisId = dataverseAnalysisId.Value,
+                            OutputTypeId = null, // Output type lookup optional for Phase 1
+                            SortOrder = sortOrder++,
+                            OwningTeamId = outputOwner.OwningTeamId,
+                        };
+
+                        await _analysisService.CreateAnalysisOutputAsync(output, cancellationToken);
+                        _logger.LogDebug("Stored output {OutputType} in sprk_analysisoutput", outputTypeName);
+                    }
+
+                    _logger.LogInformation(
+                        "Created {OutputCount} AnalysisOutput records for Analysis {AnalysisId}",
+                        sortOrder, dataverseAnalysisId.Value);
                 }
-
-                _logger.LogInformation(
-                    "Created {OutputCount} AnalysisOutput records for Analysis {AnalysisId}",
-                    sortOrder, dataverseAnalysisId.Value);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex,
-                    "Failed to create AnalysisOutput records for Analysis {AnalysisId}. Continuing with Document update.",
-                    dataverseAnalysisId.Value);
-                // Continue with Document field update even if AnalysisOutput creation fails
+                    "Failed to store the Analysis record or its outputs for document {DocumentId} (AnalysisId {AnalysisId}). Continuing with Document update.",
+                    documentId, dataverseAnalysisId);
+                // Continue with Document field update even if the Analysis record or its outputs cannot be written
             }
         }
 
@@ -882,7 +795,6 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         string fileName,
         string documentText,
         Guid playbookId,
-        Guid? dataverseAnalysisId,
         CancellationToken cancellationToken,
         string? graphDriveId = null,
         string? graphItemId = null)
@@ -896,7 +808,6 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             Metadata = new Dictionary<string, object?>
             {
                 ["PlaybookId"] = playbookId,
-                ["DataverseAnalysisId"] = dataverseAnalysisId,
                 ["GraphDriveId"] = graphDriveId,
                 ["GraphItemId"] = graphItemId
             }
@@ -908,6 +819,8 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
             // #2257 (owner round 123): a Service Bus job (profile on upload, email analysis) runs a playbook the routing
             // table chose, with no person in the run; it writes app-only, behind the deny-lists.
             StartedBy = PlaybookRunStartedBy.System,
+            // FR-14 (task 030): the engine's run row says app-only document analysis started it.
+            TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.AppOnly,
             DocumentIds = [documentId],
             UserContext = null,
             Document = documentContext
@@ -975,7 +888,7 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         // Try tool results first (AI analysis nodes), then structured data, then text content.
         var profileUpdate = ExtractProfileFromNodeOutputs(completedOutputs, documentId);
 
-        return AppOnlyDocumentAnalysisResult.Success(documentId, profileUpdate, dataverseAnalysisId);
+        return AppOnlyDocumentAnalysisResult.Success(documentId, profileUpdate);
     }
 
     /// <summary>
@@ -1357,6 +1270,92 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
     }
 
     /// <summary>
+    /// FR-14 (task 030): writes the start (Running) row of an app-only analysis run that does not go through the node engine, when such runs
+    /// are recorded (<see cref="PlaybookRuns.PlaybookRunRecordStore.Records"/>: the System-run switch, off by default). Never throws.
+    /// </summary>
+    private async Task BeginRunRecordAsync(AppOnlyRun? run, PlaybookRuns.PlaybookRunKind kind, Guid? playbookId)
+    {
+        if (run is null || _runRecordStore is null || !_runRecordStore.Records(PlaybookRuns.PlaybookRunTriggerSource.AppOnly))
+        {
+            return;
+        }
+
+        run.Begin(kind, playbookId, DateTimeOffset.UtcNow);
+        await _runRecordStore.TryWriteRunAsync(run.ToRecord(PlaybookRunState.Running, completedAt: null, errorCode: null), "start", _logger);
+    }
+
+    /// <summary>
+    /// FR-14 (task 030): writes the final row of a begun app-only run: Completed when the analysis succeeded, Cancelled when its token was
+    /// cancelled, otherwise Failed with <see cref="PlaybookRunReasonCodes.Failed"/> (a stable code whose category, from
+    /// <see cref="PlaybookFailureCategories.FromCode"/>, is one of the shipped set; ADR-017). The analysis's own message is not written: it
+    /// can carry exception text. Never throws; a run that was not begun writes nothing.
+    /// </summary>
+    private async Task EndRunRecordAsync(AppOnlyRun run, AppOnlyDocumentAnalysisResult? outcome, bool cancelled)
+    {
+        if (!run.Begun || _runRecordStore is null)
+        {
+            return;
+        }
+
+        var state = cancelled ? PlaybookRunState.Cancelled
+            : outcome is { IsSuccess: true } ? PlaybookRunState.Completed
+            : PlaybookRunState.Failed;
+        await _runRecordStore.TryWriteRunAsync(
+            run.ToRecord(state, DateTimeOffset.UtcNow, state == PlaybookRunState.Failed ? PlaybookRunReasonCodes.Failed : null), "complete", _logger);
+    }
+
+    /// <summary>
+    /// FR-14 (task 030): one app-only analysis run's record, built up as the run goes (its kind and playbook when it starts its AI work, the
+    /// Action a prompted run ran). Identifiers and timings only (ADR-015). Regarding the analysed document, which is also its one document.
+    /// </summary>
+    internal sealed class AppOnlyRun
+    {
+        public AppOnlyRun(Guid documentId) => DocumentId = documentId;
+
+        public Guid RunId { get; } = Guid.NewGuid();
+
+        public Guid DocumentId { get; }
+
+        public bool Begun { get; private set; }
+
+        public PlaybookRuns.PlaybookRunKind Kind { get; private set; }
+
+        public Guid? PlaybookId { get; private set; }
+
+        public Guid? ActionId { get; private set; }
+
+        public DateTimeOffset StartedAt { get; private set; }
+
+        public void Begin(PlaybookRuns.PlaybookRunKind kind, Guid? playbookId, DateTimeOffset startedAt)
+        {
+            Begun = true;
+            Kind = kind;
+            PlaybookId = playbookId;
+            StartedAt = startedAt;
+        }
+
+        public void RanAction(Guid actionId) => ActionId = actionId == Guid.Empty ? null : actionId;
+
+        public PlaybookRuns.PlaybookRunRecord ToRecord(PlaybookRunState state, DateTimeOffset? completedAt, string? errorCode) => new()
+        {
+            RunId = RunId,
+            PlaybookId = PlaybookId,
+            Kind = Kind,
+            TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.AppOnly,
+            State = state,
+            StartedAt = StartedAt,
+            CompletedAt = completedAt,
+            ErrorCode = errorCode,
+            // No person started the run: no sprk_triggeredby.
+            TriggeredBy = null,
+            CorrelationId = RunId.ToString("D"),
+            Regarding = new PlaybookRuns.PlaybookRunRegarding("sprk_document", DocumentId),
+            DocumentIds = [DocumentId],
+            ActionId = ActionId,
+        };
+    }
+
+    /// <summary>
     /// Update only the summary status field.
     /// </summary>
     private async Task UpdateSummaryStatusAsync(
@@ -1367,437 +1366,6 @@ public class AppOnlyAnalysisService : IAppOnlyAnalysisService
         var update = new UpdateDocumentRequest { SummaryStatus = status };
         await _documentService.UpdateDocumentAsync(documentId.ToString(), update, cancellationToken);
     }
-
-    // ═══════════════════════════════════════════════════════════════════════════
-    // Email Analysis (FR-11, FR-12)
-    // Combines email metadata + body + attachments for comprehensive AI analysis
-    // ═══════════════════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Default playbook name for Email Analysis.
-    /// </summary>
-    public const string EmailAnalysisPlaybookName = "Email Analysis";
-
-    /// <summary>
-    /// Maximum combined context size in characters (100KB per FR-12).
-    /// </summary>
-    private const int MaxEmailContextChars = 100_000;
-
-    /// <summary>
-    /// Analyze an email and its attachments as a combined context.
-    /// Combines email metadata + body + attachment text and executes the "Email Analysis" playbook.
-    /// Results are stored on the main .eml Document record.
-    /// </summary>
-    /// <param name="emailId">The Dataverse email activity ID.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Analysis result with success status. Results stored on the main .eml Document.</returns>
-    public async Task<EmailAnalysisResult> AnalyzeEmailAsync(
-        Guid emailId,
-        CancellationToken cancellationToken = default)
-    {
-        _logger.LogInformation(
-            "Starting email analysis for email activity {EmailId} using playbook '{PlaybookName}'",
-            emailId, EmailAnalysisPlaybookName);
-
-        try
-        {
-            // 1. Find the main .eml Document record by email lookup
-            var mainDocument = await FindEmailDocumentAsync(emailId, cancellationToken);
-            if (mainDocument == null)
-            {
-                _logger.LogWarning(
-                    "No .eml Document found for email activity {EmailId}. Email may not have been converted yet.",
-                    emailId);
-                return EmailAnalysisResult.Failed(emailId, Guid.Empty, "No .eml document found for this email");
-            }
-
-            var mainDocumentId = Guid.Parse(mainDocument.Id);
-            _logger.LogDebug(
-                "Found main .eml document {DocumentId} for email {EmailId}",
-                mainDocumentId, emailId);
-
-            // Mark as pending before processing
-            await UpdateSummaryStatusAsync(mainDocumentId, SummaryStatusPending, cancellationToken);
-
-            // 2. Extract email metadata from the document record
-            var emailMetadata = ExtractEmailMetadataFromDocument(mainDocument);
-
-            // 3. Extract text from main .eml document
-            var mainDocText = await ExtractDocumentTextAsync(mainDocument, cancellationToken);
-            if (string.IsNullOrWhiteSpace(mainDocText))
-            {
-                _logger.LogWarning(
-                    "No text extracted from main .eml document {DocumentId}",
-                    mainDocumentId);
-                mainDocText = emailMetadata.Body ?? string.Empty;
-            }
-
-            // 4. Find and extract text from child documents (attachments)
-            var attachmentTexts = await ExtractAttachmentTextsAsync(mainDocumentId, cancellationToken);
-            _logger.LogInformation(
-                "Extracted text from {AttachmentCount} attachments for email {EmailId}",
-                attachmentTexts.Count, emailId);
-
-            // 5. Build combined context with size management
-            var combinedContext = BuildEmailContext(emailMetadata, mainDocText, attachmentTexts);
-            _logger.LogInformation(
-                "Built combined context for email {EmailId}: {CharCount} characters (max: {MaxChars})",
-                emailId, combinedContext.Length, MaxEmailContextChars);
-
-            // 5a. Create Analysis record in Dataverse (best effort - don't block on failure)
-            Guid? dataverseAnalysisId = null;
-            try
-            {
-                dataverseAnalysisId = await TryCreateOwnedAnalysisAsync(
-                    mainDocumentId,
-                    $"Email Analysis - {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}",
-                    playbookId: null,
-                    cancellationToken);
-
-                if (dataverseAnalysisId is not null)
-                {
-                    _logger.LogInformation(
-                        "Created Analysis record {AnalysisId} for email document {DocumentId}",
-                        dataverseAnalysisId, mainDocumentId);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex,
-                    "Failed to create Analysis record for email document {DocumentId}. Continuing with analysis.",
-                    mainDocumentId);
-                // Continue with analysis even if Dataverse write fails
-            }
-
-            // 6. Execute Email Analysis playbook
-            var analysisResult = await ExecuteEmailPlaybookAnalysisAsync(
-                mainDocumentId,
-                mainDocument.Name ?? "Email",
-                combinedContext,
-                dataverseAnalysisId,
-                cancellationToken);
-
-            if (!analysisResult.IsSuccess)
-            {
-                await UpdateSummaryStatusAsync(mainDocumentId, SummaryStatusFailed, cancellationToken);
-                return EmailAnalysisResult.Failed(emailId, mainDocumentId, analysisResult.ErrorMessage ?? "Playbook execution failed");
-            }
-
-            // 7. Update main document with AI results
-            if (analysisResult.ProfileUpdate != null)
-            {
-                analysisResult.ProfileUpdate.SummaryStatus = SummaryStatusCompleted;
-                await _documentService.UpdateDocumentAsync(mainDocumentId.ToString(), analysisResult.ProfileUpdate, cancellationToken);
-            }
-            else
-            {
-                await UpdateSummaryStatusAsync(mainDocumentId, SummaryStatusCompleted, cancellationToken);
-            }
-
-            _logger.LogInformation(
-                "Email analysis completed for email {EmailId} -> Document {DocumentId}",
-                emailId, mainDocumentId);
-
-            return EmailAnalysisResult.Success(emailId, mainDocumentId, attachmentTexts.Count);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error analyzing email {EmailId}", emailId);
-            return EmailAnalysisResult.Failed(emailId, Guid.Empty, ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Find the main .eml Document record associated with an email activity.
-    /// Uses the IDataverseService.GetDocumentByEmailLookupAsync method.
-    /// </summary>
-    private async Task<DocumentEntity?> FindEmailDocumentAsync(Guid emailId, CancellationToken cancellationToken)
-    {
-        _logger.LogDebug("Searching for .eml document with email lookup {EmailId}", emailId);
-        return await _documentService.GetDocumentByEmailLookupAsync(emailId, cancellationToken);
-    }
-
-    /// <summary>
-    /// Extract email metadata from the document record's email fields.
-    /// Uses fields populated by EmailToDocumentJobHandler.
-    /// </summary>
-    private static EmailMetadataForAnalysis ExtractEmailMetadataFromDocument(DocumentEntity document)
-    {
-        return new EmailMetadataForAnalysis
-        {
-            Subject = document.EmailSubject ?? document.Name ?? "No Subject",
-            From = document.EmailFrom ?? string.Empty,
-            To = document.EmailTo ?? string.Empty,
-            Cc = document.EmailCc ?? string.Empty,
-            Date = document.EmailDate ?? document.CreatedOn,
-            Body = document.EmailBody ?? document.Description ?? string.Empty
-        };
-    }
-
-    /// <summary>
-    /// Extract text content from a document.
-    /// </summary>
-    private async Task<string> ExtractDocumentTextAsync(DocumentEntity document, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrEmpty(document.GraphDriveId) || string.IsNullOrEmpty(document.GraphItemId))
-        {
-            _logger.LogWarning("Document {DocumentId} has no SPE file reference", document.Id);
-            return string.Empty;
-        }
-
-        var fileName = document.FileName ?? document.Name ?? "unknown";
-        var extension = Path.GetExtension(fileName)?.ToLowerInvariant() ?? string.Empty;
-
-        if (!_textExtractor.IsSupported(extension))
-        {
-            _logger.LogWarning("File type {Extension} not supported for document {DocumentId}", extension, document.Id);
-            return string.Empty;
-        }
-
-        try
-        {
-            // task 166 r1 (owner round 21 item 1b): verify the row's pointer before following it app-only.
-            if (!await _containerResolver.IsDocumentPointerContainerAllowedAsync(
-                    document.Id, document.GraphDriveId, document.GraphItemId, cancellationToken))
-            {
-                return string.Empty;
-            }
-
-            using var fileStream = await _speFileOperations.DownloadFileAsync(
-                document.GraphDriveId,
-                document.GraphItemId,
-                cancellationToken);
-
-            if (fileStream == null)
-            {
-                _logger.LogWarning("Failed to download document {DocumentId}", document.Id);
-                return string.Empty;
-            }
-
-            var result = await _textExtractor.ExtractAsync(fileStream, fileName, cancellationToken);
-            return result.Success ? result.Text ?? string.Empty : string.Empty;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error extracting text from document {DocumentId}", document.Id);
-            return string.Empty;
-        }
-    }
-
-    /// <summary>
-    /// Extract text from all child documents (attachments) of the main .eml document.
-    /// </summary>
-    private async Task<List<AttachmentTextInfo>> ExtractAttachmentTextsAsync(
-        Guid parentDocumentId,
-        CancellationToken cancellationToken)
-    {
-        var attachmentTexts = new List<AttachmentTextInfo>();
-
-        // Query child documents by ParentDocumentLookup
-        _logger.LogDebug("Querying child documents for parent {ParentDocumentId}", parentDocumentId);
-
-        IEnumerable<DocumentEntity> childDocuments;
-        try
-        {
-            childDocuments = await _documentService.GetDocumentsByParentAsync(parentDocumentId, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to query child documents for {ParentDocumentId}", parentDocumentId);
-            return attachmentTexts;
-        }
-
-        var documentList = childDocuments.ToList();
-        _logger.LogDebug("Found {Count} child documents (attachments) for parent {ParentDocumentId}",
-            documentList.Count, parentDocumentId);
-
-        // Extract text from each attachment in parallel with limited concurrency
-        var extractionTasks = documentList.Select(async document =>
-        {
-            try
-            {
-                var extractedText = await ExtractDocumentTextAsync(document, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(extractedText))
-                {
-                    return new AttachmentTextInfo
-                    {
-                        DocumentId = document.Id ?? string.Empty,
-                        FileName = document.FileName ?? document.Name ?? "unknown",
-                        ExtractedText = extractedText,
-                        ExtractedAt = DateTime.UtcNow
-                    };
-                }
-                _logger.LogDebug("No text extracted from attachment {FileName}", document.FileName);
-                return null;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to extract text from attachment {DocumentId}", document.Id);
-                return null;
-            }
-        });
-
-        var results = await Task.WhenAll(extractionTasks);
-        attachmentTexts.AddRange(results.Where(r => r != null)!);
-
-        _logger.LogInformation("Extracted text from {Count} of {Total} attachments",
-            attachmentTexts.Count, documentList.Count);
-
-        return attachmentTexts;
-    }
-
-    /// <summary>
-    /// Build combined email context for AI analysis.
-    /// Implements FR-12 context size management with truncation.
-    /// </summary>
-    private string BuildEmailContext(
-        EmailMetadataForAnalysis metadata,
-        string emailBodyText,
-        List<AttachmentTextInfo> attachmentTexts)
-    {
-        var sb = new StringBuilder();
-
-        // Email metadata section
-        sb.AppendLine("===== EMAIL METADATA =====");
-        sb.AppendLine($"Subject: {metadata.Subject}");
-        if (!string.IsNullOrEmpty(metadata.From))
-            sb.AppendLine($"From: {metadata.From}");
-        if (!string.IsNullOrEmpty(metadata.To))
-            sb.AppendLine($"To: {metadata.To}");
-        if (!string.IsNullOrEmpty(metadata.Cc))
-            sb.AppendLine($"CC: {metadata.Cc}");
-        sb.AppendLine($"Date: {metadata.Date:u}");
-        sb.AppendLine();
-
-        // Email body section
-        sb.AppendLine("===== EMAIL BODY =====");
-        sb.AppendLine(emailBodyText);
-        sb.AppendLine();
-
-        // Calculate remaining budget for attachments
-        var headerAndBodyLength = sb.Length;
-        var remainingBudget = MaxEmailContextChars - headerAndBodyLength;
-
-        // Attachment sections (prioritize by size, most recent first)
-        foreach (var attachment in attachmentTexts.OrderByDescending(a => a.ExtractedAt))
-        {
-            var sectionHeader = $"===== ATTACHMENT: {attachment.FileName} =====\n";
-            var sectionFooter = "\n\n";
-            var availableForContent = remainingBudget - sectionHeader.Length - sectionFooter.Length;
-
-            if (availableForContent <= 100)
-            {
-                // Not enough space for meaningful content
-                _logger.LogDebug(
-                    "Skipping attachment {FileName} due to context budget constraints",
-                    attachment.FileName);
-                continue;
-            }
-
-            var attachmentContent = attachment.ExtractedText;
-            if (attachmentContent.Length > availableForContent)
-            {
-                // Truncate attachment content
-                attachmentContent = attachmentContent[..availableForContent] + "\n[... truncated ...]";
-                _logger.LogDebug(
-                    "Truncated attachment {FileName} from {Original} to {Truncated} chars",
-                    attachment.FileName, attachment.ExtractedText.Length, availableForContent);
-            }
-
-            sb.Append(sectionHeader);
-            sb.Append(attachmentContent);
-            sb.Append(sectionFooter);
-
-            remainingBudget -= (sectionHeader.Length + attachmentContent.Length + sectionFooter.Length);
-        }
-
-        var result = sb.ToString();
-
-        // Final truncation if still over budget (shouldn't happen with proper calculations)
-        if (result.Length > MaxEmailContextChars)
-        {
-            _logger.LogWarning(
-                "Combined context exceeded max ({Length} > {Max}), truncating",
-                result.Length, MaxEmailContextChars);
-            result = result[..MaxEmailContextChars];
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// Execute Email Analysis playbook on the combined context.
-    /// </summary>
-    private async Task<AppOnlyDocumentAnalysisResult> ExecuteEmailPlaybookAnalysisAsync(
-        Guid documentId,
-        string documentName,
-        string combinedContext,
-        Guid? dataverseAnalysisId,
-        CancellationToken cancellationToken)
-    {
-        return await ExecutePlaybookAnalysisAsync(
-            documentId,
-            documentName,
-            "email-combined.eml",
-            combinedContext,
-            EmailAnalysisPlaybookName,
-            dataverseAnalysisId,
-            cancellationToken);
-    }
-}
-
-/// <summary>
-/// Result of an email analysis operation.
-/// </summary>
-public class EmailAnalysisResult
-{
-    public Guid EmailId { get; init; }
-    public Guid DocumentId { get; init; }
-    public bool IsSuccess { get; init; }
-    public string? ErrorMessage { get; init; }
-    public int AttachmentsAnalyzed { get; init; }
-
-    public static EmailAnalysisResult Success(Guid emailId, Guid documentId, int attachmentsAnalyzed)
-        => new()
-        {
-            EmailId = emailId,
-            DocumentId = documentId,
-            IsSuccess = true,
-            AttachmentsAnalyzed = attachmentsAnalyzed
-        };
-
-    public static EmailAnalysisResult Failed(Guid emailId, Guid documentId, string errorMessage)
-        => new()
-        {
-            EmailId = emailId,
-            DocumentId = documentId,
-            IsSuccess = false,
-            ErrorMessage = errorMessage
-        };
-}
-
-/// <summary>
-/// Email metadata extracted from document record for analysis context.
-/// </summary>
-internal class EmailMetadataForAnalysis
-{
-    public string Subject { get; init; } = string.Empty;
-    public string From { get; init; } = string.Empty;
-    public string To { get; init; } = string.Empty;
-    public string Cc { get; init; } = string.Empty;
-    public DateTime Date { get; init; }
-    public string? Body { get; init; }
-}
-
-/// <summary>
-/// Attachment text extraction info for context building.
-/// </summary>
-internal class AttachmentTextInfo
-{
-    public string DocumentId { get; init; } = string.Empty;
-    public string FileName { get; init; } = string.Empty;
-    public string ExtractedText { get; init; } = string.Empty;
-    public DateTime ExtractedAt { get; init; }
 }
 
 /// <summary>

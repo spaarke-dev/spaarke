@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="301" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>`sprk_eventtype_ref` codes, completion outcomes and catalog sync</title>
+    <phase>1 Phase 1 build - data and schema</phase>
+    <gate>startable after deps</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Adds BFF services, DI registrations and endpoints with more than 6 steps and a hot-path module skeleton (task-create Step 3.5.5, "create service" and BFF triggers).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W08a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>102, 210, 300</deps>
+    <tags>dataverse, bff-api</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add Task-type granularity and the completion-outcome set to `sprk_eventtype_ref` with a schema script, and add a BFF sync service that upserts `sprk_eventtype_ref` rows from a release's catalog on import, keyed by code and never by label (design 6.7), so labels can be edited without breaking identity.</prompt>
+  <role>SPAARKE platform developer. Expert in Dataverse schema scripts and idempotent upsert services. Follow ADRs strictly.</role>
+  <goal>`scripts/rules/Deploy-RulesEventTypeSchema.ps1`, `Services/Rules/Catalog/EventTypeCatalogSync.cs`, `Infrastructure/DI/RulesModule.Catalog.cs` (filling the 210 stub), tests, and the updated eventtype_ref section of the data-model doc.</goal>
+
+  <context>
+    <background>FR-06, FR-15. `sprk_eventtype_ref` is maintained by hand today, so catalog codes and Dataverse Task types drift apart. Placement: BFF, because the sync writes Dataverse at import time.</background>
+    <relevant-files>
+      <file role="new">scripts/rules/Deploy-RulesEventTypeSchema.ps1</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Catalog/EventTypeCatalogSync.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Catalog.cs (fill the stub that task 210 created; edit no other area file)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Catalog/</file>
+      <file role="modify">docs/data-model/sprk_event-related-tables.md (the eventtype_ref section)</file>
+      <file role="canonical-reference">`sprk_eventtypecode` usage (Grep the repo); the task 210 importer and its `IReleaseImportedHandler` hook (check first; if 210 did not declare one, call directly)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="102" status="pending">Catalog model.</dependency>
+      <dependency task="210" status="pending">Importer, store and the module/endpoint skeleton with the post-import hook.</dependency>
+      <dependency task="300" status="pending">Event columns script (schema context).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 210">Register an IReleaseImportedHandler in RulesModule.Catalog.cs to rebuild the catalog when a release is applied (seam added by 210; see notes/task-210-release-import.md).</constraint>
+    <constraint source="project">Scope: the sync. Codes are immutable once created. The sync updates labels and outcomes but never codes, and it never deletes (it deactivates).</constraint>
+    <constraint source="project">Scope: the schema script. Additive and idempotent, with `-WhatIf` and an environment URL parameter. This task changes no live environment; the live apply is task 700.</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR and every file it creates or edits under `src/server/api/Sprk.Bff.Api/**`. Follow `.claude/constraints/bff-extensions.md` (root section 10). Restate the Placement Justification in the PR and task notes. Record the publish-size delta against a fresh master build: &gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB total is a hard stop (total must stay &lt;= 60 MB). No new HIGH CVE (`dotnet list package --vulnerable`). Run `/conflict-check` before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI. Registrations go only in this task's own `Infrastructure/DI/RulesModule.{Area}.cs`, the stub that task 210 created. Do not edit another area's `RulesModule.*` file.</constraint>
+    <constraint source="ADR-001">Scope: endpoints. Minimal API in this task's own `Api/Rules/Rules{Area}Endpoints.cs`, with authorization through endpoint filters (ADR-008) and errors as ProblemDetails (ADR-019). Every endpoint requires auth (root section 9).</constraint>
+    <constraint source="ADR-044">Scope: ids and logs. Ids are canonical GUIDs. Logs carry ids only, never rule text, document text or facts with client data (ADR-015).</constraint>
+    <constraint source="ADR-052">Scope: background work. Queue work is an ADR-004 `IJobHandler`; schedules are ADR-036 `IScheduledJob` with `RedisScheduledJobLease`. No hand-rolled `BackgroundService`.</constraint>
+    <constraint source="ADR-002">Scope: Dataverse writes. Writes to `sprk_event` go through the server-side write path that task 305 extends. No plugins; one owner per invariant (`docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`).</constraint>
+    <constraint source="ADR-038">Scope: tests. Under `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/{Area}/` and, for auth, `tests/integration/auth/Rules/` (ADR-038 KEEP paths).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the schema script (Task-type granularity and completion-outcome set), additive and idempotent.</step>
+    <step order="2">Write `EventTypeCatalogSync` keyed by code.</step>
+    <step order="3">Wire it through the task 210 post-import hook, filling only `RulesModule.Catalog.cs`.</step>
+    <step order="4">Write the tests, update the doc, and Run `/conflict-check` before the PR and record its result in the task notes.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If task 210 exposes no post-import hook, STOP and ask: do not edit `RulesModule.Store.cs`.</trigger>
+    <trigger>Live DEV change: needs owner OK before executing. This task does not apply the schema script live; if verification would require it, STOP and get the owner's yes first.</trigger>
+    <trigger>If the publish-size delta is &gt;= +5 MB, or the task needs a new package, STOP and escalate.</trigger>
+    <trigger>If `/conflict-check` reports overlap with an open PR, STOP and escalate.</trigger>
+    <trigger>If the task needs to edit another area's `RulesModule.*` or `Rules*Endpoints` file, or a file owned by another project (hot path, `projects/INDEX.md`), STOP and ask.</trigger>
+    <trigger>If a change touches auth, secrets or tenant isolation beyond what the brief names, STOP and escalate (CLAUDE.md section 6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`sprk_eventtype_ref`, maintained by hand.</existing>
+    <extension>Yes: extended with columns plus a sync service; no new table.</extension>
+    <cost-of-doing-nothing>Catalog codes and the Task types in Dataverse drift apart (FR-06).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/rules/Deploy-RulesEventTypeSchema.ps1</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Catalog/EventTypeCatalogSync.cs and Infrastructure/DI/RulesModule.Catalog.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Catalog/</output>
+    <output type="docs">docs/data-model/sprk_event-related-tables.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Syncing a catalog creates the missing codes and updates the changed labels and outcomes.</criterion>
+    <criterion testable="true">Negative: removing a code deactivates its row and never deletes it.</criterion>
+    <criterion testable="true">A label change keeps the code and the row id.</criterion>
+    <criterion testable="true">Re-syncing the same catalog is a no-op.</criterion>
+    <criterion testable="true">Negative: the sync never changes an existing code (a test attempts a code change and it is refused or ignored).</criterion>
+    <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
+  </acceptance-criteria>
+
+  <notes>Placement: BFF; the sync writes Dataverse at import time. Done 2026-12-09, uncommitted; see notes/task-301-eventtype-catalog-sync.md (reviewer F1 alternate-key fix, owner decision on picker flood).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

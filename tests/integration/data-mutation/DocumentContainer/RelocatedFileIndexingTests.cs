@@ -205,7 +205,7 @@ public class RelocatedFileIndexingTests
         names.Setup(n => n.GetDefaultIndexName()).Returns("spaarke-files-index");
 
         var result = await new RagIndexingJobHandler(files.Object, idempotency.Object, dataverse.Object, names.Object,
-                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), NullLogger<RagIndexingJobHandler>.Instance)
+                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance)
             .ProcessAsync(job, CancellationToken.None);
 
         result.Status.Should().Be(JobStatus.Completed);
@@ -286,6 +286,172 @@ public class RelocatedFileIndexingTests
         outcome.Settled.Should().Be(settled);
     }
 
+    // ---- IndexBffUploadedDocumentAsync: the third caller family (BFF app-only uploads, via PostUploadFollowUp) ----
+
+    private static UploadedDocumentIndexRequest Uploaded(string? documentId = "4d000000-0000-4000-8000-0000000016f2") =>
+        new("b!drive", "01UPLOAD", "brief.pdf", 3, "application/pdf", documentId, "ExternalUpload", "corr-xyz");
+
+    [Fact]
+    public async Task AnUploadedDocument_IsEnqueuedAppOnly_WithTheTenantFromConfig_NoParent_AndTheCallersSourceAndCorrelation()
+    {
+        Enqueue(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeTrue();
+        _enqueuer.Verify(e => e.EnqueueAppOnlyIfApplicableAsync(It.Is<PostUploadIndexingRequest>(r =>
+            r.TenantId == Tenant && r.DriveId == "b!drive" && r.ItemId == "01UPLOAD" && r.FileName == "brief.pdf"
+            && r.FileSizeBytes == 3 && r.ContentType == "application/pdf" && r.DocumentId == "4d000000-0000-4000-8000-0000000016f2"
+            && r.Source == "ExternalUpload" && r.CorrelationId == "corr-xyz" && r.ParentEntity == null
+            && r.VersionDiscriminator == null), It.IsAny<CancellationToken>()), Times.Once,
+            "no parent is sent: the job decides it from the document row when it runs");
+        _rag.VerifyNoOtherCalls();
+    }
+
+    /// <summary>
+    /// bff-performance-r1 FR-02: the document attach route's request, through the facade into the REAL enqueuer, becomes ONE app-only
+    /// <c>RagIndexing</c> job that names the document, carries no parent, is written under the caller's tenant (the tenant the inline
+    /// index-file route used) and names the uploader the final-failure bell goes to.
+    /// </summary>
+    [Fact]
+    public async Task AnAttachedDocument_BecomesOneAppOnlyRagIndexingJob_WithTheDocument_TheCallersTenant_AndTheUploader()
+    {
+        var submitted = new List<JobContract>();
+        var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose,
+            Options.Create(new ServiceBusOptions { QueueName = "test-jobs" }),
+            NullLogger<JobSubmissionService>.Instance, new Mock<ServiceBusClient>().Object);
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Callback<JobContract, CancellationToken>((job, _) => submitted.Add(job))
+            .Returns(Task.CompletedTask);
+        var enqueuer = new PostUploadIndexingEnqueuer(
+            Mock.Of<IFileIndexingService>(), jobs.Object, Mock.Of<IDocumentDataverseService>(), TestDocumentIndexParentResolver.Over(),
+            Mock.Of<ISearchIndexNameResolver>(), Options.Create(new PostUploadIndexingOptions()),
+            NullLogger<PostUploadIndexingEnqueuer>.Instance);
+        const string uploader = "03000000-0000-4000-8000-0000000000e1";
+        const string callerTenant = "03000000-0000-4000-8000-0000000000a1";
+
+        var outcome = await new RelocatedFileIndexing(enqueuer, _rag.Object,
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["AzureAd:TenantId"] = Tenant }).Build(),
+                NullLogger<RelocatedFileIndexing>.Instance)
+            .IndexBffUploadedDocumentAsync(Uploaded() with
+            {
+                Source = "DocumentAttach",
+                UploaderObjectId = uploader,
+                CallerTenantId = callerTenant,
+                FirstIndex = true,
+            });
+
+        outcome.Settled.Should().BeTrue();
+        var job = submitted.Should().ContainSingle().Subject;
+        job.JobType.Should().Be(RagIndexingJobHandler.JobTypeName);
+        var payload = System.Text.Json.JsonSerializer.Deserialize<RagIndexingJobPayload>(
+            job.Payload!, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        payload.DocumentId.Should().Be("4d000000-0000-4000-8000-0000000016f2");
+        payload.ParentEntity.Should().BeNull("the job decides the parent from the document row");
+        payload.TenantId.Should().Be(callerTenant);
+        payload.UploaderObjectId.Should().Be(uploader);
+        payload.FirstIndex.Should().BeTrue("task 030 review: the attach route's first index reaches the job, which then clears no parent");
+        _rag.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWithNoTenantConfigured_IsStillOffered_WithAnEmptyTenant_AsTheFollowUpAlwaysDid()
+    {
+        Enqueue(PostUploadIndexingResult.Skipped("MissingTenantId"));
+
+        var outcome = await Facade(tenant: null).IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeTrue("a skip is not a failure of the upload");
+        _enqueuer.Verify(e => e.EnqueueAppOnlyIfApplicableAsync(It.Is<PostUploadIndexingRequest>(r => r.TenantId == ""),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWhoseEnqueueReturnsFailed_IsPendingWithTheReason_AndNeverThrows()
+    {
+        Enqueue(PostUploadIndexingResult.Failed("ServiceBusException"));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeFalse();
+        outcome.Detail.Should().Be("ServiceBusException");
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWhoseEnqueueThrows_IsPending_AndNeverThrows()
+    {
+        _enqueuer.Setup(e => e.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("service bus is down"));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeFalse();
+        outcome.Detail.Should().Contain(nameof(InvalidOperationException));
+    }
+
+    [Theory]
+    [InlineData("FeatureFlagDisabled")]
+    [InlineData("NonIndexableContentType")]
+    public async Task AnUploadedDocumentThatIsSkipped_IsSettled_ItIsNotAFailureOfTheUpload(string why)
+    {
+        Enqueue(PostUploadIndexingResult.Skipped(why));
+
+        var outcome = await Facade().IndexBffUploadedDocumentAsync(Uploaded());
+
+        outcome.Settled.Should().BeTrue();
+        outcome.Detail.Should().Contain(why);
+    }
+
+    [Fact]
+    public async Task AnUploadedDocumentWhoseCallerCancels_PropagatesTheCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        _enqueuer.Setup(e => e.EnqueueAppOnlyIfApplicableAsync(It.IsAny<PostUploadIndexingRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((PostUploadIndexingRequest _, CancellationToken token) =>
+            {
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(PostUploadIndexingResult.Submitted(Guid.NewGuid()));
+            });
+
+        var act = () => Facade().IndexBffUploadedDocumentAsync(Uploaded(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task PostUploadFollowUp_IndexesThroughTheFacade_NotTheEnqueuer_AndLogsAPendingOutcome()
+    {
+        var facade = new Mock<IRelocatedFileIndexing>(MockBehavior.Strict);
+        UploadedDocumentIndexRequest? seen = null;
+        facade.Setup(f => f.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((UploadedDocumentIndexRequest r, CancellationToken _) => seen = r)
+            .ReturnsAsync(RelocatedFileIndexOutcome.Pending("ServiceBusException"));
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<Microsoft.Extensions.Logging.LogLevel>())).Returns(true);
+        var jobs = new Mock<JobSubmissionService>(MockBehavior.Strict,
+            Options.Create(new ServiceBusOptions { QueueName = "test-jobs" }),
+            NullLogger<JobSubmissionService>.Instance, new Mock<ServiceBusClient>().Object).Object; // the id is not a GUID: no profile job
+
+        await Sprk.Bff.Api.Services.Ai.Jobs.PostUploadFollowUp.QueueIndexingAndProfileAsync(
+            "Matter", Guid.NewGuid(), "not-a-guid",
+            new Sprk.Bff.Api.Services.Ai.Jobs.PostUploadFilePointers("b!drive", "01UPLOAD", "brief.pdf", 3, null),
+            "application/pdf", "ConsoleUpload", "[TEST]", facade.Object, jobs,
+            "corr-1", logger.Object);
+
+        seen.Should().NotBeNull();
+        seen!.ItemId.Should().Be("01UPLOAD");
+        seen.Source.Should().Be("ConsoleUpload");
+        seen.CorrelationId.Should().Be("corr-1");
+        seen.DocumentId.Should().Be("not-a-guid");
+        var warnings = logger.Invocations
+            .Where(i => i.Method.Name == "Log" && Equals(i.Arguments[0], Microsoft.Extensions.Logging.LogLevel.Warning))
+            .Select(i => i.Arguments[2]?.ToString() ?? string.Empty)
+            .ToList();
+        warnings.Should().Contain(m => m.Contains("Queueing indexing") && m.Contains("ServiceBusException"),
+            "a pending outcome is logged like a failed enqueue always was");
+    }
+
     [Fact]
     public async Task ARefreshNeverDeletesAChunk_TheItemDidNotMove()
     {
@@ -345,7 +511,7 @@ public class RelocatedFileIndexingTests
         names.Setup(n => n.GetDefaultIndexName()).Returns("spaarke-files-index");
 
         var result = await new RagIndexingJobHandler(files.Object, idempotency.Object, dataverse.Object, names.Object,
-                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), NullLogger<RagIndexingJobHandler>.Instance)
+                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance)
             .ProcessAsync(job, CancellationToken.None);
 
         result.Status.Should().Be(JobStatus.Completed);

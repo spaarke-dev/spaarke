@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Models.Office;
 using Xunit;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
 
@@ -59,7 +60,16 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </remarks>
 [Trait("Category", "OfficeSaveNoTargetContainer")]
 public class OfficeSaveNoTargetContainerContractTests
+    : SharedHostTest<NoTargetSaveFactory>, IClassFixture<NoTargetSaveFactory>
 {
+    // bff-test-host-sharing-r1 task 024: one host for the class. Each test states its caller (and, where it needs them, the target
+    // rows and the live-shaped securable registry) with Fixture.UseCaller before its first request; the fixture resets the recorders,
+    // the Dataverse double and the caches before every test.
+    public OfficeSaveNoTargetContainerContractTests(NoTargetSaveFactory fixture)
+        : base(fixture)
+    {
+    }
+
     /// <summary>The tenant-wide default the base fixture configures (<c>EmailProcessing:DefaultContainerId</c>).</summary>
     private const string TenantDefaultContainer = "b!test-office-save-drive";
 
@@ -82,8 +92,8 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_WithNoTargetEntity_IsAccepted_AndNoResourceAuthorizationRuns()
     {
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.NonResolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.NonResolvable);
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveWithNoTarget());
 
@@ -91,7 +101,7 @@ public class OfficeSaveNoTargetContainerContractTests
             [HttpStatusCode.Accepted, HttpStatusCode.OK],
             "F4's premise: association is optional, so the request is accepted rather than refused");
 
-        factory.ProbedRecords.Should().BeEmpty(
+        Fixture.ProbedRecords.Should().BeEmpty(
             "this is the finding. CallerRecordAccessProbe is the one primitive every per-record check on "
             + "this route goes through, so an empty recording means NO resource authorization ran at all — "
             + "not 'a weaker check ran'. The upload and the sprk_document create that follow are both "
@@ -111,12 +121,12 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_WithNoTargetEntity_AndAnUnresolvableCaller_StillLandsInTheConfiguredDefaultContainer()
     {
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.NonResolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.NonResolvable);
+        using var client = Fixture.CreateClient();
 
         await client.PostAsJsonAsync("/api/office/save", DocumentSaveWithNoTarget());
 
-        factory.UploadedToContainers.Should().Contain(TenantDefaultContainer,
+        Fixture.UploadedToContainers.Should().Contain(TenantDefaultContainer,
             "with no record to derive from and a caller who resolves to no Dataverse user, the configured "
             + "tenant default is the only remaining answer — and it must stay the answer, because the "
             + "entire save-spine corpus and every Word ribbon quick-save are in exactly this shape");
@@ -140,17 +150,17 @@ public class OfficeSaveNoTargetContainerContractTests
         new AiProcessingOptionsRequest().RagIndex
             .Should().BeTrue("AiProcessingOptionsRequest.RagIndex defaults true");
 
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.NonResolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.NonResolvable);
+        using var client = Fixture.CreateClient();
 
         await client.PostAsJsonAsync("/api/office/save", DocumentSaveWithNoTarget());
 
-        factory.JobPayloads.Should().Contain(p => p.Contains("\"TriggerAiProcessing\":true"),
+        Fixture.JobPayloads.Should().Contain(p => p.Contains("\"TriggerAiProcessing\":true"),
             "the ProcessingJob payload is what the finalization worker reads, so this is the instruction "
             + "that actually carries AI processing + RAG indexing forward for content no per-record check "
             + "ever guarded");
 
-        factory.JobPayloads.Should().Contain(
+        Fixture.JobPayloads.Should().Contain(
             p => p.Contains("\"TargetEntity\":null") && p.Contains($"\"ContainerId\":\"{TenantDefaultContainer}\""),
             "F4 in one row: a Dataverse ProcessingJob that records, in its own payload, that unassociated "
             + "content was routed to the tenant-wide container and queued for AI processing");
@@ -174,15 +184,15 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_WithNoTargetEntity_AndAResolvableCaller_LandsInThatCallersBusinessUnitContainer()
     {
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.Resolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.Resolvable);
+        using var client = Fixture.CreateClient();
 
         await client.PostAsJsonAsync("/api/office/save", DocumentSaveWithNoTarget());
 
-        factory.UploadedToContainers.Should().Contain(TestActingUserBusinessUnit.ContainerId,
+        Fixture.UploadedToContainers.Should().Contain(TestActingUserBusinessUnit.ContainerId,
             "task 076's ResolveForActingUserAsync is the owner-sanctioned answer for content created "
             + "before its owning record exists — the Word ribbon quick-save's exact shape");
-        factory.UploadedToContainers.Should().NotContain(TenantDefaultContainer,
+        Fixture.UploadedToContainers.Should().NotContain(TenantDefaultContainer,
             "the tenant-wide default is the LAST resort, not the first answer; reaching it when the "
             + "acting user's business unit has a container stamped is the behaviour task 065 removed");
     }
@@ -200,12 +210,12 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_WithNoTargetEntity_WhenTheCallersBusinessUnitHasNoContainer_FallsBackToTheConfiguredDefault()
     {
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.ResolvableWithNoContainer);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.ResolvableWithNoContainer);
+        using var client = Fixture.CreateClient();
 
         await client.PostAsJsonAsync("/api/office/save", DocumentSaveWithNoTarget());
 
-        factory.UploadedToContainers.Should().Contain(TenantDefaultContainer,
+        Fixture.UploadedToContainers.Should().Contain(TenantDefaultContainer,
             "a business unit with no sprk_containerid is a configuration state, not an error — refusing "
             + "here would make an unstamped business unit a save outage for everyone in it");
     }
@@ -225,15 +235,15 @@ public class OfficeSaveNoTargetContainerContractTests
     public async Task PostOfficeSave_WithATargetEntity_DoesNotConsultTheActingUsersBusinessUnit()
     {
         var matterId = Guid.Parse("6f6f6f6f-0000-0000-0000-00000000000b");
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.Resolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.Resolvable);
+        using var client = Fixture.CreateClient();
 
         await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("matter", matterId));
 
-        factory.ProbedRecords.Should().Contain(("sprk_matters", matterId),
+        Fixture.ProbedRecords.Should().Contain(("sprk_matters", matterId),
             "a named target is still authorized against its own collection — the association gate is "
             + "untouched by this task");
-        factory.UploadedToContainers.Should().NotContain(TestActingUserBusinessUnit.ContainerId,
+        Fixture.UploadedToContainers.Should().NotContain(TestActingUserBusinessUnit.ContainerId,
             "when a record exists the container follows the RECORD. Letting the uploader's business unit "
             + "win here is exactly the isolation failure unified-access-control-r2 closed");
     }
@@ -267,15 +277,15 @@ public class OfficeSaveNoTargetContainerContractTests
         string entityType, string expectedEntitySet)
     {
         var recordId = Guid.NewGuid();
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.Resolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.Resolvable);
+        using var client = Fixture.CreateClient();
 
         await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting(entityType, recordId));
 
-        factory.ProbedRecords.Should().Contain((expectedEntitySet, recordId),
+        Fixture.ProbedRecords.Should().Contain((expectedEntitySet, recordId),
             "a document that cannot be ASSOCIATED to the record can still be FILED against it, so the "
             + "AppendTo gate is the right one and must not be skipped for this type");
-        factory.UploadedToContainers.Should().NotContain(TestActingUserBusinessUnit.ContainerId,
+        Fixture.UploadedToContainers.Should().NotContain(TestActingUserBusinessUnit.ContainerId,
             "this carries a record, so ResolveForRecordAsync answers and the record-less branch is never "
             + "reached — the failure this assertion exists to catch is it falling through to it "
             + "'because there is no lookup column anyway'");
@@ -307,8 +317,8 @@ public class OfficeSaveNoTargetContainerContractTests
     public async Task PostOfficeSave_TargetingAccount_IsNowRefused()
     {
         var recordId = Guid.NewGuid();
-        using var factory = new NoTargetSaveFactory(NoTargetSaveFactory.CallerOid.Resolvable);
-        using var client = factory.CreateClient();
+        Fixture.UseCaller(NoTargetSaveFactory.CallerOid.Resolvable);
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("account", recordId));
 
@@ -316,10 +326,10 @@ public class OfficeSaveNoTargetContainerContractTests
             "account was removed from validEntityTypes because sprk_document has no account lookup, so "
             + "an account-filed save could only ever persist unassociated");
 
-        factory.ProbedRecords.Should().NotContain(("accounts", recordId),
+        Fixture.ProbedRecords.Should().NotContain(("accounts", recordId),
             "the refusal happens at validation, ahead of the authorization probe — so no probe is made");
 
-        factory.UploadedToContainers.Should().BeEmpty(
+        Fixture.UploadedToContainers.Should().BeEmpty(
             "a refused save must upload NOWHERE. This is the assertion the original account case existed "
             + "to protect in its own way: account must not silently take the record-less branch and land "
             + "in the acting user's business-unit container");
@@ -341,15 +351,15 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_TargetingATodoWithNoSecureRoot_LandsInTheTodosOwnBusinessUnitContainer()
     {
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable,
             dataverse => ArrangeTodo(dataverse, row => { }));
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
         response.IsSuccessStatusCode.Should().BeTrue();
-        factory.UploadedToContainers.Should().Equal([TodoBusinessUnitContainer],
+        Fixture.UploadedToContainers.Should().Equal([TodoBusinessUnitContainer],
             "task 155: the two-argument overload derives the RECORD's owningbusinessunit container. Before it, a "
             + "to-do resolved Unresolved and the save fell through to EmailProcessing:DefaultContainerId");
     }
@@ -364,7 +374,7 @@ public class OfficeSaveNoTargetContainerContractTests
     public async Task PostOfficeSave_TargetingATodoFiledUnderAReportCard_WithNoCopyOfItsMatter_IsRefusedAsStale_AndUploadsNothing()
     {
         var reportCard = Guid.NewGuid();
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable,
             dataverse =>
             {
@@ -377,7 +387,7 @@ public class OfficeSaveNoTargetContainerContractTests
                 ArrangeMatters(dataverse);
             },
             securableRoots: true);
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
@@ -388,10 +398,10 @@ public class OfficeSaveNoTargetContainerContractTests
         (await RetryableAsync(response)).Should().BeTrue(
             "verifier round 3 item 7: the refusal enqueued the re-stamp that makes this save succeed, and its text says "
             + "'try again in a minute' — the pane must be allowed to offer the retry");
-        factory.UploadedToContainers.Should().BeEmpty(
+        Fixture.UploadedToContainers.Should().BeEmpty(
             "the report card's matter is SECURE; neither the to-do's business unit nor the tenant default may stand in "
             + "for it");
-        factory.RestampQueue.Children.Should().ContainSingle().Which.Should().Be(("sprk_todo", TodoId));
+        Fixture.RestampQueue.Children.Should().ContainSingle().Which.Should().Be(("sprk_todo", TodoId));
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -444,16 +454,16 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_TodoUnderACommunication_WithAFreshCopyOfASecureMatter_LandsInTheMattersOwnContainer()
     {
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable, TodoUnderCommunication(SecureMatterId, SecureMatterId), securableRoots: true);
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
-        factory.UploadedToContainers.Should().Equal([SecureMatterContainer],
+        Fixture.UploadedToContainers.Should().Equal([SecureMatterContainer],
             "the copy equals the communication's live root, so it resolves exactly as a direct link to the secure matter");
-        factory.RestampQueue.Children.Should().BeEmpty();
+        Fixture.RestampQueue.Children.Should().BeEmpty();
     }
 
     [Fact]
@@ -461,38 +471,38 @@ public class OfficeSaveNoTargetContainerContractTests
     {
         // The communication was re-filed to the SECURE matter; the to-do still carries the plain one. Trusting the copy
         // was the #1038 leak — the bytes would have gone to the to-do's shared business-unit container.
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable, TodoUnderCommunication(PlainMatterId, SecureMatterId), securableRoots: true);
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("container_ancestor_stale");
         (await RetryableAsync(response)).Should().BeTrue("a stale copy is transient: the re-stamp it enqueued lands in seconds");
-        factory.UploadedToContainers.Should().BeEmpty();
-        factory.RestampQueue.Children.Should().ContainSingle().Which.Should().Be(("sprk_todo", TodoId));
+        Fixture.UploadedToContainers.Should().BeEmpty();
+        Fixture.RestampQueue.Children.Should().ContainSingle().Which.Should().Be(("sprk_todo", TodoId));
     }
 
     [Fact]
     public async Task PostOfficeSave_CarrierTodo_WhoseDocumentAgreesWithItsSecureMatter_LandsInTheMattersOwnContainer()
     {
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable, CarrierTodo(SecureMatterId, SecureMatterId), securableRoots: true);
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
-        factory.UploadedToContainers.Should().Equal([SecureMatterContainer]);
+        Fixture.UploadedToContainers.Should().Equal([SecureMatterContainer]);
     }
 
     [Fact]
     public async Task PostOfficeSave_CarrierTodo_WhoseDocumentNamesADifferentMatter_WithASecureOne_IsRefusedAsAmbiguous()
     {
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable, CarrierTodo(SecureMatterId, PlainMatterId), securableRoots: true);
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
@@ -500,8 +510,8 @@ public class OfficeSaveNoTargetContainerContractTests
         (await response.Content.ReadAsStringAsync()).Should().Contain("container_ancestor_ambiguous");
         (await RetryableAsync(response)).Should().BeFalse(
             "an ambiguous filing is permanent until a person re-files it — only the STALE 409 is retryable");
-        factory.UploadedToContainers.Should().BeEmpty();
-        factory.RestampQueue.Children.Should().BeEmpty("the user chose the matter — nothing is a stale copy");
+        Fixture.UploadedToContainers.Should().BeEmpty();
+        Fixture.RestampQueue.Children.Should().BeEmpty("the user chose the matter — nothing is a stale copy");
     }
 
     /// <summary>The refusal body's <c>retryable</c> extension (the save's ProblemDetails shape).</summary>
@@ -514,14 +524,14 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_CarrierTodo_WhoseDocumentNamesADifferentMatter_NeitherSecure_UsesTheDirectLink()
     {
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable, CarrierTodo(PlainMatterId, OtherPlainMatterId), securableRoots: true);
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
         response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
-        factory.UploadedToContainers.Should().Equal([TodoBusinessUnitContainer],
+        Fixture.UploadedToContainers.Should().Equal([TodoBusinessUnitContainer],
             "the user chose the plain matter, so the to-do keeps its own non-secure default");
     }
 
@@ -559,7 +569,7 @@ public class OfficeSaveNoTargetContainerContractTests
     [Fact]
     public async Task PostOfficeSave_TargetingARecordThatDoesNotExist_IsRefused_AndUploadsNothing()
     {
-        using var factory = new NoTargetSaveFactory(
+        Fixture.UseCaller(
             NoTargetSaveFactory.CallerOid.Resolvable,
             dataverse => dataverse
                 .Setup(d => d.RetrieveAsync(
@@ -567,13 +577,13 @@ public class OfficeSaveNoTargetContainerContractTests
                 .ThrowsAsync(new System.ServiceModel.FaultException<Microsoft.Xrm.Sdk.OrganizationServiceFault>(
                     new Microsoft.Xrm.Sdk.OrganizationServiceFault { ErrorCode = -2147220969 },
                     new System.ServiceModel.FaultReason("sprk_todo does not exist"))));
-        using var client = factory.CreateClient();
+        using var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", DocumentSaveTargeting("todo", TodoId));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "OfficeService.SaveAsync's pre-existing refusal shape");
         (await response.Content.ReadAsStringAsync()).Should().Contain("container_record_not_found");
-        factory.UploadedToContainers.Should().BeEmpty(
+        Fixture.UploadedToContainers.Should().BeEmpty(
             "a record that cannot be read cannot be shown not to be under a secure root");
     }
 
@@ -651,269 +661,360 @@ public class OfficeSaveNoTargetContainerContractTests
     /// </summary>
     private static readonly string MinimalDocxBase64 = Convert.ToBase64String(
         Encoding.ASCII.GetBytes("PK\u0005\u0006").Concat(new byte[18]).ToArray());
+}
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Fixture
-    // ─────────────────────────────────────────────────────────────────────────────
+/// <summary>
+/// <see cref="OfficeTestWebAppFactory"/> plus the three observations the no-target save tests need — which SPE
+/// container each upload went to, which records were authorization-probed, and what the <c>ProcessingJob</c> payload
+/// said — and a caller identity the test chooses. ONE host per test class (bff-test-host-sharing-r1 task 024): the class
+/// fixture of <see cref="OfficeSaveNoTargetContainerContractTests"/>.
+/// </summary>
+/// <remarks>
+/// <para>Derived rather than re-declared (CLAUDE.md §11): every configuration key, DI substitution and Graph/ServiceBus
+/// double the save path needs already exists on the base factory, and duplicating ~200 lines of it to add three recorders is
+/// how fixtures drift apart. What is overridden here is only what the base factory has no way to expose: the auth handler's
+/// <c>oid</c>, and the boundary doubles it constructs privately.</para>
+/// <para><b>Shared-host mode.</b> Before every test (<see cref="SharedHostFixture.BeginTest"/>, run by
+/// <c>SharedHostTest</c>) the base factory empties the caches and renews the ownership double; this fixture additionally
+/// empties the three recorders and the re-stamp queue, resets the Dataverse double and re-applies its defaults, and unsets the
+/// caller and the securable-registry slots. A test then calls <see cref="UseCaller"/> once, before its first request.</para>
+/// <para>The caller is a strict <see cref="Slot{T}"/>: a request made before the test states its caller throws
+/// <see cref="SlotNotSetException"/> rather than authenticate as the previous test's caller. The securable registry is an
+/// <b>optional override</b> (owner-approved 2026-12-10, conversion-procedure §2): unset, the host registers what the old per-test
+/// host registered for a test that did not ask for live-shaped roots (the base factory's registry, read from the registration in
+/// place); the tests that set it assert, through the container the save lands in or the refusal code, that the swap took effect.</para>
+/// </remarks>
+public sealed class NoTargetSaveFactory : OfficeTestWebAppFactory, ISharedHostFixture
+{
+    /// <summary>Which caller identity the host authenticates as, and how it resolves.</summary>
+    internal enum CallerOid
+    {
+        /// <summary>The base fixture's own <c>"test-user-oid"</c> — not a GUID, so no Dataverse user.</summary>
+        NonResolvable,
+
+        /// <summary><see cref="TestSessionOwner.Oid"/>, arranged to a business unit WITH a container.</summary>
+        Resolvable,
+
+        /// <summary><see cref="TestSessionOwner.Oid"/>, arranged to a business unit with NO container.</summary>
+        ResolvableWithNoContainer
+    }
+
+    private const string GuidOidScheme = "TestGuidOid";
+
+    // Created with the fixture, not with the host: a test states its arrangement before its first request builds the host.
+    private readonly Mock<IDataverseService> _dataverse = new();
+    private readonly Slot<CallerChoice> _caller;
+    private readonly Slot<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry> _securableRoots;
+
+    public NoTargetSaveFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
+        _caller = SharedHost.CreateSlot<CallerChoice>();
+        _securableRoots = SharedHost.CreateSlot<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
+        ApplyDataverseDefaults();
+        SharedHost.Register(ResetRecordings);
+    }
+
+    /// <summary>The reset registry and overlap guard for this fixture (<see cref="ISharedHostFixture"/>).</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Task 156: every stale row the resolver enqueued for re-stamping (no Service Bus is reached).</summary>
+    internal Sprk.Bff.Api.Tests.TestInfrastructure.RecordingRestampQueue RestampQueue { get; } = new();
+
+    /// <summary>The SPE container id of every upload the save path performed.</summary>
+    public ConcurrentBag<string> UploadedToContainers { get; } = new();
+
+    /// <summary>Every (entitySet, recordId) any per-record authorization check asked about.</summary>
+    public ConcurrentBag<(string EntitySet, Guid RecordId)> ProbedRecords { get; } = new();
+
+    /// <summary>The serialized payload of every <c>ProcessingJob</c> the save created.</summary>
+    public ConcurrentBag<string> JobPayloads { get; } = new();
+
+    /// <summary>States the current test's caller and what the Dataverse double answers; call it before the test's first request.</summary>
+    /// <param name="caller">The caller identity.</param>
+    /// <param name="arrangeTarget">
+    /// Rows for the TARGET record (task 155 f2), layered after the caller arrangement so a target's own
+    /// business-unit read is distinguishable from the acting user's.
+    /// </param>
+    /// <param name="securableRoots">
+    /// Task 156: answer the securable-entity registry as live dev does — project / matter / work assignment carry
+    /// <c>sprk_issecure</c>, and every record a to-do can be filed under is a known entity — instead of the base
+    /// factory's "nothing is securable, only association types exist". A secure root and a carrier document can only
+    /// be exercised through the real save with it.
+    /// </param>
+    internal void UseCaller(
+        CallerOid caller, Action<Mock<IDataverseService>>? arrangeTarget = null, bool securableRoots = false)
+    {
+        _caller.Set(new CallerChoice(caller));
+
+        if (caller == CallerOid.Resolvable)
+        {
+            TestActingUserBusinessUnit.Arrange(_dataverse);
+        }
+        else if (caller == CallerOid.ResolvableWithNoContainer)
+        {
+            TestActingUserBusinessUnit.ArrangeWithNoContainer(_dataverse);
+        }
+
+        arrangeTarget?.Invoke(_dataverse);
+
+        if (securableRoots)
+        {
+            _securableRoots.Set(LiveShapedRegistry());
+        }
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+
+        builder.ConfigureTestServices(services =>
+        {
+            // ── caller identity ───────────────────────────────────────────────────────────────
+            // The base fixture's handler issues oid "test-user-oid", which cannot be a Dataverse
+            // user. Registering a second scheme and repointing the defaults is the only way to
+            // change it without editing the shared fixture; this ConfigureTestServices runs AFTER
+            // the base's, so this PostConfigure wins. The handler answers per request from the
+            // current test's caller (the base handler's own answer for NonResolvable).
+            services.AddSingleton(_caller);
+            services.AddAuthentication()
+                .AddScheme<AuthenticationSchemeOptions, CallerAuthHandler>(GuidOidScheme, _ => { });
+            services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(o =>
+            {
+                o.DefaultAuthenticateScheme = GuidOidScheme;
+                o.DefaultChallengeScheme = GuidOidScheme;
+            });
+
+            // ── Dataverse boundary ────────────────────────────────────────────────────────────
+            // Re-declared rather than reached into: the base factory builds its Mock<IDataverseService>
+            // inside its own closure. The setups are the base's, verbatim in effect, plus the job
+            // payload recorder (ApplyDataverseDefaults); the acting-user arrangement is layered on top
+            // by UseCaller.
+            services.RemoveAll<IDataverseService>();
+            services.AddSingleton(_dataverse.Object);
+
+            // ── SPE boundary ──────────────────────────────────────────────────────────────────
+            // The ADR-007 facade, doubled exactly as the base factory doubles it, with the drive id
+            // recorded. The drive id IS the container on this path: OfficeStorageUploader passes
+            // OfficeService's derived container straight through.
+            var graphClientFactory = Mock.Of<IGraphClientFactory>();
+            var speFileStore = new Mock<SpeFileStore>(
+                MockBehavior.Loose,
+                new ContainerOperations(graphClientFactory, TestSpeOwnership.AllowAll(graphClientFactory), Mock.Of<ILogger<ContainerOperations>>()),
+                new DriveItemOperations(graphClientFactory, TestSpeOwnership.AllowAll(graphClientFactory), Mock.Of<ILogger<DriveItemOperations>>()),
+                new UploadSessionManager(
+                    graphClientFactory, TestSpeOwnership.AllowAll(graphClientFactory),
+                    Mock.Of<IHttpClientFactory>(),
+                    Mock.Of<ILogger<UploadSessionManager>>()),
+                new UserOperations(graphClientFactory, Mock.Of<ILogger<UserOperations>>()),
+                null!);
+
+            speFileStore
+                .Setup(s => s.UploadSmallAsync(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(),
+                    It.IsAny<ConflictBehavior>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string driveId, string path, Stream _, ConflictBehavior _, CancellationToken _) =>
+                {
+                    UploadedToContainers.Add(driveId);
+                    return Uploaded(path);
+                });
+            speFileStore
+                .Setup(s => s.UploadSmallAsync(
+                    It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string driveId, string path, Stream _, CancellationToken _) =>
+                {
+                    UploadedToContainers.Add(driveId);
+                    return Uploaded(path);
+                });
+
+            services.RemoveAll<SpeFileStore>();
+            services.AddScoped(_ => speFileStore.Object);
+
+            // ── authorization boundary ────────────────────────────────────────────────────────
+            // Permissive AND recording. Permissive so a denial never masquerades as "the gate did
+            // not run"; recording so "no resource authorization ran" is an observation rather than
+            // an inference from a status code.
+            services.RemoveAll<CallerRecordAccessProbe>();
+            services.AddScoped<CallerRecordAccessProbe>(_ => new RecordingProbe(ProbedRecords));
+
+            // ── task 156: the re-stamp queue a stale refusal enqueues on, and (opt-in) a live-shaped registry ──
+            services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestampQueue>();
+            services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestampQueue>(RestampQueue);
+
+            // The registry is scoped in production (Program.cs). The default is the base factory's registration, read from the
+            // registration in place; a test that asked for live-shaped roots sets the override.
+            var defaultRegistry = RegisteredDefault.Of<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>(services);
+            services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
+            services.AddScoped(sp => _securableRoots.IsSet ? _securableRoots.Current : defaultRegistry(sp));
+        });
+    }
+
+    /// <summary>The setups every host of this fixture's per-test world started with; <see cref="ResetRecordings"/> re-applies them.</summary>
+    private void ApplyDataverseDefaults()
+    {
+        _dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
+        _dataverse
+            .Setup(d => d.CreateDocumentAsync(
+                It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Guid.NewGuid().ToString());
+        _dataverse
+            .Setup(d => d.CreateProcessingJobAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((object job, CancellationToken _) =>
+            {
+                // The job's own Payload member, DECODED. OfficeService serializes the request
+                // into it as a nested JSON string, so serializing the job once leaves every
+                // inner quote escaped — asserting against that outer form would be asserting
+                // against an encoding artefact rather than against the payload.
+                using var document = System.Text.Json.JsonDocument.Parse(
+                    System.Text.Json.JsonSerializer.Serialize(job));
+                JobPayloads.Add(
+                    document.RootElement.TryGetProperty("Payload", out var payload)
+                        ? payload.GetString() ?? string.Empty
+                        : string.Empty);
+                return Guid.NewGuid();
+            });
+    }
+
+    /// <summary>Before every test: nothing recorded, nothing arranged, as a new per-test host started.</summary>
+    private void ResetRecordings()
+    {
+        _dataverse.Reset();
+        ApplyDataverseDefaults();
+        UploadedToContainers.Clear();
+        ProbedRecords.Clear();
+        JobPayloads.Clear();
+        RestampQueue.Children.Clear();
+    }
+
+    /// <summary>Task 156: the securable-entity registry as live dev answers it.</summary>
+    private static Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry LiveShapedRegistry()
+    {
+        var securable = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "sprk_project", "sprk_matter", "sprk_workassignment",
+        };
+        var known = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest", "sprk_todo",
+            "sprk_event", "sprk_invoice", "sprk_communication", "sprk_document", "sprk_analysis",
+            "sprk_agreement", "sprk_budget", "sprk_reportcard", "contact", "account", "sprk_organization",
+            "businessunit", "systemuser", "sprk_recordtype_ref",
+        };
+        var registry = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
+        registry
+            .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(securable);
+        registry
+            .Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(securable);
+        registry
+            .Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, securable, known));
+        return registry.Object;
+    }
+
+    private static FileHandleDto? Uploaded(string path) => new(
+        Id: $"item-{Guid.NewGuid():N}",
+        Name: path,
+        ParentId: null,
+        Size: 3,
+        CreatedDateTime: DateTimeOffset.UtcNow,
+        LastModifiedDateTime: DateTimeOffset.UtcNow,
+        ETag: null,
+        IsFolder: false,
+        WebUrl: "https://contoso.sharepoint.com/sites/test/Shared%20Documents/quick-save.docx");
+
+    /// <summary>What a test stated about its caller (a <see cref="Slot{T}"/> holds a class).</summary>
+    private sealed record CallerChoice(CallerOid Oid);
 
     /// <summary>
-    /// <see cref="OfficeTestWebAppFactory"/> plus the three observations this file needs — which SPE
-    /// container each upload went to, which records were authorization-probed, and what the
-    /// <c>ProcessingJob</c> payload said — and a caller identity the test chooses.
+    /// The base fixture's handler, with the caller the current test stated: for <see cref="CallerOid.NonResolvable"/> its own answer
+    /// (<c>oid</c> <c>"test-user-oid"</c>); otherwise the same claims with one changed — a GUID <c>oid</c>.
     /// </summary>
-    /// <remarks>
-    /// Derived rather than re-declared (CLAUDE.md §11): every configuration key, DI substitution and
-    /// Graph/ServiceBus double the save path needs already exists on the base factory, and duplicating
-    /// ~200 lines of it to add three recorders is how fixtures drift apart. What is overridden here is
-    /// only what the base factory has no way to expose: the auth handler's <c>oid</c>, and three
-    /// boundary doubles it constructs privately.
-    /// </remarks>
-    private sealed class NoTargetSaveFactory : OfficeTestWebAppFactory
+    private sealed class CallerAuthHandler : TestAuthHandler
     {
-        /// <summary>Which caller identity the host authenticates as, and how it resolves.</summary>
-        internal enum CallerOid
+        private readonly Slot<CallerChoice> _caller;
+
+        public CallerAuthHandler(
+            Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
+            ILoggerFactory logger,
+            System.Text.Encodings.Web.UrlEncoder encoder,
+            Slot<CallerChoice> caller)
+            : base(options, logger, encoder) => _caller = caller;
+
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            /// <summary>The base fixture's own <c>"test-user-oid"</c> — not a GUID, so no Dataverse user.</summary>
-            NonResolvable,
-
-            /// <summary><see cref="TestSessionOwner.Oid"/>, arranged to a business unit WITH a container.</summary>
-            Resolvable,
-
-            /// <summary><see cref="TestSessionOwner.Oid"/>, arranged to a business unit with NO container.</summary>
-            ResolvableWithNoContainer
-        }
-
-        private readonly CallerOid _caller;
-        private readonly Action<Mock<IDataverseService>>? _arrangeTarget;
-        private readonly bool _securableRoots;
-
-        /// <param name="caller">The caller identity.</param>
-        /// <param name="arrangeTarget">
-        /// Rows for the TARGET record (task 155 f2), layered after the caller arrangement so a target's own
-        /// business-unit read is distinguishable from the acting user's.
-        /// </param>
-        /// <param name="securableRoots">
-        /// Task 156: answer the securable-entity registry as live dev does — project / matter / work assignment carry
-        /// <c>sprk_issecure</c>, and every record a to-do can be filed under is a known entity — instead of the base
-        /// factory's "nothing is securable, only association types exist". A secure root and a carrier document can only
-        /// be exercised through the real save with it.
-        /// </param>
-        public NoTargetSaveFactory(
-            CallerOid caller, Action<Mock<IDataverseService>>? arrangeTarget = null, bool securableRoots = false)
-        {
-            _caller = caller;
-            _arrangeTarget = arrangeTarget;
-            _securableRoots = securableRoots;
-        }
-
-        /// <summary>Task 156: every stale row the resolver enqueued for re-stamping (no Service Bus is reached).</summary>
-        public Sprk.Bff.Api.Tests.TestInfrastructure.RecordingRestampQueue RestampQueue { get; } = new();
-
-        /// <summary>The SPE container id of every upload the save path performed.</summary>
-        public ConcurrentBag<string> UploadedToContainers { get; } = new();
-
-        /// <summary>Every (entitySet, recordId) any per-record authorization check asked about.</summary>
-        public ConcurrentBag<(string EntitySet, Guid RecordId)> ProbedRecords { get; } = new();
-
-        /// <summary>The serialized payload of every <c>ProcessingJob</c> the save created.</summary>
-        public ConcurrentBag<string> JobPayloads { get; } = new();
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            base.ConfigureWebHost(builder);
-
-            builder.ConfigureTestServices(services =>
+            if (_caller.Current.Oid == CallerOid.NonResolvable)
             {
-                // ── caller identity ───────────────────────────────────────────────────────────────
-                // The base fixture's handler issues oid "test-user-oid", which cannot be a Dataverse
-                // user. Registering a second scheme and repointing the defaults is the only way to
-                // change it without editing the shared fixture; this ConfigureTestServices runs AFTER
-                // the base's, so this PostConfigure wins.
-                if (_caller != CallerOid.NonResolvable)
-                {
-                    services.AddAuthentication()
-                        .AddScheme<AuthenticationSchemeOptions, GuidOidAuthHandler>(GuidOidScheme, _ => { });
-                    services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(o =>
-                    {
-                        o.DefaultAuthenticateScheme = GuidOidScheme;
-                        o.DefaultChallengeScheme = GuidOidScheme;
-                    });
-                }
-
-                // ── Dataverse boundary ────────────────────────────────────────────────────────────
-                // Re-declared rather than reached into: the base factory builds its Mock<IDataverseService>
-                // inside its own closure. The two setups below are the base's, verbatim in effect; the
-                // third records the job payload and the acting-user arrangement is layered on top.
-                var dataverse = new Mock<IDataverseService>();
-                dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
-                dataverse
-                    .Setup(d => d.CreateDocumentAsync(
-                        It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(() => Guid.NewGuid().ToString());
-                dataverse
-                    .Setup(d => d.CreateProcessingJobAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync((object job, CancellationToken _) =>
-                    {
-                        // The job's own Payload member, DECODED. OfficeService serializes the request
-                        // into it as a nested JSON string, so serializing the job once leaves every
-                        // inner quote escaped — asserting against that outer form would be asserting
-                        // against an encoding artefact rather than against the payload.
-                        using var document = System.Text.Json.JsonDocument.Parse(
-                            System.Text.Json.JsonSerializer.Serialize(job));
-                        JobPayloads.Add(
-                            document.RootElement.TryGetProperty("Payload", out var payload)
-                                ? payload.GetString() ?? string.Empty
-                                : string.Empty);
-                        return Guid.NewGuid();
-                    });
-
-                if (_caller == CallerOid.Resolvable)
-                {
-                    TestActingUserBusinessUnit.Arrange(dataverse);
-                }
-                else if (_caller == CallerOid.ResolvableWithNoContainer)
-                {
-                    TestActingUserBusinessUnit.ArrangeWithNoContainer(dataverse);
-                }
-
-                _arrangeTarget?.Invoke(dataverse);
-
-                services.RemoveAll<IDataverseService>();
-                services.AddSingleton(dataverse.Object);
-
-                // ── SPE boundary ──────────────────────────────────────────────────────────────────
-                // The ADR-007 facade, doubled exactly as the base factory doubles it, with the drive id
-                // recorded. The drive id IS the container on this path: OfficeStorageUploader passes
-                // OfficeService's derived container straight through.
-                var graphClientFactory = Mock.Of<IGraphClientFactory>();
-                var speFileStore = new Mock<SpeFileStore>(
-                    MockBehavior.Loose,
-                    new ContainerOperations(graphClientFactory, TestSpeOwnership.AllowAll(graphClientFactory), Mock.Of<ILogger<ContainerOperations>>()),
-                    new DriveItemOperations(graphClientFactory, TestSpeOwnership.AllowAll(graphClientFactory), Mock.Of<ILogger<DriveItemOperations>>()),
-                    new UploadSessionManager(
-                        graphClientFactory, TestSpeOwnership.AllowAll(graphClientFactory),
-                        Mock.Of<IHttpClientFactory>(),
-                        Mock.Of<ILogger<UploadSessionManager>>()),
-                    new UserOperations(graphClientFactory, Mock.Of<ILogger<UserOperations>>()),
-                    null!);
-
-                speFileStore
-                    .Setup(s => s.UploadSmallAsync(
-                        It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(),
-                        It.IsAny<ConflictBehavior>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync((string driveId, string path, Stream _, ConflictBehavior _, CancellationToken _) =>
-                    {
-                        UploadedToContainers.Add(driveId);
-                        return Uploaded(path);
-                    });
-                speFileStore
-                    .Setup(s => s.UploadSmallAsync(
-                        It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync((string driveId, string path, Stream _, CancellationToken _) =>
-                    {
-                        UploadedToContainers.Add(driveId);
-                        return Uploaded(path);
-                    });
-
-                services.RemoveAll<SpeFileStore>();
-                services.AddScoped(_ => speFileStore.Object);
-
-                // ── authorization boundary ────────────────────────────────────────────────────────
-                // Permissive AND recording. Permissive so a denial never masquerades as "the gate did
-                // not run"; recording so "no resource authorization ran" is an observation rather than
-                // an inference from a status code.
-                services.RemoveAll<CallerRecordAccessProbe>();
-                services.AddScoped<CallerRecordAccessProbe>(_ => new RecordingProbe(ProbedRecords));
-
-                // ── task 156: the re-stamp queue a stale refusal enqueues on, and (opt-in) a live-shaped registry ──
-                services.RemoveAll<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestampQueue>();
-                services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.CoreAncestorRestampQueue>(RestampQueue);
-
-                if (_securableRoots)
-                {
-                    var securable = new HashSet<string>(StringComparer.Ordinal)
-                    {
-                        "sprk_project", "sprk_matter", "sprk_workassignment",
-                    };
-                    var known = new HashSet<string>(StringComparer.Ordinal)
-                    {
-                        "sprk_project", "sprk_matter", "sprk_workassignment", "sprk_servicerequest", "sprk_todo",
-                        "sprk_event", "sprk_invoice", "sprk_communication", "sprk_document", "sprk_analysis",
-                        "sprk_agreement", "sprk_budget", "sprk_reportcard", "contact", "account", "sprk_organization",
-                        "businessunit", "systemuser", "sprk_recordtype_ref",
-                    };
-                    var registry = new Mock<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
-                    registry
-                        .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
-                        .ReturnsAsync(securable);
-                    registry
-                        .Setup(r => r.ClassifyEntityAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                        .ReturnsAsync((string name, CancellationToken _) => TestEntityCatalog.Classify(name, securable, known));
-                    services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.ISecurableEntityRegistry>();
-                    services.AddSingleton(registry.Object);
-                }
-            });
-        }
-
-        private const string GuidOidScheme = "TestGuidOid";
-
-        private static FileHandleDto? Uploaded(string path) => new(
-            Id: $"item-{Guid.NewGuid():N}",
-            Name: path,
-            ParentId: null,
-            Size: 3,
-            CreatedDateTime: DateTimeOffset.UtcNow,
-            LastModifiedDateTime: DateTimeOffset.UtcNow,
-            ETag: null,
-            IsFolder: false,
-            WebUrl: "https://contoso.sharepoint.com/sites/test/Shared%20Documents/quick-save.docx");
-
-        /// <summary>The base fixture's handler with one claim changed: a GUID <c>oid</c>.</summary>
-        private sealed class GuidOidAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
-        {
-            public GuidOidAuthHandler(
-                Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
-                ILoggerFactory logger,
-                System.Text.Encodings.Web.UrlEncoder encoder)
-                : base(options, logger, encoder) { }
-
-            protected override Task<AuthenticateResult> HandleAuthenticateAsync()
-            {
-                var identity = new ClaimsIdentity(
-                    [
-                        new Claim("oid", TestSessionOwner.Oid),
-                        new Claim(ClaimTypes.NameIdentifier, TestSessionOwner.Oid),
-                        new Claim(ClaimTypes.Email, "test@example.com"),
-                        new Claim("tid", "test-tenant-id")
-                    ],
-                    GuidOidScheme);
-
-                return Task.FromResult(AuthenticateResult.Success(
-                    new AuthenticationTicket(new ClaimsPrincipal(identity), GuidOidScheme)));
+                return base.HandleAuthenticateAsync();
             }
-        }
 
-        /// <summary>
-        /// <see cref="CallerRecordAccessProbe"/>'s designated test seam — its <c>virtual</c>
-        /// <c>GetCallerRightsAsync</c> (ADR-038 §4) — answering "all rights" and recording the question.
-        /// </summary>
-        private sealed class RecordingProbe : CallerRecordAccessProbe
+            var identity = new ClaimsIdentity(
+                [
+                    new Claim("oid", TestSessionOwner.Oid),
+                    new Claim(ClaimTypes.NameIdentifier, TestSessionOwner.Oid),
+                    new Claim(ClaimTypes.Email, "test@example.com"),
+                    new Claim("tid", "test-tenant-id")
+                ],
+                GuidOidScheme);
+
+            return Task.FromResult(AuthenticateResult.Success(
+                new AuthenticationTicket(new ClaimsPrincipal(identity), GuidOidScheme)));
+        }
+    }
+
+    /// <summary>
+    /// <see cref="CallerRecordAccessProbe"/>'s designated test seam — its <c>virtual</c>
+    /// <c>GetCallerRightsAsync</c> (ADR-038 §4) — answering "all rights" and recording the question.
+    /// </summary>
+    private sealed class RecordingProbe : CallerRecordAccessProbe
+    {
+        private readonly ConcurrentBag<(string, Guid)> _probed;
+
+        public RecordingProbe(ConcurrentBag<(string, Guid)> probed)
+            : base(new HttpClient(),
+                   new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+                   NullLogger<CallerRecordAccessProbe>.Instance)
+            => _probed = probed;
+
+        public override Task<AccessRights> GetCallerRightsAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
         {
-            private readonly ConcurrentBag<(string, Guid)> _probed;
-
-            public RecordingProbe(ConcurrentBag<(string, Guid)> probed)
-                : base(new HttpClient(),
-                       new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
-                       NullLogger<CallerRecordAccessProbe>.Instance)
-                => _probed = probed;
-
-            public override Task<AccessRights> GetCallerRightsAsync(
-                string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
-            {
-                _probed.Add((entitySet, recordId));
-                return Task.FromResult(
-                    AccessRights.Read | AccessRights.Write | AccessRights.AppendTo | AccessRights.Append);
-            }
+            _probed.Add((entitySet, recordId));
+            return Task.FromResult(
+                AccessRights.Read | AccessRights.Write | AccessRights.AppendTo | AccessRights.Append);
         }
+    }
+}
+
+/// <summary>
+/// What a service resolves to as the host registers it, read from the registration in place, so a fixture that overrides the service
+/// for some tests (an optional override slot) falls back to the registered default for the rest, never to a hard-coded double
+/// (bff-test-host-sharing-r1 conversion-procedure section 2). Shared by this file's fixture and <see cref="OfficeMatterTypeLookupHost"/>.
+/// </summary>
+/// <remarks>
+/// <c>OfficeVersionSaveOptionalSwapsHost</c> keeps a private copy of the same few lines (<c>Registered&lt;T&gt;</c>); it is a shared
+/// fixture file this task may not edit, so folding the two into one is left to the Phase 2 close-out.
+/// </remarks>
+internal static class RegisteredDefault
+{
+    /// <summary>Builds <typeparamref name="T"/> as the last registration of it in <paramref name="services"/> would.</summary>
+    internal static Func<IServiceProvider, T> Of<T>(IServiceCollection services)
+        where T : class
+    {
+        var descriptor = services.Last(d => d.ServiceType == typeof(T));
+        if (descriptor.ImplementationFactory is { } factory)
+        {
+            return sp => (T)factory(sp);
+        }
+
+        if (descriptor.ImplementationInstance is { } instance)
+        {
+            return _ => (T)instance;
+        }
+
+        var implementation = descriptor.ImplementationType ?? typeof(T);
+        return sp => (T)ActivatorUtilities.CreateInstance(sp, implementation);
     }
 }

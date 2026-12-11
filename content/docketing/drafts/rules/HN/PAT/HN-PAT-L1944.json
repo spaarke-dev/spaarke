@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "HN-PAT-L1944",
+  "version": 1,
+  "title": "Apply for Examination of Patentability (migrated legacy rule 1944)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1944],
+  "migrationConfidence": "low",
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.publication"
+  },
+  "scope": {
+    "offices": ["HN"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.PUBLICATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-PAT-APP", "XX-PAT-NP"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "HN-PAT-L1944",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.APPLY_FOR_EXAMINATION_OF_PATENTABILITY",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.publication"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

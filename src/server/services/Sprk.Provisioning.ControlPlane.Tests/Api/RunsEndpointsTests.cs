@@ -1604,6 +1604,43 @@ public sealed class RunsEndpointsTests : IClassFixture<L2WebApplicationFactory>
             "H4b writes and H13 expects the canonical lowercase form, in the operator's order");
     }
 
+    // P2 B (H11b): customerStaffSystemUserIds — optional; when present a JSON array of distinct non-zero systemuser ids
+    // (CustomerStaffSystemUsersRule, the rule H11b re-applies), refused before any side effect; stored canonical.
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("0b0b0b0b-0000-4000-8000-000000000001")]   // a bare GUID, not a JSON array
+    [InlineData("[\"not-a-guid\"]")]
+    [InlineData("[\"00000000-0000-0000-0000-000000000000\"]")]
+    [InlineData("[\"0b0b0b0b-0000-4000-8000-000000000001\",\"0B0B0B0B-0000-4000-8000-000000000001\"]")]   // a duplicate in any case
+    public async Task PostRuns_CustomerStaffIdsBreakTheRule_Returns400_BeforeGuardRegistryCosmosOrEnqueue(string value)
+    {
+        var nonSecret = WithOperatorIntake(new Dictionary<string, string> { ["tenantId"] = "11111111-1111-1111-1111-111111111111" });
+        nonSecret["customerStaffSystemUserIds"] = value;
+
+        await AssertRejectedBeforeAnySideEffectAsync(nonSecret, CustomerStaffSystemUsersRule.InvalidRejectionCode);
+    }
+
+    [Fact]
+    public async Task PostRuns_CustomerStaffIds_AreStoredCanonical_AndAbsentStaysAbsent()
+    {
+        using var factory = new L2WebApplicationFactory();
+        var client = factory.CreateClient();
+        var nonSecret = WithOperatorIntake(new Dictionary<string, string> { ["tenantId"] = "11111111-1111-1111-1111-111111111111" });
+        nonSecret["customerStaffSystemUserIds"] = " [ \"{0B0B0B0B-0000-4000-8000-000000000001}\" ] ";
+
+        var response = await client.SendAsync(BuildCreateRunRequest("testcust", nonSecret));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        factory.Repository.CreatedRuns.Single().Parameters.NonSecret["customerStaffSystemUserIds"]
+            .Should().Be("[\"0b0b0b0b-0000-4000-8000-000000000001\"]");
+
+        using var factory2 = new L2WebApplicationFactory();
+        var response2 = await factory2.CreateClient().SendAsync(BuildCreateRunRequest("testcust",
+            WithOperatorIntake(new Dictionary<string, string> { ["tenantId"] = "11111111-1111-1111-1111-111111111111" })));
+        response2.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        factory2.Repository.CreatedRuns.Single().Parameters.NonSecret.Should().NotContainKey("customerStaffSystemUserIds");
+    }
+
     [Fact]
     public async Task PostRuns_Model2_WorkforceTenantMayEqualTheRunTenant_Returns202()
     {

@@ -495,6 +495,81 @@ public sealed class InterStepState
     public IList<ProvisionedUserRecord>? ProvisionedUsers { get; set; }
 
     /// <summary>
+    /// P2 B (H11b, the Model 1 guest external flag): <c>true</c> only when H11b completed a Model 1 pass with no
+    /// unresolved guest left for review, no H11 guest without a systemuser and no refusal — every guest whose home
+    /// directory is not a customer directory then holds <c>sprk_isexternal = true</c>, read back. <c>false</c> on a
+    /// Model 2 skip and on every H11b stop (gate or failure), so a stale <c>true</c> never survives a later stop. Null
+    /// until H11b first runs. Consumers read it through <c>GuestExternalFlagCleanPass.IsClean(run)</c>, which also
+    /// requires H11b in <see cref="ProvisioningRun.CompletedPhases"/>.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagCleanPass")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public bool? ExternalFlagCleanPass { get; set; }
+
+    /// <summary>
+    /// P2-C (H11b): the systemuser ids (GUID "D") on which H11b wrote <c>sprk_isexternal = true</c> in THIS run, in any
+    /// pass — kept across gate re-runs so a later pass still knows the run flagged someone. On a stamp not proven fresh a
+    /// non-empty list makes §7.7 step 8 a condition of the owner-go re-check (#3943). Ids only (D15). Recorded and saved
+    /// BEFORE each write is attempted (fail closed: a write that committed but answered an error is still counted). Null
+    /// until H11b first has a flag to write.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagWrittenSystemUserIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagWrittenSystemUserIds { get; set; }
+
+    /// <summary>
+    /// P2 B (H11b), stamps not proven fresh: the home directory ids (GUID "D") of guests H11b would flag that are not
+    /// customer directories and that no operator has approved in this run — exactly the ids the pending manual gate
+    /// <c>h11b-other-tenant-guests-review</c> lists. Set when that gate is written Pending; null once the operator's
+    /// advance approves them (they move to <see cref="ExternalFlagApprovedOtherTenantIds"/>) or the gate's condition no
+    /// longer holds. Directory ids only (D15).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagOtherTenantsUnderReview")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagOtherTenantsUnderReview { get; set; }
+
+    /// <summary>
+    /// P2 B (H11b), stamps not proven fresh: the home directory ids (GUID "D") an operator approved in this run by
+    /// advancing <c>h11b-other-tenant-guests-review</c> (only an advance of that gate, recorded on its
+    /// <see cref="GateEntry.AdvanceRequestedAt"/>, approves). H11b flags a guest of such a directory without asking
+    /// again; a guest of any other non-customer directory stops the run at the gate again. Kept across passes; null until
+    /// the first approval. Directory ids only (D15).
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalFlagApprovedOtherTenantIds")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H11b)]
+    public IList<string>? ExternalFlagApprovedOtherTenantIds { get; set; }
+
+    /// <summary>
+    /// P2 (H7b, S30): the id (GUID "D") of the External Collaborators business unit H7b CREATED in this run. A resume after
+    /// a partial write finishes that unit (removes the roles Dataverse gave its new default team) instead of quarantining
+    /// it; a unit H7b did not create keeps the quarantine. Null when this run created none.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalCollaboratorsCreatedUnitId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7b)]
+    public string? ExternalCollaboratorsCreatedUnitId { get; set; }
+
+    /// <summary>
+    /// P2 (H7b, S30): the id (GUID "D") of the External Collaborator role H7b CREATED in this run. A resume after a partial
+    /// write finishes that role (adds the missing declared privileges, removes the injected extras) instead of quarantining
+    /// it; a role H7b did not create keeps the quarantine. Null when this run created none.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (same discipline as <see cref="ProvisionedUsers"/>).</remarks>
+    [JsonPropertyName("externalCollaboratorsCreatedRoleId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H7b)]
+    public string? ExternalCollaboratorsCreatedRoleId { get; set; }
+
+    /// <summary>
     /// The stamp's own BFF base URL — the production slot H9 deployed to and health-probed
     /// (<c>https://{appServiceName}.azurewebsites.net</c>, no <c>/api</c> suffix). Task 245b: H7 writes it
     /// as <c>sprk_BffApiBaseUrl</c>, H13 probes it.
@@ -514,4 +589,27 @@ public sealed class InterStepState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [ProducedBy(HandlerIds.H9)]
     public string? BffBuildId { get; set; }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the commit the deployed BFF build was made from — the CI artifact manifest's <c>sha</c>
+    /// (publish-bff-artifact.yml SOURCE_SHA). Written by H9 with <see cref="BffBuildId"/>; H11c requires it.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (P3, 2026-12-10).</remarks>
+    [JsonPropertyName("bffSourceSha")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H9)]
+    public string? BffSourceSha { get; set; }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the deployed build's manifest <c>requiredAncestors</c> map — name → { sha, isAncestor }, computed
+    /// by CI from config/bff-required-ancestors.json. Written by H9 on every successful deploy (null when the manifest has
+    /// no map: a build published before P3), so a later deploy never leaves an older build's map behind. H11c refuses at a
+    /// named manual gate unless the "placement-job-3786" entry is present, matches the file's sha and is an ancestor.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (P3, 2026-12-10).</remarks>
+    [JsonPropertyName("bffRequiredAncestors")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [Newtonsoft.Json.JsonConverter(typeof(NewtonsoftVerbatimKeysDictionaryConverter<BffRequiredAncestor>), false, true)] // names verbatim (task 165); null stays null
+    [ProducedBy(HandlerIds.H9)]
+    public IDictionary<string, BffRequiredAncestor>? BffRequiredAncestors { get; set; }
 }

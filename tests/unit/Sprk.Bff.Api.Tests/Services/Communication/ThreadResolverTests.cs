@@ -3064,4 +3064,59 @@ public class ThreadResolverTests
         await act.Should().NotThrowAsync();
         outcome.Should().Be(ThreadOwnerReconcileOutcome.Failed);
     }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-10): with no channel key, the Message strategy CREATES only when the caller asks
+    /// (<see cref="ThreadResolutionRequest.CreateWhenNoChannelKey"/>: an unfiled send not routed to a pair); otherwise it SKIPS to the
+    /// fallback ladder (a message filed under a record joins that record's default thread). It reads nothing either way.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MessagingStrategy_WithNoChannelKey_CreatesOnlyWhenAsked_AndReadsNothing(bool createWhenNoChannelKey)
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var strategy = new MessagingThreadKeyStrategy(entities.Object);
+
+        var resolution = await strategy.ResolveAsync(
+            Request(CommunicationType.Message, acsThreadId: null) with { CreateWhenNoChannelKey = createWhenNoChannelKey },
+            CancellationToken.None);
+
+        resolution.Should().Be(createWhenNoChannelKey ? ThreadKeyResolution.CreateNew : ThreadKeyResolution.Skip);
+        entities.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11; uac-r2 F2): a Direct thread created for a named owner is owned by that systemuser, so the Direct
+    /// grant (owner + shares) reaches the sender; with no owner named it keeps its creator, as before. A record thread is never
+    /// given the named owner: its record's team owns it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveAndAssignThreadAsync_DirectCreate_IsOwnedByTheNamedSystemUser_OnlyWhenOneIsNamed(bool ownerNamed)
+    {
+        var sender = Guid.NewGuid();
+        var request = Request(CommunicationType.Message, subject: null) with
+        {
+            DirectThreadOwnerSystemUserId = ownerNamed ? sender : null,
+        };
+        SetupRegardingRead(request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
+        SetupThreadCreateCapture(out var created);
+        var sut = CreateSut(new StubThreadKeyStrategy(CommunicationType.Message, ThreadKeyResolution.CreateNew));
+
+        await sut.ResolveAndAssignThreadAsync(request, CancellationToken.None);
+
+        var owner = created.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid");
+        if (ownerNamed)
+        {
+            owner.Should().NotBeNull();
+            owner!.LogicalName.Should().Be("systemuser");
+            owner.Id.Should().Be(sender);
+        }
+        else
+        {
+            owner.Should().BeNull("a Direct thread created with no named owner keeps its creator");
+        }
+    }
 }

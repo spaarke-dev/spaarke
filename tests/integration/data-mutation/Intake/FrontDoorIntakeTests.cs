@@ -206,6 +206,37 @@ public sealed class FrontDoorIntakeTests
     }
 
     [Fact]
+    public async Task Submit_TheSendFailsAndTheHoldsClaimIsRefusedOnTheRowVersionAlone_ReReadsOnceAndHoldsTheRun()
+    {
+        // The hold's claim is refused because another writer bumped the row (a concurrent submit whose own hold write failed and whose
+        // release succeeded), not because a delivery took the run: nobody claimed it, and it was never sent. Answering "accounted for"
+        // without holding it would leave a Pending, unsent, unheld run the admin re-drive cannot take. The hold re-reads once and retries.
+        var bed = Bed();
+        var reads = 0;
+        SendFails(bed, () => bed.Dataverse.RunReadGate = () =>
+        {
+            if (Interlocked.Increment(ref reads) == 1)
+            {
+                var row = bed.Dataverse.Get(IntakeRunStore.RunEntity, RunId);
+                var state = IntakeRunState.Parse(row.GetAttributeValue<string>(IntakeRunStore.RunState));
+                state.Markers["concurrent-writer"] = "concurrent-writer";
+                row[IntakeRunStore.RunState] = state.Serialize();
+                bed.Dataverse.Seed(row);
+            }
+
+            return Task.CompletedTask;
+        });
+
+        var result = await Submit(bed, [First]);
+
+        result.Should().Be(FrontDoorSubmitResult.Accepted(RunId));
+        var run = bed.Run(RunId);
+        run.State.Held!.Code.Should().Be(IntakeRunCodes.EnqueueFailed, "the refusal was a version conflict, so the hold was retried on the fresh row");
+        run.State.Claim.Should().BeNull("the hold releases the claim it took");
+        bed.Enqueued.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Submit_TheSendAndEveryRunWriteFail_IsUnavailable_AndTheNextSubmitSendsTheRun()
     {
         // 021a review: the hold could not even take its claim, so nothing accounts for the run. The submit must not answer 202 for it:

@@ -18,7 +18,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// open form, so both are lightweight by construction — projected columns, paged, NO ACS call (Dataverse is the
 /// record), and bounded to a FIXED number of impersonated queries per read regardless of message count (NFR-07 —
 /// no per-row fan-out). Thread-read issues at most three O(1) queries: the message page, one bulk attachment query
-/// for the visible page, and (R3 task 002 / FR-18) one thread-name projection for the inline label.
+/// for the visible page, and (R3 task 002 / FR-18) one thread-name projection for the inline label. For a caller who is
+/// not an internal systemuser, one batched document narrowing over the page's attachment refs is added (r4, uac-r2 gate F1).
 ///
 /// <para><b>Access model (owner decision 2026-07-16, <c>notes/access-model-decision.md</c>):</b> record-level read
 /// access is Dataverse's job — every read issues the <c>sprk_communication</c> query IMPERSONATED
@@ -154,8 +155,6 @@ public sealed class CommunicationThreadReadService
     private const string CreatedByAccessModeColumn = "accessmode";
     private const string CreatedByExpand =
         "$expand=" + CreatedByNavigation + "(" + "$select=" + CreatedByApplicationIdColumn + "," + CreatedByAccessModeColumn + ")";
-    private const int AccessModeSupportUser = 3;
-    private const int AccessModeNonInteractive = 4;
 
     // sprk_communicationattachment columns (pre-existing intersection, task 070).
     private const string AttachmentPkField = "sprk_communicationattachmentid";
@@ -209,6 +208,7 @@ public sealed class CommunicationThreadReadService
     private readonly ILogger<CommunicationThreadReadService> _logger;
     private readonly Spaarke.Dataverse.IGenericEntityService? _entities;
     private readonly Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? _recordShares;
+    private readonly ThreadAttachmentReadNarrowing? _attachmentNarrowing;
 
     public CommunicationThreadReadService(
         IImpersonatedCommunicationQuery query,
@@ -218,8 +218,14 @@ public sealed class CommunicationThreadReadService
         ILogger<CommunicationThreadReadService> logger,
         IAppOnlyCommunicationQuery? appOnlyQuery = null,
         Spaarke.Dataverse.IGenericEntityService? entities = null,
-        Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares = null)
+        Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares = null,
+        ThreadAttachmentReadNarrowing? attachmentNarrowing = null)
     {
+        // uac-r2 access gate F1: THE document narrowing of an external caller's attachment refs (ThreadAttachmentReadNarrowing,
+        // the listed consumer of the narrowing seam; this service never holds the seam). Optional so the existing compositions
+        // and tests construct the service unchanged; absent, an external caller is shown no attachment ref (fail closed) and
+        // internal callers are unaffected. CommunicationModule registers it, so DI always supplies it.
+        _attachmentNarrowing = attachmentNarrowing;
         // fm task 055: the Direct-pair check of the Messages list (kind=direct). Optional so the existing compositions and
         // tests construct the service unchanged; the list refuses kind=direct (503) when either is absent, never a wider list.
         // CommunicationModule registers both, so DI always supplies them.
@@ -313,9 +319,10 @@ public sealed class CommunicationThreadReadService
             .Select(d => (Parsed: byId[d.Message.Id], d.Decision))
             .ToList();
 
-        // 3) Attachments — ONE bulk impersonated query for the visible page (no per-row fan-out).
+        // 3) Attachments — ONE bulk impersonated query for the visible page (no per-row fan-out); for an external caller, ONE
+        // batched document narrowing over the refs (uac-r2 access gate F1).
         var attachmentsByMessage = await LoadAttachmentsAsync(
-            visible.Select(v => v.Parsed.MessageId).ToList(), callerSystemUserId, ct);
+            visible.Select(v => v.Parsed.MessageId).ToList(), callerSystemUserId, isExternal, ct);
 
         // fm task 056: the records the visible messages are about, read AS THE CALLER (one batched read per table).
         var contextNames = await ReadPrivateContextNamesAsync(
@@ -1656,7 +1663,7 @@ public sealed class CommunicationThreadReadService
             visible = visible.Where(v => v.Parsed.MessageId != excluded).ToList();
 
         var attachmentsByMessage = await LoadAttachmentsAsync(
-            visible.Select(v => v.Parsed.MessageId).ToList(), callerSystemUserId, ct);
+            visible.Select(v => v.Parsed.MessageId).ToList(), callerSystemUserId, isExternal, ct);
 
         var messages = visible
             .Select(v => new VisibleMessage(v.Parsed.ThreadId, BuildDto(v.Parsed, v.Decision, attachmentsByMessage)))
@@ -1935,9 +1942,19 @@ public sealed class CommunicationThreadReadService
 
     // ── attachments (single bulk query per read) ────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The visible page's attachment refs, from ONE bulk impersonated query. For an EXTERNAL caller (the per-caller
+    /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/> bit, fail-closed external), a ref is kept only when its
+    /// <c>sprk_document</c> is Visible under THE external document narrowing (<see cref="ThreadAttachmentReadNarrowing"/>, ONE
+    /// batched decision for the page); every other ref — a hidden or undecidable document, no document, a narrowing that
+    /// faults — is OMITTED, not renamed, so neither the file name nor the existence of a hidden file is disclosed (uac-r2 access
+    /// gate F1: the link row's <c>sprk_name</c> is the real file name, readable by every reader of the message). The message
+    /// itself is still returned. Internal callers: unchanged, and nothing more is read.
+    /// </summary>
     private async Task<IReadOnlyDictionary<Guid, IReadOnlyList<ThreadAttachmentRef>>> LoadAttachmentsAsync(
         IReadOnlyList<Guid> messageIds,
         Guid callerSystemUserId,
+        bool isExternal,
         CancellationToken ct)
     {
         if (messageIds.Count == 0)
@@ -1953,21 +1970,38 @@ public sealed class CommunicationThreadReadService
 
         var rows = await _query.QueryAsync(CommunicationAttachmentSet, odata, callerSystemUserId, ct);
 
-        var map = new Dictionary<Guid, List<ThreadAttachmentRef>>();
+        var parsed = new List<(Guid MessageId, ThreadAttachmentRef Reference)>();
         foreach (var row in rows)
         {
             var messageId = TryGuid(row, AttachmentCommunicationValue);
             if (messageId is null)
                 continue;
 
-            var reference = new ThreadAttachmentRef(
+            parsed.Add((messageId.Value, new ThreadAttachmentRef(
                 CommunicationAttachmentId: TryGuid(row, AttachmentPkField) ?? Guid.Empty,
                 DocumentId: TryGuid(row, AttachmentDocumentValue),
                 FileName: TryString(row, AttachmentNameField),
-                AttachmentType: TryInt(row, AttachmentTypeField));
+                AttachmentType: TryInt(row, AttachmentTypeField))));
+        }
 
-            if (!map.TryGetValue(messageId.Value, out var list))
-                map[messageId.Value] = list = new List<ThreadAttachmentRef>();
+        // uac-r2 access gate F1: an external caller sees a ref only when its document is Visible (one decision per read). A ref
+        // that is hidden, undecidable or has no document is omitted (fail closed); a narrowing that is not composed shows none.
+        if (isExternal && parsed.Count > 0)
+        {
+            var documentIds = parsed.Select(p => p.Reference.DocumentId).OfType<Guid>().Distinct().ToList();
+            var externallyVisible = _attachmentNarrowing is null
+                ? new HashSet<Guid>()
+                : await _attachmentNarrowing.VisibleDocumentIdsAsync(documentIds, ct);
+            parsed = parsed
+                .Where(p => p.Reference.DocumentId is { } documentId && externallyVisible.Contains(documentId))
+                .ToList();
+        }
+
+        var map = new Dictionary<Guid, List<ThreadAttachmentRef>>();
+        foreach (var (messageId, reference) in parsed)
+        {
+            if (!map.TryGetValue(messageId, out var list))
+                map[messageId] = list = new List<ThreadAttachmentRef>();
             list.Add(reference);
         }
 
@@ -2276,10 +2310,12 @@ public sealed class CommunicationThreadReadService
             return false;
         if (!createdBy.TryGetProperty(CreatedByApplicationIdColumn, out var applicationId) || applicationId.ValueKind != JsonValueKind.Null)
             return false;
+        // The rule itself (no applicationid, accessmode not 3 / 4) is Spaarke.Dataverse's one definition, shared with document search's
+        // "Modified by"; this method only parses the Web API shape into it.
         return createdBy.TryGetProperty(CreatedByAccessModeColumn, out var accessMode)
             && accessMode.ValueKind == JsonValueKind.Number
             && accessMode.TryGetInt32(out var mode)
-            && mode is not (AccessModeSupportUser or AccessModeNonInteractive);
+            && Spaarke.Dataverse.SystemUserPerson.IsPerson(hasApplicationId: false, mode);
     }
 
     private sealed class ParsedMessage

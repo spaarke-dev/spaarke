@@ -3,7 +3,7 @@
  *
  * spaarke-intake-pipeline-r1 task 022 (FR-14): the Console's call to `POST /api/intake/requests`, which turns
  * ONE file the user uploaded into their chat session into one `sprk_servicerequest` and one intake run, once
- * per `Idempotency-Key`.
+ * per `X-Idempotency-Key`.
  *
  * - One key per click. The caller (`SubmitAsRequestAction`) mints it with {@link newIdempotencyKey} when the user
  *   presses Submit and passes the SAME key again when it retries that click after a transient failure
@@ -24,7 +24,7 @@ import { buildBffApiUrl, isApiError, problemOf, type AuthenticatedFetchFn } from
 export const INTAKE_SUBMIT_PATH = '/api/intake/requests';
 
 /** The header that names one click. */
-export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+export const IDEMPOTENCY_HEADER = 'X-Idempotency-Key';
 
 /** `sprk_servicerequest.sprk_requesttype` value of NDA review — the only type the Console door accepts besides "none". */
 export const NDA_REQUEST_TYPE = 100000000;
@@ -40,7 +40,14 @@ export const INTAKE_ERROR = {
   containerRefused: 'INTAKE_CONTAINER_REFUSED',
   ownerUnresolved: 'INTAKE_OWNER_UNRESOLVED',
   unavailable: 'INTAKE_UNAVAILABLE',
+  /** 400: the chosen request type cannot review the file's format (NDA review: Word .docx only). Nothing was created. */
+  notReviewable: 'INTAKE_NOT_REVIEWABLE',
 } as const;
+
+/** True when the file can be submitted for NDA review: the NDA harness reviews Word (.docx) files only (the BFF's same rule). */
+export function isNdaReviewableFileName(fileName: string): boolean {
+  return /\.docx$/i.test(fileName);
+}
 
 export interface IntakeSubmitArgs {
   readonly authenticatedFetch: AuthenticatedFetchFn;

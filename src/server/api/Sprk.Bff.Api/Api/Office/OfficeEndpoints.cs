@@ -359,7 +359,7 @@ public static class OfficeEndpoints
                     response.Error, userId, context, authorizationService, logger, cancellationToken);
 
                 // Map service errors to ProblemDetails
-                return MapSaveErrorToProblem(error, traceId);
+                return MapSaveErrorToProblem(error, traceId, request.TargetEntity?.EntityType);
             }
         }
         catch (Exception ex)
@@ -811,7 +811,12 @@ public static class OfficeEndpoints
     /// <summary>
     /// Maps a SaveError to an appropriate ProblemDetails response.
     /// </summary>
-    internal static IResult MapSaveErrorToProblem(SaveError? error, string correlationId)
+    /// <param name="targetEntityType">
+    /// Task 155b-2: the request's pick type as the request named it. An OFFICE_009 refusal whose <see cref="SaveError.Details"/> is
+    /// <see cref="EntityAccessFilter.InsufficientRightsReasonCode"/> answers the filter's own 403 naming this type — never a record
+    /// of the communication's filing the caller may not read.
+    /// </param>
+    internal static IResult MapSaveErrorToProblem(SaveError? error, string correlationId, string? targetEntityType = null)
     {
         if (error is null)
         {
@@ -823,6 +828,12 @@ public static class OfficeEndpoints
                 {
                     ["correlationId"] = correlationId
                 });
+        }
+
+        if (error.Code == "OFFICE_009"
+            && string.Equals(error.Details, EntityAccessFilter.InsufficientRightsReasonCode, StringComparison.Ordinal))
+        {
+            return EntityAccessFilter.InsufficientRightsProblem(targetEntityType, correlationId);
         }
 
         // Map known error codes to appropriate ProblemDetails responses

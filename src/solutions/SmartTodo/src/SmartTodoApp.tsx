@@ -37,7 +37,14 @@
 
 import * as React from "react";
 import { makeStyles, tokens } from "@fluentui/react-components";
-import { CreateTodoWizard, createXrmEmailComposeHandlers, thinScrollbarDescendantStyle } from "@spaarke/ui-components";
+import {
+  CreateTodoWizard,
+  createXrmEmailComposeHandlers,
+  thinScrollbarDescendantStyle,
+  getWebApi,
+  getUserId,
+  getSpeContainerIdFromBusinessUnit,
+} from "@spaarke/ui-components";
 import type { Orientation, ToolbarAction } from "@spaarke/ui-components";
 import {
   createXrmDataService,
@@ -49,7 +56,7 @@ import {
   Mail20Regular,
   Pin20Regular,
 } from "@fluentui/react-icons";
-import { resolveRuntimeConfig, initAuth, authenticatedFetch } from "@spaarke/auth";
+import { ensureAuthFromRuntimeConfig, authenticatedFetch } from "@spaarke/auth";
 // #2907 — the board is the shared `SmartToDo` (compact cards, page-owned chrome); the page's fork is gone.
 import { Header, SmartToDo, useCurrentContactId } from "@spaarke/smart-todo-components";
 import { useSmartTodoBridge } from "./hooks/useSmartTodoBridge";
@@ -66,7 +73,6 @@ import { useSmartTodoBridge } from "./hooks/useSmartTodoBridge";
 // props.
 import { createToolbarActions, OPEN_TODOS_EVENT } from "./components/Toolbar";
 import type { ITodoActionWebApi, OpenTodosEventDetail } from "./components/Toolbar";
-import { getWebApi, getUserId, getSpeContainerIdFromBusinessUnit } from "./services/xrmProvider";
 import { useLaunchContext } from "./hooks/useLaunchContext";
 import { launchNewTaskCreateForm } from "./services/newTaskLauncher";
 import { launchOpenTodoForm } from "./services/openTodoLauncher";
@@ -559,7 +565,7 @@ function SmartTodoLayout(): React.ReactElement {
 //   • Outlook "Create To Do"     → initialRegarding = sprk_communication triple
 //
 // Auth: the wizard's `authenticatedFetch` + `bffBaseUrl` come from `@spaarke/auth`
-// via `initAuth`. The auth init runs lazily — only when a launch context is
+// via `ensureAuthFromRuntimeConfig`. The auth init runs lazily — only when a launch context is
 // present — so normal kanban loads don't pay the MSAL bootstrap cost.
 //
 // See: projects/smart-todo-decoupling-r3/notes/createtodo-launch-contract.md
@@ -586,16 +592,9 @@ function LaunchCreateTodoWizardHost(): React.ReactElement | null {
     let cancelled = false;
     void (async () => {
       try {
-        const config = await resolveRuntimeConfig();
-        await initAuth({
-          clientId: config.msalClientId,
-          bffBaseUrl: config.bffBaseUrl,
-          bffApiScope: config.bffOAuthScope,
-          tenantId: config.tenantId || undefined,
-          proactiveRefresh: true,
-        });
+        const url = await ensureAuthFromRuntimeConfig();
         if (!cancelled) {
-          setBffBaseUrl(config.bffBaseUrl);
+          setBffBaseUrl(url);
           setIsAuthReady(true);
         }
       } catch (err) {

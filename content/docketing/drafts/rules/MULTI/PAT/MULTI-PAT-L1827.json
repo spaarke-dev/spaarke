@@ -1,0 +1,114 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-PAT-L1827",
+  "version": 1,
+  "title": "File Translation of National Application (migrated legacy rule 1827)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1827],
+  "migrationConfidence": "low",
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": [
+      "AO",
+      "AT",
+      "BB",
+      "BR",
+      "BZ",
+      "CH",
+      "DE",
+      "DM",
+      "ES",
+      "GD",
+      "GH",
+      "KH",
+      "KN",
+      "LC",
+      "LK",
+      "MW",
+      "MY",
+      "NA",
+      "NI",
+      "OA",
+      "PE",
+      "RS",
+      "SG",
+      "ST",
+      "TN",
+      "TR",
+      "US",
+      "ZM"
+    ],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["US-PAT-NS", "XX-PAT-NP", "XX-PAT-REGPCT"]
+      },
+      {
+        "attr": "asset.parent.officeSt3Code",
+        "test": "in",
+        "values": ["WO"]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["US-PAT-NS", "XX-PAT-NP", "XX-PAT-REGPCT"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-PAT-L1827",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_APPLICATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P2Y6M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -2,9 +2,9 @@
 // Production publisher that sends MembershipChangedEvent payloads to the
 // Service Bus topic configured by MembershipEventPublisherOptions. Wraps
 // the existing singleton ServiceBusClient (registered by
-// JobProcessingModule) and creates a sender per-publish (Azure SDK best
-// practice — senders are cheap; the underlying connection is pooled by
-// the client). Fire-and-forget per spec FR-2P2.6 + Q2 — all transport /
+// JobProcessingModule) and sends through the shared per-topic sender of
+// ServiceBusSenderCache (a sender opens an AMQP link, ~300 ms on dev, so it
+// is created once and reused; the cache owns its lifetime). Fire-and-forget per spec FR-2P2.6 + Q2 — all transport /
 // serialization failures are caught + logged as structured warnings; the
 // task NEVER faults.
 //
@@ -17,6 +17,7 @@
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
+using Sprk.Bff.Api.Infrastructure.Auth;
 
 namespace Sprk.Bff.Api.Services.Ai.Membership.Events;
 
@@ -31,16 +32,22 @@ namespace Sprk.Bff.Api.Services.Ai.Membership.Events;
 /// </summary>
 public sealed class MembershipEventPublisher : IMembershipEventPublisher
 {
-    private readonly ServiceBusClient _serviceBusClient;
+    private readonly ServiceBusSenderCache _senderCache;
     private readonly ILogger<MembershipEventPublisher> _logger;
     private readonly string _topicName;
 
+    /// <param name="senderCache">
+    /// The shared sender cache (the container supplies it). Null builds a private cache over <paramref name="serviceBusClient"/>
+    /// (standalone construction in unit tests).
+    /// </param>
     public MembershipEventPublisher(
         ServiceBusClient serviceBusClient,
         IOptions<MembershipEventPublisherOptions> options,
-        ILogger<MembershipEventPublisher> logger)
+        ILogger<MembershipEventPublisher> logger,
+        ServiceBusSenderCache? senderCache = null)
     {
-        _serviceBusClient = serviceBusClient ?? throw new ArgumentNullException(nameof(serviceBusClient));
+        ArgumentNullException.ThrowIfNull(serviceBusClient);
+        _senderCache = senderCache ?? new ServiceBusSenderCache(serviceBusClient);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
         var opts = options?.Value ?? throw new ArgumentNullException(nameof(options));
@@ -77,10 +84,10 @@ public sealed class MembershipEventPublisher : IMembershipEventPublisher
             return;
         }
 
-        ServiceBusSender? sender = null;
         try
         {
-            sender = _serviceBusClient.CreateSender(_topicName);
+            // The shared per-topic sender: the cache owns its lifetime, so it is not disposed here.
+            var sender = _senderCache.Get(_topicName);
 
             var body = JsonSerializer.Serialize(evt, MembershipChangedEvent.SerializerOptions);
             var message = new ServiceBusMessage(body)
@@ -120,20 +127,6 @@ public sealed class MembershipEventPublisher : IMembershipEventPublisher
                 "Recon job will reconcile.",
                 _topicName, evt.EntityLogicalName, evt.EntityRecordId, evt.PersonId,
                 evt.SourceField, evt.MutationType, evt.CorrelationId);
-        }
-        finally
-        {
-            if (sender is not null)
-            {
-                try
-                {
-                    await sender.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Sender dispose failed (non-fatal)");
-                }
-            }
         }
     }
 }

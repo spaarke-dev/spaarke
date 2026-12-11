@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "FR-PAT",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of FR; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "FR-PAT-0001",
+      "source": "OFFICE_FR",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "1139A",
+      "scope": {
+        "offices": [
+          "FR"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_RECEIPT_OF_OBSERVATIONS_BY_THIRD_PARTIES_UNDER_RULE_115_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        2877
+      ]
+    }
+  ]
+}

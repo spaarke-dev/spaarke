@@ -1,43 +1,46 @@
 # Current Task — spaarke-mda-darkmode-theme-r3
 
-## Status: 045 in progress; deploys, smoke pass and Dark check done (2026-12-03)
+> State only. History: `notes/handoff-history/current-task-2026-12-08-before-051.md` (full log to 2026-12-08). Decisions: `notes/decisions.md`. Standing rules: project `CLAUDE.md`. The owner uses Remote Control: end each turn with the question and its choices in plain text.
 
-## Active
-- 045: every batch is on dev and byte-checked; log in `notes/rebuild-list.md` "Deploy log".
-  - Smoke pass part 1 (surfaces load, 2026-12-01) and part 2 (Dark Mode Compliance, 2026-12-03, owner go): both PASS. Results in rebuild-list section 9.
-  - Daily Briefing "Sign-in required": fixed by #3506 (#3491), live on dev since 2026-12-02 06:11Z, page loads (2026-12-03). Closed.
-  - UpdateRelatedButton: pack step added (#3569), 1.0.2 imported to dev 2026-12-02 23:11Z.
-  - Filed in passing: #3486, #3487, #3489, #3585 (SemanticSearch filter row clips labels).
-  - **Next action**: owner decides the held items below; then close 045 (TASK-INDEX, POML `completed`, drift check, board 21).
-- Held in 045, owner to decide (rebuild-list section 10): office-addins, external-spa, `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs.
-- uac-r2 holds its SemanticSearch and upload-wizard deploys until master carries 1.1.96 (our PR); it deploys only the BFF.
-- Waiting on the owner: spikes 003/004 (unblock 040/041, 051, 060-065). 051 also needs the "Enforced by" rows citing the 050 rule ids.
-- intake-pipeline-r1 task 018 modal review sent (decisions.md 2026-11-30): RecordDecisions goes on task 061's inventory; the PR merging second deletes the DecisionItemWizard line from `scripts/quality/theme-guards.baseline.txt`.
-- #3461 (hide-until-hover scrollbar) is on master and merged here; its ThreadList, PdfHighlightViewer and InvoiceSubmissionWizard baseline lines are already removed (`9689a36915`).
-## Worktree / branch: `C:\code_files\spaarke-wt-spaarke-mda-darkmode-theme-r3` · `work/spaarke-mda-darkmode-theme-r3` (no PR yet)
+## Quick Recovery
 
-## State
-- 34 POMLs. Project #3375 (Epic #1299). 20 done (014 added 2026-11-30 from an owner report), 1 cancelled (064). Board Tasks Completed kept in step.
-- Wave 1: 001 `c46d3d635e`, 002 `c4dd93ee5b`, 010 `81aecc3926`, 011 `3f87af404c`, 012 `0a3a538fdf`, 013 `7703b966cc`.
-- Wave 2: 052 `9465ceeb8b`, 024 `a59fcaf32b`, 020 `a3ae4c8a43`, 033 `0ba54cb54f`.
-- Wave 3: 031 `57dbfe9135`, 030 `0ca86f25fb`, 032 `c46599aa5d`, 021 `d170bb802b`.
-- Serial: 022 `0b7a1fd14a`, 023 `64decb0ef9`, 025 `0cf90990c5`, 042 `a56769d10a` (023: detectors deleted, storage guarded, ribbon storage guarded). ThemeEnforcer retirement filed as DI-004 / #3418 (after 041 + 046). Task 046 must confirm live: comma `flags` separator, `/main.aspx` top path.
-- 042 also rebuilds `sprk_communicationspage`, `sprk_invoicespage`, `sprk_kpiassessmentspage` at deploy (shared `DataGridPageShell`). Task 046 must diff the live sitemap against `notes/custom-page-list.md`.
-- 014 (email bodies readable in dark mode) `ac8bfe212d`: 045 also rebuilds EmailPage, CommunicationReconciliation, SpaarkeAi, LegalWorkspace, sprk_communicationconversationpage and the CommunicationTimeline, CommunicationTimelineRegarding and CommunicationConversationPanel PCFs (list in `notes/task-014-notes.md`). Board Task Count field still says 33: fix to 34.
-- Dev carries the 045 deploys; batches C, A1, A2, A3, B were built from merge `276df22730`, the last two items from `9689a36915`.
-- 020 and 024 must merge in the same PR (ADR-006 revision 2.2 carries the theme-menu allowance).
-- 020 changed one ebilling-r1 test (Worklist invoice review: dark URL flag with nothing stored now expects light). Tell ebilling-r1 in the PR.
-- 021 fixed the preference table name everywhere (real table `sprk_userpreferences`, set `sprk_userpreferenceses`); #684 commented, the PR closes it. Decision: `decisions.md#pref-table`.
-- After merge: close #3378 (031). DI-003 #3401 (spike page) stays open.
-- `.claude/constraints/theme-consistency.md` still describes the old cascade: task 051 owns it. Task 050's guard: exclude `src/accelerators/` (review_visuals.py is a Python report, out of FR-15 scope) and list #3401 as a known remainder.
+| Field | Value |
+|---|---|
+| **Worktree / branch** | `C:code_filesspaarke-wt-spaarke-mda-darkmode-theme-r3`, `work/spaarke-mda-darkmode-theme-r3`. Master merged in at 2c72bfa2f9 (2026-12-10). Commits after that are NOT pushed. |
+| **Task** | No task in progress. 046 ✅ closed 2026-12-10 (`notes/verification-phase-1-4.md`). Open: 045 (held items, owner decisions) and 090 wrap-up. |
+| **Owner questions** | Fix the 8 out-of-scope theme docs (list in notes/task-051-notes.md)? Remove unused spaarkeLight/spaarkeDark in UIC/theme/brand.ts? Document Upload in-app renderer (not proven by spike A; design decision)? |
+| **Next action** | PR #4084 open (D-046 work + CommunicationConversationPanel 1.18.16, which is on dev). Waiting for the owner to say whether to merge it when green. Then 090 wrap-up (test-diet) once the 045 held items are decided. |
+| **CI hand-off** | PR #3936 (field-mapping-r1, CI for our Pester suites) fails on Linux: sparse checkout lacks SpaarkeMaster + ribbon-review paths; our test line 1844 needs `(?s)` regex. Sent to field-mapping-r1 2026-12-08 ~14:00Z, asked it to fold both into #3936; else open a one-line PR from `C:\code_files\spaarke-wt-r3-console-pr`. |
+| **Open PR** | none. #3967 merged 2026-12-09 18:30Z (b186641ada); master merged back into this branch. |
+| **Peers** | uac-r2 asked (2026-12-08) to resend a 065 question this session never sent; replied: no open request, 065 not started, will send one request on the owner's go. |
+| **Board** | Project #3375, Tasks Completed 33 / Task Count 36 (064 cancelled). |
+
+## Done recently
+- 046 ✅ 2026-12-10: all SC rows PASS. D-046-1 (PCF portals had no color-scheme) fixed with a static class from `getColorSchemeClassName()` on every PCF FluentProvider, guard rule 9 `pcf-color-scheme`. 18 PCFs + 2 review-fix rebuilds imported on dev and confirmed; live recheck PASS in Dark and Light; C21 To Do save PASS (TEST record kept). CommunicationConversationPanel 1.18.16 (after #4010) is on dev and checked live too.14 carries messaging-communication-app-r4 work not on master) — give it the class when that branch merges and redeploys. Found in passing: DI-007 #4053, DI-008 #4059 (uac-r2 TrackingFieldTrio `sprk_issecure` read on To Do).
+- 041 ✅ closed 2026-12-08 (criteria table at the end of `notes/deploy-041-theme-ribbon.md`). RibbonDiff re-export merged as #3920 (94a9f81cb2); Console + dialog resume merged as #3867 (0845921740). provisioning-r1 builds SpaarkeMaster 1.3.8.0 on the owner's go.
+- field-mapping-r1 PR #3936 adds Set-ThemeSwitchRibbon.Tests.ps1 and Publish-SolutionComponents.Tests.ps1 to CI (owner-teams-script-tests, Pester 5.7.1). If either fails only on Linux, it is ours: fix and tell field-mapping-r1.
+
+## Open tasks
+- 045 🔄: every batch on dev; waits on owner decisions for held items (rebuild-list section 10: office-addins, external-spa, `sprk_recordprocedures`, `sprk_invoicefiles`, the three event dialogs).
+- Not checked live by 046 (not criteria): `flags` comma-joining with another flag (unit-tested in `buildMdaThemeUrl`), and a diff of the live sitemap against `notes/custom-page-list.md`.
+- 090 wrap-up (test-diet gate).
 
 ## Open owner questions
-- Home-grid "New" (063) and host choice (spike A). Spikes 003 and 004 need the owner present for dev writes.
+- Show Chart on Matter lists: set sprk_matter CanCreateCharts back to true (needs go), or drop Matter charts from the app.
+- Navigator on Event, Document, To Do, Communication.
+- Document form double Refresh (#3644).
+- Report Card list: Refresh before Show Chart.
+- Theme switch reloads the page: warn about unsaved edits?
+- 045 held items (above). 063 Home-grid "New".
+
+## Clean-up after the open tasks
+- Delete duplicate ribbon files (MatterRibbons/customizations.xml, DocumentRibbons SendToIndex dupes, spaarke_containers AddMultiple CustomAction) after checking referencing scripts.
+- Close #3641, #3642, #3644 when their rows are settled. ThemeEnforcer retirement DI-004 / #3418 (046 is done: now unblocked).
+- Remove `C:\code_files\spaarke-wt-r3-console-pr` (Remove-WorktreeSafe.ps1) and `C:\code_files\spaarke-wt-fix-publish-app-ribbon`.
+- Undecided: commit `notes/spikes/spike-a/host/package-lock.json` (~434 KB)?
 
 ## Gotchas
-- A fresh worktree needs `npm install --legacy-peer-deps --no-audit --no-fund` in each PCF / code page before its build (SemanticSearchControl, LegalWorkspace, the Communication PCFs, Spaarke.Visuals…). Restore the lock files the installs rewrite. A PCF build without its node_modules fails in ESLint on unrelated lines.
-- Build `Spaarke.Auth` before the UIC build. VisualHost builds against the UIC: don't build it while the UIC is rebuilding.
-- `sprk_spaarkefulllogoSVG` is grey in source; the black logo already exists (C05).
-- Use a Python file in the scratchpad for bulk edits; many source files are CRLF, so normalise line endings in replacements.
-- The dev Console Quick Start has no Create Event; Console wizard palette checks can use any in-app wizard (same provider).
-- jsdom cannot resolve CSS variables: assert token colours on the style object, not on computed style.
+- A fresh worktree commit needs `export PATH="/c/code_files/spaarke/node_modules/.bin:$PATH"` (lint-staged needs prettier).
+- `grep -r` under `notes/` is slow (spike node_modules): use `git grep`.
+- Pester: ThemeSwitch/Publish/NativeCreate suites need 5.7.1; SpaarkePackageScope needs 3.4.0.
+- Fresh worktree builds: `npm install --legacy-peer-deps --no-audit --no-fund` per PCF/code page; build `Spaarke.Auth` before the UIC.

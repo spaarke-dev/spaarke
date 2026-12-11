@@ -6,11 +6,11 @@ metadata:
   category: productivity
   icon: Settings
   publisher: Spaarke
-  version: 0.1.3-mvp
+  version: "{{version}}"
   homepage: https://spaarke.com
 ---
 
-# Accelerator setup (Spaarke, lite MVP)
+# Accelerator setup (Spaarke)
 
 Goal: after this, "review this NDA" asks at most one question. Keep it short: each step is one
 question card (at most 7 options, always Skip and free text). Never send mail; never overwrite a
@@ -23,8 +23,7 @@ asks only the house-positions question (step 2) and rewrites only that section o
 ## 0. Welcome
 
 Say in three lines what the accelerator does (packaged NDA redlines against your playbook) and
-what it does not (it is not legal advice; for a quick edit inside an open Word document use the
-Word legal plugin). Offer **Quick** (defaults, ~3 min) or **Full** (~10 min).
+what it does not (for a quick edit inside an open Word document use the Word legal plugin). Offer **Quick** (defaults, ~3 min) or **Full** (~10 min).
 
 ## 1. Check the environment
 
@@ -49,7 +48,8 @@ Quick writes `(none) [DEFAULT]`. Step 4 checks them.
 ## 3. Playbook
 
 Offer:
-(a) **Spaarke baseline** (test positions, not attorney-approved; say so);
+(a) **Spaarke baseline** (the Spaarke NDA positions for the role under review, mutual, receiving or
+disclosing; not tailored to the firm);
 (b) **Use my own**: the user attaches a Markdown playbook; validate it with
 `python scripts/playbook_parse.py <file> --topics references/topics.json` and show errors
 verbatim if any; save it to `Documents/Cowork/Playbooks/NDA/Playbook master/`;

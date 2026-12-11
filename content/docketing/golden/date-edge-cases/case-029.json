@@ -1,0 +1,203 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-029",
+  "title": "Trademark: US Section 8 window between the 5th and 6th year plus grace; 10-year renewal cycles from registration",
+  "category": "extensions-grace-remedies",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "29"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "registrationDate"
+    },
+    {
+      "op": "plus",
+      "period": "P10Y"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "registrationDate": "2017-07-11"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-07-11",
+    "rolled": "2027-07-12",
+    "rollReason": "Sunday"
+  },
+  "variants": [
+    {
+      "key": "renewal-window-opens",
+      "title": "Renewal window opens 1 year before the end of the 10-year period (roll none)",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "registrationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P9Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "expected": {
+        "computed": "2026-07-11",
+        "rolled": "2026-07-11",
+        "rollReason": "roll none"
+      }
+    },
+    {
+      "key": "renewal-grace",
+      "title": "Renewal grace ends 6 months after the 10-year date",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "registrationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P10Y"
+        },
+        {
+          "op": "graceAfter",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2028-01-11",
+        "rolled": "2028-01-11"
+      }
+    },
+    {
+      "key": "s8-window-opens",
+      "title": "Section 8 window opens at 5 years (roll none)",
+      "inputs": {
+        "dates": {
+          "registrationDate": "2021-05-04"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "registrationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "expected": {
+        "computed": "2026-05-04",
+        "rolled": "2026-05-04",
+        "rollReason": "roll none"
+      }
+    },
+    {
+      "key": "s8-deadline",
+      "title": "Section 8 deadline at 6 years",
+      "inputs": {
+        "dates": {
+          "registrationDate": "2021-05-04"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "registrationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-05-04",
+        "rolled": "2027-05-04"
+      }
+    },
+    {
+      "key": "s8-grace",
+      "title": "Section 8 grace ends 6 months after the 6th anniversary",
+      "inputs": {
+        "dates": {
+          "registrationDate": "2021-05-04"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "registrationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6Y"
+        },
+        {
+          "op": "graceAfter",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-11-04",
+        "rolled": "2027-11-04"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "15 U.S.C. 1058(a), (c); 15 U.S.C. 1059(a)",
+      "evidence": "K"
+    },
+    {
+      "kind": "regulation",
+      "citation": "37 CFR 2.160, 2.182, 2.196",
+      "evidence": "K"
+    },
+    {
+      "kind": "office-practice",
+      "citation": "TMEP 1604.04, 1606.03",
+      "evidence": "K"
+    }
+  ]
+}

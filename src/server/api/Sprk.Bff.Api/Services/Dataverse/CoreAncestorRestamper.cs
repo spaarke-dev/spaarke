@@ -191,6 +191,14 @@ public sealed class CoreAncestorRestamper
         _coreAncestors.DecideNewDocumentAccessPermissionAsync(entityLogicalName, fields, own, ct);
 
     /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 round 5a: the columns that exist on <paramref name="entityLogicalName"/> (the resolver's
+    /// cached probe), for the email-document create helper (<c>EmailDocumentFilingMirror.CreateFiling</c>), which the mirror
+    /// builds from this restamper and so asks the same column probe the unified create asks. A failure propagates (fail closed).
+    /// </summary>
+    internal Task<IReadOnlySet<string>> ProbeColumnsAsync(string entityLogicalName, CancellationToken ct = default) =>
+        _coreAncestors.ProbeColumnsAsync(entityLogicalName, ct);
+
+    /// <summary>
     /// Whether a write of <paramref name="writtenColumns"/> to <paramref name="entityLogicalName"/> can move a stamp — it
     /// changes what the record is filed under (a stamped child's source or pair) or its root (an intermediate with
     /// children). A caller that constructs its dependencies inline asks this first, so a write that cannot move a stamp

@@ -56,7 +56,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         WriteProfile("four-action commit WITH the request's owner lookups (D1)", w.Profile);
         (reads.SecureUnit, reads.SecureTeam, reads.DefaultTeam).Should().Be((1, 1, 1),
             $"R1, R2 and R4 once per request across four creates and their share syncs: {reads}");
-        reads.Total.Should().Be(99, "part C's 114 less the 11 repeated reads (D1), less the 4 repeated metadata reads (step 3½)");
+        reads.Total.Should().Be(96, "part C's 114 less the 11 repeated reads (D1), less the 4 repeated metadata reads (step 3½), less 3 (create-latency item 3: an organisation-owned target asks RetrievePrincipalAccess once per request)");
     }
 
     [Fact]
@@ -68,8 +68,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
         result.Status.Should().Be(DecisionCommitStatus.Recorded, result.Detail);
         var reads = ConfigurationReads.Of(w.Profile);
-        (reads.SecureUnit, reads.SecureTeam, reads.DefaultTeam, reads.Total).Should().Be((7, 3, 4, 110),
-            $"as part C measured (less step 3½'s 4 metadata repeats): R1 per create and per share sync, R2 per share sync, R4 per create: {reads}");
+        (reads.SecureUnit, reads.SecureTeam, reads.DefaultTeam, reads.Total).Should().Be((7, 3, 4, 107),
+            $"as part C measured (less step 3½'s 4 metadata repeats and create-latency item 3's 3 organisation-owned RetrievePrincipalAccess repeats): R1 per create and per share sync, R2 per share sync, R4 per create: {reads}");
     }
 
     [Fact]

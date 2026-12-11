@@ -746,7 +746,7 @@ public sealed class InvoiceAdjustmentService
 
         // Task 152 (FR-43): the adjustment line and the invoice's approved total changed, so the index document is rebuilt. The change is the
         // client's adjustment id: a repeat of the request reuses it (one re-index). Best effort; never fails the add.
-        await InvoiceIndexingJobHandler.TryEnqueueAsync(
+        await InvoiceChangeJobs.TryEnqueueAsync(
             _jobs, _logger, command.InvoiceId, $"a{command.AdjustmentId.ToString("N", CultureInfo.InvariantCulture)}").ConfigureAwait(false);
 
         var on = reviewedOnUtc is { } at ? new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)) : _time.GetUtcNow();
@@ -1036,7 +1036,7 @@ public sealed class InvoiceAdjustmentService
         }
 
         // Task 152 (FR-43): the removal changed the approved total; the change is the removed line's id (unique per adjustment line). Best effort.
-        await InvoiceIndexingJobHandler.TryEnqueueAsync(
+        await InvoiceChangeJobs.TryEnqueueAsync(
             _jobs, _logger, command.InvoiceId, $"r{command.LineId.ToString("N", CultureInfo.InvariantCulture)}").ConfigureAwait(false);
 
         // ── 095f-2b: ONE remove-adjustment record, after the deactivation and the totals; idempotent on remove-{lineId}. ──

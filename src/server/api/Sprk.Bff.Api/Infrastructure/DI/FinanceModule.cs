@@ -18,14 +18,21 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 
 public static class FinanceModule
 {
+    /// <summary>
+    /// True when the real <c>IInvoiceAi</c> is bound: the compound AI gate of <c>AnalysisServicesModule</c>
+    /// (<c>Analysis:Enabled</c>, default true, and <c>DocumentIntelligence:Enabled</c>). The invoice attachment classification job
+    /// (ebilling-r1 task 208) is registered only then. Not a new switch: the same two keys, read the same way.
+    /// </summary>
+    internal static bool RegistersInvoiceAttachmentClassification(IConfiguration configuration) =>
+        configuration.GetValue<bool>("DocumentIntelligence:Enabled") && configuration.GetValue<bool>("Analysis:Enabled", true);
+
     public static IServiceCollection AddFinanceModule(this IServiceCollection services, IConfiguration configuration)
     {
         // ============================================================================
         // Finance Intelligence Module Configuration (ADR-013: Extend BFF)
         // ============================================================================
         // Bind FinanceOptions from "Finance" configuration section
-        // Provides: ClassificationConfidenceThreshold, BudgetWarningPercentage,
-        //           VelocitySpikePct, FinanceSummaryCacheTtlMinutes
+        // Provides: FinanceSummaryCacheTtlMinutes (and the file store settings)
         // task 061 fail-fast sweep: canonical AddOptions chain with ValidateOnStart. No member is required (all have
         // safe defaults).
         // ebilling-r1 tasks 092 and 124 retired both eBilling SPE container keys (Finance:EbillingOutputContainerId and
@@ -317,14 +324,6 @@ public static class FinanceModule
         services.AddScoped<IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.InvoiceSubmissionRerunJobHandler>();
 
         // ============================================================================
-        // Signal Evaluation Service (threshold-based signal detection, no AI)
-        // ============================================================================
-        // Scoped: evaluates spend snapshots against configurable threshold rules
-        // Rules: BudgetExceeded (100%), BudgetWarning (configurable), VelocitySpike (configurable)
-        // Upserts sprk_spendsignal records via IDataverseService
-        services.AddScoped<ISignalEvaluationService, SignalEvaluationService>();
-
-        // ============================================================================
         // Invoice Review Service (human-in-the-loop confirmation workflow)
         // ============================================================================
         // Scoped: confirms a classified document as an invoice by creating its Internal submission through InvoiceSubmissionService
@@ -356,20 +355,18 @@ public static class FinanceModule
         }
 
         // ============================================================================
-        // Spend Snapshot Service (deterministic financial aggregation, no AI)
-        // ============================================================================
-        // Scoped: aggregates BillingEvents into SpendSnapshots per matter
-        // Computes: Monthly + ToDate periods, budget variance, MoM velocity
-        // Upserts sprk_spendsnapshot records via 5-field alternate key
-        services.AddScoped<ISpendSnapshotService, SpendSnapshotService>();
-
-        // ============================================================================
-        // Finance Summary Service (aggregates snapshots, signals, and invoices with caching)
+        // Finance Summary Service (counted spend, budget and recent invoices, with caching)
         // ============================================================================
         // Scoped: composes financial summary for a matter from multiple sources
-        // Sources: latest ToDate snapshot, active signals (last 30 days), recent invoices (last 5)
+        // Sources (ebilling-r1 task 198, ISS-063 #3832): the counted invoices from FinanceBaseValues.ReadCountedInvoicesAsync (D-103
+        // statuses with the approve record, EB-D-208), the budget sum and the spend/velocity formulas of FinanceRollupService, so the
+        // figures equal the rollup's; recent invoices (last 5). A budget with no counted invoice gives spend 0 (EB-D-275). Active signals:
+        // always empty; spend alerts are "not available here" until task 201 reads them as the caller (EB-D-277).
+        // sprk_spendsnapshot and sprk_spendsignal are no longer read. Takes BillingDecisionRecorder (writer id) and TimeProvider,
+        // both already registered.
         // Caching: Redis-backed with TTL from FinanceOptions (default: 5 minutes)
-        // Invalidation: explicit via InvalidateSummaryAsync after snapshot updates
+        // Invalidation: TTL only. InvalidateSummaryAsync has no caller; the summary reads base rows, not the rollup's stored columns,
+        // so the rollup path does not invalidate it.
         services.AddScoped<IFinanceSummaryService, FinanceSummaryService>();
 
         // ============================================================================
@@ -414,32 +411,19 @@ public static class FinanceModule
         services.AddScoped<FinancialCalculationToolHandler>();
         services.AddScoped<IAiToolHandler>(sp => sp.GetRequiredService<FinancialCalculationToolHandler>());
 
-        // ============================================================================
-        // Attachment Classification Job Handler (ADR-013: AI via BFF, ADR-015: no content logging)
-        // ============================================================================
-        // Scoped: classifies email attachments as invoice candidates through IInvoiceAi.ClassifyAsync
-        // (Action INVOICE-CLASSIFY@v1 via its Binding; ebilling-r1 task 042). IInvoiceAi is registered
-        // unconditionally (real or Null facade), so the handler no longer depends on DocumentIntelligence:Enabled for it.
-        // IdempotencyKey: classify-{documentId}-attachment
-        // Writes sprk_classification, sprk_classificationconfidence, sprk_invoicehintsjson
-        // Sets sprk_invoicereviewstatus=ToReview for InvoiceCandidate and Unknown
-        //
-        // Depends on IRecordMatchService which is only registered when
-        // DocumentIntelligence:RecordMatchingEnabled=true (see AnalysisServicesModule.AddRecordMatchingServices).
-        // Register conditionally so IJobHandler enumeration does not throw when record matching is disabled.
-        if (configuration.GetValue<bool>("DocumentIntelligence:RecordMatchingEnabled"))
-        {
-            services.AddScoped<IJobHandler, AttachmentClassificationJobHandler>();
-        }
+        // NOTE (spaarke-ai-platform-consolidation-r1 task 032, #3653): the attachment-classification job (job type
+        // "AttachmentClassification"; its handler, payload type and tests) was retired: nothing ever enqueued it (the producer
+        // search is recorded in that task's notes), and the FinanceOptions threshold only it read went with it. A message of
+        // that job type still on a queue dead-letters as NoHandler. The classify capability itself (IInvoiceAi.ClassifyAsync,
+        // Action INVOICE-CLASSIFY@v1) is untouched.
 
-        // NOTE (verified 2026-08-20): no code anywhere submits a SpendSnapshotGeneration job. The
-        // snapshots → signals → rollup analytics chain has no automatic trigger; FinanceRollupService
-        // runs via the manual POST /api/finance/{matters|projects}/{id}/recalculate endpoints and (ontology
-        // task 232, D-230) from SignalReevaluationJob for the one record it raises a finance Threshold Signal on.
-        // Whether the missing enqueue is a wiring gap or intended is an owner decision — do not wire
-        // it without validating the side effects (same class as the TodoGenerationService trap in
-        // docs/architecture/DATAVERSE-ACCESS-LAYER-ROUTING.md). (This note used to sit on the
-        // InvoiceExtractionJobHandler registration, which ebilling-r1 task 050b deleted.)
+        // NOTE (ebilling-r1 task 197, #2641): the dormant spend snapshot job (its handler, the spend snapshot service and the
+        // spend signal evaluation service) was retired: nothing ever enqueued it, and it counted spend without the approve-record
+        // rule (165b-4). A message of its old job type still on a queue dead-letters as NoHandler. SpendSnapshotGeneration stays unwired.
+        // FinanceRollupService runs via the manual POST /api/finance/{matters|projects}/{id}/recalculate endpoints, from
+        // SignalReevaluationJob (ontology task 232, D-230) for the one record it raises a finance Threshold Signal on, and (owner 2026-12-09,
+        // ebilling-r1 task 203) from InvoiceParentRollupJobHandler, queued once per invoice change: the roll-up alone is queued per invoice
+        // change; the snapshot is not.
 
         // ============================================================================
         // Invoice Indexing Job Handler (indexes invoices into Azure AI Search)
@@ -458,22 +442,46 @@ public static class FinanceModule
         services.AddScoped<IJobHandler, InvoiceIndexingJobHandler>();
 
         // ============================================================================
-        // Spend Snapshot Generation Job Handler (deterministic aggregation, no AI)
+        // Invoice Parent Roll-up Job Handler (recalculates the matter's and project's Financials after an invoice change)
         // ============================================================================
-        // Scoped: aggregates BillingEvents into SpendSnapshots, then evaluates signals
-        // Calls: SpendSnapshotService (create/update snapshots) + SignalEvaluationService (threshold detection)
-        // IdempotencyKey: snapshots-{matterId}
-        // Idempotent: Services use upsert via alternate keys (SpendSnapshot) and deterministic IDs (SpendSignal)
-        // No downstream job enqueues - end of analytics chain
-        services.AddScoped<IJobHandler, SpendSnapshotGenerationJobHandler>();
+        // Scoped: reads the invoice's sprk_matter / sprk_project and calls FinanceRollupService.RecalculateMatterAsync / RecalculateProjectAsync
+        // (ebilling-r1 task 203, owner 2026-12-09); it writes nothing itself.
+        // IdempotencyKey: invoice-rollup-{invoiceId:N}-{change} (InvoiceParentRollupJobHandler.BuildJob). Producers: InvoiceChangeJobs.TryEnqueueAsync
+        // (the same nine call sites as the re-index) and the acceptance (InvoiceSubmissionAfterSteps, change "accepted").
+        // UNCONDITIONAL (flag rule above): every invoice change queues this job, so a missing handler would dead-letter each message NoHandler.
+        // Ebilling:Enabled off = completes with nothing done (ADR-018). Its dependencies (IGenericEntityService, FinanceRollupService) are always registered.
+        services.AddScoped<IJobHandler, InvoiceParentRollupJobHandler>();
+
+        // ============================================================================
+        // Invoice Attachment Classification Job Handler (classifies one filed email attachment for the Invoice Review Queue)
+        // ============================================================================
+        // Scoped: reads the sprk_document, its text app-only (IntakeContentTextReader), classifies through IInvoiceAi.ClassifyAsync and
+        // writes the classification columns with one version-conditional PATCH (ebilling-r1 task 208, EB-D-281).
+        // Payload: { DocumentId } only. IdempotencyKey: InvoiceClassification:{documentId}. Producer: intake-pipeline-r1 task 042, which
+        // enqueues only when this job type is in the handler set ServiceBusJobProcessor dispatches from.
+        // CONDITIONAL, deliberately (an exception to the unconditional rule above): registered under exactly the condition under which
+        // AnalysisServicesModule binds the real InvoiceAi instead of NullInvoiceAi (Analysis:Enabled, default true, AND
+        // DocumentIntelligence:Enabled). With the AI off the handler is absent, so intake does not enqueue work that could only skip.
+        // No new config switch: both keys are the AI gate's own. Every dependency is registered under the same gate or unconditionally
+        // (IntakeContentTextReader in JobProcessingModule, IFieldMappingDataverseService, FinanceTelemetry, TimeProvider), so the
+        // IJobHandler enumeration never throws (GateCombinationConstructibilityTests).
+        // The organization base currency the job binds a currency-less document to for its Money total hint (K2): read once, cached per process.
+        services.AddSingleton<OrganizationBaseCurrency>();
+
+        if (RegistersInvoiceAttachmentClassification(configuration))
+        {
+            services.AddScoped<IJobHandler, InvoiceAttachmentClassificationJobHandler>();
+        }
 
         // ============================================================================
         // Finance Rollup Service (denormalized field write-back to Matter/Project)
         // ============================================================================
         // Scoped: recalculates 9 financial fields on parent Matter/Project records
         // Called by: FinanceRollupEndpoints (subgrid parent rollup web resource)
-        //            SpendSnapshotGenerationJobHandler (after background invoice processing)
+        //            InvoiceApprovalService and InvoiceLifecycleService (task 199: RefreshInvoiceParentsAsync after an approve
+        //            and after Approved -> Cancelled; both take it as a constructor dependency resolved here)
         //            SignalReevaluationJob (ontology task 232: the matter/project a finance Threshold Signal was raised on)
+        //            InvoiceParentRollupJobHandler (task 203: the matter and project of every invoice that changed, queued per change)
         // Fields: TotalSpendToDate, InvoiceCount, MonthlySpendCurrent, TotalBudget,
         //         RemainingBudget, BudgetUtilizationPercent, MonthOverMonthVelocity,
         //         AverageInvoiceAmount, MonthlySpendTimeline

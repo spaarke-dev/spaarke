@@ -367,6 +367,19 @@ public class OntologyAdminRulesServiceTests
     }
 
     [Fact]
+    public async Task Get_AnIntakePolicyWithTheReservedReviewIntakeWorkType_StillShowsItsLabel()
+    {
+        // #3451: the authoring catalog hides this work type, but the read view must keep naming it for the intake policies.
+        var h = Build();
+        var rule = h.World.AddPolicy("POL-INTAKE-APPROVAL", configure: p => p.WorkType = 100000006);
+        h.World.AddVersion(rule, number: 1);
+
+        var page = (await h.Service.GetAsync(rule.Id, default)).Value!;
+
+        page.Behaviour.WorkType.Should().Be("Review intake requests");
+    }
+
+    [Fact]
     public async Task Get_TheQuietWindow_IsTheDefaultWhenTheBodyHasNoKnob()
     {
         var h = Build();

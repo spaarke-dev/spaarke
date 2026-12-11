@@ -1,5 +1,8 @@
-# Export a ribbon solution (default ThemeMenuRibbons) to check ribbon definition.
+# Export a ribbon solution (by name) to check a ribbon definition.
 # Read-only against Dataverse: the only call is ExportSolution.
+# The default name, ThemeMenuRibbons, is the dev solution that held the per-entity Theme menus; the Theme switch is now one
+# definition in infrastructure/dataverse/ribbon/ThemeSwitch/ (Set-ThemeSwitchRibbon.ps1 exports what it needs itself, and
+# its generated solution is SpaarkeThemeSwitchRibbons). Pass -SolutionName for anything else; the script is generic.
 
 param(
     [string]$DataverseUrl = $env:DATAVERSE_URL,

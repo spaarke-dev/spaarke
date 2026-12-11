@@ -60,6 +60,7 @@ import {
 } from '@fluentui/react-components';
 import { Star16Filled, Star16Regular } from '@fluentui/react-icons';
 import { getXrm, type XrmContext } from '@spaarke/ui-components';
+import { formatEntityFallbackLabel } from '@spaarke/ui-components/services/navigator/navigatorCaptureService';
 import {
   NavItemPageType,
   createPinItem,
@@ -85,12 +86,10 @@ const KNOWN_ENTITY_LABELS: Record<string, string> = {
   sprk_document: 'Document',
 };
 
-/** "sprk_project" -> "Project". Mirrors `navigatorCaptureService.ts`'s private `formatEntityFallbackLabel`. */
+/** "sprk_project" -> "Project"; "Record" when the row has no target entity. */
 function formatEntityLabel(entityLogicalName: string | null): string {
   if (!entityLogicalName) return 'Record';
-  const stripped = entityLogicalName.replace(/^[a-z]+_/, '');
-  if (!stripped) return entityLogicalName;
-  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+  return formatEntityFallbackLabel(entityLogicalName);
 }
 
 /** Search-index `chipLabel` for a history row (the on-row Badge pill itself was removed in the UAT redesign). */

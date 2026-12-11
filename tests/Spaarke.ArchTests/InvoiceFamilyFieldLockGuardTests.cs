@@ -418,8 +418,6 @@ public class InvoiceFamilyFieldLockGuardTests
             "Writes a sprk_event's due date and assignee columns; not a family table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "UpdateReport",
             "Writes a sprk_report row's own columns; not a family table."),
-        (typeof(Sprk.Bff.Api.Services.Finance.SignalEvaluationService), "UpsertSignalAsync",
-            "Writes a sprk_spendsignal; not a family table."),
         (typeof(Sprk.Bff.Api.Services.Ontology.OntologyAdminAuthoringService), "SavePolicyAsync",
             "Writes a sprk_policy's current-version pointer; not a family table."),
         (typeof(Sprk.Bff.Api.Services.Ontology.OntologyAdminAuthoringService), "StampAndMoveAsync",

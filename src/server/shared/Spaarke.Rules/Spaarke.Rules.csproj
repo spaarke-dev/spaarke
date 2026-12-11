@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The pure core of the rules engine (spaarke-rules-engine-r1, task 100; spec NFR-01).
+       No Dataverse, no HTTP, no clock, no file I/O, no Sprk.Bff.Api: time enters only as a NodaTime
+       LocalDate or Instant argument. Enforced by tests/Spaarke.ArchTests/RulesPurityTests.cs.
+       Conventions follow src/server/shared/Spaarke.Scheduling (net10.0, nullable, warnings as errors). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>Spaarke.Rules</AssemblyName>
+    <RootNamespace>Spaarke.Rules</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- NodaTime is the only package this project may reference (ADR-029, NFR-11; RulesPurityTests checks it).
+         Exact version, never a range: the NodaTime version IS the TZDB pin (3.3.7 = TZDB 2026f, see
+         PinnedTimeZoneData and projects/spaarke-rules-engine-r1/notes/nodatime-net10.md). The repo has no
+         central package management, so the version is inline, like every other project. Bump together with
+         NodaTime.Testing in Spaarke.Rules.Tests and with PinnedTzdbVersion. -->
+    <PackageReference Include="NodaTime" Version="3.3.7" />
+  </ItemGroup>
+
+</Project>

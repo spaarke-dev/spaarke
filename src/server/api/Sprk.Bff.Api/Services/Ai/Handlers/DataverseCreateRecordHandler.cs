@@ -165,6 +165,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     /// <summary>ebilling-r1 DEF-061 fix round 1: the Procedure Version, created and published only by <c>ProcedureService</c> (its own refusal words).</summary>
     internal const string ProcedureVersionTable = "sprk_procedureversion";
 
+    /// <summary>spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): the playbook run row, written only by <c>PlaybookRunRecordStore</c> (its own refusal words).</summary>
+    internal const string PlaybookRunTable = "sprk_playbookrun";
+
     /// <summary>ebilling-r1 task 096b (EB-D-201): the invoice, created only by the submission operation (the Create Invoice wizard).</summary>
     internal const string InvoiceTable = "sprk_invoice";
 
@@ -195,6 +198,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
               "versions are created and published only from the Procedure's versions page. " +
               $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
               "valid; create the version from the Procedure's versions page instead."
+            : string.Equals(tablename, PlaybookRunTable, StringComparison.Ordinal)
+            ? $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. Playbook " +
+              "run records are written only by Spaarke itself, when a playbook runs. " +
+              $"Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument change makes it " +
+              "valid; start the playbook instead."
             : $"'{tablename}' records can't be created from chat — this create was REJECTED and nothing was written. They are " +
               "created only by Spaarke itself: a signal when its rule is evaluated, a decision record or a budget revision when a " +
               $"decision is committed. Do NOT retry this create — {tablename} is blocked on this tool unconditionally and no argument " +
@@ -231,12 +239,16 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
     private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _identity;
     private readonly IServiceScopeFactory? _scopes;
     private readonly RecordCreationService _recordCreation;
+    private readonly IHttpContextAccessor? _requests;
 
     /// <param name="scopes">Task 142 (L1): the scope the Assigned-To materializer is resolved from after a root is
     /// created. Optional so a host composing the tool framework without the external-access module still resolves this
     /// handler (CLAUDE.md §10 F.1); the materializer itself is looked up with GetService and skipped when absent.</param>
     /// <param name="recordCreation">Field-mapping-server-write-path-r1 task 017 (2d-3): the ONE server create every owned
     /// create goes through, as the caller. Scoped and registered unconditionally (OfficeModule); this handler is scoped too.</param>
+    /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
+    /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
+    /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
     public DataverseCreateRecordHandler(
         IDataverseUserClient dataverse,
         ILogger<DataverseCreateRecordHandler> logger,
@@ -244,9 +256,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService identity,
         RecordCreationService recordCreation,
-        IServiceScopeFactory? scopes = null)
+        IServiceScopeFactory? scopes = null,
+        IHttpContextAccessor? requests = null)
     {
         _scopes = scopes;
+        _requests = requests;
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _handoffUrlBuilder = handoffUrlBuilder ?? throw new ArgumentNullException(nameof(handoffUrlBuilder));
@@ -468,8 +482,11 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
         try
         {
             // Entity-set + primary-id resolution under the USER's token (read-handler pattern):
-            // a table invisible to the user 404s here, BEFORE any write is attempted.
-            var metaResponse = await _dataverse.GetAsync(
+            // a table invisible to the user 404s here, BEFORE any write is attempted. Task 011: this call's metadata reads (this
+            // one and the write mapper's) are asked once per request (ChatToolMetadataReads); every other read, each access
+            // check and the create stay on the caller's own client.
+            var metadata = ChatToolMetadataReads.For(_dataverse, _requests);
+            var metaResponse = await metadata.GetAsync(
                 $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute,OwnershipType",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
@@ -497,7 +514,7 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
             if (RecordTableRules.OwnsSearchIndex(tablename))
                 item = RecordTableRules.WithoutSearchIndex(item, RecordTableRules.SearchIndexOriginCaller, searchIndexDrops);
 
-            var mapped = await DataverseWriteItemMapper.MapAsync(_dataverse, tablename, item, cancellationToken).ConfigureAwait(false);
+            var mapped = await DataverseWriteItemMapper.MapAsync(metadata, tablename, item, cancellationToken).ConfigureAwait(false);
             if (mapped.ValidationError is not null)
             {
                 return LogOutcome(context, tablename, Error(tool, mapped.ValidationError, ToolErrorCodes.ValidationFailed, startedAt), stopwatch);
@@ -704,8 +721,9 @@ internal sealed partial class DataverseCreateRecordHandler : IToolHandler
             }
         }
 
+        // Task 011: the re-map re-reads the table's relationships, which the first map read in this request (ChatToolMetadataReads).
         var remapped = await DataverseWriteItemMapper.MapAsync(
-            _dataverse, tablename, OwnedChildWrite.WithLookup(item, forColumn.Column, forColumn.RelatedTable, person.Value), ct)
+            ChatToolMetadataReads.For(_dataverse, _requests), tablename, OwnedChildWrite.WithLookup(item, forColumn.Column, forColumn.RelatedTable, person.Value), ct)
             .ConfigureAwait(false);
         if (remapped.ClientFailure is { } remapFailure)
             return (mapped, null, remapFailure);

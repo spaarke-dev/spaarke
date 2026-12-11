@@ -168,10 +168,10 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes sprk_communication triage, owner and review-log columns; the family tables are only regarding record types",
             ["AnnotateTriageSummaryAsync", "AssignOwningTeamAsync", "CreateReviewLogAsync", "PersistTriageResultAsync"]),
         ["Sprk.Bff.Api.Services.Communication.CommunicationService"] = new(
-            "(a) creates and updates sprk_communication and its attachment rows; the invoice is a regarding record type",
+            "(a) creates and updates sprk_communication and its attachment rows; the invoice is a regarding record type " +
+            "(the email's sprk_document rows are created by EmailDocumentFilingMirror.CreateFiling itself, task 158 round 5a)",
             [
-                "ArchiveExistingAttachmentsAsync", "ArchiveOutboundAttachmentsAsync", "ArchiveToSpeAsync", "CreateAttachmentRecordsAsync",
-                "CreatePreparedRecordAsync", "PostToRecordThreadAsync", "RetirePostWithoutThreadAsync", "StampInternetMessageIdAsync",
+                "ArchiveExistingAttachmentsAsync", "CreateAttachmentRecordsAsync", "CreatePreparedRecordAsync", "PostToRecordThreadAsync", "RetirePostWithoutThreadAsync", "StampInternetMessageIdAsync",
             ]),
         ["Sprk.Bff.Api.Services.Communication.EmailUploadCaptureService"] = new(
             "(a) creates sprk_communication; the invoice is only a regarding record type", ["CaptureWithOutcomeAsync"]),
@@ -190,11 +190,12 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             ["CompensateAsync", "CompleteAsync", "CreateBatchAsync", "ReleaseClaimAsync"]),
         ["Sprk.Bff.Api.Services.Finance.EligibleApproverResolver"] = new(
             "(a) associates eligible approvers and stamps the resolved-on column of an approval", ["SyncAsync"]),
+        ["Sprk.Bff.Api.Services.Finance.FinanceRollupService"] = new(
+            "(a) reads an invoice's matter and project lookups (task 199 refresh); writes only the roll-up figures on the matter or project row itself",
+            ["WriteRollupAsync"]),
         ["Sprk.Bff.Api.Services.Finance.InvoiceCorrectionReevaluation"] = new(
             "(a) writes a submission's findings and status and a line's status only",
             ["DeriveStatusAsync", "PatchFindingsAsync", "ReconcileSignalsAsync", "RecordFollowedThroughAsync", "RederivePendingAsync"]),
-        ["Sprk.Bff.Api.Services.Finance.SpendSnapshotService"] = new(
-            "(a) upserts its own spend-snapshot rows (its matter / project lookups are the snapshot's, not a family row's)", ["UpsertSnapshotAsync"]),
         ["Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate"] = new(
             "(a) writes a submission's status and failure columns, reopens a superseded invoice's status and rolls back its own rows",
             ["CompensateAsync", "NoteUndoHeldAsync", "ReopenSupersededAsync", "UndoAsync"]),
@@ -208,8 +209,9 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
             "(a) writes the ontology's own policy and version rows",
             ["PublishVersionAsync", "SavePolicyAsync", "StampAndMoveAsync", "StampInForceToAsync"]),
         ["Sprk.Bff.Api.Services.Workspace.TodoGenerationService"] = new(
-            "(a) creates to-do rows with their own regarding pair; the invoice and matter are query targets and regarding record types",
-            ["CreateTodoAsync"]),
+            "(a) creates to-do rows with their own regarding pair; the invoice and matter are query targets and regarding record types. "
+            + "ebilling-r1 202b: CloseSettledInvoiceTodosAsync updates only a sprk_todo's statecode and statuscode (it reads the invoice's status)",
+            ["CloseSettledInvoiceTodosAsync", "CreateTodoAsync"]),
     };
 
     /// <summary>

@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 
@@ -47,6 +48,12 @@ public enum IntakeSubmitOutcome
 
     /// <summary>A transient fault; the same submission (same key) can be retried and resumes from the first missing step.</summary>
     Unavailable,
+
+    /// <summary>
+    /// The chosen request type's harness cannot review the file's format (NDA review: .docx only; the harness would hold the run with
+    /// <c>intake.nda.source_not_docx</c>). Decided from the file name before anything is created.
+    /// </summary>
+    NotReviewable,
 }
 
 /// <summary>The outcome and the ids the repeat of the same key returns.</summary>
@@ -102,9 +109,8 @@ public class IntakeRequestSubmitService
     private readonly RecordContainerResolver _containers;
     private readonly ISpeFileOperations _files;
     private readonly IDocumentDataverseService _documents;
-    private readonly IPostUploadIndexingEnqueuer _indexing;
+    private readonly IRelocatedFileIndexing _indexing;
     private readonly JobSubmissionService _jobs;
-    private readonly IConfiguration _configuration;
     private readonly ILogger<IntakeRequestSubmitService> _logger;
 
     public IntakeRequestSubmitService(
@@ -115,9 +121,8 @@ public class IntakeRequestSubmitService
         RecordContainerResolver containers,
         ISpeFileOperations files,
         IDocumentDataverseService documents,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
-        IConfiguration configuration,
         ILogger<IntakeRequestSubmitService> logger)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -129,7 +134,6 @@ public class IntakeRequestSubmitService
         _documents = documents ?? throw new ArgumentNullException(nameof(documents));
         _indexing = indexing ?? throw new ArgumentNullException(nameof(indexing));
         _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
-        _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -156,6 +160,14 @@ public class IntakeRequestSubmitService
         async Task<RecordOwnerResolution> ActingAsync() =>
             acting ??= await _ownership.ResolveOwnerAsync(ActingUserQuestion(submission.Caller), ct).ConfigureAwait(false);
 
+        // The chosen type's harness must be able to review the file (the Front Door's submit rule, IntakeSubjectClassifier's file rule);
+        // refused before anything is created. An untyped submission is not refused here: its run triages a file it cannot review.
+        if (!IntakeSubjectClassifier.IsReviewableFileName(IntakeSubjectClassifier.RequestTypeToken(submission.RequestType), submission.File.FileName))
+        {
+            _logger.LogInformation("Submit: request {RequestId}: the file is not a format its request type can review; nothing created", requestId);
+            return Result(IntakeSubmitOutcome.NotReviewable);
+        }
+
         try
         {
             // The request: read first (a repeat, or a retry that resumes), else create it.
@@ -178,7 +190,8 @@ public class IntakeRequestSubmitService
                 created = true;
             }
 
-            if (request.RequestType != submission.RequestType || (request.Channel is { } channel && channel != submission.Channel))
+            if (!await IsSameRequestTypeAsync(request, submission.RequestType, runId, ct).ConfigureAwait(false)
+                || (request.Channel is { } channel && channel != submission.Channel))
             {
                 _logger.LogInformation("Submit: key of request {RequestId} was used for another request type or door", requestId);
                 return Result(IntakeSubmitOutcome.KeyReused);
@@ -264,6 +277,27 @@ public class IntakeRequestSubmitService
             _logger.LogWarning("Submit: request {RequestId}: the submit faulted ({ExceptionType}); the same key can be retried", requestId, ex.GetType().Name);
             return Result(IntakeSubmitOutcome.Unavailable);
         }
+    }
+
+    /// <summary>
+    /// The request has the submission's type. Owner decision 2026-12-10: the run of an untyped submission writes the type it inferred onto
+    /// the request, so a repeat of that submission (no type) finds the type its own run inferred, and is still the same request. A TYPED
+    /// submission whose key's run inferred its type is another request type (the key was used untyped): never the same request.
+    /// </summary>
+    private async Task<bool> IsSameRequestTypeAsync(IntakeRequestSnapshot request, int? submitted, Guid runId, CancellationToken ct)
+    {
+        if (request.RequestType == submitted)
+        {
+            return submitted is null || (await _store.ReadRunAsync(runId, ct).ConfigureAwait(false))?.State.InferredRequestType is null;
+        }
+
+        if (submitted is not null || IntakeSubjectClassifier.RequestTypeToken(request.RequestType) is not { } token)
+        {
+            return false;
+        }
+
+        var run = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+        return run?.State.InferredRequestType == token;
     }
 
     private static string CorrelationFor(string? correlationId, Guid runId) =>
@@ -433,7 +467,7 @@ public class IntakeRequestSubmitService
             await PostUploadFollowUp.QueueIndexingAndProfileAsync(
                 "ServiceRequest", requestId, documentId.ToString(),
                 new PostUploadFilePointers(containerId, handle.Id, file.FileName, file.Content.LongLength, handle.WebUrl),
-                file.ContentType, DocumentSource, "[INTAKE-SUBMIT]", _indexing, _jobs, _configuration,
+                file.ContentType, DocumentSource, "[INTAKE-SUBMIT]", _indexing, _jobs,
                 CorrelationFor(correlationId, documentId), _logger).ConfigureAwait(false);
         }
 

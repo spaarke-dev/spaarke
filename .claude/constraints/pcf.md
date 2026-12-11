@@ -100,7 +100,7 @@ PCF controls and Code Pages consume the shared libraries differently:
 
 | Consumer | Resolution | Source |
 |----------|-----------|--------|
-| **Code Pages** (Vite) | `resolve.alias` in vite.config.ts | TypeScript **source** (`src/`) |
+| **Code Pages** (Vite) | aliases set by `createCodePageViteConfig` (`src/solutions/vite.wizard.shared.ts`); a page with `sharedLibsFromSource: false` uses the built package instead | TypeScript **source** (`src/`) by default |
 | **PCF Controls** (webpack) | `package.json` `main` field | Compiled **dist/** (`dist/index.js`) |
 
 **This means:**

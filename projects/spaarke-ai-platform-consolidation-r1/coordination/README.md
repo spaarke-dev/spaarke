@@ -23,6 +23,19 @@ Coordination for every Spaarke artifact in Microsoft 365 Copilot tenants, and fo
 - When an artifact is removed, move its row to the inventory's "Removed" table with the date and who removed it; do not delete the row.
 - **Standing OK (owner, 2026-12-03; carried over to this project 2026-12-04, "Go, keep standing OK"):** a PR that changes only the register (`tenant-inventory.md`) and the files in this folder may be merged to master once CI is green, without asking each time. Anything else (code, guards, rules, other projects' files) still needs the owner's go per PR. Never enable auto-merge.
 
+## Shared-change notices (owner, 2026-12-06)
+
+The owner's rule: "it is important that there is coordination between the AI related projects so that any shared files OR shared processes are aligned and consistent."
+
+A **shared item** is anything more than one AI project uses: the D7 items (the NDA standard and baselines, the engines in `src/accelerators`, the positions schema and topic ids, the review rules, the package rules), the register and rules R1–R8, `PlaybookRunRecordStore` and `sprk_playbookrun`, `spaarke_run_playbook` arguments, the public facades, and `IAgreementAi`.
+
+**Before the PR that changes a shared item:**
+1. Write a notice on a pushed branch: what changes, by shared item; the status of each change; who else must change; the proposed merge order; and what stays different between the editions, if anything.
+2. Send it, by session message with the file path and commit, to this session and to every consumer of the item. The consumers are in `coordination-map.md`.
+3. Don't merge until the affected owners have replied. A peer's reply is agreement between projects, not the owner's approval.
+
+**This session** logs the notice in `coordination-map.md` ("Shared-change notices received"), updates the D7 table, and says which drift check should fire. The template to copy is the first notice: `projects/spaarke-legal-ai-accelerator-r1/notes/shared-change-notice-rc1-2026-12-06.md`. Register rows still follow R4, separately.
+
 ## Gotchas
 
 - Registering the same MCP URL twice (federated connector + package `agentConnectors`) gives the model two copies of every tool; in mcp-r1 T2 (2026-11-23) it called both. The platform does not fan out by itself; the model chooses (`copilot-structure.md` §3).

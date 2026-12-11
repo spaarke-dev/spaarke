@@ -13,18 +13,19 @@
  */
 
 import { bffChildWriteFetch, childWriteCalls } from '../../../__mocks__/bffChildWriteFake';
-import { EntityCreationService, type ISpeFileMetadata } from '../../../services/EntityCreationService';
+import { EntityCreationService } from '../../../services/EntityCreationService';
 import type { IWebApiWithCreate } from '../../../types/WebApiLike';
-import { createEventDocumentRecords, EVENT_DOCUMENT_NAV_PROP } from '../CreateEventWizard';
+import type { IUploadedFile } from '../../FileUpload/fileUploadTypes';
+import { uploadEventDocuments, EVENT_DOCUMENT_NAV_PROP } from '../CreateEventWizard';
 
 const EVENT_ID = '0b5c1a2e-0000-4000-8000-000000000e01';
-const file: ISpeFileMetadata = {
-  id: 'item-1',
+const file: IUploadedFile = {
+  id: 'u-1',
   name: 'brief.pdf',
-  size: 10,
-  webUrl: 'https://example/brief.pdf',
-  driveId: 'b!drive',
-};
+  sizeBytes: 10,
+  fileType: 'pdf',
+  file: new File(['x'], 'brief.pdf'),
+} as IUploadedFile;
 
 function harness() {
   const created: Array<{ table: string; payload: Record<string, unknown> }> = [];
@@ -34,9 +35,18 @@ function harness() {
       return { id: 'doc-1' };
     }),
   };
+  // The upload (the event-keyed route) answers with its drive item; the attach and the profile request answer 200.
   const fetchMock = bffChildWriteFetch(
     target,
-    async () => ({ ok: true, status: 200, json: async () => ({}) }) as Response
+    async (url: string) =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          url.includes('/files/')
+            ? { id: 'item-1', name: 'brief.pdf', size: 10, driveId: 'b!drive', isFolder: false }
+            : {},
+      }) as Response
   );
   const webApi = {
     createRecord: jest.fn(() => Promise.reject(new Error('Xrm.WebApi must not create the document'))),
@@ -55,10 +65,17 @@ describe('CreateEventWizard — event documents bind sprk_RelatedEvent (round 34
   it('creates the document through the BFF bound to the event via sprk_RelatedEvent, never sprk_Event', async () => {
     const { created, fetchMock, webApi, service } = harness();
 
-    const result = await createEventDocumentRecords(service, EVENT_ID, 'Hearing', [file]);
+    const filed = await uploadEventDocuments(service, EVENT_ID, 'Hearing', [file]);
+    await filed.documentProfile;
+    const result = filed.documents;
 
+    expect(filed.upload.errors).toEqual([]);
     expect(result.warnings).toEqual([]);
     expect(result.createdDocumentIds).toEqual(['doc-1']);
+    // Uploaded against the event itself (task 076's record-keyed route).
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/records/sprk_event/${EVENT_ID}/files/`))).toBe(
+      true
+    );
     expect(childWriteCalls(fetchMock)).toEqual([['POST', '/api/v1/child-records/sprk_document']]);
     expect(webApi.createRecord).not.toHaveBeenCalled();
 

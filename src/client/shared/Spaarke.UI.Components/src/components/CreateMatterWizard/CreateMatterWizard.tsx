@@ -48,7 +48,6 @@ import { EventService } from '../CreateEventWizard/eventService';
 import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
 import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
-import type { IUserBuCascadeDefaults } from '../../services/EntityCreationService';
 import type { AuthenticatedFetchFn } from '../../utils/fetchTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { resolveCurrentUserAsContactAssignee } from '../../services/userLookup';
@@ -210,19 +209,8 @@ export interface ICreateMatterWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * Resolves the current user's owning Business Unit (`businessUnitId`, `containerId`).
-   * Nothing from it reaches the `sprk_matter` create payload: the container and the search
-   * index are the server's to set (FR-38, FR-40), so the callback stays only as the host's contract.
-   *
-   * The host (solution `main.tsx`) implements this using
-   * `Xrm.Utility.getGlobalContext().userSettings.userId` and calls
-   * {@link EntityCreationService.resolveUserBuDefaults}.
-   */
-  resolveUserBuDefaults?: () => Promise<IUserBuCascadeDefaults>;
-  /**
-   * AAD tenant ID. Forwarded to `MatterService` so post-upload RAG indexing
-   * via the SDAP client (`services/sdap`) can route to the correct multi-tenant index.
-   * When omitted, indexing is skipped (files still upload to SPE successfully).
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling.
    * Typically sourced from solution `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;
@@ -316,7 +304,6 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
   embedded,
   uiScale,
   resolveSpeContainerId,
-  resolveUserBuDefaults,
   tenantId,
   initialFormValues,
   onComplete,
@@ -544,21 +531,6 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
           };
         }
 
-        // Resolve the host's BU-derived cascade defaults and hand them to MatterService. Since task 021 (FR-16,
-        // FR-38/FR-40) nothing reads them: the matter's index and container columns are the server's, and the
-        // uploaded files are indexed without naming an index. The call stays so existing hosts keep their
-        // `resolveUserBuDefaults` contract. Non-fatal: if the host doesn't provide it or it throws, the matter is
-        // created the same way.
-        let cascadeDefaults: IUserBuCascadeDefaults | undefined;
-        if (resolveUserBuDefaults) {
-          try {
-            cascadeDefaults = await resolveUserBuDefaults();
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'Unknown error';
-            console.warn('[CreateMatterWizard] BU cascade resolution failed (non-fatal):', message);
-          }
-        }
-
         const service = new MatterService(
           dataService,
           authenticatedFetch,
@@ -574,7 +546,6 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
           mergedFormValues,
           context.uploadedFiles,
           followOnActions,
-          cascadeDefaults,
           undefined,
           context.association
         );

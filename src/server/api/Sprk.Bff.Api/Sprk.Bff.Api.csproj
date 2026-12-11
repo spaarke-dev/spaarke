@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -157,8 +157,11 @@
 
     <!-- Microsoft Identity (CRITICAL - must be 3.x or higher) -->
     <!-- Identity.Web 3.8.2+ fixes CVE-2025-32016; requires Identity.Client >= 4.70.0 -->
-    <PackageReference Include="Microsoft.Identity.Client" Version="4.87.0" />
-    <PackageReference Include="Microsoft.Identity.Web" Version="4.14.2" />
+    <!-- Identity.Web 4.16.1 fixes GHSA-699m-v2jh-245p (#4006; nothing in 4.0.0-4.15.0 is patched).
+         Its Certificateless package needs Identity.Client >= 4.90.1, so the direct MSAL pin moves with it (here and in
+         Spaarke.Dataverse). -->
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.90.1" />
+    <PackageReference Include="Microsoft.Identity.Web" Version="4.16.1" />
     <!-- Certificateless supplies ManagedIdentityClientAssertion (ADR-028 A4 / auth-v4 task 020).
          It already resolved TRANSITIVELY via Microsoft.Identity.Web, so this reference costs no
          publish size — it is declared because we now use the type DIRECTLY, and a direct dependency
@@ -166,8 +169,13 @@
          float it and break the build for a non-obvious reason. Version pinned in lockstep with the
          other Identity.Web packages. BFF ONLY — Spaarke.Dataverse declares the contract and must
          gain no package reference (LayerDependencyTests FR-14). -->
-    <PackageReference Include="Microsoft.Identity.Web.Certificateless" Version="4.14.2" />
-    <PackageReference Include="Microsoft.Identity.Web.MicrosoftGraph" Version="4.14.2" />
+    <PackageReference Include="Microsoft.Identity.Web.Certificateless" Version="4.16.1" />
+    <PackageReference Include="Microsoft.Identity.Web.MicrosoftGraph" Version="4.16.1" />
+    <!-- GHSA-jhxf-6qff-p2jg (HIGH, CVE-2026-128145, published 2026-12-10; #3950): Microsoft.IdentityModel.Tokens 8.23.0
+         brings Microsoft.Bcl.Cryptography 10.0.2 transitively (<= 10.0.15 is vulnerable). Pin the patched 10.0.16; the
+         pin also flows to the test projects that reference this one. Drop it once IdentityModel brings >= 10.0.16 itself.
+         The same advisory covers the .NET runtime (<= 10.0.15): the host must run 10.0.16 or later. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- MimeKit 4.15.1: fixes CVE-2026-30227 (CRLF injection in SMTP envelope address) -->
     <PackageReference Include="MimeKit" Version="4.17.0" />
     <PackageReference Include="MsgReader" Version="6.1.0" />
@@ -239,6 +247,8 @@
     <ProjectReference Include="..\..\shared\Spaarke.Dataverse\Spaarke.Dataverse.csproj" />
     <!-- R3 task 010 (FR-2.1): Spaarke.Scheduling in-process job host (~50KB Cronos). -->
     <ProjectReference Include="..\..\shared\Spaarke.Scheduling\Spaarke.Scheduling.csproj" />
+    <!-- spaarke-rules-engine-r1 task 400 (FR-03): the pure rules core (evaluator inputs, fact snapshot). Its only package is NodaTime. -->
+    <ProjectReference Include="..\..\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
   </ItemGroup>
 
   <!-- Insights Engine playbook node configs (.json) — loaded at runtime by the
@@ -269,7 +279,7 @@
     <EmbeddedResource Include="Services\Signals\Schemas\*.json" />
   </ItemGroup>
 
-  <!-- spaarke-intake-pipeline-r1 task 004 (FR-02, NFR-09): the pinned NDA standard "Spaarke NDA - Mutual" v1.2 and the accelerator's
+  <!-- spaarke-intake-pipeline-r1 task 004 (FR-02, NFR-09): the pinned NDA standard "Spaarke NDA - Mutual" v1.3 and the accelerator's
        edit-plan schema, embedded so AgreementAi stamps and validates every edit plan against the version it was built for and needs
        no on-disk path at runtime. Copies of src/accelerators/practices/nda/positions/ and core/schemas/; a KEEP-path contract test
        (AgreementEditPlanPinnedStandardContractTests) fails when either copy drifts from the accelerator, so moving to a new
@@ -277,8 +287,8 @@
        would also copy it loose as Content). -->
   <ItemGroup>
     <Content Remove="Services\Ai\PublicContracts\Standards\*.json" />
-    <EmbeddedResource Include="Services\Ai\PublicContracts\Standards\spaarke-nda-mutual-v1.2.md"
-                      LogicalName="Sprk.Bff.Api.Standards.spaarke-nda-mutual-v1.2.md" />
+    <EmbeddedResource Include="Services\Ai\PublicContracts\Standards\spaarke-nda-mutual-v1.3.md"
+                      LogicalName="Sprk.Bff.Api.Standards.spaarke-nda-mutual-v1.3.md" />
     <EmbeddedResource Include="Services\Ai\PublicContracts\Standards\edit-plan.schema.json"
                       LogicalName="Sprk.Bff.Api.Standards.edit-plan.schema.json" />
   </ItemGroup>
@@ -341,6 +351,16 @@
     <EmbeddedResource Include="..\..\..\..\config\secure-record-owner-role.json"
                       LogicalName="Sprk.Bff.Api.SecureRecordOwnerRole.json"
                       Link="Infrastructure\Dataverse\secure-record-owner-role.json" />
+  </ItemGroup>
+
+  <!-- spaarke-rules-engine-r1 (DEV vertical slice before IP task 061): the development-only synthetic IP portfolio, one IP fact document
+       per file, LINKED (not copied) from content/docketing/synthetic/dev-portfolio/ and embedded so it travels with the publish
+       (content/ is not in the publish). Served only when Rules:Facts:SyntheticPortfolio is enabled AND this BFF's Dataverse environment
+       is on its allowlist (SyntheticPortfolio.cs). Remove with the portfolio when IP 061 lands (notes/dev-synthetic-portfolio.md). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\..\content\docketing\synthetic\dev-portfolio\*.json"
+                      LogicalName="Sprk.Bff.Api.Rules.SyntheticPortfolio.%(Filename)%(Extension)"
+                      Link="Services\Rules\Facts\SyntheticPortfolio\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- Exclude template config from publish - all config comes from Azure App Settings -->

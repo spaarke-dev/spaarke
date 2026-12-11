@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-023",
+  "title": "Event date vs the day after as the first day of the period (EPC R.131(2))",
+  "category": "notification",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "23"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Counting starts on 11 Feb (day 1), so a 10-day period ends on 20 Feb; counting the event day itself would give 19 Feb (wrong).",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "eventDate"
+    },
+    {
+      "op": "plus",
+      "period": "P10D"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "eventDate": "2027-02-10"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-02-20",
+    "rolled": "2027-02-22",
+    "rollReason": "2027-02-20 Saturday; 21 Sunday"
+  },
+  "variants": [
+    {
+      "key": "weeks",
+      "title": "2 weeks: same weekday",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "eventDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2W"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-02-24",
+        "rolled": "2027-02-24"
+      }
+    },
+    {
+      "key": "months-on-easter-monday",
+      "title": "2 months ending on Easter Monday (all offices closed)",
+      "inputs": {
+        "dates": {
+          "eventDate": "2027-01-29"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "eventDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-03-29",
+        "rolled": "2027-03-30",
+        "rollReason": "2027-03-29 EPO closed"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    }
+  ]
+}

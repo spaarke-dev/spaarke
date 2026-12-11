@@ -10,8 +10,9 @@
  *       - a contact principal matches `createdbycontact` = its contact id, and NEVER a person stamp;
  *       - a systemuser principal matches `createdbyperson` = its systemuser id, OR `createdbycontact` = its linked contact;
  *       - a row with neither stamp (older than task 030, or filed by staff) is nobody's, and an empty id never matches.
- *     Names are never compared. A caller whose identity is not known shows no Delete at all. For a caller whose access
- *     Dataverse decides, a row also carries its own `canDelete` (#3433, `rowDeleteAllowed`), which can only hide Delete.
+ *     Names are never compared. A caller whose identity is not known shows no Delete at all. Every document and event row
+ *     also carries its own `canDelete` for every caller (#3433; D-58, #3744: `rowDeleteAllowed`),
+ *     and only an explicit `true` offers Delete.
  *
  *  2. WHAT TO SAY WHEN THE SERVER REFUSES. `deleteFailureOf` maps the delete routes' answers to a user message:
  *       204 success; 403 uniform refusal (not yours / no Read on the parent / absent - one answer, no oracle);
@@ -79,15 +80,15 @@ export function isCreatedByCaller(row: CreatorStamps, caller: CallerIdentity | n
 }
 
 /**
- * #3433: whether a list row's own `canDelete` allows Delete. The BFF answers it per row for a caller whose access Dataverse
- * decides (the delete route's own check of Dataverse's Delete on THAT row: the privilege's depth is judged against the row's
- * owner, so the list-level `canDelete` cannot stand in for it). Absent or null — a contact, whose per-row rule is the creator
- * stamp, or an older BFF — leaves the decision to the list-level answer and the stamp; only an explicit `true` allows
- * otherwise, so `false` or any other value hides Delete. It only ever narrows: callers AND it with the list-level answer and
- * `isCreatedByCaller`, and the server re-checks every delete.
+ * #3433, D-58 (#3744): whether a DOCUMENT or EVENT list row offers Delete on its own answer. The BFF writes every such row's
+ * `canDelete` for every caller: the delete route's own row decision (the creator stamp, Read on EVERY record the row is filed
+ * under — staff may also have filed it under a record the caller cannot read — and, for a Dataverse-decided caller, Dataverse's
+ * Delete on the row). Only an explicit `true` offers Delete; `false`, absent (an older BFF, or a row the server did not answer),
+ * null or any other value hides it, so the creator stamp alone never offers a Delete the route would refuse with 403. Callers
+ * still AND it with the list-level answer and `isCreatedByCaller`, and the server re-checks every delete.
  */
 export function rowDeleteAllowed(row: { canDelete?: unknown }): boolean {
-  return row.canDelete === undefined || row.canDelete === null || row.canDelete === true;
+  return row.canDelete === true;
 }
 
 /**

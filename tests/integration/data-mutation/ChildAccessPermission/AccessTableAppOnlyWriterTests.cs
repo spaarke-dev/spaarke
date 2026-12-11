@@ -147,6 +147,10 @@ public class AccessTableAppOnlyWriterTests
             // Ontology pass 2 (F1): the lane and the policy pair are typed-writer-only access inputs.
             "sprk_lane", "sprk_policy", "sprk_policyversion",
         ],
+
+        // ebilling-r1 task 197 (#2274): the rule set firm-visibility columns join the app-only access-column refusal set (typed writers only:
+        // RuleSetService, ProcedureService, ProcedureAssignmentService).
+        ["sprk_ruleset"] = ["sprk_visibletofirms", "sprk_scope", "sprk_firm"],
     };
 
     /// <summary>
@@ -663,6 +667,9 @@ public class AccessTableAppOnlyWriterTests
             (Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable, "sprk_lane"),
             (Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable, "sprk_policy"),
             (Sprk.Bff.Api.Services.Signals.SignalCoreRecordAccess.SignalTable, "sprk_policyversion"),
+            (Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity, Sprk.Bff.Api.Services.Finance.Procedures.RecordRuleSet.ScopeColumn),
+            (Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity, "sprk_visibletofirms"),
+            (Sprk.Bff.Api.Services.Finance.RuleSetService.RuleSetEntity, "sprk_firm"),
         ];
         foreach (var (table, column) in readers)
             Code(table, column).Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode, $"{column} on {table}");
@@ -1190,8 +1197,39 @@ public class AccessTableAppOnlyWriterTests
     [InlineData("sprk_invoice", "sprk_name")]
     [InlineData("sprk_invoiceapproval", "sprk_regardingmatter")]
     [InlineData("sprk_externalidentifier", "sprk_regardingproject")]
+    // ebilling-r1 task 197 (#2274): a rule set's other columns, and a firm lookup on the other billing tables.
+    [InlineData("sprk_ruleset", "sprk_name")]
+    [InlineData("sprk_ruleset", "sprk_effectivefrom")]
+    [InlineData("sprk_procedureassignment", "sprk_firm")]
     public void AnOrdinaryColumn_OrAnAccessColumnOnAnotherTable_IsNotRefused(string table, string key) =>
         Code(table, key).Should().BeNull($"'{key}' on {table} decides no access");
+
+    // ── ebilling-r1 task 197 (#2274): the rule set firm-visibility columns ───────────────────────────────────────
+
+    [Theory]
+    [InlineData("sprk_visibletofirms")]
+    [InlineData("sprk_scope")]
+    [InlineData("sprk_firm")]
+    [InlineData("sprk_Firm@odata.bind")]
+    [InlineData("_sprk_firm_value")]
+    public void ARuleSetFirmVisibilityColumn_IsRefusedToAnAppOnlyOrPlaybookWriter_ButNotAsTheCaller(string key)
+    {
+        // Must fire: an app-only generic writer (and a playbook's Update Record node or output mapping) naming the column is refused.
+        Code("sprk_ruleset", "sprk_name", key).Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
+        (InheritedAccessPermission.RefuseAppOnlyWrite("sprk_ruleset", ["sprk_name", key], InheritedAccessPermission.WriteIdentity.Playbook)?.RefusalCode)
+            .Should().Be(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode);
+
+        // Must not fire: a person's own write (the field-mapping push runs as its caller) is left to that person's privileges.
+        CallerCode("sprk_ruleset", "sprk_name", key).Should().BeNull("the caller's own privileges decide");
+    }
+
+    [Fact]
+    public void ARuleSetsOtherColumns_AreNotRefused_ForAnyIdentity()
+    {
+        // Must not fire: the entry names the three columns only; a rule set's name and dates are ordinary data.
+        Code("sprk_ruleset", "sprk_name", "sprk_effectivefrom", "sprk_effectiveto").Should().BeNull();
+        CallerCode("sprk_ruleset", "sprk_name", "sprk_effectivefrom", "sprk_effectiveto").Should().BeNull();
+    }
 
     // ── #2253 fix round 1 (K2): the push asks as its caller ──────────────────────────────────────────────────────
 

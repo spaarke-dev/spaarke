@@ -25,7 +25,7 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
+import { makeStyles, tokens, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import {
   TimelineComposeBox,
@@ -39,7 +39,11 @@ import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
   createHostContext,
+  PcfNotice,
+  PcfShellFrame,
+  PcfVersionText,
   type IHostFormPage,
+  type PcfShellNotice,
   readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
 import { resolveMessageTarget, resolveInternalOnlySeed, type IResolvedMessageTarget } from './hostContext';
@@ -57,20 +61,14 @@ const TimelineComposeBoxR16 = TimelineComposeBox as unknown as React.ComponentTy
 
 const SPRK_COMMUNICATION = 'sprk_communication';
 
+// The loading / error / unavailable frame and the version text are shared with the other PCFs (#3096).
 const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column' },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
   headerRow: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingInline: tokens.spacingHorizontalM,
     paddingTop: tokens.spacingVerticalXS,
-  },
-  versionText: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground4,
-    whiteSpace: 'nowrap',
   },
 });
 
@@ -224,53 +222,29 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
     [target.threadId, target.inReplyToMessageId, target.mode, bffBaseUrl]
   );
 
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Preparing message actions…" />
-      </div>
-    );
-  }
-
-  if (target.mode === 'unsupported') {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Message actions are unavailable — place this control on the sprk_communicationthread form, or on a
-            Message-typed sprk_communication record.
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!authReady || (hostEntityName === SPRK_COMMUNICATION && !recordLoaded)) {
+    notice = { kind: 'loading', label: 'Preparing message actions…' };
+  } else if (target.mode === 'unsupported') {
+    notice = {
+      kind: 'info',
+      message:
+        'Message actions are unavailable — place this control on the sprk_communicationthread form, or on a Message-typed sprk_communication record.',
+    };
   }
 
   return (
-    <div className={s.root}>
+    <PcfShellFrame notice={notice}>
       <div className={s.headerRow}>
         <Text weight="semibold" size={200}>
           {target.mode === 'respond' ? 'Respond' : 'Compose message'}
         </Text>
-        {showVersionFooter && <Text className={s.versionText}>v{version}</Text>}
+        {showVersionFooter && <PcfVersionText version={version} />}
       </div>
 
-      {status && (
-        <div className={s.notice}>
-          <MessageBar intent="success">
-            <MessageBarBody>{status}</MessageBarBody>
-          </MessageBar>
-        </div>
-      )}
+      {status && <PcfNotice notice={{ kind: 'success', message: status }} />}
 
       <TimelineComposeBoxR16
         defaultTo={fromEmail ? [fromEmail] : undefined}
@@ -280,6 +254,6 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         onSend={handleSend}
         disabled={readOnly}
       />
-    </div>
+    </PcfShellFrame>
   );
 };

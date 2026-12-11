@@ -1,5 +1,5 @@
 /**
- * BindingConfigEditor + SchemaJsonEditor + the validator twin
+ * BindingConfigEditor + SchemaJsonEditor (the validator rule matrix is pinned once, in @spaarke/ui-components)
  * (task 053 / FR-P4-04).
  *
  * Pins the record-form authoring guard: the EXACT G-P3 round-1 outage
@@ -13,63 +13,12 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { BindingConfigEditor } from '../components/BindingConfigEditor';
 import { SchemaJsonEditor } from '../components/SchemaJsonEditor';
-import {
-  validateChipTransitionsJson,
-  validateMatchConditionsJson,
-  validateOnEventBindingsJson,
-  validateSchemaForAuthoring,
-} from '../utils/openAiSchemaValidator';
 
 const renderWithProvider = (ui: React.ReactElement) =>
   render(<FluentProvider theme={webLightTheme}>{ui}</FluentProvider>);
 
 const OUTAGE_PAYLOAD =
   '{"type":"object","properties":{"due_date":{"type":"string","required":true}},"required":["due_date"]}';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Validator twin — rule matrix pins (server source of truth:
-// OpenAiFunctionSchemaValidator.cs; sibling twin: PlaybookBuilder
-// schemaValidation.ts)
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('openAiSchemaValidator twin — shared rule matrix', () => {
-  it('rejects the exact G-P3 outage payload (property-level "required": true)', () => {
-    const error = validateSchemaForAuthoring(OUTAGE_PAYLOAD);
-    expect(error).not.toBeNull();
-    expect(error).toContain('property-level "required": true is not JSON Schema');
-  });
-
-  it('accepts a valid function-parameters schema with maker keywords', () => {
-    expect(
-      validateSchemaForAuthoring(
-        '{"type":"object","properties":{"due_date":{"type":"string","elicitation_prompt":"?"}},"required":["due_date"]}'
-      )
-    ).toBeNull();
-  });
-
-  it('rejects array schemas without items (OpenAI subset rule)', () => {
-    expect(validateSchemaForAuthoring('{"type":"object","properties":{"files":{"type":"array"}}}')).toContain(
-      "array schemas must declare 'items'"
-    );
-  });
-
-  it('is authoring-strict: malformed JSON and non-object roots are errors', () => {
-    expect(validateSchemaForAuthoring('{ nope')).toContain('not valid JSON');
-    expect(validateSchemaForAuthoring('[1]')).toContain('root must be a JSON object');
-    expect(validateSchemaForAuthoring('')).toBeNull();
-  });
-
-  it('validates chip transitions / on-event bindings / match conditions pinned shapes', () => {
-    expect(validateChipTransitionsJson('[{"target_binding_id":"b1","chip_label":"Summarize"}]')).toBeNull();
-    expect(validateChipTransitionsJson('[{"chip_label":"no target"}]')).toContain('target_binding_id');
-
-    expect(validateOnEventBindingsJson('[{"event":"document_uploaded","order":1}]')).toBeNull();
-    expect(validateOnEventBindingsJson('[{"event":"document_uploaded"}]')).toContain('.order');
-
-    expect(validateMatchConditionsJson('{"entityType":["sprk_matter"]}')).toBeNull();
-    expect(validateMatchConditionsJson('{"a":{"nested":true}}')).toContain('string or array of strings');
-  });
-});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BindingConfigEditor — per-column variants

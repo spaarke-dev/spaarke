@@ -48,7 +48,10 @@ internal sealed record EventDueAssigneeResult(EventDueAssigneeOutcome Outcome, i
 /// <remarks>
 /// <para><b>Writes exactly:</b> reschedule — <c>sprk_duedate</c>, <c>sprk_rescheduleddate</c>, <c>sprk_rescheduledby</c>;
 /// reassign — <c>sprk_assignedto</c> (contact), <c>statuscode</c> = Reassigned (659490007, statecode stays Active),
-/// <c>sprk_reassigneddate</c>, <c>sprk_reassignedby</c>. It never names <c>sprk_finalduedate</c>.</para>
+/// <c>sprk_reassigneddate</c>, <c>sprk_reassignedby</c>. It never names <c>sprk_finalduedate</c>: under ontology D-27 / D-63 Path A
+/// (spaarke-rules-engine-r1 task 305) only the engine route, <c>Services/Rules/Execution/EngineEventWriter</c>, writes the statutory bar,
+/// and only on an engine Task. Nor the engine's stamp columns (<c>EngineEventColumns.WriterOnly</c>): a rescheduled or reassigned engine
+/// Task keeps them as the engine wrote them.</para>
 /// <para><b>Gate.</b> Only open work (<see cref="EventStatusCode.IsOpenWork"/>, owner decision A: Draft, Open, On Hold,
 /// Reassigned) can be rescheduled or reassigned: the predicate the complete route already uses. The read that checks it runs
 /// as the caller, so an event the caller cannot read is a not-found, never a disclosure of its status.</para>
@@ -94,12 +97,8 @@ internal static class EventDueAssigneeWrite
 
         if (request.DueDate is { } due)
         {
-            body["sprk_duedate"] = due.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            body["sprk_rescheduleddate"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
-            if (callerContactId is { } rescheduler && rescheduler != Guid.Empty)
-            {
-                body["sprk_RescheduledBy@odata.bind"] = $"/contacts({rescheduler:D})";
-            }
+            // #3933: the due date and its reschedule stamps come from their one owner (shared with the External SPA PATCH).
+            EventStateColumns.AddDueDate(body, due, callerContactId, now);
         }
 
         if (request.AssigneeContactId is { } assignee)
@@ -120,7 +119,7 @@ internal static class EventDueAssigneeWrite
         IDictionary<string, object?> body, Guid assignee, Guid? callerContactId, DateTimeOffset now)
     {
         body["sprk_AssignedTo@odata.bind"] = $"/contacts({assignee:D})";
-        body["statuscode"] = EventStatusCode.Reassigned;
+        EventStateColumns.AddReassignedStatus(body); // #3933: the status triple's one owner (statecode not named: stays Active)
         body["sprk_reassigneddate"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
         if (callerContactId is { } reassigner && reassigner != Guid.Empty)
         {

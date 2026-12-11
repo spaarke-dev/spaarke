@@ -99,18 +99,24 @@ describe('Copy link carries the active customer key (#2693)', () => {
   it('must-fire: the key is the ACTIVE one, so each customer tab copies its own', () => {
     configureTwoCustomers();
     activateBackend('ciam', ACME);
-    expect(recordLinkFor('sprk_project', ID, BASE)).toBe(`https://portal.example.test/?customer=acme&record=project:${ID}`);
+    expect(recordLinkFor('sprk_project', ID, BASE)).toBe(
+      `https://portal.example.test/?customer=acme&record=project:${ID}`
+    );
     activateBackend('ciam', BETA);
-    expect(recordLinkFor('sprk_project', ID, BASE)).toBe(`https://portal.example.test/?customer=beta&record=project:${ID}`);
+    expect(recordLinkFor('sprk_project', ID, BASE)).toBe(
+      `https://portal.example.test/?customer=beta&record=project:${ID}`
+    );
   });
 
   it('must-fire: the same key opens the same record on the workforce plane too', () => {
     configureTwoCustomers();
     activateBackend('workforce', ACME);
-    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=acme&record=matter:${ID}`);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(
+      `https://portal.example.test/?customer=acme&record=matter:${ID}`
+    );
   });
 
-  it('must-not-fire: a single-customer deployment keeps today\'s link exactly', () => {
+  it("must-not-fire: a single-customer deployment keeps today's link exactly", () => {
     // one configured backend (VITE_BFF_API_URL fallback, key "default") ...
     activateBackend('ciam', backend('default'));
     expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?record=matter:${ID}`);
@@ -127,20 +133,26 @@ describe('Copy link carries the active customer key (#2693)', () => {
   it('must-fire: with the directory service on, the key is carried even for one customer (the directory, not the config, lists the customers)', () => {
     vi.stubEnv('VITE_USE_DIRECTORY_SERVICE', 'true');
     activateBackend('ciam', ACME);
-    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=acme&record=matter:${ID}`);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(
+      `https://portal.example.test/?customer=acme&record=matter:${ID}`
+    );
     // a directory customer whose key happens to be "default" is a real customer there, not the config fallback
     activateBackend('ciam', backend('default'));
-    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=default&record=matter:${ID}`);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(
+      `https://portal.example.test/?customer=default&record=matter:${ID}`
+    );
   });
 
   it('must-fire: a configured customer whose key is "default" (one of several) keeps its key (PR #3599 review)', () => {
     const DEFAULT_CUSTOMER = backend('default');
     vi.stubEnv('VITE_BACKENDS', JSON.stringify([DEFAULT_CUSTOMER, BETA]));
     activateBackend('ciam', DEFAULT_CUSTOMER);
-    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?customer=default&record=matter:${ID}`);
+    expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(
+      `https://portal.example.test/?customer=default&record=matter:${ID}`
+    );
   });
 
-  it('must-not-fire: a single configured customer on the workforce plane keeps today\'s link', () => {
+  it("must-not-fire: a single configured customer on the workforce plane keeps today's link", () => {
     vi.stubEnv('VITE_BACKENDS', JSON.stringify([ACME]));
     activateBackend('workforce', ACME);
     expect(recordLinkFor('sprk_matter', ID, BASE)).toBe(`https://portal.example.test/?record=matter:${ID}`);

@@ -87,12 +87,13 @@ public class FinanceRollupPayloadTests
         fields["sprk_monthovermonthvelocity"].Should().Be(-12.5m);
     }
 
-    [Fact(DisplayName = "Pending Spend payload is the one column, as a bare decimal")]
-    public void BuildPendingSpendFields_IsTheOneColumn_AsABareDecimal()
+    [Fact(DisplayName = "Pending payload is Pending Spend as a bare decimal and its invoice count as a whole number, nothing else")]
+    public void BuildPendingSpendFields_IsThePendingValueAndItsCount()
     {
-        var fields = FinanceRollupService.BuildPendingSpendFields(77.25m);
+        var fields = FinanceRollupService.BuildPendingSpendFields(77.25m, 4);
 
-        fields.Should().ContainSingle();
+        fields.Should().HaveCount(2);
         fields["sprk_pendingspend"].Should().Be(77.25m);
+        fields["sprk_pendinginvoicecount"].Should().Be(4);
     }
 }

@@ -22,7 +22,8 @@ namespace Sprk.Bff.Api.Services.Intake;
 /// no-op Success, a row that is not this request's intake run is Poisoned without a write; (c) <b>terminal first</b>: a
 /// Completed, Failed or Cancelled run is a no-op Success; (d) the <b>atomic claim</b> (<see cref="IntakeRunStore.TryClaimAsync"/>,
 /// a write conditional on the row version read; never <c>IIdempotencyService</c> alone, #984): a delivery that cannot take
-/// it writes nothing and returns Failure (Poisoned on the final delivery); the holder refreshes the claim during every long
+/// it writes nothing and returns Failure (Poisoned on the final delivery; a refusal on the row version with no live claim, the
+/// sender's own marker write, is re-read and retried once first, #3688); the holder refreshes the claim during every long
 /// await (<see cref="WhileHeartbeatingAsync{T}"/>, review F1), so the same message redelivered mid AI call cannot take the
 /// run over while the first delivery is alive; (e) the kill switch is read after the terminal
 /// rule, before the harness is called; (f) <b>resume from stored state</b>: each stage's result is stored on the run
@@ -154,10 +155,51 @@ public sealed class IntakeRunJobHandler : IJobHandler
             }
 
             // 0d. The atomic claim (ADR-004 A1 §4).
+            // Decided before the claim: TryClaimAsync stamps this delivery's claim on the snapshot's state.
+            var claimedByAnother = _store.IsClaimedByAnother(run, delivery.Owner);
             var state = await _store.TryClaimAsync(run, delivery.Owner, ct).ConfigureAwait(false);
+            var notClaimedBecause = claimedByAnother ? "a live claim holds it"
+                : run.RowVersion is null ? "no row version was read"
+                : "the row changed since it was read";
+            if (state is null && run.RowVersion is not null && !claimedByAnother)
+            {
+                // #3688: refused on the row version, not on a live claim. The usual writer is this job's own sender, still writing
+                // its "continuation enqueued" marker when the job arrives milliseconds later. One re-read and at most one retry
+                // against the fresh version (never a loop); a live claim or a second conflict is still Busy.
+                var fresh = await _store.ReadRunAsync(payload.RunId, ct).ConfigureAwait(false);
+                if (fresh is null)
+                {
+                    _logger.LogInformation("Intake run {RunId} no longer exists; nothing to do", payload.RunId);
+                    return Done(delivery);
+                }
+
+                if (IntakeRunStore.IsTerminalStatus(fresh.Status))
+                {
+                    _logger.LogInformation("Intake run {RunId} is already terminal ({Status}); nothing to do", payload.RunId, fresh.Status);
+                    return Done(delivery);
+                }
+
+                if (_store.IsClaimedByAnother(fresh, delivery.Owner))
+                {
+                    notClaimedBecause = "a live claim holds it (seen on the re-read)";
+                }
+                else
+                {
+                    state = await _store.TryClaimAsync(fresh, delivery.Owner, ct).ConfigureAwait(false);
+                    if (state is not null)
+                    {
+                        _logger.LogInformation("Intake run {RunId}: written since it was read, with no live claim; claimed on the re-read", payload.RunId);
+                    }
+                    else
+                    {
+                        notClaimedBecause = "the row changed again on the re-read";
+                    }
+                }
+            }
+
             if (state is null)
             {
-                return Busy(delivery);
+                return Busy(delivery, notClaimedBecause);
             }
 
             claimed = true;
@@ -171,7 +213,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         {
             // Another delivery took the run over: write nothing more.
             claimed = false;
-            return Busy(delivery);
+            return Busy(delivery, "the claim was taken over during the run");
         }
         catch (Exception ex)
         {
@@ -271,15 +313,26 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 await WriteAsync(d, IntakeRunStage.Classify, null, ct).ConfigureAwait(false);
             }
 
+            // Owner decision 2026-12-10: an UNTYPED request (no sprk_requesttype; an unknown option is not untyped) has every document
+            // classified by the agreement classifier, and its request type is inferred from subject 0 below.
+            var untyped = request.RequestType is null;
             var requestType = RequestTypeToken(request);
             var pending = toClassify.Where(id => !classifications.ContainsKey(id)).ToList();
+            var aiOff = false;
             for (var i = 0; i < pending.Count; i++)
             {
                 var documentId = pending[i];
                 IntakeClassification? classification;
                 try
                 {
-                    classification = await ClassifyDocumentAsync(d, requestType, documentId, ct).ConfigureAwait(false);
+                    classification = await ClassifyDocumentAsync(d, untyped, requestType, documentId, ct).ConfigureAwait(false);
+                }
+                catch (FeatureDisabledException) when (untyped)
+                {
+                    // An untyped request was promised no AI review: with agreement AI off a person decides (triage, stored below so a
+                    // resumed run routes the same way); a typed request is held until AI is back.
+                    aiOff = true;
+                    break;
                 }
                 catch (FeatureDisabledException)
                 {
@@ -294,11 +347,55 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 }
             }
 
-            // Task 021c-4: the request type's own threshold (its registry row's, else the global one), the one the picker used.
+            // Owner decision 2026-12-10: subject 0 (the first fixed subject, else the first content document) names an untyped request's
+            // type; the other subjects are then matched against it exactly as for a typed request (asserted when they are not of it).
+            // With no inferred type, the triage code is decided HERE, at the threshold the inference used, and stored with the stage, so
+            // Route never re-reads a threshold that may have changed. A subject 0 the inferred type's harness cannot review (NDA: .docx
+            // only) is not inferred: it is never routed to a harness, a person decides (no_harness).
+            string? inferredRequestType = null;
+            string? untypedTriageCode = null;
+            double? inferenceThreshold = null;
+            if (untyped && aiOff)
+            {
+                untypedTriageCode = IntakeRunCodes.TriageNoHarness;
+                _logger.LogInformation("Intake run {RunId}: untyped request; agreement AI is switched off, so no request type is inferred", d.RunId);
+            }
+            else if (untyped)
+            {
+                var inferFrom = fixedSubjects is { Count: > 0 } ? fixedSubjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
+                var inferClassification = inferFrom is { } inferId ? classifications.GetValueOrDefault(inferId) : null;
+                var inference = await WhileHeartbeatingAsync(d, t => _classifier.InferRequestTypeAsync(inferClassification, t), ct).ConfigureAwait(false);
+                inferenceThreshold = inference.Threshold;
+                inferredRequestType = inference.RequestType;
+                var notReviewable = false;
+                if (inferredRequestType is { } inferredToken && inferFrom is { } reviewId
+                    && !await WhileHeartbeatingAsync(d, t => _classifier.IsReviewableAsync(inferredToken, reviewId, t), ct).ConfigureAwait(false))
+                {
+                    _logger.LogInformation("Intake run {RunId}: untyped request; subject 0 is not a format the {InferredRequestType} harness can review",
+                        d.RunId, inferredToken);
+                    inferredRequestType = null;
+                    notReviewable = true;
+                }
+
+                if (inferredRequestType is null)
+                {
+                    untypedTriageCode = notReviewable
+                        ? IntakeRunCodes.TriageNoHarness
+                        : ClassificationTriage(state.ContentDocumentIds, inferClassification, inference.Threshold) ?? IntakeRunCodes.TriageNoHarness;
+                }
+
+                requestType = inferredRequestType;
+                _logger.LogInformation("Intake run {RunId}: untyped request; inferred request type {InferredRequestType}", d.RunId, inferredRequestType ?? "(none)");
+            }
+
+            // Task 021c-4: the request type's own threshold (its registry row's, else the global one), the one the picker used. An untyped
+            // request's inferred type uses the threshold its inference was decided at.
             var subDomain = IntakeSubjectClassifier.SubDomainOf(requestType);
             var threshold = subDomain is null
                 ? _options.CurrentValue.EffectiveTriageConfidenceThreshold()
-                : await WhileHeartbeatingAsync(d, t => _classifier.ThresholdAsync(requestType, t), ct).ConfigureAwait(false);
+                : inferenceThreshold is { } inferredAt && inferredRequestType is not null
+                    ? inferredAt
+                    : await WhileHeartbeatingAsync(d, t => _classifier.ThresholdAsync(requestType, t), ct).ConfigureAwait(false);
             bool IsRequestTypeDocument(Guid id) =>
                 subDomain is not null
                 && classifications.TryGetValue(id, out var c)
@@ -307,11 +404,40 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 && c.Confidence >= threshold;
 
             // In filing order (the order the door named the content in). More than the cap is decided at Route (triage).
-            var subjects = fixedSubjects ?? state.ContentDocumentIds.Distinct().Where(IsRequestTypeDocument).ToList();
-            var asserted = fixedSubjects?.Where(id => !IsRequestTypeDocument(id)).ToList();
+            IReadOnlyList<Guid> subjects = fixedSubjects ?? state.ContentDocumentIds.Distinct().Where(IsRequestTypeDocument).ToList();
+            // Every subject of an untyped request goes to the inferred type's harness, so each must be a format it can review, not only
+            // subject 0 (a later .pdf classified as the same type would otherwise be held by the harness). One that is not: no inference,
+            // a person decides (no_harness), and the request keeps no subjects beyond the door's own.
+            if (untyped && inferredRequestType is { } subjectsToken)
+            {
+                foreach (var subjectId in subjects)
+                {
+                    if (await WhileHeartbeatingAsync(d, t => _classifier.IsReviewableAsync(subjectsToken, subjectId, t), ct).ConfigureAwait(false))
+                    {
+                        continue;
+                    }
+
+                    _logger.LogInformation("Intake run {RunId}: untyped request; a subject is not a format the {InferredRequestType} harness can review",
+                        d.RunId, subjectsToken);
+                    inferredRequestType = null;
+                    requestType = null;
+                    untypedTriageCode = IntakeRunCodes.TriageNoHarness;
+                    subjects = fixedSubjects ?? (IReadOnlyList<Guid>)Array.Empty<Guid>();
+                    break;
+                }
+            }
+
+            // An untyped request with no inferred type asserted no type, so none of its subjects is recorded as asserted (it goes to triage).
+            var asserted = untyped && inferredRequestType is null ? null : fixedSubjects?.Where(id => !IsRequestTypeDocument(id)).ToList();
             var first = subjects.Count > 0 ? subjects[0] : state.ContentDocumentIds.Count > 0 ? state.ContentDocumentIds[0] : (Guid?)null;
             var subjectZero = first is { } id0 ? classifications.GetValueOrDefault(id0) : null;
-            if (asserted is { Count: > 0 })
+            if (asserted is { Count: > 0 } && untyped)
+            {
+                // The requester chose no type, so nothing was asserted by them: the other subjects are only not of the type subject 0 named.
+                _logger.LogInformation("Intake run {RunId}: {AssertedCount} of {SubjectCount} fixed subjects are not classified as the inferred type",
+                    d.RunId, asserted.Count, subjects.Count);
+            }
+            else if (asserted is { Count: > 0 })
             {
                 _logger.LogInformation("Intake run {RunId}: {AssertedCount} of {SubjectCount} fixed subjects are requester-asserted (not classified as the request type)",
                     d.RunId, asserted.Count, subjects.Count);
@@ -323,6 +449,8 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.SubjectDocumentIds = subjects.ToList();
                 s.AssertedSubjectIds = asserted is { Count: > 0 } ? asserted.ToList() : null;
                 s.Classification = subjectZero;
+                s.InferredRequestType = inferredRequestType;
+                s.UntypedTriageCode = untypedTriageCode;
                 s.MarkCompleted(IntakeRunStage.Classify);
             }, ct).ConfigureAwait(false);
         }
@@ -337,6 +465,16 @@ public sealed class IntakeRunJobHandler : IJobHandler
                 s.Route = decision;
                 s.MarkCompleted(IntakeRunStage.Route);
             }, ct, fields).ConfigureAwait(false);
+        }
+
+        // Owner decision 2026-12-10: the type an untyped request was inferred to be is written onto the request while its type is still
+        // empty (never over a type the requester chose). Outside the Route block, so a delivery that crashed before this write retries it;
+        // once written, the re-read request has a type and this is skipped.
+        if (request.RequestType is null && state.InferredRequestType is { } inferred
+            && RequestTypeTokens.FirstOrDefault(p => p.Value == inferred) is { Value: not null } option)
+        {
+            var written = await _store.WriteInferredRequestTypeAsync(d.RequestId, d.RunId, option.Key, ct).ConfigureAwait(false);
+            _logger.LogInformation("Intake run {RunId}: inferred request type {InferredRequestType} written on the request: {Written}", d.RunId, inferred, written);
         }
 
         if (state.Route is not { HarnessKey: { } harnessKey } route)
@@ -562,10 +700,21 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// </summary>
     private async Task<IntakeRouteDecision> RouteAsync(IntakeRequestSnapshot request, IntakeRunState state, CancellationToken ct)
     {
-        var requestType = RequestTypeToken(request);
+        // Owner decision 2026-12-10: an untyped request routes on the type Classify inferred, exactly as a typed request of that type. A
+        // request with a type option (even one the pipeline has no token for) never routes on an inferred type.
+        var requestType = request.RequestType is null ? state.InferredRequestType : RequestTypeToken(request);
         if (state.SubjectDocumentIds is not { } subjects)
         {
             return await RouteOnClassificationAsync(request, requestType, state, ct).ConfigureAwait(false);
+        }
+
+        if (request.RequestType is null && requestType is null)
+        {
+            // Untyped, and no type was inferred: the code Classify decided at the threshold it used (stored with the stage; a confident
+            // agreement no request type maps to, a file the inferred type cannot review, or AI off: no_harness). No threshold is re-read.
+            var untypedCode = state.UntypedTriageCode ?? IntakeRunCodes.TriageNoHarness;
+            _logger.LogInformation("Intake request {RequestId}: untyped, no request type inferred ({ReasonCode})", request.RequestId, untypedCode);
+            return new IntakeRouteDecision(RequestType: null, state.Classification?.SubDomain, HarnessKey: null, untypedCode);
         }
 
         var documentType = IntakeSubjectClassifier.SubDomainOf(requestType);
@@ -594,10 +743,13 @@ public sealed class IntakeRunJobHandler : IJobHandler
     }
 
     /// <summary>Today's triage codes from the stored classification (FR-10), or null when it is a confident agreement.</summary>
-    private static string? ClassificationTriage(IntakeRunState state, double threshold)
+    private static string? ClassificationTriage(IntakeRunState state, double threshold) =>
+        ClassificationTriage(state.ContentDocumentIds, state.Classification, threshold);
+
+    /// <summary>The same codes for a classification not yet stored (Classify decides an untyped request's code before its completing write).</summary>
+    private static string? ClassificationTriage(IReadOnlyCollection<Guid> contentDocumentIds, IntakeClassification? classification, double threshold)
     {
-        var classification = state.Classification;
-        if (state.ContentDocumentIds.Count == 0)
+        if (contentDocumentIds.Count == 0)
         {
             return IntakeRunCodes.TriageNoContent;
         }
@@ -828,10 +980,11 @@ public sealed class IntakeRunJobHandler : IJobHandler
         }
     }
 
-    /// <summary>Another delivery holds the run: write nothing, retry later (Poisoned on the final delivery, as the invoice lock).</summary>
-    private JobOutcome Busy(Delivery d)
+    /// <summary>The run was not claimed by this delivery (a live claim, or its row changed): write nothing, retry later (Poisoned on the final
+    /// delivery, as the invoice lock). <paramref name="reason"/> is a fixed phrase, never content.</summary>
+    private JobOutcome Busy(Delivery d, string reason)
     {
-        _logger.LogWarning("Intake run job {JobId}: another delivery holds run {RunId}", d.Job.JobId, d.RunId);
+        _logger.LogWarning("Intake run job {JobId}: run {RunId} was not claimed ({Reason}); retried later", d.Job.JobId, d.RunId, reason);
         return d.Job.IsFinalDelivery
             ? JobOutcome.Poisoned(d.Job.JobId, JobType, "another delivery is processing this run", d.Job.Attempt, d.Stopwatch.Elapsed)
             : JobOutcome.Failure(d.Job.JobId, JobType, "another delivery is processing this run", d.Job.Attempt, d.Stopwatch.Elapsed);
@@ -886,12 +1039,15 @@ public sealed class IntakeRunJobHandler : IJobHandler
     /// <summary>
     /// The one place the run classifies a document (task 021c-1), through the shared <see cref="IntakeSubjectClassifier"/> and its cache
     /// (task 021c-4), so the run and the external picker cannot disagree. Null when the document has no readable text, or when the request
-    /// type has no classifier (its documents are never sent to the agreement classifier). <see cref="FeatureDisabledException"/> reaches
-    /// the caller (the run is held).
+    /// type has no classifier (its documents are never sent to the agreement classifier). An untyped request's documents always go to the
+    /// agreement classifier (owner decision 2026-12-10). <see cref="FeatureDisabledException"/> reaches the caller: a typed request's run
+    /// is held; an untyped request's run goes to triage.
     /// </summary>
-    private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, string? requestType, Guid documentId, CancellationToken ct)
+    private async Task<IntakeClassification?> ClassifyDocumentAsync(Delivery d, bool untyped, string? requestType, Guid documentId, CancellationToken ct)
     {
-        var result = await WhileHeartbeatingAsync(d, t => _classifier.ClassifyAsync(requestType, documentId, d.RunId, t), ct).ConfigureAwait(false);
+        var result = await WhileHeartbeatingAsync(d, t => untyped
+            ? _classifier.ClassifyUntypedAsync(documentId, d.RunId, t)
+            : _classifier.ClassifyAsync(requestType, documentId, d.RunId, t), ct).ConfigureAwait(false);
         return result.Classification;
     }
 

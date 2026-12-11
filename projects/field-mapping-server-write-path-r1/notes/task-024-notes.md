@@ -173,3 +173,7 @@ Rows left on dev for cleanup: To Dos `7d1cba50-dfd9-4920-8e5e-6842e788cbac` and 
 - In this run Chrome clicks inside the wizard frame did not register (window size changed), so the buttons and the title were driven from the page's script. The wizard's own handlers ran; only the input method differs.
 
 AC5 is met. **Left:** the owner's dark-mode look, as for 023. Rows to clean up on dev: To Do `2c53f9cc-686d-4048-94e2-d95ec694b761` in addition to A and B.
+
+## Owner's dark-mode look (2026-11-29)
+
+PASS for the wizard: the owner switched the Spaarke theme light → dark → light, and the wizard followed it. Seen with the issues it shares with the other wizards: when launched from a record, the platform dialog frame stays light (#3360, DI-057), and the step title and subtitle run together (#3358, DI-055). Neither is caused by this task.

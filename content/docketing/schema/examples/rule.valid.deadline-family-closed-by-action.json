@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-ALLOWANCE",
+  "version": 1,
+  "title": "US notice of allowance: issue fee block",
+  "description": "Schema example only. Draft - not counsel-verified. Shows a closedByAction group, a remedy activated on Missed(member) and anchored on that member's rolled due date, a cap whose bound may not exist yet (ignored while null), a decision close and Priority hit policy.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "US.PAT.ALLOWANCE.MAILED",
+    "tests": [
+      { "attr": "derived.hasPendingContinuationInterest", "test": "bool", "value": true }
+    ]
+  },
+  "hitPolicy": "Priority",
+  "priority": 20,
+  "slot": "US-PAT-ALLOWANCE",
+  "members": [
+    {
+      "key": "issueFee",
+      "taskType": "PAT.ISSUE_FEE.PAY",
+      "class": "Mandatory",
+      "closureGroup": "ISSUE",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P3M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    },
+    {
+      "key": "continuationDecision",
+      "taskType": "PAT.CONTINUATION.DECIDE",
+      "class": "Optional",
+      "closureGroup": "REVIEW",
+      "closeMode": "decision",
+      "decisionFlow": "CONTINUATION_FILING",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P2M" },
+        { "op": "cap", "kind": "assetDate", "fact": "asset.dates.grant", "whenNull": "ignore" },
+        { "op": "roll", "mode": "none" }
+      ]
+    },
+    {
+      "key": "revivalReview",
+      "taskType": "PAT.REVIVAL.REVIEW",
+      "class": "Recommended",
+      "closureGroup": "REVIEW",
+      "closeMode": "quick",
+      "activation": { "on": "missed", "member": "issueFee" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "memberDate", "member": "issueFee", "date": "due", "basis": "rolled" },
+        { "op": "plus", "period": "P2M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ]
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "ISSUE",
+      "policy": "closedByAction",
+      "closeGate": "Auto",
+      "closingActions": [
+        { "actionTypeCode": "US.PAT.ISSUE_FEE.PAID", "closeOutcome": "Completed", "target": "allOpen" }
+      ]
+    },
+    { "code": "REVIEW", "policy": "each", "closeGate": "Auto" }
+  ],
+  "sources": [
+    { "authorityCode": "35USC151", "part": "offset", "member": "issueFee", "locator": "35 U.S.C. 151" }
+  ]
+}

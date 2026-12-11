@@ -12,25 +12,32 @@ Look for standards **before** reading the agreement in detail, and say what you 
      line `Playbook folder:`). It may be a SharePoint team-site library (the firm's governed
      playbooks) rather than OneDrive. If you cannot open it, say so in one line, name the path you
      tried, and continue with the next source; never pretend you read it.
-   A playbook file is Markdown in our format (`references/playbook-format.md`) or a `.docx` Word
-   playbook. Prefer Markdown: it carries topic ids.
-3. **The Spaarke baseline** shipped in `references/` (for the NDA: `baseline-mutual.md`).
+   A playbook file is Markdown in the Spaarke playbook format (`playbook_parse.py` checks it and
+   names each problem; the setup skill explains the format) or a `.docx` Word playbook. Prefer
+   Markdown: it carries topic ids.
+   The Spaarke package also puts its own playbooks in `Playbook master/`. When `playbook_parse.py`
+   reports `"baseline": true` for a file found there (its text is a shipped `references/baseline-*.md`),
+   it is the Spaarke baseline, not a customer playbook: use it as level 3 and copy the line it writes.
+3. **The Spaarke baseline** shipped in `references/`, for the side the user represents. For the NDA:
+   mutual → `references/baseline-mutual.md`, receiving → `references/baseline-receiving.md`,
+   disclosing → `references/baseline-disclosing.md`.
 
+The side is the one the user states, else the attorney profile's. Side not stated and none in the
+profile: use mutual (the mutual baseline at level 3) and say so.
 More than one candidate at the same level: ask which one (one question card). None at levels 1–2:
-use the baseline and say so.
+use the baseline for the user's side and say so. "The baseline" below means that file.
 
 ## Validate before use
 
 Run `python scripts/playbook_parse.py <playbook.md> --topics references/topics.json --side <side>`,
 adding `--profile <the attorney profile>` when the profile exists (it applies the house positions below).
 Run it with `--profile` on every path, so house positions never depend on which standard you use:
-with the baseline, parse `references/baseline-mutual.md`; with a `.docx` playbook, parse
-`references/baseline-mutual.md` too, only to read `house_positions`, `unmapped_house_positions` and
-`house_suffix`.
+with the baseline, parse the baseline for the user's side; with a `.docx` playbook, parse that
+baseline too, only to read `house_positions`, `unmapped_house_positions` and `house_suffix`.
 
 - Exit 3 (format violation): show the listed errors, do not guess. Offer to use the baseline instead.
-- `silent_topics`: for each, apply the baseline position and mark the topic "playbook silent;
-  baseline applied" in the review result.
+- `silent_topics`: for each, apply the position of the baseline for the user's side and mark the
+  topic "playbook silent; baseline applied" in the review result.
 - A `.docx` playbook cannot be validated by script in this version: read it, map each position to
   a topic id from `references/topics.json`, and say "Word playbook mapped by the model; not
   validated".
@@ -57,12 +64,15 @@ whichever standard you chose above, the baseline included, and win where they di
 Every deliverable states, on page 1 and in chat, exactly one of:
 
 - `Standards: <standards_line>`, copying `standards_line` from the `playbook_parse.py` output word
-  for word (it already names the version once, for example `Spaarke NDA – Mutual v1.2 (customer
-  playbook)`; never add the version again). For a `.docx` playbook: `<playbook title> (customer
-  playbook)`, adding ` v<version>` only if the title does not already end with it
-- `Standards: Spaarke baseline positions (not tailored) v<version>`
-- `Standards: Spaarke baseline positions (not tailored) v<version>, applied to a <side> review` when
-  the baseline's side differs from the review side
+  for word; never write it yourself and never add the version again. The parser writes the right line
+  for each standard: a customer playbook gets its title and version once, for example `Acme NDA –
+  Mutual v1.2 (customer playbook)`; a baseline (output
+  `"baseline": true`) gets `Spaarke baseline positions (not tailored) v<version>` for the mutual one
+  and names the side for a one-sided one (`Spaarke baseline positions, receiving (not tailored)
+  v<version>`), with `, applied to a <side> review` when the review side differs from the
+  baseline's side (pass the review side with `--side`)
+- for a `.docx` playbook only (it is not parsed): `Standards: <playbook title> (customer playbook)`,
+  adding ` v<version>` only if the title does not already end with it
 
 then, when the parse returned a non-empty `house_suffix`, that text word for word (for example
 ` + 2 house positions (nda.residuals, nda.governing-law-venue)`), followed by `· Skill: <name> v<version>`.

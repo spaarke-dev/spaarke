@@ -40,10 +40,18 @@ public static class PlaybookRunLimits
     public static readonly TimeSpan AcceptBudget = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// How long past <see cref="MaxRunDuration"/> a durable record may still say Running before it is read as interrupted (a run lost to
-    /// a restart or a scale-in never writes its final state).
+    /// Slack added to <see cref="MaxRunDuration"/> to make <see cref="StaleRunningAfter"/> (a run lost to a restart or a scale-in never writes
+    /// its final state).
     /// </summary>
     public static readonly TimeSpan InterruptedMargin = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// #3178: how long a stored run may say Running with no update (its row's modifiedon, its start, or its last node row) before a read
+    /// reports it Failed, timed out (<see cref="PlaybookRunReasonCodes.TimedOut"/>). 60 minutes: the longest a detached run can legitimately
+    /// run (<see cref="MaxRunDuration"/>, 50 minutes: the cap ends every run and writes its final state) plus <see cref="InterruptedMargin"/>.
+    /// A read-time rule, so no background worker looks for such runs (ADR-052).
+    /// </summary>
+    public static readonly TimeSpan StaleRunningAfter = MaxRunDuration + InterruptedMargin;
 
     /// <summary>
     /// The most documents one Copilot run takes (<c>spaarke_run_playbook</c>'s cap, constraint 3), and the most of a run's documents the
@@ -80,8 +88,11 @@ public static class PlaybookRunReasonCodes
     /// <summary>The run failed (the engine's own terminal code, <see cref="PlaybookStreamEvent.RunFailedErrorCode"/>).</summary>
     public const string Failed = PlaybookStreamEvent.RunFailedErrorCode;
 
-    /// <summary>A durable record still Running long after the cap: the run was lost to a restart or a scale-in.</summary>
-    public const string Interrupted = "playbook.run-interrupted";
+    /// <summary>
+    /// #3178: a stored run still Running with no update past <see cref="PlaybookRunLimits.StaleRunningAfter"/>: it was lost to a restart, a
+    /// scale-in or a failed final write. Read time only; the row is not rewritten. Category transient.
+    /// </summary>
+    public const string TimedOut = "playbook.run-timed-out";
 
     /// <summary>
     /// Task 032c: a Binding run (<see cref="IPlaybookRunAi.StartBindingRunAsCallerAsync"/>) produced its output, but saving it onto its record
@@ -89,6 +100,13 @@ public static class PlaybookRunReasonCodes
     /// <see cref="PlaybookRunResultsState.Unsaved"/>.
     /// </summary>
     public const string SaveFailed = "playbook.run-save-failed";
+
+    /// <summary>
+    /// FR-04 (#3658): the run's starter cancelled it (<see cref="IPlaybookRunAi.CancelAsCallerAsync"/>, or the REST cancel route). It
+    /// stopped between steps: the step in flight finished and its result was dropped. Phase <see cref="PlaybookRunPhase.Cancelled"/>, no
+    /// failure category (a stop the starter asked for is not a failure).
+    /// </summary>
+    public const string Cancelled = "playbook.run-cancelled";
 }
 
 /// <summary>Where a playbook run is.</summary>
@@ -121,6 +139,7 @@ public enum PlaybookRunPhase
 /// <param name="StartedAt">When the run started.</param>
 /// <param name="CompletedAt">When it finished.</param>
 /// <param name="FromDurableRecord">True when this was read from the durable run record, not from this process's memory.</param>
+/// <param name="FailureCategory">Why a failed run failed, one word of <see cref="PlaybookFailureCategories"/>; <c>null</c> unless the run failed (#3615).</param>
 public sealed record PlaybookRunView(
     Guid RunId,
     Guid PlaybookId,
@@ -132,7 +151,8 @@ public sealed record PlaybookRunView(
     string? ReasonCode,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
-    bool FromDurableRecord);
+    bool FromDurableRecord,
+    string? FailureCategory = null);
 
 /// <summary>How a start ended.</summary>
 public enum PlaybookRunStartOutcome
@@ -179,6 +199,14 @@ public enum PlaybookRunStartOutcome
 /// </param>
 public sealed record PlaybookRunStartResult(
     PlaybookRunStartOutcome Outcome, PlaybookRunAuthorization? Authorization, PlaybookRunView? Run, AnalysisStartResult? Analysis = null);
+
+/// <summary>The answer to a cancel (FR-04): whether a stop was recorded, and the run as its starter read it at the time.</summary>
+/// <param name="Cancelled">
+/// <c>true</c> when the run was running and the stop is recorded; the run ends <see cref="PlaybookRunPhase.Cancelled"/> at its next step
+/// boundary. <c>false</c> when the run had already finished (completed, failed or cancelled): nothing changed.
+/// </param>
+/// <param name="Run">The run as <see cref="IPlaybookRunAi.ReadAsCallerAsync"/> answered it before the cancel.</param>
+public sealed record PlaybookRunCancelResult(bool Cancelled, PlaybookRunView Run);
 
 /// <summary>Whether a run's results can be shown (task 037b; 037-decisions §5).</summary>
 public enum PlaybookRunResultsState
@@ -243,7 +271,8 @@ public sealed record PlaybookRunResults(
 
 /// <summary>
 /// The one seam through which a host other than the REST run routes starts and reads a JPS playbook run (spaarkeai-mcp-bff-api-r2
-/// task 030): today the MCP tools <c>spaarke_run_playbook</c> and <c>spaarke_get_playbook_run</c>.
+/// task 030): today the MCP tools <c>spaarke_run_playbook</c> and <c>spaarke_get_playbook_run</c>. Its cancel
+/// (<see cref="CancelAsCallerAsync"/>, task 013) also backs the REST route <c>POST /api/ai/playbooks/runs/{runId}/cancel</c>.
 /// </summary>
 /// <remarks>
 /// <para><b>Start.</b> Authorizes with task 007's <see cref="PlaybookAuthorizationFilter.AuthorizePlaybookRunAsync"/> inside the caller's
@@ -263,7 +292,13 @@ public interface IPlaybookRunAi
     /// <param name="http">The caller's own request context (its principal and bearer token are what the run acts with).</param>
     /// <param name="playbookId">The JPS playbook.</param>
     /// <param name="documentIds">The documents; this exact instance is authorized and handed to the run.</param>
-    /// <param name="parameters">The run parameters; this exact instance is authorized and handed to the run.</param>
+    /// <param name="arguments">
+    /// Task 061 (FR-24a, #3659): the run's arguments (<c>null</c> or <see cref="RunArguments.None"/> for none). Their
+    /// <see cref="RunArguments.StringMap"/> instance is what task 007's policy decides on and what the engine substitutes; they are checked
+    /// against the playbook's declared arguments (its Start node's <c>arguments</c>) after the playbook-use check and before any record is
+    /// read, so a mismatch is <see cref="PlaybookRunStartOutcome.Refused"/> with <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>
+    /// and nothing (no analysis, no run, no run record) is created. Values are never logged (ADR-015).
+    /// </param>
     /// <param name="userContext">
     /// What the caller asked the run to focus on, already trimmed and capped by the caller of this method (task 038); <c>null</c> when
     /// there is none. Handed to the engine as <c>PlaybookRunRequest.UserContext</c>, which reaches the AI prompt as a fenced "User focus"
@@ -276,7 +311,7 @@ public interface IPlaybookRunAi
         HttpContext http,
         Guid playbookId,
         Guid[] documentIds,
-        IReadOnlyDictionary<string, string>? parameters,
+        RunArguments? arguments,
         string? userContext,
         CancellationToken cancellationToken);
 
@@ -308,6 +343,11 @@ public interface IPlaybookRunAi
     /// <param name="bindingConsumerCode">The Binding's consumer code (<c>sprk_consumercode</c>).</param>
     /// <param name="hostEntity">The record's table logical name (for example <c>sprk_matter</c>).</param>
     /// <param name="recordId">The record the run acts on and saves to.</param>
+    /// <param name="arguments">
+    /// Task 061 (FR-24a): the run's arguments (<c>null</c> for none), checked against the Binding's Action <c>sprk_inputschema</c> after the
+    /// Binding resolves and before the record's rights are asked; a mismatch is <see cref="PlaybookRunStartOutcome.Refused"/> with
+    /// <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>. The coded workflow receives them as its <c>ArgumentsJson</c>.
+    /// </param>
     /// <param name="cancellationToken">The caller's token (the start, not the run).</param>
     Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
         HttpContext http,
@@ -315,17 +355,44 @@ public interface IPlaybookRunAi
         string bindingConsumerCode,
         string hostEntity,
         Guid recordId,
+        RunArguments? arguments,
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The caller's run <paramref name="runId"/>, or <c>null</c> when it is unknown or another caller's. Task 032c: a coded Binding run no
-    /// longer in this process's table is read from its durable run record (the same owner rule).
+    /// The run <paramref name="runId"/> as the caller may read it, or <c>null</c> when it is unknown or the caller may not read it. Task 032c: a
+    /// coded Binding run no longer in this process's table is read from its durable run record. FR-15 (spaarke-ai-platform-consolidation-r1
+    /// task 031): the run-row read rule of <c>PlaybookRunRecordStore</c> for a STATUS read — the starter (unchanged), the person the run acts on
+    /// behalf of (<c>sprk_onbehalfofuser</c>, task 062), an administrator, and,
+    /// for a run no person started, a caller who can open the document or record it worked on. The view is state, counts, timings, reason
+    /// code and failure category only. The results (<see cref="ReadResultsAsCallerAsync"/>) stay the starter's, the on-behalf-of person's and
+    /// administrators'.
     /// </summary>
     Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Task 037b (D-037-results): the results of the caller's run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
-    /// not-found) when the run is unknown or another caller's (<see cref="ReadAsCallerAsync"/>), when the run's analysis fails the
+    /// spaarke-ai-platform-consolidation-r1 task 013 (FR-04, #3658): cancels the caller's run <paramref name="runId"/>, from any BFF instance.
+    /// <c>null</c> (the one uniform not-found) when the run is unknown or another caller's: the starter only (this process's run table, else
+    /// the durable run record), even for a caller FR-15 lets read the run (the on-behalf-of person, an administrator, a document reader).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Shared, not per instance.</b> A running run gets a stop recorded in the shared cache (ADR-009, keyed by the caller's tenant
+    /// and the run id, expiring after <see cref="PlaybookRunLimits.StaleRunningAfter"/>). The instance running it reads that between steps,
+    /// wherever the cancel came from: the engine before each batch of nodes and before it reports a run completed; a Binding run after its
+    /// coded workflow and before it saves. The step in flight finishes and its result is dropped; no further step starts; the run ends
+    /// <see cref="PlaybookRunPhase.Cancelled"/> with <see cref="PlaybookRunReasonCodes.Cancelled"/>, its run record says Cancelled, and
+    /// it no longer counts towards the caller's <see cref="PlaybookRunLimits.MaxConcurrentRunsPerCaller"/>.</para>
+    /// <para><b>Already finished.</b> A completed, failed or cancelled run answers <see cref="PlaybookRunCancelResult.Cancelled"/> =
+    /// <c>false</c> and nothing is written. A fault (the run's read or the cache write) throws: the host answers "could not cancel".</para>
+    /// <para><b>Known limit.</b> A run that finishes in the moment after the read answers Running ends as it ended; the recorded stop then
+    /// expires unread.</para>
+    /// </remarks>
+    Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Task 037b (D-037-results): the results of the run <paramref name="runId"/>, read as the caller; <c>null</c> (the one uniform
+    /// not-found) when the run is unknown or the caller is neither its starter, the person it acts on behalf of (<c>sprk_onbehalfofuser</c>,
+    /// task 062) nor an administrator (FR-15, task 031: a document or record
+    /// reader of a run no person started gets its status from <see cref="ReadAsCallerAsync"/>, never its results), when the run's analysis fails the
     /// analysis-read rule (its document or other anchor is unreadable, or the external narrowing hides it), when the caller's own read of
     /// the analysis row is refused, or, for a run with no analysis, when the caller cannot read the run's first document.
     /// </summary>

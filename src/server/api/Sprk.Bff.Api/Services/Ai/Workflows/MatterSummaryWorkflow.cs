@@ -58,6 +58,7 @@ namespace Sprk.Bff.Api.Services.Ai.Workflows;
 /// <para><b>ADR-015.</b> Logs carry ids, counts, error codes and timings, never row content.</para>
 /// <para>Non-sealed only for the ADR-032 kill-switch peer <see cref="NullMatterSummaryWorkflow"/> (compound AI gate OFF).</para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): runs inside the request; no fan-out, no timer.
 public class MatterSummaryWorkflow : ICodedWorkflow
 {
     /// <summary>The prompted Action that narrates the collected facts (<c>sprk_analysisaction.sprk_actioncode</c>).</summary>
@@ -531,6 +532,8 @@ public class MatterSummaryWorkflow : ICodedWorkflow
     /// <summary>
     /// The finance totals the model may see: spend, budget, variance, velocity, and the active signals' type and severity. The
     /// signal message and the recent invoice rows are left out, as <c>spaarke_get_matter_finance</c> leaves them out (ADR-015).
+    /// An empty signal list is passed as nothing (null, omitted from the operand), not as <c>[]</c>: the summary has no read of spend or
+    /// budget alerts yet (EB-D-277; task 201 adds one), so an empty list means "not known", and the narrator must not report "no alerts".
     /// </summary>
     internal static FinanceSection BuildFinance(FinanceSummaryDto? summary) =>
         summary is null
@@ -541,10 +544,12 @@ public class MatterSummaryWorkflow : ICodedWorkflow
                 summary.Budget,
                 summary.BudgetVariance,
                 summary.VelocityPct,
-                summary.ActiveSignals
-                    .Take(MaxSignals)
-                    .Select(s => new SignalFact(Clip(s.SignalType, MaxCodeChars) ?? "", Clip(s.Severity, MaxCodeChars) ?? ""))
-                    .ToList());
+                summary.ActiveSignals.Count == 0
+                    ? null
+                    : summary.ActiveSignals
+                        .Take(MaxSignals)
+                        .Select(s => new SignalFact(Clip(s.SignalType, MaxCodeChars) ?? "", Clip(s.Severity, MaxCodeChars) ?? ""))
+                        .ToList());
 
     /// <summary>The prompt operand: the collected facts as camelCase JSON, nulls omitted.</summary>
     internal static JsonElement ToOperand(MatterSummaryInput input) =>
@@ -735,7 +740,15 @@ public class MatterSummaryWorkflow : ICodedWorkflow
         decimal? VelocityPct = null,
         IReadOnlyList<SignalFact>? ActiveSignals = null)
     {
+        /// <summary>What <see cref="VelocityPct"/> measures, passed beside it to the narrator (ebilling-r1 task 198). The summary's velocity is
+        /// month to date, so early in a month it reads low (a "fall" that is only the month not being over yet). The narrator's prompt does
+        /// not explain the figure, so the facts do.</summary>
+        internal const string VelocityBasisText = "this month so far compared with all of last month; low early in a month";
+
         public static FinanceSection Unavailable { get; } = new(false);
+
+        /// <summary>The basis of <see cref="VelocityPct"/>: present exactly when the velocity is (null is omitted from the operand).</summary>
+        public string? VelocityBasis => VelocityPct is null ? null : VelocityBasisText;
     }
 
     internal sealed record SignalFact(string Type, string Severity);

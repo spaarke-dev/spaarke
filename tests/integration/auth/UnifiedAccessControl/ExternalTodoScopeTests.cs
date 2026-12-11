@@ -2065,9 +2065,16 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
     /// </summary>
     public StubRecordContactAccessService ContactAccess { get; } = new();
 
+    /// <summary>
+    /// #3933: the event log the External event PATCH writes when it moves an event to Completed (the complete core's side effect,
+    /// <c>EventsCapability.LogCompletionAsync</c>), at its module boundary. No external route reads or writes anything else through it.
+    /// </summary>
+    public Moq.Mock<Spaarke.Dataverse.IEventDataverseService> Events { get; } = new();
+
     /// <summary>Clears per-test state. The fixture is class-scoped, so tests must not leak into each other.</summary>
     public void Reset()
     {
+        Events.Invocations.Clear();
         Data.Reset();
         ContactAccess.Reset();
         Probe.Reset();
@@ -2095,6 +2102,9 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             services.AddScoped<CallerRecordAccessProbe>(_ => Probe);
             // R4 task 014b: the assignable set (RecordContactAccessService's virtual seam).
             services.AddScoped<RecordContactAccessService>(_ => ContactAccess);
+            // #3933: the completion's event log (the External event PATCH's side effect on a move to Completed).
+            services.RemoveAll<Spaarke.Dataverse.IEventDataverseService>();
+            services.AddSingleton(_ => Events.Object);
         });
     }
 
@@ -2181,6 +2191,16 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             return Task.FromResult(LiveParents);
         }
 
+        /// <summary>D-58 review F1: the roots known NOT to be secure, when a test sets them (every other root then counts as
+        /// secure). <see langword="null"/>: the real read (a test that sets nothing never reaches it).</summary>
+        public HashSet<(ExternalGrantRootType Root, Guid Id)>? NonSecureRoots { get; set; }
+
+        public override Task<NonSecureRootsRead> GetNonSecureRootsAsync(
+            IReadOnlyCollection<(ExternalGrantRootType Root, Guid Id)> roots, CancellationToken ct = default) =>
+            NonSecureRoots is { } open
+                ? Task.FromResult(new NonSecureRootsRead(roots.Where(open.Contains).ToHashSet()))
+                : base.GetNonSecureRootsAsync(roots, ct);
+
         /// <summary>uac-r2 task 191h fix round 1: what the external visibility write gate answers (Readable unless a test says so;
         /// the gate itself is pinned by <c>ExternalListVisibilityTests</c> over the real predicate).</summary>
         public ExternalDataService.LiveParentDecision ExternalVisibility { get; set; } = ExternalDataService.LiveParentDecision.Readable;
@@ -2251,6 +2271,19 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             });
         }
 
+        /// <summary>#3933: the status-only read of a move to Completed (from <see cref="EventsById"/>; absent: the row is gone).</summary>
+        public int EventStatusReads { get; private set; }
+        public bool EventStatusFault { get; set; }
+
+        public override Task<ExternalDataService.EventStatusRead?> GetEventStatusAsync(Guid eventId, CancellationToken ct = default)
+        {
+            EventStatusReads++;
+            if (EventStatusFault)
+                throw new ExternalDataService.DataverseUnavailableException("test: the event status could not be read");
+            return Task.FromResult<ExternalDataService.EventStatusRead?>(
+                EventsById.TryGetValue(eventId, out var dto) ? new ExternalDataService.EventStatusRead(dto.SprkStatus) : null);
+        }
+
         public override Task<IReadOnlyList<ExternalDataService.EventTypeOption>> GetEventTypesAsync(CancellationToken ct = default)
         {
             EventTypeReads++;
@@ -2306,6 +2339,7 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             ThrowOnLookup = false;
             LiveParents = ExternalDataService.LiveParentDecision.Readable;
             LiveParentChecks = 0;
+            NonSecureRoots = null;
             ExternalVisibility = ExternalDataService.LiveParentDecision.Readable;
             ExternalVisibilityChecks = 0;
             UpdateCallCount = 0;
@@ -2328,6 +2362,8 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             EventsById.Clear();
             EventByIdTruncated = false;
             EventByIdReads = 0;
+            EventStatusReads = 0;
+            EventStatusFault = false;
             EventTypes.Clear();
             EventTypes.Add(TaskType);
             EventTypesFault = false;

@@ -473,7 +473,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.SearchIndexCatalog);
         AppConfigSeedScopes.SearchIndexCatalog.Should().Be("search-index-catalog");
         order.IndexOf(AppConfigSeedScopes.SearchIndexCatalog).Should().Be(order.IndexOf(AppConfigSeedScopes.FieldMapping) + 1);
-        order.Should().HaveCount(10);
+        order.Should().HaveCount(11);
     }
 
     // ======================= helpers =======================

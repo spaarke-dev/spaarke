@@ -678,7 +678,7 @@ public class IntakeRunStore
         }
         catch (System.Data.DBConcurrencyException)
         {
-            _logger.LogInformation("Intake run {RunId}: changed since it was read; another delivery claimed it", run.RunId);
+            _logger.LogInformation("Intake run {RunId}: changed since it was read; not claimed", run.RunId);
             return null;
         }
     }
@@ -1143,6 +1143,42 @@ public class IntakeRunStore
     }
 
     /// <summary>
+    /// Owner decision 2026-12-10: writes the request type an untyped request's run inferred (<see cref="IntakeRunState.InferredRequestType"/>)
+    /// onto the request's <c>sprk_requesttype</c>, the stage write's rules: only the request's current run writes, a request that is not an
+    /// intake request is never written, and the write is conditional on the request's row version (a concurrent change is re-read, never
+    /// overwritten). A type already on the request is NEVER overwritten (the requester's choice, or an earlier delivery's write).
+    /// </summary>
+    /// <returns>True when this call wrote the type; false when nothing was written.</returns>
+    public virtual async Task<bool> WriteInferredRequestTypeAsync(Guid requestId, Guid runId, int requestType, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var request = await ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            if (request?.IntakeStage is null || request.RequestType is not null || request.CurrentRunId != runId)
+            {
+                return false;
+            }
+
+            if (request.RowVersion is null)
+            {
+                throw new InvalidOperationException($"Request {requestId}: no row version was read; its request type is not written unconditionally.");
+            }
+
+            try
+            {
+                await _entities.UpdateIfRowVersionMatchesAsync(
+                    RequestEntity, requestId, request.RowVersion, new Dictionary<string, object> { [RequestType] = new OptionSetValue(requestType) }, ct)
+                    .ConfigureAwait(false);
+                return true;
+            }
+            catch (System.Data.DBConcurrencyException) when (attempt < MaxConcurrencyRetries)
+            {
+                // Changed since the read (a user edit, a stage write): decide again on the new row.
+            }
+        }
+    }
+
+    /// <summary>
     /// The ONE place a stage change tells the requester (task 020, FR-12; ADR-002: this store owns every request-stage write, so it is the
     /// only caller of <see cref="IntakeStatusNotifier"/>). Called after a write landed, never inside a transaction, never throws: a
     /// status email that could not be sent leaves a failure entry in the run's state and the stage write stands.
@@ -1453,6 +1489,13 @@ public class IntakeRunStore
 
     internal static bool IsTerminalStatus(int? status) =>
         status is (int)ProcessingJobStatus.Completed or (int)ProcessingJobStatus.Failed or (int)ProcessingJobStatus.Cancelled;
+
+    /// <summary>
+    /// True when <paramref name="run"/> carries a claim that <paramref name="owner"/> may not take over now: the refusal rule of
+    /// <see cref="TryClaimAsync"/>, so a caller can tell a live claim from a row-version conflict (#3688).
+    /// </summary>
+    internal bool IsClaimedByAnother(IntakeRunSnapshot run, string owner) =>
+        run.State.Claim is { } held && !CanTakeOver(held, owner, _time.GetUtcNow());
 
     private bool CanTakeOver(IntakeRunClaim held, string owner, DateTimeOffset now)
     {

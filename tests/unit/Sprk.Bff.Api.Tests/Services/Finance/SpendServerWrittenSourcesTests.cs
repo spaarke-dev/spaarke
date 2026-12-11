@@ -80,6 +80,7 @@ public class SpendServerWrittenSourcesTests
 
         public decimal? Counted => Written.FirstOrDefault(f => f.ContainsKey("sprk_totalspendtodate")) is { } f ? (decimal)f["sprk_totalspendtodate"]! : null;
         public decimal? Pending => Written.FirstOrDefault(f => f.ContainsKey("sprk_pendingspend")) is { } f ? (decimal)f["sprk_pendingspend"]! : null;
+        public object? PendingCount => Written.FirstOrDefault(f => f.ContainsKey("sprk_pendinginvoicecount"))?["sprk_pendinginvoicecount"];
     }
 
     private static async Task<RollupRun> RunRollupAsync(SpendWorld world, Exception? whoAmIFault = null) =>
@@ -292,6 +293,64 @@ public class SpendServerWrittenSourcesTests
 
         logger.Warnings.Should().ContainSingle().Which.Should().Contain("2 In Review invoice(s)");
         world.ReadCount.Should().Be(2, "the count is taken in memory: one invoice read and one submission read");
+    }
+
+    // ── Task 205 (EB-D-280): the number of invoices counted in Pending Spend, from the same read ──
+
+    [Fact]
+    public async Task P205_ThreeInReview_OneHeld_CountIsTwo_AndPendingIsTheOtherTwo_FromOneRead()
+    {
+        var world = new SpendWorld();
+        world.Pending(Matter, MatterId, 40m);
+        world.Pending(Matter, MatterId, 2.5m, approved: 3m);
+        world.OwnSubmission(world.Invoice(Matter, MatterId, 600m, InvoiceStatusCodes.InReview), kind: "Blocked");   // held
+        world.Approved(Matter, MatterId, 900m);                                                                    // counted spend, not pending
+        world.Pending(FinanceBaseValues.ProjectEntity, Guid.NewGuid(), 70m);                                         // another parent
+
+        var read = await FinanceBaseValues.ReadPendingAsync(world.Service().Object, Matter, [MatterId], CancellationToken.None);
+
+        read[MatterId].Should().Be(new FinanceBaseValues.PendingSpendReading(43m, 2));
+        world.ReadCount.Should().Be(2, "the count comes from the same invoice read and submission batch as the sum: no extra read");
+        (await FinanceBaseValues.ReadPendingSpendAsync(world.Service().Object, Matter, [MatterId], CancellationToken.None))[MatterId]
+            .Should().Be(43m, "the wrapper keeps its result");
+
+        var run = await RunRollupAsync(world);
+        var pendingPatch = run.Written.Single(f => f.ContainsKey("sprk_pendingspend"));
+        pendingPatch["sprk_pendingspend"].Should().Be(43m);
+        pendingPatch["sprk_pendinginvoicecount"].Should().Be(2, "the count and the value are in the one PATCH");
+        run.Written.Where(f => f.ContainsKey("sprk_pendinginvoicecount")).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task P205_NoInReviewInvoice_CountIsZero_NotNull_ForEveryParentAsked()
+    {
+        var world = new SpendWorld();
+        var other = Guid.NewGuid();
+        world.Pending(Matter, other, 5m);
+
+        var read = await FinanceBaseValues.ReadPendingAsync(world.Service().Object, Matter, [MatterId, other], CancellationToken.None);
+
+        read[MatterId].Should().Be(new FinanceBaseValues.PendingSpendReading(0m, 0));
+        read[other].Should().Be(new FinanceBaseValues.PendingSpendReading(5m, 1));
+
+        var run = await RunRollupAsync(world);
+        run.Pending.Should().Be(0m);
+        run.PendingCount.Should().Be(0, "no pending invoice is a count of 0, never a missing value");
+    }
+
+    [Fact]
+    public async Task P205_AnUnreadableHoldSource_FailsTheRead_AndTheRollupWritesNoCount()
+    {
+        // Control: the count is never written as 0 by default when the pending read fails (same contract as the amount).
+        var world = new SpendWorld { FindingsUnreadable = true };
+        world.Pending(Matter, MatterId, 40m);
+
+        var act = () => FinanceBaseValues.ReadPendingAsync(world.Service().Object, Matter, [MatterId], CancellationToken.None);
+        await act.Should().ThrowAsync<Exception>();
+
+        var run = await RunRollupAsync(world);
+        run.Written.Should().NotContain(f => f.ContainsKey("sprk_pendinginvoicecount"));
+        run.Counted.Should().NotBeNull("the counted rollup is still written");
     }
 
     // ── O5: the canary ──

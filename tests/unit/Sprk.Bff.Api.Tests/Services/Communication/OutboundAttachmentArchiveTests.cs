@@ -63,6 +63,9 @@ public partial class OutboundAttachmentArchiveTests
         public required List<JobContract> Jobs { get; init; }
         public required RecordOwnershipResolverDouble Ownership { get; init; }
 
+        /// <summary>Task 158 round 4a: every update of a <c>sprk_document</c> (plain or conditional) — none follows a create.</summary>
+        public List<Guid> DocumentUpdates { get; init; } = new();
+
         public Guid CommunicationId => Created.Single(c => c.Entity.LogicalName == "sprk_communication").Id;
 
         public List<(Entity Entity, Guid Id)> ArchivedAttachments => Created
@@ -218,6 +221,11 @@ public partial class OutboundAttachmentArchiveTests
         var secret = Doc("drive-bu-north", "item-secret", "secret.pdf");
         var refresh = new RefreshWorld();
         var communication = FiledCommunication(CommunicationDirection.Outgoing);
+        // Task 158 round 4a: the archive's parents are its matter AND its communication (sprk_relatedcommunication), each read.
+        refresh.Rows[("sprk_communication", communication.Id)] = new Entity("sprk_communication", communication.Id)
+        {
+            ["sprk_accesspermission"] = new OptionSetValue(Standard),
+        };
         var h = await BuildAsync(
             [secret], arrange: (world, _) => WithAccessPermission(world, secret, Restricted),
             onDemand: new OnDemand(communication, [secret]), refresh: refresh);
@@ -230,13 +238,15 @@ public partial class OutboundAttachmentArchiveTests
         emlEntity.GetAttributeValue<EntityReference>("sprk_matter").Should().NotBeNull("an outgoing archive is linked to its matter (A3)");
         emlEntity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(FiledMatterId);
         AccessPermissionOf(emlEntity).Should().Be(Restricted, "created Restricted, not left to inherit the matter's Standard");
-        emlEntity.GetAttributeValue<string>("sprk_accessinheritance").Should().Be(
-            Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(Restricted).Serialize(),
-            "the own narrowing is recorded in the same create (task 189), not provisional");
+        // Task 158 round 4a: the shared new-document decision records the own narrowing with the parents it was decided over.
+        emlEntity.GetAttributeValue<string>("sprk_accessinheritance").Should()
+            .Contain($"\"ownPermission\":{Restricted}", "the own narrowing is recorded in the same create (task 189), not provisional")
+            .And.Contain($"sprk_matter:{FiledMatterId}", "decided over the matter the archive is filed to");
 
-        refresh.DocumentReads.Should().Contain(emlId, "the linked archive's Access Permission was refreshed (A3)");
+        // Task 158 round 4a (condition 2): decided in the create — max(own, inherited) — never patched after it.
+        refresh.DocumentReads.Should().NotContain(emlId, "nothing reads the created archive back to patch it");
         var stored = refresh.Rows[("sprk_document", emlId)];
-        AccessPermissionOf(stored).Should().Be(Restricted, "max(own, inherited): the refresh never lowers the own narrowing");
+        AccessPermissionOf(stored).Should().Be(Restricted, "max(own, inherited): the create never lowers the own narrowing");
 
         var (visible, reason, internalPlane) = await DecideBothPlanesAsync(h, stored, emlId, communication.Id);
         visible.Should().BeFalse("a contact with a grant on the matter must not read a Restricted document's bytes");
@@ -245,7 +255,7 @@ public partial class OutboundAttachmentArchiveTests
     }
 
     [Fact]
-    public async Task OnDemandArchive_InboundWithARestrictedEmbeddedSource_TheEmlIsCreatedRestricted_AndNotLinked()
+    public async Task OnDemandArchive_InboundWithARestrictedEmbeddedSource_TheEmlIsCreatedRestricted_AndFiledLikeItsResolvedEmail()
     {
         // Must fire: an inbound archive embeds attachment bytes too (it is not linked to a record by this path).
         var secret = Doc("drive-bu-north", "item-secret", "secret.pdf");
@@ -258,7 +268,8 @@ public partial class OutboundAttachmentArchiveTests
 
         var (emlEntity, emlId) = h.ArchivedEmls.Should().ContainSingle().Subject;
         emlEntity.GetAttributeValue<OptionSetValue>("sprk_emaildirection").Value.Should().Be(100000000, "received");
-        emlEntity.GetAttributeValue<EntityReference>("sprk_matter").Should().BeNull("an inbound archive is not linked by this path");
+        emlEntity.GetAttributeValue<EntityReference>("sprk_matter").Id.Should().Be(FiledMatterId,
+            "task 158 round 4a: a Resolved received email's on-demand archive is filed like it");
         AccessPermissionOf(emlEntity).Should().Be(Restricted);
         emlEntity.GetAttributeValue<string>("sprk_accessinheritance").Should().Be(
             Sprk.Bff.Api.Services.Access.AccessInheritance.OwnNarrowing(Restricted).Serialize());
@@ -374,6 +385,8 @@ public partial class OutboundAttachmentArchiveTests
         ["sprk_direction"] = new OptionSetValue((int)direction),
         ["sprk_regardingmatter"] = new EntityReference("sprk_matter", FiledMatterId),
         ["sprk_regardingrecordid"] = FiledMatterId.ToString(),
+        ["sprk_associationstatus"] = new OptionSetValue(Sprk.Bff.Api.Services.Communication.Engine.AssociationStatusCodes.Resolved), // task 158 ruling 1
+        ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email), // task 158 round 4a: only an email is filed
     };
 
     /// <summary>The file names the archived .eml actually carries (parsed from the uploaded bytes).</summary>
@@ -774,6 +787,20 @@ public partial class OutboundAttachmentArchiveTests
     private static List<Upload> AttachmentUploads(Harness h, params SourceDocument[] documents)
         => h.Uploads.Where(u => documents.Any(d => d.Content.AsSpan().SequenceEqual(u.Content))).ToList();
 
+    /// <summary>Task 158 round 5 (item 2): the communication row the send created under <paramref name="id"/>, as a read answers
+    /// it (a copy); <see langword="null"/> when none was created.</summary>
+    internal static Entity? CreatedRow(IEnumerable<(Entity Entity, Guid Id)> created, Guid id)
+    {
+        var (row, _) = created.LastOrDefault(c => c.Entity.LogicalName == "sprk_communication" && c.Id == id);
+        if (row is null)
+            return null;
+
+        var copy = new Entity("sprk_communication", id);
+        foreach (var (column, value) in row.Attributes)
+            copy[column] = value;
+        return copy;
+    }
+
     private static Task<Harness> BuildAsync(params SourceDocument[] documents) => BuildAsync(documents, arrange: null);
 
     /// <param name="documents">The source documents the send attaches.</param>
@@ -784,12 +811,16 @@ public partial class OutboundAttachmentArchiveTests
     /// <param name="onDemand">An existing communication to archive on demand (<c>ArchiveExistingAsync</c>): its row is the one
     /// read, and its attachment rows (each pointing at one of the source documents) are what the .eml embeds.</param>
     /// <param name="refresh">A world for the REAL post-create Access Permission refresh; absent, the refresh is inert.</param>
+    /// <param name="shareMirror">Task 158 round 5d (item 4): a share world for uac-r2's REAL per-child sharee mirror, which the
+    /// scope serves; each document created lands in it as created (one Dataverse). Absent, the scope serves none.</param>
     private static async Task<Harness> BuildAsync(
         SourceDocument[] documents,
         Action<TestRecordContainerResolver.DocumentPointerWorld, Guid>? arrange,
         bool communicationFromWorld = false,
         OnDemand? onDemand = null,
-        RefreshWorld? refresh = null)
+        RefreshWorld? refresh = null,
+        ShareMirror? shareMirror = null,
+        ILogger<CommunicationService>? logger = null)
     {
         // The REAL RecordContainerResolver (task 166) over a Dataverse world: the root business unit stamps
         // RootBusinessUnitContainer and claims every drive-bu-* container; an unmodelled document is unfiled and owned
@@ -849,10 +880,25 @@ public partial class OutboundAttachmentArchiveTests
         // The Dataverse writer: capture every create with the id it was given.
         var created = new List<(Entity Entity, Guid Id)>();
         var entityService = new Mock<IGenericEntityService>();
+        var documentUpdates = new List<Guid>();
+        entityService
+            .Setup(s => s.UpdateAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid id, Dictionary<string, object> _, CancellationToken _) => documentUpdates.Add(id))
+            .Returns(Task.CompletedTask);
+        entityService
+            .Setup(s => s.UpdateIfRowVersionMatchesAsync(
+                "sprk_document", It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid id, string _, Dictionary<string, object> _, CancellationToken _) => documentUpdates.Add(id))
+            .Returns(Task.CompletedTask);
         entityService
             .Setup(s => s.RetrieveAsync("sprk_document", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string entity, Guid id, string[] columns, CancellationToken ct) =>
                 world.EntityService!.RetrieveAsync(entity, id, columns, ct));
+        // Task 158 round 5 (item 2): one Dataverse — the create-time helper reads the communication itself just before each
+        // document's create (and once after it), and gets the row the send created.
+        entityService
+            .Setup(s => s.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => CreatedRow(created, id)!);
         if (onDemand is not null)
         {
             entityService
@@ -880,6 +926,8 @@ public partial class OutboundAttachmentArchiveTests
                 created.Add((e, id));
                 if (refresh is not null && e.LogicalName == "sprk_document")
                     refresh.Rows[("sprk_document", id)] = ArchivedEmlNarrowing.AsStored(e, id);
+                if (shareMirror is not null && e.LogicalName is "sprk_document" or "sprk_communication")
+                    shareMirror.Land(e, id);
                 return id;
             });
 
@@ -921,12 +969,14 @@ public partial class OutboundAttachmentArchiveTests
             Microsoft.Extensions.Options.Options.Create(options),
             refresh?.Resolver ?? CoreAncestorResolverFixtures.Inert(),
             ownership,
-            Mock.Of<ILogger<CommunicationService>>(),
-            scopeFactory: SpeScopeFactoryStub.Create(spe.Object, communicationContainerResolver, recordContainerResolver));
+            logger ?? Mock.Of<ILogger<CommunicationService>>(),
+            scopeFactory: SpeScopeFactoryStub.Create(
+                spe.Object, communicationContainerResolver, recordContainerResolver, shareMirror?.Synchronizer()));
 
         // The capture lists are shared by reference: the SUT writes into them during the act.
         return new Harness
         {
+            DocumentUpdates = documentUpdates,
             Sut = sut,
             Spe = spe,
             Created = created,
@@ -937,11 +987,39 @@ public partial class OutboundAttachmentArchiveTests
         };
     }
 
+    /// <summary>Task 158 round 5d (item 4): the share world and table uac-r2's REAL synchronizer reads and writes.</summary>
+    private sealed class ShareMirror
+    {
+        public Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld World { get; } =
+            Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.Standard();
+
+        public Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable Table { get; } = new();
+
+        public Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer Synchronizer() =>
+            Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.SynchronizerOver(() => World, Table);
+
+        /// <summary>A created row (the communication or a document), as created: its record lookups and its owning team (a row
+        /// created with no team owner keeps the creator's ordinary team).</summary>
+        public void Land(Entity created, Guid id)
+        {
+            var columns = created.Attributes
+                .Where(a => a.Value is EntityReference && a.Key != "ownerid")
+                .Select(a => (a.Key, a.Value))
+                .ToList();
+            columns.Add(("owningteam", created.GetAttributeValue<EntityReference>("ownerid") is { LogicalName: "team" } owner
+                ? owner
+                : new EntityReference("team", Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.GeneralTeam)));
+            World.Add(created.LogicalName, id, columns.ToArray());
+        }
+    }
+
     /// <summary>The securable roots — non-empty, so the communication resolver does not refuse.</summary>
     private static ISecurableEntityRegistry SecurableRegistry()
     {
         var registry = new Mock<ISecurableEntityRegistry>();
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal) { "sprk_project", "sprk_matter", "sprk_workassignment" });
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string>(StringComparer.Ordinal) { "sprk_project", "sprk_matter", "sprk_workassignment" });
         return registry.Object;
     }

@@ -38,6 +38,14 @@ public static class IntakeRequestStages
     public const int AwaitingApproval = 100000003;
     public const int Returned = 100000004;
     public const int Closed = 100000005;
+
+    /// <summary>
+    /// THE set of stages a claim is possible in: Awaiting approval (the approval's claim) and Needs triage (the triage's claim). These are the
+    /// two stages <see cref="IntakeApprovalService"/>'s claim chain accepts (its approval and triage state checks); any other stage refuses a
+    /// claim as wrong state. The claim describer keys "this item needs a claim" on it (issue #3449), so a screen never offers or holds on a
+    /// claim the claim write would refuse.
+    /// </summary>
+    public static bool IsClaimable(int? stage) => stage is AwaitingApproval or NeedsTriage;
 }
 
 /// <summary><c>sprk_servicerequest.sprk_intakechannel</c> option values (notes/decisions.md 2026-11-27).</summary>
@@ -370,6 +378,21 @@ public sealed class IntakeRunState
 
     /// <summary>Subject 0's classification (or, with no subject, the first content document's): what tasks 023/024 read.</summary>
     public IntakeClassification? Classification { get; set; }
+
+    /// <summary>
+    /// Owner decision 2026-12-10: the request-type token (e.g. <c>nda</c>) Classify inferred for an UNTYPED request (no
+    /// <c>sprk_requesttype</c>) from subject 0's classification, written in the write that completes Classify; Route routes on it, so a
+    /// resumed run never classifies again. Null for a typed request, and for an untyped one whose type could not be inferred.
+    /// </summary>
+    public string? InferredRequestType { get; set; }
+
+    /// <summary>
+    /// The triage code of an UNTYPED request whose type was not inferred (not an agreement, low confidence, unreadable, a sub-domain no
+    /// request type maps to, a subject 0 its inferred type's harness cannot review, or agreement AI switched off), decided at Classify with
+    /// the threshold Classify used and stored in the write that completes it, so Route never re-reads a threshold that may have changed.
+    /// Null (omitted) otherwise.
+    /// </summary>
+    public string? UntypedTriageCode { get; set; }
 
     public IntakeRouteDecision? Route { get; set; }
 

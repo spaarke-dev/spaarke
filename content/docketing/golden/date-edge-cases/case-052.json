@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-052",
+  "title": "Instalment table: each term's offset is from the base date, never from the previous term",
+  "category": "operator-extension",
+  "origin": {
+    "kind": "fr-02-extension",
+    "item": "instalment table (legacy G10)"
+  },
+  "jurisdiction": "GENERIC",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "A CycleSchedule instalment table (instalments[{term, offset}], schema notes §9 G10) with a month-end base: term 1 at 6 months, term 2 at 18 months, term 3 at 36 months. termOneUnrolled and termOneRolled are distractors: term 2 counted from them gives 2028-02-28 and 2028-03-01, not 2028-02-29.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "baseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P1Y6M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "baseDate": "2026-08-31",
+      "termOneUnrolled": "2027-02-28",
+      "termOneRolled": "2027-03-01"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": ["FIX-USPTO"],
+  "expected": {
+    "computed": "2028-02-29",
+    "rolled": "2028-02-29"
+  },
+  "variants": [
+    {
+      "key": "term-1",
+      "title": "Term 1 at 6 months: clamped to 28 February, a Sunday",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "baseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-02-28",
+        "rolled": "2027-03-01",
+        "rollReason": "Sunday"
+      }
+    },
+    {
+      "key": "term-3",
+      "title": "Term 3 at 36 months keeps the 31st",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "baseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2029-08-31",
+        "rolled": "2029-08-31"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "notes/schema-v1.md section 9 G10 (instalments[{term, offset}]: offset from the base)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "content/docketing/schema/rule.schema.json cycle.instalments (term number to offset from the base)",
+      "evidence": "spec"
+    }
+  ]
+}
