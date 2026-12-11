@@ -73,8 +73,6 @@ public class ChildRowOwnershipBuilderGuardTests
             "Single parent: the analysis (sprk_analysisoutput writes only sprk_analysisid as a parent; R4-2)."),
         new(Bff("Services.Ai.AnalysisResultPersistence"), "StoreDocumentProfileOutputsAsync",
             "Single parent: the analysis (sprk_analysisoutput writes only sprk_analysisid as a parent; R4-2)."),
-        new(Bff("Services.Ai.AppOnlyAnalysisService"), "ExecutePlaybookAnalysisAsync",
-            "Single parent: the analysis (sprk_analysisoutput writes only sprk_analysisid as a parent; R4-2)."),
     ];
 
     private static string Bff(string type) => "Sprk.Bff.Api." + type;

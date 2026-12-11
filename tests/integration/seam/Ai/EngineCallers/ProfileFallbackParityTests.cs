@@ -4,7 +4,7 @@
 //
 // RECORDED INPUTS: ProfileFallbackParity.recording.json holds synthetic documents (no customer content, ADR-015) and, for each, the
 // Action output the LLM boundary returns. Its "observed" sections were captured from AppOnlyAnalysisService BEFORE the fallback was
-// deleted (the commit is named in the file) and are compared, unchanged, after it. To re-record on purpose, set
+// deleted (the base commit is named in the file) and are compared, unchanged, after it. To re-record on purpose, set
 // SPAARKE_PROFILE_PARITY_RECORD=1 and run this class once; review the diff like any other change.
 //
 // WHAT IS REAL: AppOnlyAnalysisService (built by ActivatorUtilities from a container, so the same test runs against the constructor
@@ -89,6 +89,42 @@ public class ProfileFallbackParityTests
             "both default shapes are recorded: no name (ProfileSummaryWorker, most job producers) and the explicit name (DocumentOperationsEndpoints)");
         cases.Select(c => c!["observed"]!["isSuccess"]!.GetValue<bool>()).Should().Contain(new[] { true, false },
             "a profile that maps fields and one that maps none are both recorded");
+    }
+
+    // ── Negative: what used to fall back to the node engine now fails stably (added with the deletion) ─────────────────────────────
+
+    [Theory(DisplayName = "066 negative: a non-default name returns the stable failure and reaches no node-engine seam, download or write")]
+    [InlineData("Email Analysis")]
+    [InlineData("Full Contract Analysis")]
+    [InlineData("document profile")]
+    public async Task NonDefaultName_FailsStably_WithNoNodeEngineCall(string playbookName)
+    {
+        var world = new ProfileWorld(withSeams: true);
+        var documentId = world.ExtractableDocument("synthetic-agreement.pdf", "SYNTHETIC TEXT");
+
+        var result = await world.Service().AnalyzeDocumentAsync(documentId, playbookName);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be(AppOnlyAnalysisService.UnsupportedPlaybookError);
+        world.NodeEngineSeamCalls().Should().Be(0, "the engine fallback is deleted; IPlaybookOrchestrationService is never asked");
+        world.DownloadCalls().Should().Be(0);
+        world.DocumentWrites().Should().Be(0);
+        world.Analyses.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "066 negative: absent AI seams with the default name return the stable failure and reach no node-engine seam")]
+    public async Task AbsentSeams_FailStably_WithNoNodeEngineCall()
+    {
+        var world = new ProfileWorld(withSeams: false);
+        var documentId = world.ExtractableDocument("synthetic-agreement.pdf", "SYNTHETIC TEXT");
+
+        var result = await world.Service().AnalyzeDocumentAsync(documentId);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be(AppOnlyAnalysisService.ProfilingSeamsAbsentError);
+        world.NodeEngineSeamCalls().Should().Be(0);
+        world.DownloadCalls().Should().Be(0);
+        world.DocumentWrites().Should().Be(0);
     }
 
     // ── Harness ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
