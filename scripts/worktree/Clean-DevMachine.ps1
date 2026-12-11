@@ -266,6 +266,10 @@ $verb = if ($WhatIfPreference) { 'would remove' } else { 'removed' }
 $count = @{ Worktrees = 0; Scratch = 0; Kept = 0; Failed = 0 }
 function Write-Kept([string]$text) { $count.Kept++; "  kept: $text" }
 function Write-Failed([string]$text) { $count.Failed++; "  FAILED: $text" }
+function Write-Problem([string]$kind, [string]$path, [string]$message) {
+    # Other sessions remove folders while a run is in progress: a folder that is no longer there is not a failure.
+    if (Test-Path -LiteralPath $path) { Write-Failed "$kind $path : $message" } else { Write-Kept "$kind $path : already gone" }
+}
 $bytes = @{ Worktrees = [long]0; Scratch = [long]0 }
 
 # --- worktrees -------------------------------------------------------------------------------------------------------
@@ -354,12 +358,12 @@ foreach ($wt in ($worktrees | Select-Object -Skip 1)) {
         if ($WhatIfPreference) { $a += '-WhatIf' }
         elseif (-not $PSCmdlet.ShouldProcess($wt.Path, 'Remove finished worktree')) { Write-Kept "worktree $($wt.Path) : declined"; continue }
         $out = & $pwsh @a 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { Write-Failed "worktree $($wt.Path) : $($out.Trim() -replace '\s+', ' ')"; continue }
+        if ($LASTEXITCODE -ne 0) { Write-Problem worktree $wt.Path ($out.Trim() -replace '\s+', ' '); continue }
         "  $verb worktree: $($wt.Path) ($(Format-GB $size))"
         $count.Worktrees++
         $bytes.Worktrees += $size
     }
-    catch { Write-Failed "worktree $($wt.Path) : $($_.Exception.Message)" }
+    catch { Write-Problem worktree $wt.Path $_.Exception.Message }
 }
 
 # --- scratch folders -------------------------------------------------------------------------------------------------
@@ -401,7 +405,7 @@ foreach ($d in $candidates) {
         $count.Scratch++
         $bytes.Scratch += $tree.Bytes
     }
-    catch { Write-Failed "scratch $path : $($_.Exception.Message)" }
+    catch { Write-Problem scratch $path $_.Exception.Message }
 }
 
 # --- report ----------------------------------------------------------------------------------------------------------
