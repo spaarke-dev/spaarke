@@ -51,3 +51,14 @@ D-035-2 (do Chat and Cowork send the tool input to the widget?): **yes, both.** 
 - **F-043-3 (Copilot host, observation, not filed):** a follow-up turn right after a run or analysis start ("Is that run finished?", "What is the status of that analysis?") stayed on "generating" for over 2 minutes with no tool call: App Insights shows no request reaching the BFF after the previous turn's calls. Seen 2 of 3 follow-ups (the third, "mark that task complete", worked). Stopped by hand. Not a Spaarke fault on this evidence; re-check after the next Copilot update.
 - **F5 (#4063):** the routing run's one `briefing.timeout` was a stalled model call plus a cold Dataverse query; fixed on branch `fix/mcp-r2-briefing-tldr-attempt-timeout` (see `defer-issues.md` F5).
 - **F-043-2 (observation, K4):** the Cowork briefing widget showed a white box for ~8 s in dark before rendering. Chat showed no flash. Whether the white is Cowork's frame placeholder or the widget page before its first paint is not established.
+
+## Spot check on candidate 77 (2026-12-11)
+
+Dev candidate 77 (95f9c76302) carries consolidation-r1's #4074 (typed run arguments) and #4086 (run-row read rule), which change the paths under `spaarke_run_playbook` and `spaarke_get_playbook_run`. Owner asked for a check in the browser pane.
+
+- **Host:** Cowork, dark. Prompt: run "summarize document for chat" on the Brightwater Mutual NDA WP3 document in matter MCP-R2-049-TEST and report the run's status.
+- **Consent:** Cowork showed "Run a JPS playbook?" with the document id, playbook id and idempotency key; Approve was pressed (the same kind of write the owner approved on 2026-12-10). Nothing ran before it.
+- **Result: PASS.** App Insights, 14:09:21–14:10:56Z: `list_playbooks`, `find_records`, `list_documents` ok; `spaarke_run_playbook` ok in 12,148 ms (4.8 s on 2026-12-10; still inside 30 s); 8 × `spaarke_get_playbook_run` ok (0–5 ms); 4 × `spaarke_get_playbook_run_results` ok, results available (1,577 bytes, 1 section), 1.2–5.4 s. No isError, no warning or error lines.
+- **Widget:** the run widget showed `summarize-document-for-chat@v1` Completed, the result text, "Open in Spaarke" and the source document. Copilot's answer: completed, 1 step completed, 0 failed, 0 skipped.
+- **Starter path unchanged by #4086** (the caller is the starter). The #4074 400 for wrong arguments was not tried live: no JPS playbook on dev declares arguments yet; the contract tests in #4074 cover it.
+- **Observation:** the matter holds two copies of the WP3 file; Copilot picked the newer one and said so. The document's text is not an NDA (test data); not a Spaarke fault.
