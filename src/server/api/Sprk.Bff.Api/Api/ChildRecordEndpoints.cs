@@ -93,6 +93,8 @@ public static class ChildRecordEndpoints
         // spaarke-ip-module-r1 task 021 (FR-07): the IP data tables are created only through the BFF, here; a right with no family
         // gets a one-member family (RecordCreationService). The IP reference tables are not created here (FR-04).
         "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+        // task 051 (FR-12): a trademark class row and a design item, created here with the class and design rules applied.
+        "sprk_iptrademarkclass", "sprk_ipdesignitem",
     };
 
     /// <summary>
@@ -1243,6 +1245,8 @@ public static class ChildRecordEndpoints
         "sprk_ipinventor" => "inventor",
         "sprk_ipinventorlink" => "inventor link",
         "sprk_ipownership" => "IP ownership record",
+        "sprk_iptrademarkclass" => "trademark class",
+        "sprk_ipdesignitem" => "design item",
         _ => "record",
     };
 

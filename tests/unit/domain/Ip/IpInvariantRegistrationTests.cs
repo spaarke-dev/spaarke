@@ -77,7 +77,9 @@ public class IpInvariantRegistrationTests
             ("sprk_iprightlink", 100, IpLinkCheck.RegistrationName),
             ("sprk_ipinventorlink", 100, IpPartyRowCheck.RegistrationName),
             ("sprk_ipinventorlink", 200, IpInventorOrderCheck.RegistrationName),
-            ("sprk_ipownership", 100, IpPartyRowCheck.RegistrationName));
+            ("sprk_ipownership", 100, IpPartyRowCheck.RegistrationName),
+            ("sprk_iptrademarkclass", 100, IpClassDesignCheck.RegistrationName),
+            ("sprk_ipdesignitem", 100, IpClassDesignCheck.RegistrationName));
     }
 
     [Fact]

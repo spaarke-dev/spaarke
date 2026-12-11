@@ -1,7 +1,14 @@
 namespace Spaarke.Dataverse.Ip;
 
-/// <summary>An office (<c>sprk_countryregion_ref</c>) as the classification rules read it: its code, kind and treaty flags (design §5.4).</summary>
-public sealed record IpOffice(Guid Id, string Code, long Kind, bool Pct, bool Epc, bool Madrid, bool Hague, bool Eu)
+/// <summary>
+/// An office (<c>sprk_countryregion_ref</c>) as the classification rules read it: its code, kind and treaty flags (design §5.4). Task 051
+/// adds the one-class and one-design flags (FR-12, <c>sprk_oneclassperapplication</c>, <c>sprk_onedesignperapplication</c>) as trailing
+/// parameters that default to <c>false</c>: only the class and design rules read them, so a host that supplies an office without them
+/// answers "no limit" to those rules alone.
+/// </summary>
+public sealed record IpOffice(
+    Guid Id, string Code, long Kind, bool Pct, bool Epc, bool Madrid, bool Hague, bool Eu,
+    bool OneClassPerApplication = false, bool OneDesignPerApplication = false)
 {
     /// <summary>Office kind National (<c>sprk_officekind</c>); Regional is 100000001 and International 100000002.</summary>
     public const long NationalKind = 100000000;

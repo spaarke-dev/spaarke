@@ -193,7 +193,7 @@ public class WriterBuilderOwnershipParityTests
     /// </summary>
     private static readonly string[] IpFamilyStampedTables =
     [
-        "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprightlink",
+        "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipdesignitem",
     ];
 
     [Fact(DisplayName = "042b parity: the theory covers every RecordTableRules table the service creates that carries the I-1 stamp")]

@@ -172,6 +172,41 @@ internal static partial class RecordTableRules
             PreWriteRules = [IpPartyRules.Rule],
         };
 
+        // Task 051 (FR-12; design §5.5.6): the trademark class rows and the design items, children of a right. The family stamp
+        // is the server's (stamped from the right's family in one hop, CoreAncestorResolver.StampSourceColumns), the landing
+        // columns the import writer's. The columns the class and design rules decide on (the right, the class or item number and a
+        // class row's filing basis) are set at create and refused to every generic update, so a stored row is never moved or given
+        // a basis the office does not allow without the rules (owner's E1 pattern; a typed change is not built). Every other column
+        // (status, goods and services, use dates, the design's number, class and representation) stays editable.
+        yield return new RecordTableRule
+        {
+            Table = "sprk_iptrademarkclass",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
+            WriterOnlyColumns = Columns([.. landing]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing]),
+            FixedAfterCreateColumns = Columns([familyStamp, .. IpClassDesignRules.ClassRuleColumns]),
+            PreWriteRules = [IpClassDesignRules.Rule],
+            PostCreateRules = [IpClassDesignRules.PostCreateRule],
+            AlternateKeyDuplicate = new AlternateKeyConflict(IpRefusalCodes.ClassNumberDuplicate,
+                "This right already has a class row with that class number, so the new class row was not created."),
+        };
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipdesignitem",
+            Kind = RecordTableKind.Child,
+            TableServerOwnedColumns = Columns(familyStamp),
+            // The normalised design number is the BFF's (derived from the item number with the shared number normaliser, FR-10): no
+            // caller or mapping sets it.
+            WriterOnlyColumns = Columns([.. landing, IpClassDesignRules.DesignNumberNormColumn]),
+            MappingProtectedColumns = Columns([familyStamp, .. landing, IpClassDesignRules.DesignNumberNormColumn]),
+            FixedAfterCreateColumns = Columns([familyStamp, .. IpClassDesignRules.DesignItemRuleColumns]),
+            PreWriteRules = [IpClassDesignRules.Rule],
+            PostCreateRules = [IpClassDesignRules.PostCreateRule],
+            AlternateKeyDuplicate = new AlternateKeyConflict(IpRefusalCodes.DesignItemNumberDuplicate,
+                "This right already has a design item with that item number, so the new design item was not created."),
+        };
+
         // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────
         // The Spaarke-maintained columns of each (docs/data-model/<table>.md). A filing type's firm columns
         // (sprk_firmnameoverride, sprk_ishidden, sprk_firmsuffixoverride) stay editable.

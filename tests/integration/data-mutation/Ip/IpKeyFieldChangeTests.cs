@@ -67,6 +67,9 @@ public class IpKeyFieldChangeTests
             ["sprk_st27stage"] = 659490000,
         };
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
+        // Task 051: an office or IP type change lists the right's class rows and design items (none here).
+        _caller.Rows["sprk_iptrademarkclasses"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
+        _caller.Rows["sprk_ipdesignitems"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 023: a filing-type or office change reads the rights filed under this one (none here).
         _caller.Rows["sprk_iprights"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         // Task 023: the app-only count of the right's children (more than the caller read means a hidden child): none hidden by default.

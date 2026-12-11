@@ -1215,6 +1215,31 @@ internal delegate Task<PreWriteResult> PreWriteCheck(PreWriteRow row, Cancellati
 /// </summary>
 internal sealed record PreWriteRule(NamedRule Rule, PreWriteCheck Check);
 
+/// <summary>
+/// The row a <see cref="PostCreateRule"/> checks: the one just created (its id and the mapped body it was created from) and the
+/// app-only reader, never the caller's. spaarke-ip-module-r1 task 051.
+/// </summary>
+internal sealed record PostCreateRow(string Table, Guid Id, DataverseWriteItemMapper.MappedItem Item, Spaarke.Dataverse.IGenericEntityService Entities);
+
+/// <summary>A post-create check: a refusal (the row is removed again and the create refuses), or the row stays.</summary>
+internal delegate Task<PreWriteResult> PostCreateCheck(PostCreateRow row, CancellationToken ct);
+
+/// <summary>
+/// A table-keyed rule that runs AFTER the one app-only create, on the row as it was written, read back as the app (never as the
+/// caller). It closes a race the pre-write rules cannot: two creates that each passed a "no other row yet" rule at the same moment
+/// (task 051, FR-12: a second class row or design item at a one-per-application office). A refusal removes the row just created
+/// (app-only) and the create answers with the refusal; a fault in the check is a refusal too (fail closed, NFR-01). The
+/// <see cref="NamedRule.Rationale"/> is never empty.
+/// </summary>
+internal sealed record PostCreateRule(NamedRule Rule, PostCreateCheck Check);
+
+/// <summary>
+/// What a create answers when the one app-only create is rejected by an alternate key of the table other than the autonumber
+/// (<see cref="RecordTableRule.AlternateKeyDuplicate"/>): a 409 with this stable code, and nothing written (Dataverse rejects such a
+/// create whole). spaarke-ip-module-r1 task 051.
+/// </summary>
+internal sealed record AlternateKeyConflict(string Code, string Detail);
+
 /// <summary>One table's create rules (see <see cref="RecordTableRules"/>).</summary>
 internal sealed record RecordTableRule
 {
@@ -1315,6 +1340,15 @@ internal sealed record RecordTableRule
 
     /// <summary>Table-keyed rules on the row as it will be written (see <see cref="PreWriteRule"/>). Empty when none.</summary>
     public IReadOnlyList<PreWriteRule> PreWriteRules { get; init; } = [];
+
+    /// <summary>Table-keyed rules on the row after its create (see <see cref="PostCreateRule"/>). Empty when none.</summary>
+    public IReadOnlyList<PostCreateRule> PostCreateRules { get; init; } = [];
+
+    /// <summary>
+    /// The refusal for a create rejected by one of the table's alternate keys (a duplicate), or <c>null</c> when the table declares none
+    /// (the fault then propagates as before). The right table has its own confirmation of the identity key and does not use this.
+    /// </summary>
+    public AlternateKeyConflict? AlternateKeyDuplicate { get; init; }
 
     /// <summary>
     /// Whether the table's rows are created only by the table's own writer, never by <see cref="RecordCreationService"/>

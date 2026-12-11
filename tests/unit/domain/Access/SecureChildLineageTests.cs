@@ -359,6 +359,29 @@ public class SecureChildLineageTests
     }
 
     /// <summary>
+    /// spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10): a design item's representation document CITES a document and files
+    /// nothing. Must fire: the item's only ownership parent is its right, so an item under an ordinary right that cites a Secure
+    /// document is owned like its right and never pulled into the Secure Record Owners team by the document. Must not fire: the
+    /// right and the family stamp stay parents, and a trademark class row (no document lookup) is unchanged.
+    /// </summary>
+    [Fact]
+    public void ADesignItemsRepresentationDocument_IsACitation_NotAParent()
+    {
+        var (right, family, secureDocument) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var item = new Microsoft.Xrm.Sdk.Entity("sprk_ipdesignitem", Guid.NewGuid())
+        {
+            ["sprk_rightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", right),
+            ["sprk_regardingipfamily"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipfamily", family),
+            ["sprk_representationdocumentid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_document", secureDocument),
+        };
+
+        RecordOwnershipResolver.IsCitation("sprk_ipdesignitem", "sprk_representationdocumentid").Should().BeTrue();
+        RecordOwnershipContext.ParentsOf(item).Select(p => p.EntityLogicalName).Should().BeEquivalentTo("sprk_ipright", "sprk_ipfamily");
+        RecordOwnershipContext.ParentsOf(item).Select(p => p.RecordId).Should().NotContain(secureDocument,
+            "a Secure document it cites must not decide the item's owner or isolation");
+        RecordOwnershipResolver.IsCitation("sprk_ipdesignitem", "sprk_rightid").Should().BeFalse("the right is the item's filing parent");
+    }
+    /// <summary>
     /// ebilling-r1 task 089a: an assignment CITES the Procedure, the pinned version and the excluded rule it names; it is filed
     /// only under its core record (must fire: the cited lookups are dropped). A Procedure rule set names no core record, so its
     /// row has no ownership parent (must not fire: it stays outside the secure family).

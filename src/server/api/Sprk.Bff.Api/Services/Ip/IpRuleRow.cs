@@ -109,6 +109,13 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
     /// </summary>
     internal Guid? SelfId { get; init; }
 
+    /// <summary>
+    /// Task 051: a query for the class rows (design items) already on the row's right (<see cref="IpClassDesignRules.CallerSiblings"/>), for
+    /// the one check that decides over a set (a one-class or one-design office takes one row per right). <c>null</c> = none: that check
+    /// then fails closed. Like <see cref="PartySiblings"/> it is context the row's values cannot carry.
+    /// </summary>
+    internal IpClassDesignRules.Siblings? ClassDesignSiblings { get; init; }
+
     /// <summary>Whether the row writes <paramref name="column"/> (a value, a bind or a clear).</summary>
     internal bool Names(string column) => Values.ContainsKey(column);
 
@@ -142,6 +149,7 @@ internal sealed record IpRuleRow(string Table, IReadOnlyDictionary<string, objec
             {
                 FilingTypeSiblings = row.Caller is null ? null : IpFilingTypeReader.CallerSiblings(row.Caller),
                 PartySiblings = row.Caller is null ? null : IpPartyChange.CallerSiblings(row.Caller),
+                ClassDesignSiblings = row.Caller is null ? null : IpClassDesignRules.CallerSiblings(row.Caller),
             }, row.Records, ct));
     }
 

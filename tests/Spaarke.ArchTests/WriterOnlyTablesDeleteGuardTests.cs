@@ -47,6 +47,9 @@ public class WriterOnlyTablesDeleteGuardTests
         (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "RemoveOneMemberFamilyAsync",
             "Compensates a family-less IP right create (spaarke-ip-module-r1 task 021; owner 2026-12-08, E2): removes the sprk_ipfamily row "
             + "(IpFamilyInvariant.FamilyTable) THIS request just created when the right was not created; a fixed table."),
+        (typeof(Sprk.Bff.Api.Services.RecordCreation.RecordCreationService), "RunPostCreateRulesAsync",
+            "Post-create refusal: deletes only the row this create just wrote, in the same table (uac-r2 2026-12-11: keep this wording; widening the delete must change this pin), when a post-create rule refused it (spaarke-ip-module-r1 task 051, FR-12: the second of two "
+            + "concurrent class rows or design items); the table is the one the create wrote, which the create path has already checked is not a writer-only table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "DeleteReport",
             "Removes a sprk_report row by its own route; the path is built from the fixed set name sprk_reports."),
         (typeof(Sprk.Bff.Api.Api.SpeAdmin.ConfigEndpoints), "DeleteConfigAsync",

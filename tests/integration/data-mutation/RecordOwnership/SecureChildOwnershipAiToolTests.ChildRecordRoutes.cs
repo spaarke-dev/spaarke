@@ -485,7 +485,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
     /// rule) and an inventor is a party row with no parent.
     /// </summary>
     private static readonly string[] IpTablesCensusedOverTheirFamily =
-        ["sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership"];
+        ["sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+         "sprk_iptrademarkclass", "sprk_ipdesignitem"];
 
     [Fact]
     public void TheCensusTheory_CoversEveryCreateTable()

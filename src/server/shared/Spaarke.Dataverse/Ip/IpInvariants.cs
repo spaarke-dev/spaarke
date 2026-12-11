@@ -28,6 +28,8 @@ public static class IpInvariants
         new(IpParties.InventorLinkTable, 100, IpPartyRowCheck.Instance),
         new(IpParties.InventorLinkTable, 200, IpInventorOrderCheck.Instance),
         new(IpParties.OwnershipTable, 100, IpPartyRowCheck.Instance),
+        new(IpClassDesign.ClassTable, 100, IpClassDesignCheck.Instance),
+        new(IpClassDesign.DesignItemTable, 100, IpClassDesignCheck.Instance),
     ];
 }
 
