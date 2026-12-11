@@ -11,6 +11,12 @@
 
 - **2026-12-08:** #3801 closed (about 0.9 GB/day, owner "Yes, close it"). The owner signed in to Copilot (A1). A3 is done on candidate 66 (5e9f2c610c, live ~03:01:40Z): three Chat widgets PASS; Console worklist, event list and briefing PASS. The Console playbook run needs a file upload by hand (`notes/deploy-dev-049.md`).
 
+## In flight 2026-12-11: drafting mcp-r3 (owner request)
+- Owner: new project `spaarkeai-mcp-bff-api-r3` (mcp-r3), Copilot CRUD tools. Worktree `C:\code_files\spaarke-wt-spaarkeai-mcp-bff-api-r3`, branch `work/spaarkeai-mcp-bff-api-r3` from master 75b7978ab2, pushed.
+- Done: `projects/spaarkeai-mcp-bff-api-r3/notes/mcp-getting-started.md` (context file).
+- Next: draft `projects/spaarkeai-mcp-bff-api-r3/design.md` HERE (owner said draft here, save into r3), using a code-mapper inventory of RecordTableRules, RecordCreationService, the Dataverse*Handler chat tools and the REST create routes. Then commit and push on the r3 branch; owner reviews; then they switch to an r3 session for /design-to-spec. Do NOT run design-to-spec, pipeline or board registration here.
+- Recommended in design: hybrid (generic create/update behind RecordTableRules allow-list + dedicated preview-widget tools for matter/project), no delete in v1, phases 0-3 each with routing eval + dev E2E.
+
 ## Task 043 CLOSED 2026-12-10
 - `notes/e2e-dev.md`: all 4 widgets PASS in Chat and Cowork, light and dark; write tools PASS in Chat with "Allow once" (owner go 2026-12-10: create/complete task, run_playbook + status + results, start_analysis); kill switch recorded as covered by ADR-032 tests (no setting changed). F-043-3: Copilot follow-up turns stall host-side (no request reaches BFF), observation only.
 
