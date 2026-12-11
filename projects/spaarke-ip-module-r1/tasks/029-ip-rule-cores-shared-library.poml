@@ -4,7 +4,7 @@
     <title>Move the IP rule cores and numbering plan into Spaarke.Dataverse as pure Check/Derive cores for onboarding import (DEF-24, #4043)</title>
     <phase>1 Patents end to end (write path)</phase>
     <gate>023 (criterion 4 merged), 024, 025, 026, 035 complete; onboarding's types-only PR on master (planned as the first step of its task 015, pending its owner): the registry seam (IRecordInvariantRegistry, InvariantRow, InvariantOperation, InvariantWriteContext, InvariantRowDecision) plus the Check/Derive result shapes and IReferenceSnapshot, merged into work/spaarke-ip-module-r1. Contract names RowValues/WriteContext are built as InvariantRow/InvariantWriteContext</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Moves invariant owners for a write path (ADR-002 one-owner rule) out of the BFF into a shared library, with ArchTest guards; security- and integrity-relevant.</rigor-reason>
     <model-tier>opus</model-tier>
