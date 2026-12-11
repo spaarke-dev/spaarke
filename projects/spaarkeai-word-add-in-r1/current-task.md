@@ -17,7 +17,10 @@
 >   - Dev-data audit filed: #4103, for uac-r2.
 >   - The owner was asked "store securely vs refuse" (my recommendation P; no answer yet).
 > - uac-r2 conditions already given: fail closed on an unknown container, nothing written on a refusal, the diff to them before the PR.
-> - **Next:** on uac-r2's answer, resume the implementer (an opus agent; or a fresh one if idle) with R or P. Then the remaining gates (six filters, ArchTests, leak check, host budget), Step 9.5, the diff to uac-r2, the PR, and the owner's merge go.
+> - **P BUILT** (52980021ff + notes 18b3e5eca4; local). Gates: Office 1570/0, ArchTests 3331/0, leak check identical, host budget 1. A read fault answers `container_ancestor_unresolved` (retryable).
+> - **F-A (caused by P), being fixed by a fresh opus implementer:** both add paths compare the .eml's drive with the pick's container, so after P a key-matched re-save would silently drop attachments and a named add would 403. The fix derives the expected container by the P rule.
+> - **F-B (pre-existing):** an editable copy of a secure canonical is uploaded to the pick's container but owned by the Secure team. Asked uac-r2: file it under their label, or include it in 161?
+> - **Next:** on F-A's result, Step 9.5 (one adversarial opus pass, two for security? the task is tagged security, so up to 2), code-review and adr-check; the diff to uac-r2; the PR; the owner's merge go. The owner has not answered "store securely vs refuse"; we proceed with P (uac-r2 agreed).
 > **TASK 155 ✅ MERGED.** PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987) merged 2026-12-10T23:43:21Z as merge commit `305544083996` (head 5f92e61c46), on the owner's "Yes, merge on green".
 > - CI: all green. Tier 1 ArchTests passed; every Tier 2 shard annotated "All tests passed on first run"; Dependencies audit and office-scope jobs passed.
 > - Reviews: uac-r2 ACCEPTED (incl. the test-only re-check); field-mapping-r1 OK. The Codex thread is resolved.
