@@ -758,6 +758,18 @@ public sealed class DataverseWebApiSecureRecordSetupTests
             .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
         fault.Message.Should().Contain("/systemusers({id})/").And.Contain("reset while sending for {id}").And.NotContain(user.ToString());
 
+        // A GUID straddling the 300-character cut: redacted before the text is cut, so no fragment of it survives.
+        var straddling = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{{\"error\":{{\"message\":\"{new string('x', 280)} {upper} tail\"}}}}"),
+        });
+        (await Api(straddling).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail.Should().Contain("{id}").And.NotContain("44444444");
+        var straddlingBody = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{new string('x', 280)} {upper} tail"),
+        });
+        (await Api(straddlingBody).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail.Should().Contain("{id}").And.NotContain("44444444");
+
         var notJson = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html/>") });
         (await FluentActions.Awaiting(() => Api(notJson).GetUserBusinessUnitAsync(user, CancellationToken.None))
             .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().NotContain(user.ToString());

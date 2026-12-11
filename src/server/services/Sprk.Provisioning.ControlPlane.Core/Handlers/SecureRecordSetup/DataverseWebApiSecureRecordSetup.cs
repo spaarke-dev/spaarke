@@ -1087,13 +1087,16 @@ internal sealed class SecureRecordSetupWebApi
             using var document = JsonDocument.Parse(body);
             if (document.RootElement.TryGetProperty("error", out var error) && Text(error, "message") is { } message)
             {
-                return RedactIds(message.Length > 300 ? message[..300] : message);
+                return Clip(RedactIds(message));
             }
         }
         catch (JsonException)
         {
             // fall through
         }
-        return RedactIds(body.Length > 300 ? body[..300] : body);
+        return Clip(RedactIds(body));
+
+        // Redacted BEFORE the cut: a GUID cut at the boundary no longer matches the pattern, and a fragment of it would survive.
+        static string Clip(string text) => text.Length > 300 ? text[..300] : text;
     }
 }
