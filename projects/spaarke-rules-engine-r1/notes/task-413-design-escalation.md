@@ -146,3 +146,8 @@ Every change set (person-started or job/release-started) and its report Stored F
 - answer unknown, denied, NotCompleted and ReportPending with one uniform 404;
 - never let `sprk_createdbyperson` alone grant a read;
 - audit every read.
+- **Facts for the 413a-2b F4 text fix (2026-12-11):**
+  - `sprk_rulesimulation` is LIVE on spaarkedev1, and `prvReadsprk_RuleSimulation` matches the config entry exactly (read-only checks by both this session and uac-r2).
+  - SpaarkeMaster **1.3.9.0** (base master 1e77eb8a03, containing 61ad6e9751) carries the table; provisioning-r1 is building it.
+  - The fix corrects `config/restricted-content-owner-role.json:55` `evidence` and `docs/data-model/sprk_rulesimulation.md:54,127`, and drops `not applied to any environment yet`.
+  - **Precondition:** 1.3.9.0 is published AND imported on every H7c stamp before a control plane with this config deploys, with no manifest rollback below it. On DEV, `Set-CustomerOwnerTeams -Apply` then `-Verify` runs before the 413a-4 BFF.
