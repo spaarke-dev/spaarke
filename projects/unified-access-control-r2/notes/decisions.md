@@ -1651,3 +1651,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **K3:** held-change values appear only when the target is a child of the Task's Action (or the Task is filed under the target's parent); a secure or Restricted target never gets values in the text.
   - **K2:** provenance not field-secured is accepted.
   - **K4:** any assignee goes through AssignedToDefaults.
+- **2026-12-11: IP task 036 (family wizard preview, 0d8949a4a0..43f48ef062) ACCEPTED.** The read filter resolves the family as the caller; the commit is a 501 until 037. Binding for 037:
+  - (b) one generic refusal for a walled duplicate, before any write;
+  - Write on the family plus Create as the caller, and AppendTo on the matter;
+  - approvers are enabled internal users with Read on the family, checked through the evaluator;
+  - the server re-derives everything (no client-computed members); ownership through the resolver; no protected columns from the request;
+  - an idempotency key; the Decision Record names the caller; must-fire tests; two passes.
