@@ -917,10 +917,27 @@ internal sealed class SecureRecordSetupWebApi
             using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
             all.AddRange(Values(document.RootElement).Select(e => e.Clone()));
             next = document.RootElement.TryGetProperty("@odata.nextLink", out var link) && link.ValueKind == JsonValueKind.String
-                ? new Uri(link.GetString()!)
+                ? SameHostNextLink(link.GetString()!, what)
                 : null;
         }
         return all;
+    }
+
+    /// <summary>
+    /// S31 (condition 8): a nextLink is followed only on the environment's own scheme, host and port. Anything else would carry
+    /// the bearer token to another host, so the read fails (never a partial answer).
+    /// </summary>
+    private Uri SameHostNextLink(string link, string what)
+    {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var next)
+            || !string.Equals(next.Scheme, _envUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(next.Host, _envUri.Host, StringComparison.OrdinalIgnoreCase)
+            || next.Port != _envUri.Port)
+        {
+            throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
+                $"{what}: the next page link is not on the environment's host ({_envUri.Host}) — refusing to follow it.");
+        }
+        return next;
     }
 
     private Task<HttpResponseMessage> SendAsync(HttpMethod method, string relative, object? body, CancellationToken ct, bool ifMatchAny = false)

@@ -192,6 +192,44 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         Uri.UnescapeDataString(http.Requests[0].Uri).Should().Contain("$filter=isdefault eq true");
     }
 
+    [Theory]
+    [InlineData("https://attacker.example.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("http://spaarke-acme.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("https://spaarke-acme.crm.dynamics.com:8443/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("/api/data/v9.2/teams?$skiptoken=2")]
+    public async Task W7b_ANextLinkOffTheEnvironmentsHost_IsNotFollowed_AndTheReadFails(string link)
+    {
+        // S31 (condition 8): following it would carry the bearer token to another host; a partial answer is never returned.
+        var http = new Recorder().Respond(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "a", _businessunitid_value = Unit, isdefault = false, teamtype = 0 } },
+            ["@odata.nextLink"] = link,
+        }));
+
+        var read = () => Api(http).FindTeamsByNameAsync("a", CancellationToken.None);
+
+        (await read.Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().Contain("not on the environment's host");
+        http.Requests.Should().ContainSingle("the link is never requested");
+    }
+
+    [Fact]
+    public async Task W7c_AFailedSecondPage_FailsTheRead_NeverAPartialAnswer()
+    {
+        var second = $"{EnvUri}api/data/v9.2/teams?$skiptoken=2";
+        var http = new Recorder().Respond(request => request.RequestUri!.ToString().Contains("skiptoken", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "a", _businessunitid_value = Unit, isdefault = false, teamtype = 0 } },
+                ["@odata.nextLink"] = second,
+            }));
+
+        var read = () => Api(http).FindTeamsByNameAsync("a", CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        http.Requests.Should().HaveCount(2);
+    }
+
     [Fact]
     public async Task W10_TeamRoles_SelectAndCarryTheRoleTemplateId()
     {
