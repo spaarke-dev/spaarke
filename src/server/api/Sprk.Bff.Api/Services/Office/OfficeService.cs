@@ -692,7 +692,19 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     }
                     else
                     {
-                        (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                        bool currentIsSecure;
+                        (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+
+                        // Task 161 F-A: an .eml with a secure owner saved on the pick is stored in its communication's secure
+                        // container (option P), not the pick's: the add expects that container, by P's own rule, over the .eml
+                        // row's own C. Anything else, or any doubt, keeps the compare (the duplicate answer).
+                        if (!currentIsSecure
+                            && !string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal)
+                            && await IsEmlInItsSecureOwnersContainerAsync(
+                                request, attachmentAdd, resaveCommunicationId, userId, cancellationToken))
+                        {
+                            currentContainer = attachmentAdd.DriveId;
+                        }
                     }
 
                     if (!string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal))
@@ -2250,6 +2262,69 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     }
 
     /// <summary>
+    /// Task 161 F-A: whether an attachments add (task 138's key-matched add, task 141's named add) to <paramref name="plan"/>'s
+    /// <c>.eml</c>, whose drive is not the pick's (or the caller's) container, which is not secure, finds the <c>.eml</c> where
+    /// option P stored it: the SECURE container of the <c>.eml</c> row's own communication C (<paramref name="communicationId"/>,
+    /// never the request's Message-ID), for children whose owner is secure. The children's owner is the one the add gives them: the
+    /// <c>.eml</c> row's own team when its filing is copied (task 155e F3), else the add's resolved owner; both are asked the add's
+    /// own owner question (the pick, C, the caller), and the answer must be the Secure Record owner team, and the copied team that
+    /// same team. The container is P's (<see cref="ResolveSecureOwnerContainerAsync"/>) and must equal the <c>.eml</c>'s drive.
+    /// Anything else, and any fault, is <see langword="false"/>: the caller keeps its compare's answer (fail closed).
+    /// </summary>
+    private async Task<bool> IsEmlInItsSecureOwnersContainerAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        if (communicationId is not { } communication || communication == Guid.Empty)
+        {
+            return false;
+        }
+
+        try
+        {
+            // The same question the add's owner step asks below (relatedCommunicationId = the .eml row's C).
+            var owner = await _ownershipResolver.ResolveOwnerAsync(
+                OfficeDocumentPersistence.DocumentOwnershipOf(
+                    request.TargetEntity?.EntityType,
+                    request.TargetEntity?.EntityId,
+                    communication,
+                    Guid.TryParse(userId, out var callerObjectId) ? callerObjectId : null) with
+                {
+                    RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
+                },
+                cancellationToken);
+            if (!owner.IsOwned || !owner.IsSecureOwner || owner.OwningTeamId is not { } secureTeam)
+            {
+                return false;
+            }
+
+            // The children's team, as the add's owner step sets it (task 155e F3): the .eml's own when its filing is copied.
+            var childrenTeam = EmailFilingAtCreate.CopyOfEmlFiling(plan.Filing) is not null && plan.Filing is { OwningTeamId: { } emlTeam }
+                ? emlTeam
+                : secureTeam;
+            if (childrenTeam != secureTeam)
+            {
+                return false;
+            }
+
+            var (secureContainerId, refusal) = await ResolveSecureOwnerContainerAsync(request, owner, communication, cancellationToken);
+            return refusal is null && string.Equals(secureContainerId, plan.DriveId, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                ex,
+                "Email attachments add: could not tell whether .eml document {DocumentId} is in its secure owner's container; "
+                + "answering as for a container that differs",
+                plan.EmlDocumentId);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Task 155b-2 / 155e F2 / 155f C2: the container of an email document filed like its Resolved communication — the container
     /// of the record it is placed with (<see cref="EmailSaveFiling.Governing"/>: C's governing record, else the first record of its
     /// filing) — or the refusal, before any write. The ONE derivation for the Filed path: the create (task 155b-2, 155g) and the
@@ -2769,7 +2844,17 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             // As task 138's add: the children go where the record's documents are kept now. If that is no longer where the .eml
             // is (e.g. the record became secure), nothing is added there.
-            var (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+            var (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+
+            // Task 161 F-A: as the key-matched add, over the .eml row's own C (the plan's link): an .eml with a secure owner saved
+            // on the pick is kept in C's secure container (option P), which the add then expects. Any doubt refuses as before.
+            if (!currentIsSecure
+                && !string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal)
+                && await IsEmlInItsSecureOwnersContainerAsync(request, plan, plan.CommunicationId, userId, cancellationToken))
+            {
+                currentContainer = plan.DriveId;
+            }
+
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
             {
                 _logger.LogWarning(

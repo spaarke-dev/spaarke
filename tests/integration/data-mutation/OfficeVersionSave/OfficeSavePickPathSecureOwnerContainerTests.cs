@@ -11,8 +11,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
@@ -256,7 +259,260 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         created.Association.Should().BeNull("no record was picked");
     }
 
+    // ── F-A: an attachments add to an .eml P stored in C's secure container ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task FA_KeyMatchedReSave_OfAnEmlStoredByPInCsSecureContainer_AddsTheNewAttachments_IntoThatContainer()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+
+        var response = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa"));
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        var body = JsonNode.Parse(text)!;
+        body["duplicate"]!.GetValue<bool>().Should().BeFalse("B was not saved: this is an add, never the duplicate answer");
+        body["attachmentsAdded"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(B);
+        var payload = AddPayload(host);
+        OfficeVersionSaveWorld.PayloadValue(payload, "ContainerId").Should().Be(EmailFilingSaveHost.XContainer, "the .eml's own drive");
+        Property(payload, "OwningTeamId").GetGuid().Should().Be(SecureTeam);
+
+        var child = await RunWorkerAsync(host, payload);
+        child.ContainerId.Should().Be(EmailFilingSaveHost.XContainer, "the child lands in C's secure container, with its .eml")
+            .And.NotBe(EmailFilingSaveHost.DefaultContainer);
+        child.OwningTeamId.Should().Be(SecureTeam);
+        child.ParentDocumentLookup.Should().Be(emlId);
+    }
+
+    [Fact]
+    public async Task FA_NamedAdd_ToAnEmlStoredByPInCsSecureContainer_Proceeds_IntoThatContainer()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+
+        var response = await host.SendAsync(NamedAdd(emlId, "add-161-fa"));
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        JsonNode.Parse(text)!["attachmentsAdded"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(B);
+        var payload = AddPayload(host);
+        OfficeVersionSaveWorld.PayloadValue(payload, "ContainerId").Should().Be(EmailFilingSaveHost.XContainer);
+        Property(payload, "OwningTeamId").GetGuid().Should().Be(SecureTeam);
+    }
+
+    // F-A fail closed: the C lookup on the add path faults, or gives no or another container: today's mismatch answer.
+
+    [Fact]
+    public async Task FA_KeyMatchedReSave_TheReadOfCsSecureRootFaults_TheDuplicateAnswer_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        await FirstSaveAsync(host);
+        host.World.FaultingRecordReads.Add(("sprk_project", EmailFilingSaveHost.X));
+
+        var response = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-fault"));
+
+        await ShouldBeTheDuplicateAsync(response);
+        ShouldHaveWrittenNothingMore(host);
+    }
+
+    [Fact]
+    public async Task FA_KeyMatchedReSave_CsSecureRootHasNoContainer_TheDuplicateAnswer_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        await FirstSaveAsync(host);
+        host.World.SecureRecords[("sprk_project", EmailFilingSaveHost.X)] = "";
+
+        var response = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-nocontainer"));
+
+        await ShouldBeTheDuplicateAsync(response);
+        ShouldHaveWrittenNothingMore(host);
+    }
+
+    [Fact]
+    public async Task FA_NamedAdd_CNowResolvesToNoSecureContainer_IsRefusedAsToday_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+        // C is now suggested to a matter that is not secure: C gives no secure container.
+        host.World.EmailFiling.SeedCommunication(
+            host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", OrdinaryMatterZ));
+
+        var refused = await host.SendAsync(NamedAdd(emlId, "add-161-fa-nosecure"));
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, refused);
+    }
+
+    [Fact]
+    public async Task FA_NamedAdd_CsSecureContainerIsNotTheEmlsDrive_IsRefusedAsToday_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+        host.World.SecureRecords[("sprk_project", EmailFilingSaveHost.X)] = "b!x-container-moved-161";
+
+        var refused = await host.SendAsync(NamedAdd(emlId, "add-161-fa-moved"));
+
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, refused);
+    }
+
+    // F-A must not fire: the compare is not loosened for an owner that is not secure.
+
+    [Fact]
+    public async Task FA_AnEmlInCsSecureContainer_TheAddsOwnerIsNoLongerSecure_KeyMatchedIsTheDuplicate_NamedIsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+        host.DocumentOwnership.AnswerFor = _ => RecordOwnerResolution.Owned(SecureTeam);
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-notsecure"));
+        await ShouldBeTheDuplicateAsync(keyMatched);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-fa-notsecure"));
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
+    }
+
+    [Fact]
+    public async Task FA_ANonSecureEmlOnThePick_KeyMatchedAndNamedAdds_AddAsToday_InThePicksContainer()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        var emlId = await FirstSaveAsync(host);
+        host.World.CreatedDocumentRequests.Should().ContainSingle().Which.ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-ordinary"));
+
+        keyMatched.StatusCode.Should().Be(HttpStatusCode.Accepted, await keyMatched.Content.ReadAsStringAsync());
+        OfficeVersionSaveWorld.PayloadValue(AddPayload(host), "ContainerId").Should().Be(EmailFilingSaveHost.DefaultContainer);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-fa-ordinary"));
+
+        named.StatusCode.Should().Be(HttpStatusCode.Accepted, await named.Content.ReadAsStringAsync());
+        host.World.FinalizationPayloads.Should().HaveCount(3, "the first save's, the key-matched add's, the named add's");
+        OfficeVersionSaveWorld.PayloadValue(host.World.FinalizationPayloads.Last(), "ContainerId")
+            .Should().Be(EmailFilingSaveHost.DefaultContainer);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private const string A = "Settlement terms.pdf";
+    private const string B = "Exhibit A.pdf";
+    private static readonly SaveEntityReference MatterY = new() { EntityType = "matter", EntityId = EmailFilingSaveHost.Y };
+
+    /// <summary>The first email save to the pick Y (A ticked, B not) and the .eml it created; its child A is seeded.</summary>
+    private static async Task<Guid> FirstSaveAsync(EmailFilingSaveHost host)
+    {
+        var response = await host.SendAsync(EmailSave(new List<string> { A }, "first-save-161-fa"));
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var emlId = host.World.Documents.Values
+            .Should().ContainSingle(d => d.FileName != null && d.FileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)).Subject.Id;
+        host.World.Documents[emlId].EmailMessageId = EmailFilingSaveHost.RfcId;
+        host.World.SeedAttachmentChild(emlId, A);
+        return emlId;
+    }
+
+    /// <summary>An email save to the pick Y with A and B attached and <paramref name="selection"/> ticked; the server keys it, so a
+    /// re-save is task 138's key-matched add.</summary>
+    private static HttpRequestMessage EmailSave(List<string> selection, string headerKey)
+    {
+        var request = EmailWithAttachments(selection);
+        var message = new HttpRequestMessage(HttpMethod.Post, "/api/office/save") { Content = JsonContent.Create(request) };
+        message.Headers.Add("X-Idempotency-Key", headerKey);
+        return message;
+    }
+
+    /// <summary>Task 141's add that names its saved email, asking for B.</summary>
+    private static HttpRequestMessage NamedAdd(Guid emlId, string key)
+    {
+        var json = JsonSerializer.SerializeToNode(EmailWithAttachments(new List<string> { B }))!.AsObject();
+        json["Email"]!.AsObject()["savedDocumentId"] = emlId.ToString("D");
+        var message = new HttpRequestMessage(HttpMethod.Post, "/api/office/save")
+        {
+            Content = new StringContent(json.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        message.Headers.Add("X-Idempotency-Key", key);
+        return message;
+    }
+
+    private static SaveRequest EmailWithAttachments(List<string> selection)
+    {
+        var request = EmailFilingSaveHost.EmailSave(EmailFilingSaveHost.Y) with { TargetEntity = MatterY };
+        return request with
+        {
+            Email = request.Email! with
+            {
+                Attachments = new List<AttachmentReference> { Pdf(A), Pdf(B) },
+                SelectedAttachmentFileNames = selection,
+            },
+        };
+    }
+
+    private static AttachmentReference Pdf(string name) => new()
+    {
+        AttachmentId = $"att-{name}",
+        FileName = name,
+        ContentType = "application/pdf",
+        Size = 20_000,
+        ContentBase64 = Convert.ToBase64String(new byte[20_000]),
+    };
+
+    private static async Task ShouldBeTheDuplicateAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        response.IsSuccessStatusCode.Should().BeTrue(text);
+        var body = JsonNode.Parse(text)!;
+        body["duplicate"]!.GetValue<bool>().Should().BeTrue("nothing is added: the mismatch's duplicate answer, as before");
+        body["attachmentsAdded"].Should().BeNull();
+    }
+
+    /// <summary>Task 141's container refusal (OFFICE_009, 403), as for any .eml kept elsewhere than the pick's container.</summary>
+    private static async Task ShouldBeTheNamedAddsContainerRefusalAsync(EmailFilingSaveHost host, HttpResponseMessage refused)
+    {
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden, await refused.Content.ReadAsStringAsync());
+        var body = await host.RefusalAsync(refused);
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_009");
+        body["detail"]!.GetValue<string>().Should().StartWith("This record's documents are now kept somewhere else");
+        body.ToJsonString().Should().NotContain(EmailFilingSaveHost.X.ToString()).And.NotContain(EmailFilingSaveHost.XContainer);
+        ShouldHaveWrittenNothingMore(host);
+    }
+
+    /// <summary>Only the first save's job, message and document: the add queued and created nothing.</summary>
+    private static void ShouldHaveWrittenNothingMore(EmailFilingSaveHost host)
+    {
+        host.World.FinalizationPayloads.Should().ContainSingle("only the first save's message; no add was queued");
+        host.World.Jobs.Should().ContainSingle("the add wrote no job row");
+        host.World.DocumentCreates.Should().Be(1, "only the first save's .eml");
+        host.World.UploadSmallCalls.Should().Be(1, "only the first save's .eml upload");
+        host.CommunicationWrites.Should().BeEmpty("C is never moved");
+    }
+
+    /// <summary>The add's finalization message (the second the host queued).</summary>
+    private static JsonElement AddPayload(EmailFilingSaveHost host)
+    {
+        host.World.FinalizationPayloads.Should().HaveCount(2, "the first save's message, then the add's");
+        return host.World.FinalizationPayloads.Last();
+    }
+
+    /// <summary>The add's message run by the REAL worker; the one child it creates for <see cref="B"/>.</summary>
+    private static async Task<CreateDocumentRequest> RunWorkerAsync(EmailFilingSaveHost host, JsonElement payload)
+    {
+        var node = JsonNode.Parse(payload.GetRawText())!.AsObject();
+        node["TriggerAiProcessing"] = false;
+        // The worker's .eml converter double makes its own parts, so the add's content picks are left out and the names select.
+        node["EmailMetadata"]!.AsObject().Remove("SelectedAttachments");
+        var worker = new CarriedFilingWorker(id => host.World.EmailFiling.CommunicationRow(id));
+        (await worker.Worker.ProcessAsync(CarriedFilingWorker.Message(JsonSerializer.SerializeToElement(node)), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+        return worker.Created.Should().ContainSingle("the add creates the one attachment it names").Subject.Request;
+    }
+
+    private static JsonElement Property(JsonElement element, string name) =>
+        element.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Value;
 
     /// <summary>An Outlook email save on the pick path (D3): C exists and is Suggested to <paramref name="suggestedTo"/>, so the
     /// .eml stays on the pick Y (a matter that is not secure, with no business-unit container: the configured default).</summary>
