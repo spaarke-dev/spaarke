@@ -235,3 +235,9 @@ A change set is split into access partitions: one for all non-secure items (Deci
   - So content can never propose an action outside the set (the schema rejects it), and an intent stored without one answers NotKnown.
   - No rule in `content/docketing` emits these outcomes yet (only the schema and one golden fact file mention them), so no content needs migrating.
   - The enum must stay in step with `IpWizardActionMap.cs`: 406 adds a check that the two sets are equal once the IP code is on master.
+- **2026-12-11, uac-r2's conditions for 406, before any `IEngineRunConfirmation` is registered (via ip-module-r1). Our preferences, sent to IP; uac-r2 decides:**
+  1. **Run id per intent: option (a).** `Known` returns a derived wizard run id: a deterministic name-based GUID (v5 style, under a fixed rules-engine namespace) of (engine run id, intent id). The derivation lives in one place on the engine side, and IP binds only to what we return. Two Confirm intents in one run never share an id.
+  2. **Proposal binding: a variant.** `Known` carries the stored proposal itself, read back from the STORED intent: the members (office, filing type, member key), the basis and `WizardAction`.
+     - IP hashes it with its own `IpWizardRunInputs` canonical function, and refuses a commit whose hash differs.
+     - Why: one definition stays on the IP side, and the engine takes no compile-time dependency on the IP module. The engine stays domain-neutral, and the IP lineage isn't needed to build 406's engine half.
+     - If IP prefers, the commit can instead use the returned members directly. Either way the client never supplies them.
