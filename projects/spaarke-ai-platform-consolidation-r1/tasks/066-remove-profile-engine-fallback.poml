@@ -4,7 +4,7 @@
     <title>Remove the profile engine fallback; reconcile seed sets</title>
     <phase>6 Durable</phase>
     <gate>after 020 and 032; dev check</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; deletes a node-engine branch from AppOnlyAnalysisService.cs and adds a guard test.</rigor-reason>
     <model-tier>sonnet</model-tier>
