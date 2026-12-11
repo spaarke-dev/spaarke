@@ -385,7 +385,6 @@ internal sealed class InquiryCheckFaultException(Exception inner)
 /// </remarks>
 public sealed class BudgetInquiryExecutor(
     IDataverseUserClient user,
-    IRecordOwnershipResolver ownership,
     InquiryEmailSender email,
     IHttpContextAccessor http,
     ILogger<BudgetInquiryExecutor> logger)
@@ -412,15 +411,19 @@ public sealed class BudgetInquiryExecutor(
     internal const string MatterTable = "sprk_matter";
 
     /// <summary>
-    /// Everything that can refuse the inquiry, WITHOUT writing or sending: confirmation, shape, the caller's Create on the
-    /// table and AppendTo on the matter (and firm), and the secure-matter decision. Returns the refusal
-    /// (<see cref="BudgetInquiryOutcome.NotConfirmed"/>, <see cref="BudgetInquiryOutcome.Invalid"/> or
-    /// <see cref="BudgetInquiryOutcome.Refused"/>, the same outcomes <see cref="ExecuteAsync"/> gives), or <c>null</c> when
-    /// the inquiry would proceed. The commit route calls it before its first write so a refusal leaves nothing behind.
+    /// Everything that can refuse the inquiry, WITHOUT writing or sending: confirmation, shape, the matter's record type, and
+    /// then the create's own decision (<see cref="RecordCreationService.DecideOnlyAsync"/>: WhoAmI, column policy, Create and
+    /// AppendTo as the caller, the pre-write rules, the owner and the secure-matter refusal, the I-1 stamp) on the request
+    /// <see cref="ExecuteAsync"/> sends. Returns the refusal (<see cref="BudgetInquiryOutcome.NotConfirmed"/>,
+    /// <see cref="BudgetInquiryOutcome.Invalid"/>, <see cref="BudgetInquiryOutcome.Refused"/>, or
+    /// <see cref="BudgetInquiryOutcome.CreateFailed"/> for a check that faulted or could not run), with the same outcome and
+    /// words <see cref="ExecuteAsync"/> gives for it, or <c>null</c> when the inquiry would proceed. The commit route calls it
+    /// before its first write so a refusal leaves nothing behind.
     /// </summary>
-    /// <remarks>The secure-matter test mirrors <see cref="Sprk.Bff.Api.Services.RecordCreation.RecordCreationService"/>'s step 7 for this table (a non-child table
-    /// cannot be created under a secure record), which ported the owned create's rule (<c>OwnedChildWrite.CreateAsync</c>,
-    /// deleted in 017); if step 7 changes, change it here (pinned by a parity test).</remarks>
+    /// <remarks>DI-010 (#2484): this used to repeat the create's checks by hand (WhoAmI, Create/AppendTo, an owner question, a
+    /// secure-matter refusal), more loosely than the create, so a refusal at the create's steps 2–10 recorded the decision with
+    /// no service request and no email. There is no copy now: the preflight asks the create's own steps 1–10. A fault reading
+    /// the matter's record type still propagates (the commit route answers it as a preflight that could not run).</remarks>
     public async Task<BudgetInquiryResult?> PreflightAsync(BudgetInquiryRequest request, CancellationToken ct)
     {
         if (Validate(request) is { } invalid)
@@ -431,30 +434,50 @@ public sealed class BudgetInquiryExecutor(
             return typed.Refusal;
 
         var item = BuildItem(request, typed.TypeId);
-        var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
-        if (me.Failure is not null)
-            return new(BudgetInquiryOutcome.Refused, Error: me.Failure.ErrorMessage ?? "The calling user could not be identified.");
+        if (ResolveCreator(request) is not { } resolved)
+            return CreatorUnavailable;
 
-        var check = await CallerWriteAuthorization.CheckCallerMayCreateAsync(user, me.SystemUserId, Table, item, null, ct).ConfigureAwait(false);
-        if (!check.Succeeded)
-            return new(BudgetInquiryOutcome.Refused,
-                Error: check.Denied ?? check.ClientFailure?.ErrorMessage ?? "You do not have permission to send this inquiry.");
+        var (context, creator) = resolved;
+        var refusal = await creator.DecideOnlyAsync(CreationRequest(item, context), CreationPrincipal(), ct).ConfigureAwait(false);
+        if (refusal is null)
+            return null;
 
-        var owner = await ownership.ResolveOwnerAsync(
-            OwnedChildWrite.OwnershipOf(Table, item, CallerObjectId(), me.SystemUserId) with // 194b R (B3): the one builder
-            {
-                RequestedBy = RecordRequester.Of(me.SystemUserId),
-            },
-            ct).ConfigureAwait(false);
-
-        if (!owner.IsOwned)
-            return new(BudgetInquiryOutcome.Refused, Error: owner.Reason ?? "no owner was resolved for the inquiry");
-        if (owner.IsSecureOwner)
-            return new(BudgetInquiryOutcome.Refused,
-                Error: "A service request cannot be created under a secure matter here. It was NOT created.");
-
-        return null;
+        logger.LogInformation(
+            "Budget inquiry refused by its preflight | MatterId: {MatterId} {Kind} {Code} correlationId={CorrelationId}",
+            request.MatterId, refusal.Kind, refusal.Code, context.TraceIdentifier);
+        return RefusalResult(refusal, context.TraceIdentifier);
     }
+
+    /// <summary>No request (or no service) to create in: nothing is created, and nothing passes (NFR-01, no fallback).</summary>
+    private static BudgetInquiryResult CreatorUnavailable => new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
+
+    /// <summary>
+    /// The ONE server create, resolved from the request's services as <c>DecisionRouteCores.CreateChildAsync</c> does (the service
+    /// is internal and this executor's constructor is public), or <see langword="null"/> when there is no request or no service
+    /// (logged). DI-010: the preflight and the create resolve it the same way.
+    /// </summary>
+    private (HttpContext Context, RecordCreationService Creator)? ResolveCreator(BudgetInquiryRequest request)
+    {
+        try
+        {
+            var context = http.HttpContext
+                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
+            return (context, context.RequestServices.GetRequiredService<RecordCreationService>());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Before the create is sent: no row exists.
+            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
+            return null;
+        }
+    }
+
+    /// <summary>DI-010 (#2484): the create request, the same for the preflight's decision and the create (which adds its id).</summary>
+    private static RecordCreationRequest CreationRequest(DataverseWriteItemMapper.MappedItem item, HttpContext context) =>
+        new(Table, new RecordCreationPayload.Mapped(item)) { CorrelationId = context.TraceIdentifier };
+
+    /// <summary>The caller, as the create is asked: under their own token, with their Entra object id.</summary>
+    private RecordCreationPrincipal CreationPrincipal() => RecordCreationPrincipal.ForCaller(user, CallerObjectId());
 
     private static BudgetInquiryResult? Validate(BudgetInquiryRequest request)
     {
@@ -539,31 +562,16 @@ public sealed class BudgetInquiryExecutor(
         // faults or times out after Dataverse committed it can still be named.
         var chosenId = FreshRecordId.Create(); // one per create: the create is an upsert by id
 
-        HttpContext context;
-        RecordCreationService creator;
-        try
-        {
-            context = http.HttpContext
-                ?? throw new InvalidOperationException("The service request is created as the signed-in user and needs an HTTP request.");
-            creator = context.RequestServices.GetRequiredService<RecordCreationService>();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Before the create is sent: no row exists.
-            logger.LogWarning(ex, "Budget inquiry service request not created | MatterId: {MatterId}", request.MatterId);
-            return new(BudgetInquiryOutcome.CreateFailed, Error: "The service request could not be created.");
-        }
+        if (ResolveCreator(request) is not { } resolved)
+            return CreatorUnavailable;
 
+        var (context, creator) = resolved;
         RecordCreationOutcome created;
         try
         {
             created = await creator.CreateAsync(
-                    new RecordCreationRequest(Table, new RecordCreationPayload.Mapped(item))
-                    {
-                        CorrelationId = context.TraceIdentifier,
-                        PreChosenId = chosenId,
-                    },
-                    RecordCreationPrincipal.ForCaller(user, CallerObjectId()),
+                    CreationRequest(item, context) with { PreChosenId = chosenId },
+                    CreationPrincipal(),
                     ct)
                 .ConfigureAwait(false);
         }

@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Xunit;
 
@@ -134,19 +135,21 @@ public sealed class BudgetInquiryExecutorTests
     }
 
     private static (BudgetInquiryExecutor Sut, Rig Rig) Build(
-        FakeUser user, FakeSender sender, bool secure = false, Microsoft.Extensions.Logging.ILogger<BudgetInquiryExecutor>? logger = null)
+        FakeUser user, FakeSender sender, bool secure = false, Microsoft.Extensions.Logging.ILogger<BudgetInquiryExecutor>? logger = null,
+        Func<string, RecordTableRule?>? tableRules = null)
     {
         var rig = new Rig(secure);
         // Field mapping task 017 (2d-3): the executor creates through the ONE server create, resolved from the request's
         // services (as DecisionRouteCores does); the rig's resolver and app-only writer are the service's.
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services,
-            Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(rig.Ownership.Object, rig.AppOnly.Object));
+            Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.RouteRecordCreation.Default(
+                rig.Ownership.Object, rig.AppOnly.Object, tableRules: tableRules));
         var http = new Microsoft.AspNetCore.Http.DefaultHttpContext
         {
             RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(services),
         };
-        var sut = new BudgetInquiryExecutor(user, rig.Ownership.Object, sender,
+        var sut = new BudgetInquiryExecutor(user, sender,
             new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = http }, logger ?? NullLogger<BudgetInquiryExecutor>.Instance);
         return (sut, rig);
     }
@@ -376,7 +379,7 @@ public sealed class BudgetInquiryExecutorTests
     {
         var sender = new FakeSender();
         var rig = new Rig();
-        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), rig.Ownership.Object, sender,
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), sender,
             new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
 
         var result = await sut.ExecuteAsync(Req(), default);
@@ -629,6 +632,8 @@ public sealed class BudgetInquiryExecutorTests
 
         pre!.Outcome.Should().Be(BudgetInquiryOutcome.Refused);
         exec.Outcome.Should().Be(pre.Outcome);
+        // DI-010 (#2484): the preflight IS the create's decision now, so the person reads the same words from either.
+        pre.Error.Should().Be(exec.Error);
         rig.Writes.Should().BeEmpty();
         sender.Sends.Should().Be(0);
     }
@@ -641,6 +646,129 @@ public sealed class BudgetInquiryExecutorTests
         (await sut.PreflightAsync(Req(confirmed: false), default))!.Outcome.Should().Be(BudgetInquiryOutcome.NotConfirmed);
         (await sut.PreflightAsync(new BudgetInquiryRequest(Matter, [], "s", "b", true), default))!.Outcome
             .Should().Be(BudgetInquiryOutcome.Invalid);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // DI-010 (#2484): the preflight asks the create's own steps 1-10 (decide-only), never a looser hand-written copy.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The service request's real table rule with a fixture pre-write rule that refuses every row (the service's seam).</summary>
+    private static Func<string, RecordTableRule?> ServiceRequestPreWriteRefuses(PreWriteRefusal refusal) => table =>
+        table == BudgetInquiryExecutor.Table
+            ? RecordTableRules.Get(BudgetInquiryExecutor.Table) with
+            {
+                PreWriteRules =
+                [
+                    new PreWriteRule(new NamedRule("Di010FixtureRule", "A fixture rule the old preflight never asked."),
+                        (_, _) => Task.FromResult(PreWriteResult.Of(refusal))),
+                ],
+            }
+            : RecordTableRules.Find(table);
+
+    [Fact]
+    public async Task Preflight_refuses_what_the_creates_pre_write_rule_refuses_with_Executes_outcome_and_words_di010()
+    {
+        // The regression: a refusal at the create's step 5½ that the old hand-written preflight (WhoAmI, Create/AppendTo, owner)
+        // passed, so the decision was recorded with no service request and no email.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender,
+            tableRules: ServiceRequestPreWriteRefuses(PreWriteRefusal.Refused("di010.fixture_refused", "The fixture rule refuses this row.")));
+
+        var pre = await sut.PreflightAsync(Req(), default);
+        var exec = await sut.ExecuteAsync(Req(), default);
+
+        pre.Should().NotBeNull("the create would refuse, so the preflight must too");
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.Refused).And.Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error).And.Be("The fixture rule refuses this row.");
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_refuses_a_server_owned_column_the_creates_column_policy_refuses_di010()
+    {
+        // Step 2: a column the table's rule says only Spaarke sets. The old preflight never asked the column policy.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender, tableRules: table =>
+            table == BudgetInquiryExecutor.Table
+                ? RecordTableRules.Get(table) with { TableServerOwnedColumns = new HashSet<string>(["sprk_direction"], StringComparer.OrdinalIgnoreCase) }
+                : RecordTableRules.Find(table));
+
+        var pre = await sut.PreflightAsync(Req(), default);
+        var exec = await sut.ExecuteAsync(Req(), default);
+
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.Refused).And.Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error).And.Contain("sprk_direction");
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_whose_owner_decision_faults_is_CreateFailed_like_Execute_and_writes_nothing_di010()
+    {
+        // A faulted check is answered, never thrown and never a pass: the action executor reads CreateFailed as a check that could not run.
+        var sender = new FakeSender();
+        var (sut, rig) = Build(new FakeUser(true, "AppendToAccess"), sender);
+        rig.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("no answer from 10.0.0.9"));
+
+        var pre = await sut.PreflightAsync(Req(), default);
+        var exec = await sut.ExecuteAsync(Req(), default);
+
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed).And.Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error).And.NotContain("10.0.0.9");
+        rig.AppOnly.Verify(a => a.UpdateRecordFieldsAsync(It.IsAny<string>(), It.IsAny<Guid>(),
+            It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>(), It.IsAny<Guid?>()), Times.Never);
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_with_no_request_to_create_in_refuses_and_never_passes_di010()
+    {
+        var sender = new FakeSender();
+        var rig = new Rig();
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), sender,
+            new Microsoft.AspNetCore.Http.HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
+
+        var pre = await sut.PreflightAsync(Req(), default);
+
+        pre.Should().NotBeNull("without the create's checks nothing may pass");
+        pre!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed).And.Be((await sut.ExecuteAsync(Req(), default)).Outcome);
+        rig.Writes.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_with_no_create_service_registered_refuses_and_never_passes_di010()
+    {
+        var sender = new FakeSender();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            RequestServices = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions.BuildServiceProvider(
+                new Microsoft.Extensions.DependencyInjection.ServiceCollection()),
+        };
+        var sut = new BudgetInquiryExecutor(new FakeUser(true, "AppendToAccess"), sender,
+            new Microsoft.AspNetCore.Http.HttpContextAccessor { HttpContext = http }, NullLogger<BudgetInquiryExecutor>.Instance);
+
+        (await sut.PreflightAsync(Req(), default))!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        sender.Sends.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Preflight_asks_the_create_as_the_caller_and_writes_nothing_anywhere_di010()
+    {
+        var user = new FakeUser(true, "AppendToAccess");
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender);
+
+        (await sut.PreflightAsync(Req(), default)).Should().BeNull();
+
+        user.Gets.Should().Contain(g => g.StartsWith("WhoAmI"), "step 1 names the caller under their own token");
+        rig.Ownership.Verify(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()), Times.Once,
+            "step 7 decided the owner");
+        rig.AppOnly.Invocations.Should().BeEmpty("the decision makes no app-only write");
+        user.Posts.Should().BeEmpty("nor a write as the caller");
+        sender.Sends.Should().Be(0);
     }
 
     [Fact]

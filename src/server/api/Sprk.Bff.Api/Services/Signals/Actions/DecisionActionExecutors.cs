@@ -1741,8 +1741,8 @@ public sealed class AssignTaskExecutor : ChildCreateExecutorBase
 
 /// <summary>
 /// <c>send-budget-inquiry</c> as a decision action (task 043): 070's <see cref="BudgetInquiryExecutor"/> ADAPTED, not re-shaped
-/// (#1512/#1515 reviews). Its preflight is the inquiry's own (<see cref="BudgetInquiryExecutor.PreflightAsync"/>: WhoAmI, Create
-/// and AppendTo as the caller, the secure-matter decision; no write). Outcomes: Sent is Done (the service request and the
+/// (#1512/#1515 reviews). Its preflight is the inquiry's own (<see cref="BudgetInquiryExecutor.PreflightAsync"/>: DI-010 (#2484), the
+/// service request create's own steps 1–10, decide-only; no write). Outcomes: Sent is Done (the service request and the
 /// communication); NotConfirmed, Invalid and Refused are Refused; CreateFailed is Failed with nothing written; SendFailed is
 /// Failed with the service request written.
 /// <para>Ontology task 191 (D-223): SendFailed (the email provably did not go out) carries <see cref="DecisionSendFailure.NotSent"/>

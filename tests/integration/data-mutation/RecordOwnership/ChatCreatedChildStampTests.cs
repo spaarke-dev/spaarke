@@ -477,7 +477,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         http.RequestServices = services.BuildServiceProvider();
         var email = new RecordingInquirySender();
         return (new BudgetInquiryExecutor(
-            _user, ownership, email, new HttpContextAccessor { HttpContext = http }, NullLogger<BudgetInquiryExecutor>.Instance), email);
+            _user, email, new HttpContextAccessor { HttpContext = http }, NullLogger<BudgetInquiryExecutor>.Instance), email);
     }
 
     /// <summary>The Graph boundary, recorded: the inquiry email is never sent here.</summary>
@@ -592,6 +592,43 @@ public sealed partial class SecureChildOwnershipAiToolTests
         result.Outcome.Should().Be(BudgetInquiryOutcome.Refused);
         _appCreates.Should().BeEmpty("a service request is no reparentable child");
         email.Sent.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// DI-010 (#2484): over the real resolver, gate, restamper and caller checks, the preflight (decide-only) and the create give
+    /// the same outcome AND words for the same request, and the preflight writes nothing. The old hand-written preflight gave its
+    /// own text for a secure matter and an AppendTo denial, and threw on an owner fault.
+    /// </summary>
+    [Theory]
+    [InlineData("allowed")]
+    [InlineData("no-appendto")]
+    [InlineData("owner-fault")]
+    [InlineData("secure-matter")]
+    public async Task BudgetInquiry_ThePreflightAnswersExactlyAsTheCreate_AndWritesNothing_Di010(string scenario)
+    {
+        if (scenario == "no-appendto")
+            _user.NoAppendTo.Add(OrdinaryMatter);
+        var (executor, email) = InquiryExecutor(scenario == "owner-fault" ? _world.Resolver(fault: new TimeoutException("throttled")) : null);
+        var request = InquiryRequest(scenario == "secure-matter" ? SecureMatter : OrdinaryMatter);
+
+        var pre = await executor.PreflightAsync(request, CancellationToken.None);
+
+        _appCreates.Should().BeEmpty("the preflight decides only");
+        _user.Posts.Should().BeEmpty();
+        email.Sent.Should().BeEmpty();
+
+        var exec = await executor.ExecuteAsync(request, CancellationToken.None);
+        if (scenario == "allowed")
+        {
+            pre.Should().BeNull();
+            exec.Outcome.Should().Be(BudgetInquiryOutcome.Sent, exec.Error);
+            return;
+        }
+
+        pre.Should().NotBeNull();
+        pre!.Outcome.Should().Be(exec.Outcome);
+        pre.Error.Should().Be(exec.Error);
+        _appCreates.Should().BeEmpty();
     }
 
     [Fact]
