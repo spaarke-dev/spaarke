@@ -16,6 +16,34 @@
 - **Row 17:** `sprk_organization` is not in `RecordTableRules.All`, so the service refuses it as `table_unsupported`. Q-F5 (field-mapping-r1 YES): add an entry first.
 - **Not found:** `PlanRepairAsync` (contract §6), and the derivation of `sprk_regarding{core}` from the pair for a direct-core row (row 4, field-mapping constraint 5).
 
+## Classification of the contract rows (proposed, 2026-12-10)
+
+Classes are those in contract §4: E extracted, B BFF-asked, R reconcile-only, X rejected on the bulk path. "Twin" is the single-path code the parity test compares against.
+
+| Row | Bulk-path class | Twin for parity | Note |
+|---|---|---|---|
+| 1 server-owned columns | E check | caller path `CallerBlockedColumnRefusal` | The autonumber column is allowed for matter, project and event, because legacy numbers are kept (Q-F3). The system path checks less (see the differences above). |
+| 2 access columns | E check | caller path | **Bulk-only stricter:** the system path refuses only the document access code. |
+| 3 fill-only mapping | E derivation | the moved `CreateTimeFieldMapping` core (one copy) | Filing-parent sources only (§3). |
+| 4 core-ancestor stamp | E derivation over the parent fact | `CoreAncestorResolver.ApplyStamps` core | N/A for project, which has no `StampSourceColumns`. A document is stamped at create on the bulk path but after create on the single path; the end state must match. |
+| 5 owner | B | the BFF owner route | |
+| 6 secure | X, via an E check on the effective-secure fact | `SecureRootInheritance` predicate | Rejected, and loaded later through the single path (Q-O3). |
+| 7 Access Permission | E derivation | mirrors the create | Replaced for event, communication and document; payload kept for matter and project. |
+| 8 SPE container | R / N/A | — | No files in R1 (D-ON-10); the first upload assigns a container. |
+| 9 search index | E check, drop and log | `OwnsSearchIndex` drop | |
+| 10 record number | E check, **bulk-only** | none (new; Q-F3) | Non-empty, unique in the batch, and not the platform shape. |
+| 11 defaults | N/A in the service | — | Adapters fill them; on the bulk path the mapping supplies values. |
+| 12 Assigned-To access | R | `AssignedAccessMaterializer` batch entry | |
+| 13 membership | R | `MembershipReconciliationJob` | |
+| 14 invoice family | dropped (Q-O5) | — | |
+| 15 unfiled communication | E check, reject (Q-O2) | `UnfiledCommunicationKeepsCreator` | |
+| 16 side effects | task 016 `MigrationGuard` | — | |
+| 17 organization | needs a `RecordTableRules` entry first (Q-F5) | — | |
+
+**Still to classify:** NEW-1 to NEW-18 and U1–U12 (inventory below).
+
+**Report-out:** the single-path gaps under rows 1 and 2 (system principal) are findings. They get filed to uac-r2, or confirmed as by design, before the parity tests are written.
+
 Scope: `sprk_organization`, `contact`, `sprk_matter`, `sprk_project`, `sprk_event`, `sprk_communication`, `sprk_document`.
 Contract rows 1-17 (`projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md` §4) re-located at current lines.
 
