@@ -398,7 +398,92 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
             .Should().Be(EmailFilingSaveHost.DefaultContainer);
     }
 
+    // F-A review gaps: the .eml row's own C decides, never the C the request's Message-ID reconciles to (C′); and the copied team.
+
+    [Fact]
+    public async Task FA_TheEmlRowsOwnCIsUsed_NotTheRequestsC_TheAddsAreAccepted_IntoTheRowsCsSecureContainer()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+        var requestsC = host.CommunicationId;
+        // The .eml row's own C is under X (the .eml's drive); the request's Message-ID still reconciles to C′, now under W.
+        host.World.EmailFiling.SeedCommunication(
+            RowsOwnC, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_project", EmailFilingSaveHost.X));
+        host.World.Documents[emlId].RelatedCommunicationId = RowsOwnC;
+        SuggestToSecureProjectW(host, requestsC);
+        var asked = host.DocumentOwnership.Requests.Count;
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-rowc"));
+
+        var text = await keyMatched.Content.ReadAsStringAsync();
+        keyMatched.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        JsonNode.Parse(text)!["attachmentsAdded"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(B);
+        OfficeVersionSaveWorld.PayloadValue(AddPayload(host), "ContainerId").Should().Be(EmailFilingSaveHost.XContainer);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-fa-rowc"));
+
+        named.StatusCode.Should().Be(HttpStatusCode.Accepted, await named.Content.ReadAsStringAsync());
+        OfficeVersionSaveWorld.PayloadValue(host.World.FinalizationPayloads.Last(), "ContainerId")
+            .Should().Be(EmailFilingSaveHost.XContainer);
+
+        var addQuestions = host.DocumentOwnership.Requests.Skip(asked).ToList();
+        addQuestions.Should().Contain(context => EmailFilingSaveHost.Mentions(context, RowsOwnC), "the owner is asked over the row's C");
+        addQuestions.Should().NotContain(context => EmailFilingSaveHost.Mentions(context, requestsC), "never over the request's C′");
+    }
+
+    [Fact]
+    public async Task FA_TheEmlsDriveIsTheRequestsCsContainer_NotTheRowsCs_KeyMatchedIsTheDuplicate_NamedIsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+        // The request's C′ stays under X (the .eml's drive); the .eml row's own C is under W, whose container is not the drive.
+        host.World.EmailFiling.SeedCommunication(
+            RowsOwnC, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_project", SecureProjectW));
+        host.World.SecureRecords[("sprk_project", SecureProjectW)] = WContainer;
+        host.World.Documents[emlId].RelatedCommunicationId = RowsOwnC;
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-mirror"));
+        await ShouldBeTheDuplicateAsync(keyMatched);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-fa-mirror"));
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
+    }
+
+    [Fact]
+    public async Task FA_TheEmlsCopiedTeamIsNotTheSecureOwnersTeam_KeyMatchedIsTheDuplicate_NamedIsRefused_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        var emlId = await FirstSaveAsync(host);
+        host.World.Documents[emlId].OwningTeamId = OtherTeam;
+
+        var keyMatched = await host.SendAsync(EmailSave(new List<string> { A, B }, "resave-161-fa-team"));
+        await ShouldBeTheDuplicateAsync(keyMatched);
+
+        var named = await host.SendAsync(NamedAdd(emlId, "add-161-fa-team"));
+        await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The .eml row's own communication, set apart from the C the request's Message-ID reconciles to.</summary>
+    private static readonly Guid RowsOwnC = Guid.Parse("16100000-0000-4000-8000-0000000000c7");
+
+    /// <summary>Another SECURE project, with a container that is not X's.</summary>
+    private static readonly Guid SecureProjectW = Guid.Parse("16100000-0000-4000-8000-0000000000a4");
+    private const string WContainer = "b!w-container-161";
+
+    /// <summary>A team that is not the secure owner's.</summary>
+    private static readonly Guid OtherTeam = Guid.Parse("16100000-0000-4000-8000-0000000000f6");
+
+    private static void SuggestToSecureProjectW(EmailFilingSaveHost host, Guid communication)
+    {
+        host.World.EmailFiling.SeedCommunication(
+            communication, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_project", SecureProjectW));
+        host.World.SecureRecords[("sprk_project", SecureProjectW)] = WContainer;
+    }
 
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";

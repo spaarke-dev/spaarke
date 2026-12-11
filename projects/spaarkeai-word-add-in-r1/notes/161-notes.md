@@ -109,7 +109,7 @@ in practice (no C to store with); if the owner is ever secure while the containe
 
 ## 4. Tests
 
-`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (22), on the shared host
+`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (25), on the shared host
 (`SharedHostTest<OfficeVersionSaveEmailFilingHost>` + `EmailFilingSaveHost`; no `WithWebHostBuilder`, no ratchet or budget entry):
 
 - P (202): an email on the pick, and a standalone attachment on the pick, with C Suggested to a secure project X and a secure owner:
@@ -139,6 +139,12 @@ to no secure container (named: 403 OFFICE_009), C's secure container is not the 
 owner is no longer secure (key-matched duplicate, named 403), and a non-secure .eml on the pick adds as today (both paths, the
 pick's container).
 
+F-A review gaps (3): (1) the .eml row's own C decides, never the C the request's Message-ID reconciles to (C′): with the row's C
+under X (the .eml's drive) and C′ under another secure project W, both adds are accepted into X's container and every owner
+question the adds ask names the row's C, none C′; the mirror (the .eml's drive is C′'s container, not the row's C's) is the
+duplicate on the key-matched add and 403 on the named add, nothing written. (2) The team-mismatch branch: the .eml's copied team
+is not the secure owner's team → the duplicate and 403, nothing written.
+
 The Filed path, version saves and the other attachments-add cases are pinned by their existing suites (§6).
 
 ## 5. Fail-before evidence
@@ -150,6 +156,10 @@ passed. The 10 are the 8 P and must-fire tests of the new class (each saved into
 F-A: with HEAD 18b3e5eca4's `OfficeService.cs`, the class ran 2 failed / 20 passed: the key-matched add answered the
 duplicate (200, `duplicate: true`) and the named add 403 OFFICE_009 ("This record's documents are now kept somewhere else").
 Restored (file touched): 22 / 22 passed.
+
+Review gaps, seeding proof for (1): with the helper switched to the capture's C (the request's Message-ID, C′), the class ran
+2 failed / 23 passed: exactly the two C tests (the row-C test got the duplicate, the mirror was accepted). Restored (file touched):
+25 / 25 passed.
 
 ## 6. Gates
 
