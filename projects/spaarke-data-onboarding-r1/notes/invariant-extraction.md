@@ -27,7 +27,7 @@ Classes are those in contract §4: E extracted, B BFF-asked, R reconcile-only, X
 | 3 fill-only mapping | E derivation | the moved `CreateTimeFieldMapping` core (one copy) | Filing-parent sources only (§3). |
 | 4 core-ancestor stamp | E derivation over the parent fact | `CoreAncestorResolver.ApplyStamps` core | N/A for project, which has no `StampSourceColumns`. A document is stamped at create on the bulk path but after create on the single path; the end state must match. |
 | 5 owner | B | the BFF owner route | |
-| 6 secure | X, via an E check on the effective-secure fact | `SecureRootInheritance` predicate | Rejected, and loaded later through the single path (Q-O3). |
+| 6 secure | X, via an E check on the effective-secure fact | `SecureRootInheritance` predicate | Refused on the bulk path, then loaded by the automated secure pass through the BFF single path (Q-O3; staging plan B1). |
 | 7 Access Permission | E derivation | mirrors the create | Replaced for event, communication and document; payload kept for matter and project. |
 | 8 SPE container | R / N/A | — | No files in R1 (D-ON-10); the first upload assigns a container. |
 | 9 search index | E check, drop and log | `OwnsSearchIndex` drop | |
@@ -36,7 +36,7 @@ Classes are those in contract §4: E extracted, B BFF-asked, R reconcile-only, X
 | 12 Assigned-To access | R | `AssignedAccessMaterializer` batch entry | |
 | 13 membership | R | `MembershipReconciliationJob` | |
 | 14 invoice family | dropped (Q-O5) | — | |
-| 15 unfiled communication | E check, reject (Q-O2) | `UnfiledCommunicationKeepsCreator` | |
+| 15 unfiled communication | B, via the owner route: the mapped legacy creator (Q-O2 revised 2026-12-11, staging plan B3) | `UnfiledCommunicationKeepsCreator` | The check still rejects a row whose owner is not that creator; the fallback owner is flagged. |
 | 16 side effects | task 016 `MigrationGuard` | — | |
 | 17 organization | needs a `RecordTableRules` entry first (Q-F5) | — | |
 
@@ -48,7 +48,7 @@ Classes are those in contract §4: E extracted, B BFF-asked, R reconcile-only, X
 | NEW-2 | request-shape guards | N/A | This is the shape of the service's API; the writer validates its own request (task 014). |
 | NEW-3 | BFF-owned communication columns | E check | Pure, over column names; twin `RefuseBffOwnedCommunicationColumn`. |
 | NEW-4 | server-set filing lookup guard | **borderline** | On the bulk path the mapping supplies the filing parent from the staged parent key, so the writer acts as "the server". Proposal: allow the filing lookup only when the mapping derives it from the staged parent; reject a raw value. |
-| NEW-5 | system create of a project filed under a record (403) | **borderline** | Migration is not the system principal. Proposal: mirror the refusal for a project filed under any record (fail closed). Check legacy data for filed projects before R1. |
+| NEW-5 | system create of a project filed under a record (403) | **borderline** | Migration is not the system principal. Approved: refused on the bulk path, loaded unfiled, then filed by the automated re-file pass (staging plan B2). |
 | NEW-6 | reference-lookup drop | N/A | References are caller-only; the bulk path has none. |
 | NEW-7 | type-only regarding pair | E derivation | Mirrors the system path, which clears the pair. |
 | NEW-8 | regarding record URL | E derivation over the parent fact | Twin: `KeepRegardingRecordUrlAsync`. Confirm in step 3 that its inputs are ids plus catalog facts only. |
