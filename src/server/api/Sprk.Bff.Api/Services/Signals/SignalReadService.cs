@@ -2798,7 +2798,9 @@ public sealed class SignalReadService
                 claims.TryGetValue((handler.CoreTable, coreId), out claim);
             }
 
-            result.Add(claim is null ? row : row with { Claim = claim });
+            // An unknown claimability (a faulted team read or rights probe) is no answer: the row carries no claim member (the existing
+            // claim-read-fault rule), so it stays in the Decide lane. The plan route reads the same fact itself and keeps its claim gate.
+            result.Add(claim is null || claim.ClaimabilityUnknown ? row : row with { Claim = claim });
         }
 
         return result;
@@ -2806,11 +2808,11 @@ public sealed class SignalReadService
 
     /// <summary>
     /// Step (13b), owner 2026-12-11: whether an item's claim says the caller cannot act on it now: someone else holds it, or nobody does and
-    /// the caller could not claim it. Null (no handler, no claim needed, or the claim read faulted) is never waiting: such an item stays
+    /// the caller could not claim it. Null (no handler, no claim needed, or the claim read faulted) and an unknown claimability (a faulted team read or rights probe) are never waiting: such an item stays
     /// listed, so a fault shows the item rather than hiding it.
     /// </summary>
     internal static bool IsWaitingOnOthers(WorklistClaim? claim) =>
-        claim is { } c
+        claim is { ClaimabilityUnknown: false } c
         && (string.Equals(c.State, WorkItemClaimStates.Other, StringComparison.Ordinal)
             || (string.Equals(c.State, WorkItemClaimStates.Unclaimed, StringComparison.Ordinal) && !c.CanClaim));
 

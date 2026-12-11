@@ -89,6 +89,11 @@ public sealed class IntakeWorkItemClaimHandlerTests
 
     private static WorklistClaim OnlyClaim(IReadOnlyDictionary<Guid, WorklistClaim>? claims) => claims![IntakeRunTestBed.RequestId];
 
+    /// <summary>The claim of the bed's one request as the REAL handler answers it for <paramref name="who"/> (for the plan route's tests, which
+    /// read the same fact: a fault must reach the plan exactly as this handler answers it).</summary>
+    internal static async Task<WorklistClaim> RealClaimOfTheRequestAsync(IntakeApprovalTestBed bed, Caller who) =>
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, who)));
+
     [Fact]
     public async Task DescribeAsync_AnUnclaimedRequest_AMemberWithOneContactAndReadWrite_CanClaim_WithOneBatchedRightsLookup()
     {
@@ -124,18 +129,32 @@ public sealed class IntakeWorkItemClaimHandlerTests
     }
 
     [Fact]
-    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_HasNoClaimMember_NotACannotClaim()
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_IsUnclaimedWithUnknownClaimability_NotWaiting()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         bed.TeamsFault.Add(Alice.UserId);
 
-        var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
+        AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
+    }
 
-        claims.Should().NotBeNull("the describe still answers");
-        claims.Should().NotContainKey(IntakeRunTestBed.RequestId,
-            "a faulted team read is no answer on who can claim, so the item carries no claim member and stays in Decide (not moved to waiting)");
-        SignalReadService.IsWaitingOnOthers(claims!.GetValueOrDefault(IntakeRunTestBed.RequestId)).Should().BeFalse(
-            "the worklist keeps an item with no claim member in the Decide lane (the existing claim-read-fault rule)");
+    /// <summary>A fault is "no answer": the item is unclaimed and Claim is not offered (so the plan keeps its unsatisfied claim gate), but the
+    /// worklist does not read it as "cannot claim" (it stays in Decide).</summary>
+    private static void AssertUnknownClaimability(WorklistClaim claim)
+    {
+        claim.State.Should().Be(WorkItemClaimStates.Unclaimed);
+        claim.CanClaim.Should().BeFalse();
+        claim.ClaimabilityUnknown.Should().BeTrue("the claimable answer could not be read");
+        SignalReadService.IsWaitingOnOthers(claim).Should().BeFalse("the worklist keeps an unknown-claimability item in the Decide lane");
+
+        // The plan route builds its prerequisite from this same fact: present, unsatisfied, Claim not offered (exactly as before the fault was "no answer").
+        var prerequisite = DecisionPlanPrerequisite.ForClaim(claim);
+        prerequisite.Kind.Should().Be(DecisionPlanPrerequisite.ClaimKind);
+        prerequisite.Satisfied.Should().BeFalse();
+        prerequisite.CanClaim.Should().BeFalse();
+        prerequisite.ClaimedByOther.Should().BeFalse();
+
+        // Never serialized: the worklist row's claim contract is unchanged.
+        JsonSerializer.Serialize(claim, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Should().Be("{\"state\":\"unclaimed\"}", "the marker is server-side only");
     }
 
     [Fact]
@@ -150,18 +169,12 @@ public sealed class IntakeWorkItemClaimHandlerTests
     }
 
     [Fact]
-    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseRightsProbeFaulted_HasNoClaimMember_NotACannotClaim()
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseRightsProbeFaulted_IsUnclaimedWithUnknownClaimability_NotWaiting()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         bed.RightsFault.Add(Alice.Token);
 
-        var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
-
-        claims.Should().NotBeNull("the describe still answers");
-        claims.Should().NotContainKey(IntakeRunTestBed.RequestId,
-            "a faulted rights probe is no answer on who can claim, so the item carries no claim member and stays in Decide (not moved to waiting)");
-        SignalReadService.IsWaitingOnOthers(claims!.GetValueOrDefault(IntakeRunTestBed.RequestId)).Should().BeFalse(
-            "the worklist keeps an item with no claim member in the Decide lane (the existing claim-read-fault rule)");
+        AssertUnknownClaimability(OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))));
     }
 
     [Theory]

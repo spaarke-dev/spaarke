@@ -1444,7 +1444,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// (witnesses and the trigger's context lines, after the same secure-family rule a create applies) are written once, through
     /// <see cref="SignalWriter.FillEmptyEvidenceAsync"/>, conditional on the version read. Never overwrites a stored line: any non-empty
     /// (or unreadable) stored evidence is left exactly as it is. A Signal changed since the read is counted and left for the next trigger;
-    /// a write failure is a refusal (logged and metered by the writer) and never escapes.
+    /// a write failure is logged and metered by the writer, warned here and never escapes or counts toward a retry.
     /// </summary>
     private async Task FillEmptyEvidenceAsync(
         PolicyRow policy, SubjectScope subject, IReadOnlyList<SignalHit> hits, IReadOnlyList<ExistingSignal> existing, RunCounts counts, CancellationToken ct)
@@ -1477,7 +1477,12 @@ public sealed class SignalReevaluationJob : IScheduledJob
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            counts.Refused++; // logged and metered by the writer
+            // Best effort: the fill only adds evidence lines to a Signal that already exists, so a failure must never fail the trigger or
+            // redeliver it (the Signal is raised either way). The writer has already logged the failure and metered it (SignalEvidenceFillFailed
+            // or DataverseAccessDenied); this warning names no content.
+            _logger.LogWarning(
+                "Policy {PolicyCode}: the evidence fill of Signal {SignalId} failed ({ExceptionType}); the Signal is unchanged and the trigger is not retried for it.",
+                policy.Code, open.Id, ex.GetType().Name);
         }
     }
 

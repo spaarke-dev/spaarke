@@ -134,16 +134,13 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
         var claims = new Dictionary<Guid, WorklistClaim>();
         foreach (var (id, stage, claimer, name, _) in rows)
         {
-            // A faulted team read or rights probe is "no answer", not "nothing claimable": an unclaimed request then carries no claim member and
-            // stays listed (the same rule as a faulted claim read). A held request's mine/other needs only the caller's contact, so it still answers.
-            if (!claimabilityKnown && (claimer is not { } held || held == Guid.Empty))
-            {
-                continue;
-            }
-
             if (ClaimOf(stage, claimer, name, callerContact, claimable.Contains(id)) is { } claim)
             {
-                claims[id] = claim;
+                // A faulted team read or rights probe is "no answer", not "nothing claimable": an unclaimed request still answers Unclaimed /
+                // CanClaim=false (so the decision plan keeps its unsatisfied claim gate and reads the refused edits), marked unknown so the
+                // worklist keeps it in the Decide lane instead of moving it to waiting. A held request's mine/other needs only the caller's
+                // contact, so it still answers.
+                claims[id] = !claimabilityKnown && claim.State == WorkItemClaimStates.Unclaimed ? claim with { ClaimabilityUnknown = true } : claim;
             }
         }
 

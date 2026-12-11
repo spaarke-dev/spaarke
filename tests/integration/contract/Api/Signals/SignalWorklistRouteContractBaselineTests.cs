@@ -280,6 +280,29 @@ public sealed partial class SignalReadRouteTests
     }
 
     [Fact]
+    public async Task Worklist_AnItemWhoseClaimabilityCouldNotBeRead_StaysInTheDecideLane_WithNoClaimMember_NotWaiting_2026_12_11()
+    {
+        // Re-check F1: the intake handler answers Unclaimed / CanClaim=false marked "claimability unknown" on a faulted team read or rights
+        // probe (so the plan keeps its claim gate). The worklist must read that as "no answer", not as "cannot claim": the item stays in
+        // the lane with no claim member (the existing claim-read-fault rule), the marker is never serialized, and a real "cannot claim"
+        // (the control) still moves to waiting.
+        var (world, _, _, _, _) = ClaimWorld();
+        var unknown = world.Record("sprk_servicerequest", readers: [Alice]);
+        world.Signal(Decide, core: (ServiceRequestType, unknown), shortName: "Intake approval", title: "Unknown claimability", firstDetected: "2026-11-05T09:00:00Z");
+        world.Claims.Claims![unknown] = new WorklistClaim(WorkItemClaimStates.Unclaimed, ClaimabilityUnknown: true);
+
+        var observed = await ObserveAsync(await GetAsync(world, Alice));
+
+        observed.Status.Should().Be(200, observed.Body);
+        var claims = ClaimsByTitle(observed.Body);
+        claims.Should().ContainKey("Unknown claimability", "an item whose claimability is unknown stays in the Decide lane");
+        claims["Unknown claimability"].Should().BeNull("no claim member: a state nobody could read is omitted, never guessed");
+        WaitingByTitle(observed.Body).Should().NotContainKey("Unknown claimability");
+        WaitingByTitle(observed.Body).Should().ContainKey("Their request", "control: a real 'someone else holds it' answer still waits");
+        observed.Body.Should().NotContain("laimabilityUnknown", "the marker is server-side only");
+    }
+
+    [Fact]
     public async Task Worklist_ASecondarySet_IsNotFilteredByClaim_2026_12_11()
     {
         var world = new World();

@@ -294,4 +294,70 @@ public partial class SignalReevaluationJobTests
         h.Org.Updates.Should().BeEmpty("never retried unconditionally");
         h.Org.Rows[id].GetAttributeValue<string>("sprk_evidencerefs").Should().Be("[]");
     }
+
+    [Fact]
+    public async Task IntakeApprovalTrigger_AFailedEvidenceFill_NeverFailsOrRetriesTheTrigger_AndLeavesTheSignalAsItWas_2026_12_11()
+    {
+        // K1 (re-check): the Signal exists either way, so a persistent Dataverse refusal of the fill is logged and metered (by the writer) and
+        // never becomes a Failure that redelivers the trigger.
+        var h = IntakeAwaitingApprovalHarness();
+        var id = await RaisedByTheNightlyPassAsync(h);
+        h.Org.ConditionalUpdateFaultFor = e => e.Attributes.Contains("sprk_evidencerefs") ? new InvalidOperationException("Simulated Dataverse refusal of the evidence fill.") : null;
+
+        var outcome = await TriggerHandler(h).ProcessAsync(await QueuedIntakeTriggerAsync(OutputLines()), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed, "a failed evidence fill must not fail the trigger (no redelivery)");
+        outcome.ErrorMessage.Should().BeNull();
+        h.Org.ConditionalUpdates.Should().BeEmpty("the fill never landed");
+        h.Org.Rows[id].GetAttributeValue<string>("sprk_evidencerefs").Should().Be("[]", "the Signal is unchanged");
+    }
+
+    // ── Coverage: the fill applies the secure-family rule exactly as a create does ──────────────────────────────────────────────────
+
+    private static readonly Guid SecureFamilyProject = Guid.Parse("7a1c2b3d-0000-4000-8000-0000000001a6");
+
+    /// <summary>An environment with a Secure Record owner team, in which the output document the trigger cites is filed under the secure
+    /// project (another secure family than the approval Signal's). The approval request itself is an ordinary root owned by its team.</summary>
+    private static Harness IntakeApprovalInASecureEnvironmentWithADocumentInAnotherFamily()
+    {
+        var h = IntakeAwaitingApprovalHarness();
+        h.Sysadmin.SecureProject(SecureFamilyProject);
+        h.Sysadmin.Stub(new Entity("sprk_matter", MatterId) { ["owningteam"] = new EntityReference("team", DefaultTeamId), ["sprk_issecure"] = false });
+        h.Sysadmin.Stub(new Entity("sprk_document", IntakeOutputDocumentId)
+        {
+            ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
+            ["sprk_regardingproject"] = new EntityReference("sprk_project", SecureFamilyProject),
+            ["owningteam"] = new EntityReference("team", h.Sysadmin.SecureTeamId!.Value),
+        });
+        return h;
+    }
+
+    private static string StoredEvidenceJson(Entity signal) => signal.GetAttributeValue<string>("sprk_evidencerefs")!;
+
+    [Fact]
+    public async Task IntakeApprovalTrigger_TheFill_ClearsTheLabelOfADocumentInAnotherSecureFamily_AsACreateDoes_2026_12_11()
+    {
+        // The create path: no Signal yet, so the trigger's own pass raises it with the lines (the rule is applied by EvidenceWithinPartitionAsync).
+        var created = IntakeApprovalInASecureEnvironmentWithADocumentInAnotherFamily();
+        (await TriggerHandler(created).ProcessAsync(await QueuedIntakeTriggerAsync(OutputLines()), default)).Status.Should().Be(JobStatus.Completed);
+        var createdLine = JsonDocument.Parse(StoredEvidenceJson(created.Org.CreatedPayloads.Should().ContainSingle().Subject)).RootElement
+            .EnumerateArray().Should().ContainSingle().Subject;
+        createdLine.TryGetProperty("text", out _).Should().BeFalse("precondition: a create clears the label of a document in another secure family");
+
+        // The fill path: the nightly pass raised the Signal first (empty evidence); the trigger fills it.
+        var h = IntakeApprovalInASecureEnvironmentWithADocumentInAnotherFamily();
+        var id = await RaisedByTheNightlyPassAsync(h);
+
+        var outcome = await TriggerHandler(h).ProcessAsync(await QueuedIntakeTriggerAsync(OutputLines()), default);
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        var fill = EvidenceFills(h).Should().ContainSingle("the line is still written, without its label").Subject;
+        fill.Id.Should().Be(id);
+        var line = JsonDocument.Parse(fill.Evidence).RootElement.EnumerateArray().Should().ContainSingle().Subject;
+        line.GetProperty("ref").GetString().Should().Be($"sprk_document:{IntakeOutputDocumentId:D}");
+        line.TryGetProperty("text", out _).Should().BeFalse("the fill applies the secure-family rule: a document in another family keeps no label");
+        line.TryGetProperty("source", out _).Should().BeFalse();
+        fill.Evidence.Should().NotContain("External Redline");
+        JsonSerializer.Serialize(line).Should().Be(JsonSerializer.Serialize(createdLine), "the fill writes the line exactly as a create does");
+    }
 }

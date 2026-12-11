@@ -326,7 +326,7 @@ public class IntakeApprovalService
     /// <param name="Claimable">The candidate request ids the caller may claim as far as the checks go: record Read AND Write, owning-team
     /// membership and a single linked contact. The state of the request is NOT judged here.</param>
     /// <param name="ClaimabilityKnown">False when a read the claimable answer depends on faulted (the owning-team read or the batched rights probe): the
-    /// answer is then "no answer", NOT "nothing claimable", and an unclaimed request carries no claim member (it stays listed, as a faulted claim read does).</param>
+    /// answer is then "no answer", NOT "nothing claimable": an unclaimed request answers Unclaimed / CanClaim=false marked <see cref="WorklistClaim.ClaimabilityUnknown"/> (the plan keeps its claim gate; the worklist keeps it listed, as a faulted claim read does).</param>
     public sealed record CallerClaimFacts(Guid? ContactId, IReadOnlySet<Guid> Claimable, bool ClaimabilityKnown = true);
 
     /// <summary>
