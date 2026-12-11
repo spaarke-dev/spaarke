@@ -322,3 +322,44 @@ Each task is 2-4 h. "I" = intake-r1 agrees the PR before merge; "U" = uac-r2 rev
    - This narrows 031's subject-reader rule for runs with TriggerSource Intake. `DecideReadAsync` asks the record check on `sprk_servicerequest`, not the document check. → 063g, with a must-fire test that a document-only reader of an intake run gets the unknown-run answer.
 4. **K-a is fixed in 063:** `isdisabled` is checked at read time, inside the bounded, caught on-behalf-of lookup (a fault counts as None), so a disabled on-behalf-of user gets no full scope. The runner already refuses to start for a disabled user. → 063f
 5. **Reviews:** uac-r2 reviews 063a and 063e–l before each merge, and 063's authorization paths get two passes.
+## 9. intake-pipeline-r1 answers (2026-12-11), binding on 063
+
+Intake agrees the §2 boundary and the §5 pure-delegation rule.
+
+1. **Kept constructors, the DI-only second constructor and the `NameGuid` move are agreed.**
+   - 063c first adds golden vectors pinning `RunIdFor` and `MarkerKey` outputs for fixed inputs, before and after the move.
+   - `IsSameRun` reproduces today's duplicate-key re-read exactly (request id AND job type 7).
+2. **The run record carries `requestType` only.** It never copies the requester's notes, which are free text.
+3. **063h adds the no-request filter** together with the first generic rows; intake reviews that PR. Every reader of job type 7 rows must ignore rows with no `sprk_servicerequest`, or route them to the core:
+   - the admin run list;
+   - the DLQ re-drive and the run-admin re-drive;
+   - `IntakeRunStatusService` and the Office job-status intake contract;
+   - any sweep over waiting or held type-7 rows.
+4. **No NDA harness adapter in 063.** It may come in intake r2.
+5. **Order:**
+   - 063a and 063b may merge when green.
+   - 063c onwards wait for intake's "Phase 1 closed", and intake agrees each diff of c, d, e and g.
+   - 063d and 063g rebase on intake's approval-evidence and to-decide fix, which may touch `IntakeRunJobHandler.AwaitApprovalAsync` and `SignalReadService`.
+   - #3340's slot is ours to choose.
+6. **§2.1 notes:**
+   - `DurableRunDelivery` keeps intake's exception split exactly: a Hold on the final delivery, a retry otherwise. The existing Issue3688 and delivery tests pin it; no new tests replace them.
+   - A claim lost inside the core still surfaces as `IntakeClaimLostException` at the same point.
+
+## 10. mcp-r2 answers (2026-12-11), binding on 063
+
+1. **The `onBehalfOfScope` key** lives in `sprk_inputcontextjson` v1; no column. It fails closed:
+   - The key is read only when TriggerSource ≠ Person. Those runs store `"status"` or `"full"` explicitly, and a missing or unreadable key reads as Status.
+   - Person runs ignore the key and read Full as today.
+   - A test shows a terminal upsert keeps the key byte-for-byte. → 063f/g
+2. **The liveness probe** for waiting durable runs:
+   - It runs only when a job-type-7 row exists for the run. A detached Person run past 60 min with no job row still reads TimedOut (#3178), with a test pinning it.
+   - It uses the 3 s bound. On a fault or timeout it keeps the stale answer, TimedOut, never "Running by default".
+   - `spaarke_get_playbook_run` stays counts-only for a waiting run: no approval text, approver or hold reason.
+3. **Person starts use the Binding path.** `spaarke_run_playbook` keeps its single `StartAsCallerAsync` entry; the runner sees a `BffRunner` workflow and hands off to `DurableRunStarter`. There is no new tool argument, schema or description change.
+   - A facade member `StartPlaybookExportAsCallerAsync` for contracts-r2's own route is allowed.
+   - The MCP path must still:
+     - answer within 30 s in `{runId, status, consoleLink}`;
+     - return runId = the `sprk_playbookrun` id;
+     - on an idempotency-key replay, return the same run and start nothing;
+     - write `TriggerSource=Person` and `TriggeredBy` = the caller.
+   - mcp-r2 is told before any PR changes `RunPlaybookTool`, its tests or the MCP ledger.
