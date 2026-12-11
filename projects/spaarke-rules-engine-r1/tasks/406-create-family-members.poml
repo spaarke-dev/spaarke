@@ -49,6 +49,7 @@
     <constraint source="project">Scope: purpose key. It is passed to the wizard (IP 034, U-08).</constraint>
     <constraint source="project">Scope: executor reuse. Reuse IActionSeam and IEventsCapability (U-01); no new commit service.</constraint>
     <constraint source="ip-module-r1 links window (a), 2026-12-11">Scope: the engine's IP fact read for a family member. IpRightFacts marks a member whose links are still being written as links-pending (notes/ip-contract-alignment.md section 14). The engine fails that delivery RETRYABLE with a stable code (e.g. rules.facts.links_pending) and never evaluates or decides on it; today a non-Found read or an unknown fact completes the run without a retry, so this mapping is new work here. Must-fire and must-not-fire tests. Rely on IP's completion trigger for a run that outlasts the five deliveries.</constraint>
+    <constraint source="ip-module-r1 (2026-12-11, IP commit after 48ee30bfa3)">Scope: the member-evaluation trigger. IP 061 sets top-level linksPending: true on IpRightFacts; IP 037b MUST raise the engine's trigger for each member when its run completes (idempotent per run key; none for a Failed run). This task fixes that entry point (the method or message and its payload shape) and sends it to ip-module-r1 before merge, so 037b calls it correctly.</constraint>
   </constraints>
 
   <knowledge>
