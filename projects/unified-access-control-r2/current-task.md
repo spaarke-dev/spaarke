@@ -22,6 +22,7 @@
 ## Mine, filed
 - #4105: an Office editable copy of a secure document is stored outside its secure container (significant). Owner picks (a) identify the canonical before the upload (recommended, with (c) as fallback), (b) move after the upload, or (c) delete and refuse. Needs a DEV count.
 - #4103: Office .eml rows with a secure owner in a non-secure drive (pre-ISS-048). Needs a DEV count and the repair choice; adds to those rows are now refused (161).
+- #4107: system-principal creates skip some caller-path column refusals (not on a real path: only EngineEventCreator with an allow-list); needs the refusals plus a ForSystem caller pin before a second caller.
 - #2652 (DI-025, deferred hygiene); #4083 (DI-065, pair-only to-do keeps its owner; known limit).
 
 ## Owner questions open
