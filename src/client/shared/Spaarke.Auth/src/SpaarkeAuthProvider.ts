@@ -2,7 +2,7 @@ import type { IAuthConfig } from './types';
 import { AuthError } from './errors';
 import { resolveConfig, discoverTenantSync, PROACTIVE_REFRESH_INTERVAL_MS } from './config';
 import { normalizeTenant, tenantFromAuthority } from './tenant';
-import type { AuthStrategy } from './strategies/AuthStrategy';
+import type { AuthStrategy, InteractiveSignInFailure } from './strategies/AuthStrategy';
 import { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 import { InMemoryCache } from './strategies/InMemoryCache';
 import { broadcastLogout, onAuthBroadcast } from './broadcastChannel';
@@ -31,6 +31,8 @@ export class SpaarkeAuthProvider {
    * non-tenant authority.
    */
   private _successor: SpaarkeAuthProvider | null = null;
+  /** Outcome of the last `signInInteractive()`; `null` after a success or before any call. */
+  private _lastSignInFailure: InteractiveSignInFailure | null = null;
 
   /**
    * @param userConfig Optional config overrides — merged with defaults via resolveConfig().
@@ -85,6 +87,42 @@ export class SpaarkeAuthProvider {
       bffBaseUrl: this._config.bffBaseUrl,
     });
     return '';
+  }
+
+  /**
+   * User-initiated sign-in (#4110): open the sign-in popup and cache the token. Call it
+   * DIRECTLY inside a click handler — a popup that no gesture asked for is blocked by the
+   * browser, which is why `getAccessToken()`'s own last-resort popup cannot recover a page
+   * whose silent sign-in failed (ADR-028 INV-5). Do not `await` anything before calling it.
+   *
+   * Resolves `true` once a token for the signed-in user is cached. Resolves `false` (and logs)
+   * when the strategy has no interactive path, the popup was blocked, closed or failed, or the
+   * account is not the signed-in Dataverse user's (#1656); `getLastSignInFailure()` says which.
+   * Never rejects. Waits for an in-flight acquisition first, so it cannot collide with it
+   * (`interaction_in_progress`).
+   */
+  async signInInteractive(): Promise<boolean> {
+    if (this._successor) return this._successor.signInInteractive();
+    this._lastSignInFailure = null;
+    try {
+      const result = await this._cache.acquireInteractive();
+      if (result.accessToken) {
+        console.info(`[SpaarkeAuth] User-initiated sign-in succeeded via ${this._cache.name}`);
+        return true;
+      }
+      this._lastSignInFailure = result.failure ?? 'failed';
+    } catch (err) {
+      this._lastSignInFailure = 'failed';
+      console.warn(`[SpaarkeAuth] ${this._cache.name} user-initiated sign-in threw:`, err);
+    }
+    console.warn(`[SpaarkeAuth] User-initiated sign-in did not complete: ${this._lastSignInFailure}`);
+    return false;
+  }
+
+  /** Why the last `signInInteractive()` returned `false`; `null` before any call and after a success. */
+  getLastSignInFailure(): InteractiveSignInFailure | null {
+    if (this._successor) return this._successor.getLastSignInFailure();
+    return this._lastSignInFailure;
   }
 
   /**
