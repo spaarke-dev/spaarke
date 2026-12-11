@@ -44,7 +44,7 @@
 | 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🟡 [merged 2026-12-10, uac-r2 accepted; live: wizard code page, sprk_wizard_commands + Console build, IpRibbons import - owner OK; ui-tests in 048] | 041, 028 | W8 |
 | 043 | Family wizard code page on SprkModal (FR-19, FR-26, NFR-07) | 1 | 🔲 [open] | 037, 028 | W10 |
 | 044 | IP admin UI: filing types, numbering pattern, renumber (FR-27) | 1 | 🟡 [merged 2026-12-10; deploy to DEV needs owner OK (Deploy-IpAdministration.ps1); ui-tests in 048] | 027 | W8 |
-| 046 | Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import | 1 | 🟡 [merged 2026-12-11 (squash); ArchTests clean; DEV import held for owner (after master merge); -ApplyRoles live run needs owner go; seed/inventory/DEF-12 deferred] | 010-017, 034, 035, 040, 044 | W10 |
+| 046 | Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import | 1 | 🟡 [merged 2026-12-11 (squash); ArchTests clean; full SpaarkeMaster DEV import SKIPPED by owner 2026-12-11 (pre-import check: it would revert other sessions' DEV-only forms/site map/ribbon/PCF changes; IP schema already in DEV); IP pieces deploy by their own scripts; -ApplyRoles live run needs owner go; seed/inventory/DEF-12 deferred] | 010-017, 034, 035, 040, 044 | W10 |
 | 047 | Phase 1 deploy: BFF to dev through the uac-r2 gate, integration and timing checks | 1 | 🔲 [open] | 046, 023, 027, 028, 031, 033, 037 | W11 |
 | 048 | Phase 1 deploy: Console, create wizard, family wizard, admin code pages; UI tests | 1 | 🔲 [open] | 047, 041, 042, 043, 044 | W12 |
 | 050 | Schema: sprk_iptrademarkclass and sprk_ipdesignitem (FR-12) | 2 | ✅ [done 2026-12-10; live in DEV; K2 and D3-D5 to 051, K1 = #4060 blocks 031] | 012 | W8 |
