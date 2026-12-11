@@ -40,4 +40,14 @@ Two open PRs edit `ci-tier2-advisory.yml` and/or `nightly-health.yml`. Neither e
   - Import 5.x explicitly: `Import-Module Pester -RequiredVersion 5.7.1`.
 - **Scope:** no test, `src/**` or ratchet file changed.
 
+## Review (one adversarial pass, sonnet)
+
+No F-class finding. All 31 removed rows match the 010-014 proposals, no row went up, the JSON schema holds, the matrix
+expression is valid, and the numbers match the per-task notes. Known limits:
+
+- **K1, 13-minute cap from two samples (4.6 and 6.2 min).** A timed-out shard reports cancelled, which drops the advisory Tier 2
+  signal for that run. If it trips, raise the cap to 15 after more samples. Task 029 re-measures.
+- **K2, `nightly-health.yml` unchanged.** This is deviation 2 above.
+- **K3, the `timeout` matrix key.** This is deviation 1 above.
+
 rework: none task 019
