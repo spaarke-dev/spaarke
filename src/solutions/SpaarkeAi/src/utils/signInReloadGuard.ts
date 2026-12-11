@@ -10,19 +10,26 @@
  */
 const KEY = "spaarke.console.signInReload";
 
+/**
+ * How long the flag counts. The reload it guards happens within seconds; a flag older than this
+ * is left over from an abandoned attempt and must not stop a later sign-in from reloading.
+ */
+export const SIGN_IN_RELOAD_FLAG_TTL_MS = 2 * 60 * 1000;
+
 /** True when this page load came from the reload that follows a sign-in. */
-export function hasReloadedForSignIn(): boolean {
+export function hasReloadedForSignIn(now: number = Date.now()): boolean {
   try {
-    return sessionStorage.getItem(KEY) === "1";
+    const at = Number(sessionStorage.getItem(KEY));
+    return Number.isFinite(at) && at > 0 && now - at < SIGN_IN_RELOAD_FLAG_TTL_MS;
   } catch {
     return true; // storage unusable: the guard cannot work, so never reload
   }
 }
 
 /** Record that a reload is about to happen. False when it could not be recorded (then do not reload). */
-export function markReloadForSignIn(): boolean {
+export function markReloadForSignIn(now: number = Date.now()): boolean {
   try {
-    sessionStorage.setItem(KEY, "1");
+    sessionStorage.setItem(KEY, String(now));
     return true;
   } catch {
     return false;

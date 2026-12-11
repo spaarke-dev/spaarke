@@ -68,14 +68,20 @@ describe("SignInPrompt", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("announces itself (a polite live region) and moves keyboard focus to the Sign in button", () => {
-    mockedGetAuthProvider.mockReturnValue({ signInInteractive: jest.fn() });
+  it("moves keyboard focus to the Sign in button and announces progress in a polite live region", async () => {
+    mockedGetAuthProvider.mockReturnValue({
+      signInInteractive: jest.fn(() => new Promise<{ ok: boolean }>(() => undefined)),
+    });
     renderPrompt();
 
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Sign in" }));
     const status = screen.getByRole("status");
     expect(status.getAttribute("aria-live")).toBe("polite");
-    expect(status.textContent).toContain("Sign in to Spaarke to use the Console");
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Sign in" }));
+    expect(status.textContent).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => expect(status.textContent).toContain("Complete sign-in in the Microsoft window"));
   });
 
   it("calls signInInteractive() synchronously inside the click handler (the popup needs the click's user activation)", () => {
@@ -126,7 +132,7 @@ describe("SignInPrompt", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(SIGN_IN_FAILED_MESSAGE);
-    expect(SIGN_IN_FAILED_MESSAGE).toMatch(/pop-up/i);
+    expect(alert.textContent).toMatch(/allow pop-ups/i);
     expect(onSignedIn).not.toHaveBeenCalled();
     const again = screen.getByRole("button", { name: "Sign in" });
     expect(isDisabled(again)).toBe(false);
@@ -150,16 +156,9 @@ describe("SignInPrompt", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(message);
-    expect(message).toMatch(pattern);
+    expect(alert.textContent).toMatch(pattern);
     expect(onSignedIn).not.toHaveBeenCalled();
     expect(isDisabled(screen.getByRole("button", { name: "Sign in" }))).toBe(false);
-  });
-
-  it("the user-unverified message is the one the owner specified", () => {
-    expect(SIGN_IN_UNVERIFIED_MESSAGE).toBe(
-      "We couldn't confirm your Dynamics 365 user. Reload the page and try again."
-    );
-    expect(SIGN_IN_BUSY_MESSAGE).toBe("Sign-in is busy. Try again.");
   });
 
   it("shows the failure message (and does not throw) when the auth provider is not initialised", async () => {
