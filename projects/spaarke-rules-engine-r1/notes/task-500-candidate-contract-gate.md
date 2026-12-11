@@ -102,3 +102,9 @@ Known limits (K), recorded not fixed:
 | `/conflict-check` | hot-path (BFF) trigger fired by the `bff-api` tag: new files only under `Services/Rules/Intake/Gate/`, one edit in `RulesModule.Intake.cs` (task 500's own slot), one in `ADR010_DITests.cs` (a ceiling comment block and constant: a textual-conflict risk with parallel tasks 413/418/506 that also raise this ceiling; resolve by summing the increments on merge) |
 
 rework: none task 500
+
+## Main-session decisions (2026-12-11)
+
+- **Payload column:** adopted. Add `sprk_candidatepayload` (Memo, 100,000, not secured; ids and grounding spans only, per the contract) to `scripts/rules/Deploy-RulesEventSchema.ps1` and the SpaarkeMaster source. It is applied on DEV through task 700's path when 500b needs it.
+- **500b (new task, next free slot after 413a-1):** the Dataverse candidate store and Action recorder adapters; a candidate create kind on the engine route (`EngineEventCreator` caller widening, diff to uac-r2 before merge); the `SYS.DOCKET_CANDIDATE` catalog entry; the payload column; and a scheduled resumer (ADR-036 `IScheduledJob`) for confirmed candidates that never got an Action id. Until 500b, the Null-Object store and recorder fail closed.
+- Reassign stays refused until a user-id reader exists. Unresolved items go to 501/511.
