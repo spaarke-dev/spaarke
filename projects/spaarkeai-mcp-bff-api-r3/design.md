@@ -1,15 +1,19 @@
 # Design: Spaarke MCP r3 — create, view and update Spaarke records from Copilot
 
-> **Project:** `spaarkeai-mcp-bff-api-r3` ("mcp-r3") · **Status:** DRAFT v0.4 (2026-12-11). Not yet through `/design-to-spec`.
+> **Project:** `spaarkeai-mcp-bff-api-r3` ("mcp-r3") · **Status:** v0.5 (2026-12-11), ready for `/design-to-spec`. No owner questions are open.
+> **v0.5 changes (owner answers, `notes/decisions.md` D-003):**
+> - **Request size:** the 30 MB request limit stays; a call's files must fit in it after base64 encoding (§4.4).
+> - **Q2:** no new server route. The update tools call the shared `RecordUpdateService`, recorded as a documented exception (§11).
+> - **Q12:** "Assigned To" is the record's own Assigned To field. Assigned Attorney and Assigned Paralegal are not in the v1 field set (§4.3).
 > **v0.4 changes (owner answers 2026-12-11, `notes/decisions.md` D-002):**
 > - **View:** a read-only **summary card** in an Adaptive Card style.
-> - **Edit:** conversational ("update the title to …", "change the assigned attorney"), confirmed on a small card that shows only the changed fields. There is no full edit form.
+> - **Edit:** conversational ("update the title to …", "change who it's assigned to"), confirmed on a small card that shows only the changed fields. There is no full edit form.
 > - **Surfaces:** Copilot only, not the Console or the SPA. The host-neutral `RecordForm` and the REST form routes from v0.3 are dropped.
 > - **Files:** the user is asked whether to save an attached file to the documents.
 > - **Wizard:** Next Steps are hidden.
 > - **Limits:** 5 files of 10 MB each per draft.
 > - **Start:** now, alongside r2's wrap-up.
-> - **Still open:** Q2 (§11, explained) and Q12 ("Assigned To").
+> - **Q2 and Q12** were answered in v0.5.
 > **Earlier:**
 > - v0.3: owner answers D-001 (Q1 the user presses Create; Q3 pre-fill under 15 s with a progress indicator; Q4 the field set; Q5; Q9).
 > - v0.2: create opens the Create wizard in Copilot.
@@ -32,7 +36,7 @@
 2. **View.**
    - "Show matter X" returns a **read-only summary card**, styled like an Adaptive Card, with the standard fields and a link to open the record in Spaarke (Q11).
 3. **Update.**
-   - The user says what to change: "update the title to …", "change the assigned attorney to …".
+   - The user says what to change: "update the title to …", "assign it to …".
    - Alternatively the user attaches a file and says "update the matter", and the system reads the file and proposes changes.
    - A small **confirm card** shows only the changed fields (old → new) and asks whether to save an attached file to the documents (Q6). The user presses **Save**.
    - There are **no full record-editing screens** (Q11).
@@ -134,7 +138,7 @@ Source: `projects/spaarke-legal-ai-accelerator-r1/notes/research/cowork-access-t
 Three model-visible tools open two widgets. Every write is an app-only tool the widget calls after the user presses **Create** or **Save**.
 
 ```
-"create a matter …" (+ file)        "show matter X"                 "update the title of X to …" / "change the assigned attorney"
+"create a matter …" (+ file)        "show matter X"                 "update the title of X to …" / "assign X to …"
         │                                 │                                    (+ file: "update the matter")
 spaarke_create_record (model)      spaarke_show_record (model)     spaarke_update_record (model)
   stage draft + files                read only                        resolve record + changes, stage proposal
@@ -256,7 +260,12 @@ spaarke_commit_record_create (app)                                         spaar
 | Description | `sprk_matterdescription` *or* `sprk_description` | yes | Same conflict |
 | Matter Type | `sprk_mattertype_ref` (lookup) | yes | |
 | Practice Area | `sprk_practicearea_ref` (lookup) | yes | |
-| Assigned To | `sprk_assignedattorney` (Assigned Attorney, as `matterService.ts` writes it) *or* `sprk_assignedtointernal` | yes | **Q12, open.** The owner's example "change the assigned attorney" points at the Assigned Attorney lookup; Phase 0 confirms against the schema |
+| Assigned To | The record's own Assigned To column, likely `sprk_assignedtointernal` (a contact; the registry's "for" person, `RecordTableRules.cs:190`) | yes | **Q12, owner 2026-12-11:** Assigned To, not Assigned Attorney 1 / Paralegal 1. Phase 0 confirms the column by its display name |
+
+- **Not in the v1 field set:** Assigned Attorney 1, Assigned Paralegal 1 and similar lookups (`sprk_assignedattorney`, `sprk_assignedparalegal`, `sprk_assignedlawfirm` in `matterService.ts`).
+  - A request to change them is refused with `record.field_not_editable`, naming the editable fields.
+  - Adding them later is a field-set change, not a new tool.
+  - The Create wizard keeps setting them as it does today.
 
 - **Project:** Number (`sprk_projectnumber`), Title (`sprk_projectname`), Description (`sprk_projectdescription`), Project Type (`sprk_projecttype_ref`), Practice Area (`sprk_practicearea_ref`), Assigned To; the same check applies.
 - **`RecordUpdateService`** is extracted from `DataverseUpdateRecordHandler`'s validation and OBO PATCH, so the Console chat and Copilot share one owner of the update rules (ADR-002).
@@ -268,7 +277,10 @@ spaarke_commit_record_create (app)                                         spaar
 - Redis (ADR-009) under `ITenantCache`, keyed by tenant + caller `oid` + draft id. A draft is readable only by the caller who made it.
 - TTL about 4 h, the same as chat uploads.
 - Up to 5 files per draft, 10 MB each (Q8).
-- **Not verified:** the MCP endpoint's request-size limit for base64 files. 5 × 10 MB is about 67 MB as base64, above Kestrel's 30 MB default body limit. Phase 0 sets and tests the limit for the MCP route, or caps the total per call.
+- **Request size (owner 2026-12-11):** the MCP route keeps the default 30 MB request limit.
+  - Base64 adds about a third, so one call carries at most about 22 MB of files.
+  - A larger set is refused with `record.files_too_large`, whose message names the limit and suggests fewer or smaller files.
+  - Phase 0 confirms the limit that actually applies to `/mcp/legal-operations` (Kestrel default; not verified) and that the refusal is an `isError` result, not a transport error.
 
 ## 5. Tools
 
@@ -330,7 +342,7 @@ If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to
 | # | Threat | Control |
 |---|---|---|
 | T1 | Prompt injection, from a document or email, makes Copilot create or change a record | The model can only stage; nothing is written until the user presses Create or Save. The widget shows every value that will be written |
-| T2 | Wrong lookup or wrong record ("change the assigned attorney to Jane") | Exactly one match, or the candidates shown on the card; a target record resolves to exactly one or the call is refused |
+| T2 | Wrong lookup or wrong record ("assign matter X to Jane") | Exactly one match, or the candidates shown on the card; a target record resolves to exactly one or the call is refused |
 | T3 | Writing server-owned, writer-only or fixed columns | Only field-set fields can change, and every one passes `RecordTableRules` (a test); create goes through `RecordCreationService` step 2 |
 | T4 | Escalation through `RecordCreationService`'s app-only write | Unchanged: Create, AppendTo and field security are checked as the caller first; the owner is resolved record-first; uac-r2 review |
 | T5 | Another user reads or commits my draft | Draft keys bind tenant + caller `oid`; a mismatch is refused, as not found |
@@ -347,7 +359,8 @@ If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to
   - "create a matter …";
   - "show matter X";
   - "update the title of matter X to …";
-  - "change the assigned attorney on X to …";
+  - "assign matter X to …";
+  - "change the assigned attorney on X" (a control: must reach the tool and be refused as not editable in v1);
   - "update the matter from this file".
 - Controls for the nearby tools:
   - `find_records` ("find matter X");
@@ -397,7 +410,9 @@ If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to
   - **The gap:** Spaarke has **no** web route that updates a matter's or project's fields. The only update code sits inside the Console chat's update tool (`DataverseUpdateRecordHandler`).
   - **"The new server route"** in v0.3 was a proposed `GET`/`PATCH /api/v1/records/{type}/{id}/form`, added so the Console and the SPA could use the same form. You decided the Console and the SPA don't need it (Q11), so v0.4 drops it.
   - **What remains:** both the Copilot update tool and the Console chat call one shared `RecordUpdateService`. One owner of the rules, but no web route in front of it.
-  - **Recommendation:** accept that as a project exception (**Path A**): "the update tools wrap `RecordUpdateService`, the service the Console chat also uses, because no REST update route exists." The alternative, adding a web route nobody else calls, is surface the §11 rule would reject.
+  - **Decision (owner 2026-12-11, D-003):** "no new server route; follow our standard."
+    - The update tools wrap `RecordUpdateService`, the service the Console chat also uses, because no REST update route exists.
+    - Recorded as a documented project exception under the root CLAUDE.md §6.5 standard (**Path A**). The spec carries it in its ADR Tensions section, and the PRs cite it.
 - **r2's 30 s rule and the pre-fill.** The pre-fill runs detached and the widget polls (§5.1), so no tool exceeds 30 s. **Path C.**
 - **ADR-052 and the detached pre-fill run.**
   - If r2's detached caller-run amendment covers an Action run, this is **Path C**.
@@ -408,9 +423,9 @@ If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to
 
 | Phase | Content | Exit |
 |---|---|---|
-| **0. Foundation and proofs** | **Spikes:** (a) does Chat pass a `contentEncoding: base64` file to a tool? (b) does a file picker work inside a widget in Chat and Cowork? (c) does r2's detached caller run cover a pre-fill Action run? (d) the MCP request-size limit for 5 × 10 MB base64. (e) **Pre-fill baseline:** p50 and p95 of today's Console pre-fill, with the extraction vs AI split. **Settle:** field-set columns against Dataverse (Title, Description, Assigned To). **Build:** `RecordFieldSets`, draft store, `spaarke_show_record` + `spaarke_get_record_card` + record card widget (summary mode); ledger file; routing baseline | Summary card live on dev in Chat and Cowork; spike answers and the pre-fill baseline reported to the owner; owner confirms the field-set columns |
+| **0. Foundation and proofs** | **Spikes:** (a) does Chat pass a `contentEncoding: base64` file to a tool? (b) does a file picker work inside a widget in Chat and Cowork? (c) does r2's detached caller run cover a pre-fill Action run? (d) the 30 MB MCP request limit with base64 files, and its refusal as an isError result. (e) **Pre-fill baseline:** p50 and p95 of today's Console pre-fill, with the extraction vs AI split. **Settle:** field-set columns against Dataverse (Title, Description, Assigned To). **Build:** `RecordFieldSets`, draft store, `spaarke_show_record` + `spaarke_get_record_card` + record card widget (summary mode); ledger file; routing baseline | Summary card live on dev in Chat and Cowork; spike answers and the pre-fill baseline reported to the owner; owner confirms the field-set columns |
 | **1. Create** | Pre-fill speed work with consolidation-r1 (target p95 ≤ 15 s); wizard seam fixes and the hide-Next-Steps prop; create widget with MCP adapters and the progress indicator; `create_record` (detached pre-fill start), `get_record_draft`, `search_record_lookup`, `commit_record_create`; server-side file save; `spaarke-records` skill if routing needs it | Matter and project created from Cowork with a file (pre-filled within target, progress shown, file saved) and from Chat with text; routing eval; uac-r2 review |
-| **2. Update** | `RecordUpdateService` (chat handler moved onto it); card confirm mode; `update_record`, `save_record_changes`; the save-file question | "Update the title to …" and "change the assigned attorney to …" in Chat and Cowork; update from a file in Cowork; concurrency refusal tested; routing eval |
+| **2. Update** | `RecordUpdateService` (chat handler moved onto it); card confirm mode; `update_record`, `save_record_changes`; the save-file question | "Update the title to …" and "assign it to …" in Chat and Cowork; update from a file in Cowork; concurrency refusal tested; routing eval |
 | **3. More** | Work assignment (its Xrm seam first); a wider extraction Action for updates (with consolidation-r1); more record types and fields by demand | Per item |
 | **Wrap-up** | Docs (MCP tool guide records section, architecture), user guidance, test diet | Standard 090 |
 
@@ -434,8 +449,8 @@ If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to
 - **R6 — `RecordUpdateService` extraction** must keep the Console chat's update behaviour byte for byte (frozen-bytes tests).
 - **R7 — routing:** "show / update matter X" overlaps `find_records` and `get_matter_summary`.
 - **R8 — pre-fill speed.** Today's latency is not measured; the AI cap is 45 s. Phase 0 reports before Phase 1 commits.
-- **R9 — "Assigned To"** may not be one existing column (Q12). If it needs a new field, that is a schema change and needs the owner's go.
-- **R10 — the request size for 5 × 10 MB files** (about 67 MB as base64) exceeds the default body limit. Phase 0 settles it.
+- **R9 — users may ask to change Assigned Attorney or Paralegal.** Those are not in the v1 field set (Q12). The refusal names the editable fields; watch for it in the routing eval and the E2E.
+- **R10 — file size per call.** The 30 MB request limit stays, so about 22 MB of files per call. Users with larger sets get a clear refusal; raising the limit is a later owner decision.
 
 ## 15. Coordination
 
@@ -467,7 +482,8 @@ If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to
 | 10. Sequencing | Start now |
 | 11. View and edit | A read-only summary card in an Adaptive Card style; conversational edits ("update the title to …"), no full edit screens; Copilot only, not the Console or the SPA |
 
-**Still open:**
+| 2. Update tools | No new server route; the tools call the shared `RecordUpdateService`, as a documented exception (§11) |
+| 12. Assigned To | The record's own Assigned To field; Assigned Attorney / Paralegal are not in v1 (§4.3) |
+| Request size | Keep the 30 MB limit for now (§4.4) |
 
-2. **Update tools without a web route:** accept that the Copilot update tools call the shared `RecordUpdateService`, the same service the Console chat uses, as a recorded exception to r2's "wrap a REST route's service" rule (§11, explained)? The alternative is adding a REST update route that nothing else calls.
-12. **Assigned To:** is it the matter's Assigned Attorney (`sprk_assignedattorney`, the one the Create wizard sets), as your example "change the assigned attorney" suggests? Phase 0 checks the schema either way.
+**No questions are open.** Next: `/design-to-spec` in the mcp-r3 session.

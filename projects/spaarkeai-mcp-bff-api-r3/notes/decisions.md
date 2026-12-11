@@ -24,4 +24,12 @@
 | Q10 sequencing | "can start now" | r3 starts now, alongside r2's wrap-up; `Api/Mcp/**` file ownership agreed with mcp-r2 per task |
 | Q11/Q12 view and edit | "read only this needs to be more of a summary type card (MCP app, i guess); style like an adaptive card; for editing let's create the tool so that a user could write 'update the title to...' or 'change the assigned attorney' BUT we do not need to build full record editing screens; also we do not need to display these in Console or SPA (those surfaces have different requirements)" | View = a read-only summary card widget in an Adaptive Card style. Edit = conversational: the model sends targeted field changes; a small confirm card shows only the changed fields (old → new) with Save / Cancel. No full edit form; no host-neutral `RecordForm`; Copilot only, not Console or SPA |
 
-Still open: Q2 (confirm Path A, explained in design §11), Q12 (which column "Assigned To" is; the owner's example "change the assigned attorney" points at the Assigned Attorney lookup, Phase 0 confirms).
+## D-003 — owner answers on design v0.4 (2026-12-11)
+
+| Topic | Owner answer | Effect on the design (v0.5) |
+|---|---|---|
+| Request size | "we can leave the 30MB limit for now" | The MCP request body limit stays at the default 30 MB. A call's files must fit in it after base64 (about 22 MB of files per call); larger sets are refused with a reason code naming the limit. The 5 files / 10 MB each limits still apply |
+| Q2 update tools | "no new server route; follow our standard" | No REST update route. The update tools call the shared `RecordUpdateService` (the service the Console chat's update also uses), recorded as a documented project exception under the root CLAUDE.md §6.5 standard (Path A). If the spec session reads "follow our standard" differently, ask the owner once |
+| Q12 Assigned To | "Assigned To is a field; we also have Assigned Attorney 1, Assigned Paralegal 1, etc. for now let's use 'Assigned To'" | The field set uses the record's own Assigned To column (likely `sprk_assignedtointernal`, the registry's "for" person; Phase 0 confirms the column). Assigned Attorney / Paralegal lookups are not in the v1 field set: a request to change them is refused with the editable fields named; adding them later is a field-set change |
+
+No owner questions remain open on the design. Next: `/design-to-spec` in the mcp-r3 session.
