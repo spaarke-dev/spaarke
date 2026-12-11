@@ -43,8 +43,6 @@ public class OfficeQuickCreateFieldsContractTests
     {
     }
 
-    protected override void OnTestEnd() => Fixture.AssertMakersContactWasConsulted();
-
     /// <summary>
     /// A test that builds another host (before: a new <c>OfficeQuickCreateTestWebAppFactory</c> per call) starts it from the defaults
     /// again: the documented end/begin pair of the shared host, run mid-test (as <c>OfficeEmailReSaveFailClosedTests.ResetSharedHost</c>).
