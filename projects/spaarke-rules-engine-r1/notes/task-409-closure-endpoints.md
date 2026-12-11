@@ -115,3 +115,16 @@ The first 409 executor (sonnet) stopped before writing any code. The POML names 
   - A row created that way has `createdby` = that person, not the app user, so the creator bound excludes it.
   - Only a person editing an EXISTING engine-created row directly (the app user stays createdby) gets past the bound, which needs Write on that row. Field security on these columns would close it; out of scope here, recorded for the security model.
 - **Onboarding (SPAARKE-DATA-CLI, tasks 002/003)** writes through its own identity, so its rows' `createdby` is not the BFF app user. It must not set the engine stamps; that is checked before the 002 push.
+## uac-r2 pass 2 on 409a (09f3fed5b1), 2026-12-11: FIX, one finding (queued for the next free slot)
+
+Every pass-1 finding is closed.
+- **F1: a retried close can record the completion Action under a different date** (`ClosureService.cs:107`, `:207-214`; `CompletionActionEnqueuer.cs:199`, `:210`). The repeat path passes the retry's date (or today), and the claim key leaves the date out.
+  - Fix: on a Completed repeat, read `sprk_completeddate` and use the STORED date; a different request date is a 409.
+  - For other outcomes, store the close's date in the provenance entry `CloseAsync` writes and read it back on a repeat.
+  - Test: a Completed close on 12-01, a failed enqueue, then a retry with no date uses 12-01; a retry naming another date gets 409.
+- **K2: fixed with it, by main-session decision.** `sprk_sourceaction` is required, with no fallback to `sprk_regardingevent`: 422 `rules.closure.no_source_action` (`ClosureService.cs:125-126`). The same rule applies to `CompletionActionEnqueuer.cs:194` (task 403's), so the two stay consistent, with tests.
+- **Recorded:**
+  - **K3:** the millisecond window between the sibling Write check and the write.
+  - **K4 (optional):** tests for the 1900 floor on a row without `createdon`, and for the bulk per-item catch. Add them if they are cheap.
+  - **K1:** the creator bound assumes the BFF app user never changes. MI-as-FIC keeps the same app registration (auth v4).
+- **Then:** the fix sha goes to uac-r2, and a scoped check closes 409a.
