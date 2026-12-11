@@ -48,3 +48,14 @@ Owner, in this session: "Approve and merge" (asked on #4139, task 024 review F3)
 named exception to the 2026-12-10 condition: sibling tests on the same host and slot prove the swap with `Times.Once`, seed S5 shows
 the 404 is live, and the pre-conversion test had the same property. Not a general relaxation: any other test that sets an optional
 slot still asserts the swap.
+
+## 2026-12-11 — Optional-slot exception: task 021 maker-identity swap (7 rows)
+
+Owner, in this session: "Yes, approve" (asked on #4153, task 021 review F3). These rows set the optional
+`IIdentityNormalizationService` slot of `OfficeQuickCreateMakersContactHost` but assert only "no prefill" / "left blank":
+Adapter `GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows`,
+`Post_WhenTheMakerHasNoLinkedContact_LeavesAssignedToBlank_WithoutAWarning` (matter, project); Fields
+`GetDefaults_WhenTheCallerHasNoAppendToOnTheirContact_ReturnsNoPrefill_SoTheCreateDropsTheMakerDefault`,
+`GetDefaults_WhenTheAppendToCheckCannotComplete_ReturnsNoPrefill_FailClosed` (2 rows), `GetDefaults_WhenTheCallerHasNoLinkedContact_ReturnsNoPrefill`.
+Accepted as a named exception: sibling tests on the same host and slot prove the swap, seed S3 shows the path is live (9 tests), and the
+pre-conversion tests had the same property. Not a general relaxation.
