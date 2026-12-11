@@ -20,13 +20,13 @@
 - **Intake 042 enqueue diff** and **consolidation 063/064** (on-behalf-of producers; binding conditions in their POMLs) come to me.
 
 ## Mine, filed
-- #4105: an Office editable copy of a secure document is stored outside its secure container (significant). Owner picks (a) identify the canonical before the upload (recommended, with (c) as fallback), (b) move after the upload, or (c) delete and refuse. Needs a DEV count.
+- #4105: OWNER chose (a) recognise the original before the upload, with (c) as the fallback (2026-12-11). Asked word-add-in to implement it under my gate; needs a DEV count; existing rows are repaired with #4103.
 - #4103: Office .eml rows with a secure owner in a non-secure drive (pre-ISS-048). Needs a DEV count and the repair choice; adds to those rows are now refused (161).
 - #4107: system-principal creates skip some caller-path column refusals (not on a real path: only EngineEventCreator with an allow-list); needs the refusals plus a ForSystem caller pin before a second caller.
 - #2652 (DI-025, deferred hygiene); #4083 (DI-065, pair-only to-do keeps its owner; known limit).
 
 ## Owner questions open
-- Which fix for #4105 (asked 2026-12-11).
+
 - Deleting the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402, C:/wtrev-ip32c, C:/wtrev-4019, C:/wtrev-4100a; C:/wtdep70-75 can go (keep 76 as rollback, 77 live).
 
 ## Notice list
