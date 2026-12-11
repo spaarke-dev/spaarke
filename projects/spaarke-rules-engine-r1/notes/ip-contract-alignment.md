@@ -240,4 +240,13 @@ A change set is split into access partitions: one for all non-secure items (Deci
   2. **Proposal binding: a variant.** `Known` carries the stored proposal itself, read back from the STORED intent: the members (office, filing type, member key), the basis and `WizardAction`.
      - IP hashes it with its own `IpWizardRunInputs` canonical function, and refuses a commit whose hash differs.
      - Why: one definition stays on the IP side, and the engine takes no compile-time dependency on the IP module. The engine stays domain-neutral, and the IP lineage isn't needed to build 406's engine half.
-     - If IP prefers, the commit can instead use the returned members directly. Either way the client never supplies them.
+     - If IP prefers, the commit can instead use the returned members directly. Either way the client never supplies them.- **2026-12-11: uac-r2 approved the stricter form for 406 (via ip-module-r1).** Binding for 406:
+  1. `Known` returns the derived wizard run id: v5 of (engine run id, intent id) under a fixed namespace. Tests: two intents in one run give two ids, and the derived id is never the engine run id.
+  2. `Known` carries the proposal read app-only from the STORED intent: the members (office, filing type, member key), the basis right and `WizardAction`.
+  3. R1 intents carry no approvers; the client sends them, and IP's gate checks each one.
+  - IP's engine-path request carries only runId, familyId and intentId. Members sent by a client get a 400.
+- **Where the intent lives, and why no person can plant one (uac-r2's file:line ask).** Intents are not rows of their own. They are part of the OutcomePlan stored in the rules run row, `sprk_processingjob.sprk_result` (job type 9, `RulesRunState`; read back by `EvaluateActionJobHandler.StoredPlanOf`, `EvaluateActionJobHandler.cs:543-544`, which also checks the stored `PlanHash`).
+  - **BFF paths:** `RecordTableRules.cs:568-573` registers `sprk_processingjob` `CreatedOnlyByItsWriter`, so every generic create, update and delete is refused for every identity.
+  - **Direct Dataverse:** SpaarkeMaster roles grant only `prvReadsprk_ProcessingJob` (Basic User and Core User Deep, Office Add-In User Basic); no shipped role has Create, Write or Append on the table.
+  - **Identity check:** `RunRecorder.IntegrityOf` (`RunRecorder.cs:429`) requires the row to have been created AND last modified by the BFF app user.
+  - **406 must:** read the plan only through a run row that passes `IntegrityOf` and the plan-hash check, and answer NotKnown otherwise. Must-fire tests: a run row created or modified by a person is never Known; a plan whose hash doesn't match is never Known.
