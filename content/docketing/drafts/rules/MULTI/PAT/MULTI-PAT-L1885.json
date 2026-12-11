@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-PAT-L1885",
+  "version": 1,
+  "title": "File Designation of Inventor (migrated legacy rule 1885)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1885],
+  "migrationConfidence": "low",
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["ES", "HR"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "notIn",
+        "values": ["XX-PAT-NP"],
+        "matchesNull": false
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-PAT-APP", "XX-PAT-NP"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-PAT-L1885",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_DESIGNATION_OF_INVENTOR",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -1,0 +1,236 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-L108",
+  "version": 1,
+  "title": "File Notice of Appeal (migrated legacy rule 108)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    108,
+    109,
+    110,
+    111,
+    497,
+    549,
+    795
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MG-12",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT",
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "US.PAT.OA.FINAL.MAILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "US-PAT-CIP",
+          "US-PAT-CON",
+          "US-PAT-DIV",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-UTIL"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-L108",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_NOTICE_OF_APPEAL",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TASK.FILE_NOTICE_OF_APPEAL",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    },
+    {
+      "key": "t2",
+      "taskType": "TASK.FILE_NOTICE_OF_APPEAL_1_MO_EXT",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "t3",
+      "taskType": "TASK.FILE_NOTICE_OF_APPEAL_2_MO_EXT",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "t4",
+      "taskType": "TASK.FILE_NOTICE_OF_APPEAL_3_MO_EXT_FINAL_DEADLINE",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.RCE.FILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.NOA.MAILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

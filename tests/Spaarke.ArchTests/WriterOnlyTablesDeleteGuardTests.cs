@@ -86,6 +86,10 @@ public class WriterOnlyTablesDeleteGuardTests
         (typeof(Sprk.Bff.Api.Services.Ip.IpLinkChange), "DeleteAsync",
             "Task 025: the ONE typed delete of an IP link (sprk_iprightlink, a fixed table; every generic delete refuses it through "
             + "RecordTableRule.GenericDeleteOnlyRefused), run as the caller after IpLinkRules.CheckLinkChangeAsync keeps the required links."),
+        // spaarke-rules-engine-r1 task 402: the executor's compensation releases the claim row THIS run created (re-read first: it must still hold
+        // the intent key and this run id). sprk_event is not a writer-only table; the table is the constant EngineEventColumns.Table.
+        (typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventCreator), "ReleaseClaimAsync",
+            "Removes the sprk_event claim row (EngineEventColumns.Table) this engine run just created, after a re-read shows it still holds this intent key and run id."),
         (typeof(Sprk.Bff.Api.Services.Workspace.WorkspaceLayoutService), "DeleteLayoutAsync",
             "Removes a workspace layout row (EntityName); a fixed table."),
     };

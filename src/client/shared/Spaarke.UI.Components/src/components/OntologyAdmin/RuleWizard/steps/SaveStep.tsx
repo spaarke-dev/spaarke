@@ -56,7 +56,12 @@ export const SaveStep: React.FC<SaveStepProps> = ({ catalog, draft, errors, mode
     rows.push(['Counts toward muting', draft.countsTowardSuppression ? 'Yes' : 'No']);
   }
   if (draft.lane === QUIET_WINDOW_LANE) {
-    rows.push(['Quiet window', draft.quietWindowDays.trim() === '' ? `${catalog.limits.defaultQuietWindowDays} days (default)` : `${draft.quietWindowDays.trim()} days`]);
+    rows.push([
+      'Quiet window',
+      draft.quietWindowDays.trim() === ''
+        ? `${catalog.limits.defaultQuietWindowDays} days (default)`
+        : `${draft.quietWindowDays.trim()} days`,
+    ]);
   }
 
   const stray = Object.entries(errors).flatMap(([field, messages]) => messages.map(message => `${field}: ${message}`));

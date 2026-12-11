@@ -9,7 +9,7 @@
 #   2. Copy out/controls/*/{bundle.js,ControlManifest.xml,styles.css}
 #      to Solution/Controls/sprk_Spaarke.Wizards.FormWizardHost/
 #   3. Zip solution.xml + customizations.xml + [Content_Types].xml + Controls/*
-#      to Solution/bin/SpaarkeFormWizardHost_v1.0.0.zip
+#      to Solution/bin/SpaarkeFormWizardHost_v1.0.1.zip
 #
 # Requires: Node/npm on PATH. Does NOT require pac CLI (uses System.IO.Compression).
 
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 Set-Location $PSScriptRoot
-$version = "1.0.0"
+$version = "1.0.1"
 $solutionName = "SpaarkeFormWizardHost"
 $controlSchemaName = "sprk_Spaarke.Wizards.FormWizardHost"
 # Absolute: [System.IO.Compression.ZipFile] resolves relative paths against the process cwd, not Set-Location.

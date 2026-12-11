@@ -1,0 +1,109 @@
+{
+  "_fixture": {
+    "id": "patent-planned-null-facts",
+    "covers": ["patent", "planned-right", "null-semantics", "filing-plan-facts"],
+    "synthetic": true,
+    "description": "A Planned US provisional, approved to file but not yet filed. Required facts are null (contract 1.14): no filing date, no numbers, no identity number. The evaluator must report these as missing facts and create no intent; it must not default them.",
+    "nullCases": [
+      "dates.filing is null: unknown (not yet filed). The contract cannot say whether a null date means 'unknown' or 'does not apply' (gap G-1).",
+      "numbers.* are null except identityDiscriminator, which is never null (BASE).",
+      "status.st27State is null: derived from the stage row, and no stage row mapping is given for a Planned right (gap G-4).",
+      "planning.filingBatchId is null: created outside a wizard or CreateFamilyMembers run.",
+      "renewal is null: the right has no renewal row (contract 1.3.0 section 1.12), which the engine reads as no renewal history; it is not missing.",
+      "parentChain is empty: a provisional has no procedural parent.",
+      "language, entitySize, claimsCount are null: not recorded yet."
+    ]
+  },
+  "contractVersion": "1.3.0",
+  "asOf": "2026-12-08T09:00:00Z",
+  "referenceRelease": "ip-ref-fixture.1",
+  "rightId": "5b1c2d3e-0000-4000-8000-000000000130",
+  "ipType": "PATENT",
+  "filingType": {
+    "id": "f11d7e00-0000-4000-8000-000000000010",
+    "code": "US-PAT-PROV",
+    "routeCode": "NATIONAL",
+    "filingKindCode": "PROVISIONAL",
+    "subtypeCode": "UTILITY"
+  },
+  "office": {
+    "id": "0ff1ce00-0000-4000-8000-000000000001",
+    "st3Code": "US",
+    "kind": "NATIONAL",
+    "treaties": ["PCT", "PARIS", "MADRID", "HAGUE"],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "PLANNED",
+    "stageCode": "APPROVED_TO_FILE",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": null
+  },
+  "dates": {
+    "filing": null,
+    "earliestPriority": null,
+    "publication": null,
+    "grant": null,
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": null
+  },
+  "entitySize": null,
+  "markForm": null,
+  "kindOfMark": null,
+  "language": null,
+  "claimsCount": null,
+  "classes": [],
+  "designItems": [],
+  "parent": null,
+  "parentChain": [],
+  "designations": [],
+  "links": [],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "0a1e2d3e-0000-4000-8000-000000000005",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "0e9a2d3e-0000-4000-8000-000000000005",
+        "share": 1.0,
+        "fromDate": null,
+        "recordedAtOfficeDate": null,
+        "inherited": true
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "fa3c2d3e-0000-4000-8000-000000000208",
+    "firstFilingRightId": null,
+    "earliestPriorityDate": null,
+    "clientId": "c11e2d3e-0000-4000-8000-000000000002"
+  },
+  "numbers": {
+    "applicationNormalised": null,
+    "publicationNormalised": null,
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": null,
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": "CONTACT",
+    "approvedById": "c0a7ac70-0000-4000-8000-000000000001",
+    "approvedOn": "2026-12-01",
+    "filingBatchId": null,
+    "targetFilingDate": "2027-01-15"
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  },
+  "renewal": null
+}

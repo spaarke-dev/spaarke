@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-OA-FINAL-MADRID",
+  "version": 1,
+  "title": "US final Office action on a Madrid extension of protection (Section 66(a)): response or appeal",
+  "description": "Draft - not counsel-verified. Authored by task 207 beside US-TM-OA-RESPONSE-MADRID (from legacy rule 3791): a final action on a Section 66(a) request for extension of protection keeps the 6-month period, with no extension, for a request for reconsideration or a notice of appeal to the TTAB (37 CFR 2.62(a), 2.63(b), 2.142(a), TMEP 711). A request for reconsideration does not stay the time to appeal (TMEP 715.03): the group closes on a response only after a person confirms it (G207-02). The period comes from parameters/US-TM.json.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["G207-02", "G207-04"],
+  "effective": { "from": "2003-11-02" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.OA.FINAL.ISSUED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["XX-TM-MD"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-OA-FINAL-MADRID",
+  "members": [
+    {
+      "key": "response",
+      "taskType": "TM.RESP.OA.MADRID",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "param": "US.TM.MADRID.OA.RESPONSE_PERIOD" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "RESPONSE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        { "actionTypeCode": "US.TM.APPEAL.NOTICE.FILED", "closeOutcome": "Completed", "target": "allOpen" },
+        { "actionTypeCode": "US.TM.OA.RESPONSE.FILED", "closeOutcome": "Completed", "target": "allOpen" }
+      ]
+    }
+  ],
+  "blockClosingActions": [{ "actionTypeCode": "US.TM.ABANDONED.NOTICE", "closeOutcome": "NotApplicable" }],
+  "sources": [
+    { "authorityCode": "37CFR2.62", "part": "offset", "member": "response", "locator": "37 CFR 2.62(a)" },
+    { "authorityCode": "37CFR2.63", "part": "general", "locator": "37 CFR 2.63(b)" },
+    { "authorityCode": "37CFR2.142", "part": "offset", "locator": "37 CFR 2.142(a)" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-715.03", "part": "general", "locator": "TMEP 711, 715.03" }
+  ]
+}

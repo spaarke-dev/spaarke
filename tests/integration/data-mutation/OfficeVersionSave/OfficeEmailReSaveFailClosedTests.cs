@@ -2,14 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using Spaarke.Core.Auth;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -31,7 +29,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-138-word-add-in-r1")]
 public class OfficeEmailReSaveFailClosedTests
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailReSaveFailClosedTests(OfficeVersionSaveOptionalSwapsHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-138-failclosed@mail.example.com>";
     private const string A = "Settlement terms.pdf";
     private const string B = "Exhibit A.pdf";
@@ -54,9 +60,8 @@ public class OfficeEmailReSaveFailClosedTests
     [Fact]
     public async Task ReSave_ToAnotherRecord_WithTheKeyOfAnEarlierSave_AddsNothing_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSaveWithChildren(client, world, MatterX, A);
 
         // Same client-chosen key, but the request files to ANOTHER record: the key finds the save that filed to X.
@@ -73,9 +78,10 @@ public class OfficeEmailReSaveFailClosedTests
     {
         foreach (var refileInRelatedFamily in new[] { false, true })
         {
-            var world = new OfficeVersionSaveWorld();
-            using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-            var client = factory.CreateClient();
+            // Each pass starts as a host of its own did: the shared host's per-test state is reset, and the pass takes a new world.
+            ResetSharedHost();
+            var world = Fixture.UseNewWorld();
+            var client = Fixture.CreateClient();
             var emlId = await FirstSaveWithChildren(client, world, MatterX, A);
 
             // The .eml is moved to Y after the save: its sprk_matter, or its sprk_relatedmatter, now names Y.
@@ -96,9 +102,8 @@ public class OfficeEmailReSaveFailClosedTests
     public async Task ReSave_ForAnEmlFiledOnlyInTheRelatedFamily_ToTheRequestsRecord_StillAddsTheMissingAttachment()
     {
         // The positive control: the check reads both families, so a filing that sits only in sprk_relatedmatter counts.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, MatterX, A);
         world.Documents[emlId].MatterId = null;
         world.Documents[emlId].RelatedMatterId = MatterX.EntityId;
@@ -114,9 +119,8 @@ public class OfficeEmailReSaveFailClosedTests
     [Fact]
     public async Task ReSave_ByACallerWithoutWriteOnTheEml_IsRefused_BeforeTheAppReadsAnything()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, MatterX, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read;
         var readsBefore = world.DocumentReads.Count;
@@ -136,9 +140,8 @@ public class OfficeEmailReSaveFailClosedTests
     public async Task ReSave_ByACallerWithoutWrite_NamingOnlyWhatIsSaved_IsRefused_BecauseItCouldAdd()
     {
         // "Could add" is decided from the request alone (an Email, naming attachments, not none): whatever is stored.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, MatterX, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read;
 
@@ -153,9 +156,8 @@ public class OfficeEmailReSaveFailClosedTests
     public async Task ReSave_SelectingNone_ByACallerWithoutWrite_IsStillTheDuplicateAnswer()
     {
         // A request that could not add (none selected) never reaches the check: the older duplicate answer is unchanged.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, MatterX, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read;
 
@@ -170,9 +172,8 @@ public class OfficeEmailReSaveFailClosedTests
     [Fact]
     public async Task ReSave_Refused_CarriesItsOwnMessageAsTheProblemDetail()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, MatterX, A);
         world.AccessByDocumentId[emlId] = AccessRights.Read;
 
@@ -191,21 +192,16 @@ public class OfficeEmailReSaveFailClosedTests
     [Fact]
     public async Task ReSave_WhenTheAccessDecisionFaults_IsRefused_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        await FirstSaveWithChildren(factory.CreateClient(), world, MatterX, A);
+        var world = Fixture.UseNewWorld();
+        await FirstSaveWithChildren(Fixture.CreateClient(), world, MatterX, A);
 
         var faulting = new Mock<IAuthorizationService>();
         faulting
             .Setup(a => a.AuthorizeAsync(It.IsAny<AuthorizationContext>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Test: the access decision faulted."));
-        using var faulted = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IAuthorizationService>();
-            services.AddScoped(_ => faulting.Object);
-        }));
+        Fixture.Authorization.Set(faulting.Object);
 
-        var response = await faulted.CreateClient().SendAsync(Post(EmailSave(MatterX, new List<string> { A, B }), "faulted"));
+        var response = await Fixture.CreateClient().SendAsync(Post(EmailSave(MatterX, new List<string> { A, B }), "faulted"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "a decision that cannot be made refuses");
         faulting.Verify(a => a.AuthorizeAsync(It.IsAny<AuthorizationContext>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
@@ -216,9 +212,8 @@ public class OfficeEmailReSaveFailClosedTests
     [Fact]
     public async Task ReSave_WhenTheRecordsDocumentsNowLiveInAnotherContainer_IsTheDuplicateAnswer_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSaveWithChildren(client, world, MatterX, A);
 
         // The record became secure since the first save: its documents now belong in its own container, not the .eml's.
@@ -235,9 +230,8 @@ public class OfficeEmailReSaveFailClosedTests
     [Fact]
     public async Task ReSave_WhenTheStoredFileCannotBeRead_IsTheDuplicateAnswer_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         await FirstSaveWithChildren(client, world, MatterX, A);
         world.FailDownloads = true;
 
@@ -250,6 +244,16 @@ public class OfficeEmailReSaveFailClosedTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Ends the current test on the shared host and begins another, which is what a host of its own gave a test that runs its
+    /// scenario twice: the caches, the ownership double and every slot start empty again.
+    /// </summary>
+    private void ResetSharedHost()
+    {
+        Fixture.SharedHost.EndTest();
+        Fixture.SharedHost.BeginTest(GetType().FullName);
+    }
 
     /// <summary>The first save to <paramref name="target"/>, with only <paramref name="saved"/> ticked, then the children its worker would create.</summary>
     private static async Task<Guid> FirstSaveWithChildren(

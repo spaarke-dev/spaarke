@@ -162,7 +162,9 @@ public static class RunArgumentNames
 
         return PlaybookParameterPolicy.IsServerOwned(trimmed)
                || Reserved.Contains(trimmed)
-               || ReservedPrefixes.Any(prefix => trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+               || ReservedPrefixes.Any(prefix => trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+               // Task 062: the run row's own column name (sprk_onbehalfofuser) and any name that embeds "on behalf of".
+               || trimmed.Contains("onBehalfOf", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>True when <paramref name="name"/> is a usable argument name: a letter, then letters, digits, <c>_</c>, <c>.</c> or <c>-</c>; at most 64 characters.</summary>

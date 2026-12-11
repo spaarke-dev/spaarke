@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "SA-TM-C1139",
+  "version": 1,
+  "title": "Pay Renewal Fee (migrated cycle, legacy rule 1139)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1139,
+    1236
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-09",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "SA"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "NATIONAL"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "SA-TM-C1139",
+  "cycle": {
+    "periodKind": "RENEWAL_TERM",
+    "granularity": "right",
+    "base": {
+      "kind": "assetDate",
+      "fact": "asset.dates.filing"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P3540D",
+    "period": "P3543D",
+    "until": {
+      "kind": "count",
+      "count": 100
+    },
+    "grace": {
+      "period": "P177D",
+      "asTier": false
+    },
+    "endOfMonth": false,
+    "roll": {
+      "mode": "none"
+    },
+    "dueTaskType": "TASK.PAY_RENEWAL_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": []
+}

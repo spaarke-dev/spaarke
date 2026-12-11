@@ -224,43 +224,21 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/data-mutation/ExternalAccess/SecureChildTransitionTests.cs"] = (2, "040"),
 
 
-        // Reason: IdentityHost(..) swaps IDataverseService with a derived host per test (P3).
+        // Reason: deferred to task 032 (not FR-05): TheIdentityRoute_ReportsEachAttachmentSavedOnItsOwn_UnderTheAttachmentsOwnFileName
+        // builds the identity route's host with IdentityHost(..), a derived host of DocumentIdentityTestWebAppFactory, which has no shared
+        // mode until task 032 converts the Api.Documents identity classes. The class's save tests share one host (task 014).
         // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "014"),
-
-        // Reason: the nested Host, built with new in each test, derives a host with the stated narrowing caller (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeCollisionDocumentNarrowingTests.cs"] = (1, "013"),
+        ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "032"),
 
 
-        // Reason: WithRealCapture(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddReviewTests.cs"] = (1, "011"),
-
-        // Reason: the test builds a per-test factory with a Graph-backed OfficeEmailEnricher (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailAttachmentsAddSameNameTests.cs"] = (1, "011"),
 
 
-        // Reason: the test swaps CallerRecordAccessProbe for a read-only caller with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailReSaveAddsAttachmentsTests.cs"] = (1, "012"),
 
-        // Reason: the test swaps IAuthorizationService for a faulting one with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailReSaveFailClosedTests.cs"] = (1, "012"),
 
-        // Reason: the test builds a per-test factory with a real EmailUploadCaptureService (P1).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSaveMessageKeyTests.cs"] = (1, "012"),
 
-        // Reason: Host(world, graph) builds a per-test factory with a Graph-backed OfficeEmailEnricher (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeEmailSentDateTests.cs"] = (1, "012"),
 
-        // Reason: Host(..) builds a per-test factory with a real EmailUploadCaptureService (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeSaveConfirmsSuggestedFilingTests.cs"] = (1, "013"),
+
+
 
         // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
         // added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open.
@@ -326,8 +304,8 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/unit/Sprk.Bff.Api.Tests/Infrastructure/DI/RefileWriterReconcilerRegistrationTests.cs"] = (1, "051"),
 
-        // Reason: the tests prove a factory derived with WithWebHostBuilder marks finalization in the host that saved; the derived
-        // host is the subject under test (likely keeps its own host under FR-05).
+        // Reason: keeps its own host (FR-05): the tests prove a factory derived with WithWebHostBuilder marks finalization in the host
+        // that saved, and that a stopped derived host is collected; the derived host is the subject under test.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/OfficeVersionSaveFactoryTests.cs"] = (2, "014"),
 

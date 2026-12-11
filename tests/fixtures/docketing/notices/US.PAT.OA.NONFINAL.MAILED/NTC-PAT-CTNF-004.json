@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctnf-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNon-Final Office Action\nMail Date: 05/22/2026\nApplication No.: 17 / 797,290\nExarniner: Tavish Ormerod    Art Unit: 3080\nApp1icant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: FVB-6722\n\nClaims 1 through 12 and 23 are rejected for tl1e reasons given in the detailed action below. This action is not made final.\n\nApplicant is given three (3) months from the date this action was mailed to file a complete reply. Extensions may be purchased under the fee schedule, but the reply cannot be filed later than six (6) months from the mailing date. A reply that leaves a ground of rejection unaddressed may be treated as non-responsive.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Non-Final Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 65,
+            "text": "Non-Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-05-22",
+      "span": {
+        "part": "document",
+        "start": 77,
+        "end": 87,
+        "text": "05/22/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 380,
+          "end": 396,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 553,
+          "end": 567,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-12",
+          "23"
+        ],
+        "span": {
+          "part": "document",
+          "start": 243,
+          "end": 262,
+          "text": "1 through 12 and 23"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17797290",
+      "span": {
+        "part": "document",
+        "start": 105,
+        "end": 117,
+        "text": "17 / 797,290"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

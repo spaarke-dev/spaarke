@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "GENERIC",
+  "description": "Draft - not counsel-verified. Shared catalog of the migrated drafts: the system Action the engine emits. Migrated by task 203; codes, kinds and categories are proposals.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MG-08"
+  ],
+  "actionTypes": [
+    {
+      "code": "SYS.TASK.MISSED",
+      "label": "Task missed",
+      "kind": "system",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK",
+          "SPC"
+        ]
+      }
+    }
+  ],
+  "taskTypes": []
+}

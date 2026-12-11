@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marguerite Delacroix-Hume <marguerite@ashgrove-whitlow.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-10-05T10:49:00Z",
+    "subject": "FW: Office Action - Post Registration - Registration 6,973,130",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nMarguerite Delacroix-Hume\nAshgrove Whitlow LLP\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: October 5, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nOffice Action - Post Registration\nRegistration Number: 6,973,130\nMark: TORQUILLA\nIssue Date: October 2, 2026\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: BRX-2840\n\nPost Registration Office Action\n\nThe examining attorney has reviewed a Section 9 renewal application for the registration identified above and has found it deficient. A response is due within THREE MONTHS of the issue date. If no response is filed the registration will be cancelled or will expire, as applicable.\n\nGoods and services: Class 41: educational workshops in woodworking.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Office Action - Post Registration",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 37,
+            "text": "Office Action - Post Registration"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-02",
+      "span": {
+        "part": "email.body",
+        "start": 391,
+        "end": 406,
+        "text": "October 2, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 677,
+          "end": 689,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "affectedFiling",
+        "value": "SECTION_9",
+        "span": {
+          "part": "email.body",
+          "start": 554,
+          "end": 585,
+          "text": "a Section 9 renewal application"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "TORQUILLA",
+        "span": {
+          "part": "email.body",
+          "start": 369,
+          "end": 378,
+          "text": "TORQUILLA"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "6973130",
+      "span": {
+        "part": "email.subject",
+        "start": 53,
+        "end": 62,
+        "text": "6,973,130"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

@@ -236,14 +236,14 @@ public class PrivateMessageSendTests : IClassFixture<PrivateMessageSendHost>
 
     /// <summary>
     /// The columns an ordinary Message into a record thread is created with, as before task 056b (verified against the code before
-    /// the change). Any extra column, a reference column included, changes the row.
+    /// the change). Any extra column, a reference column included, changes the row. Task 022 (r4) dropped `sprk_acsmessageid`: the
+    /// native Message sender returns no ACS id, so it is no longer written.
     /// </summary>
     private static readonly string[] OrdinaryRecordThreadMessageColumns =
     {
         "sprk_name", "sprk_communicationtype", "statuscode", "statecode", "sprk_direction", "sprk_bodyformat", "sprk_to", "sprk_from",
         "sprk_sentby", "sprk_subject", "sprk_body", "sprk_isinternalonly", "sprk_sentat", "sprk_correlationid",
         "sprk_regardingmatter", "sprk_regardingrecordid", "sprk_associationstatus", "ownerid", "sprk_createdbyperson",
-        "sprk_acsmessageid",
     };
 
     [Fact]

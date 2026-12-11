@@ -133,6 +133,24 @@ public class CreateDocumentRequest
     public DocumentAssociationBind? Association { get; internal set; }
 
     /// <summary>
+    /// The records of an email's filing that go in the <c>sprk_related{type}</c> columns, written IN the create beside
+    /// <see cref="Association"/> (spaarkeai-word-add-in-r1 task 155a): an email document created after its communication C exists
+    /// takes C's WHOLE filing in one write, the governing record in <see cref="Association"/> and every other record here. Null
+    /// writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>Set only through <see cref="EmailDocumentFilingMap.TryApply(CreateDocumentRequest, IReadOnlyDictionary{string, Microsoft.Xrm.Sdk.EntityReference?})"/>
+    /// over the plan <c>EmailDocumentFilingMirror.CreateFiling</c> decided: the column choice is the mapping's, never a second table.
+    /// The create's stager refuses a column that is not one of <see cref="EmailDocumentFilingMap.RelatedFields"/> with its verified
+    /// target, an empty id, a column twice, and a column <see cref="Association"/> already holds.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="Association"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen filing would file a
+    /// document to records whose AppendTo nobody checked. The setter is internal.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public IReadOnlyList<DocumentAssociationBind>? RelatedFiling { get; internal set; }
+
+    /// <summary>
     /// The document this one belongs to (an email attachment's email document), written as <c>sprk_parentdocument</c> IN the
     /// create (field-mapping-server-write-path-r1 task 034). An attachment carries its parent link in the create; null for
     /// every caller that has no parent document.
@@ -182,6 +200,35 @@ public class CreateDocumentRequest
     /// </summary>
     [JsonIgnore]
     public string? SourceStandard { get; set; }
+
+    /// <summary>
+    /// The document's <c>sprk_sourcetype</c> option value, written IN the create (spaarkeai-word-add-in-r1 task 155g). The Office
+    /// save sets Email Attachment (659490004) for an attachment saved on its own, so the document is an email document of its
+    /// communication from its first write (<c>EmailDocumentClassifier</c>) and follows a later re-file of it. Null writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> Written in a follow-up update, a failed update left the document hand-linked
+    /// (<c>LinkedOnly</c>): it stayed on its record when its communication was later re-filed to a secure one.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen email
+    /// classification would decide whether a document moves with a communication.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public int? SourceType { get; set; }
+
+    /// <summary>
+    /// The document's <c>sprk_isemailarchive</c> flag, written IN the create (spaarkeai-word-add-in-r1 task 155g). The Office save
+    /// sets it for an email's <c>.eml</c>, so the document is its communication's archive from its first write. Null writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> Written in a follow-up update, a failed update left the <c>.eml</c> hand-linked
+    /// (<c>LinkedOnly</c>): it stayed on its record when its communication was later re-filed to a secure one.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and the archive flag is a BFF-owned
+    /// column (the archive link sweep turns it into a communication link).</para>
+    /// </remarks>
+    [JsonIgnore]
+    public bool? IsEmailArchive { get; set; }
 }
 
 /// <summary>
@@ -516,6 +563,66 @@ public static class EmailDocumentFilingMap
         !string.IsNullOrWhiteSpace(targetTable) && DirectColumnByTable.TryGetValue(targetTable.Trim(), out var column)
             ? DirectFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
             : null;
+
+    /// <summary>Whether <paramref name="field"/> is one of the eight <see cref="RelatedFields"/>, with its verified target (the
+    /// create's stager of <see cref="CreateDocumentRequest.RelatedFiling"/> refuses any other).</summary>
+    internal static bool IsRelatedField(DocumentLinkField field) =>
+        field is not null && RelatedFields.Contains(field);
+
+    /// <summary>
+    /// Spaarkeai-word-add-in-r1 task 155a: puts an email's filing, as <see cref="TargetsFor(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>
+    /// (or the create helper's plan columns) place it, onto <paramref name="request"/> so the create writes it in ONE write: a
+    /// DIRECT column's record becomes <see cref="CreateDocumentRequest.Association"/> (replacing any the caller set), every
+    /// <c>sprk_related{type}</c> column's record goes to <see cref="CreateDocumentRequest.RelatedFiling"/>. Entries that are
+    /// <see langword="null"/> are skipped (the mapping clears those columns on an update; a create writes only what the filing names).
+    /// The caller passes the plan's record lookups only (the plan also carries the Access Permission, which is staged by
+    /// <see cref="CreateDocumentRequest.AccessPermission"/>).
+    /// </summary>
+    /// <returns><see langword="false"/> and nothing set when a record is named for a column the mapping does not own, with the
+    /// wrong target table or an empty id, or the targets name two direct columns; <see langword="true"/> otherwise (also when
+    /// there is nothing to set).</returns>
+    public static bool TryApply(
+        CreateDocumentRequest request, IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> targets)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(targets);
+
+        DocumentAssociationBind? direct = null;
+        var related = new List<DocumentAssociationBind>();
+        foreach (var (column, target) in targets)
+        {
+            if (target is null)
+                continue;
+
+            if (!OwnedColumns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                return false;
+
+            var field = DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase));
+            if (target.Id == Guid.Empty
+                || !string.Equals(target.LogicalName, field.TargetEntityLogicalName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var bind = new DocumentAssociationBind(field, target.Id);
+            if (IsDirectColumn(column))
+            {
+                if (direct is not null)
+                    return false;
+                direct = bind;
+            }
+            else
+            {
+                related.Add(bind);
+            }
+        }
+
+        if (direct is not null)
+            request.Association = direct;
+        if (related.Count > 0)
+            request.RelatedFiling = related;
+        return true;
+    }
 
     /// <summary>Whether <paramref name="column"/> is one of the four direct columns (set only to the governing record).</summary>
     public static bool IsDirectColumn(string? column) =>

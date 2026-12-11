@@ -421,6 +421,22 @@ public sealed class RunControlServiceTests
     }
 
     [Fact]
+    public async Task AdvanceGate_RecordsTheAdvanceOnThatGateOnly()
+    {
+        var rig = new Rig();
+        var run = MakeGatedRun("admin-consent", GateState.Pending, "H0.5");
+        run.GateStates["other-gate"] = new GateEntry { Status = GateState.Pending, VerifierHandler = "H0.5" };
+        rig.Repo.Seed(run, "\"etag-1\"");
+
+        var result = await rig.Sut.AdvanceGateAsync(TestCustomerId, TestRunId, "admin-consent", default);
+
+        var advanced = result.Should().BeOfType<GateAdvanceResult.Success>().Subject.Run;
+        advanced.GateStates["admin-consent"].AdvanceRequestedAt.Should().NotBeNull("a gate whose approval IS the advance reads it");
+        advanced.GateStates["admin-consent"].Status.Should().Be(GateState.Pending, "the verifier — not this service — decides");
+        advanced.GateStates["other-gate"].AdvanceRequestedAt.Should().BeNull("only the advanced gate is marked");
+    }
+
+    [Fact]
     public async Task AdvanceGate_RepeatedRequests_UseIncreasingAttempts()
     {
         var rig = new Rig();
@@ -570,7 +586,7 @@ public sealed class RunControlServiceTests
     private static ProvisioningRun MakeClearedQuarantineRun(DateTimeOffset? resumedAt)
     {
         var run = MakeRun(RunStatus.Failed, currentPhase: "H12a");
-        foreach (var done in new[] { "H0", "H1", "H2a", "H2b", "H3", "H4", "H4b", "H5", "H6", "H7", "H7b", "H7c", "H8", "H9", "H10", "H11" })
+        foreach (var done in new[] { "H0", "H1", "H2a", "H2b", "H3", "H4", "H4b", "H5", "H6", "H7", "H7b", "H7c", "H8", "H9", "H10", "H11", "H11b", "H11c" })
         {
             run.CompletedPhases.Add(new CompletedPhase { Phase = done, CompletedAt = FrozenNow, IdempotencyKey = done, JobId = done });
         }

@@ -1,0 +1,188 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-DES-CPA",
+  "description": "Draft - not counsel-verified. US design final rejection: continued prosecution application option (promoted from legacy 870-874). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "DESIGN",
+    "asset.filingType.code": "US-DES-APP"
+  },
+  "cases": [
+    {
+      "key": "final-christmas-roll",
+      "title": "Final rejection mailed Friday 2026-09-25: the 3-month date is Christmas Day and rolls to Monday 2026-12-28; 4, 5 and 6 months fall on business days",
+      "source": "37 CFR 1.53(d)(1); 37 CFR 1.134 (3-month period); 37 CFR 1.136(a) (extensions); 35 U.S.C. 133 (6-month bar); 35 U.S.C. 21(b) (closed day moves the date); rule US-DES-CPA",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2026-09-25"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "DES.CPA.FILE",
+            "class": "Mandatory",
+            "computed": "2026-12-25",
+            "due": "2026-12-28",
+            "finalDue": "2027-03-25"
+          },
+          {
+            "member": "ext1",
+            "taskType": "DES.CPA.FILE",
+            "class": "Recommended",
+            "computed": "2027-01-25",
+            "due": "2027-01-25",
+            "finalDue": "2027-03-25"
+          },
+          {
+            "member": "ext2",
+            "taskType": "DES.CPA.FILE",
+            "class": "Recommended",
+            "computed": "2027-02-25",
+            "due": "2027-02-25",
+            "finalDue": "2027-03-25"
+          },
+          {
+            "member": "bar",
+            "taskType": "DES.CPA.FILE",
+            "class": "Mandatory",
+            "computed": "2027-03-25",
+            "due": "2027-03-25"
+          }
+        ]
+      }
+    },
+    {
+      "key": "continuation-bar-memorial-day",
+      "title": "Design continuation, final rejection mailed Monday 2026-11-30: 3 months is Sunday 2027-02-28 (to Monday 1 March); the 6-month bar is Sunday 2027-05-30, Memorial Day follows, so it rolls to Tuesday 2027-06-01",
+      "source": "37 CFR 1.53(d)(1); 37 CFR 1.134; 37 CFR 1.136(a); 35 U.S.C. 133; 35 U.S.C. 21(b); rule US-DES-CPA",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2026-11-30"
+      },
+      "facts": {
+        "asset.filingType.code": "US-DES-CON"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "DES.CPA.FILE",
+            "class": "Mandatory",
+            "computed": "2027-02-28",
+            "due": "2027-03-01",
+            "finalDue": "2027-06-01"
+          },
+          {
+            "member": "ext1",
+            "taskType": "DES.CPA.FILE",
+            "class": "Recommended",
+            "computed": "2027-03-30",
+            "due": "2027-03-30",
+            "finalDue": "2027-06-01"
+          },
+          {
+            "member": "ext2",
+            "taskType": "DES.CPA.FILE",
+            "class": "Recommended",
+            "computed": "2027-04-30",
+            "due": "2027-04-30",
+            "finalDue": "2027-06-01"
+          },
+          {
+            "member": "bar",
+            "taskType": "DES.CPA.FILE",
+            "class": "Mandatory",
+            "computed": "2027-05-30",
+            "due": "2027-06-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "cpa-filed-closes",
+      "title": "Filing the CPA completes the open tiers of the block (inferred group: a person confirms)",
+      "source": "37 CFR 1.53(d)(2); rule US-DES-CPA closing Action",
+      "action": {
+        "typeCode": "US.DES.CPA.FILED",
+        "baseDate": "2027-01-20"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-cpa-1",
+          "ruleKey": "US-DES-CPA",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["DES.CPA.FILE"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "appeal-filed-not-applicable",
+      "title": "A notice of appeal closes the CPA option as not applicable",
+      "source": "rule US-DES-CPA closing Action (appeal instead of a CPA, MPEP 1205)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2027-01-20"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-cpa-2",
+          "ruleKey": "US-DES-CPA",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["DES.CPA.FILE"],
+            "outcome": "NotApplicable",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-utility-uses-rce",
+      "title": "Negative: a utility application gets no CPA option (it uses a request for continued examination, US-PAT-RCE)",
+      "source": "37 CFR 1.53(d)(1)(i) (CPA only for design applications); 37 CFR 1.114",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2026-09-25"
+      },
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.filingType.code": "US-PAT-UTIL"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "neg-hague-designation",
+      "title": "Negative: an international design application designating the US cannot be continued as a CPA",
+      "source": "37 CFR 1.53(d)(1)(i) (the prior application is a design application, but not an international design application)",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2026-09-25"
+      },
+      "facts": {
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

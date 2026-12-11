@@ -214,6 +214,7 @@ internal sealed partial class RecordCreationService
         ValidateReferenceLookupColumns(table, rule, request);
         ValidateRouteAuthorizedLookups(table, request, principal);
         ValidateSecureFromCreation(table, request, principal);
+        ValidateEngineRoute(table, request, principal); // rules-engine task 402: the engine route (RecordCreationService.EngineRoute.cs)
         var defaults = PostMappingDefaultValues(table, rule, request);
 
         Decision decision;
@@ -295,8 +296,22 @@ internal sealed partial class RecordCreationService
 
                 break;
             }
-            catch (Exception ex) when (retriesTheNumber && IsAlternateKeyDuplicate(ex))
+            catch (Exception ex) when ((retriesTheNumber || request.EngineRoute is { IsKnown: true }) && IsAlternateKeyDuplicate(ex))
             {
+                // Rules-engine task 402: for an engine create the duplicate is the intent key (another create holds the claim) or the
+                // event number. Read which; a held claim is the answer, anything else is the number's, as before.
+                if (request.EngineRoute is { IsKnown: true } && await EngineClaimHeldTracedAsync(decision.Item!, trace, ct).ConfigureAwait(false))
+                {
+                    return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, EngineClaimHeldCode,
+                        $"The {noun} was not created: the engine has already created it."));
+                }
+
+                if (!retriesTheNumber)
+                {
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
+                    throw;
+                }
+
                 if (attempt >= MaxNumberAttempts)
                 {
                     _logger.LogError(ex,
@@ -682,8 +697,12 @@ internal sealed partial class RecordCreationService
 
             // ebilling-r1 task 165d fix round (EB-D-207): and a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
             // the invoice's AP export claim) - an invoice must not be created already claimed. Asked here as it is for a caller (below).
-            if (RecordTableRules.RefuseWriterOnlyColumns(table, item.Columns) is { } systemWriterOnly)
+            // Rules-engine task 402 (uac-r2 C2/C3): a known engine route's sprk_event create is not asked about the engine's own stamps
+            // (and only those); every other create is, and no create but the engine's names the origin Engine (Q-305-1).
+            if (RecordTableRules.RefuseWriterOnlyColumns(table, WriterOnlyColumnsAsked(table, request, item.Columns)) is { } systemWriterOnly)
                 return Decision.Refuse(WriterOnlyColumnRefusal(noun, systemWriterOnly));
+            if (EngineOriginRefusal(table, request, item, noun) is { } systemEngineOrigin)
+                return Decision.Refuse(systemEngineOrigin);
 
             if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns) is
                 { RefusalCode: InheritedAccessPermission.AppOnlyDocumentWriteReasonCode } appOnlyRefusal)
@@ -737,6 +756,8 @@ internal sealed partial class RecordCreationService
             // owns, with the creator person (the G5 core's first check, the same words).
             if (CallerBlockedColumnRefusal(rule, noun, item.Columns, request.ServerSetLookupColumns) is { } blockedColumn)
                 return Decision.Refuse(blockedColumn);
+            if (EngineOriginRefusal(table, request, item, noun) is { } callerEngineOrigin) // rules-engine task 402, Q-305-1
+                return Decision.Refuse(callerEngineOrigin);
 
             // Task 018a (K-3): the references the request names — optional values the caller chose — are asked alone, as the
             // caller; one the caller may not use is dropped with a warning (FR-08's mapped-value path), never refused. Before
@@ -3197,6 +3218,15 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
     /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
     public FreshRecordId? PreChosenId { get; init; }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 402 (uac-r2 C2/C3): the engine run this create belongs to, set ONLY by <c>EngineEventWriter</c>
+    /// (ArchTest <c>EngineEventWriterCallerGuardTests</c>). A known route lifts the writer-only refusal of the engine's stamp columns, and
+    /// of the origin Engine, for the system principal's <c>sprk_event</c> create, and turns a duplicate intent key into
+    /// <see cref="RecordCreationService.EngineClaimHeldCode"/>; nothing else (<c>RecordCreationService.EngineRoute.cs</c>).
+    /// <see langword="null"/> (every other create): exactly as before.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute? EngineRoute { get; init; }
 
     /// <summary>
     /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:

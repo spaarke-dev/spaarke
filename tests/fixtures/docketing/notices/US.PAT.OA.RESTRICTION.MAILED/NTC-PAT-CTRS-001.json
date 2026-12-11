@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctrs-001.pdf",
+    "text": "United States Patent and Trademark Office\nRestriction Requirement\nDocument Code: CTRS\nMail Date: February 17, 2026\nApplication No.: 18/200,001\nExaminer: Tavish Ormerod    Art Unit: 1632\nApplicant: Fennimore Vale Biosciences LLC\nAttorney Docket No.: CVH-8928\n\nRestriction Requirement\n\nThe claims are drawn to more than one patentably distinct invention: Invention A (claims 1-6), Invention B (claims 7-15) and Invention C (claims 16-19).\n\nApplicant must elect one group for examination and may reply by telephone or in writing. A reply is due within two (2) months of the mailing date of this requirement. Extensions are available under the fee schedule.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTRS",
+          "span": {
+            "part": "document",
+            "start": 81,
+            "end": 85,
+            "text": "CTRS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Restriction Requirement",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 65,
+            "text": "Restriction Requirement"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-02-17",
+      "span": {
+        "part": "document",
+        "start": 97,
+        "end": 114,
+        "text": "February 17, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "document",
+          "start": 549,
+          "end": 563,
+          "text": "two (2) months"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "A:1-6",
+          "B:7-15",
+          "C:16-19"
+        ],
+        "span": {
+          "part": "document",
+          "start": 353,
+          "end": 435,
+          "text": "Invention A (claims 1-6), Invention B (claims 7-15) and Invention C (claims 16-19)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18200001",
+      "span": {
+        "part": "document",
+        "start": 132,
+        "end": 142,
+        "text": "18/200,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000112"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

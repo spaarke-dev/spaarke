@@ -16,6 +16,10 @@
 // (ADR-028 A4). That identity is a System Administrator application user of the environment (H10), which creating a
 // business unit, a team and a role, and editing role privileges, all require.
 //
+// P3 (H11c): also implements IBillingAdminRoleDataverse (Handlers/BillingAdminRole) — the same session, identity and
+// record types; three reads are added for it (a role by id, the Entra group teams, the roles holding a privilege). That
+// seam has no create or solution member: H11c never creates the Billing Administrator role.
+//
 // CI coverage: SecureRecordSetupWebApi (the HTTP half) is tested against a hand-written HttpMessageHandler
 // (DataverseWebApiSecureRecordSetupTests — never Mock<HttpMessageHandler>, ADR-038); the token half is the factory's
 // own (WorkerDataverseCredentialFactoryTests).
@@ -27,13 +31,17 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Azure.Core;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 using Sprk.Provisioning.ControlPlane.Handlers.Credentials;
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 
-/// <summary>The Dataverse Web API implementation of <see cref="ISecureRecordSetupDataverse"/>.</summary>
-public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataverse
+/// <summary>
+/// The Dataverse Web API implementation of <see cref="ISecureRecordSetupDataverse"/> (H7b, H7c) and of
+/// <see cref="IBillingAdminRoleDataverse"/> (P3, H11c).
+/// </summary>
+public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataverse, IBillingAdminRoleDataverse
 {
     /// <summary>Named HttpClient for H7b's Dataverse calls.</summary>
     public const string HttpClientName = "H7b.DataverseWebApiSecureRecordSetup";
@@ -326,8 +334,28 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
         => Session(target).ListRoleCopiesAsync(rootRoleId, cancellationToken);
 
     /// <inheritdoc/>
+    public Task<SecureSetupTableMetadata?> GetTableMetadataAsync(SecureRecordSetupTarget target, string logicalName, CancellationToken cancellationToken)
+        => Session(target).GetTableMetadataAsync(logicalName, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupPrivilegeDefinition>> FindPrivilegesByNameAsync(SecureRecordSetupTarget target, IReadOnlyCollection<string> names, CancellationToken cancellationToken)
+        => Session(target).FindPrivilegesByNameAsync(names, cancellationToken);
+
+    /// <inheritdoc/>
     public Task RemoveTeamMembersAsync(SecureRecordSetupTarget target, Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken cancellationToken)
         => Session(target).RemoveTeamMembersAsync(teamId, userIds, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<SecureSetupRole?> GetRoleAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+        => Session(target).GetRoleAsync(roleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupTypedTeam>> ListGroupTeamsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken)
+        => Session(target).ListGroupTeamsAsync(cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<Guid>> ListPrivilegeRoleHoldersAsync(SecureRecordSetupTarget target, Guid privilegeId, CancellationToken cancellationToken)
+        => Session(target).ListPrivilegeRoleHoldersAsync(privilegeId, cancellationToken);
 }
 
 /// <summary>
@@ -349,6 +377,8 @@ internal sealed class SecureRecordSetupWebApi
     private const string Api = "/api/data/v9.2/";
     private const int MaxPages = 100;
     private static readonly Regex EntityIdPattern = new(@"\(([0-9a-fA-F-]{36})\)\s*$", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+    private static readonly Regex GuidPattern = new(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 
     private readonly HttpClient _http;
     private readonly Uri _envUri;
@@ -710,6 +740,83 @@ internal sealed class SecureRecordSetupWebApi
                 "Reading the role's copies", ct).ConfigureAwait(false))
             .Select(Role).ToArray();
 
+    /// <summary>
+    /// H7b External Collaborators: the same two reads scripts/Set-ExternalCollaboratorRole.ps1 makes — the table row by a
+    /// LogicalName filter (none = no such table) for its OwnershipType, then its Privileges with their type and depths.
+    /// </summary>
+    internal async Task<SecureSetupTableMetadata?> GetTableMetadataAsync(string logicalName, CancellationToken ct)
+    {
+        var rows = await GetValuesAsync(
+                $"EntityDefinitions?$select=LogicalName,OwnershipType&$filter=LogicalName eq '{Literal(logicalName)}'",
+                $"Reading table {logicalName}", ct).ConfigureAwait(false);
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+        using var response = await SendAsync(HttpMethod.Get, $"EntityDefinitions(LogicalName='{Literal(logicalName)}')/Privileges", null, ct)
+            .ConfigureAwait(false);
+        EnsureSuccess(response, $"Reading {logicalName}'s privileges");
+        using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
+        var privileges = Values(document.RootElement)
+            .Select(p => new SecureSetupPrivilegeDefinition(Id(p, "PrivilegeId"), Text(p, "Name") ?? string.Empty,
+                Text(p, "PrivilegeType") ?? string.Empty, Bool(p, "CanBeBasic"), Bool(p, "CanBeLocal"), Bool(p, "CanBeDeep"),
+                Bool(p, "CanBeGlobal")))
+            .ToArray();
+        // An ownership value that is not a string is kept as empty, so it never reads as OrganizationOwned (fail closed).
+        return new SecureSetupTableMetadata(logicalName, Text(rows[0], "OwnershipType") ?? string.Empty, privileges);
+    }
+
+    /// <summary>H7b External Collaborators: <c>privileges</c> by exact name, with the <c>In</c> filter the script uses.</summary>
+    internal async Task<IReadOnlyList<SecureSetupPrivilegeDefinition>> FindPrivilegesByNameAsync(IReadOnlyCollection<string> names, CancellationToken ct)
+    {
+        if (names.Count == 0)
+        {
+            return [];
+        }
+        var list = string.Join(",", names.Select(n => $"'{Literal(n)}'"));
+        return (await GetAllValuesAsync(
+                "privileges?$select=privilegeid,name,canbebasic,canbelocal,canbedeep,canbeglobal" +
+                $"&$filter=Microsoft.Dynamics.CRM.In(PropertyName='name',PropertyValues=[{list}])",
+                "Reading privileges by name", ct).ConfigureAwait(false))
+            .Select(p => new SecureSetupPrivilegeDefinition(Id(p, "privilegeid"), Text(p, "name") ?? string.Empty, string.Empty,
+                Bool(p, "canbebasic"), Bool(p, "canbelocal"), Bool(p, "canbedeep"), Bool(p, "canbeglobal")))
+            .ToArray();
+    }
+
+    // P3 (H11c) — the reads scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 makes that H7b does not.
+
+    /// <summary>P3: the role by id (step 1 of the script, <c>roles({id})</c>); 404 → null.</summary>
+    internal async Task<SecureSetupRole?> GetRoleAsync(Guid roleId, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get,
+            $"roles({roleId})?$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value", null, ct)
+            .ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        EnsureSuccess(response, "Reading a role by id");
+        using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
+        return Role(document.RootElement);
+    }
+
+    /// <summary>P3: every Entra group team (teamtype 2 = AAD security group, 3 = AAD office group), all pages.</summary>
+    internal async Task<IReadOnlyList<SecureSetupTypedTeam>> ListGroupTeamsAsync(CancellationToken ct)
+        => (await GetAllValuesAsync(
+                "teams?$filter=teamtype eq 2 or teamtype eq 3&$select=teamid,name,teamtype,isdefault,_businessunitid_value",
+                "Reading the Entra group teams", ct).ConfigureAwait(false))
+            .Select(TypedTeam).ToArray();
+
+    /// <summary>P3: the roles (root or copy) holding a privilege at any depth (step 6 of the script), all pages.</summary>
+    internal async Task<IReadOnlyList<Guid>> ListPrivilegeRoleHoldersAsync(Guid privilegeId, CancellationToken ct)
+        => (await GetAllValuesAsync($"roleprivilegescollection?$filter=privilegeid eq {privilegeId}&$select=roleid",
+                "Reading the roles holding a privilege", ct).ConfigureAwait(false))
+            .Select(r => Id(r, "roleid")).Distinct().ToArray();
+
+    /// <summary>A boolean column; anything but JSON true reads as false (a depth is never assumed grantable).</summary>
+    private static bool Bool(JsonElement e, string property)
+        => e.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.True;
+
     // ------------------------------------------------------------ writes
 
     internal Task<Guid> CreateBusinessUnitAsync(string name, Guid parentId, CancellationToken ct)
@@ -862,10 +969,27 @@ internal sealed class SecureRecordSetupWebApi
             using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
             all.AddRange(Values(document.RootElement).Select(e => e.Clone()));
             next = document.RootElement.TryGetProperty("@odata.nextLink", out var link) && link.ValueKind == JsonValueKind.String
-                ? new Uri(link.GetString()!)
+                ? SameHostNextLink(link.GetString()!, what)
                 : null;
         }
         return all;
+    }
+
+    /// <summary>
+    /// S31 (condition 8): a nextLink is followed only on the environment's own scheme, host and port. Anything else would carry
+    /// the bearer token to another host, so the read fails (never a partial answer).
+    /// </summary>
+    private Uri SameHostNextLink(string link, string what)
+    {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var next)
+            || !string.Equals(next.Scheme, _envUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(next.Host, _envUri.Host, StringComparison.OrdinalIgnoreCase)
+            || next.Port != _envUri.Port)
+        {
+            throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
+                $"{what}: the next page link is not on the environment's host ({_envUri.Host}) — refusing to follow it.");
+        }
+        return next;
     }
 
     private Task<HttpResponseMessage> SendAsync(HttpMethod method, string relative, object? body, CancellationToken ct, bool ifMatchAny = false)
@@ -895,9 +1019,16 @@ internal sealed class SecureRecordSetupWebApi
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
-                $"{method} {uri.AbsolutePath} failed: {ex.GetType().Name}: {ex.Message}", ex);
+                $"{method} {RedactIds(uri.AbsolutePath)} failed: {ex.GetType().Name}: {RedactIds(ex.Message)}", ex);
         }
     }
+
+    /// <summary>
+    /// P3 (D15): every GUID in a request path or a transport message becomes <c>{id}</c>. A path such as
+    /// <c>/systemusers({id})/...</c> names a user, and a fault message is copied into the run's ErrorDetail and logs.
+    /// </summary>
+    internal static string RedactIds(string? text)
+        => string.IsNullOrEmpty(text) ? string.Empty : GuidPattern.Replace(text, "{id}");
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken ct)
     {
@@ -909,7 +1040,7 @@ internal sealed class SecureRecordSetupWebApi
         catch (JsonException ex)
         {
             throw new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other,
-                $"{response.RequestMessage?.RequestUri?.AbsolutePath} returned a body that is not JSON.", ex);
+                $"{RedactIds(response.RequestMessage?.RequestUri?.AbsolutePath)} returned a body that is not JSON.", ex);
         }
     }
 
@@ -1006,13 +1137,16 @@ internal sealed class SecureRecordSetupWebApi
             using var document = JsonDocument.Parse(body);
             if (document.RootElement.TryGetProperty("error", out var error) && Text(error, "message") is { } message)
             {
-                return message.Length > 300 ? message[..300] : message;
+                return Clip(RedactIds(message));
             }
         }
         catch (JsonException)
         {
             // fall through
         }
-        return body.Length > 300 ? body[..300] : body;
+        return Clip(RedactIds(body));
+
+        // Redacted BEFORE the cut: a GUID cut at the boundary no longer matches the pattern, and a fragment of it would survive.
+        static string Clip(string text) => text.Length > 300 ? text[..300] : text;
     }
 }

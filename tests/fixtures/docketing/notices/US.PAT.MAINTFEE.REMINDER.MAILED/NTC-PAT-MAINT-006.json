@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-05-21T12:13:00Z",
+    "subject": "Maintenance Fee Reminder - Patent US 11,711,072 B2",
+    "body": "Please find attached the official communication for patent US 11,711,072 B2.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nMaintenance Fee Reminder\nNotice Date: 19 May 2026\nPatent No.: US 11,711,072 B2\nPatentee: Brindlecombe Instruments Ltd\nAttorney Docket No.: TSM-1726\n\nCourtesy reminder: the 7.5-year maintenance fee is due by 13 Nov 2026. A grace period with surcharge ends on 13 May 2027. Non-payment by the end of the grace period causes expiration of the patent.\n\nFamily patent: 11,965,583.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Maintenance Fee Reminder",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 24,
+            "text": "Maintenance Fee Reminder"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-05-19",
+      "span": {
+        "part": "attachment.0",
+        "start": 80,
+        "end": 91,
+        "text": "19 May 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "7.5",
+        "span": {
+          "part": "attachment.0",
+          "start": 214,
+          "end": 222,
+          "text": "7.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2026-11-13",
+        "span": {
+          "part": "attachment.0",
+          "start": 249,
+          "end": 260,
+          "text": "13 Nov 2026"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-05-13",
+        "span": {
+          "part": "attachment.0",
+          "start": 300,
+          "end": 311,
+          "text": "13 May 2027"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11711072",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 50,
+        "text": "US 11,711,072 B2"
+      },
+      "distractors": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11965583",
+          "span": {
+            "part": "attachment.0",
+            "start": 405,
+            "end": 415,
+            "text": "11,965,583"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

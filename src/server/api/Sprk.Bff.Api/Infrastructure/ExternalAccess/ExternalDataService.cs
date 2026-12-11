@@ -389,9 +389,16 @@ public class ExternalDataService
     /// <summary>
     /// One <c>sprk_eventtype_ref</c> row (R4 task 014b, FR-35): its id, name, whether an event of it needs a due date
     /// (<c>sprk_requiredduedate</c>), and whether the row is ACTIVE (only an active row can be picked; an existing event keeps a
-    /// type that was later deactivated, uac-r2 Q3).
+    /// type that was later deactivated, uac-r2 Q3). <paramref name="IsCatalog"/>: the rules catalog manages the row
+    /// (<c>sprk_catalogkind</c> set; rules engine Q-301-1): never offered to a person, so never creatable here.
     /// </summary>
-    public sealed record EventTypeOption(Guid Id, string Name, bool RequiresDueDate, bool IsActive);
+    public sealed record EventTypeOption(Guid Id, string Name, bool RequiresDueDate, bool IsActive, bool IsCatalog = false);
+
+    /// <summary>
+    /// <c>sprk_eventtype_ref.sprk_catalogkind</c> (rules engine task 301): set on a row the rules catalog sync manages (Action type
+    /// or Task type), blank on a hand-maintained row. Rules engine Q-301-1 (owner): a catalog row is never offered to a person.
+    /// </summary>
+    internal const string EventTypeCatalogKindColumn = "sprk_catalogkind";
 
     private sealed class EventTypeRow
     {
@@ -399,6 +406,7 @@ public class ExternalDataService
         [JsonPropertyName("sprk_name")] public string? Name { get; set; }
         [JsonPropertyName("sprk_requiredduedate")] public bool? RequiresDueDate { get; set; }
         [JsonPropertyName("statecode")] public int? StateCode { get; set; }
+        [JsonPropertyName(EventTypeCatalogKindColumn)] public int? CatalogKind { get; set; }
     }
 
     private sealed class ContactRow
@@ -3662,16 +3670,29 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// Every <c>sprk_eventtype_ref</c> row, active and inactive (R4 task 014b, FR-35): the creatable set is the active ones
-    /// (<see cref="CreatableEventTypes"/>), and a PATCH that clears a due date asks the event's own type, which may since have
-    /// been deactivated (uac-r2 Q3). One paged app-only read through this service's own client.
+    /// The rows <see cref="GetEventTypesAsync"/> reads (rules engine Q-301-1): every hand-maintained row (no catalog kind), and a
+    /// catalog row only when it requires a due date. The rules catalog adds about 1,600 rows that are never offered to a person,
+    /// so they are not paged through, held against the 5,000-row cap, or asked AppendTo on every list. The one thing a catalog
+    /// row can still decide here is the PATCH's due-date rule (the event's own type, uac-r2 Q3), and only a row that requires a
+    /// due date can refuse that PATCH, so those rows are read and <see cref="CreatableEventTypes"/> leaves them out.
+    /// </summary>
+    internal const string EventTypesReadFilter =
+        EventTypeCatalogKindColumn + " eq null or sprk_requiredduedate eq true";
+
+    /// <summary>
+    /// The hand-maintained <c>sprk_eventtype_ref</c> rows, active and inactive (R4 task 014b, FR-35), plus any rules catalog row
+    /// that requires a due date (<see cref="EventTypesReadFilter"/>, rules engine Q-301-1): the creatable set is the active
+    /// hand-maintained ones (<see cref="CreatableEventTypes"/>), and a PATCH that clears a due date asks the event's own type, which
+    /// may since have been deactivated (uac-r2 Q3). One paged app-only read through this service's own client.
     /// </summary>
     /// <exception cref="DataverseUnavailableException">The read did not complete (any failed or capped page): the type set is
     /// never guessed from part of it.</exception>
     // `virtual` per ADR-038 section 4 (substitution seam).
     public virtual async Task<IReadOnlyList<EventTypeOption>> GetEventTypesAsync(CancellationToken ct = default)
     {
-        var url = $"{GetApiUrl()}/{EventTypeRef.EntitySet}?$select=sprk_eventtype_refid,sprk_name,sprk_requiredduedate,statecode"
+        var url = $"{GetApiUrl()}/{EventTypeRef.EntitySet}?$select=sprk_eventtype_refid,sprk_name,sprk_requiredduedate,statecode,"
+                  + EventTypeCatalogKindColumn
+                  + "&$filter=" + EventTypesReadFilter
                   + "&$orderby=sprk_name asc,sprk_eventtype_refid asc";
         var read = await GetCollectionAsync<EventTypeRow>(url, ct);
         if (read.Truncated)
@@ -3680,7 +3701,7 @@ public class ExternalDataService
         return read.Rows
             .Where(r => Guid.TryParse(r.Id, out _))
             .Select(r => new EventTypeOption(
-                Guid.Parse(r.Id!), r.Name ?? "", r.RequiresDueDate == true, r.StateCode == 0))
+                Guid.Parse(r.Id!), r.Name ?? "", r.RequiresDueDate == true, r.StateCode == 0, IsCatalog: r.CatalogKind is not null))
             .ToList();
     }
 
@@ -3699,14 +3720,16 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// THE creatable event-type set (R4 task 014b, owner Q-1, uac-r2 Q3): the ACTIVE rows of <paramref name="types"/>, narrowed
-    /// to <paramref name="allowed"/> when one is configured, and — for a caller whose access Dataverse decides — to the rows
-    /// <paramref name="appendTo"/> answers <see langword="true"/> (an unanswered row is left out). A contact passes
-    /// <see langword="null"/>: every active row (an event type confers no access). Ordered as read. Pure.
+    /// THE creatable event-type set (R4 task 014b, owner Q-1, uac-r2 Q3): the ACTIVE rows of <paramref name="types"/> that the
+    /// rules catalog does not manage (rules engine Q-301-1: a catalog row is never offered, and so never creatable, even when
+    /// configuration allows it), narrowed to <paramref name="allowed"/> when one is configured, and — for a caller whose access
+    /// Dataverse decides — to the rows <paramref name="appendTo"/> answers <see langword="true"/> (an unanswered row is left out).
+    /// A contact passes <see langword="null"/>: every active row (an event type confers no access). Ordered as read. Pure.
     /// </summary>
     internal static IReadOnlyList<EventTypeOption> CreatableEventTypes(
         IReadOnlyList<EventTypeOption> types, IReadOnlySet<Guid>? allowed, IReadOnlyDictionary<Guid, bool?>? appendTo) =>
         types.Where(t => t.IsActive
+                         && !t.IsCatalog
                          && (allowed is null || allowed.Contains(t.Id))
                          && (appendTo is null || (appendTo.TryGetValue(t.Id, out var holds) && holds == true)))
             .ToList();

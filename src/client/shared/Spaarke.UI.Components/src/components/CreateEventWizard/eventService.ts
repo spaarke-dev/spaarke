@@ -18,6 +18,7 @@ import type { ICreateEventFormState } from './formTypes';
 import type { ILookupItem } from '../../types/LookupTypes';
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { AuthenticatedFetchFn } from '../../services/EntityCreationService';
+import { PICKABLE_EVENT_TYPE_ODATA_FILTER } from '../LookupField/lookupFilters';
 import {
   applyResolverFields,
   discoverNavProps,
@@ -101,7 +102,9 @@ export class EventService {
   ) {}
 
   /**
-   * Search sprk_eventtype_ref records by name fragment.
+   * Search sprk_eventtype_ref records by name fragment. Only the ACTIVE hand-maintained event types, as the side pane's lookup
+   * view offers: a row the rules catalog manages (`sprk_catalogkind` set) is never offered (rules engine Q-301-1), and the rules
+   * are in the query, so the top 10 are pickable rows.
    */
   async searchEventTypes(nameFilter: string): Promise<ILookupItem[]> {
     if (!nameFilter || nameFilter.trim().length < 1) return [];
@@ -109,7 +112,7 @@ export class EventService {
     const safeFilter = nameFilter.trim().replace(/'/g, "''");
     const query =
       `?$select=sprk_eventtype_refid,sprk_name` +
-      `&$filter=contains(sprk_name,'${safeFilter}')` +
+      `&$filter=statecode eq 0 and ${PICKABLE_EVENT_TYPE_ODATA_FILTER} and contains(sprk_name,'${safeFilter}')` +
       `&$orderby=sprk_name asc` +
       `&$top=10`;
 

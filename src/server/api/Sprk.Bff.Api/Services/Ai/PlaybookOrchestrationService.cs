@@ -467,8 +467,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     /// <inheritdoc />
     /// <remarks>
-    /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the caller
-    /// started it (<see cref="ReadOwnedStoredRunAsync"/>), else <c>null</c>.
+    /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the run-row read rule
+    /// lets the caller read it (FR-15, task 031: <see cref="ReadOwnedStoredRunAsync"/>; the status for a document or record reader of a
+    /// run no person started, the detail for the starter, the <c>sprk_onbehalfofuser</c> person (task 062) and administrators only), else <c>null</c>.
     /// </remarks>
     public async Task<PlaybookRunStatus?> GetRunStatusAsync(
         Guid runId,
@@ -481,7 +482,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             return context.GetStatus(nodeCount);
         }
 
-        var stored = await ReadOwnedStoredRunAsync(runId, cancellationToken).ConfigureAwait(false);
+        var stored = await ReadOwnedStoredRunAsync(runId, PlaybookRuns.PlaybookRunReadScope.Status, cancellationToken).ConfigureAwait(false);
         return stored?.ToStatus(_time.GetUtcNow());
     }
 
@@ -556,8 +557,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
 
     /// <inheritdoc />
     /// <remarks>
-    /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the caller
-    /// started it (<see cref="ReadOwnedStoredRunAsync"/>), else <c>null</c>.
+    /// FR-13 (task 005): the in-memory run when this request started it, else the durable record when the run-row read rule
+    /// lets the caller read it (FR-15, task 031: <see cref="ReadOwnedStoredRunAsync"/>; the status for a document or record reader of a
+    /// run no person started, the detail for the starter, the <c>sprk_onbehalfofuser</c> person (task 062) and administrators only), else <c>null</c>.
     /// </remarks>
     public async Task<Models.Ai.PlaybookRunDetail?> GetRunDetailAsync(
         Guid runId,
@@ -565,7 +567,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     {
         if (!_activeRuns.TryGetValue(runId, out var context))
         {
-            var stored = await ReadOwnedStoredRunAsync(runId, cancellationToken).ConfigureAwait(false);
+            // FR-15: the detail (node names, timings, node errors) is the starter's, the on-behalf-of person's and administrators' only.
+            var stored = await ReadOwnedStoredRunAsync(runId, PlaybookRuns.PlaybookRunReadScope.Full, cancellationToken).ConfigureAwait(false);
             if (stored is null)
             {
                 return null;
@@ -665,16 +668,22 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     #region Private Methods - Durable Run Record (FR-13, task 005)
 
     /// <summary>
-    /// Reads the durable record of a run that is not in this instance's memory, for the current HTTP caller only.
+    /// Reads the durable record of a run that is not in this instance's memory, for the current HTTP caller as the run-row read rule allows.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Owner scope.</b> This service is Scoped and <see cref="_activeRuns"/> is an instance field, so before FR-13 a
-    /// status or detail request could only ever see a run its own request started. The route ledger relies on that
-    /// (<c>RouteAuthorizationGuardTests.Ledger.cs</c>, <c>CallerScopedOnly</c>). The durable record keeps the property:
-    /// it is returned only to the caller whose Entra oid equals the run's <see cref="PlaybookRunStatus.StartedByOid"/>
-    /// (rehydrated from <c>sprk_triggeredby</c>). Any other caller, a request with no caller, and a run with no recorded
-    /// starter get <c>null</c>, which the routes already answer with the same 404 as an unknown run id.
+    /// <b>Reader scope.</b> This service is Scoped and <see cref="_activeRuns"/> is an instance field, so before FR-13 a
+    /// status or detail request could only ever see a run its own request started. The route ledger credits the status, stream
+    /// and detail routes to the handler's decision (<c>RouteAuthorizationGuardTests.Ledger.cs</c>, task 031: the store's
+    /// <c>DecideReadAsync</c>); cancel stays caller-scoped. The durable record is returned by the store's one read decision (FR-15, spaarke-ai-platform-consolidation-r1
+    /// task 031; <see cref="PlaybookRuns.PlaybookRunRecordStore.GetOwnedRunAsync(Guid, System.Security.Claims.ClaimsPrincipal, PlaybookRuns.PlaybookRunReadScope, CancellationToken)"/>),
+    /// given the request's principal and never its token: the run's starter (unchanged), the person it acts on behalf of
+    /// (<c>sprk_onbehalfofuser</c>, task 062; full scope, never cancel), an administrator, or, for the STATUS read
+    /// (<paramref name="scope"/> <see cref="PlaybookRuns.PlaybookRunReadScope.Status"/>) of a run no person started, a caller who can open
+    /// the document or record the run worked on (without the run's free-text error). The detail read
+    /// (<see cref="PlaybookRuns.PlaybookRunReadScope.Full"/>) stays the starter's, the on-behalf-of person's and administrators'. Any other caller, a request with no
+    /// caller, and a person's run read by someone else get <c>null</c>, which the routes already answer with the same 404 as an unknown
+    /// run id.
     /// </para>
     /// <para>
     /// <b>Failure.</b> A failed or timed-out read throws (<see cref="ReadFailedOutcome"/> in the message), which the run
@@ -683,16 +692,16 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
     /// is known, so the 500 says nothing about either.
     /// </para>
     /// </remarks>
-    private async Task<PlaybookRuns.StoredPlaybookRun?> ReadOwnedStoredRunAsync(Guid runId, CancellationToken cancellationToken)
+    private async Task<PlaybookRuns.StoredPlaybookRun?> ReadOwnedStoredRunAsync(
+        Guid runId, PlaybookRuns.PlaybookRunReadScope scope, CancellationToken cancellationToken)
     {
         if (_runRecordStore is null)
         {
             return null;
         }
 
-        var callerOid = Sprk.Bff.Api.Infrastructure.Authentication.CallerResolution.ResolveObjectId(
-            _httpContextAccessor?.HttpContext?.User);
-        if (callerOid is null)
+        var caller = _httpContextAccessor?.HttpContext?.User;
+        if (caller is null || Sprk.Bff.Api.Infrastructure.Authentication.CallerResolution.ResolveObjectId(caller) is null)
         {
             return null;
         }
@@ -700,7 +709,7 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         try
         {
             var stored = await BoundedAsync(
-                ct => _runRecordStore.GetOwnedRunAsync(runId, callerOid, ct), cancellationToken).ConfigureAwait(false);
+                ct => _runRecordStore.GetOwnedRunAsync(runId, caller, scope, ct), cancellationToken).ConfigureAwait(false);
 
             // #3178: the one read-time staleness rule, shared by the REST status and detail routes and the MCP status tool (both read here).
             // A Running run with no update past the limit was lost (a restart, a failed final write): it reads Failed, timed out. The row
@@ -864,6 +873,9 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // scheduler's per-user notification run), never its starter, so its row has no sprk_triggeredby and no owner read returns it.
             TriggerSource = context.TriggerSource,
             TriggeredBy = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
+            // FR-24a (task 062): a person's run acts on behalf of that person (the same verified user). The scheduler's and intake's
+            // on-behalf-of users come from their own server-side producers (tasks 064 and 063); no request field feeds this.
+            OnBehalfOf = context.StartedBy == PlaybookRunStartedBy.Person ? context.UserId : null,
             // The same correlation id the run's failure event carries (BuildRunFailedEvent): the request's trace id,
             // captured at start; the run id for an app-only run.
             CorrelationId = context.CorrelationId ?? context.RunId.ToString("D"),
