@@ -19,7 +19,7 @@
 - **Rules:** 45fbd26f28 (engine Task assignee) accepted. Per-customer role-based assignment design comes to me.
 - **Intake 042:** the enqueue diff for the invoice job comes to me.
 - **Messaging task 022** (native Message sender) comes to me.
-- **Mine, filed:** #4103 (Office .eml rows with a secure owner in a non-secure drive, pre-ISS-048; needs a read-only DEV count + repair choice); #2652 (DI-025, hygiene, deferred); #4083 (DI-065, pair-only to-do move keeps owner; known limit).
+- **Mine, filed:** #4105 (Office editable copy of a secure document stored outside its secure container; significant; owner picks (a) recommended / (b) / (c); needs a DEV count); #4103 (Office .eml rows with a secure owner in a non-secure drive, pre-ISS-048; needs a read-only DEV count + repair choice); #2652 (DI-025, hygiene, deferred); #4083 (DI-065, pair-only to-do move keeps owner; known limit).
 
 ## Owner questions open
 - (none for #3973: merged 0d7242556a 2026-12-10, no BFF files)
