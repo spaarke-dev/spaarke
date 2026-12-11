@@ -88,6 +88,7 @@ Two byte-equal tests failed: held-run claim and re-drive marker. I restored the 
 - `RunnerCoreDependencyDirectionTests` passes on the new code: no reference to `Services.Intake`, compiled or in source; the intake names in doc comments are stripped before the scan.
   - It now also asserts, so it is not vacuous, that `DurableRunRowStore`1` and `DurableRunHeartbeat` are scanned and that `DurableRunRowStore.cs` is read.
 - `OnBehalfOfProducerGuardTests` is unchanged and green; the core writes no run record.
+- `ExternalDocumentNarrowingGuardTests` (task 188 r4e, uac) reported the eight `DurableRunRowStore`1` write members as NEW generic update writers. Each writes only the `RunEntity` constant (`sprk_processingjob`), never a document. So each is listed in `GenericWritersThatUpdateNoDocument` with the same reason as intake's matching `IntakeRunStore` member, and it does not call `InheritedAccessPermission.RefuseAppOnlyWrite`. uac-r2 may want to see this list. 063c leaves intake's entries in place while `IntakeRunStore` still holds its request writes.
 
 ## 4. Results (2026-12-11, at the 063b working tree, `-p:NuGetAudit=false`)
 
@@ -99,7 +100,7 @@ Two byte-equal tests failed: held-run claim and re-drive marker. I restored the 
 | Run-record set (same filter, regenerated identical) | **553** passed, 1 skipped (widget not built), 554 total | 553 + 1 |
 | Intake ArchTests | **13** passed | 13 |
 | 063a guards | 20 passed | 20 |
-| Full ArchTests | see the PR description | — |
+| Full ArchTests | first run: 3402 passed, 2 failed (below); rerun after the fix: see the PR description | — |
 | `dotnet format whitespace --verify-no-changes` over the 12 changed .cs files | exit 0 | — |
 | Release publish of the BFF, base `1d6cfd7cb3` against head | +43 060 bytes in total (149 145 090 → 149 188 150, +0.03 %); `Sprk.Bff.Api.dll` +54 784 bytes; same file set | — |
 
