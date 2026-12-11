@@ -18,7 +18,7 @@
       - one controlDescription for that control (the RecordSection parameters, including the layout below);
       - task 206 (EB-D-280): a NEW section tab_billing_section_accruals ("Accruals", label shown, 2 columns) directly after the
         Financials section in the same tab, holding sprk_accruedspend and sprk_accruedreportingdate as two ordinary EDITABLE field
-        controls (standard classid, label from the attribute display name, disabled="false"; fixed section, cell and control ids);
+        controls (standard classid, label from the attribute display name, disabled="false"; fixed section and cell ids, no control uniqueid);
       - every Spaarke.SubgridRollup.onLoad handler on the form's events, and its library sprk_subgrid_parent_rollup.js once no
         handler names it.
 
@@ -44,7 +44,8 @@
       -Apply       Edits the form(s) that need it, then publishes sprk_matter and sprk_project (one entity-scoped PublishXml through
                    scripts/lib/Publish-SolutionComponents.ps1, never tenant-wide), then verifies. Every refusal happens before the
                    first write (exit 2, nothing changed):
-                     (a) the environment is not dev (before any Dataverse call); a column the layout or the accrual fields need is missing\n                         on either table (task 206);
+                     (a) the environment is not dev (before any Dataverse call); a column the layout or the accrual fields need is missing
+                         on either table (task 206);
                      (b) an expected form is missing, or the section is missing or not unique;
                      (c) the section holds a control that is neither a finance field nor this control (someone else's); a removed
                          cell carries event handlers; a removed field has a form-level event (an onchange handler is stored at
@@ -59,7 +60,8 @@
                      (f) another pending (unpublished) form or view of either table would go live with the publish (D-83), unless
                          -AllowPendingCollateral is given.
       -Apply -WhatIf   The same refusals (read-only GETs) and "What if:" lines for every write; nothing is written.
-      -Verify      READ-ONLY. Exit 0 only when both published forms are in the target shape (the layout in the control description and\n                   the Accruals section, task 206) and no column is missing; exit 1 otherwise.
+      -Verify      READ-ONLY. Exit 0 only when both published forms are in the target shape (the layout in the control description and
+                   the Accruals section, task 206) and no column is missing; exit 1 otherwise.
 
     IDEMPOTENT. The target shape is built deterministically (fixed cell and control ids), so a placed form rebuilds to the same
     text: a second -Apply writes nothing. A run stopped between the edit and the publish is re-run to continue (the pending text
@@ -170,14 +172,12 @@ $ExpectedForms = @(
         BoundField = 'sprk_matternumber'; Subgrids = 'subgrid_invoice,subgrid_budgets'
         CellId = '{bac54d78-ff10-460e-9e2b-168317d437ac}'; ControlUid = '{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}'
         AccrualSectionId = '0dca2ca1-ab2e-4976-85bc-df6a228960b8'
-        AccrualCellIds = @('{f1737d05-6c75-4af9-822b-d85cd5a0b4d0}', '{e9a10065-9ed1-4772-b68e-e970bdfc07e0}')
-        AccrualControlUids = @('{84efb2b1-16dd-49a9-9b56-a224f9086643}', '{011aa24d-60bd-4a21-9403-c3ebba93742c}') }
+        AccrualCellIds = @('{f1737d05-6c75-4af9-822b-d85cd5a0b4d0}', '{e9a10065-9ed1-4772-b68e-e970bdfc07e0}') }
     @{ Table = 'sprk_project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Name = 'Project main form'; Type = 2
         BoundField = 'sprk_projectnumber'; Subgrids = 'Subgrid_invoices,Subgrid_budgets'
         CellId = '{69ce54fd-185d-44f1-911c-09a78436a75c}'; ControlUid = '{b44ea4cf-cc31-42b8-af32-21151aeed414}'
         AccrualSectionId = 'c2dcdec6-543c-411e-9acb-6d6cc35e570c'
-        AccrualCellIds = @('{2ca71fbe-6d00-4ffa-8e2c-2efd3b5d42a1}', '{e97e3690-f639-4f3f-97c7-3600fd988760}')
-        AccrualControlUids = @('{8b8fc082-8b56-45e0-9dd8-9ee2431869da}', '{d9ae532c-2513-41f6-b4fa-208b25005c1e}') }
+        AccrualCellIds = @('{2ca71fbe-6d00-4ffa-8e2c-2efd3b5d42a1}', '{e97e3690-f639-4f3f-97c7-3600fd988760}') }
 )
 $Tables = @($ExpectedForms | ForEach-Object { $_.Table })
 
@@ -255,7 +255,7 @@ function Get-AccrualLabel($Spec, $Field) {
 }
 
 # Task 206 (EB-D-280): the Accruals section, one row of two ordinary EDITABLE field cells (same cell and control shape as the plain field
-# cells of the same forms: standard classid, label from the display name, disabled="false"). All ids are fixed (deterministic rebuild).
+# cells of the same forms: standard classid, label from the display name, disabled="false", no uniqueid: plain field controls on these forms carry none, and Dataverse may drop one on save). The section and cell ids are fixed (deterministic rebuild).
 function Get-AccrualSectionXml($Spec) {
     $cells = ''
     for ($i = 0; $i -lt $AccrualFields.Count; $i++) {
@@ -263,7 +263,7 @@ function Get-AccrualSectionXml($Spec) {
         $label = [System.Security.SecurityElement]::Escape((Get-AccrualLabel $Spec $f))
         $cells += "<cell id=`"$($Spec.AccrualCellIds[$i])`" locklevel=`"0`" colspan=`"1`" rowspan=`"1`">" +
             "<labels><label description=`"$label`" languagecode=`"1033`" /></labels>" +
-            "<control id=`"$($f.Name)`" classid=`"$($f.ClassId)`" datafieldname=`"$($f.Name)`" uniqueid=`"$($Spec.AccrualControlUids[$i])`" disabled=`"false`" /></cell>"
+            "<control id=`"$($f.Name)`" classid=`"$($f.ClassId)`" datafieldname=`"$($f.Name)`" disabled=`"false`" /></cell>"
     }
     return "<section name=`"$AccrualSectionName`" id=`"$($Spec.AccrualSectionId)`" IsUserDefined=`"0`" locklevel=`"0`" showlabel=`"true`" showbar=`"false`" layout=`"varwidth`" celllabelalignment=`"Left`" celllabelposition=`"Top`" columns=`"2`" labelwidth=`"115`">" +
         '<labels><label description="Accruals" languagecode="1033" /></labels>' +

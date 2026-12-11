@@ -288,12 +288,13 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
             @($cells | ForEach-Object { $_.GetAttribute('id') }) | Should -Be $spec.AccrualCellIds
             $ctls = @($acc.SelectNodes('.//control'))
             @($ctls | ForEach-Object { $_.GetAttribute('datafieldname') }) | Should -Be @('sprk_accruedspend', 'sprk_accruedreportingdate')
-            @($ctls | ForEach-Object { $_.GetAttribute('uniqueid') }) | Should -Be $spec.AccrualControlUids
+            # Plain field controls carry no uniqueid on these forms (Dataverse may drop one on save): the cell ids are the fixed ids.
+            @($ctls | ForEach-Object { $_.HasAttribute('uniqueid') }) | Should -Be @($false, $false)
             @($ctls | ForEach-Object { $_.GetAttribute('disabled') }) | Should -Be @('false', 'false')
             @($ctls | ForEach-Object { $_.GetAttribute('classid') }) | Should -Be @('{533B9E00-756B-4312-95A0-DC888637AC78}', '{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}')
             @($cells | ForEach-Object { $_.SelectSingleNode('labels/label').GetAttribute('description') }) | Should -Be @('Accrued Spend', 'Accrued Reporting Date')
             # No control description: they are ordinary field controls, and the Financials section holds none of them.
-            foreach ($u in $spec.AccrualControlUids) { $doc.SelectNodes("//controlDescription[@forControl='$u']").Count | Should -Be 0 }
+            $doc.SelectNodes('//controlDescription').Count | Should -Be 2 -Because 'only the RecordSection control and the fixture header control have one'
             $fin.SelectNodes(".//control[@datafieldname='sprk_accruedspend' or @datafieldname='sprk_accruedreportingdate']").Count | Should -Be 0
         }
     }
