@@ -212,3 +212,10 @@ A change set is split into access partitions: one for all non-secure items (Deci
   2. Confirm `sprk_regardingipfamily` is writer-only on sprk_event, and make it so if it is not.
   3. The lock must hold on every update path in the 051 list: `OwnedChildWrite`, `ChildRecordEndpoints`, `DataverseUpdateHandler`, `UpdateRecordActionCore`, `DataverseUpdateRecordHandler`, `WorkProductRecordPersister`, `FieldMappingEndpoints`, through the shared rule set they consult. A must-fire test per path family, and a must-not-fire test that a user event about a right can still be re-filed.
   4. Then 408 commit derives the right from the Action's stored `sprk_regardingipright`, read as the app after the caller's check; the body right is dropped or must match. Both diffs go to uac-r2, the lock first. `EngineEventCreator` sets the lookup on engine Actions about a right.
+
+- **uac-r2 rulings on the 408b lock (2026-12-11, binding):**
+  1. The lock is keyed on the STORED `sprk_source` ∈ {1, 5} alone, with no type test. On those rows `sprk_regardingipright`, `sprk_regardingipfamily`, `sprk_eventtypecode` and `sprk_eventtype_ref` are frozen after create. A read fault or a missing row refuses.
+  2. `sprk_regardingipfamily` stays a filing lookup (not writer-only).
+  3. The lock is a sibling guard to `PrivateMessageWriteGuard.RefuseUpdateAsync`, asked at the same places including `RecordCreationService.Repair`, with a must-ask census ArchTest.
+  4. `WorkProductRecordPersister` refuses the four columns on every sprk_event update by shape, provided a recorded grep shows no producer sets them.
+  The lock gets two review passes, then the 408 commit-from-stored-right half follows.
