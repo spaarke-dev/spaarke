@@ -29,7 +29,7 @@ No DI registration, endpoint or package (413a-4 registers), so no publish-size o
   - A date the plan leaves empty is never cleared.
   - A moved column is one Changed item, with the new version, the hash and the Task's earlier stamp (D8). A Task with no moved column is counted unchanged.
   - Listed, never applied: an intent with no Task (Created) and an open Task the plan no longer has (Superseded).
-  - A closed Task (statecode not 0) or one Pending confirmation is matched but never moved: counted unchanged if it is still planned, and not superseded.
+  - A Task that is not open work (status not in `EventStatusCode.IsOpenWork`: Completed, Closed, Cancelled and so on; or statecode not Active; or a status not read) or one Pending confirmation is matched but never moved and never superseded. Under a new version it gets a ClaimOnly item (D12, section 11); otherwise it is counted unchanged.
 - **Secure (uac-r2 D2, K3, U-22).**
   - The Action is checked first with `HeldSecureAsync`. If it is secure, Restricted or undecidable, all its items go to `SecureWaiting` and none of its counts are kept.
   - Otherwise each matched Task with an item or an unchanged count is checked. A secure Task's items go to `SecureWaiting`, and it counts in neither unchanged nor errors.
@@ -152,7 +152,7 @@ No DI, endpoint, package or background-work change, so the publish-size delta is
 
 The first pass's three questions (undo marker, version bump with no date change, engine/calendar restamp) were decided as D9–D11 and built (section 10).
 
-1. **Open: a closed or Pending matched Task under a version bump gets no claim.** Such a Task is matched but never moved (section 2), so it gets neither a Changed nor a ClaimOnly item. A later `rules.evaluate` of the Action then creates a new Task (or a new held item) for the new intent id. D10 covers only a Task that "moves no date" among the movable ones; extending ClaimOnly to closed or Pending Tasks is a design decision (would a completed obligation come back under the new version?), so it is not built. **Main session to decide.**
+1. **Decided as D12 and built (section 11):** a closed, completed or Pending matched Task under a version bump is claimed, never moved.
 2. **Known limit (D11): a version the plan does not name is not cleared.** The writer cannot clear a stamp column. If the plan at compute names no engine version or no calendar (`CalendarStampOf` gives null for none or over 50 characters), apply leaves the Task's earlier one in place. Rollback likewise cannot clear a version the earlier stamp did not have. Every evaluation sets the engine version, so in practice this is the calendar version only.
 3. **Known limit (D10): the `sprk_rulesimulation` row has no claim-only count column.** ClaimOnly items are counted in the report (`claimOnlyCount`, checked on read) and on the set (`ClaimOnlyCount`), not on the row. A claim-only Task is not counted as unchanged either. A row column would be a schema change, which was not asked for.
 4. **K3 cost.** Compute runs one K3 check per matched Task and one per Action, several reads each. 413a-4's job should page Actions.
@@ -237,3 +237,29 @@ There is still no DI, endpoint or package change; `ClaimOnlyRow` is a static hel
 1. Existing: `PlanExecutor.ClaimOf` and `HeldItemColumns` build other claim rows.
 2. Extension: those are per-intent at a gate. The D7 claim has no intent of its own to the executor, and D9 needs its shape recognisable from a stored row, so the definition sits in one place for both the create and the undo.
 3. Cost of doing nothing: undo would list the claim, and the next evaluate would create a duplicate Task.
+
+## 11. D12 (coordinator decision), commit 1fe829a0bf
+
+- **Rule built.** Compute (`RecalculationService.cs`, in `ComputeActionAsync`) lists a ClaimOnly item for every matched Task whose new-version intent id is not yet held under the Action, whatever its state: an open Task with no date move, or a Completed, Closed or Pending one. A Task that is not movable is never diffed (`IsMovable(row) ? Changes(...) : []`), so apply writes only its claim, never its dates or status. A secure Task is counted only. A new member key is still listed Created.
+- **Defect found and fixed in scope.** The 413a-3 movable check read `statecode == 0` only. In this option set Completed and Closed are Active (`EventStatusCode`: statecode 0), so a recalculation would have moved a completed or closed Task's dates. The D12 must-fire test caught it on its first run: 5 items instead of 3, with the Completed Task's due date Changed.
+  - `IsMovable` now requires statecode Active, a status that is open work, and not Pending. Open work is the repo's one definition, `EventStatusCode.IsOpenWork` (Draft, Open, On Hold, Reassigned).
+  - A status that was not read is not open work (fail closed), and compute now reads `statuscode`.
+  - The test world gives created rows the platform default status, Draft, because the engine never names a status at create (issue #3933).
+- **Tests.** 125 in the `Rules.Recalculation` and `UndoService` slice, all passing. New:
+  - `D12_MustFire_ACompletedAClosedAndAPendingTask_ThenABump_ApplyAndEvaluate_CreateNothing`: 3 ClaimOnly items and 3 claims; no update at all, so dates and status are as before; the evaluate is AlreadyApplied ×3 with no new row.
+  - `D12_Control_WithoutTheClaim_ACompletedAndAPendingTask_AreDuplicatedByTheBump`: Applied ×3, 6 Tasks.
+  - `D12_ANewMemberUnderTheBump_IsStillCreated_AndASecureCompletedTaskIsCountedOnly`.
+  - `D12_ATaskWhoseStatusWasNotRead_IsNeverMoved_OnlyClaimed_FailClosed`.
+- **Seeding.** Each mutation was restored with `git checkout`, and `git diff` was clean afterwards.
+  - S6, ClaimOnly limited to open Tasks again (a non-movable Task counted unchanged): fails exactly the 3 D12 tests (must-fire, new member/secure, fail-closed).
+  - S7, the movable check reads statecode only (the defect): fails the same 3.
+  - The D12 control passes in both runs.
+- **Gates at 1fe829a0bf.**
+
+  | Gate | Result |
+  |---|---|
+  | BFF build | 0 warnings, 0 errors |
+  | `Rules\|RecordCreation\|Undo` tests | 3832/3832 passed |
+  | ArchTests (full) | 3418/3418 passed |
+  | Format (every `.cs` changed since 11bd07a094, `--verify-no-changes`) | clean |
+- **For uac-r2.** The movable check is narrower: compute now reads `statuscode` app-only. A non-movable Task gets a claim row only; nothing on the Task itself is written.
