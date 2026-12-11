@@ -32,7 +32,7 @@
 | 042 | ThemeToggle on full-page code pages (FR-19) | 4 Switch reach | ✅ [done] | 011, 020, 021 | serial | sonnet / high |
 | 043 | Ribbon review: keep / fix / remove, command-bar standard (owner, 2026-12-04) | 4 Switch reach | ✅ [done] | 002, 004 | main | sonnet / high |
 | 044 | Command-bar standard per table, owner-approved (owner, 2026-12-04) | 4 Switch reach | ✅ [done] | 040, 043 | serial | sonnet / high |
-| 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | 🔄 [wip] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
+| 045 | Rebuild and deploy client changes to dev (NFR-07) | 4 Deploy | ✅ [done] | 010–014, 020–023, 025, 030–033, 042 | main (owner go) | sonnet / high |
 | 046 | Live verification on dev, both themes (SC-1..5, 8, 11) | 4 Deploy | ✅ [done] | 045, 041 | main | sonnet / high |
 | 050 | Theme source-scan guards (FR-24) | 5 Guards and rules | ✅ [done] | 010–013, 020–023, 030–032 | serial | sonnet / high |
 | 051 | One theme rule statement; docs (FR-23) | 5 Guards and rules | ✅ [done] | 020, 022, 040 | main (.claude/) | sonnet / high |
