@@ -26,18 +26,20 @@
 - **D-422-5 The internal-caller check is a small filter local to the route, not a new shared filter.** Existing: `FinanceAuthorizationFilter` step 0 (Finance-only metadata and denial modes) and `InternalPlaneDocumentNarrowing.ClassifyCallerAsync` (a narrowing, and no systemuserid). Both use the same definition this filter uses, `CallerExternality.ClassifyCallerAsync`; a shared "internal callers only" filter can be extracted when a second route needs it. `Services.Ai.Context` is allowed outside the AI namespace (ArchTest D-66 bans only `Services.Ai.Handlers.Dataverse`).
 - **D-422-6 Timeout.** No new timer: the record checks' probe uses a typed `HttpClient` with a 15 s timeout (`ExternalAccessModule.cs`, `AddHttpClient<CallerRecordAccessProbe>`), whose expiry is an exception the route filter turns into a denial; the externality lookup's timeout is an exception filter 1 turns into a 403. Both are tested with `TaskCanceledException`.
 - **D-422-7 The service is resolved after the filters** (as the Interactive area does), so an environment that cannot build the field-write path answers 503 to an authorized caller and never turns a 403/404 into a 500.
+- **D-422-8 A held change must be intact (uac-r2 first pass, required).** The engine columns are not field-secured, so a person with create access can make a row that looks like a held change, and a person with write access can edit the app's one. `AcceptHeldChangeService.AcceptAsync` now reads `createdby`, `modifiedby`, `createdonbehalfby` and `modifiedonbehalfby` with the held change (as the app, after the route filters) and applies the rules run's rule unchanged, `RunRecorder.IntegrityOf` against `GetCurrentIdentityIdAsync`. Anything but `Intact` (a person's create or edit, on-behalf-of either, no creator, no app identity) is refused with `rules.field.held_change_not_intact` before the key is read, and the endpoint answers it with the uniform 404. A fault reading the app identity throws (500, nothing written). Consequence: a held change a person has edited in any way (including closing it through their own identity) can no longer be accepted and answers 404, not 409 `held_change_closed`.
+- **D-422-9 No accept route before the handler is registered (uac-r2 first pass, required).** `UpdateFieldHandler` is registered only as a concrete service today; it is not an `IOutcomeHandler` (D-404-1), so the engine raises no held changes. The new `RulesModule.AddUpdateFieldOutcomeHandler` is the ONE registration of it as an `IOutcomeHandler`, and it also adds the marker `RulesModule.UpdateFieldOutcomeHandlerRegistered`; `RegisterFieldOutcomesRoutes` maps the accept route only when the marker resolves. Nothing calls the helper in R1, so the route is not mapped in any environment today. The task that gives the handler a writable target (405 / 413) calls the helper, which turns both on together. Registering the handler any other way leaves the route off (fails safe).
 
 ## 3. K1 clauses, where each is met
 
-(Line numbers: `RulesFieldOutcomesEndpoints.cs` at the commit below.)
+(Line numbers: `RulesFieldOutcomesEndpoints.cs` at the fix-round commit.)
 
 | K1 clause | Met by |
 |---|---|
-| Write on the TARGET row, as the caller, ADR-008 filter | `RulesFieldOutcomesEndpoints.cs:59`, filter 3 (`.AddRecordRouteAccessAuthorizationFilter(HeldChangeTargetWriteOperation, HeldChangeEventSet, "targetId")`); the probe asks with the request's own bearer token |
-| Fail closed on fault or timeout | `RecordRouteAccessAuthorizationFilter.cs:282` catch → None → uniform 404 (both record checks); `RulesFieldOutcomesEndpoints.cs:90-97` filter 1 catch → 403 system_failure |
-| Refuse contact and external callers | `RulesFieldOutcomesEndpoints.cs:57` (attachment) and `:99-105` (refusal), filter 1 |
-| Read on the held-change Task, as the caller | `RulesFieldOutcomesEndpoints.cs:58`, filter 2 |
-| One answer for no-such-held-change and another row | `RulesFieldOutcomesEndpoints.cs:138-140`: `HeldChangeAcceptResult` maps NotFound, `not_a_held_change`, `held_change_target_mismatch` to `UniformRecordNotFound`, the same 404 filter 2 gives an unknown id |
+| Write on the TARGET row, as the caller, ADR-008 filter | `RulesFieldOutcomesEndpoints.cs:67`, filter 3 (`.AddRecordRouteAccessAuthorizationFilter(HeldChangeTargetWriteOperation, HeldChangeEventSet, "targetId")`); the probe asks with the request's own bearer token |
+| Fail closed on fault or timeout | `RecordRouteAccessAuthorizationFilter.cs:282` catch → None → uniform 404 (both record checks); `RulesFieldOutcomesEndpoints.cs:98-105` filter 1 catch → 403 system_failure |
+| Refuse contact and external callers | `RulesFieldOutcomesEndpoints.cs:65` (attachment) and `:107-113` (refusal), filter 1 |
+| Read on the held-change Task, as the caller | `RulesFieldOutcomesEndpoints.cs:66`, filter 2 |
+| One answer for no-such-held-change and another row | `RulesFieldOutcomesEndpoints.cs:147-150`: `HeldChangeAcceptResult` maps NotFound, `not_a_held_change`, `held_change_target_mismatch`, `held_change_not_intact` to `UniformRecordNotFound`, the same 404 filter 2 gives an unknown id |
 | ArchTest pinning `AcceptHeldChangeService`'s callers | `AcceptHeldChangeCallerGuardTests.cs:32` (guard) and `:46` (controls), with must-fire and must-not-fire controls |
 
 ## 4. Placement justification (CLAUDE.md section 10, `.claude/constraints/bff-extensions.md`)
@@ -51,11 +53,13 @@ The BFF: the route's only work is the caller-identity record checks (OBO, `Calle
 | The accept route | none (CAPABILITY-INDEX has no held-change row; `AcceptHeldChangeService` had no caller) | the route is new; the service, the record filter and the writer behind it are reused | a held change can never be accepted; K1 has no home |
 | `RequireInternalCallerAsync` | Finance step 0, the document narrowing (D-422-5) | reuses `CallerExternality.ClassifyCallerAsync`, the one definition | a contact or external user with Write on an event could overwrite a docket date |
 | `HeldChangeAcceptResponse` | none | the endpoint's answer | the 200 has no typed shape for the client |
+| `RulesModule.AddUpdateFieldOutcomeHandler` + `UpdateFieldOutcomeHandlerRegistered` (D-422-9) | the comment in `RulesModule.FieldOutcomes.cs` told the later task to call `TryAddEnumerable` directly | the helper is that same `TryAddEnumerable` plus the marker; no options flag exists to reuse | the route would be served where the engine raises no held changes (uac-r2 first pass) |
+| `HeldChangeNotIntactCode` (D-422-8) | `RunRecorder.IntegrityOf` (reused, not copied) | the code only names the refusal in logs; the client sees the uniform 404 | a person-made row passes for a held change |
 
 ## 6. Known limits (K-class)
 
 - K1 Timing: an unknown held change id is answered by filter 2 after the probe's equalised not-found schedule; a held change for another row (which the caller CAN read) after one more Dataverse read. The two can differ in time, but the caller can already read the second one, so the time discloses nothing it cannot see. Not a defect on a real path.
-- K2 A licensed core user who signs in through the A9 multitenant SPA client resolves to a systemuser only through the stored home link; if `CallerSystemUserResolver` does not follow that link for them, they are refused (fails closed, never opens).
+- K2 A9 callers: the `/api/rules` group authenticates with the single-tenant scheme, so a licensed core user who signs in through the A9 multitenant client (Teams, the browser SPA) is refused with a **401 at the group**, before any filter runs (fails closed, never opens). Product note: under A9, licensed users on Teams or the browser SPA cannot accept a held change; only the model-driven app or the Console can.
 
 ## 7. Tests (scope)
 
@@ -71,6 +75,7 @@ Each mutation was applied to `RulesFieldOutcomesEndpoints.cs`, the tests rebuilt
 | Remove filter 2 (Read on the held change) and filter 1 (internal callers), and give `held_change_target_mismatch` its own answer | 9 of 23: AC3, AC4 contact, AC4 external, AC5 caller-check fault, AC5 held fault, AC5 held timeout, AC6, the unit one-answer test, AC1. |
 | ArchTest guard | the controls test asserts it fires on a direct call, a lambda, a method group and a same-named method on another type, and not on `nameof` or a code constant; `OnlyTheAcceptEndpoint_CallsTheAcceptance` also asserts the endpoint's own call is found (the guard is armed). |
 | Route ledger pin for filter 1 | `NonDecidingPins_NegativeControl_FailWhenTheFilterDecides`: a fixture of the file whose filter 1 asks a record right fails the pin. |
+| Second pass: disable the integrity refusal (`AcceptHeldChange.cs`) and the route gate (`RulesFieldOutcomesEndpoints.cs`) together, `&& false` on each condition (the failing sets are disjoint) | 9 of 90 (`HeldChangeAcceptAuthTests` + `RulesFieldOutcomesEndpointsTests` + `UpdateFieldHandlerTests`). Integrity: the 6 unit cases (created by a person, modified by a person, created on a person's behalf, modified on a person's behalf, no creator, no app identity) and the 2 auth cases (created by a person, modified by a person). Gate: the route-absent auth test. Restored from copies; `&& false` count 0 after. |
 
 ## 9. Verification
 
@@ -85,10 +90,22 @@ Each mutation was applied to `RulesFieldOutcomesEndpoints.cs`, the tests rebuilt
 | `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages |
 | Publish-size delta | fresh worktrees, `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/` (framework-dependent), `Compress-Archive -CompressionLevel Optimal`, PDBs included as published (5 in both). Master 75b7978ab2: zip 43.10 MB, unzipped 142.28 MB, 188 files. Branch 2407229c3a: zip 43.14 MB, unzipped 142.38 MB, 188 files. Delta +0.04 MB zip (it includes the rest of the rules-engine branch not yet on master); no new package. Temp worktrees removed with `Remove-WorktreeSafe.ps1`. |
 
+Fix round 1 (uac-r2 first pass), at the fix-round commit:
+
+| Gate | Result |
+|---|---|
+| BFF build | succeeded, 0 warnings |
+| 422 tests | `HeldChangeAcceptAuthTests` 16/16, `RulesFieldOutcomesEndpointsTests` 10/10, `UpdateFieldHandlerTests` 64/64 (90 total) |
+| Rules filter | 2351 pass, 16 fail: the same 16 `InteractiveAuthTests` (16 of 16 in that class), pre-existing as above |
+| Full ArchTests | 3388 / 3388 pass (9 m 35 s; an earlier run had one snapshot-vs-disk failure because files were reformatted while it ran, gone on the clean re-run) |
+| `dotnet format whitespace --verify-no-changes` on the 8 changed code files | clean |
+
+Two guards fired on the new route gate before it was finished, as designed: ADR-032 F.1 (a registrar the walk from Program.cs never reaches: `AddUpdateFieldOutcomeHandler`, now a reasoned `UnreachableRegistrars` row) and task 167 f2-v2 (the scanner rules on the accept route but the booted app did not map it: `BootedBff` boots with every mapping gate on, so it now calls `AddUpdateFieldOutcomeHandler` too).
+
 Route ledger: the internal-caller filter's attachment form `AddEndpointFilter(RequireInternalCallerAsync)` is classified as a `NonDecidingAttachment` (identity precondition, owning task "-"), pinned in `PassThroughStillPresent` (asks `CallerExternality.ClassifyCallerAsync`, passes to `next`, consults no record-level token) with a `WithDecision` negative-control fixture.
 
 ## 10. uac-r2 answer
 
-Pending: the main session sends the diff to uac-r2 before merge and records its answer here.
+First pass on 2407229c3a: ACCEPT, no F-class finding, with three changes required before the second pass: (1) the held change must be intact, and no accept route before `UpdateFieldHandler` is registered (D-422-8, D-422-9); (2) limit (b) is a 401 at the group, with the A9 product note (section 6, K2); (3) the stale "no endpoint is added" doc comment in `AcceptHeldChange.cs` now names the endpoint and the caller guard. All three are in the fix-round commit. Second pass: pending.
 
-rework: none task 422
+rework: fix-round-1 task 422

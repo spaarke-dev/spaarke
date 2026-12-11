@@ -104,10 +104,12 @@ public sealed class RulesFieldOutcomesEndpointsTests
         var absent = await BodyOf(new FieldWriteResult(FieldWriteOutcome.NotFound, null, string.Empty));
         var notHeld = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.NotAHeldChangeCode, string.Empty));
         var anotherRow = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeTargetMismatchCode, "sprk_finalduedate"));
+        var notIntact = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeNotIntactCode, string.Empty));
 
         absent.Status.Should().Be(StatusCodes.Status404NotFound);
         anotherRow.Should().Be(absent);
         notHeld.Should().Be(absent);
+        notIntact.Should().Be(absent, "a held change a person created or edited answers as one that does not exist (uac-r2 second pass)");
         anotherRow.Body.Should().NotContain(Target.ToString()).And.NotContain(HeldChange.ToString()).And.NotContain("sprk_finalduedate");
     }
 

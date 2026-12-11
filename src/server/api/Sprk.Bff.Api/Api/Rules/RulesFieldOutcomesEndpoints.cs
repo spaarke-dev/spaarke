@@ -1,5 +1,6 @@
 using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
@@ -19,8 +20,10 @@ namespace Sprk.Bff.Api.Api.Rules;
 //      (a timeout included: the probe's HttpClient gives up after 15 s, ExternalAccessModule) are the uniform 404.
 //   3. Write on the TARGET row: RecordRouteAccessAuthorizationFilter("write", sprk_events, targetId): no Read, absent or a fault is the uniform 404;
 //      Read without Write is a 403.
-// The service then refuses a held change whose key names another row than the authorized targetId. "No such held change" (an unknown id, a row that
-// is not a held change) and "a held change for another row" are the SAME uniform 404 (no existence signal). Logs carry ids and codes only (ADR-015).
+// The service then reads the held change as the app and refuses one not created and last modified by the app alone (a forged or edited row, uac-r2
+// second pass) and one whose key names another row than the authorized targetId. "No such held change" (an unknown id, a row that is not a held
+// change, a row the app did not write alone) and "a held change for another row" are the SAME uniform 404 (no existence signal). Logs carry ids and
+// codes only (ADR-015). The route is mapped only where UpdateFieldHandler is a registered outcome handler (RulesModule.AddUpdateFieldOutcomeHandler).
 // The held Task is not closed here: the person's complete route closes it (task 404 K2).
 public static partial class RulesEndpoints
 {
@@ -53,6 +56,11 @@ public static partial class RulesEndpoints
 
     static partial void RegisterFieldOutcomesRoutes(RouteGroupBuilder group)
     {
+        // uac-r2 (task 422 second pass): the accept route exists only where UpdateFieldHandler is a registered outcome handler, the same one
+        // registration (RulesModule.AddUpdateFieldOutcomeHandler). Not in R1 (D-404-1), so the route is not mapped today.
+        if (((IEndpointRouteBuilder)group).ServiceProvider.GetService<RulesModule.UpdateFieldOutcomeHandlerRegistered>() is null)
+            return;
+
         group.MapPost("/events/{targetId:guid}/held-changes/{heldChangeId:guid}/accept", AcceptHeldChange)
             .AddEndpointFilter(RequireInternalCallerAsync)
             .AddRecordRouteAccessAuthorizationFilter(HeldChangeReadOperation, HeldChangeEventSet, "heldChangeId")
@@ -125,9 +133,10 @@ public static partial class RulesEndpoints
     }
 
     /// <summary>
-    /// The answer for an acceptance's result. "No such held change" (<see cref="FieldWriteOutcome.NotFound"/>, <see cref="AcceptHeldChangeService.NotAHeldChangeCode"/>)
-    /// and "a held change for another row" (<see cref="AcceptHeldChangeService.HeldChangeTargetMismatchCode"/>) are the uniform 404 the route filters answer
-    /// for a row the caller cannot read, so none of the three can be told apart (uac-r2 K1).
+    /// The answer for an acceptance's result. "No such held change" (<see cref="FieldWriteOutcome.NotFound"/>, <see cref="AcceptHeldChangeService.NotAHeldChangeCode"/>,
+    /// and a held change not written by this application alone, <see cref="AcceptHeldChangeService.HeldChangeNotIntactCode"/>) and "a held change for another
+    /// row" (<see cref="AcceptHeldChangeService.HeldChangeTargetMismatchCode"/>) are the uniform 404 the route filters answer for a row the caller cannot read,
+    /// so none of them can be told apart (uac-r2 K1).
     /// </summary>
     internal static IResult HeldChangeAcceptResult(FieldWriteResult result, Guid heldChangeId, Guid targetId, HttpContext http)
     {
@@ -136,7 +145,8 @@ public static partial class RulesEndpoints
         {
             FieldWriteOutcome.Written => Results.Ok(new HeldChangeAcceptResponse(heldChangeId, targetId, result.Field)),
             FieldWriteOutcome.NotFound => ProblemDetailsHelper.UniformRecordNotFound(http),
-            FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.NotAHeldChangeCode or AcceptHeldChangeService.HeldChangeTargetMismatchCode =>
+            FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.NotAHeldChangeCode or AcceptHeldChangeService.HeldChangeTargetMismatchCode
+                or AcceptHeldChangeService.HeldChangeNotIntactCode =>
                 ProblemDetailsHelper.UniformRecordNotFound(http),
             FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.HeldChangeClosedCode =>
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, "This held change is already closed.", http),
