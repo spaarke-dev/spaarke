@@ -1630,3 +1630,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-11: field-mapping's DI-017 dev check PASSED on candidate 77.** A to-do created with the regarding pair plus the report-card bind is owned by the report card's team (not the caller's BU team) in one write by the BFF identity. The two test to-dos await the owner's delete go in field-mapping's session.
 - **2026-12-11: provisioning #4108 merged 42b1e2e9f9 (the gated head 3031fafc1d); not deployed.** The DEV zero-write evidence is owed after an L2 dev deploy (owner go, plus the P2 Graph grant for the Worker first).
 - **2026-12-11: word-add-in 161 is PR #4112 (head 25462c7fac).** The delta since the re-check (a helper extraction plus reuse of the entity-set constant) is behaviour-equivalent; acceptance stands. OFFICE_014 is confirmed; the generic error chrome is filed as #4109. Task 162 (#4105) is queued behind it with the owner's go.
+- **2026-12-11: consolidation 063 runner-core design (notes/task-063-design.md, 0c7beb6eb4), answers.**
+  1. A generic durable row is a child of the run subject through RecordOwnershipResolver; with no subject it is refused before any write, visibly.
+  2. The full-scope check uses the unified evaluator (vetoes included), not raw principal access; a fault gives status only.
+  3. An intake run's status reach is readers of the REQUEST only (documents alone give nothing; #3310).
+  4. K-a: isdisabled is checked at read time (bounded, a fault counts as None).
+
+  PRs 063a and e–l come to me before merge, with two passes on authorization paths.
