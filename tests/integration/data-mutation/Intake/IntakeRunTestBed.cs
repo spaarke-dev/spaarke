@@ -68,18 +68,22 @@ internal sealed class IntakeRunTestBed
     /// carried (the approval's output and submitted documents), in order.</summary>
     public List<IReadOnlyList<SignalEvidenceRef>> TriggerContexts { get; } = new();
 
+    /// <summary>The policy code each context-carrying trigger named (the one policy its lines belong to), parallel to <see cref="TriggerContexts"/>.</summary>
+    public List<string> TriggerContextPolicies { get; } = new();
+
     /// <summary>Sets what <see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/> answers; a queued trigger is recorded in
     /// <see cref="Triggers"/> (and its context in <see cref="TriggerContexts"/>) exactly as an <c>EnqueueAsync</c> one is.</summary>
     public void QueueWithContext(bool queued) =>
         Signals.Setup(s => s.EnqueueWithContextAsync(It.IsAny<SignalTriggerKind>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
-                It.IsAny<IReadOnlyList<SignalEvidenceRef>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, IReadOnlyList<SignalEvidenceRef> context, string? _, CancellationToken _) =>
+                It.IsAny<IReadOnlyList<SignalEvidenceRef>>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((SignalTriggerKind kind, string entity, Guid subject, Guid source, IReadOnlyList<SignalEvidenceRef> context, string policyCode, string? _, CancellationToken _) =>
             {
                 if (!queued) return;
                 lock (Triggers)
                 {
                     Triggers.Add((kind, entity, subject, source));
                     TriggerContexts.Add(context);
+                    TriggerContextPolicies.Add(policyCode);
                 }
             })
             .ReturnsAsync(queued);

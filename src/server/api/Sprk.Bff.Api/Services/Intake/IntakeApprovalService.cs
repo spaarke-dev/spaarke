@@ -325,7 +325,9 @@ public class IntakeApprovalService
     /// <param name="ContactId">The caller's one linked contact as the claim write resolves it (exactly one that represents only them), else null.</param>
     /// <param name="Claimable">The candidate request ids the caller may claim as far as the checks go: record Read AND Write, owning-team
     /// membership and a single linked contact. The state of the request is NOT judged here.</param>
-    public sealed record CallerClaimFacts(Guid? ContactId, IReadOnlySet<Guid> Claimable);
+    /// <param name="ClaimabilityKnown">False when a read the claimable answer depends on faulted (the owning-team read or the batched rights probe): the
+    /// answer is then "no answer", NOT "nothing claimable", and an unclaimed request carries no claim member (it stays listed, as a faulted claim read does).</param>
+    public sealed record CallerClaimFacts(Guid? ContactId, IReadOnlySet<Guid> Claimable, bool ClaimabilityKnown = true);
 
     /// <summary>
     /// For the caller of <paramref name="http"/>: whether the caller could be answered, their single contact and which of
@@ -338,7 +340,8 @@ public class IntakeApprovalService
     /// candidate row and nothing else per row. It is information for a screen only: <see cref="ClaimAsync"/> checks everything again.
     /// </summary>
     /// <returns>Null when the caller could not be identified or their contact could not be read (the describe then fails closed). A team
-    /// read fault, a rights fault or a missing single contact is not null: those candidates are simply not claimable.</returns>
+    /// read fault or a rights fault is not null either: it answers with <see cref="CallerClaimFacts.ClaimabilityKnown"/> false (no answer on who can
+    /// claim). A missing single contact or no team membership is an answer: those candidates are simply not claimable.</returns>
     public virtual async Task<CallerClaimFacts?> DescribeCallerClaimsAsync(
         HttpContext http, IReadOnlyCollection<(Guid RequestId, Guid? OwningTeamId)> candidates, CancellationToken ct)
     {
@@ -389,7 +392,7 @@ public class IntakeApprovalService
             var identity = await _identity.ResolveAsync(userId, ct).ConfigureAwait(false);
             if ((identity.Faults & IdentityReadFaults.Teams) != 0)
             {
-                return new CallerClaimFacts(single, none);
+                return new CallerClaimFacts(single, none, ClaimabilityKnown: false);
             }
 
             members = pool.Where(x => identity.TeamIds.Contains(x.OwningTeamId!.Value)).ToList();
@@ -397,7 +400,7 @@ public class IntakeApprovalService
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake claim describe: the caller's teams could not be read ({ExceptionType}); nothing claimable", ex.GetType().Name);
-            return new CallerClaimFacts(single, none);
+            return new CallerClaimFacts(single, none, ClaimabilityKnown: false);
         }
 
         if (members.Count == 0)
@@ -423,7 +426,7 @@ public class IntakeApprovalService
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning("Intake claim describe: the caller's rights on {Count} request(s) could not be read ({ExceptionType}); nothing claimable", members.Count, ex.GetType().Name);
-            return new CallerClaimFacts(single, none);
+            return new CallerClaimFacts(single, none, ClaimabilityKnown: false);
         }
     }
 

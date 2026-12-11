@@ -56,6 +56,7 @@ public sealed class IntakeApprovalStepTests
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var context = bed.TriggerContexts.Should().ContainSingle("the approval trigger is the one queued with context").Subject;
+        bed.TriggerContextPolicies.Should().Equal(["POL-INTAKE-APPROVAL"], "the lines name the one policy they belong to");
         context.Select(l => (l.Kind, l.Ref, l.Tier, l.Text, l.Clause)).Should().Equal(
             ("document", $"sprk_document:{IntakeRunTestBed.OutputDocumentId:D}", "Fact", "Internal Redline", (string?)null),
             ("document", $"sprk_document:{IntakeRunTestBed.DocumentId:D}", "Fact", "Submitted document", (string?)null));
@@ -80,6 +81,22 @@ public sealed class IntakeApprovalStepTests
 
         IntakeRunJobHandler.ApprovalEvidence(new IntakeRunState { SubjectDocumentIds = [Id(1)] }).Select(l => l.Text)
             .Should().Equal(["Submitted document"], "no outputs: the submitted document only");
+        // K4 (review): the clause table (the run's sprk_analysis row) is listed too, per subject, before the submitted documents.
+        var withTable = new IntakeRunState
+        {
+            SubjectDocumentIds = [Id(1)],
+            Outputs = new IntakePersistedOutputs(
+                new Dictionary<string, Guid> { ["redline"] = Id(10) },
+                new Dictionary<string, Guid> { ["analysis"] = Id(30), ["clause-table"] = Id(31) },
+                Id(10), ApprovalRequired: true, ReturnDocumentRoles: ["external"]),
+        };
+        var lines = IntakeRunJobHandler.ApprovalEvidence(withTable);
+        lines.Select(l => (l.Text, l.Ref)).Should().Equal(
+            ("Internal Redline", $"sprk_document:{Id(10):D}"),
+            ("Clause table", $"sprk_analysis:{Id(30):D}"),
+            ("Submitted document", $"sprk_document:{Id(1):D}"));
+        lines.Should().OnlyContain(l => l.Clause == null);
+
         IntakeRunJobHandler.ApprovalEvidence(new IntakeRunState()).Should().BeEmpty("nothing to cite: no lines, and the trigger is queued the same way");
     }
 

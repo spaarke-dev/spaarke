@@ -72,6 +72,30 @@ describe('a document line links without the seam (owner 2026-12-11: the intake a
     expect(openRecord).toHaveBeenLastCalledWith('sprk_document', DOC);
   });
 
+  it('a clause table (sprk_analysis) line links too, under the same label rule', async () => {
+    const openRecord = jest.fn(async () => undefined);
+    const ANALYSIS = 'dddddddd-0000-4000-8000-000000000005';
+    await setup(itemWith([line(`sprk_analysis:${ANALYSIS}`, 'Clause table', { kind: 'analysis' })]), { openRecord });
+
+    expect(links().map(l => l.getAttribute('aria-label'))).toEqual(['Open in Spaarke: Clause table']);
+    fireEvent.click(links()[0]);
+    expect(openRecord).toHaveBeenLastCalledWith('sprk_analysis', ANALYSIS);
+  });
+
+  it('a document or clause table line whose label was cleared renders unlinked (no label, no link)', async () => {
+    const openRecord = jest.fn(async () => undefined);
+    await setup(
+      itemWith([
+        line(`sprk_document:${DOC}`, null, { kind: 'document' }),
+        line(`sprk_analysis:${SUBMITTED}`, '   ', { kind: 'analysis' }),
+        line(`sprk_document:${SUBMITTED}`, 'Submitted document', { kind: 'document' }),
+      ]),
+      { openRecord }
+    );
+
+    expect(links().map(l => l.getAttribute('aria-label'))).toEqual(['Open in Spaarke: Submitted document']);
+  });
+
   it('a withheld document line, or a host that cannot open a record, has no link', async () => {
     const openRecord = jest.fn(async () => undefined);
     const withheld = itemWith([line(`sprk_document:${DOC}`, null, { kind: 'document', withheld: true })]);

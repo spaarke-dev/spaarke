@@ -839,7 +839,7 @@ public sealed class IntakeRunJobHandler : IJobHandler
         // Owner 2026-12-11: the trigger carries the review the attorney approves (the run's output documents and its submitted documents) as
         // context evidence lines for the Work Item. They never gate it: a run with no outputs raises it the same way, with fewer lines.
         if (!await _signals.EnqueueWithContextAsync(SignalTriggerKind.IntakeAwaitingApproval, IntakeRunStore.RequestEntity, d.RequestId, d.RunId,
-                ApprovalEvidence(state), d.Job.CorrelationId, ct)
+                ApprovalEvidence(state), ApprovalPolicyCode, d.Job.CorrelationId, ct)
                 .ConfigureAwait(false))
         {
             throw new IntakeApprovalTriggerNotQueuedException(d.RunId);
@@ -864,6 +864,10 @@ public sealed class IntakeRunJobHandler : IJobHandler
     //     clean copy or submitted document they are approving.
     // =================================================================================================================================
 
+    /// <summary>The seeded intake approval policy (<c>config/intake-approval.policies.json</c>): the one policy the trigger's evidence lines
+    /// belong to. A second Decide-lane policy on the same request never reads them.</summary>
+    internal const string ApprovalPolicyCode = "POL-INTAKE-APPROVAL";
+
     /// <summary>Readable labels of the output roles the harnesses file (the NDA harness's three today); another role reads as its name.</summary>
     private static readonly IReadOnlyList<(string Role, string Label)> ApprovalOutputLabels =
     [
@@ -874,9 +878,9 @@ public sealed class IntakeRunJobHandler : IJobHandler
 
     /// <summary>
     /// The approval Work Item's evidence (owner 2026-12-11): one line per output document the run persisted
-    /// (<see cref="IntakePersistedOutputs.DocumentIdsByRole"/>, by subject then in <see cref="ApprovalOutputLabels"/> order), then one per
-    /// submitted document (<see cref="IntakeRunState.SubjectDocumentIds"/>). Each names the <c>sprk_document</c> row (<c>sprk_document:{id}</c>,
-    /// the shape a client opens), with a label only: no file name, no content (ADR-015). A run with several subjects numbers them. A run
+    /// (<see cref="IntakePersistedOutputs.DocumentIdsByRole"/>, by subject then in <see cref="ApprovalOutputLabels"/> order), one "Clause table"
+    /// per subject (the run's <c>sprk_analysis</c> row, <c>sprk_analysis:{id}</c>, result kind "analysis"), then one per submitted document
+    /// (<see cref="IntakeRunState.SubjectDocumentIds"/>). Each names the row (<c>sprk_document:{id}</c>, the shape a client opens), with a label only: no file name, no content (ADR-015). A run with several subjects numbers them. A run
     /// with no outputs and no subjects has none: the Work Item is raised the same way.
     /// </summary>
     internal static IReadOnlyList<SignalEvidenceRef> ApprovalEvidence(IntakeRunState state)
@@ -884,16 +888,17 @@ public sealed class IntakeRunJobHandler : IJobHandler
         ArgumentNullException.ThrowIfNull(state);
         var subjects = state.SubjectDocumentIds ?? [];
         var several = subjects.Count > 1
-            || (state.Outputs?.DocumentIdsByRole.Keys.Any(k => IntakeSubjectKeys.Split(k).Subject > 0) ?? false);
+            || (state.Outputs?.DocumentIdsByRole.Keys.Any(k => IntakeSubjectKeys.Split(k).Subject > 0) ?? false)
+            || (state.Outputs?.ResultIdsByKind.Keys.Any(k => IntakeSubjectKeys.Split(k).Subject > 0) ?? false);
         string Numbered(string label, int subject) => several ? $"{label} (document {subject + 1})" : label;
 
         var lines = new List<SignalEvidenceRef>();
         var seen = new HashSet<Guid>();
-        void Add(Guid id, string label)
+        void Add(Guid id, string label, string kind = "document", string entity = IntakeRunStore.DocumentEntity)
         {
             if (id != Guid.Empty && seen.Add(id))
             {
-                lines.Add(new SignalEvidenceRef("document", $"{IntakeRunStore.DocumentEntity}:{id:D}", "Fact") { Text = label });
+                lines.Add(new SignalEvidenceRef(kind, $"{entity}:{id:D}", "Fact") { Text = label });
             }
         }
 
@@ -906,6 +911,17 @@ public sealed class IntakeRunJobHandler : IJobHandler
         {
             var label = ApprovalOutputLabels.FirstOrDefault(l => string.Equals(l.Role, key.Name, StringComparison.OrdinalIgnoreCase)).Label ?? key.Name;
             Add(id, Numbered(label, key.Subject));
+        }
+
+        // K4 (review): the run's clause table (the sprk_analysis row the NDA harness files, result kind "analysis"), per subject, before the
+        // submitted documents.
+        var tables = (state.Outputs?.ResultIdsByKind ?? new Dictionary<string, Guid>())
+            .Select(kv => (Key: IntakeSubjectKeys.Split(kv.Key), Id: kv.Value))
+            .Where(r => string.Equals(r.Key.Name, Harnesses.Nda.NdaIntakeHarness.AnalysisKind, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(r => r.Key.Subject);
+        foreach (var (key, id) in tables)
+        {
+            Add(id, Numbered("Clause table", key.Subject), "analysis", Harnesses.Nda.NdaIntakeHarness.AnalysisEntity);
         }
 
         for (var i = 0; i < subjects.Count; i++)

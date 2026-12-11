@@ -103,7 +103,7 @@ public class SignalEvaluationTrigger
     /// it (the communication, the revision or the inquiry) and only names the job. Returns whether the job was queued.</summary>
     public virtual Task<bool> EnqueueAsync(
         SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, string? correlationId = null, CancellationToken ct = default) =>
-        EnqueueCoreAsync(kind, subjectEntity, subjectId, sourceId, context: null, correlationId, ct);
+        EnqueueCoreAsync(kind, subjectEntity, subjectId, sourceId, context: null, contextPolicyCode: null, correlationId, ct);
 
     /// <summary>
     /// spaarke-intake-pipeline-r1 (owner, 2026-12-11): <see cref="EnqueueAsync"/> with CONTEXT evidence lines the raiser already knows (the
@@ -118,12 +118,12 @@ public class SignalEvaluationTrigger
     /// they are approving.</remarks>
     public virtual Task<bool> EnqueueWithContextAsync(
         SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, IReadOnlyList<SignalEvidenceRef> context,
-        string? correlationId = null, CancellationToken ct = default) =>
-        EnqueueCoreAsync(kind, subjectEntity, subjectId, sourceId, context, correlationId, ct);
+        string contextPolicyCode, string? correlationId = null, CancellationToken ct = default) =>
+        EnqueueCoreAsync(kind, subjectEntity, subjectId, sourceId, context, contextPolicyCode, correlationId, ct);
 
     private async Task<bool> EnqueueCoreAsync(
         SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, IReadOnlyList<SignalEvidenceRef>? context,
-        string? correlationId, CancellationToken ct)
+        string? contextPolicyCode, string? correlationId, CancellationToken ct)
     {
         try
         {
@@ -139,7 +139,9 @@ public class SignalEvaluationTrigger
                 CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("D") : correlationId,
                 IdempotencyKey = $"signal-eval-{kindName}-{subjectId:D}-{sourceId:D}",
                 Payload = JsonSerializer.SerializeToDocument(new TriggerPayload(
-                    kindName, subjectEntity, subjectId, sourceId, context is { Count: > 0 } ? context : null)),
+                    kindName, subjectEntity, subjectId, sourceId,
+                    context is { Count: > 0 } && !string.IsNullOrWhiteSpace(contextPolicyCode) ? context : null,
+                    context is { Count: > 0 } && !string.IsNullOrWhiteSpace(contextPolicyCode) ? contextPolicyCode.Trim() : null)),
             };
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -190,10 +192,14 @@ public class SignalEvaluationTrigger
         string.Equals(kindName, KindName(SignalTriggerKind.InquiryDisposition), StringComparison.Ordinal);
 
     /// <param name="Context">The raiser's context evidence lines (<see cref="EnqueueWithContextAsync"/>); null, and not serialized, when none.</param>
+    /// <param name="ContextPolicyCode">The ONE policy the context lines belong to (a subject can hold several Decide-lane policies at once);
+    /// null, and not serialized, when there are no lines. Lines with no policy code are not applied to any policy.</param>
     internal sealed record TriggerPayload(
         string Kind, string SubjectEntity, Guid SubjectId, Guid SourceId,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        IReadOnlyList<SignalEvidenceRef>? Context = null);
+        IReadOnlyList<SignalEvidenceRef>? Context = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? ContextPolicyCode = null);
 }
 
 /// <summary>
@@ -240,9 +246,10 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
 
         try
         {
+            var context = ReadContext(job, kind);
             var result = await _job.EvaluateSubjectAsync(
                 subjectEntity, subjectId, ct, includeDoLane: SignalEvaluationTrigger.IncludesDoLane(kind),
-                contextEvidence: ReadContext(job, kind)).ConfigureAwait(false);
+                contextEvidence: context?.Lines, contextPolicyCode: context?.PolicyCode).ConfigureAwait(false);
             if (result.NeedsRetry)
             {
                 _logger.LogError(SignalTriggerEvents.HandlerFailed,
@@ -303,6 +310,9 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
     /// <summary>The most context lines one trigger carries onto a Signal (a run has a handful of documents; a bound, not a target).</summary>
     internal const int MaxContextLines = 50;
 
+    /// <summary>The context lines of one trigger and the code of the one policy they belong to.</summary>
+    private sealed record TriggerContext(string PolicyCode, IReadOnlyList<SignalEvidenceRef> Lines);
+
     private static readonly JsonSerializerOptions ContextJson = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>
@@ -310,9 +320,11 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
     /// Each line is forced to a CONTEXT line (no clause, so it can never count as a tested witness) and a line without a kind, a ref or a
     /// tier is dropped. A member that cannot be read is logged and ignored: missing evidence never fails or delays the evaluation.
     /// </summary>
-    private IReadOnlyList<SignalEvidenceRef>? ReadContext(JobContract job, string kind)
+    private TriggerContext? ReadContext(JobContract job, string kind)
     {
         if (job.Payload?.RootElement is not { ValueKind: JsonValueKind.Object } root) return null;
+        // Lines belong to ONE policy (the payload's contextPolicyCode): with no code they are applied to no policy.
+        if (Read(root, "contextPolicyCode") is not { } policyCode || string.IsNullOrWhiteSpace(policyCode)) return null;
         foreach (var property in root.EnumerateObject())
         {
             if (!string.Equals(property.Name, "context", StringComparison.OrdinalIgnoreCase) || property.Value.ValueKind == JsonValueKind.Null)
@@ -323,11 +335,12 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
             try
             {
                 var lines = property.Value.Deserialize<List<SignalEvidenceRef?>>(ContextJson) ?? [];
-                return lines
+                var kept = lines
                     .Where(l => l is not null && !string.IsNullOrWhiteSpace(l.Kind) && !string.IsNullOrWhiteSpace(l.Ref) && !string.IsNullOrWhiteSpace(l.Tier))
                     .Take(MaxContextLines)
                     .Select(l => l! with { Clause = null })
                     .ToList();
+                return kept.Count == 0 ? null : new TriggerContext(policyCode.Trim(), kept);
             }
             catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
             {

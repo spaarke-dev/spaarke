@@ -111,6 +111,7 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
             .Select(r => (r.Id, r.OwningTeam)).ToList();
         Guid? callerContact = null;
         IReadOnlySet<Guid> claimable = new HashSet<Guid>();
+        var claimabilityKnown = true;
         if (candidates.Count > 0 || rows.Any(r => r.Stage is not null && r.Claimer is not null))
         {
             if (_http.HttpContext is not { } http)
@@ -126,12 +127,20 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
             }
 
             callerContact = facts.ContactId;
+            claimabilityKnown = facts.ClaimabilityKnown;
             claimable = facts.Claimable;
         }
 
         var claims = new Dictionary<Guid, WorklistClaim>();
         foreach (var (id, stage, claimer, name, _) in rows)
         {
+            // A faulted team read or rights probe is "no answer", not "nothing claimable": an unclaimed request then carries no claim member and
+            // stays listed (the same rule as a faulted claim read). A held request's mine/other needs only the caller's contact, so it still answers.
+            if (!claimabilityKnown && (claimer is not { } held || held == Guid.Empty))
+            {
+                continue;
+            }
+
             if (ClaimOf(stage, claimer, name, callerContact, claimable.Contains(id)) is { } claim)
             {
                 claims[id] = claim;

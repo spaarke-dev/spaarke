@@ -119,22 +119,54 @@ public sealed class IntakeWorkItemClaimHandlerTests
         var claim = OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice)));
 
         claim.Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "the item is unclaimed, but not by this caller");
+        SignalReadService.IsWaitingOnOthers(claim).Should().BeTrue("a real 'cannot claim' answer (not a fault) moves the item to waiting");
         bed.RightsBatches.Should().BeEmpty("only a row that passed the team check is probed");
     }
 
     [Fact]
-    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_CannotClaim()
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseTeamReadFaulted_HasNoClaimMember_NotACannotClaim()
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
         bed.TeamsFault.Add(Alice.UserId);
 
-        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).CanClaim.Should().BeFalse();
+        var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
+
+        claims.Should().NotBeNull("the describe still answers");
+        claims.Should().NotContainKey(IntakeRunTestBed.RequestId,
+            "a faulted team read is no answer on who can claim, so the item carries no claim member and stays in Decide (not moved to waiting)");
+        SignalReadService.IsWaitingOnOthers(claims!.GetValueOrDefault(IntakeRunTestBed.RequestId)).Should().BeFalse(
+            "the worklist keeps an item with no claim member in the Decide lane (the existing claim-read-fault rule)");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AHeldRequest_ACallerWhoseTeamReadFaulted_StillSeesTheHolder()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.SetClaimer(Bob.ContactId);
+        bed.TeamsFault.Add(Alice.UserId);
+
+        OnlyClaim(await DescribeAsync(bed, new CallerReads(bed, Alice))).State.Should().Be(WorkItemClaimStates.Other,
+            "who holds a request needs only the caller's contact, not their teams");
+    }
+
+    [Fact]
+    public async Task DescribeAsync_AnUnclaimedRequest_ACallerWhoseRightsProbeFaulted_HasNoClaimMember_NotACannotClaim()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.RightsFault.Add(Alice.Token);
+
+        var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
+
+        claims.Should().NotBeNull("the describe still answers");
+        claims.Should().NotContainKey(IntakeRunTestBed.RequestId,
+            "a faulted rights probe is no answer on who can claim, so the item carries no claim member and stays in Decide (not moved to waiting)");
+        SignalReadService.IsWaitingOnOthers(claims!.GetValueOrDefault(IntakeRunTestBed.RequestId)).Should().BeFalse(
+            "the worklist keeps an item with no claim member in the Decide lane (the existing claim-read-fault rule)");
     }
 
     [Theory]
     [InlineData("read-only")]
     [InlineData("no-rights")]
-    [InlineData("probe-fault")]
     public async Task DescribeAsync_AnUnclaimedRequest_WithoutReadAndWrite_CannotClaim_ButTheDescribeStillAnswers(string rights)
     {
         var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
@@ -142,12 +174,11 @@ public sealed class IntakeWorkItemClaimHandlerTests
         {
             case "read-only": bed.Rights[Alice.Token] = AccessRights.Read; break;
             case "no-rights": bed.Rights[Alice.Token] = AccessRights.None; break;
-            case "probe-fault": bed.RightsFault.Add(Alice.Token); break;
         }
 
         var claims = await DescribeAsync(bed, new CallerReads(bed, Alice));
 
-        OnlyClaim(claims).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a per-row rights failure is not claimable, never a failed describe");
+        OnlyClaim(claims).Should().Be(new WorklistClaim(WorkItemClaimStates.Unclaimed), "a rights answer without Read and Write is not claimable");
     }
 
     [Theory]

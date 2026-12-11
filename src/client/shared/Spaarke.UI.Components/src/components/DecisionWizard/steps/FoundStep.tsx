@@ -98,10 +98,17 @@ function evidenceTarget(ref: string): { entity: string; id: string } | null {
   return LOGICAL_NAME.test(entity) && GUID.test(id) ? { entity, id } : null;
 }
 
-/** The one record table whose evidence lines link without the `evidenceLinks` seam (owner 2026-12-11): a document opens its own form. */
-const ALWAYS_LINKED_ENTITY = 'sprk_document';
+/**
+ * The record tables whose evidence lines link without the `evidenceLinks` seam (owner 2026-12-11): a document opens its own form, and so
+ * does the run's clause table (`sprk_analysis`). Both only when the line carries its label (see {@link evidenceLinkTarget}).
+ */
+const ALWAYS_LINKED_ENTITIES: ReadonlySet<string> = new Set(['sprk_document', 'sprk_analysis']);
 
-/** The record an evidence line links to: none for a withheld line or with no host to open it; a document always; else only under the seam. */
+/**
+ * The record an evidence line links to: none for a withheld line or with no host to open it; a document or clause table always, but only
+ * when the line has a label (a line whose label was cleared, for a secure-family difference, renders unlinked: no label, no link); else only
+ * under the seam.
+ */
 function evidenceLinkTarget(
   e: DecisionEvidenceRef,
   canOpen: boolean,
@@ -109,7 +116,9 @@ function evidenceLinkTarget(
 ): { entity: string; id: string } | null {
   if (!canOpen || e.withheld) return null;
   const target = evidenceTarget(e.ref);
-  return target && (evidenceLinks || target.entity === ALWAYS_LINKED_ENTITY) ? target : null;
+  if (!target) return null;
+  if (evidenceLinks) return target;
+  return ALWAYS_LINKED_ENTITIES.has(target.entity) && !!e.text?.trim() ? target : null;
 }
 
 /** A predicate path the evaluator cites on an evidence line (`all[0]`, `any[2]`, `all[0].path`, `when`): internal, never shown as it is. */
