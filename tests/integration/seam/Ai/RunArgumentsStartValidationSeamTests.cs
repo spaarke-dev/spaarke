@@ -320,6 +320,42 @@ public sealed class RunArgumentsStartValidationSeamTests
         RunInputContext.Serialize([document], null).Should().NotContain("review");
     }
 
+    // ---- onBehalfOfScope (task 063f; mcp-r2's binding, 2026-12-11) ----------------------------------------------------------------------
+
+    [Fact(DisplayName = "063f v1: onBehalfOfScope is a top-level member written only when the writer passes it (\"status\" or \"full\", last), kept past the size fallback; unset, the bytes are 061's; only the exact text reads back")]
+    public void OnBehalfOfScope_V1_Pinned()
+    {
+        var document = Guid.NewGuid();
+        var args = RunArguments.FromStringMap(new Dictionary<string, string> { ["timeWindowHours"] = "24" });
+        var plain = RunInputContext.Serialize([document], args);
+
+        plain.Should().NotContain(RunInputContext.OnBehalfOfScopeMember, "unset writes nothing: a person's run and every pre-063f caller");
+        RunInputContext.Read(plain).OnBehalfOfScope.Should().BeNull();
+        RunInputContext.Serialize([document], args, review: null, onBehalfOfScope: null).Should().Be(plain);
+
+        var full = RunInputContext.Serialize([document], args, onBehalfOfScope: RunOnBehalfOfScope.Full);
+        full.Should().Be(plain[..^1] + ",\"onBehalfOfScope\":\"full\"}");
+        RunInputContext.Read(full).OnBehalfOfScope.Should().Be(RunOnBehalfOfScope.Full);
+        RunInputContext.Read(full).Arguments["timeWindowHours"].Value.Should().Be("24");
+        var status = RunInputContext.Serialize([document], args, onBehalfOfScope: RunOnBehalfOfScope.Status);
+        status.Should().Be(plain[..^1] + ",\"onBehalfOfScope\":\"status\"}");
+        RunInputContext.Read(status).OnBehalfOfScope.Should().Be(RunOnBehalfOfScope.Status);
+
+        var big = Enumerable.Range(0, 400).Select(_ => Guid.NewGuid()).ToArray();
+        var map = Enumerable.Range(0, 32).ToDictionary(i => $"{new string('n', 60)}{i:00}", _ => "x");
+        var omitted = RunInputContext.Serialize(big, RunArguments.FromStringMap(map), onBehalfOfScope: RunOnBehalfOfScope.Full);
+        omitted.Should().Contain("\"argumentsOmitted\":true");
+        RunInputContext.Read(omitted).OnBehalfOfScope.Should().Be(RunOnBehalfOfScope.Full);
+
+        foreach (var garbled in new[] { "\"FULL\"", "\" full\"", "\"yes\"", "1", "true", "null", "{\"v\":\"full\"}" })
+        {
+            RunInputContext.Read(plain[..^1] + $",\"onBehalfOfScope\":{garbled}}}").OnBehalfOfScope.Should().BeNull(garbled);
+        }
+
+        RunInputContext.Read(JsonSerializer.Serialize(new { documentIds = new[] { document } })).OnBehalfOfScope.Should().BeNull("a v0 row has none");
+        RunArgumentNames.IsReserved("onBehalfOfScope").Should().BeTrue("a caller can never name an argument like the key");
+    }
+
     // ---- REST execute: the same refusal as MCP ------------------------------------------------------------------------------------------
 
     [Fact(DisplayName = "061 REST: POST /execute with an argument the playbook declares as an Integer is 400 playbook.arguments.invalid; the value is not in the body; nothing runs")]

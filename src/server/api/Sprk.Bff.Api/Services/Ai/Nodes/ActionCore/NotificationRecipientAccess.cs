@@ -186,22 +186,8 @@ public class NotificationRecipientAccess
             return Verdict.Refused("recipient_cannot_read");
 
         // 2. THE No Access decision on every governing root (secure-only; it walks each root's secure parents itself).
-        var governing = await GoverningRecordsAsync(table, recordId, ct).ConfigureAwait(false);
-        if (governing.Roots is null)
-            return Verdict.Unknown(governing.FaultReason);
-
-        string? unverifiable = null;
-        foreach (var (rootTable, rootId) in governing.Roots)
-        {
-            var wall = await WallAsync(rootTable, rootId, recipientId, ct).ConfigureAwait(false);
-            if (wall.Outcome == SecureShareWallOutcome.Walled)
-                return Verdict.Refused("no_access_entry"); // final: a wall on any root wins over a fault on another
-            if (wall.Outcome == SecureShareWallOutcome.Unverifiable)
-                unverifiable ??= "no_access_unverifiable:" + (wall.Fault ?? "unknown");
-        }
-
-        if (unverifiable is not null)
-            return Verdict.Unknown(unverifiable);
+        if (await NoAccessVerdictAsync(recipientId, table, recordId, ct).ConfigureAwait(false) is { } walled)
+            return walled;
 
         // 3. A recipient flagged external sees only what THE external visibility predicate shows.
         if (!await IsFlaggedExternalAsync(recipientId, ct).ConfigureAwait(false))
@@ -230,6 +216,52 @@ public class NotificationRecipientAccess
         return visibility.MayAnswerLater(table, recordId)
             ? Verdict.Unknown("external_visibility_undecided")
             : Verdict.Refused("external_visibility_undecided");
+    }
+
+    /// <summary>
+    /// Step 2 alone, shared (spaarke-ai-platform-consolidation-r1 task 063f, uac-r2's read-time veto): THE No Access decision for
+    /// <paramref name="recipientId"/> on every governing root of <paramref name="recordTable"/> <paramref name="recordId"/>, as
+    /// <see cref="CheckAsync"/> asks it. <see cref="NotificationRecipientDecision.Refused"/> when an entry walls the user off any root,
+    /// <see cref="NotificationRecipientDecision.Unverified"/> when the roots or a list cannot be told (or the read faults), else
+    /// <see cref="NotificationRecipientDecision.Allowed"/>. It does not ask Dataverse's rights or the external rule, logs nothing (the caller
+    /// logs its own outcome) and keeps no answer. Only the caller's own cancellation propagates.
+    /// </summary>
+    internal virtual async Task<NotificationRecipientDecision> CheckNoAccessAsync(
+        Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+    {
+        var table = recordTable?.Trim().ToLowerInvariant();
+        if (recipientId == Guid.Empty || recordId == Guid.Empty || string.IsNullOrEmpty(table))
+            return NotificationRecipientDecision.Unverified;
+
+        try
+        {
+            var walled = await NoAccessVerdictAsync(recipientId, table, recordId, ct).ConfigureAwait(false);
+            return walled?.Decision ?? NotificationRecipientDecision.Allowed;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return NotificationRecipientDecision.Unverified;
+        }
+    }
+
+    /// <summary>Step 2: the No Access verdict over every governing root, or <see langword="null"/> when no list walls the recipient off.</summary>
+    private async Task<Verdict?> NoAccessVerdictAsync(Guid recipientId, string table, Guid recordId, CancellationToken ct)
+    {
+        var governing = await GoverningRecordsAsync(table, recordId, ct).ConfigureAwait(false);
+        if (governing.Roots is null)
+            return Verdict.Unknown(governing.FaultReason);
+
+        string? unverifiable = null;
+        foreach (var (rootTable, rootId) in governing.Roots)
+        {
+            var wall = await WallAsync(rootTable, rootId, recipientId, ct).ConfigureAwait(false);
+            if (wall.Outcome == SecureShareWallOutcome.Walled)
+                return Verdict.Refused("no_access_entry"); // final: a wall on any root wins over a fault on another
+            if (wall.Outcome == SecureShareWallOutcome.Unverifiable)
+                unverifiable ??= "no_access_unverifiable:" + (wall.Fault ?? "unknown");
+        }
+
+        return unverifiable is not null ? Verdict.Unknown(unverifiable) : null;
     }
 
     /// <summary>
