@@ -18,7 +18,8 @@
       - one controlDescription for that control (the RecordSection parameters, including the layout below);
       - task 206 (EB-D-280): a NEW section tab_billing_section_accruals ("Accruals", label shown, 2 columns) directly after the
         Financials section in the same tab, holding sprk_accruedspend and sprk_accruedreportingdate as two ordinary EDITABLE field
-        controls (standard classid, label from the attribute display name, disabled="false"; fixed section and cell ids, no control uniqueid);
+        controls (standard classid, label from the attribute display name, disabled="false"; fixed section and cell ids, no control uniqueid),
+        plus, in a row of its own after them, one hidden (visible="false"), read-only (disabled="true") modifiedon control (see RELOAD AFTER A SAVE);
       - every Spaarke.SubgridRollup.onLoad handler on the form's events, and its library sprk_subgrid_parent_rollup.js once no
         handler names it.
 
@@ -33,7 +34,8 @@
     values (so Total Incurred Spend, a formula column recomputed on read, changes without a Refresh), and the control never writes it.
     A form placed before RecordSection 1.0.2 has no reloadOnChange in its control description, so it is not "placed": it is rebuilt.
     Import RecordSectionPcf 1.0.2 BEFORE -Apply: the placement names a property that 1.0.1 does not have, so the form designer
-    would not know it. If a form has no control bound to modifiedon the report says so as a note (the form is not changed for it).
+    would not know it. The hidden Modified On cell only makes the form load and refresh modifiedon for the reload trigger: the owned
+    Accruals section always holds one hidden, read-only modifiedon control (a modifiedon control elsewhere on the form is fine).
 
     COLUMN PRE-CHECK. Before anything is written (and in the report), the attributes of sprk_matter and sprk_project are read and every
     column the layout names, plus the two accrual columns, must exist on both. Otherwise the run reports "missing columns:
@@ -174,6 +176,8 @@ $AccrualNames = @($AccrualFields | ForEach-Object { $_.Name })
 # the control re-reads its values after each save (Total Incurred Spend is a formula column, recomputed on read). The control only watches
 # the value; it never writes it.
 $ReloadOnChangeColumn = 'modifiedon'
+# The hidden, read-only modifiedon control of the owned Accruals section: it makes the form (Project has no other one) load and refresh the column the reload trigger reads.
+$ReloadControlId = 'modifiedon_financials_reload'
 $RefreshApiPath = '/api/finance/{entityPath}/{entityId}/recalculate'
 $RefreshEntityPathMap = '{"sprk_matter":"matters","sprk_project":"projects"}'
 
@@ -183,12 +187,14 @@ $ExpectedForms = @(
         BoundField = 'sprk_matternumber'; Subgrids = 'subgrid_invoice,subgrid_budgets'
         CellId = '{bac54d78-ff10-460e-9e2b-168317d437ac}'; ControlUid = '{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}'
         AccrualSectionId = '0dca2ca1-ab2e-4976-85bc-df6a228960b8'
-        AccrualCellIds = @('{f1737d05-6c75-4af9-822b-d85cd5a0b4d0}', '{e9a10065-9ed1-4772-b68e-e970bdfc07e0}') }
+        AccrualCellIds = @('{f1737d05-6c75-4af9-822b-d85cd5a0b4d0}', '{e9a10065-9ed1-4772-b68e-e970bdfc07e0}')
+        ReloadCellId = '{3e828c7e-4fa1-4115-9e9b-2a7cbad70d97}' }
     @{ Table = 'sprk_project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Name = 'Project main form'; Type = 2
         BoundField = 'sprk_projectnumber'; Subgrids = 'Subgrid_invoices,Subgrid_budgets'
         CellId = '{69ce54fd-185d-44f1-911c-09a78436a75c}'; ControlUid = '{b44ea4cf-cc31-42b8-af32-21151aeed414}'
         AccrualSectionId = 'c2dcdec6-543c-411e-9acb-6d6cc35e570c'
-        AccrualCellIds = @('{2ca71fbe-6d00-4ffa-8e2c-2efd3b5d42a1}', '{e97e3690-f639-4f3f-97c7-3600fd988760}') }
+        AccrualCellIds = @('{2ca71fbe-6d00-4ffa-8e2c-2efd3b5d42a1}', '{e97e3690-f639-4f3f-97c7-3600fd988760}')
+        ReloadCellId = '{eb5d3ec5-6c60-4b45-9bdd-e6c53cf4e483}' }
 )
 $Tables = @($ExpectedForms | ForEach-Object { $_.Table })
 
@@ -267,6 +273,13 @@ function Get-AccrualLabel($Spec, $Field) {
     return [string]$label
 }
 
+# The hidden Modified On cell (own row, after the accrual fields, so the visible layout is unchanged): read-only, the Date classid, no uniqueid.
+function Get-ReloadCellXml($Spec) {
+    return "<cell id=`"$($Spec.ReloadCellId)`" locklevel=`"0`" colspan=`"1`" rowspan=`"1`" visible=`"false`">" +
+        '<labels><label description="Modified On" languagecode="1033" /></labels>' +
+        "<control id=`"$ReloadControlId`" classid=`"$DateClassId`" datafieldname=`"$ReloadOnChangeColumn`" disabled=`"true`" /></cell>"
+}
+
 # Task 206 (EB-D-280): the Accruals section, one row of two ordinary EDITABLE field cells (same cell and control shape as the plain field
 # cells of the same forms: standard classid, label from the display name, disabled="false", no uniqueid: plain field controls on these forms carry none, and Dataverse may drop one on save). The section and cell ids are fixed (deterministic rebuild).
 function Get-AccrualSectionXml($Spec) {
@@ -280,7 +293,7 @@ function Get-AccrualSectionXml($Spec) {
     }
     return "<section name=`"$AccrualSectionName`" id=`"$($Spec.AccrualSectionId)`" IsUserDefined=`"0`" locklevel=`"0`" showlabel=`"true`" showbar=`"false`" layout=`"varwidth`" celllabelalignment=`"Left`" celllabelposition=`"Top`" columns=`"2`" labelwidth=`"115`">" +
         '<labels><label description="Accruals" languagecode="1033" /></labels>' +
-        "<rows><row>$cells</row></rows></section>"
+        "<rows><row>$cells</row><row>$(Get-ReloadCellXml $Spec)</row></rows></section>"
 }
 
 # Every column the layout names, plus the two accrual columns (what -Apply needs on both tables).
@@ -360,7 +373,8 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     foreach ($as in $accSecs) {
         if ($as.SelectSingleNode('.//Handler')) { $problems.Add("section $AccrualSectionName carries event handlers: edit it by hand") }
         foreach ($c in @($as.SelectNodes('.//control'))) {
-            if ($c.GetAttribute('datafieldname') -notin $AccrualNames) { $problems.Add("section $AccrualSectionName holds control '$($c.GetAttribute('id'))' ($($c.GetAttribute('datafieldname'))), which is not an accrual field: edit it by hand") }
+            $isReload = ($c.GetAttribute('datafieldname') -eq $ReloadOnChangeColumn) -and ($c.GetAttribute('id') -eq $ReloadControlId)
+            if ($c.GetAttribute('datafieldname') -notin $AccrualNames -and -not $isReload) { $problems.Add("section $AccrualSectionName holds control '$($c.GetAttribute('id'))' ($($c.GetAttribute('datafieldname'))), which is not an accrual field: edit it by hand") }
         }
     }
     foreach ($name in $AccrualNames) {
@@ -391,7 +405,7 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
         ((ConvertTo-CanonicalXml $accSecs[0].OuterXml) -ceq (ConvertTo-CanonicalXml $newAcc.OuterXml))
     foreach ($as in $accSecs) { [void]$as.ParentNode.RemoveChild($as) }
     [void]$sec.ParentNode.InsertAfter($newAcc, $sec)
-    if (-not $accSame) { $changes.Add("build section $AccrualSectionName (Accrued Spend, Accrued Reporting Date: editable) directly after $SectionName") }
+    if (-not $accSame) { $changes.Add("build section $AccrualSectionName (Accrued Spend, Accrued Reporting Date: editable; hidden Modified On for the reload) directly after $SectionName") }
 
     foreach ($h in @($doc.SelectNodes("/form/events/event/Handlers/Handler[@functionName='$RollupFunction']"))) {
         [void]$h.ParentNode.RemoveChild($h); $changes.Add("remove form handler $RollupFunction ($($h.GetAttribute('handlerUniqueId')))")
@@ -403,18 +417,11 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     }
     $xml = $doc.OuterXml
 
-    # The reloadOnChange column is read from the form's own data: say so when the form has no control bound to it (informational; the form
-    # is not changed for it, and it never blocks a run).
-    $notes = [System.Collections.Generic.List[string]]::new()
-    if (@($doc.SelectNodes("//control[@datafieldname='$ReloadOnChangeColumn']")).Count -eq 0) {
-        $notes.Add("the form has no control bound to $ReloadOnChangeColumn; the Financials section may not reload after a save until the column is on the form (add it by hand, hidden if need be)")
-    }
-
     # Nothing outside the owned parts may differ (refuse on any difference: a script bug or a shape this script does not know).
     if (-not (Test-OnlyOwnedPartsChanged $FormXml $xml $Spec)) { $problems.Add('the edit would change the form outside the Financials section, the Accruals section, the control description and the roll-up handlers') }
 
     if ((ConvertTo-CanonicalXml $FormXml) -cne (ConvertTo-CanonicalXml $xml)) { $changes.Insert(0, 'place the Financials section control') }
-    return [pscustomobject]@{ Xml = $xml; Changes = $changes.ToArray(); Problems = $problems.ToArray(); Notes = $notes.ToArray() }
+    return [pscustomobject]@{ Xml = $xml; Changes = $changes.ToArray(); Problems = $problems.ToArray() }
 }
 
 # True when the text is already the target shape (rebuilding it changes nothing).
@@ -464,7 +471,7 @@ function Get-State($Columns = $null) {
         if ($rows.Count -ne 1) { [pscustomobject]@{ Spec = $e; Found = $false; Placed = $false; NewXml = $null; Changes = @(); Problems = @("form '$($e.Name)' ($($e.Id), type $($e.Type)) was not found") }; continue }
         $res = ConvertTo-FormWithFinancialsSection $rows[0].formxml $e
         [pscustomobject]@{
-            Spec = $e; Found = $true; OldXml = $rows[0].formxml; NewXml = $res.Xml; Changes = $res.Changes; Problems = $res.Problems; Notes = @($res.Notes)
+            Spec = $e; Found = $true; OldXml = $rows[0].formxml; NewXml = $res.Xml; Changes = $res.Changes; Problems = $res.Problems
             Placed = (@($res.Problems).Count -eq 0) -and ((ConvertTo-CanonicalXml $rows[0].formxml) -ceq (ConvertTo-CanonicalXml $res.Xml))
         }
     }
@@ -478,7 +485,6 @@ function Write-State($State) {
         Write-Host "$($s.Table) '$($s.Name)' ($($s.Id)): $status" -ForegroundColor $(if (-not $f.Found) { 'Red' } elseif ($f.Placed) { 'Yellow' } else { 'Cyan' })
         if ($f.Found -and -not $f.Placed) { foreach ($c in @($f.Changes)) { Write-Host "    $c" } }
         foreach ($p in @($f.Problems)) { Write-Host "    problem: $p" -ForegroundColor Red }
-        foreach ($n in @($f.Notes)) { Write-Host "    note: $n" -ForegroundColor Yellow }
     }
 }
 
@@ -664,7 +670,7 @@ function Invoke-Placement([bool]$ApplyRequested, [bool]$VerifyRequested, [bool]$
             if ($ApplyRequested) { Start-Sleep -Seconds 5 } else { break }
         }
         if ($problems.Count -gt 0) { throw "Verification failed: $($problems -join '; ')" }
-        Write-Host '  both published forms show the Financials section control (layout) and the Accruals section; the roll-up handlers are gone' -ForegroundColor Green
+        Write-Host '  both published forms show the Financials section control (layout) and the Accruals section (with the hidden Modified On cell); the roll-up handlers are gone' -ForegroundColor Green
     }
 }
 

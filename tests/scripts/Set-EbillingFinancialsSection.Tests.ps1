@@ -22,9 +22,9 @@ BeforeAll {
     if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
 
     $wantedVariables = 'DevHost', 'SectionName', 'ControlName', 'TextClassId', 'PcfClassId', 'FinanceFields', 'RollupFunction', 'RollupLibrary', 'LayoutJson',
-        'RefreshApiPath', 'RefreshEntityPathMap', 'ReloadOnChangeColumn', 'ExpectedForms', 'Tables', 'AccrualSectionName', 'MoneyClassId', 'DateClassId', 'AccrualFields', 'AccrualNames'
+        'RefreshApiPath', 'RefreshEntityPathMap', 'ReloadOnChangeColumn', 'ExpectedForms', 'Tables', 'AccrualSectionName', 'MoneyClassId', 'DateClassId', 'AccrualFields', 'AccrualNames', 'ReloadControlId'
     $wantedFunctions = 'Get-PreflightRefusals', 'Set-SortedAttribute', 'ConvertTo-CanonicalXml', 'Get-ControlId', 'Get-ParameterXml', 'Get-ControlDescriptionXml', 'Get-RowsXml',
-        'Get-AccrualLabel', 'Get-AccrualSectionXml', 'Get-RequiredColumns', 'Import-Fragment', 'Remove-OwnedParts', 'Test-OnlyOwnedPartsChanged', 'ConvertTo-FormWithFinancialsSection', 'Test-Placed',
+        'Get-AccrualLabel', 'Get-ReloadCellXml', 'Get-AccrualSectionXml', 'Get-RequiredColumns', 'Import-Fragment', 'Remove-OwnedParts', 'Test-OnlyOwnedPartsChanged', 'ConvertTo-FormWithFinancialsSection', 'Test-Placed',
         'Read-Dv', 'ConvertTo-FormId', 'Get-ColumnReport', 'Write-ColumnReport', 'Get-State', 'Write-State', 'Get-PublishContext',
         'Get-CollateralItemId', 'Get-PendingReport', 'Write-PendingReport', 'Test-AllPlaced', 'Get-ApplyBlockers', 'Get-VerifyProblems',
         'Save-Backup', 'Edit-Forms', 'Publish-Tables', 'Invoke-Placement', 'Get-ErrorTrailer'
@@ -172,6 +172,14 @@ BeforeAll {
         foreach ($n in @($doc.SelectNodes('//reloadOnChange'))) { [void]$n.ParentNode.RemoveChild($n) }
         return $doc.OuterXml
     }
+    # The shape the second task 206 commit left: current layout, reloadOnChange and the Accruals section, but no hidden Modified On cell.
+    function New-NoHiddenShape([string]$PlacedXml) {
+        $doc = [xml]$PlacedXml
+        foreach ($c in @($doc.SelectNodes("//section[@name='tab_billing_section_accruals']//cell[control/@datafieldname='modifiedon']"))) { [void]$c.ParentNode.ParentNode.RemoveChild($c.ParentNode) }
+        return $doc.OuterXml
+    }
+    $script:MatterNoHidden = New-NoHiddenShape $script:MatterPlaced
+    $script:ProjectNoHidden = New-NoHiddenShape $script:ProjectPlaced
     $script:MatterNoReload = New-NoReloadShape $script:MatterPlaced
     $script:ProjectNoReload = New-NoReloadShape $script:ProjectPlaced
     $script:MatterOld = New-OldShape $script:MatterPlaced
@@ -304,26 +312,59 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
         }
     }
 
-    It 'notes (never blocks) a form that has no control bound to modifiedon, and says nothing when the form has one' {
-        $without = ConvertTo-FormWithFinancialsSection $script:MatterXml $script:MatterSpec
-        $without.Problems | Should -BeNullOrEmpty
-        @($without.Notes).Count | Should -Be 1
-        $without.Notes[0] | Should -Match 'no control bound to modifiedon'
+    It 'both forms get one hidden, read-only Modified On cell in its own row after the accrual fields (fixed ids, the Date classid, no uniqueid)' {
+        foreach ($c in @(@($script:MatterPlaced, $script:MatterSpec), @($script:ProjectPlaced, $script:ProjectSpec))) {
+            $doc = [xml]$c[0]; $spec = $c[1]
+            $acc = $doc.SelectSingleNode("//section[@name='tab_billing_section_accruals']")
+            $hidden = @($acc.SelectNodes("rows/row[2]/cell"))
+            $hidden.Count | Should -Be 1
+            @($acc.SelectNodes("//control[@datafieldname='modifiedon']") | Where-Object { $_.SelectSingleNode("ancestor::section[@name='tab_billing_section_accruals']") }).Count | Should -Be 1
+            $hidden[0].GetAttribute('id') | Should -Be $spec.ReloadCellId
+            $hidden[0].GetAttribute('visible') | Should -Be 'false'
+            $ctl = $hidden[0].SelectSingleNode('control')
+            $ctl.GetAttribute('id') | Should -Be 'modifiedon_financials_reload'
+            $ctl.GetAttribute('datafieldname') | Should -Be 'modifiedon'
+            $ctl.GetAttribute('disabled') | Should -Be 'true'
+            $ctl.GetAttribute('classid') | Should -Be '{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}'
+            $ctl.HasAttribute('uniqueid') | Should -BeFalse
+            # The visible cells are the same two accrual cells, in the same row; no other cell is hidden.
+            @($acc.SelectNodes('rows/row[1]/cell') | ForEach-Object { $_.HasAttribute('visible') }) | Should -Be @($false, $false)
+            @($acc.SelectNodes('.//cell[@visible="false"]')).Count | Should -Be 1
+        }
+    }
+
+    It 'a modifiedon control elsewhere on the form (the Matter header_modifiedon) is not a refusal; the owned hidden cell is still built and the form is idempotent' {
         $doc = [xml]$script:MatterXml
         $hdr = $doc.CreateElement('control'); $hdr.SetAttribute('id', 'header_modifiedon'); $hdr.SetAttribute('datafieldname', 'modifiedon')
         [void]$doc.SelectSingleNode("//section[@name='invoices']/rows/row").AppendChild($hdr)
-        $with = ConvertTo-FormWithFinancialsSection $doc.OuterXml $script:MatterSpec
-        $with.Problems | Should -BeNullOrEmpty
-        @($with.Notes) | Should -BeNullOrEmpty
-        # The note does not change the form: the text is the same either way (apart from the header control the test added).
-        (Test-Placed $with.Xml $script:MatterSpec) | Should -BeTrue
+        $r = ConvertTo-FormWithFinancialsSection $doc.OuterXml $script:MatterSpec
+        $r.Problems | Should -BeNullOrEmpty
+        $d = [xml]$r.Xml
+        $d.SelectNodes("//control[@datafieldname='modifiedon']").Count | Should -Be 2
+        $d.SelectNodes("//section[@name='invoices']//control[@id='header_modifiedon']").Count | Should -Be 1
+        $d.SelectNodes("//section[@name='tab_billing_section_accruals']//control[@id='modifiedon_financials_reload']").Count | Should -Be 1
+        Test-Placed $r.Xml $script:MatterSpec | Should -BeTrue
+        $again = ConvertTo-FormWithFinancialsSection $r.Xml $script:MatterSpec
+        @($again.Changes) | Should -BeNullOrEmpty
+        $again.Xml | Should -BeExactly $r.Xml
     }
 
+    It 'a form placed by the second task 206 commit (Accruals section without the hidden Modified On cell) is not placed and is rebuilt; the rebuild is idempotent' {
+        foreach ($c in @(@($script:MatterNoHidden, $script:MatterSpec, $script:MatterPlaced), @($script:ProjectNoHidden, $script:ProjectSpec, $script:ProjectPlaced))) {
+            Test-Placed $c[0] $c[1] | Should -BeFalse
+            $r = ConvertTo-FormWithFinancialsSection $c[0] $c[1]
+            $r.Problems | Should -BeNullOrEmpty
+            @($r.Changes) | Should -Be @('place the Financials section control', 'build section tab_billing_section_accruals (Accrued Spend, Accrued Reporting Date: editable; hidden Modified On for the reload) directly after tab_billing_section_financials')
+            (ConvertTo-CanonicalXml $r.Xml) | Should -BeExactly (ConvertTo-CanonicalXml $c[2])
+            Test-Placed $r.Xml $c[1] | Should -BeTrue
+            @((ConvertTo-FormWithFinancialsSection $r.Xml $c[1]).Changes) | Should -BeNullOrEmpty
+        }
+    }
     It 'a form with the new layout but no Accruals section builds only the section (the layout is left alone)' {
         $doc = [xml]$script:MatterPlaced
         foreach ($s in @($doc.SelectNodes("//section[@name='tab_billing_section_accruals']"))) { [void]$s.ParentNode.RemoveChild($s) }
         $r = ConvertTo-FormWithFinancialsSection $doc.OuterXml $script:MatterSpec
-        @($r.Changes) | Should -Be @('place the Financials section control', 'build section tab_billing_section_accruals (Accrued Spend, Accrued Reporting Date: editable) directly after tab_billing_section_financials')
+        @($r.Changes) | Should -Be @('place the Financials section control', 'build section tab_billing_section_accruals (Accrued Spend, Accrued Reporting Date: editable; hidden Modified On for the reload) directly after tab_billing_section_financials')
     }
 
     It 'the Accruals section is built directly after the Financials section, with both fields as editable controls and fixed ids' {
@@ -339,10 +380,11 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
             $acc.GetAttribute('showlabel') | Should -Be 'true'
             $acc.GetAttribute('columns') | Should -Be '2'
             $acc.SelectSingleNode('labels/label').GetAttribute('description') | Should -Be 'Accruals'
-            $cells = @($acc.SelectNodes('rows/row/cell'))
+            $acc.SelectNodes('rows/row').Count | Should -Be 2 -Because 'the visible row of two accrual fields, then the hidden cell in a row of its own'
+            $cells = @($acc.SelectNodes('rows/row[1]/cell'))
             $cells.Count | Should -Be 2
             @($cells | ForEach-Object { $_.GetAttribute('id') }) | Should -Be $spec.AccrualCellIds
-            $ctls = @($acc.SelectNodes('.//control'))
+            $ctls = @($acc.SelectNodes('rows/row[1]//control'))
             @($ctls | ForEach-Object { $_.GetAttribute('datafieldname') }) | Should -Be @('sprk_accruedspend', 'sprk_accruedreportingdate')
             # Plain field controls carry no uniqueid on these forms (Dataverse may drop one on save): the cell ids are the fixed ids.
             @($ctls | ForEach-Object { $_.HasAttribute('uniqueid') }) | Should -Be @($false, $false)
@@ -350,6 +392,7 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
             @($ctls | ForEach-Object { $_.GetAttribute('classid') }) | Should -Be @('{533B9E00-756B-4312-95A0-DC888637AC78}', '{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}')
             @($cells | ForEach-Object { $_.SelectSingleNode('labels/label').GetAttribute('description') }) | Should -Be @('Accrued Spend', 'Accrued Reporting Date')
             # No control description: they are ordinary field controls, and the Financials section holds none of them.
+            $acc.SelectNodes('.//controlDescription').Count | Should -Be 0
             $doc.SelectNodes('//controlDescription').Count | Should -Be 2 -Because 'only the RecordSection control and the fixture header control have one'
             $fin.SelectNodes(".//control[@datafieldname='sprk_accruedspend' or @datafieldname='sprk_accruedreportingdate']").Count | Should -Be 0
         }
@@ -359,7 +402,7 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
         $spec = $script:MatterSpec.Clone(); $spec.AccrualLabels = @{ sprk_accruedspend = 'Accrued & Unbilled'; sprk_accruedreportingdate = 'Reported On' }
         $r = ConvertTo-FormWithFinancialsSection $script:MatterPlaced $spec
         $r.Changes | Should -Not -BeNullOrEmpty
-        @(([xml]$r.Xml).SelectNodes("//section[@name='tab_billing_section_accruals']//label[@languagecode='1033']") | Select-Object -Skip 1 | ForEach-Object { $_.GetAttribute('description') }) | Should -Be @('Accrued & Unbilled', 'Reported On')
+        @(([xml]$r.Xml).SelectNodes("//section[@name='tab_billing_section_accruals']/rows/row[1]//label[@languagecode='1033']") | ForEach-Object { $_.GetAttribute('description') }) | Should -Be @('Accrued & Unbilled', 'Reported On')
     }
 
     It 'Matter: both SubgridRollup handlers and their library go; the other handlers, libraries and control descriptions stay' {
@@ -465,6 +508,8 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
     It 'refuses a section named tab_billing_section_accruals that holds anything else, or event handlers, or exists twice' {
         $foreign = $script:MatterPlaced -replace '(<section name="tab_billing_section_accruals"[^>]*>.*?<row>)', "`$1$(New-Cell 'sprk_other')"
         (ConvertTo-FormWithFinancialsSection $foreign $script:MatterSpec).Problems -join ';' | Should -Match "section tab_billing_section_accruals holds control 'sprk_other' \(sprk_other\), which is not an accrual field"
+        $otherModified = $script:MatterPlaced -replace '(<section name="tab_billing_section_accruals"[^>]*>.*?<row>)', '$1<cell id="{m}"><control id="modifiedon" datafieldname="modifiedon" /></cell>'
+        (ConvertTo-FormWithFinancialsSection $otherModified $script:MatterSpec).Problems -join ';' | Should -Match "section tab_billing_section_accruals holds control 'modifiedon' \(modifiedon\), which is not an accrual field"
         $noField = $script:MatterPlaced -replace '(<section name="tab_billing_section_accruals"[^>]*>.*?<row>)', '$1<cell id="{s}"><control id="sg" classid="{E7A81278-8635-4D9E-8D4D-59480B391C5B}" /></cell>'
         (ConvertTo-FormWithFinancialsSection $noField $script:MatterSpec).Problems -join ';' | Should -Match 'not an accrual field'
         $withHandler = $script:MatterPlaced -replace '(<section name="tab_billing_section_accruals"[^>]*>.*?<row>)', '$1<cell id="{h}"><events><event name="onchange"><Handlers><Handler functionName="f" libraryName="l" /></Handlers></event></events></cell>'
@@ -550,7 +595,7 @@ Describe 'the default mode (T2): read-only' {
         $out | Should -Match 'columns: all 14 layout and accrual columns exist on sprk_matter, sprk_project'
         $out | Should -Match 'VERDICT: READY'
         $out | Should -Match 'update the Financials control description \(layout, parameters\)'
-        $out | Should -Match 'note: the form has no control bound to modifiedon'
+        $out | Should -Not -Match 'note:'
         $out | Should -Match 'build section tab_billing_section_accruals'
         $script:Dev.Writes.Count | Should -Be 0
     }
@@ -589,6 +634,8 @@ Describe '-Verify (T3)' {
     It 'fails for forms in the task 200 / 204 shape (the layout and the Accruals section are checked), and for a missing column' {
         $script:Dev = New-Dev $script:MatterOld $script:ProjectPlaced
         { Invoke-Run $false $true } | Should -Throw '*Verification failed*Matter main form*not in the target shape*Accruals*'
+        $script:Dev = New-Dev $script:MatterPlaced $script:ProjectNoHidden
+        { Invoke-Run $false $true } | Should -Throw '*Verification failed*Project main form*not in the target shape*hidden Modified On*'
         $script:Dev = New-Dev $script:MatterPlaced $script:ProjectPlaced
         $script:Dev.MissingColumns = @('sprk_matter.sprk_pendinginvoicecount')
         { Invoke-Run $false $true } | Should -Throw '*Verification failed*missing columns: sprk_matter.sprk_pendinginvoicecount*'
