@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reschedule Event</title>
+    <script>
+        // Theme: the stored Spaarke choice only ('dark' = dark, anything else light).
+        try {
+            if (localStorage.getItem('spaarke-theme') === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        } catch (e) { /* storage unavailable: light */ }
+    </script>
+    <style>
+        :root {
+            color-scheme: light;
+            --primary: #0078d4;
+            --primary-hover: #106ebe;
+            --text-primary: #323130;
+            --text-secondary: #605e5c;
+            --border: #8a8886;
+            --background: #ffffff;
+            --input-border: #8a8886;
+            --input-border-focus: #0078d4;
+            --warning: #ffb900;
+        }
+
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --text-primary: #f3f2f1;
+            --text-secondary: #a19f9d;
+            --background: #1b1a19;
+            --border: #484644;
+            --input-border: #605e5c;
+        }
+
+        * {
+            box-sizing: border-box;
+            font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            padding: 20px;
+            background: var(--background);
+            color: var(--text-primary);
+            font-size: 14px;
+            line-height: 1.5;
+        }
+
+        .dialog-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .dialog-header svg {
+            width: 24px;
+            height: 24px;
+            color: var(--primary);
+        }
+
+        .dialog-header h2 {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        .event-info {
+            background: rgba(0, 120, 212, 0.05);
+            border-radius: 4px;
+            padding: 12px;
+            margin-bottom: 20px;
+        }
+
+        .event-info-row {
+            display: flex;
+            gap: 24px;
+        }
+
+        .event-info-item {
+            flex: 1;
+        }
+
+        .event-info label {
+            display: block;
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-bottom: 4px;
+        }
+
+        .event-info .value {
+            font-weight: 600;
+        }
+
+        .form-group {
+            margin-bottom: 16px;
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 14px;
+            font-weight: 500;
+            margin-bottom: 6px;
+        }
+
+        .form-group label .required {
+            color: #a4262c;
+        }
+
+        .form-group input,
+        .form-group textarea {
+            width: 100%;
+            padding: 8px 12px;
+            font-size: 14px;
+            border: 1px solid var(--input-border);
+            border-radius: 4px;
+            background: var(--background);
+            color: var(--text-primary);
+            transition: border-color 0.15s;
+        }
+
+        .form-group input:focus,
+        .form-group textarea:focus {
+            outline: none;
+            border-color: var(--input-border-focus);
+        }
+
+        .form-group textarea {
+            resize: vertical;
+            min-height: 80px;
+        }
+
+        .form-group .hint {
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-top: 4px;
+        }
+
+        .date-diff {
+            display: inline-block;
+            margin-left: 8px;
+            padding: 2px 8px;
+            font-size: 12px;
+            border-radius: 12px;
+            background: rgba(255, 185, 0, 0.2);
+            color: #8a6914;
+        }
+
+        .button-group {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            margin-top: 24px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border);
+        }
+
+        button {
+            padding: 8px 20px;
+            font-size: 14px;
+            font-weight: 500;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+
+        .btn-primary {
+            background: var(--primary);
+            color: white;
+            border: 1px solid var(--primary);
+        }
+
+        .btn-primary:hover {
+            background: var(--primary-hover);
+            border-color: var(--primary-hover);
+        }
+
+        .btn-secondary {
+            background: transparent;
+            color: var(--text-primary);
+            border: 1px solid var(--border);
+        }
+
+        .btn-secondary:hover {
+            background: rgba(0, 0, 0, 0.05);
+        }
+
+        .dialog-note {
+            color: var(--text-secondary);
+            margin: 0 0 8px;
+        }
+
+        .dialog-error {
+            color: #a4262c;
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        :root[data-theme="dark"] .dialog-error {
+            color: #f1707b;
+        }
+
+        .dialog-done {
+            display: none;
+            padding: 24px 0;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div id="content">
+        <div class="dialog-header">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <h2>Reschedule Event</h2>
+        </div>
+
+        <div class="event-info">
+            <div class="event-info-row">
+                <div class="event-info-item">
+                    <label>Event</label>
+                    <div class="value" id="eventName">Loading...</div>
+                </div>
+                <div class="event-info-item">
+                    <label>Current Due Date</label>
+                    <div class="value" id="currentDueDate">Not set</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- PATCH /api/v1/events/{id}/due-assignee takes the due date only (no reason), so no reason is asked for. -->
+        <div class="form-group">
+            <label for="newDueDate">New Due Date <span class="required">*</span></label>
+            <input type="date" id="newDueDate" required>
+            <span class="date-diff" id="dateDiff" style="display: none;"></span>
+            <div class="hint">Select the new due date for this event</div>
+            <div class="dialog-error" id="dateError" role="alert"></div>
+        </div>
+
+        <div class="button-group">
+            <button type="button" class="btn-secondary" id="cancelBtn">Cancel</button>
+            <button type="button" class="btn-primary" id="rescheduleBtn">Reschedule</button>
+        </div>
+    </div>
+
+    <div id="done" class="dialog-done">
+        <p id="doneText"></p>
+    </div>
+
+    <script>
+        (function() {
+            // The dialog contract (sprk_event_ribbon_commands.js, Spaarke.Event._openDialog): navigateTo passes JSON in the
+            // `data` query parameter, with a one-time `resultKey`. On confirm the result is written to sessionStorage under
+            // that key (same origin and tab as the command, so it crosses the UCI iframes) BEFORE the dialog closes; the
+            // command reads it when navigateTo resolves. Cancel and Escape write nothing. No postMessage, no window.parent
+            // callback.
+            var data = {};
+            try {
+                data = JSON.parse(new URLSearchParams(window.location.search).get('data') || '{}') || {};
+            } catch (e) {
+                data = {};
+            }
+            var finished = false;
+
+            function finish(result) {
+                if (finished) return;
+                finished = true;
+                if (result && data.resultKey) {
+                    try {
+                        window.sessionStorage.setItem(data.resultKey, JSON.stringify(result));
+                    } catch (e) { /* storage unavailable: the command sees no result and changes nothing */ }
+                }
+                closeDialog(!!result);
+            }
+
+            // Close from inside: click the platform's dialog close button in a same-origin parent frame (the approach of
+            // the shared xrmNavigationServiceAdapter.closeDialog). If none is found, the result is already stored, so the
+            // dialog says so and the user closes it; the command acts when it closes.
+            function closeDialog(confirmed) {
+                var frames = [window, window.parent, window.top];
+                for (var i = 0; i < frames.length; i++) {
+                    try {
+                        var doc = frames[i] && frames[i].document;
+                        var button = doc && (doc.querySelector('[data-id="dialogCloseIconButton"]') ||
+                            doc.querySelector('.ms-Dialog-button--close'));
+                        if (button) {
+                            button.click();
+                            return;
+                        }
+                    } catch (e) { /* not reachable: try the next frame */ }
+                }
+                document.getElementById('content').style.display = 'none';
+                document.getElementById('done').style.display = 'block';
+                document.getElementById('doneText').textContent = confirmed
+                    ? 'Done. Close this dialog to apply the change.'
+                    : 'Nothing was changed. Close this dialog.';
+            }
+
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') {
+                    finish(null);
+                }
+            });
+
+            document.getElementById('cancelBtn').addEventListener('click', function() {
+                finish(null);
+            });
+            // Task 098: the event date columns are Date Only ("YYYY-MM-DD"). Local equivalents of @spaarke/ui-components
+            // dateLocal (a dialog web resource cannot import it): the browser's LOCAL calendar day, never the UTC one.
+            function toDateOnly(date) {
+                var m = String(date.getMonth() + 1);
+                var d = String(date.getDate());
+                return date.getFullYear() + '-' + (m.length < 2 ? '0' + m : m) + '-' + (d.length < 2 ? '0' + d : d);
+            }
+            function parseDateOnly(value) {
+                if (!value) return null;
+                var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim());
+                var date = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
+                return isNaN(date.getTime()) ? null : date;
+            }
+
+            var originalDueDate = parseDateOnly(data.dueDate);
+
+            document.getElementById('eventName').textContent = data.eventName || 'Unknown Event';
+            if (originalDueDate) {
+                document.getElementById('currentDueDate').textContent = originalDueDate.toLocaleDateString();
+                document.getElementById('newDueDate').value = toDateOnly(originalDueDate);
+            }
+
+            var newDueDateInput = document.getElementById('newDueDate');
+            var dateDiffSpan = document.getElementById('dateDiff');
+
+            newDueDateInput.addEventListener('change', function() {
+                document.getElementById('dateError').textContent = '';
+                if (originalDueDate && this.value) {
+                    var newDate = parseDateOnly(this.value);
+                    var diffDays = newDate ? Math.round((newDate - originalDueDate) / (1000 * 60 * 60 * 24)) : 0;
+
+                    if (diffDays !== 0) {
+                        var direction = diffDays > 0 ? '+' : '';
+                        var dayWord = Math.abs(diffDays) === 1 ? 'day' : 'days';
+                        dateDiffSpan.textContent = direction + diffDays + ' ' + dayWord;
+                        dateDiffSpan.style.display = 'inline-block';
+                        dateDiffSpan.style.background = diffDays > 0 ? 'rgba(255, 185, 0, 0.2)' : 'rgba(16, 124, 16, 0.2)';
+                        dateDiffSpan.style.color = diffDays > 0 ? '#8a6914' : '#0b6a0b';
+                    } else {
+                        dateDiffSpan.style.display = 'none';
+                    }
+                }
+            });
+
+            document.getElementById('rescheduleBtn').addEventListener('click', function() {
+                var newDueDate = newDueDateInput.value;
+                if (!newDueDate || !parseDateOnly(newDueDate)) {
+                    document.getElementById('dateError').textContent = 'Please select a new due date.';
+                    return;
+                }
+                finish({ confirmed: true, dueDate: newDueDate });
+            });
+        })();
+    </script>
+</body>
+</html>

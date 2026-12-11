@@ -423,6 +423,9 @@
       <RootComponent type="61" schemaName="sprk_documentuploadwizard" behavior="0" />
       <RootComponent type="61" schemaName="sprk_emailactions.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_emailpage" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_event_complete_dialog.html" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_event_reassign_dialog.html" behavior="0" />
+      <RootComponent type="61" schemaName="sprk_event_reschedule_dialog.html" behavior="0" />
       <RootComponent type="61" schemaName="sprk_event_ribbon_commands.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_event_sidepane_form.js" behavior="0" />
       <RootComponent type="61" schemaName="sprk_eventdetailsidepane.html" behavior="0" />
