@@ -89,7 +89,6 @@ spaarke/
 |---------|---------|
 | `AIMetadataExtractor/` | AI-powered document metadata extraction |
 | `SpeFileViewer/` | Document preview and Office Online editing |
-| `ThemeEnforcer/` | Dark mode theme enforcement |
 | `UniversalDatasetGrid/` | Generic dataset grid control |
 | `UniversalQuickCreate/` | Form-embedded document upload (legacy; see DocumentUploadWizard Code Page) |
 
