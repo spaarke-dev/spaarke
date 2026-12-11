@@ -377,6 +377,15 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
+## AR. Financials layout, accruals and reload on save (task 206, PR #4122): LIVE on dev 2026-12-11 22:30Z. READY TO TEST
+Hard-refresh the browser first (Ctrl+Shift+R).
+- [ ] Open a matter (MAT-000113 has pending invoices). The Financials section shows, in order: Total Spend to Date, Pending Spend, Pending Invoice Count, Accrued Spend, Total Incurred Spend, then the budget fields and the timeline. The footer shows 1.0.3.
+- [ ] Directly below it, an "Accruals" section holds Accrued Spend and Accrued Reporting Date, both editable.
+- [ ] Type an Accrued Spend amount and a date, then save. Total Incurred Spend goes up by that amount WITHOUT clicking Refresh. If it only changes after Refresh, tell Claude: the control's stored definition on dev is stuck at 1.0.1 (see ISS-073), so the reload may not reach the form.
+- [ ] Do the same on a project (PRJ-000046).
+- [ ] Afterwards, clear or lower the accrual you typed, or the test amount stays in the total.
+- Pending Invoice Count is empty on most records until an invoice changes or Recalculate runs (no nightly roll-up).
+
 ## AQ. New columns on dev (2026-12-10, created by Claude on your go): DONE, nothing to test yet
 - `sprk_pendinginvoicecount` "Pending Invoice Count" (whole number) on Matter and Project, by `scripts/ebilling/Deploy-EbillingPendingInvoiceCountSchema.ps1`. Empty until the task 205 BFF (PR #4045) is on dev.
 - `sprk_totalincurredspend` "Total Incurred Spend" (formula, decimal, 2 places) on Matter and Project, made in the maker portal inside Spaarke Master: `Decimal('Total Spend to Date') + Decimal('Pending Spend') + Decimal('Accrued Spend')`. Read-back: MAT-000113 shows 48,450.83 (77.25 + 48,373.58, blank accrual counted as 0); PRJ-000046 shows 77.25.

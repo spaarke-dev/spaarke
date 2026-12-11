@@ -3439,3 +3439,43 @@ The only fully correct fix is DateOnly behavior on the column.
 **Related**: EB-D-281, task 208, PR #4054
 
 ---
+
+### ISS-073 — Dev PCF imports update the bundle but not the stored control definition
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | now |
+| **Filed** | 2026-12-11 |
+| **Source** | ebilling-r1 task 206 dev import of RecordSectionPcf 1.0.2 and 1.0.3 |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4169 |
+
+**Description**
+
+The import job reports `customControl ... result="success"`, the solution version moves up and the bundle.js web resource is rewritten, but the `customcontrols` row stays at the old version. Its `manifest`, `clientjson`, `version`, `modifiedon` and Active layer are all unchanged.
+
+What happened:
+- `sprk_Spaarke.Records.RecordSection` stays at 1.0.1 (2026-12-10 13:58) after three imports on 2026-12-11: 1.0.2 twice, then 1.0.3, all via `scripts/Import-SolutionScoped.ps1`.
+- The same unmodified import method updated the row on 2026-12-10.
+- A read-only research pass found VisualHost 1.4.46 in the same state: solution 1.4.46, row 1.4.45.
+- The lead, at medium-low confidence: the dev org's serviceability build moved from 9.2.26114.00156 to .00157 between 2026-12-10 21:49Z and 2026-12-11 06:43Z, and every PCF import seen since leaves the row stale.
+
+Failure: a version that adds or changes a manifest property does not take effect. RecordSection's new optional property `reloadOnChange` (task 206, reload after save) may never reach the forms, while the new code runs. Every other PCF that changes its manifest on dev is affected the same way.
+
+**Entry-points**
+
+- Check the row: in PowerShell, `GET /api/data/v9.2/customcontrols?$select=version,modifiedon&$filter=name eq 'sprk_Spaarke.Records.RecordSection'`, with the `Consistency: Strong` header.
+- The import job data: `GET importjobs?$filter=solutionname eq 'RecordSectionPcf'&$orderby=createdon desc`. Look at the customControl result and `targetCrmServerServiceabilityVersion`.
+- The research notes are in `.claude/agent-memory/researcher/pcf-import-customcontrol-row-stale-2026-12-11.md`, if it was written.
+
+**Suggested fix**
+
+1. Import the same zip through the maker portal (Solutions > Import) and re-read the row.
+2. If the row is still stale, open a Microsoft support ticket with the import job ids and the org build.
+3. Do not PATCH or delete the customcontrol row, and do not run PublishAll.
+
+**Estimated effort**: unknown (platform side)
+**Blockers**: none
+**Related**: task 206, PR #4122, `.claude/skills/pcf-deploy/SKILL.md` (stale published bundle note ~line 425)
+
+---
