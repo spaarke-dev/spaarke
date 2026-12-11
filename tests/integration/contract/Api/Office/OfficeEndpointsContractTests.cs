@@ -2231,6 +2231,20 @@ public sealed class OfficeVersionSaveWorld
 
             return result;
         }
+        if (string.Equals(query.EntityName, "sprk_communicationattachment", StringComparison.Ordinal)
+            && query.Criteria.Conditions.FirstOrDefault(c =>
+                c.AttributeName == "sprk_graphitemid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal)
+                is { Values: [string referencedItemId] })
+        {
+            // Task 162: the upload-removal reference check on attachment rows.
+            lock (_gate)
+                AttachmentReferenceQueries.Add(referencedItemId);
+            if (FailAttachmentReferenceLookup)
+                throw new InvalidOperationException("Test: the sprk_communicationattachment item-reference lookup failed.");
+            if (AttachmentRowsReferenceEveryItem)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("sprk_communicationattachment", Guid.NewGuid()));
+            return result;
+        }
         if (!string.Equals(query.EntityName, DocumentEntityName, StringComparison.Ordinal))
         {
             // Task 155b-1: the access walk's parent read answers (Standard unless seeded); any other query answers empty, as before.
@@ -2406,6 +2420,7 @@ public sealed class OfficeVersionSaveWorld
                 var newItem = new SpeItem { DriveId = driveId, Id = $"item-{Guid.NewGuid():N}", Name = renamed };
                 newItem.Versions.Add(bytes);
                 SpeItems[newItem.Id] = newItem;
+                UploadedItems.Add((driveId, newItem.Id));
                 return Handle(newItem, bytes.Length);
             }
 
@@ -2414,6 +2429,7 @@ public sealed class OfficeVersionSaveWorld
             if (existing is null)
                 SpeItems[item.Id] = item;
             item.Versions.Add(bytes);
+            UploadedItems.Add((driveId, item.Id));
             return Handle(item, bytes.Length);
         }
     }
@@ -2481,9 +2497,46 @@ public sealed class OfficeVersionSaveWorld
         lock (_gate)
         {
             DeletedItemIds.Add(itemId);
+            RecycledItemIds.Add(itemId);
             return SpeItems.Remove(itemId);
         }
     }
+
+    /// <summary>Task 162: items removed by the recycle-bin delete (<c>SpeFileStore.DeleteFileAsync</c>); also in <see cref="DeletedItemIds"/>.</summary>
+    public List<string> RecycledItemIds { get; } = new();
+
+    /// <summary>
+    /// Task 162: items removed by the permanent delete (<c>SpeFileStore.PermanentDeleteAsync</c>), as the (drive, item) the call
+    /// named; also in <see cref="DeletedItemIds"/>, which holds every removal of either kind.
+    /// </summary>
+    public List<(string DriveId, string ItemId)> PermanentlyDeletedItems { get; } = new();
+
+    /// <summary>Task 162: when set, the permanent delete throws (Graph refused it, or the action is not supported).</summary>
+    public bool FailPermanentDeletes { get; set; }
+
+    /// <summary>Task 162: every (drive, item) a create upload returned, in order.</summary>
+    public List<(string DriveId, string ItemId)> UploadedItems { get; } = new();
+
+    internal bool PermanentDelete(string driveId, string itemId)
+    {
+        lock (_gate)
+        {
+            if (FailPermanentDeletes)
+                throw new InvalidOperationException("Test: Failed to permanently delete the item (status 403).");
+            PermanentlyDeletedItems.Add((driveId, itemId));
+            DeletedItemIds.Add(itemId);
+            return SpeItems.Remove(itemId);
+        }
+    }
+
+    /// <summary>Task 162: when set, every <c>sprk_communicationattachment</c> item-reference read finds a row (the item is referenced).</summary>
+    public bool AttachmentRowsReferenceEveryItem { get; set; }
+
+    /// <summary>Task 162: when set, the <c>sprk_communicationattachment</c> item-reference read throws.</summary>
+    public bool FailAttachmentReferenceLookup { get; set; }
+
+    /// <summary>Task 162: the item ids the <c>sprk_communicationattachment</c> item-reference read was asked about.</summary>
+    public List<string> AttachmentReferenceQueries { get; } = new();
 
     private static FileHandleDto Handle(SpeItem item, long size) => new(
         Id: item.Id,
@@ -2854,6 +2907,9 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
                 .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Download(itemId));
             spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Delete(itemId));
+            // Task 162: the permanent delete of the save's own upload (World.FailPermanentDeletes makes it throw).
+            spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string driveId, string itemId, CancellationToken _) => Task.FromResult(World.PermanentDelete(driveId, itemId)));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 

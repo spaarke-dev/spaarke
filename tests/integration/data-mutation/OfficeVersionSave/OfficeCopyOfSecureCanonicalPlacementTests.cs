@@ -200,7 +200,7 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
     // ── Must fire: a secure canonical found only after the upload, not in its secure container → own upload removed, OFFICE_014 ─
 
     [Fact]
-    public async Task NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallerMayReadIt_OwnUploadRemoved_RefusedOffice014_NoRow_Alerted()
+    public async Task NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallerMayReadIt_OwnUploadPermanentlyDeleted_RefusedOffice014_NoRow_Logged()
     {
         var world = NewWorld(realHash: false, claimed: false);
         var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
@@ -208,19 +208,88 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
 
         var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
 
-        var text = await refused.Content.ReadAsStringAsync();
-        var body = JsonNode.Parse(text)!;
-        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014", text);
-        body["retryable"]!.GetValue<bool>().Should().BeFalse();
-        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
-        world.DocumentCreates.Should().Be(0, "no document row");
-        world.FinalizationPayloads.Should().BeEmpty();
-        var deleted = world.DeletedItemIds.Should().ContainSingle("only this request's own upload").Subject;
-        deleted.Should().NotBe(canonicalItemId);
-        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "only this request's own upload, for good");
+        world.RecycledItemIds.Should().BeEmpty("the permanent delete succeeded: nothing goes to the recycle bin");
         world.SpeItems.Values.Should().NotContain(i => i.Name == CopyFileName, "the upload is gone");
-        Fixture.Logs.Should().ContainSingle(l => l.Level == LogLevel.Error && l.Message.StartsWith("office_copy_upload_in_recycle_bin"))
-            .Which.Message.Should().Contain(PickContainer).And.Contain(deleted, "the alert names this request's own drive and item");
+        var logged = Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_permanently_deleted")).Subject;
+        logged.Message.Should().Contain(upload.DriveId).And.Contain(upload.ItemId).And.NotContain(CopyFileName, "ids and a code only");
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"));
+    }
+
+    // ── Must fire: the permanent delete fails → the recycle-bin delete, with the alert ────────────────────────────────────────
+
+    [Fact]
+    public async Task ThePermanentDeleteFails_TheOwnUploadGoesToTheRecycleBin_AndTheAlertIsLogged()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.FailPermanentDeletes = true;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentlyDeletedItems.Should().BeEmpty();
+        world.RecycledItemIds.Should().Equal(new[] { upload.ItemId }, "the fallback removes only this request's own upload");
+        var alert = Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin")).Subject;
+        alert.Level.Should().Be(LogLevel.Error);
+        alert.Message.Should().Contain(upload.DriveId).And.Contain(upload.ItemId).And.NotContain(CopyFileName, "ids and a code only");
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+    }
+
+    // ── Must fire: a referenced upload, or one whose references cannot be read, is never deleted at all ──────────────────────
+
+    [Theory]
+    [InlineData("an attachment row references it")]
+    [InlineData("the attachment read fails")]
+    [InlineData("the document read fails")]
+    public async Task AnUploadThatIsReferenced_OrWhoseReferencesCannotBeRead_IsNeverDeleted(string why)
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.AttachmentRowsReferenceEveryItem = why == "an attachment row references it";
+        world.FailAttachmentReferenceLookup = why == "the attachment read fails";
+        world.FailDocumentReferenceLookup = why == "the document read fails";
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.DeletedItemIds.Should().BeEmpty(why);
+        world.PermanentlyDeletedItems.Should().BeEmpty(why);
+        world.SpeItems.Should().ContainKey(upload.ItemId, "the item is kept");
+        if (why != "the document read fails")
+        {
+            world.AttachmentReferenceQueries.Should().Equal(new[] { upload.ItemId }, "attachment rows were asked about this item");
+        }
+    }
+
+    // ── Must fire: no request field can name the item that is deleted ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ARequestCarryingOtherIds_CannotNameTheDeletedItem_OnlyTheUploadsOwnIdsAreDeleted()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        var save = OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content);
+        save = save with
+        {
+            IdempotencyKey = canonicalItemId,
+            Document = save.Document! with { Title = canonicalItemId, VersionComment = $"{CanonicalDrive}/{canonicalItemId}" },
+        };
+
+        var refused = await PostAsync(save);
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "the deleted ids are the upload's own, whatever the request carries");
+        world.DeletedItemIds.Should().Equal(new[] { upload.ItemId });
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the item the request named is untouched");
     }
 
     // ── Must fire: the hash glitch — accepted before the upload, not found after it ───────────────────────────────────────────
@@ -314,6 +383,20 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         text.Should().NotContain(canonicalId.ToString()).And.NotContain(SecureProject.ToString())
             .And.NotContain(CanonicalDrive).And.NotContain(SecureTeam.ToString());
         ShouldHaveWrittenNothing(world);
+    }
+
+    /// <summary>The post-upload refusal: OFFICE_014, not retryable, naming nothing; no document row; the canonical's file untouched.</summary>
+    private static async Task ShouldBeRefusedAfterTheUploadAsync(
+        OfficeVersionSaveWorld world, HttpResponseMessage refused, Guid canonicalId, string canonicalItemId)
+    {
+        var text = await refused.Content.ReadAsStringAsync();
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014", text);
+        body["retryable"]!.GetValue<bool>().Should().BeFalse();
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        world.DocumentCreates.Should().Be(0, "no document row");
+        world.FinalizationPayloads.Should().BeEmpty();
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
     }
 
     /// <summary>No job row, no SPE upload, no document, no finalization message, no delete.</summary>
