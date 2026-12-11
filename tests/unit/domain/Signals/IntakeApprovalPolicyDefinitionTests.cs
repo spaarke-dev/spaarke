@@ -42,6 +42,13 @@ public class IntakeApprovalPolicyDefinitionTests
         throw new InvalidOperationException("Could not locate the repository root from " + AppContext.BaseDirectory);
     }
 
+    [Fact]
+    public void TheTriggersContextPolicyCode_IsTheSeededApprovalPolicy()
+    {
+        Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler.ApprovalPolicyCode.Should().Be(Approval);
+        Policy(Sprk.Bff.Api.Services.Intake.IntakeRunJobHandler.ApprovalPolicyCode).Should().NotBeNull("the code names a policy in config/intake-approval.policies.json");
+    }
+
     private static JsonObject Definition() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "config", "intake-approval.policies.json")))!.AsObject();
 

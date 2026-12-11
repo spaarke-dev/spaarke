@@ -382,6 +382,10 @@ public static class OntologyWriterFailureReason
     /// family failed in Dataverse.</summary>
     public const string SignalEvidenceRedactFailed = "signal_evidence_redact_failed";
 
+    /// <summary>spaarke-intake-pipeline-r1 (owner, 2026-12-11): filling an open Signal's empty stored evidence with its raiser's context
+    /// lines failed in Dataverse (<c>SignalWriter.FillEmptyEvidenceAsync</c>).</summary>
+    public const string SignalEvidenceFillFailed = "signal_evidence_fill_failed";
+
     /// <summary>Task 031 (D-35), task 143: re-owning a no-core Signal to its item's current owner team failed (uac-r2's
     /// <c>ReownOrdinaryRowAsync</c> answered Failed, or faulted).</summary>
     public const string SignalReassignFailed = "signal_reassign_failed";
