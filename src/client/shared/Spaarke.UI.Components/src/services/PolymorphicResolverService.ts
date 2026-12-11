@@ -920,6 +920,9 @@ export const CHILD_RECORD_ENTITIES: ReadonlyArray<string> = [
   'sprk_iprightlink',
   'sprk_ipinventorlink',
   'sprk_ipownership',
+  // spaarke-ip-module-r1 task 051: a trademark class row and a design item sit on a right (leaves, stamped from its family).
+  'sprk_iptrademarkclass',
+  'sprk_ipdesignitem',
 ] as const;
 
 /** True when `entityLogicalName` is a CORE record (direct grants required). */
@@ -1075,6 +1078,8 @@ export const INTERMEDIATE_ROOT_COLUMNS: ReadonlyArray<IIntermediateRootColumn> =
   { intermediate: 'sprk_ipinventorlink', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_ipownership', column: 'sprk_familyid', rootEntity: 'sprk_ipfamily' },
   { intermediate: 'sprk_ipownership', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_iptrademarkclass', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
+  { intermediate: 'sprk_ipdesignitem', column: 'sprk_regardingipfamily', rootEntity: 'sprk_ipfamily' },
 ];
 
 /**

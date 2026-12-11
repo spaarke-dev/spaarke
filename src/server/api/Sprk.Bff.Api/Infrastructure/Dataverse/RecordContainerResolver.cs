@@ -2269,6 +2269,9 @@ public sealed partial class RecordContainerResolver
                 ["sprk_iprightlink"] = RecordKind.Intermediate,
                 ["sprk_ipinventorlink"] = RecordKind.Intermediate,
                 ["sprk_ipownership"] = RecordKind.Intermediate,
+                // task 051 (lockstep with CoreAncestorResolver): a trademark class row and a design item are stamped from their right.
+                ["sprk_iptrademarkclass"] = RecordKind.Intermediate,
+                ["sprk_ipdesignitem"] = RecordKind.Intermediate,
 
                 ["contact"] = RecordKind.Party,
                 ["account"] = RecordKind.Party,
@@ -2417,6 +2420,15 @@ public sealed partial class RecordContainerResolver
                 ["sprk_iprightlink"] = new(polymorphic: false,
                 [
                     ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_fromrightid", "sprk_ipright"),
+                ]),
+                // task 051: the family stamp (followed to the family) and the right (the restamper's source, compared); no pair.
+                ["sprk_iptrademarkclass"] = new(polymorphic: false,
+                [
+                    ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
+                ]),
+                ["sprk_ipdesignitem"] = new(polymorphic: false,
+                [
+                    ("sprk_regardingipfamily", "sprk_ipfamily"), ("sprk_rightid", "sprk_ipright"),
                 ]),
                 ["sprk_ipinventorlink"] = new(polymorphic: false,
                 [

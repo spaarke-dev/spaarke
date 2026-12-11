@@ -62,6 +62,7 @@ public partial class ChildRecordContainerResolutionTests
     private static readonly HashSet<string> IpFamilyTables = new(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+        "sprk_iptrademarkclass", "sprk_ipdesignitem", // task 051
     };
 
     private static bool IsIpFamilyRooted(string child, string intermediate) =>
@@ -222,7 +223,7 @@ public partial class ChildRecordContainerResolutionTests
         // and IpFamilyRooted_UnderASecureFamily_FailsClosed (task 032c).
         EveryIpFamilyRootedSource().Select(row => (string)row[0]).Distinct().Should().BeEquivalentTo(
             ["sprk_todo", "sprk_event", "sprk_communication", "sprk_memo", "sprk_analysis",
-             "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership"]);
+             "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iptrademarkclass", "sprk_ipdesignitem"]);
     }
 
     /// <summary>The column on an intermediate that names its matter (typed on invoice / budget / document).</summary>

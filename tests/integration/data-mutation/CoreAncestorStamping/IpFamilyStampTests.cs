@@ -41,6 +41,8 @@ public class IpFamilyStampTests
         { "sprk_iprightlink", "sprk_fromrightid" },
         { "sprk_ipinventorlink", "sprk_rightid" },
         { "sprk_ipownership", "sprk_rightid" },
+        { "sprk_iptrademarkclass", "sprk_rightid" },
+        { "sprk_ipdesignitem", "sprk_rightid" },
     };
 
     /// <summary>A world whose tables have the IP columns (task 015's regarding lookups; task 012's IP tables).</summary>
@@ -50,6 +52,8 @@ public class IpFamilyStampTests
             .WithColumn(RightTable, "sprk_familyid").WithColumn(RightTable, Stamp).WithColumn(RightTable, "sprk_parentrightid")
             .WithColumn("sprk_iprightlink", "sprk_fromrightid").WithColumn("sprk_iprightlink", "sprk_torightid")
             .WithColumn("sprk_iprightlink", Stamp);
+        foreach (var table in new[] { "sprk_iptrademarkclass", "sprk_ipdesignitem" })
+            world.WithColumn(table, "sprk_rightid").WithColumn(table, Stamp);
         foreach (var table in new[] { "sprk_ipinventorlink", "sprk_ipownership" })
             world.WithColumn(table, "sprk_rightid").WithColumn(table, "sprk_familyid").WithColumn(table, Stamp);
         foreach (var table in new[] { "sprk_event", "sprk_communication", "sprk_todo", "sprk_memo", "sprk_analysis" })
@@ -267,6 +271,36 @@ public class IpFamilyStampTests
 
         owner.OwningTeamId.Should().Be(OwnershipDirectory.ChildTeam, "the right's unit, never the caller's");
     }
+    /// <summary>
+    /// spaarke-ip-module-r1 task 051 (uac-r2 K2): a design item's representation document is a citation. An item under an ordinary
+    /// right that cites a Secure document is owned like its right (the right's unit team), never by the Secure Record Owners team the
+    /// document is held by. Fails (the Secure team owns the item) if the lookup is left out of the citation list.
+    /// </summary>
+    [Fact]
+    public async Task ADesignItemUnderAnOrdinaryRight_CitingASecureDocument_IsOwnedLikeItsRight_NotBySecureRecordOwners()
+    {
+        var secureDocument = Guid.Parse("a0510000-0000-4000-8000-0000000000d1");
+        var directory = OwnershipDirectory.Standard()
+            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.ChildTeam)
+            .WithRecord(RightTable, Right, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam, extra: new()
+            {
+                ["sprk_familyid"] = new EntityReference(FamilyTable, FamilyA),
+                [Stamp] = new EntityReference(FamilyTable, FamilyA),
+            })
+            .WithRecord("sprk_document", secureDocument, OwnershipDirectory.SecureBu, isSecure: true, owningTeam: OwnershipDirectory.SecureNamedTeam);
+
+        var owner = await directory.Resolver().ResolveOwnerAsync(
+            RecordOwnershipContext.ForRow("sprk_ipdesignitem",
+            [
+                KeyValuePair.Create("sprk_rightid", (RecordOwnershipParent?)new RecordOwnershipParent(RightTable, Right)),
+                KeyValuePair.Create("sprk_representationdocumentid", (RecordOwnershipParent?)new RecordOwnershipParent("sprk_document", secureDocument)),
+            ],
+            callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
+            CancellationToken.None);
+
+        owner.OwningTeamId.Should().Be(OwnershipDirectory.ChildTeam, "the right's unit; the cited document does not decide the item's owner");
+    }
+
     private static RecordOwnershipContext RightUnder(Guid family) =>
         RecordOwnershipContext.ForRow(RightTable,
             [KeyValuePair.Create("sprk_familyid", (RecordOwnershipParent?)new RecordOwnershipParent(FamilyTable, family)),

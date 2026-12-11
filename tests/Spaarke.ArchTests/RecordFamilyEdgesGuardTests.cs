@@ -126,6 +126,15 @@ public class RecordFamilyEdgesGuardTests
         [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingproject -> sprk_project")] = IpModelOnly,
         [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
         [Only("CoreAncestorResolver children", "sprk_ipownership.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
+        // Task 051: a trademark class row and a design item are stamped from their right like an IP link (the family stamp alone).
+        [Only("CoreAncestorResolver children", "sprk_iptrademarkclass.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iptrademarkclass.sprk_regardingproject -> sprk_project")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iptrademarkclass.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_iptrademarkclass.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingmatter -> sprk_matter")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingproject -> sprk_project")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingworkassignment -> sprk_workassignment")] = IpModelOnly,
+        [Only("CoreAncestorResolver children", "sprk_ipdesignitem.sprk_regardingservicerequest -> sprk_servicerequest")] = IpModelOnly,
 
         // CoreAncestorResolver's stamp sources are the intermediates a stamp is COPIED from, not every filing lookup.
         [Extra("CoreAncestorResolver.StampSourceColumns", "sprk_analysis.sprk_documentid -> sprk_document")] =

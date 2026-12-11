@@ -86,7 +86,8 @@ public class CoreAncestorResolverTests
     {
         CoreAncestorResolver.ChildRecordEntities.Should().Equal(
             "sprk_invoice", "sprk_communication", "sprk_document", "sprk_event", "sprk_todo", "sprk_analysis", "sprk_memo",
-            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership"); // IP task 030
+            "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership", // IP task 030
+            "sprk_iptrademarkclass", "sprk_ipdesignitem"); // IP task 051
     }
 
     [Fact]

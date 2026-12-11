@@ -70,7 +70,16 @@ describe('BFF child-record writes (task 147 r1)', () => {
     );
   });
 
-  it.each(['sprk_ipfamily', 'sprk_iprightlink', 'sprk_ipinventor', 'sprk_ipinventorlink', 'sprk_ipownership'])(
+  it.each([
+    'sprk_ipfamily',
+    'sprk_iprightlink',
+    'sprk_ipinventor',
+    'sprk_ipinventorlink',
+    'sprk_ipownership',
+    // task 051: the class rows and design items are created by the BFF only (no wizard of theirs yet).
+    'sprk_iptrademarkclass',
+    'sprk_ipdesignitem',
+  ])(
     'must not fire: %s (an IP table with no wizard of its own yet) is not a client create table',
     table => {
       expect(isBffChildCreateTable(table)).toBe(false);

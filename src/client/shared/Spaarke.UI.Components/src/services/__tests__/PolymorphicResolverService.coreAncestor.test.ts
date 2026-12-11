@@ -206,6 +206,8 @@ describe('FR-26 taxonomy', () => {
       'sprk_iprightlink',
       'sprk_ipinventorlink',
       'sprk_ipownership',
+      'sprk_iptrademarkclass',
+      'sprk_ipdesignitem',
     ]);
   });
 

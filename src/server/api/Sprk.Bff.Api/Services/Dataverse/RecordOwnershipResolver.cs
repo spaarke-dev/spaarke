@@ -2551,7 +2551,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
          // matter's business unit, and a secure matter would pull an ordinary family's right into its isolation.
          // SecureChildLineage leaves the lookup out too.
          ("sprk_ipfamily", "sprk_matterid"),
-         ("sprk_ipright", "sprk_matterid")], CitationComparer.Instance);
+         ("sprk_ipright", "sprk_matterid"),
+         // spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10, task 050 review): a design item's representation document (the drawing
+         // or photograph) is a citation, never filing: the item is owned like its right even when the document it cites is secure.
+         // SecureChildLineage leaves the lookup out too.
+         ("sprk_ipdesignitem", "sprk_representationdocumentid")], CitationComparer.Instance);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>

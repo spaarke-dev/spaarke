@@ -139,8 +139,8 @@ param(
 
     [switch]$WhatIf,
 
-    [ValidateSet('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership')]
-    [string[]]$Entities = @('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership'),
+    [ValidateSet('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem')]
+    [string[]]$Entities = @('sprk_todo', 'sprk_communication', 'sprk_event', 'sprk_invoice', 'sprk_document', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem'),
 
     [int]$PageSize = 2000,
 
@@ -163,7 +163,7 @@ $IsDryRun = (-not $Apply.IsPresent) -or $WhatIf.IsPresent
 $CoreEntities = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_servicerequest', 'sprk_ipfamily')
 # sprk_memo joined the CHILD set in unified-access-control-r2 task 147 (pinned by CoreAncestorResolverTests.
 # Taxonomy_MatchesTheStampBackfillScript, so this line cannot drift from the resolvers again).
-$ChildEntities = @('sprk_invoice', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_todo', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership')
+$ChildEntities = @('sprk_invoice', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_todo', 'sprk_analysis', 'sprk_memo', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem')
 $AncestorLookupToEntity = [ordered]@{
     'sprk_regardingproject'        = 'sprk_project'
     'sprk_regardingmatter'         = 'sprk_matter'

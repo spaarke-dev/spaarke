@@ -19,29 +19,25 @@ namespace Spaarke.ArchTests;
 /// is found, in any form a writer sends it) or reference <see cref="IpLanding"/> are exactly <see cref="RecordTableRules"/>, which only
 /// declares them writer-only. In <c>Spaarke.Dataverse</c> they are exactly <see cref="IpLanding"/> and <see cref="IpStatusDerivation"/>,
 /// whose closed-on-landing rule keys on the Migration principal first (the person must-fire is <c>IpStatusCoreTests</c>).</para>
-/// <para><b>Not covered</b>: the trademark class and design item tables carry landing columns but have no create-registry entry (the
-/// generic create refuses an unregistered table); a column name built at run time. Enforced by: this guard (CI and the Stop hook), with
+/// <para><b>Not covered</b>: a column name built at run time. Enforced by: this guard (CI and the Stop hook), with
 /// must-fire and must-not-fire controls.</para>
 /// </remarks>
 public sealed class IpLandingColumnGuardTests
 {
     /// <summary>The IP record tables the BFF's create registry holds; each must declare every landing column writer-only.</summary>
     private static readonly string[] RegisteredTables =
-        ["sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership"];
-
-    /// <summary>Landing tables with no create-registry entry, each with why.</summary>
-    private static readonly IReadOnlyDictionary<string, string> Unregistered = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        ["sprk_iptrademarkclass"] = "Task 050: not in the create registry; the generic create refuses an unregistered table.",
-        ["sprk_ipdesignitem"] = "Task 050: not in the create registry; the generic create refuses an unregistered table.",
-    };
+        [
+            "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+            // Task 051: the trademark class rows and design items entered the create registry (the class and design rules).
+            "sprk_iptrademarkclass", "sprk_ipdesignitem",
+        ];
 
     [Fact(DisplayName = "Task 029d: every IP record table declares every landing column writer-only and mapping-protected")]
     public void EveryIpRecordTable_RefusesTheLandingColumnsToAUserBody()
     {
         Assert.Equal(
             IpLanding.Tables.Order(StringComparer.Ordinal),
-            RegisteredTables.Concat(Unregistered.Keys).Order(StringComparer.Ordinal));
+            RegisteredTables.Order(StringComparer.Ordinal));
 
         foreach (var table in RegisteredTables)
         {
@@ -54,9 +50,6 @@ public sealed class IpLandingColumnGuardTests
                 Assert.NotNull(RecordTableRules.RefuseWriterOnlyColumns(table, [column]));
             }
         }
-
-        foreach (var table in Unregistered.Keys)
-            Assert.Null(RecordTableRules.Find(table));
     }
 
     [Fact(DisplayName = "Task 029d: only the create registry names a landing column in the BFF, and only the landing and status cores in Spaarke.Dataverse")]

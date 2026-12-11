@@ -1852,16 +1852,16 @@ public class ExternalDocumentNarrowingGuardTests
         new Dictionary<string, NeverTableExemption>(StringComparer.Ordinal)
         {
             ["Sprk.Bff.Api.Api.ChildRecordEndpoints::CreateTables"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the create route's table census names the IP tables it creates; a route census, not an external-visibility map."),
             ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver::ChildAncestorLinks.ByEntity"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the storage resolver's ancestor links (the ADR-034 lockstep) name the IP tables; a storage walk, not an external-visibility map."),
             ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver::ChildAncestorLinks.IpRegardingLinks"] = new(
                 ["sprk_ipright"],
                 "Task 030: the storage resolver's ancestor links (the ADR-034 lockstep) name the IP tables; a storage walk, not an external-visibility map."),
             ["Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver::ChildAncestorLinks.KindByEntity"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the storage resolver's ancestor links (the ADR-034 lockstep) name the IP tables; a storage walk, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Access.RestrictedFilingShareBar::ContentRows"] = new(
                 ["sprk_emailreviewlog"],
@@ -1882,19 +1882,19 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_ipright"],
                 "Task 032: the regarding table -> typed lookup and entity set names the IP right; a regarding write map, not an external-visibility map. The external post refuses Never tables itself (IsNeverAnExternalThreadPostTarget, uac-r2 review F4)."),
             ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::ChildRecordEntities"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::CoreCopyColumns"] = new(
                 ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright"],
                 "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::IntermediateRootColumns"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::RootRequiredIntermediates"] = new(
                 ["sprk_ipright"],
                 "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver::StampSourceColumns"] = new(
-                ["sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink"],
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the stamp topology (child tables, intermediates, stamp sources) names the IP tables; stamps, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::AccessColumns"] = new(
                 ["sprk_emailreviewlog"],
@@ -1909,7 +1909,7 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The display-name column of each family table (display data only); not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
-                ["sprk_ipright"],
+                ["sprk_ipdesignitem", "sprk_ipright"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::OwnershipParentEntities"] = new(
                 ["sprk_ipright"],
