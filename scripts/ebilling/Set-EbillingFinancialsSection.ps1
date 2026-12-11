@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    eBilling R1 task 200 - places the Financials section control (RecordSection PCF) on the live Matter and Project main forms.
-    Guarded, idempotent, dev only.
+    eBilling R1 tasks 200 / 204 / 206 - places the Financials section control (RecordSection PCF) and the editable Accruals section
+    on the live Matter and Project main forms. Guarded, idempotent, dev only.
 
 .DESCRIPTION
     Today both forms show the finance figures in the section tab_billing_section_financials as nine plain field controls (the
@@ -15,9 +15,22 @@
     What changes, per form, and nothing else (a built-in check refuses any other difference):
       - the section's rows: the nine finance field cells are replaced by one cell holding the control (bound to the record number
         column, whose value the control never reads); the section gets showlabel="false" and columns="1";
-      - one controlDescription for that control (the RecordSection parameters);
+      - one controlDescription for that control (the RecordSection parameters, including the layout below);
+      - task 206 (EB-D-280): a NEW section tab_billing_section_accruals ("Accruals", label shown, 2 columns) directly after the
+        Financials section in the same tab, holding sprk_accruedspend and sprk_accruedreportingdate as two ordinary EDITABLE field
+        controls (standard classid, label from the attribute display name, disabled="false"; fixed section, cell and control ids);
       - every Spaarke.SubgridRollup.onLoad handler on the form's events, and its library sprk_subgrid_parent_rollup.js once no
         handler names it.
+
+    THE LAYOUT (the control's layoutJson; Remaining Budget and Utilization stay on approved spend), in this order: Total Spend to Date,
+    Pending Spend, Pending Invoice Count, Accrued Spend, Total Incurred Spend (all display only), then Monthly Spend Current, Invoice
+    Count, Total Budget, Remaining Budget, Budget Utilization %, Average Invoice Amount, Month-over-Month Velocity, then the monthly
+    timeline (span 3). A form already placed with an earlier layout is not "placed": its control description differs, so it is
+    rebuilt (the layout lives in the control description) and the Accruals section is added.
+
+    COLUMN PRE-CHECK. Before anything is written (and in the report), the attributes of sprk_matter and sprk_project are read and every
+    column the layout names, plus the two accrual columns, must exist on both. Otherwise the run reports "missing columns:
+    table.column, ..." and -Apply refuses (exit 2) before the first write. The same read gives the labels of the two accrual fields.
     The COLUMNS are not touched. The control reads the values through the Web API, not from the form, so removing the field
     controls loses nothing (and no form script reads those nine fields).
 
@@ -31,19 +44,22 @@
       -Apply       Edits the form(s) that need it, then publishes sprk_matter and sprk_project (one entity-scoped PublishXml through
                    scripts/lib/Publish-SolutionComponents.ps1, never tenant-wide), then verifies. Every refusal happens before the
                    first write (exit 2, nothing changed):
-                     (a) the environment is not dev (before any Dataverse call);
+                     (a) the environment is not dev (before any Dataverse call); a column the layout or the accrual fields need is missing\n                         on either table (task 206);
                      (b) an expected form is missing, or the section is missing or not unique;
                      (c) the section holds a control that is neither a finance field nor this control (someone else's); a removed
                          cell carries event handlers; a removed field has a form-level event (an onchange handler is stored at
                          /form/events/event[@attribute]); this control already sits outside the section; the form has no
-                         controlDescriptions element;
-                     (d) the edit would change anything outside the section, the control description and the roll-up handlers;
+                         controlDescriptions element; an accrual field (sprk_accruedspend / sprk_accruedreportingdate) already
+                         sits anywhere on the form outside the Accruals section, or a section named tab_billing_section_accruals
+                         holds anything else (someone else's control is never moved or deleted);
+                     (d) the edit would change anything outside the Financials section, the Accruals section, the control
+                         description and the roll-up handlers;
                      (e) a target form has UNPUBLISHED changes that are not this run's edit: the pending text must equal it, or be
                          placed and equal the published text outside the owned parts (-AllowPendingCollateral does NOT override this);
                      (f) another pending (unpublished) form or view of either table would go live with the publish (D-83), unless
                          -AllowPendingCollateral is given.
       -Apply -WhatIf   The same refusals (read-only GETs) and "What if:" lines for every write; nothing is written.
-      -Verify      READ-ONLY. Exit 0 only when both published forms are in the target shape; exit 1 otherwise.
+      -Verify      READ-ONLY. Exit 0 only when both published forms are in the target shape (the layout in the control description and\n                   the Accruals section, task 206) and no column is missing; exit 1 otherwise.
 
     IDEMPOTENT. The target shape is built deterministically (fixed cell and control ids), so a placed form rebuilds to the same
     text: a second -Apply writes nothing. A run stopped between the edit and the publish is re-run to continue (the pending text
@@ -60,7 +76,7 @@
     ROLLBACK. Before the first PATCH the published formxml of each edited form is saved to -BackupDirectory (path printed); PATCH it
     back and publish the table to undo.
 
-    Web API calls: reads and edits through EbillingSchema.psm1 (Consistency: Strong, #2833); the pending-collateral reads and
+    Web API calls: reads (the attributes included) and edits through EbillingSchema.psm1 (Consistency: Strong, #2833); the pending-collateral reads and
     PublishXml through the shared procedure, whose context gets Consistency: Strong here (Get-PublishContext).
 
 .PARAMETER EnvironmentUrl
@@ -82,7 +98,9 @@
     pwsh scripts/ebilling/Set-EbillingFinancialsSection.ps1 -Verify
 
 .NOTES
-    Project: ebilling-r1, task 200 (owner's go for the dev placement, 2026-12-09). Exit codes: 0 = done / report / verified,
+    Project: ebilling-r1, task 200 (owner's go for the dev placement, 2026-12-09); task 204 (Pending Spend in the layout); task 206
+    (EB-D-280: Pending Invoice Count, Accrued Spend and Total Incurred Spend in the layout, the editable Accruals section, the column
+    pre-check; the -Apply on dev runs only after the owner's OK). Exit codes: 0 = done / report / verified,
     1 = error, verification failed, or stopped after the first write (re-run), 2 = refused before the first write. Other
     environments get the forms through SpaarkeMaster after the next assemble and export from dev (see THE SOLUTION SOURCE).
 #>
@@ -119,13 +137,30 @@ $RollupLibrary = 'sprk_subgrid_parent_rollup.js'
 # The section layout (notes/200-record-section-pcf.md section 3.3). Labels come from the attribute display names.
 # Task 204 (owner 2026-12-10): Pending Spend (D-104, In Review and not held; written by FinanceRollupService) sits beside Total Spend to Date,
 # which counts approved invoices only (D-103). Display only: the column is not in $FinanceFields (no legacy field control of it to remove).
+# Task 206 (EB-D-280): Pending Invoice Count, Accrued Spend and Total Incurred Spend (a formula column: total + pending + accrued) follow
+# Pending Spend; then the earlier budget and other fields in their old relative order, then the timeline. Remaining Budget and Utilization
+# stay on approved spend (no change). Also display only: none of these four columns has a legacy field control in the section.
 $LayoutJson = '{"_version":"1.0","title":"Financials","columns":3,"fields":[' +
     '{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_pendingspend","renderer":"currency"},' +
+    '{"name":"sprk_pendinginvoicecount","renderer":"number"},' +
+    '{"name":"sprk_accruedspend","renderer":"currency"},{"name":"sprk_totalincurredspend","renderer":"currency"},' +
     '{"name":"sprk_monthlyspendcurrent","renderer":"currency"},{"name":"sprk_invoicecount","renderer":"number"},' +
     '{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},' +
     '{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},' +
     '{"name":"sprk_monthovermonthvelocity","renderer":"percent"},' +
     '{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3}]}'
+
+# Task 206 (EB-D-280): the two manual accrual fields are ordinary EDITABLE controls in their own section, directly after the Financials
+# section in the same tab. Control classids are the platform's standard ones, as the plain field cells of the same forms use them
+# (Money 533B9E00..., Date and time 5B773807...).
+$AccrualSectionName = 'tab_billing_section_accruals'
+$MoneyClassId = '{533B9E00-756B-4312-95A0-DC888637AC78}'
+$DateClassId = '{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}'
+$AccrualFields = @(
+    @{ Name = 'sprk_accruedspend'; ClassId = $MoneyClassId; DefaultLabel = 'Accrued Spend' }
+    @{ Name = 'sprk_accruedreportingdate'; ClassId = $DateClassId; DefaultLabel = 'Accrued Reporting Date' }
+)
+$AccrualNames = @($AccrualFields | ForEach-Object { $_.Name })
 $RefreshApiPath = '/api/finance/{entityPath}/{entityId}/recalculate'
 $RefreshEntityPathMap = '{"sprk_matter":"matters","sprk_project":"projects"}'
 
@@ -133,10 +168,16 @@ $RefreshEntityPathMap = '{"sprk_matter":"matters","sprk_project":"projects"}'
 $ExpectedForms = @(
     @{ Table = 'sprk_matter'; Id = '4fa382f2-c273-f011-b4cb-6045bdd6a665'; Name = 'Matter main form'; Type = 2
         BoundField = 'sprk_matternumber'; Subgrids = 'subgrid_invoice,subgrid_budgets'
-        CellId = '{bac54d78-ff10-460e-9e2b-168317d437ac}'; ControlUid = '{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}' }
+        CellId = '{bac54d78-ff10-460e-9e2b-168317d437ac}'; ControlUid = '{8171ad87-7bd6-45a8-87a5-6ce6615ad4dc}'
+        AccrualSectionId = '0dca2ca1-ab2e-4976-85bc-df6a228960b8'
+        AccrualCellIds = @('{f1737d05-6c75-4af9-822b-d85cd5a0b4d0}', '{e9a10065-9ed1-4772-b68e-e970bdfc07e0}')
+        AccrualControlUids = @('{84efb2b1-16dd-49a9-9b56-a224f9086643}', '{011aa24d-60bd-4a21-9403-c3ebba93742c}') }
     @{ Table = 'sprk_project'; Id = '5aa00242-5212-f111-8342-7ced8d1dc988'; Name = 'Project main form'; Type = 2
         BoundField = 'sprk_projectnumber'; Subgrids = 'Subgrid_invoices,Subgrid_budgets'
-        CellId = '{69ce54fd-185d-44f1-911c-09a78436a75c}'; ControlUid = '{b44ea4cf-cc31-42b8-af32-21151aeed414}' }
+        CellId = '{69ce54fd-185d-44f1-911c-09a78436a75c}'; ControlUid = '{b44ea4cf-cc31-42b8-af32-21151aeed414}'
+        AccrualSectionId = 'c2dcdec6-543c-411e-9acb-6d6cc35e570c'
+        AccrualCellIds = @('{2ca71fbe-6d00-4ffa-8e2c-2efd3b5d42a1}', '{e97e3690-f639-4f3f-97c7-3600fd988760}')
+        AccrualControlUids = @('{8b8fc082-8b56-45e0-9dd8-9ee2431869da}', '{d9ae532c-2513-41f6-b4fa-208b25005c1e}') }
 )
 $Tables = @($ExpectedForms | ForEach-Object { $_.Table })
 
@@ -206,19 +247,49 @@ function Get-RowsXml($Spec) {
         '</cell></row></rows>'
 }
 
+# The label of an accrual field: the attribute display name read from the table (Get-ColumnReport), else the default.
+function Get-AccrualLabel($Spec, $Field) {
+    $label = if ($Spec.ContainsKey('AccrualLabels') -and $Spec.AccrualLabels) { $Spec.AccrualLabels[$Field.Name] }
+    if ([string]::IsNullOrWhiteSpace($label)) { return $Field.DefaultLabel }
+    return [string]$label
+}
+
+# Task 206 (EB-D-280): the Accruals section, one row of two ordinary EDITABLE field cells (same cell and control shape as the plain field
+# cells of the same forms: standard classid, label from the display name, disabled="false"). All ids are fixed (deterministic rebuild).
+function Get-AccrualSectionXml($Spec) {
+    $cells = ''
+    for ($i = 0; $i -lt $AccrualFields.Count; $i++) {
+        $f = $AccrualFields[$i]
+        $label = [System.Security.SecurityElement]::Escape((Get-AccrualLabel $Spec $f))
+        $cells += "<cell id=`"$($Spec.AccrualCellIds[$i])`" locklevel=`"0`" colspan=`"1`" rowspan=`"1`">" +
+            "<labels><label description=`"$label`" languagecode=`"1033`" /></labels>" +
+            "<control id=`"$($f.Name)`" classid=`"$($f.ClassId)`" datafieldname=`"$($f.Name)`" uniqueid=`"$($Spec.AccrualControlUids[$i])`" disabled=`"false`" /></cell>"
+    }
+    return "<section name=`"$AccrualSectionName`" id=`"$($Spec.AccrualSectionId)`" IsUserDefined=`"0`" locklevel=`"0`" showlabel=`"true`" showbar=`"false`" layout=`"varwidth`" celllabelalignment=`"Left`" celllabelposition=`"Top`" columns=`"2`" labelwidth=`"115`">" +
+        '<labels><label description="Accruals" languagecode="1033" /></labels>' +
+        "<rows><row>$cells</row></rows></section>"
+}
+
+# Every column the layout names, plus the two accrual columns (what -Apply needs on both tables).
+function Get-RequiredColumns {
+    $fromLayout = @(($LayoutJson | ConvertFrom-Json).fields | ForEach-Object { $_.name })
+    return @($fromLayout + $AccrualNames | Select-Object -Unique)
+}
+
 function Import-Fragment($Doc, [string]$Xml) {
     $frag = [xml]$Xml
     return $Doc.ImportNode($frag.DocumentElement, $true)
 }
 
 # Removes, in place, what this script owns or replaces, so that two documents can be compared on everything else: the section's
-# rows and the two attributes it sets, the control description of this control, the roll-up handlers and their library.
+# rows and the two attributes it sets, the Accruals section (task 206), the control description of this control, the roll-up handlers and their library.
 function Remove-OwnedParts($Doc, $Spec) {
     $sec = $Doc.SelectSingleNode("//section[@name='$SectionName']")
     if ($sec) {
         foreach ($r in @($sec.SelectNodes('rows'))) { [void]$sec.RemoveChild($r) }
         [void]$sec.RemoveAttribute('showlabel'); [void]$sec.RemoveAttribute('columns')
     }
+    foreach ($as in @($Doc.SelectNodes("//section[@name='$AccrualSectionName']"))) { [void]$as.ParentNode.RemoveChild($as) }
     foreach ($cd in @($Doc.SelectNodes("/form/controlDescriptions/controlDescription[@forControl='$($Spec.ControlUid)']"))) { [void]$cd.ParentNode.RemoveChild($cd) }
     foreach ($h in @($Doc.SelectNodes("/form/events/event/Handlers/Handler[@functionName='$RollupFunction']"))) { [void]$h.ParentNode.RemoveChild($h) }
     foreach ($l in @($Doc.SelectNodes("/form/formLibraries/Library[@name='$RollupLibrary']"))) { [void]$l.ParentNode.RemoveChild($l) }
@@ -269,6 +340,21 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     $otherId = @($doc.SelectNodes("//control[@id='$(Get-ControlId $Spec)']") | Where-Object { $_.GetAttribute('uniqueid') -ne $Spec.ControlUid })
     if ($otherId.Count -gt 0) { $problems.Add("another control already uses the id '$(Get-ControlId $Spec)'") }
 
+    # Task 206 (EB-D-280): the Accruals section. A section of that name may hold only the two accrual fields, and neither field may sit
+    # anywhere else on the form (someone else's control is never moved or deleted).
+    $accSecs = @($doc.SelectNodes("//section[@name='$AccrualSectionName']"))
+    if ($accSecs.Count -gt 1) { $problems.Add("expected at most one section $AccrualSectionName, found $($accSecs.Count): edit it by hand") }
+    foreach ($as in $accSecs) {
+        if ($as.SelectSingleNode('.//Handler')) { $problems.Add("section $AccrualSectionName carries event handlers: edit it by hand") }
+        foreach ($c in @($as.SelectNodes('.//control'))) {
+            if ($c.GetAttribute('datafieldname') -notin $AccrualNames) { $problems.Add("section $AccrualSectionName holds control '$($c.GetAttribute('id'))' ($($c.GetAttribute('datafieldname'))), which is not an accrual field: edit it by hand") }
+        }
+    }
+    foreach ($name in $AccrualNames) {
+        $elsewhere = @($doc.SelectNodes("//control[@datafieldname='$name' or @id='$name']") | Where-Object { -not $_.SelectSingleNode("ancestor::section[@name='$AccrualSectionName']") })
+        if ($elsewhere.Count -gt 0) { $problems.Add("accrual field $name already sits on the form outside section ${AccrualSectionName}: edit it by hand") }
+    }
+
     # Rebuild the owned parts deterministically: the new rows take the place of the first old <rows>; any further <rows> go.
     $rows = Import-Fragment $doc (Get-RowsXml $Spec)
     $oldRows = @($sec.SelectNodes('rows'))
@@ -281,7 +367,18 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
 
     $newCd = Import-Fragment $doc (Get-ControlDescriptionXml $Spec)
     $oldCd = $cds.SelectSingleNode("controlDescription[@forControl='$($Spec.ControlUid)']")
+    $cdSame = $oldCd -and ((ConvertTo-CanonicalXml $oldCd.OuterXml) -ceq (ConvertTo-CanonicalXml $newCd.OuterXml))
     if ($oldCd) { [void]$cds.ReplaceChild($newCd, $oldCd) } else { [void]$cds.AppendChild($newCd) }
+    if (-not $cdSame) { $changes.Add('update the Financials control description (layout)') }
+
+    # The Accruals section goes directly after the Financials section, in the same tab; an existing one (only ever ours, checked above)
+    # is replaced, wherever it sat.
+    $newAcc = Import-Fragment $doc (Get-AccrualSectionXml $Spec)
+    $accSame = ($accSecs.Count -eq 1) -and [object]::ReferenceEquals($accSecs[0].PreviousSibling, $sec) -and
+        ((ConvertTo-CanonicalXml $accSecs[0].OuterXml) -ceq (ConvertTo-CanonicalXml $newAcc.OuterXml))
+    foreach ($as in $accSecs) { [void]$as.ParentNode.RemoveChild($as) }
+    [void]$sec.ParentNode.InsertAfter($newAcc, $sec)
+    if (-not $accSame) { $changes.Add("build section $AccrualSectionName (Accrued Spend, Accrued Reporting Date: editable) directly after $SectionName") }
 
     foreach ($h in @($doc.SelectNodes("/form/events/event/Handlers/Handler[@functionName='$RollupFunction']"))) {
         [void]$h.ParentNode.RemoveChild($h); $changes.Add("remove form handler $RollupFunction ($($h.GetAttribute('handlerUniqueId')))")
@@ -294,7 +391,7 @@ function ConvertTo-FormWithFinancialsSection([string]$FormXml, $Spec) {
     $xml = $doc.OuterXml
 
     # Nothing outside the owned parts may differ (refuse on any difference: a script bug or a shape this script does not know).
-    if (-not (Test-OnlyOwnedPartsChanged $FormXml $xml $Spec)) { $problems.Add('the edit would change the form outside the section, the control description and the roll-up handlers') }
+    if (-not (Test-OnlyOwnedPartsChanged $FormXml $xml $Spec)) { $problems.Add('the edit would change the form outside the Financials section, the Accruals section, the control description and the roll-up handlers') }
 
     if ((ConvertTo-CanonicalXml $FormXml) -cne (ConvertTo-CanonicalXml $xml)) { $changes.Insert(0, 'place the Financials section control') }
     return [pscustomobject]@{ Xml = $xml; Changes = $changes.ToArray(); Problems = $problems.ToArray() }
@@ -314,8 +411,35 @@ function Test-Placed([string]$FormXml, $Spec) {
 function Read-Dv([string]$Path) { return Invoke-Dv -Path $Path }
 function ConvertTo-FormId([string]$Id) { return ([string]$Id).Trim('{', '}').ToLowerInvariant() }
 
-function Get-State {
-    $forms = foreach ($e in $ExpectedForms) {
+# Task 206: the attributes of both tables (Consistency: Strong through Invoke-Dv). Which of the columns the layout and the accrual fields
+# need are missing ("table.column"), and the display names of the accrual fields (their labels on the form).
+function Get-ColumnReport {
+    $missing = [System.Collections.Generic.List[string]]::new()
+    $labels = @{}
+    $required = @(Get-RequiredColumns)
+    foreach ($t in $Tables) {
+        $have = @{}
+        foreach ($a in @((Read-Dv "EntityDefinitions(LogicalName='$t')/Attributes?`$select=LogicalName,DisplayName").value)) { $have[[string]$a.LogicalName] = $a }
+        $labels[$t] = @{}
+        foreach ($c in $required) {
+            if (-not $have.ContainsKey($c)) { $missing.Add("$t.$c"); continue }
+            $d = $have[$c].DisplayName
+            $label = if ($d -and $d.UserLocalizedLabel) { [string]$d.UserLocalizedLabel.Label } elseif ($d -and @($d.LocalizedLabels).Count -gt 0) { [string]@($d.LocalizedLabels)[0].Label } else { '' }
+            if ($c -in $AccrualNames -and -not [string]::IsNullOrWhiteSpace($label)) { $labels[$t][$c] = $label }
+        }
+    }
+    return [pscustomobject]@{ Missing = $missing.ToArray(); Labels = $labels; Required = $required }
+}
+
+function Write-ColumnReport($Columns) {
+    if (@($Columns.Missing).Count -gt 0) { Write-Host "missing columns: $(@($Columns.Missing) -join ', ')" -ForegroundColor Red }
+    else { Write-Host "columns: all $(@($Columns.Required).Count) layout and accrual columns exist on $($Tables -join ', ')" -ForegroundColor Cyan }
+}
+
+function Get-State($Columns = $null) {
+    $forms = foreach ($e0 in $ExpectedForms) {
+        $e = $e0.Clone()
+        if ($Columns -and $Columns.Labels.ContainsKey($e.Table)) { $e.AccrualLabels = $Columns.Labels[$e.Table] }
         $rows = @((Read-Dv "systemforms?`$select=name,formid,type,formxml&`$filter=formid eq $($e.Id)").value | Where-Object { (ConvertTo-FormId $_.formid) -eq $e.Id -and [int]$_.type -eq $e.Type })
         if ($rows.Count -ne 1) { [pscustomobject]@{ Spec = $e; Found = $false; Placed = $false; NewXml = $null; Changes = @(); Problems = @("form '$($e.Name)' ($($e.Id), type $($e.Type)) was not found") }; continue }
         $res = ConvertTo-FormWithFinancialsSection $rows[0].formxml $e
@@ -395,8 +519,9 @@ function Write-PendingReport($Pending) {
 
 function Test-AllPlaced($State) { return @($State | Where-Object { -not $_.Found -or -not $_.Placed }).Count -eq 0 }
 
-function Get-ApplyBlockers($State, $Pending = $null, [bool]$AllowPending = $false) {
+function Get-ApplyBlockers($State, $Pending = $null, [bool]$AllowPending = $false, $Missing = @()) {
     $b = [System.Collections.Generic.List[string]]::new()
+    if (@($Missing).Count -gt 0) { $b.Add("missing columns: $(@($Missing) -join ', ')") }
     foreach ($f in $State) { foreach ($p in @($f.Problems)) { $b.Add("$($f.Spec.Table) '$($f.Spec.Name)': $p") } }
     if ($Pending) {
         foreach ($x in @($Pending.Own)) { $b.Add($x) }
@@ -405,8 +530,9 @@ function Get-ApplyBlockers($State, $Pending = $null, [bool]$AllowPending = $fals
     return $b.ToArray()
 }
 
-function Get-VerifyProblems($State) {
+function Get-VerifyProblems($State, $Missing = @()) {
     $p = [System.Collections.Generic.List[string]]::new()
+    if (@($Missing).Count -gt 0) { $p.Add("missing columns: $(@($Missing) -join ', ')") }
     foreach ($f in $State) {
         if (-not $f.Found) { $p.Add("form '$($f.Spec.Name)' ($($f.Spec.Id)) was not found"); continue }
         if (-not $f.Placed) { $p.Add("form '$($f.Spec.Name)' is not in the target shape: $((@($f.Changes) + @($f.Problems)) -join '; ')") }
@@ -474,30 +600,32 @@ function Invoke-Placement([bool]$ApplyRequested, [bool]$VerifyRequested, [bool]$
     if ($refusals.Count -gt 0) { throw [EscalationException]::new("Refusing to apply: $($refusals -join '; '). Nothing was changed.") }
     $null = Initialize-EbillingSchema -EnvironmentUrl $Url -SolutionUniqueName 'SpaarkeMaster' -DryRun:$DryRunMode
 
-    $state = Get-State
+    $columns = Get-ColumnReport
+    Write-ColumnReport $columns
+    $state = Get-State $columns
     Write-State $state
     $needsEdit = @($state | Where-Object { $_.Found -and -not $_.Placed }).Count -gt 0
     $pending = [pscustomobject]@{ Own = @(); Foreign = @() }
     if ($needsEdit) { $pending = Get-PendingReport $state; Write-PendingReport $pending }
-    $blockers = @(Get-ApplyBlockers $state $pending $AllowPending)
+    $blockers = @(Get-ApplyBlockers $state $pending $AllowPending $columns.Missing)
     $placed = Test-AllPlaced $state
     Write-Host ''
-    if ($placed) { Write-Host 'VERDICT: ALREADY PLACED - both forms show the Financials section control' -ForegroundColor Yellow }
-    elseif ($blockers.Count -eq 0) { Write-Host 'VERDICT: READY' -ForegroundColor Green }
-    else { Write-Host 'VERDICT: BLOCKED' -ForegroundColor Red; foreach ($x in $blockers) { Write-Host "  - $x" -ForegroundColor Red } }
+    if ($blockers.Count -gt 0) { Write-Host 'VERDICT: BLOCKED' -ForegroundColor Red; foreach ($x in $blockers) { Write-Host "  - $x" -ForegroundColor Red } }
+    elseif ($placed) { Write-Host 'VERDICT: ALREADY PLACED - both forms show the Financials section control and the Accruals section' -ForegroundColor Yellow }
+    else { Write-Host 'VERDICT: READY' -ForegroundColor Green }
 
     if (-not $ApplyRequested -and -not $VerifyRequested) {
         Write-Host ''
-        Write-Host 'Report only. Nothing was changed. To place the control: -Apply (add -WhatIf for a dry run).' -ForegroundColor Cyan
+        Write-Host 'Report only. Nothing was changed. To place the control and the Accruals section: -Apply (add -WhatIf for a dry run).' -ForegroundColor Cyan
         return
     }
 
     if ($ApplyRequested) {
         Write-Host ''
         Write-Host 'Apply' -ForegroundColor Cyan
+        if ($blockers.Count -gt 0) { throw [EscalationException]::new("Refusing to apply: $($blockers.Count) reason(s): $($blockers -join '; '). Nothing was changed.") }
         if ($placed) { Write-Host '  nothing to do: already placed' -ForegroundColor Yellow }
         else {
-            if ($blockers.Count -gt 0) { throw [EscalationException]::new("Refusing to apply: $($blockers.Count) reason(s): $($blockers -join '; '). Nothing was changed.") }
             Write-Host '1. Forms' -ForegroundColor Cyan
             $null = Edit-Forms $state
             Write-Host '2. Publish' -ForegroundColor Cyan
@@ -510,12 +638,12 @@ function Invoke-Placement([bool]$ApplyRequested, [bool]$VerifyRequested, [bool]$
         Write-Host 'Verify' -ForegroundColor Cyan
         $problems = @()
         for ($i = 0; $i -lt 4; $i++) {
-            $problems = @(Get-VerifyProblems (Get-State))
+            $problems = @(Get-VerifyProblems (Get-State $columns) $columns.Missing)
             if ($problems.Count -eq 0) { break }
             if ($ApplyRequested) { Start-Sleep -Seconds 5 } else { break }
         }
         if ($problems.Count -gt 0) { throw "Verification failed: $($problems -join '; ')" }
-        Write-Host '  both published forms show the Financials section control; the roll-up handlers are gone' -ForegroundColor Green
+        Write-Host '  both published forms show the Financials section control (layout) and the Accruals section; the roll-up handlers are gone' -ForegroundColor Green
     }
 }
 
@@ -529,7 +657,7 @@ function Get-ErrorTrailer {
 # ---------------------------------------------------------------------------------------------------------------
 
 Write-Host ''
-Write-Host 'eBilling task 200 - place the Financials section control on the Matter and Project main forms' -ForegroundColor Cyan
+Write-Host 'eBilling tasks 200 / 204 / 206 - place the Financials section control and the Accruals section on the Matter and Project main forms' -ForegroundColor Cyan
 Write-Host "Environment: $EnvironmentUrl   Mode: $(if ($Apply -and $DryRun) { 'APPLY -WhatIf (no writes; read-only GETs still run)' } elseif ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } else { 'REPORT (read-only)' })"
 Write-Host ''
 
