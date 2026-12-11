@@ -148,8 +148,8 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
 - F3 (fixed): the registry loaders read one key per query, against the contract's "one query per chunk". `IpRegistrySetLoaders` reads the three chunk-sized kinds in set queries (tests fail with a batch size of 1). The BFF write paths still read one key, as before.
 - K (recorded, not fixed):
   - K4: `RightIpType` is read from stored rights only; a host that checks links before their from-rights land merges its staged rights itself, otherwise the link is refused not found (documented on `IpInvariantRegistration`).
-  - K2: list-valued fact records compare by reference; a host that loads one key twice gets "two loads disagree" (fails closed).
-  - K2: `IpRuleFactLoaders._filingTypes` is not thread-safe; a host that loads kinds in parallel may fault (fails closed).
+  - K2 (fixed after review, coordinator): list-valued fact records compared by reference; they now compare their lists element by element (`IpValueEquality`), so a double load agrees.
+  - K2 (fixed after review, coordinator): `IpRuleFactLoaders._filingTypes` was a plain `Dictionary`; it is now a `ConcurrentDictionary` (reads still one key at a time in order; misses never cached).
   - K4: the registry runs every derivation before every check (the contract), so the first refusal on a row with two faults can differ from the BFF's; matters only for a parity corpus that compares first codes.
   - K: a blank supplied key copy is rejected `ip_number_invalid` instead of filled (`IpNumberingInvariants.cs:48`); fails closed.
   - K: the multi-key held-number read matches the key copy case-sensitively; the alternate key still refuses at write; registry path only.
@@ -205,6 +205,10 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
   - the second-pass allowlist (`IpSecondPassColumns`).
 - Deferred, for the main session to file:
   1. When onboarding builds its registry (task 015) and import writer (task 070): register `IpInvariantRegistration`, supply the staged facts and the batch state, merge staged from-rights into `RightIpType`, and add the single-producer pin for `InvariantPrincipal.Migration` (uac-r2).
-  2. K2: value equality for the list-valued fact records, so a double load does not disagree.
-  3. K2: make `IpRuleFactLoaders._filingTypes` safe for parallel loading, or document that hosts must load sequentially.
-  4. DEF-1 / #3938: `sprk_importbatchid` on the family and right in DEV (029d, already filed).
+  2. DEF-1 / #3938: `sprk_importbatchid` on the family and right in DEV (029d, already filed).
+
+### Deferred items 2 and 3 fixed (coordinator, 2026-12-11)
+
+- ce22031879: value equality for `IpLinkCodes`, `IpLinkTypeFacts`, `IpInventorOrders`, `IpFilingType` and `IpCallerRead<T>` (a list value by its elements, in order). `IpFactValueEqualityTests`: 7 tests, all 7 fail on the old records; a double load of the same links no longer throws, a different answer still does.
+- The filing-type cache fix (next commit): `ConcurrentDictionary`. `IpRuleFactLoadersConcurrencyTests`: the parallel test failed 3 of 3 runs on the old `Dictionary` ("a concurrent update ... corrupted its state") and passes 5 of 5 after; the miss-not-cached test passes both ways.
+- Gates after each fix: full ArchTests 3,419 passed with the 3 known failures; IP filter 8,919 then 8,920 passed (10 skipped). The one failure in the second run, `Issue3731_ConcurrentRelationshipReadsTests` (AI playbooks, matched by "Relationship"), passes on rerun.
