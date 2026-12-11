@@ -429,7 +429,7 @@ public sealed partial class AgentProfileCompiler
                 if (state.FirmKeys.Contains(key))
                 {
                     // Allowed (the firm did not lock it), but visible: the firm's default no longer applies here.
-                    overrides.Add(new PositionOverride(key.TopicId, key.OnBehalfOf, layer.Kind, state.PositionLayers[key]));
+                    overrides.Add(new PositionOverride(key.TopicId, key.Side, layer.Kind, state.PositionLayers[key]));
                 }
             }
             else
@@ -463,7 +463,7 @@ public sealed partial class AgentProfileCompiler
             return "the topic id is not a catalogue id (^[a-z]+\\.[a-z0-9-]+$)";
         }
 
-        if (position.OnBehalfOf is null || !IsWellFormedUtf16(position.OnBehalfOf) || !Sides.Contains(position.OnBehalfOf))
+        if (position.Side is null || !IsWellFormedUtf16(position.Side) || !Sides.Contains(position.Side))
         {
             return "onBehalfOf is not one of the schema's sides";
         }
@@ -531,9 +531,9 @@ public sealed partial class AgentProfileCompiler
     /// <summary>The agreement type of a well-formed topic id: the part before the dot (the catalogue practice prefix, <c>msa</c> for <c>msa.term</c>).</summary>
     private static string TypeOf(string topicId) => topicId[..topicId.IndexOf('.', StringComparison.Ordinal)];
 
-    private static (string TopicId, string OnBehalfOf) Key(AgentPosition position) => (position.TopicId, position.OnBehalfOf);
+    private static (string TopicId, string Side) Key(AgentPosition position) => (position.TopicId, position.Side);
 
-    private static string Subject((string TopicId, string OnBehalfOf) key) => $"{key.TopicId} for {key.OnBehalfOf}";
+    private static string Subject((string TopicId, string Side) key) => $"{key.TopicId} for {key.Side}";
 
     private static string Subject(AgentPosition position) => Subject(Key(position));
 
@@ -628,7 +628,7 @@ public sealed partial class AgentProfileCompiler
                     json.WritePropertyName("topicId");
                     WriteCanonicalString(json, position.TopicId);
                     json.WritePropertyName("onBehalfOf");
-                    WriteCanonicalString(json, position.OnBehalfOf);
+                    WriteCanonicalString(json, position.Side);
                     json.WritePropertyName("text");
                     WriteCanonicalString(json, position.Text);
                     json.WriteBoolean("locked", position.Locked);
@@ -691,14 +691,14 @@ public sealed partial class AgentProfileCompiler
 
         public AiModelTier DefaultModelTier { get; set; } = defaultModelTier;
 
-        public Dictionary<(string TopicId, string OnBehalfOf), AgentPosition> Positions { get; } = new();
+        public Dictionary<(string TopicId, string Side), AgentPosition> Positions { get; } = new();
 
-        public List<(string TopicId, string OnBehalfOf)> PositionOrder { get; } = new();
+        public List<(string TopicId, string Side)> PositionOrder { get; } = new();
 
         /// <summary>The layer each position in force came from.</summary>
-        public Dictionary<(string TopicId, string OnBehalfOf), ProfileLayerKind> PositionLayers { get; } = new();
+        public Dictionary<(string TopicId, string Side), ProfileLayerKind> PositionLayers { get; } = new();
 
         /// <summary>The keys the firm layer stated (whose replacement is recorded as an override).</summary>
-        public HashSet<(string TopicId, string OnBehalfOf)> FirmKeys { get; } = new();
+        public HashSet<(string TopicId, string Side)> FirmKeys { get; } = new();
     }
 }

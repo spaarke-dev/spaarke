@@ -1156,7 +1156,7 @@ public sealed class PlaybookRunRecordStore
 
         var input = ReadInputContext(row.GetAttributeValue<string>(InputContextColumn));
         // A redline summary run (task 021) has no position outcomes: its Completed read carries the committed redline summary instead.
-        var isRedline = string.Equals(input?.ReviewOperation, Sprk.Bff.Api.Services.Intake.Engine.ContractEngineOperations.Markup, StringComparison.Ordinal);
+        var isRedline = string.Equals(input?.ReviewOperation, ReviewRunContext.MarkupOperation, StringComparison.Ordinal);
         // A key-term run (task 022 part B) has no position outcomes either: its Completed read carries the committed key-term table.
         var isKeyTerms = string.Equals(input?.ReviewOperation, KeyTermCellRowName.RunOperation, StringComparison.Ordinal);
         var outcomes = state == PlaybookRunState.Completed && !isRedline && !isKeyTerms
@@ -2485,7 +2485,16 @@ public sealed record ReviewRunContext(
     /// <see cref="ReviewOperation"/>), the recorded operation for a redline summary. The completion handler and the job both compare the dispatch they hold
     /// with this, so a dispatch of the other function never continues the run.
     /// </summary>
-    public string ContinuesFrom => ReviewOperation ?? Sprk.Bff.Api.Services.Intake.Engine.ContractEngineOperations.ReviewSegment;
+    public string ContinuesFrom => ReviewOperation ?? ReviewSegmentOperation;
+
+    /// <summary>The engine operation of a general contract review. Intake's <c>ContractEngineOperations.ReviewSegment</c>, copied because
+    /// the run-record writer may not name intake's namespace (consolidation 063a, RunnerCoreDependencyDirectionTests); a unit test
+    /// pins the two equal.</summary>
+    public const string ReviewSegmentOperation = "review-segment";
+
+    /// <summary>The engine operation of a redline summary (task 021). Intake's <c>ContractEngineOperations.Markup</c>; same rule as
+    /// <see cref="ReviewSegmentOperation"/>.</summary>
+    public const string MarkupOperation = "markup";
 }
 
 /// <summary>One recorded position outcome of a general contract review: the topic and one of the position outcome codes.</summary>

@@ -215,7 +215,7 @@ internal static class AgreementEditPlanAssembler
                     "clause_absent" => AgreementPositionOutcomeCodes.MeetsClauseAbsent,
                     _ => throw new AgreementOutputRefusal(AgreementAiException.OutputInvalid, stated[p.TopicId].Path),
                 };
-            return new AgreementPositionOutcome(p.TopicId, p.OnBehalfOf, code);
+            return new AgreementPositionOutcome(p.TopicId, p.Side, code);
         }).ToList();
     }
 

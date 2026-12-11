@@ -134,7 +134,7 @@ internal static class PlaybookExportMapper
             return PlaybookExportMapped.Refused(ContractReviewCodes.NoPositionsForType);
         }
 
-        var ofSide = ofPractice.Where(p => string.Equals(p.OnBehalfOf, sideKey, StringComparison.Ordinal)).ToList();
+        var ofSide = ofPractice.Where(p => string.Equals(p.Side, sideKey, StringComparison.Ordinal)).ToList();
         if (ofSide.Count == 0)
         {
             return PlaybookExportMapped.Refused(ContractReviewCodes.SideMismatch);

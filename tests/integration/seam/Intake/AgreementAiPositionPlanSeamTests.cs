@@ -246,7 +246,7 @@ public sealed class AgreementAiPositionPlanSeamTests
     public async Task BuildPositionPlan_WithAPositionHeldForAnotherSide_RefusesInputIncomplete_BeforeAnyActionIsResolved()
     {
         var rig = new Rig(_ => FiveOutcomeReply);
-        var positions = Positions().Select((p, i) => i == 2 ? p with { OnBehalfOf = "supplier" } : p).ToList();
+        var positions = Positions().Select((p, i) => i == 2 ? p with { Side = "supplier" } : p).ToList();
 
         var act = () => rig.Ai.BuildPositionPlanAsync(PositionRequest(AiModelTier.Standard) with { Positions = positions });
 
@@ -331,7 +331,7 @@ public sealed class AgreementAiPositionPlanSeamTests
         {
             ContractType = "nda",
             PartySide = "mutual",
-            Positions = [Position("nda.term", "Term of no more than two years.") with { OnBehalfOf = "mutual" }],
+            Positions = [Position("nda.term", "Term of no more than two years.") with { Side = "mutual" }],
         };
 
         var result = await rig.Ai.BuildPositionPlanAsync(request);
@@ -447,7 +447,7 @@ public sealed class AgreementAiPositionPlanSeamTests
         var request = PositionRequest(AiModelTier.Standard) with
         {
             PartySide = side,
-            Positions = Positions().Select(p => p with { OnBehalfOf = side }).ToList(),
+            Positions = Positions().Select(p => p with { Side = side }).ToList(),
         };
 
         var result = await rig.Ai.BuildPositionPlanAsync(request);
@@ -455,13 +455,13 @@ public sealed class AgreementAiPositionPlanSeamTests
         using var json = JsonDocument.Parse(result.Plan.PlanJson);
         json.RootElement.GetProperty("review_basis").GetProperty("side").GetString().Should().Be(side);
         ValidateAgainstAcceleratorSchema(json.RootElement).Should().BeEmpty();
-        result.PositionOutcomes.Should().OnlyContain(o => o.OnBehalfOf == side);
+        result.PositionOutcomes.Should().OnlyContain(o => o.Side == side);
     }
 
     // ── Positions fixtures (synthetic) ──────────────────────────────────────────────────────────
 
     private static AgentPosition Position(string topic, string text) =>
-        new() { TopicId = topic, OnBehalfOf = "customer", Text = text, Source = "person" };
+        new() { TopicId = topic, Side = "customer", Text = text, Source = "person" };
 
     private static List<AgentPosition> Positions() =>
     [

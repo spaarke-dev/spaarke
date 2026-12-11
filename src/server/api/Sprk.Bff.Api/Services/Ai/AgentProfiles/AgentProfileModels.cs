@@ -56,8 +56,9 @@ public sealed record AgentPosition
     /// <c>receiving</c>, <c>customer</c>, <c>supplier</c>, <c>provider</c>, <c>licensor</c>, <c>licensee</c>,
     /// <c>controller</c>, <c>processor</c>).
     /// </summary>
+    /// <remarks>The C# name is <c>Side</c> because <c>OnBehalfOf</c> is reserved for the run's on-behalf-of person (consolidation 063a's OnBehalfOfProducerGuardTests); the JSON name stays <c>onBehalfOf</c>.</remarks>
     [JsonPropertyName("onBehalfOf")]
-    public required string OnBehalfOf { get; init; }
+    public required string Side { get; init; }
 
     /// <summary>The position, plain text, one thing: one line, no leading or trailing space, no control characters, at most 1500 characters.</summary>
     [JsonPropertyName("text")]
@@ -125,10 +126,10 @@ public sealed record ProfileLayer
 /// page can show where the firm's default no longer applies. Ids only; never the position text.
 /// </summary>
 /// <param name="TopicId">The topic id of the replaced position.</param>
-/// <param name="OnBehalfOf">The side of the replaced position.</param>
+/// <param name="Side">The side of the replaced position.</param>
 /// <param name="Layer">The layer whose position replaced it.</param>
 /// <param name="ReplacedLayer">The layer whose position was in force before (the firm, or a layer between).</param>
-public sealed record PositionOverride(string TopicId, string OnBehalfOf, ProfileLayerKind Layer, ProfileLayerKind ReplacedLayer);
+public sealed record PositionOverride(string TopicId, [property: JsonPropertyName("onBehalfOf")] string Side, ProfileLayerKind Layer, ProfileLayerKind ReplacedLayer);
 
 /// <summary>
 /// The compiled profile: what is in force for one caller after the ratchet. Every member is set;

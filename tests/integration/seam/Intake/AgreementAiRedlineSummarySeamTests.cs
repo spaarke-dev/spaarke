@@ -177,7 +177,7 @@ public sealed class AgreementAiRedlineSummarySeamTests
         var rig = new Rig(_ => "{}");
         var request = RequestFor(RedlineFixtures.Msa, "msa", "customer");
 
-        var act = () => rig.Ai.SummarizeRedlineAsync(request with { Positions = request.Positions.Select((p, i) => i == 1 ? p with { OnBehalfOf = "supplier" } : p).ToList() });
+        var act = () => rig.Ai.SummarizeRedlineAsync(request with { Positions = request.Positions.Select((p, i) => i == 1 ? p with { Side = "supplier" } : p).ToList() });
 
         (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.InputIncomplete);
         NothingRan(rig);
@@ -317,8 +317,8 @@ public sealed class AgreementAiRedlineSummarySeamTests
             PartySide = side,
             Positions =
             [
-                new AgentPosition { TopicId = practice + ".term", OnBehalfOf = side, Text = "Initial term of no more than three years.", Source = "person" },
-                new AgentPosition { TopicId = practice + ".liability", OnBehalfOf = side, Text = "Liability is capped at twelve months of fees.", Source = "person" },
+                new AgentPosition { TopicId = practice + ".term", Side = side, Text = "Initial term of no more than three years.", Source = "person" },
+                new AgentPosition { TopicId = practice + ".liability", Side = side, Text = "Liability is capped at twelve months of fees.", Source = "person" },
             ],
             Changes = read.Substantive,
             ModelTier = AiModelTier.Standard,

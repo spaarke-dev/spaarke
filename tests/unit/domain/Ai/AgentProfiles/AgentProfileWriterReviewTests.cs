@@ -24,7 +24,7 @@ public class AgentProfileWriterReviewTests
     {
         Kind = ProfileLayerKind.Person,
         AllowedTools = ["review_nda"],
-        Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "One year from disclosure.", Source = "person" }],
+        Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "One year from disclosure.", Source = "person" }],
     };
 
     private static JsonElement Body(ProfileLayer layer) => JsonDocument.Parse(JsonSerializer.Serialize(layer)).RootElement.Clone();
@@ -393,7 +393,7 @@ public class AgentProfileWriterReviewTests
         var matter = new ProfileLayer
         {
             Kind = ProfileLayerKind.Matter,
-            Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "Matter term.", Source = "matter" }],
+            Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "Matter term.", Source = "matter" }],
         };
 
         var result = await WriterFor(rig).PutAsync(Principal(CallerAOid), ProfileLayerKind.Matter, MatterOne, Body(matter), null, CancellationToken.None);
@@ -481,7 +481,7 @@ public class AgentProfileWriterReviewTests
         });
         rig.AddPerson(CallerAUser, Person, roleProfile: role.ProfileId);
         const string secret = "SECRET-POSITION-TEXT-7731";
-        var layer = Person with { Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = secret, Source = "person" }] };
+        var layer = Person with { Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = secret, Source = "person" }] };
 
         var result = await Put(WriterFor(rig), layer);
 

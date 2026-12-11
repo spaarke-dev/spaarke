@@ -132,7 +132,7 @@ internal sealed class ContractReviewContinuation
         }
 
         var positions = profile.Positions
-            .Where(p => string.Equals(p.OnBehalfOf, context.ReviewSide, StringComparison.Ordinal)
+            .Where(p => string.Equals(p.Side, context.ReviewSide, StringComparison.Ordinal)
                         && string.Equals(AgreementPracticeMap.PracticeOfTopic(p.TopicId), practice, StringComparison.Ordinal))
             .ToList();
         if (positions.Count == 0)

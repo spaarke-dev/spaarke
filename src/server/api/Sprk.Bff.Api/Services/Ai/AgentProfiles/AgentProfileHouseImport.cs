@@ -138,7 +138,7 @@ public static partial class AgentProfileHouseImport
                 continue;
             }
 
-            var position = new AgentPosition { TopicId = id, OnBehalfOf = side, Text = text, Locked = false, Source = "person" };
+            var position = new AgentPosition { TopicId = id, Side = side, Text = text, Locked = false, Source = "person" };
             if (byTopic.TryGetValue(id, out var index))
             {
                 duplicates.Add(id);

@@ -145,7 +145,7 @@ public sealed class ContractReviewServiceTests
             AllowedTools = ["spaarke_review_agreement"],
             AllowedModelTiers = [AiModelTier.Standard],
             DefaultModelTier = AiModelTier.Standard,
-            Positions = [new AgentPosition { TopicId = "msa.term", OnBehalfOf = "customer", Text = "Three years.", Source = "firm" }],
+            Positions = [new AgentPosition { TopicId = "msa.term", Side = "customer", Text = "Three years.", Source = "firm" }],
         });
 
         var start = await rig.Service.StartAsCallerAsync(ContractReviewRig.CallerContext(), "msa", "supplier", ContractReviewRig.DocumentId, CancellationToken.None);
@@ -172,8 +172,8 @@ public sealed class ContractReviewServiceTests
             DefaultModelTier = AiModelTier.Standard,
             Positions =
             [
-                new AgentPosition { TopicId = "msa.term", OnBehalfOf = "customer", Text = "Three years.", Source = "firm" },
-                new AgentPosition { TopicId = "msa.term", OnBehalfOf = "supplier", Text = "Five years.", Source = "firm" },
+                new AgentPosition { TopicId = "msa.term", Side = "customer", Text = "Three years.", Source = "firm" },
+                new AgentPosition { TopicId = "msa.term", Side = "supplier", Text = "Five years.", Source = "firm" },
             ],
         });
 
@@ -197,7 +197,7 @@ public sealed class ContractReviewServiceTests
             AllowedTools = ["spaarke_review_agreement"],
             AllowedModelTiers = [AiModelTier.Standard],
             DefaultModelTier = AiModelTier.Standard,
-            Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "Two years.", Source = "firm" }],
+            Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "Two years.", Source = "firm" }],
         });
 
         var start = await rig.Service.StartAsCallerAsync(ContractReviewRig.CallerContext(), "nda", "disclosing", ContractReviewRig.DocumentId, CancellationToken.None);

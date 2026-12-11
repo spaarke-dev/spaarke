@@ -148,7 +148,7 @@ public sealed class ContractReviewService : IContractReviewAi
             return ContractReviewStartResult.Refused(ContractReviewCodes.NoPositionsForType);
         }
 
-        if (!ofPractice.Any(p => string.Equals(p.OnBehalfOf, sideKey, StringComparison.Ordinal)))
+        if (!ofPractice.Any(p => string.Equals(p.Side, sideKey, StringComparison.Ordinal)))
         {
             _logger.LogInformation("{Function} not started ({Code})", function, ContractReviewCodes.SideMismatch);
             return ContractReviewStartResult.Refused(ContractReviewCodes.SideMismatch);

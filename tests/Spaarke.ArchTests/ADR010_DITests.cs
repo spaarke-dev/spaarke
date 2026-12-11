@@ -490,7 +490,12 @@ public class ADR010_DITests
         // Doubled in tests (McpProfileNarrowingTests.ScriptedProfileAccess). Named further consumers: the contracts tools of tasks 020-025 read
         // the same facade through the MCP host. Accepted. Falsifiable: if the contracts tools never consume it beyond the host's pre-filter,
         // the host takes the concrete resolver through a PublicContracts static entry point and the ceiling drops by 1.
-        const int knownOneToOneCeiling = 177;
+        // ───────── Ceiling 177 → 178, 2026-12-11 (specialist-legal-agents-contracts-r2 task 020, counted at the 2026-12-11 master merge) ─────────
+        // IContractReviewAi -> ContractReviewService. A Services/Ai/PublicContracts facade (ADR-013, CLAUDE.md §10 bullet 3), same category as
+        // IAgentProfileToolAccess above: the MCP agreement tools may name only PublicContracts types, so they cannot name the AI-internal service.
+        // Doubled in tests (the agreement tool tests' scripted facade). Accepted. Falsifiable: when consolidation 063l moves the contract review onto
+        // the runner core and the tools reach it through a runner-owned contract instead, the ceiling drops by 1.
+        const int knownOneToOneCeiling = 178;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

@@ -475,7 +475,7 @@ public sealed partial class AgreementAi : IAgreementAi
                 "The positions review carries no positions.");
         }
 
-        if (positions.Any(p => !string.Equals(p.OnBehalfOf, side, StringComparison.Ordinal)))
+        if (positions.Any(p => !string.Equals(p.Side, side, StringComparison.Ordinal)))
         {
             throw Fail(AgreementAiException.InputIncomplete, consumerType, subjectId, innerException: null,
                 "A position is held for a side other than the review's side.");

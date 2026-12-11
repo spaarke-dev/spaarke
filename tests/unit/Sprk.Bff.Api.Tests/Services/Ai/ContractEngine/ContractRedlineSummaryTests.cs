@@ -139,7 +139,7 @@ public sealed class ContractRedlineSummaryTests
             AllowedTools = ["spaarke_summarize_redline"],
             AllowedModelTiers = [AiModelTier.Standard],
             DefaultModelTier = AiModelTier.Standard,
-            Positions = [new AgentPosition { TopicId = "msa.term", OnBehalfOf = "customer", Text = "Three years.", Source = "firm" }],
+            Positions = [new AgentPosition { TopicId = "msa.term", Side = "customer", Text = "Three years.", Source = "firm" }],
         });
         return rig;
     }
@@ -419,7 +419,7 @@ public sealed class ContractRedlineSummaryTests
         request.PartySide.Should().Be(side);
         request.Changes.Select(c => c.ChangeId).Should().Equal(expected.Select(c => c.ChangeId));
         request.Positions.Select(p => p.TopicId).Should().Equal(positions.Select(p => p.TopicId), "the caller's positions in force for the type and side, and no other");
-        request.Positions.Should().OnlyContain(p => p.OnBehalfOf == side);
+        request.Positions.Should().OnlyContain(p => p.Side == side);
         request.ProfileVersion.Should().StartWith("sha256:");
         request.SubjectId.Should().Be(runId);
     }

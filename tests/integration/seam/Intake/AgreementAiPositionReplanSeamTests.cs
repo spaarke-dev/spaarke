@@ -273,7 +273,7 @@ public sealed class AgreementAiPositionReplanSeamTests
         var version = () => rig.Ai.ReplanRefusedPositionEditsAsync(request with { ProfileVersion = "sha256:abc" });
         var side = () => rig.Ai.ReplanRefusedPositionEditsAsync(request with { PartySide = "seller" });
         var other = () => rig.Ai.ReplanRefusedPositionEditsAsync(
-            request with { Positions = Positions().Select((p, i) => i == 1 ? p with { OnBehalfOf = "supplier" } : p).ToList() });
+            request with { Positions = Positions().Select((p, i) => i == 1 ? p with { Side = "supplier" } : p).ToList() });
         var none = () => rig.Ai.ReplanRefusedPositionEditsAsync(request with { Positions = [] });
 
         await tier.Should().ThrowAsync<ArgumentException>();
@@ -320,7 +320,7 @@ public sealed class AgreementAiPositionReplanSeamTests
     // ── Fixtures (synthetic) ────────────────────────────────────────────────────────────────────
 
     private static AgentPosition Position(string topic, string text) =>
-        new() { TopicId = topic, OnBehalfOf = "customer", Text = text, Source = "person" };
+        new() { TopicId = topic, Side = "customer", Text = text, Source = "person" };
 
     private static List<AgentPosition> Positions() =>
     [

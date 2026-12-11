@@ -345,7 +345,7 @@ public sealed class AgentProfileWriter
             {
                 var at = merged.FindIndex(p => p is not null
                     && string.Equals(p.TopicId, imported.TopicId, StringComparison.Ordinal)
-                    && string.Equals(p.OnBehalfOf, imported.OnBehalfOf, StringComparison.Ordinal));
+                    && string.Equals(p.Side, imported.Side, StringComparison.Ordinal));
                 if (at >= 0)
                 {
                     merged[at] = imported;

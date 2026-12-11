@@ -33,7 +33,7 @@ public class AgentProfileCompilerTests
 
     private static AgentPosition Position(
         string topicId, string text, string source, string side = "mutual", bool locked = false) =>
-        new() { TopicId = topicId, OnBehalfOf = side, Text = text, Locked = locked, Source = source };
+        new() { TopicId = topicId, Side = side, Text = text, Locked = locked, Source = source };
 
     private static readonly AgentPosition FirmTerm = Position("nda.term", "Two years from disclosure.", "firm", locked: true);
     private static readonly AgentPosition FirmLaw = Position("nda.governing-law", "England and Wales.", "firm");
@@ -609,7 +609,7 @@ public class AgentProfileCompilerTests
     [Fact]
     public void Compile_LowerLayerNullOrAllNullPosition_IgnoredWithViolationsNeverThrows()
     {
-        var allNull = new AgentPosition { TopicId = null!, OnBehalfOf = null!, Text = null!, Source = null! };
+        var allNull = new AgentPosition { TopicId = null!, Side = null!, Text = null!, Source = null! };
 
         var result = _sut.Compile([
             Firm(),
@@ -882,7 +882,7 @@ public class AgentProfileCompilerTests
         {
             ["baseline"] = Firm(),
             ["locked"] = Firm() with { Positions = [FirmTerm, law with { Locked = true }] },
-            ["onBehalfOf"] = Firm() with { Positions = [FirmTerm, law with { OnBehalfOf = "receiving" }] },
+            ["onBehalfOf"] = Firm() with { Positions = [FirmTerm, law with { Side = "receiving" }] },
             ["topicId"] = Firm() with { Positions = [FirmTerm, law with { TopicId = "nda.jurisdiction" }] },
             ["position order"] = Firm() with { Positions = [law, FirmTerm] },
             ["gateFloor"] = Firm() with { GateFloor = GateRiskTier.Tier2b },

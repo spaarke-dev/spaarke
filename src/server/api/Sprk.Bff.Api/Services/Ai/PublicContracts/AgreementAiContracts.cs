@@ -358,7 +358,7 @@ public sealed record AgreementPositionReplanRequest
 }
 
 /// <summary>The outcome of one position in force: its topic, the side it is held for, and one of <see cref="AgreementPositionOutcomeCodes"/>.</summary>
-public sealed record AgreementPositionOutcome(string TopicId, string OnBehalfOf, string Outcome);
+public sealed record AgreementPositionOutcome(string TopicId, [property: JsonPropertyName("onBehalfOf")] string Side, string Outcome);
 
 /// <summary>
 /// The closed set of per-position outcomes (FR-07). The three <c>deviates_*</c> codes are derived by the facade from the plan itself; the model only

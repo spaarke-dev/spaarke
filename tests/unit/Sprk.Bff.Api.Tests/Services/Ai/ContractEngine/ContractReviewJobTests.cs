@@ -28,6 +28,17 @@ public sealed class ContractReviewJobTests
     private static readonly string MarkerName = EngineNodeRunName.Build(ContractReviewJob.MarkerOperation, ContractReviewJob.MarkerAttempt);
 
     // ---------------------------------------------------------------------------------------------------------------------------
+    // The run-record writer's copies of intake's operation codes (it may not name intake's namespace: consolidation 063a)
+    // ---------------------------------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void RunRecordCopiesOfTheEngineOperations_EqualIntakesCodes()
+    {
+        ReviewRunContext.ReviewSegmentOperation.Should().Be(ContractEngineOperations.ReviewSegment);
+        ReviewRunContext.MarkupOperation.Should().Be(ContractEngineOperations.Markup);
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------------------
     // The completion: one job, the right key, the marker after the send
     // ---------------------------------------------------------------------------------------------------------------------------
 

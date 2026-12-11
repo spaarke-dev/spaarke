@@ -154,7 +154,7 @@ internal sealed class ContractReviewRig
         ],
     };
 
-    private static AgentPosition P(string topic, string side, string text) => new() { TopicId = topic, OnBehalfOf = side, Text = text, Source = "firm" };
+    private static AgentPosition P(string topic, string side, string text) => new() { TopicId = topic, Side = side, Text = text, Source = "firm" };
 
     /// <summary>The caller as the MCP host sees one: signed in, with an Entra oid and tenant, and the services the review reads from the request.</summary>
     public static HttpContext CallerContext(Guid? oid = null, bool withConsoleLink = true, IDictionary<string, string>? headers = null)
@@ -183,7 +183,7 @@ internal sealed class ContractReviewRig
     public async Task<IReadOnlyList<AgentPosition>> PositionsInForceAsync(string practice, string side)
     {
         var resolution = await Profiles.Resolver.ResolveAsync(AgentProfileTestData.TenantPrincipal(AgentProfileTestData.CallerAOid), null, CancellationToken.None);
-        return resolution.Profile!.Positions.Where(p => p.OnBehalfOf == side && p.TopicId.StartsWith(practice + ".", StringComparison.Ordinal)).ToList();
+        return resolution.Profile!.Positions.Where(p => p.Side == side && p.TopicId.StartsWith(practice + ".", StringComparison.Ordinal)).ToList();
     }
 
     /// <summary>The facade answers every request with one outcome per position it was given: <c>meets</c> for the first, <c>deviates_edited</c> for the rest.</summary>

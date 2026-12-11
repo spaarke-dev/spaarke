@@ -51,7 +51,7 @@ internal static class AgentProfileTestData
         new(new ClaimsIdentity([new Claim("oid", oid.ToString("D")), new Claim("tid", tenantId)], "test"));
 
     public static AgentPosition Position(string topicId, string text, string source) =>
-        new() { TopicId = topicId, OnBehalfOf = "mutual", Text = text, Source = source };
+        new() { TopicId = topicId, Side = "mutual", Text = text, Source = source };
 
     public static ProfileLayer Layer(ProfileLayerKind kind, params AgentPosition[] positions) =>
         new() { Kind = kind, Positions = positions };

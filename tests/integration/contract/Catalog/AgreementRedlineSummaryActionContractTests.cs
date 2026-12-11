@@ -135,7 +135,7 @@ public class AgreementRedlineSummaryActionContractTests
                 .Select(p =>
                 {
                     p.EnumerateObject().Select(m => m.Name).Should().Equal("topic", "position");
-                    return new AgentPosition { TopicId = p.GetProperty("topic").GetString()!, OnBehalfOf = side, Text = p.GetProperty("position").GetString()!, Source = "person" };
+                    return new AgentPosition { TopicId = p.GetProperty("topic").GetString()!, Side = side, Text = p.GetProperty("position").GetString()!, Source = "person" };
                 })
                 .ToList();
             var changes = input.RootElement.GetProperty("changes").EnumerateArray()

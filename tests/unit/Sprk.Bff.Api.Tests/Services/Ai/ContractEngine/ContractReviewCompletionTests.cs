@@ -134,7 +134,7 @@ public sealed class ContractReviewCompletionTests
         seen.SubjectId.Should().Be(runId);
         seen.SegmentationJson.Should().Contain("This agreement lasts two years.");
         seen.Positions.Select(p => p.TopicId).Should().Equal("msa.term", "msa.liability", "msa.indemnity");
-        seen.Positions.Should().OnlyContain(p => p.OnBehalfOf == "customer", "a review never measures a position written for the other side");
+        seen.Positions.Should().OnlyContain(p => p.Side == "customer", "a review never measures a position written for the other side");
     }
 
     [Fact]
@@ -417,7 +417,7 @@ public sealed class ContractReviewCompletionTests
         var body = ContractReviewRig.FirmBody();
         rig.Profiles.AddFirm(body: body with
         {
-            Positions = [.. body.Positions, new AgentPosition { TopicId = "msa." + new string('a', 250), OnBehalfOf = "customer", Text = "A position.", Source = "firm" }],
+            Positions = [.. body.Positions, new AgentPosition { TopicId = "msa." + new string('a', 250), Side = "customer", Text = "A position.", Source = "firm" }],
         });
         rig.FacadeAnswersEveryPosition();
         var (_, runId) = await rig.StartAsync("msa", "customer");

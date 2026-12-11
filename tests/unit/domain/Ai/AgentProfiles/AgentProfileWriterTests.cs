@@ -30,13 +30,13 @@ public class AgentProfileWriterTests
     {
         Kind = ProfileLayerKind.Person,
         AllowedTools = ["review_nda"],
-        Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "One year from disclosure.", Source = "person" }],
+        Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "One year from disclosure.", Source = "person" }],
     };
 
     private static readonly ProfileLayer MatterLayer = new()
     {
         Kind = ProfileLayerKind.Matter,
-        Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "Matter term.", Source = "matter" }],
+        Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "Matter term.", Source = "matter" }],
     };
 
     private static JsonElement Body(ProfileLayer layer) => JsonDocument.Parse(JsonSerializer.Serialize(layer)).RootElement.Clone();
@@ -111,7 +111,7 @@ public class AgentProfileWriterTests
         var rig = new AgentProfileTestRig();
         rig.AddFirm(body: AgentProfileTestData.FirmBody() with
         {
-            Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "Two years.", Source = "firm", Locked = true }],
+            Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "Two years.", Source = "firm", Locked = true }],
         });
         var writer = WriterFor(rig);
 
@@ -323,8 +323,8 @@ public class AgentProfileWriterTests
         {
             Positions =
             [
-                new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "Old.", Source = "person" },
-                new AgentPosition { TopicId = "nda.keep", OnBehalfOf = "mutual", Text = "Kept.", Source = "person" },
+                new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "Old.", Source = "person" },
+                new AgentPosition { TopicId = "nda.keep", Side = "mutual", Text = "Kept.", Source = "person" },
             ],
         });
 
@@ -346,7 +346,7 @@ public class AgentProfileWriterTests
         var rig = new AgentProfileTestRig();
         rig.AddFirm(body: AgentProfileTestData.FirmBody() with
         {
-            Positions = [new AgentPosition { TopicId = "nda.term", OnBehalfOf = "mutual", Text = "Two years.", Source = "firm", Locked = true }],
+            Positions = [new AgentPosition { TopicId = "nda.term", Side = "mutual", Text = "Two years.", Source = "firm", Locked = true }],
         });
 
         var result = await WriterFor(rig).ImportAsync(Principal(CallerAOid), Profile, "mutual", CancellationToken.None);
@@ -449,7 +449,7 @@ public class AgentProfileWriterTests
         result.SectionFound.Should().BeTrue();
         result.DuplicateTopics.Should().Equal("nda.term");
         result.Positions.Select(p => (p.TopicId, p.Text)).Should().Equal(("nda.term", "Second."), ("lh.fees", "Fees."));
-        result.Positions.Should().OnlyContain(p => p.OnBehalfOf == "disclosing" && p.Source == "person" && !p.Locked);
+        result.Positions.Should().OnlyContain(p => p.Side == "disclosing" && p.Source == "person" && !p.Locked);
         result.UnmappedCount.Should().Be(1);
     }
 

@@ -16,12 +16,12 @@ namespace Sprk.Bff.Api.Services.Ai.AgentProfiles;
 
 /// <summary>How one position of a layer stands against the firm layer.</summary>
 /// <param name="TopicId">The catalogue topic id.</param>
-/// <param name="OnBehalfOf">The side.</param>
+/// <param name="Side">The side.</param>
 /// <param name="Change">
 /// <c>added</c> (the firm states nothing for this topic and side), <c>overrides-firm</c> (replaces an unlocked firm position),
 /// <c>blocked-by-lock</c> (the firm position is locked, so this one is ignored at compile) or <c>same-as-firm</c>.
 /// </param>
-public sealed record FirmDiffPosition(string TopicId, string OnBehalfOf, string Change);
+public sealed record FirmDiffPosition(string TopicId, [property: System.Text.Json.Serialization.JsonPropertyName("onBehalfOf")] string Side, string Change);
 
 /// <summary>A list setting (tools or model tiers) against the firm's: what the layer narrows away and what it names that the firm does not allow.</summary>
 /// <param name="RemovedFromFirm">In the firm's list, not in the layer's (the layer narrows them away). Empty when the layer states no list.</param>
@@ -128,7 +128,7 @@ public sealed record AgentProfileView(
     /// <summary>One layer against the firm layer. Reads what each layer states; decides nothing.</summary>
     internal static FirmDiff Diff(ProfileLayer firm, ProfileLayer layer)
     {
-        var firmPositions = (firm.Positions ?? []).Where(p => p is not null).ToDictionary(p => (p.TopicId, p.OnBehalfOf), p => p);
+        var firmPositions = (firm.Positions ?? []).Where(p => p is not null).ToDictionary(p => (p.TopicId, p.Side), p => p);
         var positions = new List<FirmDiffPosition>();
         foreach (var position in layer.Positions ?? [])
         {
@@ -137,11 +137,11 @@ public sealed record AgentProfileView(
                 continue;
             }
 
-            var change = !firmPositions.TryGetValue((position.TopicId, position.OnBehalfOf), out var inFirm) ? "added"
+            var change = !firmPositions.TryGetValue((position.TopicId, position.Side), out var inFirm) ? "added"
                 : inFirm.Locked ? "blocked-by-lock"
                 : string.Equals(inFirm.Text, position.Text, StringComparison.Ordinal) ? "same-as-firm"
                 : "overrides-firm";
-            positions.Add(new FirmDiffPosition(position.TopicId, position.OnBehalfOf, change));
+            positions.Add(new FirmDiffPosition(position.TopicId, position.Side, change));
         }
 
         var effect = layer.GateFloor is not { } layerFloor || firm.GateFloor is not { } firmFloor ? "not-stated"

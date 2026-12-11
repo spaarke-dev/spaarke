@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.ContractEngine;
 public sealed class PlaybookExportMapperTests
 {
     private static AgentPosition Position(string topic, string side, string text, string source) =>
-        new() { TopicId = topic, OnBehalfOf = side, Text = text, Source = source };
+        new() { TopicId = topic, Side = side, Text = text, Source = source };
 
     /// <summary>Firm (term, governing law, an msa position, a receiving-side position) with a person layer that overrides the term.</summary>
     private static CompiledAgentProfile Compiled(bool person = true)
