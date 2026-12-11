@@ -1,6 +1,12 @@
 # Design: Spaarke MCP r3 — create, view and update Spaarke records from Copilot
 
-> **Project:** `spaarkeai-mcp-bff-api-r3` ("mcp-r3") · **Status:** DRAFT v0.2 for the owner's review (2026-12-11). Not yet through `/design-to-spec`.
+> **Project:** `spaarkeai-mcp-bff-api-r3` ("mcp-r3") · **Status:** DRAFT v0.3 (2026-12-11). Not yet through `/design-to-spec`.
+> **v0.3 changes (owner answers 2026-12-11, `notes/decisions.md` D-001):**
+> - **Q1:** the user presses Create; confirmed.
+> - **Q3:** pre-fill goal is under 15 s, with a progress indicator. It starts when the draft is staged and uses start + status; there is no 50 s exception.
+> - **Q4:** the standard form is Number, Title, Description, Type, Practice Area and Assigned To, as a host-neutral `RecordForm` for Copilot, the SPA and other hosts. A REST form route follows, which changes the Q2 recommendation to Path C.
+> - **Q5:** updates from a file cover the pre-fill fields for now.
+> - **Q9:** Chat without files is accepted.
 > **v0.2 changes (owner review 2026-12-11):** creating a record now opens the Create wizard in a Copilot widget, pre-filled from the user's words and an attached file. Updating opens an edit form with the proposed changes and an "Open in Spaarke" link. A Copilot-friendly record form widget is added for viewing and editing. The model never writes; the user presses Create or Save in the widget. The v0.1 generic create, update and allow-list design moves to §13, "Not taken".
 > **Author:** the mcp-r2 session, at the owner's request. Background for a new reader: `notes/mcp-getting-started.md`.
 > **Worktree:** `C:\code_files\spaarke-wt-spaarkeai-mcp-bff-api-r3`, branch `work/spaarkeai-mcp-bff-api-r3` (from master 75b7978ab2).
@@ -128,7 +134,7 @@ spaarke_create_record (model)           spaarke_update_record (model)          s
         │                                        │                                     │
 ui://spaarke/record-create.html          ui://spaarke/record.html  ◄───────────────────┘
   Create wizard (Console component)        Record form (new shared component)
-  pre-fill from file (app-only)            view mode ⇄ edit mode; proposed changes marked
+  pre-fill started at once, progress shown view mode ⇄ edit mode; proposed changes marked
   user edits → Create                      user accepts/edits → Save · "Open in Spaarke"
         │                                        │
 spaarke_commit_record_create (app)      spaarke_save_record (app)
@@ -145,11 +151,16 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 2. **The server stages a draft and writes nothing to Dataverse.**
    - It checks the caller may create the record type (the same Create-privilege check as the route), validates the files against the pre-fill rules (type, 10 MB), and stores the draft and the files in Redis.
    - Storage reuses the `DocBinaryResource` pattern: tenant- and caller-scoped key, TTL about 4 h.
+   - If files are present, it **starts the AI pre-fill at once** (§5.1), so it runs while Copilot renders the widget.
    - It returns a slim model-visible summary ("Draft matter ready for review in the widget; 1 file attached") and opens `ui://spaarke/record-create.html` with the draft id.
 3. **The widget runs the Console Create wizard** (§4.1) with MCP adapters:
    - `initialFormValues` come from the model's hints;
    - `initialFileRefs` come from the staged files, so the **Add file(s)** step shows them as added, exactly as the Console's chat hand-off does;
-   - the **AI pre-fill** runs through the app-only `spaarke_prefill_record_draft`, which calls `MatterPreFillService` or `ProjectPreFillService` with the staged files;
+   - **the AI pre-fill shows progress** and fills fields as the result arrives:
+     - stages: Reading your file → Finding matter details → Filling the form → Done;
+     - the user can type or move on meanwhile; the form isn't blocked;
+     - the widget reads status with `spaarke_get_record_draft`;
+     - a pre-fill that fails or finds nothing says so in one line and leaves the form editable;
    - the wizard's existing merge rules decide between the model's hints and the AI's values (the user's typed values win; not verified in code).
 4. **Lookups** (type, practice area, people, client) use an app-only lookup tool; the wizard's own fuzzy match runs against its results.
 5. **The user presses Create.** The widget calls the app-only `spaarke_commit_record_create`, which:
@@ -184,17 +195,12 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 
 ### 3.3 View: the record form
 
-- `spaarke_show_record` (model, read-only) opens `ui://spaarke/record.html` in **view mode** for a matter or project:
-  - header: name, number, type, practice area and status;
-  - people: attorney, paralegal and outside counsel;
-  - description;
-  - key dates;
-  - counts with links: documents, open tasks, pending decisions;
-  - the stored AI summary (`sprk_recordsummary`), if any;
+- `spaarke_show_record` (model, read-only) opens `ui://spaarke/record.html` in **view mode** for a matter or project. The form shows:
+  - the standard fields (§4.3): Number, Title, Description, Type, Practice Area and Assigned To;
   - **Open in Spaarke**;
   - an **Edit** button that switches to edit mode in place, with no model turn.
-- The model sees a slim summary: name, number, type, status, and the counts.
-- The AI summary stays with `spaarke_get_matter_summary`, which generates and refreshes it; the record form only shows the stored one.
+- The model sees a slim summary: number, title, type and practice area.
+- **Later, not v1:** related counts (documents, tasks, decisions) and the stored AI summary. The AI summary stays with `spaarke_get_matter_summary`.
 - Routing must keep "summarise matter X" on `get_matter_summary` and "show or open matter X" on `show_record` (§8).
 
 ## 4. Components
@@ -205,43 +211,67 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 - **New MCP adapters:**
   - `IDataService` for lookups and entity-set discovery, using app-only tools;
   - `IUploadService`, under which files are already staged and are saved by the commit tool on the server;
-  - an `authenticatedFetch` shim that maps the wizard's two BFF calls (pre-fill and create) to the app-only tools.
+  - an `authenticatedFetch` shim that maps the wizard's two BFF calls to MCP: pre-fill reads the already-started result from `spaarke_get_record_draft`, and create goes to `spaarke_commit_record_create`.
 - **Prerequisite seam fixes** in the shared components, with the Console behaviour unchanged and proved by their existing tests:
   - move the `getXrm`/client-URL use (`CreateMatterWizard.tsx:75`, `:122`) behind `dataService`;
   - move the project's raw `$ref` fetch (`CreateProjectWizard.tsx:75-77`) to a BFF call or behind `dataService`. A client-side raw Dataverse write is also an ADR-002 WP-3 question; uac-r2 reviews it.
 - **Bundle:** the wizard pulls a lot of shared UI, so the size against the < 1 MB target and 3 MB ceiling is not verified. Measure it in the Phase 1 spike.
 
-### 4.2 Record widget (`src/client/widgets/spaarke-record`)
+### 4.2 The standard record form: one component for every host
 
-- **New shared component** `UIC/components/RecordForm/`, so the Console can adopt it later. The owner asked for a "Copilot-friendly record form":
-  - Fluent v9, view and edit modes, a proposed-change display;
-  - driven by the field set (§4.3); host light and dark; keyboard operable.
-- Data only through MCP tools: `spaarke_get_record_form` and `spaarke_save_record` (app-only), plus the shared lookup tool.
-- Reuses `RecordCardShell` for layout where it fits.
+The owner asked for a standard form usable in Copilot, the SPA and other hosts (Q4).
+
+- **Shared component** `UIC/components/RecordForm/`:
+  - Fluent v9, view and edit modes, a proposed-change display (old → new, its source, accept or undo);
+  - driven by the field set (§4.3); host light and dark; keyboard operable;
+  - layout through `RecordCardShell` where it fits.
+- **Host-neutral by construction.** The component never calls Xrm, `fetch` or MCP itself. The host passes an `IRecordFormDataSource` with five members:
+  - `getForm(recordType, id)` returns `{fieldSet, values, version, openUrl}`;
+  - `searchLookup(target, text)`;
+  - `save(recordType, id, version, changes)`;
+  - an optional `proposal`;
+  - an optional `onOpenRecord`.
+  - An ArchTest-style lint guard keeps Xrm and host globals out of the folder.
+- **Hosts:**
+
+| Host | Data source | When |
+|---|---|---|
+| Copilot widget `src/client/widgets/spaarke-record` | MCP adapter over `spaarke_get_record_form`, `spaarke_search_record_lookup` and `spaarke_save_record` | r3 Phase 0–2 |
+| Console (code pages, side pane) | BFF adapter over the REST form routes (§4.4), with `authenticatedFetch` | Optional, phase 3 (Q11) |
+| External Access SPA | Needs an external-plane route under its own access rules (`ExternalProjectDataEndpoints` model); not the internal route | Out of v1; the component is ready for it |
+| Office add-ins, other hosts | BFF adapter | When a project asks |
 
 ### 4.3 Standard field sets (`BFF/Services/Records/RecordFieldSets.cs`)
 
-- **One server-owned definition per record type:** the sections, fields, their labels, which ones are editable, and the lookup targets. It sits beside `RecordTableRules`, and every editable field must pass its column rules (a test).
-- **v1 is defined in code:** versioned and tested, with one owner. Moving it to Dataverse configuration later is possible.
-- **Draft matter set, from the wizard; owner Q4 confirms it:**
-  - name;
-  - number (read-only);
-  - matter type;
-  - practice area;
-  - description;
-  - assigned attorney;
-  - assigned paralegal;
-  - assigned outside counsel;
-  - status (not verified);
-  - open and close dates (not verified).
-- **Project:** the equivalent set.
-- The field set is also the Copilot allow-list: no field outside it can be written from Copilot.
+- **One server-owned definition per record type:** fields, labels, which ones are editable, and lookup targets.
+  - It sits beside `RecordTableRules`, and every editable field must pass its column rules (a test).
+  - It is served to every host through the form route, so the SPA, Console and Copilot show the same form.
+- **v1 is defined in code:** versioned and tested, with one owner.
+- **Matter (owner Q4, 2026-12-11):**
 
-### 4.4 `RecordUpdateService` (`BFF/Services/RecordCreation/` or `Services/Records/`)
+| Field | Column | Edit | Notes |
+|---|---|---|---|
+| Number | `sprk_matternumber` | read-only | Autonumber (`RecordTableRules.cs:190`) |
+| Title | `sprk_mattername` *or* `sprk_name` | yes | Code conflict, settled in Phase 0 (§2.4) |
+| Description | `sprk_matterdescription` *or* `sprk_description` | yes | Same conflict |
+| Matter Type | `sprk_mattertype_ref` (lookup) | yes | |
+| Practice Area | `sprk_practicearea_ref` (lookup) | yes | |
+| Assigned To | `sprk_assignedtointernal` (contact), the registry's "for" person column (`RecordTableRules.cs:190`) | yes | **Mapping not verified.** The wizard has Assigned Attorney, Paralegal and Outside Counsel instead; Phase 0 confirms which column "Assigned To" means, and which pre-fill value fills it |
 
-- Extracted from `DataverseUpdateRecordHandler`'s validation and OBO PATCH, so the Console chat and Copilot share one owner of the update rules (ADR-002).
-- Adds If-Match concurrency for the form path.
-- The chat handler moves onto it with frozen-bytes tests (behaviour unchanged).
+- **Project:** Number (`sprk_projectnumber`), Title (`sprk_projectname`), Description (`sprk_projectdescription`), Project Type (`sprk_projecttype_ref`), Practice Area (`sprk_practicearea_ref`), Assigned To; the same check applies.
+- **The field set is also the write allow-list:** no field outside it can be written through the form, from Copilot or any other host.
+
+### 4.4 Form routes and `RecordUpdateService` (`BFF/Services/Records/`)
+
+- **`RecordUpdateService`** is extracted from `DataverseUpdateRecordHandler`'s validation and OBO PATCH, so the Console chat, the form routes and Copilot share one owner of the update rules (ADR-002).
+  - It adds If-Match concurrency.
+  - The chat handler moves onto it with frozen-bytes tests (behaviour unchanged).
+- **REST form routes**, for the non-Copilot hosts of the standard form (owner Q4):
+  - `GET /api/v1/records/{recordType}/{id}/form` returns the field set, values, version and open URL, read as the caller;
+  - `PATCH /api/v1/records/{recordType}/{id}/form` takes changes within the field set and If-Match, through `RecordUpdateService`;
+  - `recordType` is limited to the record types with a field set (matter and project in v1); others get 404.
+  - The routes use a `Map{Feature}Endpoints` extension with an endpoint filter, `.RequireAuthorization()` and a route-ledger entry.
+- **The MCP tools are thin adapters over these routes' services.** This satisfies r2's "adapter over the REST route's service" rule and turns Q2 into Path C (§11).
 
 ### 4.5 Draft and proposal store
 
@@ -257,19 +287,34 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 | `spaarke_create_record` | model | not read-only; not destructive; idempotent with key | Stage a create draft (fields, files); open the Create widget | Create-privilege check; draft store |
 | `spaarke_update_record` | model | not read-only; not destructive; idempotent with key | Stage an update proposal (changes, files, extraction); open the record form in edit mode | Record read as caller; pre-fill extraction; draft store |
 | `spaarke_show_record` | model | read-only | Open the record form in view mode | Record read as caller; `RecordFieldSets` |
-| `spaarke_get_record_draft` | app | read-only | Widget loads a draft or proposal | Draft store |
-| `spaarke_prefill_record_draft` | app | read-only | Run AI pre-fill on the draft's files | `MatterPreFillService` / `ProjectPreFillService` |
+| `spaarke_get_record_draft` | app | read-only | Widget loads a draft or proposal, including pre-fill stage and result | Draft store |
 | `spaarke_search_record_lookup` | app | read-only | Lookup search for type, practice area, people, client | Generalise r1's `spaarke_search_decision_lookup` if it fits (not verified) |
-| `spaarke_get_record_form` | app | read-only | Field set, current values, version, links | `RecordFieldSets`; caller read |
+| `spaarke_get_record_form` | app | read-only | Field set, current values, version, links | The `GET` form route's service |
 | `spaarke_commit_record_create` | app | not read-only; idempotent with key | Create the record and save its files | `RecordCreationService` (child-records request shape); the wizard's file-save path on the server |
-| `spaarke_save_record` | app | not read-only; idempotent with key | Save the accepted fields (and optionally the file) | `RecordUpdateService` |
+| `spaarke_save_record` | app | not read-only; idempotent with key | Save the accepted fields (and optionally the file) | The `PATCH` form route's service, `RecordUpdateService` |
 
 - **Model-visible tools: +3, to 22.** The model can't create or change anything by itself: every write is app-only and needs the user's press.
-- **The pre-fill time is a conflict with the 30 s rule.** The pre-fill runs up to 45 s, above r2's 30 s rule (owner Q3 in r2). Recommended: an owner exception for the app-only `spaarke_prefill_record_draft` only, up to 50 s, like D-040-3 for `send_email`.
-  - It is widget-called, and the user sees a "Reading your file…" state.
-  - Phase 0 proves the host lets a widget's tool call run that long.
-  - Fallback: start + status through `McpLongRunning`, with the pre-fill run detached as the caller under the ADR-052 amendment r2 already has.
-  - Owner Q3.
+### 5.1 Pre-fill: fast, with visible progress (owner Q3)
+
+**Target:** p95 ≤ 15 s from the user's request to a filled form, for a typical file (one DOCX or PDF of about 20 pages or fewer; the exact definition is set in Phase 0). The pre-fill services' own cap stays 45 s (consolidation-r1); no tool waits for it.
+
+**Start at once, never wait in a tool:**
+- `spaarke_create_record` (and `spaarke_update_record`, when files are present) starts the pre-fill as soon as the files are staged, then returns. The AI works while Copilot is still rendering the widget.
+- The pre-fill runs detached **as the caller**:
+  - it reuses r2's detached caller-run mechanism (ADR-052 amendment accepted 2026-11-26, `DetachedPlaybookRunner`) if that covers an Action run through `IWorkspacePrefillAi` (**not verified**);
+  - otherwise it needs a one-line amendment note, recorded as an ADR tension at spec time.
+- It writes its stage and result into the draft: queued → reading file → extracting → done / failed / nothing found.
+- The widget polls `spaarke_get_record_draft` about once a second (cheap, from Redis). It shows the stage as a progress indicator and fills the fields when the result lands, while the form stays editable.
+- No tool call goes over 30 s, so r2's rule holds and no exception is needed.
+
+**Making it fast** (Phase 0 measures, Phase 1 tunes):
+1. **Baseline.** Measure the Console pre-fill route today: p50 and p95, and time split between text extraction and the AI call (App Insights on `/api/workspace/matters/pre-fill`). **Not measured yet.**
+2. **Extraction.** Use native DOCX and PDF text first, and Document Intelligence only for scans; extract several files in parallel.
+3. **Input size.** Send the model only what it needs to find the fields, for example the first pages plus headings, not the whole document. The exact cut is agreed with consolidation-r1, who own the Action and its prompt.
+4. **Model.** Use a fast model deployment for the pre-fill Action, chosen in the Binding by consolidation-r1. The scope catalog (`.claude/catalogs/`) lists the options.
+5. **Early start.** The pre-fill overlaps with widget rendering (above). The user sees progress from the first second.
+
+If the baseline p95 is far above 15 s, Phase 0 reports the gap and the levers to the owner before Phase 1 commits to a number.
 
 ## 6. Rules carried over from r1 and r2 (binding)
 
@@ -323,8 +368,9 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 |---|---|---|---|
 | Create widget + MCP adapters | Console `CreateMatterWizard` / `CreateProjectWizard`; r2 widget transport | Wraps the existing wizard behind its existing seam | Copilot can't create a matter or project |
 | `spaarke_create_record`, `spaarke_get_record_draft`, `spaarke_commit_record_create` | child-records route + `RecordCreationService`; the chat hand-off file leg | Same service and request shape; same staging pattern | The same |
-| `spaarke_prefill_record_draft` | `MatterPreFillService` / `ProjectPreFillService` | Calls them unchanged | An attached file can't pre-fill the form (owner requirement 1) |
-| `RecordForm` component + record widget | `RecordHeader` / `RecordSection` PCFs (Xrm-bound), `RecordCardShell` (shell) | None of them runs outside Dataverse; reuses `RecordCardShell` | No structured view or edit in Copilot (owner requirement 3) |
+| Detached pre-fill start (inside `create_record` / `update_record`) | `MatterPreFillService` / `ProjectPreFillService`; r2's detached caller run | Calls the services unchanged; reuses the detached-run mechanism if it fits | An attached file can't pre-fill the form (owner requirement 1), or the user waits with no progress (owner Q3) |
+| `RecordForm` component + record widget | `RecordHeader` / `RecordSection` PCFs (Xrm-bound), `RecordCardShell` (shell) | None of them runs outside Dataverse; reuses `RecordCardShell` | No structured view or edit in Copilot (owner requirement 3), and no standard form for the SPA and other hosts (owner Q4) |
+| REST form routes `GET`/`PATCH /api/v1/records/{recordType}/{id}/form` | No matter or project update route; `PATCH child-records` re-files only | New routes on `RecordUpdateService` and `RecordFieldSets`, which are needed anyway | The standard form has no data source outside Copilot (owner Q4), and the MCP update tool has no REST service to adapt (r2 rule) |
 | `spaarke_show_record`, `spaarke_get_record_form` | `find_records` (rows), `get_matter_summary` (AI text) | Different output: the structured record | The same |
 | `spaarke_update_record`, `spaarke_save_record`, `RecordUpdateService` | `DataverseUpdateRecordHandler` | Extract its checks into one service both use | No Copilot update; or the update rules duplicated (ADR-002) |
 | `RecordFieldSets` | Hard-coded wizard fields; `RecordTableRules` | Beside the registry, checked against it | No standard form; no limit on which fields Copilot can write |
@@ -339,7 +385,7 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 
 ```
 <hot-path-declaration>
-  <bff>Y — Api/Mcp/LegalOperations/Records/** (tools, 2 widget resources); Services/Records/** (RecordFieldSets, draft store); Services/RecordCreation/** (RecordUpdateService extracted from the chat update handler; server-side file save after commit); Services/Ai/Handlers/DataverseUpdateRecordHandler (moves onto RecordUpdateService); csproj (widget embeds)</bff>
+  <bff>Y — Api/Mcp/LegalOperations/Records/** (tools, 2 widget resources); Api/Records/RecordFormEndpoints (GET/PATCH form routes); Services/Records/** (RecordFieldSets, draft store); Services/RecordCreation/** (RecordUpdateService extracted from the chat update handler; server-side file save after commit); Services/Ai/Handlers/DataverseUpdateRecordHandler (moves onto RecordUpdateService); csproj (widget embeds)</bff>
   <spaarkeai>N — src/solutions/SpaarkeAi/** untouched. Shared Spaarke.UI.Components changes: CreateMatterWizard / CreateProjectWizard seam fixes (Console behaviour unchanged, existing tests), new RecordForm component</spaarkeai>
   <ci-workflows>Y — publish-bff-artifact.yml builds and verifies two more widgets; ci-tier1-blocking.yml runs their jest</ci-workflows>
   <skill-directives>N (mcp-tool-handler / widget-design may gain a "record widgets" note at wrap-up)</skill-directives>
@@ -351,18 +397,23 @@ spaarke_commit_record_create (app)      spaarke_save_record (app)
 
 - **ADR-028 A10 and the app-only write inside `RecordCreationService`.** This is the existing amended model, used by the Console. **Path C, comply.**
 - **ADR-002 (one owner per invariant).** `RecordUpdateService` moves the update rules out of the chat handler into one service. **Path C.**
-- **r2's "adapter over the REST route's service" for updates.** No REST update route exists. Recommend **Path A**, a project exception: the shared `RecordUpdateService` is the adapter target. Alternative: add a REST update route first. Owner Q2.
-- **r2's 30 s rule for the pre-fill tool.** Recommend a narrow owner exception, as D-040-3 was (§5). Owner Q3.
+- **r2's "adapter over the REST route's service" for updates.**
+  - v0.3 adds REST form routes (§4.4) because the standard form serves other hosts (owner Q4). The MCP tools adapt those routes' service, so this is **Path C, comply**. It replaces v0.2's Path A recommendation.
+  - Q2 asks the owner to confirm.
+- **r2's 30 s rule and the pre-fill.** The pre-fill runs detached and the widget polls (§5.1), so no tool exceeds 30 s. **Path C.**
+- **ADR-052 and the detached pre-fill run.**
+  - If r2's detached caller-run amendment covers an Action run, this is **Path C**.
+  - If not, a one-line extension of that amendment is needed (**Path B**), decided at spec time with uac-r2.
 - **ADR-002 WP-3, the project wizard's client-side raw `$ref` write.** It moves behind the seam; uac-r2 decides whether it becomes a BFF call.
 
 ## 12. Phases
 
 | Phase | Content | Exit |
 |---|---|---|
-| **0. Foundation and proofs** | **Spikes:** (a) does Chat pass a `contentEncoding: base64` file to a tool? (b) does a file picker work inside a widget in Chat and Cowork? (c) can a widget's tool call run about 50 s? (d) MCP request-size limit with base64. **Settle:** matter and project field sets against Dataverse (including `sprk_name` vs `sprk_mattername`). **Build:** `RecordFieldSets`, draft store, `spaarke_show_record` + `get_record_form` + record widget (view mode); ledger file; routing baseline | Record view live on dev in Chat and Cowork; spike answers recorded; owner confirms the field sets |
-| **1. Create** | Wizard seam fixes; create widget with MCP adapters; `create_record`, `get_record_draft`, `prefill_record_draft`, `search_record_lookup`, `commit_record_create`; server-side file save; `spaarke-records` skill if routing needs it | Matter and project created from Cowork with a file (pre-filled, file saved) and from Chat with text; routing eval; uac-r2 review |
-| **2. Update** | `RecordUpdateService` (chat handler moved onto it); record form edit mode with proposed changes; `update_record`, `save_record`; save-the-file option | Update from typed text and from a file in Cowork; concurrency refusal tested; routing eval |
-| **3. More** | Work assignment (its Xrm seam first); a wider extraction Action for updates (with consolidation-r1); more record types by demand; Console adoption of `RecordForm` (optional) | Per item |
+| **0. Foundation and proofs** | **Spikes:** (a) does Chat pass a `contentEncoding: base64` file to a tool? (b) does a file picker work inside a widget in Chat and Cowork? (c) does r2's detached caller run cover a pre-fill Action run? (d) MCP request-size limit with base64. (e) **Pre-fill baseline:** p50 and p95 of today's Console pre-fill, with the extraction vs AI time split. **Settle:** matter and project field sets against Dataverse (Title and Description columns; which column "Assigned To" is). **Build:** `RecordFieldSets`, `RecordUpdateService` (read side), the `GET` form route, `RecordForm` (view mode, host-neutral), draft store, `spaarke_show_record` + `get_record_form` + record widget; ledger files; routing baseline | Record view live on dev in Chat and Cowork; spike answers and the pre-fill baseline reported to the owner; owner confirms the field-set columns |
+| **1. Create** | Pre-fill speed work with consolidation-r1 (target p95 ≤ 15 s); wizard seam fixes; create widget with MCP adapters and the pre-fill progress indicator; `create_record` (detached pre-fill start), `get_record_draft`, `search_record_lookup`, `commit_record_create`; server-side file save; `spaarke-records` skill if routing needs it | Matter and project created from Cowork with a file (pre-filled within target, progress shown, file saved) and from Chat with text; routing eval; uac-r2 review |
+| **2. Update** | `PATCH` form route and `RecordUpdateService` write side (chat handler moved onto it); `RecordForm` edit mode with proposed changes; `update_record`, `save_record`; save-the-file option | Update from typed text and from a file in Cowork; concurrency refusal tested; routing eval |
+| **3. More** | Work assignment (its Xrm seam first); a wider extraction Action for updates (with consolidation-r1); more record types by demand; `RecordForm` in the Console and, through an external-plane route, the SPA | Per item |
 | **Wrap-up** | Docs (MCP tool guide records section, architecture), user guidance, test diet | Standard 090 |
 
 Each dev deploy goes through uac-r2 with the owner's per-SHA go. No Dataverse schema change is expected; if Phase 0 finds one, it needs the owner's go.
@@ -381,6 +432,8 @@ Each dev deploy goes through uac-r2 with the owner's per-SHA go. No Dataverse sc
 - **R5 — r2 still owns `Api/Mcp/**`** until its wrap-up: sequence or agree file ownership (owner Q10).
 - **R6 — `RecordUpdateService` extraction** must keep the Console chat's update behaviour byte for byte (frozen-bytes tests).
 - **R7 — routing:** "show / open / update matter X" overlaps `find_records` and `get_matter_summary`.
+- **R8 — pre-fill speed.** Today's latency is not measured; the AI cap is 45 s. If the baseline is far above 15 s, the levers (§5.1) depend on consolidation-r1's Action and Binding choices. Phase 0 reports before Phase 1 commits.
+- **R9 — "Assigned To" may not map to one column.** The wizard uses three assignee lookups. If "Assigned To" is a new single field, that is a schema change and needs the owner's go.
 
 ## 15. Coordination
 
@@ -395,16 +448,24 @@ Each dev deploy goes through uac-r2 with the owner's per-SHA go. No Dataverse sc
 | spaarke-legal-ai-accelerator-r1 | File research (#3257); keep Cowork file findings in one place |
 | ebilling-r1 | Invoices stay out (EB-D-194) |
 
-## 16. Open questions for the owner
+## 16. Owner questions
 
-1. **Widgets first:** accept the design where the model only stages and the user presses Create or Save in a widget (no direct model writes)?
-2. **Updates:** accept a shared `RecordUpdateService` as the adapter target (a Path A exception to "adapter over the REST route"), or require a REST update route first?
-3. **Pre-fill time:** allow the app-only `spaarke_prefill_record_draft` up to about 50 s (as D-040-3 did for send), or require start + status?
-4. **Field sets:** confirm the matter and project fields for the record form (draft in §4.3). Anything else, such as client, status, key dates or budget summary?
-5. **Update extraction:** is v1 fine with the pre-fill fields only (type, practice area, name, description, assignees)? Or should a wider "update from document" extraction Action be in scope now?
+**Answered 2026-12-11** (`notes/decisions.md` D-001):
+
+| Q | Answer |
+|---|---|
+| 1. Widgets first | Yes: the user presses Create |
+| 3. Pre-fill time | As fast as possible, goal under 15 s, with a progress indicator (§5.1) |
+| 4. Field sets | Number (auto), Title, Description, Matter/Project Type, Practice Area, Assigned To; a standard form usable in the SPA and other hosts (§4.2, §4.3) |
+| 5. Update extraction | The pre-fill fields are OK for now |
+| 9. Chat without files | OK: pre-fill from what Copilot read, with Cowork as the full path |
+
+**Still open:**
+
+2. **Updates:** v0.3 adds REST form routes for the standard form, so the MCP tools adapt them (Path C). Confirm, or keep updates Copilot-only (Path A, no REST route)?
 6. **Files on update:** save the attached file to the record by default (a "Save the file to this matter" tick, on), off by default, or never?
 7. **Next Steps in the Copilot wizard:** hide them in v1 and suggest `compose_email` / `create_task` in text, or run them inside the widget?
 8. **File limits per draft:** 5 files of 10 MB each, the pre-fill limit; agree?
-9. **Copilot Chat without files:** if Chat can't pass the file (spike a), accept "pre-fill from what Copilot read, file not saved" for Chat, with Cowork as the full path?
 10. **Sequencing:** start r3 now, alongside r2's wrap-up, under agreed file ownership; or after r2's 090 merges?
-11. **Console:** should the Console also adopt the new `RecordForm` later (phase 3), or keep it Copilot-only?
+11. **Hosts after Copilot:** the form is built host-neutral (Q4). Which host comes next after Copilot: the Console, or the External Access SPA (which needs an external-plane route under its own access rules)?
+12. **Assigned To:** is it the matter's existing "assigned to" person (`sprk_assignedtointernal`, a contact), or the Assigned Attorney the wizard sets? Phase 0 checks the schema either way.
