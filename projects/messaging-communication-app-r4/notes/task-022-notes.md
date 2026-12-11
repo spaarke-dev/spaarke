@@ -77,3 +77,35 @@ pointers (fixture locator says so). Unrelated to this task.
 - **K3 (left):** `tests/integration/auth/Communication/MessageAttachmentSecureSourceRuleTests.cs` Message sender double still returns
   an ACS-style id; nothing reads it. Removed with the ACS code in task 023.
 rework: review F1 (internal-only floor) + doc corrections, one round task 022
+
+## Gate review (uac-r2, two Opus passes, 2026-12-10) and the F2 fix (2026-12-11)
+
+Nothing widens access. **F2 (fix before merge):** an unfiled Message not routed to a pair (2+ recipients, an address that is not an
+active Spaarke user, an ambiguous address, a pair thread that is Private or not a strict pair, a routing fault) was readable by NOBODY:
+the message is app-owned (146 E1 `KeepCreator`) and the new Direct thread was app-owned with no shares, so the Direct grant reached no
+one, while the arrived fan-out still notified the recipients. Under ACS this shape failed with `CHANNEL_SEND_FAILED`; 63 of the 64
+app-owned Direct threads on DEV come from it.
+
+**Owner decision (2026-12-11): "Sender owns it"**, plus "a notice that it didn't reach the recipient, and why". Fix:
+- `ThreadResolutionRequest.DirectThreadOwnerSystemUserId` (set with `CreateWhenNoChannelKey`, to the sender). `ThreadResolver`
+  `CreateThreadAsync` → `OwnDirectThreadBy` owns a new anchor-less thread by that systemuser. Census: `PerUser` row (E2), like
+  `DirectThreadAccessService.FindOrCreateDirectThreadAsync`. The existing Direct grant (thread owner + shares) shares the message to the
+  sender. The message row itself stays app-owned (E1 unchanged).
+- No `communication-arrived` emit for such a send (`SentMessageThread.SenderOnly`): nobody else can read it.
+- `SendCommunicationResponse.RecipientsNotReached` (omitted when empty): one entry per address with `Reason`
+  (`SEVERAL_RECIPIENTS`, `NOT_A_SPAARKE_USER`, `AMBIGUOUS_RECIPIENT`, `CONVERSATION_UNAVAILABLE`, `DELIVERY_FAILED`) and `Detail`
+  text. Mapped from the pair-routing skip reason; `FindDirectPairThreadAsync` now returns that reason on every path (faults included).
+  The sender's own address alone names nobody.
+- Tests: 2-recipient send → thread owned by the sender, Direct grant once, no arrived, both addresses `SEVERAL_RECIPIENTS`; external
+  address → `NOT_A_SPAARKE_USER`; Private pair → `CONVERSATION_UNAVAILABLE`; pair route → no entries; resolver owner only when named.
+  Field-mapping's `DirectMessageRecipientStampTests` assertions "create names no owner" now read "owned by the sender".
+- **Client display is not in this PR** (follow-up): `communicationApi.ts` parse + `ConversationView` notice, as for `attachmentsNotAttached`.
+
+Gate known limits (uac-r2):
+- **G-K1:** no idempotency key on a Message send; a lost 503/200 response can lead to a resend duplicate (same as K1 above).
+- **G-K2:** every record-create fault answers the same 503 `message_not_saved`, transient or not.
+- **G-K3:** a record-filed message joining a Private default thread stays internal-only and notifies nobody (fail closed). DEV has 0
+  such threads today.
+- **K4 (left, pre-existing):** if the new Direct thread's create itself faults (thread resolution is non-fatal, NFR-02), the
+  message has no thread and even its sender cannot read it; logged with the correlation id. The response still names the
+  recipients not reached.

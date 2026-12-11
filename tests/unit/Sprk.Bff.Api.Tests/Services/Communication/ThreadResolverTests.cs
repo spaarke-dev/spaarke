@@ -3085,4 +3085,38 @@ public class ThreadResolverTests
         resolution.Should().Be(createWhenNoChannelKey ? ThreadKeyResolution.CreateNew : ThreadKeyResolution.Skip);
         entities.Invocations.Should().BeEmpty();
     }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11; uac-r2 F2): a Direct thread created for a named owner is owned by that systemuser, so the Direct
+    /// grant (owner + shares) reaches the sender; with no owner named it keeps its creator, as before. A record thread is never
+    /// given the named owner: its record's team owns it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveAndAssignThreadAsync_DirectCreate_IsOwnedByTheNamedSystemUser_OnlyWhenOneIsNamed(bool ownerNamed)
+    {
+        var sender = Guid.NewGuid();
+        var request = Request(CommunicationType.Message, subject: null) with
+        {
+            DirectThreadOwnerSystemUserId = ownerNamed ? sender : null,
+        };
+        SetupRegardingRead(request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
+        SetupThreadCreateCapture(out var created);
+        var sut = CreateSut(new StubThreadKeyStrategy(CommunicationType.Message, ThreadKeyResolution.CreateNew));
+
+        await sut.ResolveAndAssignThreadAsync(request, CancellationToken.None);
+
+        var owner = created.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid");
+        if (ownerNamed)
+        {
+            owner.Should().NotBeNull();
+            owner!.LogicalName.Should().Be("systemuser");
+            owner.Id.Should().Be(sender);
+        }
+        else
+        {
+            owner.Should().BeNull("a Direct thread created with no named owner keeps its creator");
+        }
+    }
 }

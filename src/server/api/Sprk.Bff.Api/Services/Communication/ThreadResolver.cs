@@ -249,9 +249,21 @@ public sealed class ThreadResolver : IThreadResolver
 
         if (recordOwner is { } ownerTeamId)
             thread["ownerid"] = new EntityReference("team", ownerTeamId);
+        // r4 task 022 (owner, 2026-12-11): an unfiled Message's new Direct thread is owned by its sender, so the Direct grant
+        // (owner + shares) lets the sender read it. Only for a Direct create (no anchor) the caller asked for.
+        else if (anchor is null && request.DirectThreadOwnerSystemUserId is { } directOwner && directOwner != Guid.Empty)
+            OwnDirectThreadBy(thread, directOwner);
 
         return (await _entityService.CreateAsync(thread, ct), anchor);
     }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11; uac-r2 F2): a Direct thread created for an unfiled Message that was not routed to a pair is owned
+    /// by its sender, per user by design (task 146 E2), as <see cref="Access.DirectThreadAccessService"/> owns a pair's thread by its
+    /// caller. Never a record's thread: the caller passes no anchor.
+    /// </summary>
+    private static void OwnDirectThreadBy(Entity thread, Guid senderSystemUserId) =>
+        thread["ownerid"] = new EntityReference("systemuser", senderSystemUserId);
 
     /// <summary>
     /// The grant audience of a record thread anchored to <paramref name="anchor"/> (#1629): its members; <c>null</c> when

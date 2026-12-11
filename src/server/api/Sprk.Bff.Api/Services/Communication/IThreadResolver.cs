@@ -382,11 +382,19 @@ public sealed record ThreadResolutionRequest
     /// <c>Message</c> channel, messaging-communication-app-r4 task 022 (owner, 2026-12-10). True for an internal Message send
     /// that names no thread, is filed under no record and was not routed into a Direct pair thread. With no channel key the
     /// Message strategy then answers CREATE: a new Direct thread for this send, as each such send got under ACS (one thread per
-    /// send, not one catch-all thread for every such send of the sender). The new thread has no participants yet, so, as under
-    /// ACS, it grants nobody beyond the message's owner. False (the default) for every other caller, so a message filed under a
-    /// record still joins that record's default thread.
+    /// send, not one catch-all thread for every such send of the sender). The caller also names the sender in
+    /// <see cref="DirectThreadOwnerSystemUserId"/> (owner, 2026-12-11; uac-r2 F2), so the new thread is the sender's and the Direct
+    /// grant lets the sender, and nobody else, read the message; the response names the recipients it did not reach. False (the
+    /// default) for every other caller, so a message filed under a record still joins that record's default thread.
     /// </summary>
     public bool CreateWhenNoChannelKey { get; init; }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11): the systemuser who owns a Direct thread this resolution CREATES (no regarding anchor), set
+    /// with <see cref="CreateWhenNoChannelKey"/> to the sender. The Direct grant reads the thread's owner and shares, so the sender can
+    /// read the message. <see langword="null"/> (every other caller): a created Direct thread keeps its creator, as before.
+    /// </summary>
+    public Guid? DirectThreadOwnerSystemUserId { get; init; }
 
     /// <summary>
     /// bff-performance-r1 task 010 (FR-06): the email send request's, or the post-send job run's, business-unit and team configuration

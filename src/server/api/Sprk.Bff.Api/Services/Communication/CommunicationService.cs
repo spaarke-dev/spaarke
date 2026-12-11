@@ -1134,8 +1134,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02). r4 task 022 (ADR-046 A1 rule 5): the named
             // ThreadId; else, for a send filed under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct
             // thread; else the record's default thread.
-            var (directJoin, sentThreadId) = await ResolveSentMessageThreadAsync(
+            var sent = await ResolveSentMessageThreadAsync(
                 communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, ct);
+            var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
 
             // Review F1: lower the row written internal-only above, only when its thread resolved AND reads Open. Non-fatal.
             if (lowerWhenThreadOpen)
@@ -1186,7 +1187,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
             // AFTER thread resolution + participant index so the fan-out junction + thread lookup are populated
             // (the same spine-owned producer + emit point the inbound + email send paths use — channel-identical).
-            if (_arrivedProducer is not null)
+            // r4 task 022 (owner, 2026-12-11): a message only its sender can read notifies nobody.
+            if (_arrivedProducer is not null && !sent.SenderOnly)
                 await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, ct);
 
             // The response carries only the tracking record id + status (NFR-04/NFR-05).
@@ -1199,7 +1201,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 From = senderEmail,
                 CorrelationId = correlationId,
                 AttachmentCount = attachmentsAttached,
-                AttachmentsNotAttached = attachmentsNotAttached.Count > 0 ? attachmentsNotAttached : null
+                AttachmentsNotAttached = attachmentsNotAttached.Count > 0 ? attachmentsNotAttached : null,
+                RecipientsNotReached = sent.RecipientsNotReached is { Count: > 0 } notReached ? notReached : null,
             };
         }
         catch (Exception ex) when (ex is not SdapProblemException)
@@ -1885,6 +1888,21 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
         /// <summary>The found thread is a strict pair, but its two participants are not the sender and the mapped recipient.</summary>
         public const string PairThreadNotThePair = "pair_thread_not_the_pair";
+
+        /// <summary>The join into the pair's thread refused before any write (<see cref="Access.DirectPairFilingRefusedException"/>).</summary>
+        public const string PairJoinRefused = "pair_join_refused";
+
+        /// <summary>A fault resolving the recipient (r4 task 022: also named so the sender is told).</summary>
+        public const string RecipientUnresolved = "recipient_unresolved";
+
+        /// <summary>A fault finding or creating the pair's thread.</summary>
+        public const string PairThreadFailed = "pair_thread_failed";
+
+        /// <summary>A fault reading the pair's thread (also the join's read fault).</summary>
+        public const string PairThreadUnread = "pair_thread_unread";
+
+        /// <summary>The caller cancelled while the pair was being routed.</summary>
+        public const string Cancelled = "cancelled";
     }
 
     /// <summary>
@@ -2034,42 +2052,77 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// the send runs once its content rows are written; <c>null</c> when the message joined no Direct audience. Also returns the
     /// thread the message was filed into (<c>null</c> when none), for the internal-only floor (r4 task 022).</para>
     /// </summary>
-    private async Task<(Access.DirectOwnerJoin? Join, Guid? ThreadId)> ResolveSentMessageThreadAsync(
+    private async Task<SentMessageThread> ResolveSentMessageThreadAsync(
         Guid communicationId, SendCommunicationRequest request, DataverseEntity preparedRecord, Guid senderSystemUserId,
         string correlationId, CancellationToken ct)
     {
         var deferOwner = new List<Access.DirectOwnerJoin>(1);
         var outboundDirect = IsOutboundDirectSend(request, preparedRecord);
-        if (outboundDirect
-            && await FindDirectPairThreadAsync(communicationId, request, senderSystemUserId, correlationId, ct) is { } pair)
+        string? notRoutedReason = null;
+        if (outboundDirect)
         {
-            try
+            var (pairRoute, skipReason) = await FindDirectPairThreadAsync(communicationId, request, senderSystemUserId, correlationId, ct);
+            notRoutedReason = skipReason;
+            if (pairRoute is { } pair)
             {
-                await AssignExplicitThreadAsync(
-                    communicationId, pair.ThreadId, correlationId, ct, filing: "outbound Direct pair thread",
-                    expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner);
-                return (deferOwner.LastOrDefault(), pair.ThreadId);
-            }
-            catch (Access.DirectPairFilingRefusedException refused)
-            {
-                // Fix round 2 (F2-2): the join refused before any write — nothing filed, nothing granted — so today's path runs.
-                // A read fault before the write (F-2b-1) is the same refusal, logged as a Warning with its fault.
-                _logger.Log(
-                    refused.Reason == Access.DirectPairFilingRefusedException.ReadFault ? LogLevel.Warning : LogLevel.Information,
-                    PairFilingRefusedEvent,
-                    refused.InnerException,
-                    "{EventCode}: outbound Direct message {CommunicationId} was not filed into Direct thread {ThreadId} ({Reason}); " +
-                    "filed by the thread resolver instead | CorrelationId: {CorrelationId}",
-                    PairFilingRefusedEventCode, communicationId, refused.ThreadId, refused.Reason, correlationId);
+                try
+                {
+                    await AssignExplicitThreadAsync(
+                        communicationId, pair.ThreadId, correlationId, ct, filing: "outbound Direct pair thread",
+                        expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner);
+                    return new SentMessageThread(deferOwner.LastOrDefault(), pair.ThreadId, RecipientsNotReached: null, SenderOnly: false);
+                }
+                catch (Access.DirectPairFilingRefusedException refused)
+                {
+                    // Fix round 2 (F2-2): the join refused before any write — nothing filed, nothing granted — so today's path runs.
+                    // A read fault before the write (F-2b-1) is the same refusal, logged as a Warning with its fault.
+                    _logger.Log(
+                        refused.Reason == Access.DirectPairFilingRefusedException.ReadFault ? LogLevel.Warning : LogLevel.Information,
+                        PairFilingRefusedEvent,
+                        refused.InnerException,
+                        "{EventCode}: outbound Direct message {CommunicationId} was not filed into Direct thread {ThreadId} ({Reason}); " +
+                        "filed by the thread resolver instead | CorrelationId: {CorrelationId}",
+                        PairFilingRefusedEventCode, communicationId, refused.ThreadId, refused.Reason, correlationId);
+                    notRoutedReason = refused.Reason == Access.DirectPairFilingRefusedException.ReadFault
+                        ? PairRoutingSkipReason.PairThreadUnread
+                        : PairRoutingSkipReason.PairJoinRefused;
+                }
             }
         }
 
-        // r4 task 022 (owner, 2026-12-10): a send filed under no record that was not routed to a pair gets a new Direct thread of
-        // its own (as each such send did under ACS), not the sender's one catch-all thread. As under ACS, the new thread has no
-        // participants, so it grants nobody beyond the message's owner.
+        // r4 task 022 (owner, 2026-12-10 and 2026-12-11): a send filed under no record that was not routed to a pair gets a new
+        // Direct thread of its own, OWNED BY THE SENDER, so the Direct grant (its owner and shares) lets the sender read what they
+        // sent. It reaches nobody else: no recipient is granted, so none is notified, and the response tells the sender who was not
+        // reached and why (RecipientsNotReached).
         var threadId = await ResolveOutboundMessageThreadAsync(
-            communicationId, request, correlationId, ct, deferOwner: deferOwner, createWhenNoChannelKey: outboundDirect);
-        return (deferOwner.LastOrDefault(), threadId);
+            communicationId, request, correlationId, ct, deferOwner: deferOwner, createWhenNoChannelKey: outboundDirect,
+            directThreadOwner: outboundDirect ? senderSystemUserId : null);
+        return outboundDirect
+            ? new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReachedFor(request, notRoutedReason), SenderOnly: true)
+            : new SentMessageThread(deferOwner.LastOrDefault(), threadId, RecipientsNotReached: null, SenderOnly: false);
+    }
+
+    /// <summary>
+    /// Where <see cref="ResolveSentMessageThreadAsync"/> filed a sent Message: its Direct join (for <see cref="OwnDirectAfterContentAsync"/>),
+    /// its thread (<c>null</c> when none), the recipients it did not reach, and whether only the sender can read it (an outbound Direct
+    /// send not routed to its pair, r4 task 022): then nobody is notified.
+    /// </summary>
+    private sealed record SentMessageThread(
+        Access.DirectOwnerJoin? Join, Guid? ThreadId, IReadOnlyList<RecipientNotReached>? RecipientsNotReached, bool SenderOnly);
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11): the recipients an outbound Direct send did not reach, each with the reason the sender is shown.
+    /// <c>null</c> when there is nobody to name: no address, or the one address is the sender's own.
+    /// </summary>
+    internal static IReadOnlyList<RecipientNotReached>? RecipientsNotReachedFor(SendCommunicationRequest request, string? notRoutedReason)
+    {
+        if (string.IsNullOrEmpty(notRoutedReason) || notRoutedReason == PairRoutingSkipReason.RecipientIsSender)
+            return null;
+        var addresses = DistinctRecipientAddresses(request);
+        if (addresses.Count == 0)
+            return null;
+        var reason = RecipientNotReached.ReasonFor(notRoutedReason);
+        return addresses.Select(address => RecipientNotReached.Of(address, reason)).ToList();
     }
 
     /// <summary>
@@ -2083,13 +2136,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// a fault reading the found thread one Warning <see cref="PairThreadUnreadEventCode"/>. None of them fails the send. Writes
     /// nothing itself and assigns no owner.
     /// </summary>
-    private async Task<(Guid ThreadId, Guid Recipient)?> FindDirectPairThreadAsync(
+    private async Task<((Guid ThreadId, Guid Recipient)? Pair, string NotRoutedReason)> FindDirectPairThreadAsync(
         Guid communicationId, SendCommunicationRequest request, Guid senderSystemUserId, string correlationId, CancellationToken ct)
     {
         if (_directThreadAccess is null || _contactIdentities is null || _recordShares is null)
         {
             SkipPairRouting(PairRoutingSkipReason.NotConfigured, communicationId, correlationId);
-            return null;
+            return (null, PairRoutingSkipReason.NotConfigured);
         }
 
         // Fix round 2 (F2-5): the caller's cancellation is not a fault. The message is already sent and persisted and this step
@@ -2102,7 +2155,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return null;
+            return (null, PairRoutingSkipReason.Cancelled);
         }
         catch (Exception ex)
         {
@@ -2112,13 +2165,13 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "{EventCode}: the recipient of outbound Direct message {CommunicationId} could not be resolved; filed by the " +
                 "thread resolver instead | CorrelationId: {CorrelationId}",
                 PairRoutingUnresolvedEventCode, communicationId, correlationId);
-            return null;
+            return (null, PairRoutingSkipReason.RecipientUnresolved);
         }
 
         if (resolved.SkipReason is { } reason)
         {
             SkipPairRouting(reason, communicationId, correlationId);
-            return null;
+            return (null, reason);
         }
 
         Guid pairThreadId;
@@ -2128,7 +2181,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return null;
+            return (null, PairRoutingSkipReason.Cancelled);
         }
         catch (Exception ex)
         {
@@ -2138,7 +2191,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "{EventCode}: the Direct thread of outbound Direct message {CommunicationId} could not be found or created; " +
                 "filed by the thread resolver instead | CorrelationId: {CorrelationId}",
                 PairThreadFailedEventCode, communicationId, correlationId);
-            return null;
+            return (null, PairRoutingSkipReason.PairThreadFailed);
         }
 
         // F1-a (fix round 1): the found thread is joined only when it is a strict pair of exactly these two people.
@@ -2151,7 +2204,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return null;
+            return (null, PairRoutingSkipReason.Cancelled);
         }
 
         if (shape.Reason == Access.DirectPairShapeReason.ParticipantReadFault)
@@ -2162,13 +2215,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 "{EventCode}: the Direct thread {ThreadId} found for outbound Direct message {CommunicationId} could not be read; " +
                 "filed by the thread resolver instead | CorrelationId: {CorrelationId}",
                 PairThreadUnreadEventCode, pairThreadId, communicationId, correlationId);
-            return null;
+            return (null, PairRoutingSkipReason.PairThreadUnread);
         }
 
         if (!shape.IsStrictPair)
         {
-            SkipPairRouting(PairRoutingSkipReason.PairThreadPrefix + shape.Reason, communicationId, correlationId);
-            return null;
+            var shapeReason = PairRoutingSkipReason.PairThreadPrefix + shape.Reason;
+            SkipPairRouting(shapeReason, communicationId, correlationId);
+            return (null, shapeReason);
         }
 
         var isThePair = (shape.OwnerId == senderSystemUserId && shape.OtherId == resolved.Recipient)
@@ -2176,7 +2230,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         if (!isThePair)
         {
             SkipPairRouting(PairRoutingSkipReason.PairThreadNotThePair, communicationId, correlationId);
-            return null;
+            return (null, PairRoutingSkipReason.PairThreadNotThePair);
         }
 
         _logger.LogInformation(
@@ -2184,7 +2238,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             "{EventCode}: outbound Direct message {CommunicationId} is filed into its pair's Direct thread {ThreadId} | " +
             "CorrelationId: {CorrelationId}",
             PairRoutedEventCode, communicationId, pairThreadId, correlationId);
-        return (pairThreadId, resolved.Recipient);
+        return ((pairThreadId, resolved.Recipient), string.Empty);
     }
 
     /// <summary>
@@ -2253,7 +2307,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     private async Task<Guid?> ResolveOutboundMessageThreadAsync(
         Guid communicationId, SendCommunicationRequest request, string correlationId, CancellationToken ct,
         CommunicationDirection direction = CommunicationDirection.Outgoing, bool requireOpenDefaultThread = false,
-        List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false)
+        List<Access.DirectOwnerJoin>? deferOwner = null, bool createWhenNoChannelKey = false, Guid? directThreadOwner = null)
     {
         if (request.ThreadId.HasValue)
         {
@@ -2280,6 +2334,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     Message = envelope,
                     RequireOpenDefaultThread = requireOpenDefaultThread,
                     CreateWhenNoChannelKey = createWhenNoChannelKey,
+                    DirectThreadOwnerSystemUserId = directThreadOwner,
                 },
                 ct);
 

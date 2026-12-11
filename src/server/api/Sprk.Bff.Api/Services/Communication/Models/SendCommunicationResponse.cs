@@ -64,6 +64,72 @@ public sealed record SendCommunicationResponse
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AttachmentNotAttached>? AttachmentsNotAttached { get; init; }
+
+    /// <summary>
+    /// Message sends only (messaging-communication-app-r4 task 022, owner 2026-12-11): the recipients the message did NOT reach, each
+    /// with the reason, so the sender is told. Set for a message filed under no record that could not go into a 1:1 Direct thread: it
+    /// is saved, only its sender can read it, and nobody is notified. Every other send leaves it out of the response (omitted, not
+    /// <c>null</c>).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RecipientNotReached>? RecipientsNotReached { get; init; }
+}
+
+/// <summary>
+/// One recipient a Message did not reach (<see cref="SendCommunicationResponse.RecipientsNotReached"/>). The message was saved and
+/// its sender can read it; this person was not given access and was not notified. <see cref="Detail"/> is the text to show.
+/// </summary>
+public sealed record RecipientNotReached
+{
+    /// <summary>A message filed under no record reaches one person, and it named several.</summary>
+    public const string SeveralRecipients = "SEVERAL_RECIPIENTS";
+
+    /// <summary>The address is not an active Spaarke user (an external address, a disabled user, an application user).</summary>
+    public const string NotASpaarkeUser = "NOT_A_SPAARKE_USER";
+
+    /// <summary>The address belongs to more than one Spaarke user.</summary>
+    public const string AmbiguousRecipient = "AMBIGUOUS_RECIPIENT";
+
+    /// <summary>The Direct conversation with this person cannot take the message (for example, it is Private).</summary>
+    public const string ConversationUnavailable = "CONVERSATION_UNAVAILABLE";
+
+    /// <summary>A temporary fault stopped delivery to this person.</summary>
+    public const string DeliveryFailed = "DELIVERY_FAILED";
+
+    /// <summary>The recipient address as the request named it (normalized).</summary>
+    public required string Address { get; init; }
+
+    /// <summary>Why: one of the codes above. Treat a code not listed here as "not reached".</summary>
+    public required string Reason { get; init; }
+
+    /// <summary>The reason in words, for the sender.</summary>
+    public required string Detail { get; init; }
+
+    /// <summary>The public reason for a pair-routing reason (<c>CommunicationService.PairRoutingSkipReason</c>). Faults first: one of
+    /// them also starts with the pair-thread prefix.</summary>
+    internal static string ReasonFor(string pairRoutingReason) => pairRoutingReason switch
+    {
+        "not_one_address" => SeveralRecipients,
+        "no_internal_user" or "recipient_disabled" or "recipient_application_user" or "recipient_missing" => NotASpaarkeUser,
+        "ambiguous_address" => AmbiguousRecipient,
+        "not_configured" or "recipient_unresolved" or "pair_thread_failed" or "pair_thread_unread" or "cancelled" => DeliveryFailed,
+        _ when pairRoutingReason.StartsWith("pair_", StringComparison.Ordinal) => ConversationUnavailable,
+        _ => DeliveryFailed,
+    };
+
+    internal static RecipientNotReached Of(string address, string reason) => new()
+    {
+        Address = address,
+        Reason = reason,
+        Detail = reason switch
+        {
+            SeveralRecipients => "A message that is not filed under a record reaches one person. To reach several people, file it under a record they can see, or send each person their own message.",
+            NotASpaarkeUser => "This address does not belong to an active Spaarke user.",
+            AmbiguousRecipient => "This address belongs to more than one Spaarke user, so the message could not be addressed to one of them.",
+            ConversationUnavailable => "Your direct conversation with this person cannot take new messages (for example, it is private).",
+            _ => "The message could not be delivered to this person because of a temporary problem. Try sending it again.",
+        },
+    };
 }
 
 /// <summary>

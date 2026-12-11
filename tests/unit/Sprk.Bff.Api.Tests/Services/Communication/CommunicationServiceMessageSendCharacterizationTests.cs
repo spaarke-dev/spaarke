@@ -207,6 +207,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
         ((EntityReference)filing["sprk_directrecipient"]).Id.Should().Be(Other, "the Direct filing write carries the other participant");
         resolver.Invocations.Should().BeEmpty();
         _created.Should().NotContain(e => e.LogicalName == ThreadLookup);
+        response.RecipientsNotReached.Should().BeNull("the pair route reached the recipient");
     }
 
     /// <summary>
@@ -217,7 +218,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     [Fact]
     public async Task SendMessage_UnfiledSendNotRoutedToAPair_CreatesANewDirectThread_NotTheSendersCatchAllThread()
     {
-        var response = await Service(RealResolver(), identities: Directory())
+        var response = await Service(RealResolver(), identities: Directory(), arrived: ArrivedProducer())
             .SendAsync(MessageTo(OtherAddress, ThirdAddress), Caller(), CancellationToken.None);
 
         response.CommunicationId.Should().Be(MessageId);
@@ -227,6 +228,41 @@ public class CommunicationServiceMessageSendCharacterizationTests
         _threadQueries.Should().BeEmpty("neither the record's default thread nor the per-user catch-all thread is looked up");
         ((EntityReference)_messageUpdates.Should().ContainSingle(u => u.ContainsKey(ThreadLookup)).Which[ThreadLookup]).Id.Should().Be(DirectThread);
         _directAccess.Verify(d => d.FindOrCreateDirectThreadAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        // uac-r2 F2 (owner, 2026-12-11): the sender can read what they sent. The new Direct thread is OWNED BY THE SENDER, and the
+        // message is granted to the thread's Direct participants (its owner and shares: here, the sender alone).
+        var owner = thread.GetAttributeValue<EntityReference>("ownerid");
+        owner.Should().NotBeNull("an app-owned thread with no shares would leave the message readable by nobody");
+        owner!.LogicalName.Should().Be("systemuser");
+        owner.Id.Should().Be(Sender);
+        _directAccess.Verify(
+            d => d.GrantMessageAccessAsync(MessageId, ThreadAssignment.Direct(DirectThread), It.IsAny<CancellationToken>()),
+            Times.Once);
+
+        // Nobody else can read it, so nobody is notified, and the sender is told who was not reached and why.
+        _arrivedReads.Should().BeEmpty("a message only its sender can read notifies nobody");
+        response.RecipientsNotReached.Should().BeEquivalentTo(new[]
+        {
+            new { Address = OtherAddress, Reason = RecipientNotReached.SeveralRecipients },
+            new { Address = ThirdAddress, Reason = RecipientNotReached.SeveralRecipients },
+        });
+        response.RecipientsNotReached!.Should().OnlyContain(r => !string.IsNullOrWhiteSpace(r.Detail));
+    }
+
+    /// <summary>uac-r2 F2 (owner, 2026-12-11): an address that is not a Spaarke user is named back to the sender with its reason.</summary>
+    [Fact]
+    public async Task SendMessage_UnfiledSendToAnAddressThatIsNotASpaarkeUser_IsReadableByTheSender_AndNamesTheRecipientAsNotReached()
+    {
+        const string stranger = "stranger@fabrikam.com";
+
+        var response = await Service(RealResolver(), identities: Directory(), arrived: ArrivedProducer())
+            .SendAsync(MessageTo(stranger), Caller(), CancellationToken.None);
+
+        response.CommunicationId.Should().Be(MessageId);
+        _created.Single(e => e.LogicalName == ThreadLookup).GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Sender);
+        _arrivedReads.Should().BeEmpty();
+        response.RecipientsNotReached.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { Address = stranger, Reason = RecipientNotReached.NotASpaarkeUser });
     }
     /// <summary>
     /// r4 task 022 review F1: with no ThreadId, a message filed under a record joins the record's default thread, known only after
@@ -296,9 +332,12 @@ public class CommunicationServiceMessageSendCharacterizationTests
 
         response.CommunicationId.Should().Be(MessageId);
         _directAccess.Verify(d => d.FindOrCreateDirectThreadAsync(Sender, Other, It.IsAny<CancellationToken>()), Times.Once);
-        _created.Should().ContainSingle(e => e.LogicalName == ThreadLookup)
-            .Which.GetAttributeValue<OptionSetValue>("sprk_threadtype").Value.Should().Be(ThreadTypeDirect);
+        var created = _created.Should().ContainSingle(e => e.LogicalName == ThreadLookup).Which;
+        created.GetAttributeValue<OptionSetValue>("sprk_threadtype").Value.Should().Be(ThreadTypeDirect);
+        created.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Sender, "the sender can read what they sent");
         _threadQueries.Should().BeEmpty("no default or catch-all thread is looked up");
+        response.RecipientsNotReached.Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { Address = OtherAddress, Reason = RecipientNotReached.ConversationUnavailable });
     }
     // ── Call order ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
