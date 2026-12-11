@@ -82,3 +82,17 @@ rework: none task 023
   ArchTests 3309 passed; `dotnet format whitespace --verify-no-changes` clean on both files.
 - Publish size: a statement reorder; the executor's measurement (−14 B, 185 files both sides) stands.
 - Not done by the executor: `/code-review` and `/adr-check` (run by the coordinator before the PR).
+
+## Adversarial review (2026-12-11, one pass, opus)
+
+No F1–F4 in c05a01bcfd + c80a029053. Checked: no variable used between the old and new positions; stage names and order unchanged
+(StepTimings passes); server sends (ebilling notification, AP export) unaffected; no existing test relies on an attachment refusal
+winning; no information leak (document access is checked before the service, and a bad sender now learns less about documents);
+the three tests fail on the old order. 4526 tests run by the reviewer, 0 failed.
+
+Outside the change:
+- K (known limit): record preparation and the reply-parent check still run after the download. Their refusals are configuration
+  faults (owner / ancestor derivation), rare; moving them would change the send's timing contract for no measured saving.
+- ISS-008 #4163 bulk send downloads the attachments once per recipient (pre-existing).
+- ISS-009 #4164 MCP send-email tool holds a pre-send attachment read failure as "outcome unknown" (pre-existing).
+- Minor: in the new tests the `GetDocumentAsync` Never check cannot fail (the scope probe throws first); harmless.
