@@ -1,11 +1,9 @@
 using System.Reflection;
-using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
-using Moq;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
-using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
 
@@ -21,14 +19,28 @@ public class IpInvariantRegistrationTests
     private static readonly Guid Family = Guid.Parse("a0290000-0000-4000-8000-0000000000f2");
     private static readonly Guid Link = Guid.Parse("a0290000-0000-4000-8000-0000000000f3");
 
-    private static IpInvariantReads Reads(
-        IpRuleFactLoaders.LinkCodesReader? links = null, IpPartyRules.PartySiblings? parties = null) => new(
+    private static IpInvariantReads Reads(Func<QueryExpression, CancellationToken, Task<EntityCollection>>? query = null) => new(
         (_, _, _, _) => throw new InvalidOperationException("no record read expected"),
         (_, _, _, _) => throw new InvalidOperationException("no siblings read expected"),
-        links ?? ((_, _) => Task.FromResult<IReadOnlyList<string>?>(null)),
-        parties ?? ((_, _, _) => Task.FromResult<IReadOnlyList<IpPartyRules.InventorLink>?>(null)),
-        new IpNumberReads((_, _, _, _) => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException()),
+        new IpNumberReads((_, _, _, _) => throw new InvalidOperationException(),
+            query ?? ((_, _) => throw new InvalidOperationException("no query expected"))),
         DateTimeOffset.UnixEpoch);
+
+    private static async Task<IReferenceSnapshot> LoadAsync<TKey, TValue>(
+        IpInvariantReads reads, ReferenceFactKind<TKey, TValue> kind, params TKey[] keys) where TKey : notnull
+    {
+        var loader = IpInvariantRegistration.Loaders(reads).Single(l => l.Kind == kind);
+        var builder = new ReferenceSnapshot.Builder();
+        await loader.LoadIntoAsync([.. keys.Cast<object>()],
+            new InvariantWriteContext(new InvariantPrincipal.SystemPrincipal("test"), correlationId: null), builder, CancellationToken.None);
+        return builder.Build();
+    }
+
+    private static TValue Value<TKey, TValue>(IReferenceSnapshot refs, ReferenceFactKind<TKey, TValue> kind, TKey key) where TKey : notnull
+    {
+        refs.Lookup(kind, key).TryGetValue(out var value).Should().BeTrue();
+        return value!;
+    }
 
     /// <summary>Every IP fact kind declared in the shared library (the static kind fields of <see cref="IpRuleFacts"/> and <see cref="IpFacts"/>).</summary>
     private static IReadOnlyList<ReferenceFactKind> AllKinds() =>
@@ -69,81 +81,90 @@ public class IpInvariantRegistrationTests
     }
 
     [Fact]
-    public async Task TheStoredLinksLoader_ReadsThroughTheHostsReader_AndAMissingAnswerIsUnreadable_NeverNone()
+    public async Task TheStoredLinksLoader_ReadsAChunkInOneSetQuery_AndAFailedOrPagedQueryIsUnreadable_NeverNone()
     {
-        var reads = Reads(links: (id, _) => Task.FromResult<IReadOnlyList<string>?>(id == RightId ? ["PRIORITY"] : null));
-        var loaders = new IpRuleFactLoaders(reads.Records, reads.Siblings, reads.Links, reads.Parties);
-
-        var snapshot = await loaders.LoadAsync([IpRuleFacts.ExistingLinkTypes.For(RightId)], CancellationToken.None);
-        snapshot.Lookup(IpRuleFacts.ExistingLinkTypes, RightId).TryGetValue(out var read).Should().BeTrue();
-        read!.Value!.Codes.Should().Equal("PRIORITY");
-
         var other = Guid.NewGuid();
-        var unanswered = await loaders.LoadAsync([IpRuleFacts.ExistingLinkTypes.For(other)], CancellationToken.None);
-        unanswered.Lookup(IpRuleFacts.ExistingLinkTypes, other).TryGetValue(out var none).Should().BeTrue();
-        none!.State.Should().Be(IpReadState.Unreadable);
+        var queries = new List<QueryExpression>();
+        var reads = Reads((q, _) =>
+        {
+            queries.Add(q);
+            var link = new Entity(IpLinks.LinkTable, Link) { [IpLinks.FromRightColumn] = new EntityReference("sprk_ipright", RightId) };
+            link["linktype." + IpLinks.LinkTypeCodeColumn] = new AliasedValue(IpLinks.LinkTypeTable, IpLinks.LinkTypeCodeColumn, "PRIORITY");
+            return Task.FromResult(new EntityCollection([link]));
+        });
 
-        var withoutReader = new IpRuleFactLoaders(null, null);
-        (await withoutReader.LoadAsync([IpRuleFacts.ExistingLinkTypes.For(RightId)], CancellationToken.None))
-            .Lookup(IpRuleFacts.ExistingLinkTypes, RightId).TryGetValue(out var noReader).Should().BeTrue();
-        noReader!.State.Should().Be(IpReadState.Unreadable, "the BFF write paths never ask it; a host that gives no reader fails closed");
+        var refs = await LoadAsync(reads, IpRuleFacts.ExistingLinkTypes, RightId, other);
+        queries.Should().ContainSingle("one set query per chunk, not one per right");
+        queries[0].Criteria.Conditions.Single().Values.Should().BeEquivalentTo(new object[] { RightId, other });
+        Value(refs, IpRuleFacts.ExistingLinkTypes, RightId).Value!.Codes.Should().Equal("PRIORITY");
+        Value(refs, IpRuleFacts.ExistingLinkTypes, other).Value!.Codes.Should().BeEmpty("a right with no stored links has none");
+
+        var paged = Reads((_, _) => Task.FromResult(new EntityCollection { MoreRecords = true }));
+        Value(await LoadAsync(paged, IpRuleFacts.ExistingLinkTypes, RightId), IpRuleFacts.ExistingLinkTypes, RightId)
+            .State.Should().Be(IpReadState.Unreadable, "a paged answer is not all the links");
+        var failed = Reads((_, _) => throw new InvalidOperationException("down"));
+        Value(await LoadAsync(failed, IpRuleFacts.ExistingLinkTypes, RightId), IpRuleFacts.ExistingLinkTypes, RightId)
+            .State.Should().Be(IpReadState.Unreadable);
     }
 
     [Fact]
-    public async Task TheStoredInventorOrdersLoader_ReadsThroughTheHostsReader_AndAMissingAnswerIsUnreadable()
+    public async Task TheStoredInventorOrdersLoader_ReadsByRightOrFamily_InSetQueries_AndAnOddTargetIsUnreadable()
     {
         var target = new IpPartyTarget(Family, null);
-        var reads = Reads(parties: (family, right, _) => Task.FromResult<IReadOnlyList<IpPartyRules.InventorLink>?>(
-            family == Family && right is null ? [new IpPartyRules.InventorLink(Link, Guid.NewGuid(), Family, null, 2)] : null));
-        var loaders = new IpRuleFactLoaders(reads.Records, reads.Siblings, reads.Links, reads.Parties);
-
-        var snapshot = await loaders.LoadAsync([IpRuleFacts.InventorOrders.For(target)], CancellationToken.None);
-        snapshot.Lookup(IpRuleFacts.InventorOrders, target).TryGetValue(out var read).Should().BeTrue();
-        read!.Value!.Links.Should().Equal(new IpInventorOrder(Link, Family, null, 2));
-
         var both = new IpPartyTarget(Family, RightId);
-        (await loaders.LoadAsync([IpRuleFacts.InventorOrders.For(both)], CancellationToken.None))
-            .Lookup(IpRuleFacts.InventorOrders, both).TryGetValue(out var unreadable).Should().BeTrue();
-        unreadable!.State.Should().Be(IpReadState.Unreadable);
+        var queries = new List<QueryExpression>();
+        var reads = Reads((q, _) =>
+        {
+            queries.Add(q);
+            var row = new Entity(IpParties.InventorLinkTable, Link)
+            {
+                [IpParties.FamilyColumn] = new EntityReference("sprk_ipfamily", Family),
+                [IpParties.OrderColumn] = 2,
+            };
+            return Task.FromResult(new EntityCollection([row]));
+        });
+
+        var refs = await LoadAsync(reads, IpRuleFacts.InventorOrders, target, both);
+        queries.Should().ContainSingle().Which.Criteria.Conditions.Single().AttributeName.Should().Be(IpParties.FamilyColumn);
+        Value(refs, IpRuleFacts.InventorOrders, target).Value!.Links.Should().Equal(new IpInventorOrder(Link, Family, null, 2));
+        Value(refs, IpRuleFacts.InventorOrders, both).State.Should().Be(IpReadState.Unreadable);
     }
 
     [Fact]
-    public async Task TheCallerLinkCodesReader_ReadsTheRightsLinks_AndFailsClosedOnAPagedOrFailedAnswer()
+    public async Task TheRightIpTypeLoader_ReadsAChunkInOneSetQuery_AndAnUnreturnedRightIsNotFound()
     {
-        static DataverseUserResponse Ok(object body) => DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(body));
-        var user = new Mock<IDataverseUserClient>();
-        string? asked = null;
-        user.Setup(u => u.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<string, CancellationToken>((path, _) => asked = path)
-            .ReturnsAsync(Ok(new { value = new object[] { new { sprk_LinkTypeId = new { sprk_code = "PRIORITY" } }, new { } } }));
+        var missing = Guid.NewGuid();
+        var queries = 0;
+        var reads = Reads((_, _) =>
+        {
+            queries++;
+            return Task.FromResult(new EntityCollection(
+                [new Entity("sprk_ipright", RightId) { [IpNumbering.IpTypeColumn] = new OptionSetValue(659490000) }]));
+        });
 
-        (await IpInvariantRegistration.LinkCodes(user.Object)(RightId, CancellationToken.None)).Should().Equal("PRIORITY");
-        asked.Should().Contain($"_sprk_fromrightid_value eq {RightId:D}");
-
-        user.Setup(u => u.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Ok(new Dictionary<string, object> { ["value"] = Array.Empty<object>(), ["@odata.nextLink"] = "next" }));
-        (await IpInvariantRegistration.LinkCodes(user.Object)(RightId, CancellationToken.None)).Should().BeNull("a paged answer is not all the links");
-
-        user.Setup(u => u.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DataverseUserResponse { StatusCode = 500, IsSuccess = false });
-        (await IpInvariantRegistration.LinkCodes(user.Object)(RightId, CancellationToken.None)).Should().BeNull();
+        var refs = await LoadAsync(reads, IpRuleFacts.RightIpType, RightId, missing);
+        queries.Should().Be(1);
+        Value(refs, IpRuleFacts.RightIpType, RightId).Value!.IpType.Should().Be(659490000);
+        refs.Lookup(IpRuleFacts.RightIpType, missing).TryGetValue(out _).Should().BeFalse("a right the query did not return does not exist");
     }
 
     [Fact]
-    public async Task AHost_LoadingTheEntriesFacts_WithTheseLoaders_DecidesARequiredLinkFromTheStoredLinks()
+    public async Task AHost_LoadingTheStoredLinks_WithTheseLoaders_DecidesARequiredLinkFromThem()
     {
-        // The required-link core end to end over the registration: the stored link the host's reader returns satisfies it.
-        var reads = Reads(links: (_, _) => Task.FromResult<IReadOnlyList<string>?>(["PRIORITY"]));
-        var byKind = IpInvariantRegistration.Loaders(reads).ToDictionary(l => l.Kind);
-        byKind.Should().ContainKey(IpRuleFacts.ExistingLinkTypes);
+        // The required-link core over the registration's loader: the stored link the host's query returns satisfies it.
+        var reads = Reads((_, _) =>
+        {
+            var link = new Entity(IpLinks.LinkTable, Link) { [IpLinks.FromRightColumn] = new EntityReference("sprk_ipright", RightId) };
+            link["linktype." + IpLinks.LinkTypeCodeColumn] = new AliasedValue(IpLinks.LinkTypeTable, IpLinks.LinkTypeCodeColumn, "PRIORITY");
+            return Task.FromResult(new EntityCollection([link]));
+        });
         IpInvariantRegistration.HostSuppliedKinds.Should().Contain(IpRuleFacts.StagedLinkTypes);
 
-        var loaders = new IpRuleFactLoaders(reads.Records, reads.Siblings, reads.Links, reads.Parties);
-        var stored = await loaders.LoadAsync([IpRuleFacts.ExistingLinkTypes.For(RightId)], CancellationToken.None);
+        var stored = await LoadAsync(reads, IpRuleFacts.ExistingLinkTypes, RightId);
         var snapshot = new ReferenceSnapshot.Builder()
             .AddLoaded(IpRuleFacts.ExistingLinkTypes, [RightId], new Dictionary<Guid, IpCallerRead<IpLinkCodes>>
             {
-                [RightId] = stored.Lookup(IpRuleFacts.ExistingLinkTypes, RightId).TryGetValue(out var v) ? v! : IpCallerRead<IpLinkCodes>.Unreadable,
+                [RightId] = Value(stored, IpRuleFacts.ExistingLinkTypes, RightId),
             })
             .AddLoaded(IpRuleFacts.StagedLinkTypes, [RightId], new Dictionary<Guid, IpLinkCodes>())
             .Build();

@@ -1,3 +1,4 @@
+using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 
 namespace Spaarke.Dataverse.Ip;
@@ -82,8 +83,9 @@ public sealed class IpStatusDerivation : IRowDerivation
                 continue;
             }
 
-            if (value is not null)
-                proposed[column] = value;
+            // A registry row is an SDK row: a choice is an OptionSetValue (task 029e review F2; the BFF's Web API path keeps the number).
+            if (value is long number)
+                proposed[column] = new OptionSetValue(checked((int)number));
         }
 
         return proposed.Count == 0 ? DerivationResult.None : DerivationResult.Propose(proposed);

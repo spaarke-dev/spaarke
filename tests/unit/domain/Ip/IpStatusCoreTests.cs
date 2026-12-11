@@ -114,7 +114,9 @@ public class IpStatusCoreTests
     {
         var derived = IpStatusDerivation.Instance.Derive(Right(FiledStage), Import, Facts().Build());
         derived.IsRejected.Should().BeFalse();
-        derived.Proposed.Should().Contain(IpStatus.LifecycleColumn, Pending).And.Contain(IpStatus.St27StateColumn, StateActive);
+        // A choice is proposed as an SDK OptionSetValue (the registry row's type), never a raw number (review F2).
+        derived.Proposed.Should().Contain(IpStatus.LifecycleColumn, new OptionSetValue((int)Pending))
+            .And.Contain(IpStatus.St27StateColumn, new OptionSetValue((int)StateActive));
 
         IpStatusDerivation.Instance.Derive(Right(FiledStage, more: (IpStatus.St27StateColumn, new OptionSetValue(9))), Import, Facts().Build())
             .Code.Should().Be(IpRefusalCodes.LifecycleWrittenDirectly);
@@ -134,7 +136,7 @@ public class IpStatusCoreTests
 
         var landed = IpStatusDerivation.Instance.Derive(right, Import, Facts().Build());
         landed.IsRejected.Should().BeFalse("a Released batch's own row may land closed, with no Decision Record");
-        landed.Proposed.Should().Contain(IpStatus.LifecycleColumn, Closed);
+        landed.Proposed.Should().Contain(IpStatus.LifecycleColumn, new OptionSetValue((int)Closed));
         IpStatusDerivation.Instance.Derive(Right(ClosedStage, Expired, landed: true), Import, Facts().Build()).IsRejected.Should().BeFalse();
 
         IpStatusDerivation.Instance.Derive(Right(ClosedStage, Expired, landed: false), Import, Facts().Build())

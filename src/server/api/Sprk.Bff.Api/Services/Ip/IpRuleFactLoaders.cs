@@ -32,34 +32,18 @@ internal sealed class IpRuleFactLoaders
 
     private readonly InvoiceFamilyCoreRecordGuard.RecordLookup? _read;
     private readonly IpFilingTypeReader.FilingTypeSiblings? _siblings;
-    private readonly LinkCodesReader? _links;
-    private readonly IpPartyRules.PartySiblings? _parties;
     private readonly Dictionary<Guid, IpFilingType> _filingTypes = [];
     private readonly Dictionary<ReferenceFactKind, IReferenceFactLoader> _loaders;
 
-    /// <summary>
-    /// Task 029e: the type codes of the links right <c>rightId</c> has now (stored rows), or <c>null</c> when they could not be read.
-    /// Only a registry host asks it (<see cref="IpInvariantRegistration"/>); the BFF's own write paths hand the core the codes they hold.
-    /// </summary>
-    internal delegate Task<IReadOnlyList<string>?> LinkCodesReader(Guid rightId, CancellationToken ct);
-
-    /// <param name="read">The record reads (the caller's on the BFF paths).</param>
-    /// <param name="siblings">The filing-type siblings read.</param>
-    /// <param name="links">Task 029e: the stored links of a right, for the registry's required-link core; none = unreadable.</param>
-    /// <param name="parties">Task 029e: the stored inventor links of a right or family, for the registry's order rule; none = unreadable.</param>
-    internal IpRuleFactLoaders(
-        InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings,
-        LinkCodesReader? links = null, IpPartyRules.PartySiblings? parties = null)
+    internal IpRuleFactLoaders(InvoiceFamilyCoreRecordGuard.RecordLookup? read, IpFilingTypeReader.FilingTypeSiblings? siblings)
     {
         _read = read;
         _siblings = siblings;
-        _links = links;
-        _parties = parties;
         IReferenceFactLoader[] loaders =
         [
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
             new StageLoader(this), new SiblingsLoader(this), new RightIpTypeLoader(this), new LinkTypeLoader(this),
-            new StageStatusLoader(this), new ClosedReasonLoader(this), new ExistingLinksLoader(this), new InventorOrdersLoader(this),
+            new StageStatusLoader(this), new ClosedReasonLoader(this),
         ];
         _loaders = loaders.ToDictionary(l => l.Kind);
     }
@@ -321,40 +305,6 @@ internal sealed class IpRuleFactLoaders
                 IpRuleRow.ReadState.Read => IpCallerRead<IpClosedReasonFacts>.Of(IpStatusRules.ToShared(read.Value!)),
                 _ => IpCallerRead<IpClosedReasonFacts>.Unreadable,
             };
-        }
-    }
-
-    private sealed class ExistingLinksLoader(IpRuleFactLoaders owner) : CallerLoader<IpLinkCodes>(owner)
-    {
-        public override ReferenceFactKind<Guid, IpCallerRead<IpLinkCodes>> Kind => IpRuleFacts.ExistingLinkTypes;
-
-        // No reader, or one that cannot answer, is unreadable: the required-link core then refuses undecided, never "no links".
-        protected override async Task<IpCallerRead<IpLinkCodes>?> ReadOneAsync(Guid id, CancellationToken ct) =>
-            Owner._links is { } links && await links(id, ct).ConfigureAwait(false) is { } codes
-                ? IpCallerRead<IpLinkCodes>.Of(new IpLinkCodes(codes))
-                : IpCallerRead<IpLinkCodes>.Unreadable;
-    }
-
-    private sealed class InventorOrdersLoader(IpRuleFactLoaders owner)
-        : ReferenceFactLoader<IpPartyTarget, IpCallerRead<IpInventorOrders>>
-    {
-        public override ReferenceFactKind<IpPartyTarget, IpCallerRead<IpInventorOrders>> Kind => IpRuleFacts.InventorOrders;
-
-        // No reader, or one that cannot answer, is unreadable: the order rule then refuses undecided, never "no siblings".
-        protected override async Task<IReadOnlyDictionary<IpPartyTarget, IpCallerRead<IpInventorOrders>>> LoadAsync(
-            IReadOnlyCollection<IpPartyTarget> keys, InvariantWriteContext context, CancellationToken ct)
-        {
-            var found = new Dictionary<IpPartyTarget, IpCallerRead<IpInventorOrders>>();
-            foreach (var target in keys)
-            {
-                found[target] = owner._parties is { } parties
-                                && await parties(target.FamilyId, target.RightId, ct).ConfigureAwait(false) is { } links
-                    ? IpCallerRead<IpInventorOrders>.Of(new IpInventorOrders(
-                        [.. links.Select(l => new IpInventorOrder(l.Id, l.FamilyId, l.RightId, l.Order))]))
-                    : IpCallerRead<IpInventorOrders>.Unreadable;
-            }
-
-            return found;
         }
     }
 
