@@ -36,20 +36,35 @@ import { getAuthProvider } from "@spaarke/auth";
 /** Bounded retry delays (ms). ~10s total budget across 5 attempts. */
 export const AUTH_PROBE_RETRY_DELAYS_MS = [500, 1500, 3000, 5000];
 
+/** What the probe reports; see {@link useAuthProbe}. */
+export interface AuthProbeState {
+  /** A token was acquired: the shell can render auth-aware UI. */
+  isAuthenticated: boolean;
+  /** Every retry failed and no token was acquired: the user must sign in with a click. */
+  exhausted: boolean;
+}
+
 /**
  * Probes `getAuthProvider().getAccessToken()` once at mount, retrying with
  * backoff (see {@link AUTH_PROBE_RETRY_DELAYS_MS}) while it returns an empty
- * token (or throws). Returns `true` as soon as any attempt yields a non-empty
- * token; stays `false` forever once retries are exhausted (a subsequent
- * remount — e.g. a page reload — starts a fresh probe).
+ * token (or throws). `isAuthenticated` becomes `true` as soon as any attempt
+ * yields a non-empty token; it stays `false` once retries are exhausted (a
+ * subsequent remount — e.g. a page reload — starts a fresh probe).
+ *
+ * `exhausted` flips to `true` when the last attempt has failed (#4110). Silent
+ * sign-in can fail for good (incognito, third-party cookies blocked, no cached
+ * account), and the library's own popup fallback runs from this mount-time
+ * probe, not from a click, so the browser blocks it. The caller then shows a
+ * sign-in button (`SignInPrompt`), the only thing that can open a popup.
  *
  * UI-gating flag only — NEVER the token itself. Downstream BFF calls MUST
  * continue to acquire fresh tokens per-request via `authenticatedFetch` /
  * `useAuth()` (Spaarke Auth v2); this hook exists solely to decide when the
  * shell is ready to render auth-aware UI.
  */
-export function useAuthProbe(): boolean {
+export function useAuthProbe(): AuthProbeState {
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false);
+  const [exhausted, setExhausted] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -81,6 +96,7 @@ export function useAuthProbe(): boolean {
           "[SpaarkeAi] Auth probe exhausted all retries — no token acquired. isAuthenticated remains false."
         );
         setIsAuthenticated(false);
+        setExhausted(true);
       }
     };
 
@@ -91,5 +107,5 @@ export function useAuthProbe(): boolean {
     };
   }, []);
 
-  return isAuthenticated;
+  return { isAuthenticated, exhausted };
 }
