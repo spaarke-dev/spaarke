@@ -27,6 +27,7 @@ import { App } from "../App";
 import { AUTH_PROBE_RETRY_DELAYS_MS } from "../hooks/useAuthProbe";
 import { reloadPage } from "../utils/reloadPage";
 import { SIGN_IN_FAILED_MESSAGE, SIGN_IN_MISMATCH_MESSAGE } from "../components/auth/SignInPrompt";
+import { hasReloadedForSignIn } from "../utils/signInReloadGuard";
 
 const mockedGetAuthProvider = getAuthProvider as jest.Mock;
 const mockedReload = reloadPage as jest.Mock;
@@ -45,7 +46,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
   let warnSpy: jest.SpyInstance;
   let token: string;
   let signInInteractive: jest.Mock;
-  let lastFailure: string | null;
+  let failure: string;
 
   beforeEach(() => {
     // Fluent v9 MessageBar (useMessageBarReflow) needs ResizeObserver, which jsdom lacks.
@@ -60,12 +61,12 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     jest.useFakeTimers();
     mockedReload.mockReset();
     token = "";
-    lastFailure = null;
-    signInInteractive = jest.fn(async () => false);
+    failure = "failed";
+    sessionStorage.clear();
+    signInInteractive = jest.fn(async () => ({ ok: false, failure }));
     mockedGetAuthProvider.mockReturnValue({
       getAccessToken: jest.fn(async () => token),
       signInInteractive,
-      getLastSignInFailure: jest.fn(() => lastFailure),
     });
     warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
   });
@@ -105,7 +106,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
   it("clicking Sign in calls signInInteractive; on success the page reloads and the Console then loads signed in", async () => {
     signInInteractive.mockImplementation(async () => {
       token = "tok-from-popup"; // the popup cached a token: the next page load acquires it silently
-      return true;
+      return { ok: true };
     });
     const first = render(<App />);
     await exhaustProbe();
@@ -114,12 +115,53 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
 
     await waitFor(() => expect(mockedReload).toHaveBeenCalledTimes(1));
     expect(signInInteractive).toHaveBeenCalledTimes(1);
+    expect(hasReloadedForSignIn()).toBe(true); // recorded BEFORE the reload, so the next load can tell
 
     // The reload: a fresh mount whose probe now finds the cached token.
     first.unmount();
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("shell").getAttribute("data-authenticated")).toBe("true"));
     expect(screen.queryByTestId("sign-in-prompt")).toBeNull();
+    expect(hasReloadedForSignIn()).toBe(false); // a load that authenticates clears the guard
+  });
+
+  it("a load that came from the sign-in reload and still needs sign-in does NOT reload again: it re-probes in place and the shell renders", async () => {
+    sessionStorage.setItem("spaarke.console.signInReload", "1"); // this load is the post-sign-in reload
+    signInInteractive.mockImplementation(async () => {
+      token = "tok-from-popup"; // cached by the provider; the page could not find it silently on its own
+      return { ok: true };
+    });
+    render(<App />);
+    await exhaustProbe();
+    expect(screen.getByTestId("sign-in-prompt")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    await waitFor(() => expect(screen.getByTestId("shell").getAttribute("data-authenticated")).toBe("true"));
+    expect(mockedReload).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("sign-in-prompt")).toBeNull();
+    expect(hasReloadedForSignIn()).toBe(false);
+  });
+
+  it("when sessionStorage is unusable the reload cannot be guarded, so it re-probes in place instead of reloading", async () => {
+    const setItem = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      signInInteractive.mockImplementation(async () => {
+        token = "tok-from-popup";
+        return { ok: true };
+      });
+      render(<App />);
+      await exhaustProbe();
+
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+      await waitFor(() => expect(screen.getByTestId("shell").getAttribute("data-authenticated")).toBe("true"));
+      expect(mockedReload).not.toHaveBeenCalled();
+    } finally {
+      setItem.mockRestore();
+    }
   });
 
   it("on failure keeps the prompt, shows the message, and does not reload", async () => {
@@ -136,7 +178,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
   });
 
   it("on an account mismatch says to sign in with the same account as Dynamics", async () => {
-    lastFailure = "account_mismatch";
+    failure = "account_mismatch";
     render(<App />);
     await exhaustProbe();
 
