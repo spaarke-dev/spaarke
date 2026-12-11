@@ -7,7 +7,15 @@
 > - **Tests:** new `OfficeSavePickPathSecureOwnerContainerTests` (11, shared host). Fail-before: 5 refusals failed without the check, 11/11 with it. Each refusal asserts zero writes.
 > - **Uncommitted** in C:\wt161: `projects/spaarkeai-word-add-in-r1/notes/161-notes.md` (sites covered and excluded).
 > - **BLOCKER:** Office 1565/2. The 2 failures are uac-r2's 194b tests in `OfficeEmailDocumentCommunicationLinkTests` (EmailSave_ToAnOrdinaryMatter_OfASecureCommunication_IsOwnedByTheSecureTeam…, AttachmentSave_WhenTheCaptureFails_ReadsTheSecureCommunicationByMessageId…). They expect 202 for the ISS-048 case. We did not edit them.
-> - **Asked uac-r2 (waiting):** (R) refuse and change their 2 tests, or (P, my recommendation, ISS-048's own suggested fix) resolve a secure owner's container through C (`ResolveForRecordAsync("sprk_communication", C)`), keep the pick's filing, and refuse only when no secure container results or the read faults. Plus three questions: (1) add children under a pre-fix .eml in a non-secure drive (dev-data audit?); (2) the editable copy of a secure canonical re-checks its owner after the upload (their test pins success; theirs to decide or file); (3) a lookup fault refuses with 500 OFFICE_INTERNAL (retryable) or `secure_record_container_missing`: keep those codes or map to OFFICE_014?
+> - **uac-r2 DECIDED P (2026-12-11):** place it securely.
+>   - The container comes only from `ResolveForRecordAsync("sprk_communication", C)`; the filing stays as picked.
+>   - Refuse before any write on none, non-secure, fault or timeout (existing codes OK: OFFICE_014, OFFICE_INTERNAL, secure_record_container_missing).
+>   - Their two 194b tests may be edited: add the C-secure-container assert with the comment `uac-r2 2026-12-11, ISS-048 P`.
+>   - The notes must say: filed to the ordinary matter, stored in the secure container.
+>   - The implementer agent was resumed with P (reworking on top of e6c75f41c6).
+>   - The editable-copy drive question is being checked; report it to uac-r2.
+>   - Dev-data audit filed: #4103, for uac-r2.
+>   - The owner was asked "store securely vs refuse" (my recommendation P; no answer yet).
 > - uac-r2 conditions already given: fail closed on an unknown container, nothing written on a refusal, the diff to them before the PR.
 > - **Next:** on uac-r2's answer, resume the implementer (an opus agent; or a fresh one if idle) with R or P. Then the remaining gates (six filters, ArchTests, leak check, host budget), Step 9.5, the diff to uac-r2, the PR, and the owner's merge go.
 > **TASK 155 ✅ MERGED.** PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987) merged 2026-12-10T23:43:21Z as merge commit `305544083996` (head 5f92e61c46), on the owner's "Yes, merge on green".
