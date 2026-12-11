@@ -36,11 +36,16 @@ public sealed class BudgetInquiryExecutorTests
         /// <summary>Every GET the core made, so a test can prove which records were asked about as the caller.</summary>
         public List<string> Gets { get; } = [];
 
+        /// <summary>DI-010 K1: answers (or throws for) a GET before the scripted answers; null falls through to them.</summary>
+        public Func<string, DataverseUserResponse?>? Override { get; init; }
+
         private static JsonElement J(string json) => JsonDocument.Parse(json).RootElement.Clone();
 
         public Task<DataverseUserResponse> GetAsync(string p, CancellationToken ct)
         {
             Gets.Add(p);
+            if (Override?.Invoke(p) is { } overridden)
+                return Task.FromResult(overridden);
             if (p.StartsWith("WhoAmI"))
                 return Ok($"{{\"UserId\":\"{Me}\"}}");
             // uac-r2 #1612: a service request is a core table with no pair agreement column, so its ADR-024 pair must be TYPED.
@@ -922,7 +927,7 @@ public sealed class BudgetInquiryExecutorTests
     [Theory]
     [InlineData(false, false)] // the caller's Create on service requests was removed since the first attempt
     [InlineData(true, true)]   // the matter was made secure since the first attempt
-    public async Task Resume_preflight_checks_only_what_send_only_checks_and_passes_where_the_create_decision_would_refuse_di010(
+    public async Task Resume_preflight_checks_send_only_and_the_callers_AppendTo_and_passes_where_the_create_decision_would_refuse_di010(
         bool canCreate, bool secure)
     {
         var user = new FakeUser(canCreate, "AppendToAccess");
@@ -944,8 +949,17 @@ public sealed class BudgetInquiryExecutorTests
         var resume = first with { Landed = [new DecisionRecordRef(BudgetInquiryExecutor.Table, Guid.NewGuid())] };
         var resumePreflight = await action.PreflightAsync(resume, default);
 
-        resumePreflight.Should().BeNull("send-only checks the request and the landed id, nothing of the create");
-        user.Gets.Should().BeEmpty("no WhoAmI, no record-type read, no create-decision read as the caller");
+        resumePreflight.Should().BeNull("the caller may still file the communication under the matter and the service request");
+        // DI-010 K1: as the caller, who they are and AppendTo on the two records the communication is filed under; nothing of the
+        // create's decision (no record-type read, no table privileges, no column security, no owner decision).
+        var landed = resume.Landed![0].Id;
+        user.Gets.Should().HaveCount(3);
+        user.Gets[0].Should().StartWith("WhoAmI");
+        user.Gets.Skip(1).Should().OnlyContain(g => g.Contains("RetrievePrincipalAccess"));
+        user.Gets.Select(Uri.UnescapeDataString).Should().Contain(g => g.Contains($"sprk_matters({Matter:D})"), "AppendTo on the matter, as the caller");
+        user.Gets.Select(Uri.UnescapeDataString).Should().Contain(g => g.Contains($"sprk_servicerequests({landed:D})"), "AppendTo on the landed service request, as the caller");
+        user.Gets.Should().NotContain(g => g.StartsWith("sprk_recordtype_refs") || g.StartsWith("EntityDefinitions")
+            || g.Contains("RetrieveUserSetOfPrivilegesByNames") || g.Contains("/Attributes?"), "no create-decision read");
         rig.Ownership.Invocations.Should().BeEmpty("no owner decision");
         rig.AppOnly.Invocations.Should().BeEmpty();
         user.Posts.Should().BeEmpty();
@@ -956,6 +970,92 @@ public sealed class BudgetInquiryExecutorTests
         resumed.Status.Should().Be(DecisionActionStatus.Done);
         rig.Writes.Should().BeEmpty();
         sender.ServiceRequestsSeen.Should().Equal(resume.Landed![0].Id);
+    }
+
+    [Theory]
+    [InlineData(true)]  // the caller lost AppendTo on the matter since the first attempt
+    [InlineData(false)] // the caller may not append to the landed service request
+    public async Task Resume_preflight_refuses_a_caller_who_may_not_file_the_communication_under_its_records_uniformly_and_sends_nothing_di010_k1(
+        bool onMatter)
+    {
+        var landed = Guid.NewGuid();
+        var user = new FakeUser(true, "AppendToAccess", noAppendToOn: onMatter ? Matter : landed);
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender);
+        var action = new BudgetInquiryActionExecutor(sut);
+        var resume = ActionRequest() with { Landed = [new DecisionRecordRef(BudgetInquiryExecutor.Table, landed)] };
+
+        var refused = await action.PreflightAsync(resume, default);
+
+        refused.Should().NotBeNull("the send writes the communication app-only under both records, so the caller's AppendTo is asked first");
+        refused!.Status.Should().Be(DecisionActionStatus.Refused);
+        refused.Written.Should().BeEmpty();
+        // Uniform: one fixed text for both rows (the matter or the service request; missing, unreadable or not appendable all read
+        // the same), with the first send's reason code. The service request exists, so it must not say "nothing was created", and
+        // it names the way out.
+        refused.ReasonCode.Should().Be(DecisionActionReasons.InvalidState);
+        refused.Detail.Should().Be($"{BudgetInquiryActionExecutor.ResumeRefusedMessage} ({DecisionActionReasons.InvalidState})");
+        refused.Detail.Should().NotContain("nothing was created").And.Contain("record the decision without sending");
+        refused.Detail.Should().NotContain(landed.ToString("D")).And.NotContain(Matter.ToString("D"));
+
+        sender.Sends.Should().Be(0, "nothing is sent");
+        sender.ServiceRequestsSeen.Should().BeEmpty();
+        rig.Writes.Should().BeEmpty("nothing is written");
+        rig.AppOnly.Invocations.Should().BeEmpty();
+        user.Posts.Should().BeEmpty();
+        rig.Ownership.Invocations.Should().BeEmpty("no owner decision");
+    }
+
+    private static Func<string, DataverseUserResponse?> ResumeCheckFault(string fault) => fault switch
+    {
+        "WhoAmI 503" => p => p.StartsWith("WhoAmI") ? DataverseUserResponse.Fail(503, "unavailable", "down") : null,
+        "WhoAmI 429" => p => p.StartsWith("WhoAmI") ? DataverseUserResponse.Fail(429, "throttled", "busy") : null,
+        "WhoAmI 408" => p => p.StartsWith("WhoAmI") ? DataverseUserResponse.Fail(408, "timeout", "slow") : null,
+        "WhoAmI throws" => p => p.StartsWith("WhoAmI") ? throw new HttpRequestException("transport") : null,
+        "AppendTo question throws" => p => p.Contains("RetrievePrincipalAccess") ? throw new TimeoutException("no answer") : null,
+        _ => throw new ArgumentOutOfRangeException(nameof(fault)),
+    };
+
+    [Theory]
+    [InlineData("WhoAmI 503")]
+    [InlineData("WhoAmI 429")]
+    [InlineData("WhoAmI 408")]
+    [InlineData("WhoAmI throws")]
+    [InlineData("AppendTo question throws")]
+    public async Task Resume_preflight_whose_AppendTo_check_faults_is_a_temporary_failure_and_sends_nothing_di010_k1(string fault)
+    {
+        var user = new FakeUser(true, "AppendToAccess") { Override = ResumeCheckFault(fault) };
+        var sender = new FakeSender();
+        var (sut, rig) = Build(user, sender);
+        var action = new BudgetInquiryActionExecutor(sut);
+        var landed = Guid.NewGuid();
+        var resume = ActionRequest() with { Landed = [new DecisionRecordRef(BudgetInquiryExecutor.Table, landed)] };
+
+        var refused = await action.PreflightAsync(resume, default);
+        var direct = await sut.SendOnlyPreflightAsync(Req(), landed, default);
+
+        refused.Should().NotBeNull(fault + ": a check that could not run never passes");
+        refused!.Status.Should().Be(DecisionActionStatus.Refused);
+        refused.ReasonCode.Should().Be(Sprk.Bff.Api.Services.Signals.DecisionCommitReasons.StepFailed,
+            "the commit route answers step_failed as a check that could not run (503); a retry may clear it");
+        direct!.Outcome.Should().Be(BudgetInquiryOutcome.CreateFailed);
+        refused.Written.Should().BeEmpty();
+        sender.Sends.Should().Be(0);
+        sender.ServiceRequestsSeen.Should().BeEmpty();
+        rig.Writes.Should().BeEmpty();
+        user.Posts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Resume_preflight_lets_the_callers_own_cancellation_propagate_di010_k1()
+    {
+        using var cts = new CancellationTokenSource();
+        var user = new FakeUser(true, "AppendToAccess") { Override = p => { cts.Cancel(); cts.Token.ThrowIfCancellationRequested(); return null; } };
+        var (sut, _) = Build(user, new FakeSender());
+
+        var act = () => sut.SendOnlyPreflightAsync(Req(), Guid.NewGuid(), cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     [Fact]
