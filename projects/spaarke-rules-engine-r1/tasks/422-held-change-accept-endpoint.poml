@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="422" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Held field change accept endpoint (uac-r2 K1 preconditions)</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>the diff goes to uac-r2 before merge (task 404 access review, 2026-12-11)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and auth: a new endpoint that lets a person overwrite a field on a record, behind a caller-identity Write check.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: authorization as the caller on the target row, fail-closed on faults, no existence signal, and an ArchTest pinning the only caller.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11d</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>404</deps>
+    <tags>bff-api, auth, endpoints, testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the endpoint a person uses to accept a held field change (a SYS.HELD_FIELD_CHANGE engine Task raised by task 404's trust order). It authorizes the person as themselves on the TARGET row, then calls the existing AcceptHeldChangeService. The service is built and has no caller; this task adds the only one.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal API endpoint filters, the BFF's caller-identity (OBO) record-access checks and the rules engine's field-write path.</role>
+  <goal>One authenticated endpoint accepts a held field change for a named target row. It refuses unless the caller is an internal user with Write on the target row AND Read on the held-change Task, both checked as the caller, failing closed on any fault or timeout. "No such held change" and "a held change for another row" give the same answer. An ArchTest pins AcceptHeldChangeService's callers to this endpoint.</goal>
+
+  <context>
+    <background>uac-r2's access review of task 404 (2026-12-11) accepted 80d53944a0 and a7c9c71d51 with BINDING preconditions. K1 is this task. AcceptHeldChangeService.AcceptAsync(heldChangeId, targetId, acceptedBy, ct) takes a caller-authorized targetId, refuses held_change_target_mismatch when the key names another row and held_change_stale when the value changed since, and does NOT itself check the caller's access (D-404-6). Today NotFound (AcceptHeldChange.cs:64) and target mismatch (:81) are distinguishable: the endpoint must map both to one answer. The held Task is closed by the person's complete route (K2 in the 404 notes), not by the acceptance.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Rules/RulesHeldChangeEndpoints.cs (or a route in an existing Rules*Endpoints.cs if one is the natural home; say which in the notes)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/AcceptHeldChange.cs (only if the one-answer mapping needs the service's result shape changed)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/RecordRouteAccessAuthorizationFilter.cs (caller-identity record access check)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ActionSeamUpdateRecordCallerGuardTests.cs (caller-pinning ArchTest to copy)</file>
+      <file role="new">tests/Spaarke.ArchTests/AcceptHeldChangeCallerGuardTests.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Api/Rules/RulesHeldChangeEndpointsTests.cs</file>
+      <file role="new">tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="404" status="complete">AcceptHeldChangeService, HeldFieldChange keys, the stale and mismatch refusals.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 K1 (2026-12-11, binding)">Scope: the endpoint's authorization. Check Write on the TARGET row as the caller (ADR-008 endpoint filter, caller identity, not the app identity), and fail closed on any fault or timeout of that check.</constraint>
+    <constraint source="uac-r2 K1 (2026-12-11, binding)">Scope: callers. Refuse contact and external callers (only internal users accept held changes).</constraint>
+    <constraint source="uac-r2 K1 (2026-12-11, binding)">Scope: the held-change Task. Require the caller's Read on the held-change Task too, checked as the caller.</constraint>
+    <constraint source="uac-r2 K1 (2026-12-11, binding)">Scope: answers. "No such held change" and "a held change for another row" return the same status and body (no existence signal).</constraint>
+    <constraint source="uac-r2 K1 (2026-12-11, binding)">Scope: callers of AcceptHeldChangeService. An ArchTest pins them to this endpoint only, with must-fire and must-not-fire controls.</constraint>
+    <constraint source="uac-r2 (2026-12-11)">Scope: merge. The diff goes to uac-r2 before merge; record its answer in the notes.</constraint>
+    <constraint source="ADR-008">Scope: every route this task adds. Authorization is an endpoint filter, not inline code in the handler.</constraint>
+    <constraint source="ADR-015">Scope: logs and errors. Ids and codes only; never field values.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Api/Rules/; auth tests under tests/integration/auth/Rules/. No DI non-null assertions (B3).</constraint>
+    <constraint source="bff-extensions">Scope: notes and PR. Placement Justification (cite .claude/constraints/bff-extensions.md), the publish-size delta against a fresh master build, a clean dotnet list package --vulnerable.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>.claude/patterns/auth/obo-flow.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-404-field-writes.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Choose the route's home (a new RulesHeldChangeEndpoints.cs or an existing Rules*Endpoints.cs) and record why in notes/task-422-held-change-accept.md.</step>
+    <step order="2">Add the route with an endpoint filter that, as the caller, refuses non-internal callers, then checks Read on the held-change Task and Write on the target row; any fault or timeout refuses.</step>
+    <step order="3">Call AcceptHeldChangeService.AcceptAsync with the authorized target id and the caller's system user id; map NotFound and held_change_target_mismatch to one answer.</step>
+    <step order="4">Add the ArchTest pinning AcceptHeldChangeService's callers, with controls; write the unit and auth tests (criteria below), with a seeding proof for the Write check.</step>
+    <step order="5">Run: dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules"; the auth tests; the full ArchTests. Record the publish-size delta and the CVE scan in the notes.</step>
+    <step order="6">Send the diff to uac-r2 and record its answer. Then update TASK-INDEX.md to ✅ [done] and run pwsh scripts/check-task-status-drift.ps1.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing caller-identity record-access check can answer Write on an sprk_event row as the caller, STOP and escalate (root CLAUDE.md section 6, auth); do not fall back to the app identity.</trigger>
+    <trigger>If uac-r2 objects to the diff, STOP and bring the objection to the owner before merging.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>AcceptHeldChangeService (src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/AcceptHeldChange.cs) has no caller; RecordRouteAccessAuthorizationFilter is the caller-identity access check to reuse. CAPABILITY-INDEX: no row for accepting a held field change.</existing>
+    <extension>The route is new surface (no endpoint exists for this); everything behind it is reused: the service, the access filter and the field writer.</extension>
+    <cost-of-doing-nothing>A held field change can never be accepted: a person's proposed docket date change stays a Task with no action, and uac-r2's K1 preconditions have no home.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Rules/RulesHeldChangeEndpoints.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/AcceptHeldChangeCallerGuardTests.cs; tests/unit/Sprk.Bff.Api.Tests/Api/Rules/RulesHeldChangeEndpointsTests.cs; tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-422-held-change-accept.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">An internal user with Write on the target row and Read on the held-change Task accepts a held change: the target field takes the proposed value (the 404 writer's route).</criterion>
+    <criterion testable="true">Negative: a caller without Write on the target row is refused, and nothing is written (seeding proof).</criterion>
+    <criterion testable="true">Negative: a caller without Read on the held-change Task is refused, and nothing is written.</criterion>
+    <criterion testable="true">Negative: a contact or external caller is refused, and nothing is written.</criterion>
+    <criterion testable="true">Negative: a fault or timeout in either access check refuses (fail closed).</criterion>
+    <criterion testable="true">Negative: an unknown held change id and a held change naming another row return the same status and body.</criterion>
+    <criterion testable="true">Negative: an unauthenticated request gets 401.</criterion>
+    <criterion testable="true">The ArchTest fails when a second caller of AcceptHeldChangeService is added (must-fire) and passes on this endpoint alone (must-not-fire).</criterion>
+    <criterion testable="true">The Rules unit tests, the auth tests and the full ArchTests pass; the notes record the publish-size delta, a clean CVE scan and uac-r2's answer.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-12-11 from uac-r2's access review of task 404 (K1). K3 (where a held change is filed, and no values in the Task text on a secure or Restricted target) binds tasks 405 and 413, which raise held changes; K4 (assignees) binds 421.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

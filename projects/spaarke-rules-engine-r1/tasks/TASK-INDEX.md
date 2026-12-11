@@ -97,6 +97,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 419 | Provenance and reporting-by-version endpoints | 1 | 🔲 [open] | 112, 403 | W11a | true | sonnet / high | FULL | bff-api, endpoints | FR-27 | startable after deps |
 | 420 | Timeline endpoint (projected on read) | 1 | 🔲 [open] | 114, 400, 418 | W11a | true | sonnet / high | FULL | bff-api, endpoints | FR-20, FR-37 | startable after deps |
 | 421 | Rule-defined Event task assignment (Assigned To / 1 / 2 from role fields) | 1 | 🔲 [open] | 404, 418 | W11c | false | opus / high | FULL | bff-api, settings, testing | owner 2026-12-10 | uac-r2 design review first (external assignees) |
+| 422 | Held field change accept endpoint (uac-r2 K1) | 1 | 🔲 [open] | 404 | W11d | true | opus / high | FULL | bff-api, auth, endpoints, testing | uac-r2 K1 (2026-12-11) | diff to uac-r2 before merge |
 | 500 | Candidate Action contract, confirmation gate and dispositions | 1 | 🔲 [open] | 115, 401 | W09 | true | sonnet / xhigh | FULL | bff-api | FR-28, FR-29 | startable after deps |
 | 501 | Review-queue backend and labelled examples | 1 | 🔲 [open] | 408, 500 | W12a | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-33, FR-36 | startable after deps |
 | 502 | USPTO ODP poller | 1 | 🔲 [open] | 209, 500 | W10c | true | sonnet / high | FULL | bff-api, job | FR-30 | poll schedule waits for U-12 |

@@ -147,3 +147,14 @@ Tasks-only round: `PlanExecutorTests.AssignedTo_IsDecidedForARuleTask_AndNeverFo
 - `dotnet list package --vulnerable` (Sprk.Bff.Api): no vulnerable packages.
 - /conflict-check equivalent: none of the 38 open PRs touches Services/Rules, RulesModule.* or EventStateColumns.
 - **Open before 404 is complete:** the criterion "HeldFieldChange Task assigned to the responsible user" (F4). The engine-creator assignee proposal is reviewed by uac-r2 with no objection (see above) and is waiting for the owner's OK.
+
+## 11. uac-r2 access review (gated after the merge, 2026-12-11)
+
+Parts 1 and 2 (80d53944a0, a7c9c71d51) merged in #3971 (bbe36750c1) WITHOUT a uac-r2 access review; they were gated AFTER the merge, on 2026-12-11, before candidate 78. uac-r2's independent review found no F-class and ACCEPTED them (with bbba24be7d, 9bccfd30a5, d64478f717) for the next dev build: the allow-list is closed and server-side (four entries, IP ones refused; exact intent match; typed members only; enforced three times; handler unregistered); modes are config-only and an unknown mode means Never; no new routes (only the 409 mapping on the SystemAdmin-only POST /releases); redelivery fails closed.
+
+Binding preconditions (each diff goes to uac-r2):
+
+- **K1** the accept endpoint: Write on the TARGET row as the caller (ADR-008 filter, fail closed on fault or timeout); refuse contact and external callers; Read on the held-change Task too; one answer for no-such-held-change and another-row (AcceptHeldChange.cs:64 vs :81); an ArchTest pinning AcceptHeldChangeService's callers. Task **422**.
+- **K3** held-change values: raise one only when the target is a child of the same source Action the Task is filed under (else refuse, or file under the target's parent); on a secure or Restricted target no current or proposed value in the Task text. Tasks **405**, **413**.
+- **K2** provenance not field-secured: a known limit while the trust order guards only engine overwrites; field security if it must hold against users. Tasks 405, 413.
+- **K4** any HeldFieldChange assignee goes through AssignedToDefaults and is re-reviewed. Tasks 405, 413, 421.

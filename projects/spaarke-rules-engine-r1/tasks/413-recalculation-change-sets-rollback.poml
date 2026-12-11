@@ -63,6 +63,10 @@
     <constraint source="project">Scope: manual values. A manual value is never overwritten; it becomes a held change (404). This cannot be turned off.</constraint>
     <constraint source="project">Scope: rollback. It restores only fields that have not been changed since; anything else becomes a held change.</constraint>
     <constraint source="project">Scope: approvals. A change set a person approves is recorded in the Decision Record through the Decide lane (U-01); no new commit service.</constraint>
+    <constraint source="uac-r2 K3 (task 404 access review, 2026-12-11, binding)">Scope: every held field change this task raises. Raise one ONLY when the target row is a child of the same source Action the held-change Task is filed under; otherwise refuse it, or file the Task under the target's own parent so its readers are the target's readers. On a secure or Restricted target, the Task's text never carries the current or proposed value.</constraint>
+    <constraint source="uac-r2 K4 (2026-12-11, binding)">Scope: assignees. Any assignee on a HeldFieldChange Task comes from AssignedToDefaults (the 404 creator decision) and is re-reviewed by uac-r2.</constraint>
+    <constraint source="uac-r2 K2 (2026-12-11)">Scope: provenance. sprk_fieldprovenance and the engine columns are not field-secured; accepted only while the trust order guards engine overwrites. If this task makes the trust order hold against users, add field security first.</constraint>
+    <constraint source="uac-r2 (2026-12-11)">Scope: merge. The diff goes to uac-r2 before merge; record its answer in the task notes.</constraint>
   </constraints>
 
   <knowledge>
