@@ -56,6 +56,7 @@ import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
 import { SignInPrompt } from "./components/auth/SignInPrompt";
 import { reloadPage } from "./utils/reloadPage";
+import { clearReloadForSignIn, hasReloadedForSignIn, markReloadForSignIn } from "./utils/signInReloadGuard";
 import { ThreePaneShell } from "./components/shell/ThreePaneShell";
 import { ensureNavigatorPane } from "./ensureNavigatorPane";
 // spaarkeai-compose-r1 task 092 (Phase 7 three-pane pivot, supersedes task 046's
@@ -175,11 +176,29 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // its docblock for the FIX 3 root-cause writeup) so the shell can render
   // auth-aware UI; it does NOT store the token string in React state, which
   // was the root cause of the 401-after-idle bug (audit §H-5).
-  const { isAuthenticated, exhausted } = useAuthProbe();
+  const { isAuthenticated, exhausted, retry } = useAuthProbe();
   // #4110: silent sign-in failed for good (incognito, third-party cookies blocked, no cached
   // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can
   // open a sign-in popup: a click.
   const needsSignIn = exhausted && !isAuthenticated;
+
+  // After a successful sign-in: reload once, so main.tsx's once-per-load bootstrap (notifications,
+  // Ontology admin gate) starts signed in. If this load already came from that reload, the page
+  // could not find the account again (cookie / cache not shared when embedded cross-site): a
+  // second reload would loop, so re-probe in place instead. The token is in the provider's cache,
+  // so the shell renders; only that bootstrap stays down until the next reload.
+  const handleSignedIn = React.useCallback(() => {
+    if (hasReloadedForSignIn() || !markReloadForSignIn()) {
+      retry();
+      return;
+    }
+    reloadPage();
+  }, [retry]);
+
+  // Any load that authenticates ends the loop guard: a later sign-in may reload again.
+  React.useEffect(() => {
+    if (isAuthenticated) clearReloadForSignIn();
+  }, [isAuthenticated]);
 
   const bffBaseUrl = (() => {
     try {
@@ -260,7 +279,7 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
           the panes; the toggle sits in the Workspace pane header, left of its ⋮ menu. */}
       <div className={styles.layoutShell}>
         {needsSignIn ? (
-          <SignInPrompt onSignedIn={reloadPage} />
+          <SignInPrompt onSignedIn={handleSignedIn} />
         ) : (
           <ThreePaneShell
             bffBaseUrl={bffBaseUrl}
