@@ -679,6 +679,12 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
     /// <summary>Extra index pages a test adds (query → ranked chunks), beside the recorded ones.</summary>
     public Dictionary<string, IReadOnlyList<(string Chunk, Guid Document)>> ExtraPages { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Matches the index reports beyond the rows it returns (0 by default: the recorded cases are unchanged). A test sets it to make
+    /// the index total differ from the page, so a consumer that exposed <c>Metadata.TotalResults</c> would show it (#1533).
+    /// </summary>
+    public int IndexTotalExtra { get; set; }
+
     /// <summary>The switched handler over this world (the old index is strict: discovery must not reach it).</summary>
     public DocumentSearchHandler Handler(ILogger<DocumentSearchHandler>? logger = null) =>
         new(OldIndex, Trim, Accessor, logger ?? NullLogger<DocumentSearchHandler>.Instance);
@@ -768,7 +774,7 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
             return Task.FromResult(new SemanticSearchResponse
             {
                 Results = rows,
-                Metadata = new SearchMetadata { TotalResults = rows.Count, ReturnedResults = rows.Count, ExecutedMode = "rrf" },
+                Metadata = new SearchMetadata { TotalResults = rows.Count + world.IndexTotalExtra, ReturnedResults = rows.Count, ExecutedMode = "rrf" },
             });
         }
 

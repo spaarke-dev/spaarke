@@ -408,8 +408,10 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
     {
         await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
         var host = "{" + DocumentSearchParityTests.MatterA.ToString().ToUpperInvariant() + "}";
+        // scope=entity passes the index total through (less the rows the trim removed); here it counts 7 matches beyond the page.
+        world.IndexTotalExtra = 7;
 
-        await world.Handler().ExecuteChatAsync(
+        var result = await world.Handler().ExecuteChatAsync(
             world.Chat("{\"query\":\"indemnity cap\"}", "sprk_matter", host), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
         var sent = world.NewRequests.Should().ContainSingle().Subject;
@@ -418,6 +420,14 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
         sent.EntityId.Should().Be(DocumentSearchParityTests.MatterA.ToString("D"));
         sent.Options!.Limit.Should().Be(10, because: "the default discovery topK is 10");
         world.Access.Calls.Should().Contain(c => c.Id == DocumentSearchParityTests.MatterA, "the host's Read is checked as the caller");
+
+        // #1533: the index total counts documents beyond the page, secure ones included; only the rows shown are counted.
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        var shown = new[] { DocumentSearchParityTests.D1, DocumentSearchParityTests.D2, DocumentSearchParityTests.D6 };
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!).Select(c => c.ChunkId)
+            .Should().Equal(shown.Select(d => d.ToString("D")));
+        payload.ResultCount.Should().Be(shown.Length);
+        payload.TotalCount.Should().Be(shown.Length, "the index total (here 7 more) is never exposed (#1533)");
     }
 
     [Theory]

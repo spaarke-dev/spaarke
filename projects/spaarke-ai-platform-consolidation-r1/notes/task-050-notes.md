@@ -198,6 +198,41 @@ Recorded answers:
 5. **TASK-INDEX row 050 left open** (step 7 not done) because of deviation 1. The main session decides.
 6. **Tool-row metadata:** `infra/dataverse/sprk_analysistool-document-discovery-row.json` `_comment_scope` still says "MinScore=0.5". It is a comment, seeded to Dataverse only by the script, and was not changed here (ADR-039: tool row untouched).
 
+## Review round 1 (uac-r2, PR #4148): FIX, then known limits accepted
+
+uac-r2 found the production change sound, with one test fix (F3) and the known limits below accepted as they stand.
+
+### F3: the #1533 count assertion could not fail (fixed)
+
+- **The problem.** `ExecuteChatAsync_SearchDiscovery_ReturnsDocumentCitationsAndWidget` asserted `TotalCount == 5` at scope=all.
+  - There the shared method already sets `TotalResults = sanitized.Count`, and the test index reported `TotalResults = rows.Count`.
+  - So a handler that exposed `response.Metadata.TotalResults` would have stayed green.
+  - In production, a matter-host (scope=entity) search passes the index total through, less only the rows the trim removed. Exposing it would reveal how many documents, secure ones included, lie beyond the page (#1533).
+- **The fix (test only).**
+  - `DocumentSearchWorld.IndexTotalExtra` (default 0, so every recorded case is unchanged) makes the simulated index report that many extra matches.
+  - `ExecuteChatAsync_SearchDiscovery_MatterHost_IsScopeEntity_WithTheCanonicalId` sets it to 7 and asserts the rows shown (D1, D2, D6), with `ResultCount == TotalCount == 3`.
+- **Seeding proof.** `TotalCount = results.Count` was changed to `TotalCount = response.Metadata.TotalResults`, then restored byte for byte. Results:
+  - Green before the seed: 417 passed, 0 failed, 1 pre-existing skip.
+  - Seeded: **1 failed** (only `ExecuteChatAsync_SearchDiscovery_MatterHost_IsScopeEntity_WithTheCanonicalId`, "expected `payload.TotalCount` to be 3 ... but found 10").
+  - Restored: `git diff HEAD -- src` empty; 417 passed.
+  - `dotnet format whitespace --verify-no-changes` on the two test files: exit 0, CRLF.
+  - ArchTests were not rerun, because only tests and notes changed.
+
+### Known limits (accepted by uac-r2; no code change)
+
+- **K1, the PARTIAL_RESULTS note is a weak existence signal.**
+  - The note says some results are "filed under records you cannot open". With MinScore 0 and RRF ranking, the candidate pool fills for almost any query once the tenant is big enough.
+  - So the note tracks tenant size, not the query.
+  - REST `/api/ai/search` and MCP `spaarke_search_documents` already send the same warning; discovery adds no new signal.
+- **K2, scope=all timing.**
+  - Parent checks run in index order until the page fills, capped at 25 checks and 10 s, with a per-caller cache.
+  - This behaviour is the shared method's and is the same for REST and MCP.
+- **K3, the declared narrowing fails safe.** Cases 2, 4, 6, 10 and 12 (unfiled document, readable document under an unreadable parent, unreadable host refused twice, the deeper window) never widen access. Each one either removes a row or returns a row the old path also returns for the same caller.
+- **Layering: the Services-to-Api call stays.**
+  - `Services/Ai/Handlers/DocumentSearchHandler` calls `Api/Filters/SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync`, and uac-r2 accepts this.
+  - The method needs only the request's `User`, its `Authorization` header and `RequestServices`, and fails closed with `UserContextRequired` without them.
+  - It does not need to move to `PublicContracts`. ArchTests are green with no allow-list entry.
+
 ## CAPABILITY-INDEX row 43: consumer update (for the main session)
 
 Add to row 43's notes: "Assistant consumer: `Services/Ai/Handlers/DocumentSearchHandler` (`SearchDiscovery`, consolidation-r1 task 050) calls the 3-argument overload with the request's `HttpContext` through `IHttpContextAccessor`, and maps `ReasonCode` to `ToolResult.ErrorCode`. Parity: `tests/integration/seam/Ai/Convergence/DocumentSearchParityTests.cs`."
