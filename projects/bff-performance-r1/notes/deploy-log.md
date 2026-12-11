@@ -49,3 +49,20 @@ Before a hard reload the page ran its cached 1.18.11 bundle (fixed 5 s reads). N
 | 15:07:17 | PR #4040 merged to master on the owner's go ("Yes, merge when green"); all checks green, every test shard first-run pass | merge commit `4ab0c73918` | BFF parts (task 022, 492e7aa2df) wait for a DEV candidate through uac-r2 with the owner's deploy go; client parts already on dev |
 | 2026-12-10 (after 15:23Z) | uac-r2 BEFORE: dev BFF candidate 77 `95f9c76302` (= live `e9d1161deb` + master `baff617c56`) deploying with the owner's go; restart in ~30 min; rollback `e9d1161deb`. Carries #4040 + task 022, plus #4069 #4010 #4054 #4074 #4079 #4085 #4087 #4086 | uac-r2 message | Pending LIVE. Expected one-time effect (task 022): a post-send attachment job queued by the old build has no recorded drive item id, so the new build refuses it once with one bell, no retries. No dev BFF tests until LIVE. |
 | 2026-12-10 23:38:37Z | uac-r2 LIVE + GATE PASS: dev BFF candidate 77 `95f9c76302` live; runtime .NET 10.0.16 / ASP.NET Core 10.0.16; rollback `e9d1161deb` | uac-r2 message | 0 5xx, 0 exceptions, heartbeats ok. #4040 (incl. task 022) and #4069 live on dev: every BFF and client part of this project is now on dev. |
+
+## Candidate 77 — live send check (2026-12-11, owner sent "New test email" from a service request, three attachments)
+
+Read from App Insights (`6a76b012-…9559`), no records written by the coordinator.
+
+| Check | Seen | Result |
+|---|---|---|
+| Send | 14:16:28 first try refused `INVALID_SENDER` (the chosen From mailbox is not a send-enabled account; expected), 400 after 6.8 s. 14:16:57 second try 200 in 11.3 s | pass |
+| Inline part | thread created inline, three attachment rows, then job `be1e606d` queued (`comm-postsend:<id>`) | pass |
+| Job | started at once; .eml (with its 3 attachments) saved and filed as a document; each attachment filed as a new file (the task 022 item check passed on real stored files); "thread skipped, archive archived, enrichment enriched, arrived emitted"; done in 16.7 s, attempt 1/5 | pass |
+| Errors and bells | no warning, error or exception for the communication; no failure bell | pass |
+| Indexing | the saved .eml was indexed by two jobs (78ee187d, c87accf4), 1.5 s each, the second replaced the first's chunks. Every .eml before this deploy (11-30 to 12-10) was indexed once | note, see below |
+| Panel reads | 37 reads 14:11–14:18 while the form was in use (mostly 5–6 s, some 19–33 s idle steps), none after the form closed | consistent; the controlled idle/modal test is the 12-10 table above |
+
+Notes:
+- The second indexing enqueue is not from this project's code: neither `492e7aa2df` nor #4069 adds one, and the Communication diff of candidate 77 has no enqueue change. One enqueue is the enrichment step's (since 2026-07); the other carries a different key. Harmless (same chunks, ~1.5 s of background work), reported to the owner rather than chased here.
+- The refused first try downloaded all three attachments (6.8 s) before the sender check refused it; the user waits that long for a refusal. Pre-existing order in the send path, reported to the owner.
