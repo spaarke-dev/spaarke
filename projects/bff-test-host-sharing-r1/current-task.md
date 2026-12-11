@@ -25,8 +25,8 @@ working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --ver
 
 ## Parallel Execution / active step (checkpoint 2026-12-11, Phase 1 closed out)
 Phase 1 done: 010 #4041, 011 #4095, 012 #4094, 013 #4092, 014 #4093 merged 2026-12-10. Hosts 268 -> 37 (notes/phase-results.md).
-Task 019 (close-out): PR #4104 OPEN (host-budget rows, office-version-save cap 40 -> 13 min); marked ✅ in TASK-INDEX on that branch.
-  Waits for merge OK (owner or coordinator). Known limit: 13-min cap from 2 samples — raise to 15 if a run is cancelled.
+Task 019 (close-out): PR #4104 OPEN (host-budget rows, office-version-save cap 40 -> 16 min); marked ✅ in TASK-INDEX on that branch.
+  Waits for merge OK (owner or coordinator). Cap 16 min = ~2x the slowest of 3 samples (7.6 min).
 Next: Phase 2 Group D (020, 022, 023, 024, 025; dependency 019 merged), max 3 conversion agents at once, each in its own worktree
 off master; 021 after 020. Task 023 must reset the virtual EmailFiling property (#3987) on the base Office factories.
 Task 032 owns the OfficeAttachmentSaveNamingTests identity-route entry. Task 029 re-checks the nightly caps.

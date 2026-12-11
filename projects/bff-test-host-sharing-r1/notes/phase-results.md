@@ -36,7 +36,7 @@ Classes left above one host (host-budget.json rows kept):
 | Before (2026-12-10, before the pilot merged) | 48479451348, 48524121925, 48549438004, 48553183526, 48558090631, 48559602923, 48566690865, 48576252514 | 13.4–18.1 min (median 14.5) |
 | After (last Phase 1 merge 91a29d2b33 and the next master push) | 48671166655, 48675090960 | 4.6 min, 6.2 min |
 
-Cap (FR-15): `timeout-minutes` for this shard 40 → 13 (about 2× the slower after-run), through a per-shard `timeout` matrix key
+Cap (FR-15): `timeout-minutes` for this shard 40 → 16 (about 2× the slowest of three after-runs: 4.6, 6.2 and 7.6 min, the last on PR #4104), through a per-shard `timeout` matrix key
 in `ci-tier2-advisory.yml`; the other shards keep 40. The other five shards are unaffected by Phase 1 (12.8–22.9 min in the same
 runs) and keep their cap.
 

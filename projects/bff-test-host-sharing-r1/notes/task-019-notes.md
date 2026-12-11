@@ -21,7 +21,7 @@ Two open PRs edit `ci-tier2-advisory.yml` and/or `nightly-health.yml`. Neither e
 ## Deviations from the POML
 
 1. **Per-shard cap mechanism.**
-   - **What changed:** the job's `timeout-minutes` now reads `${{ matrix.timeout || 40 }}`. The `office-version-save` matrix entry gains `timeout: 13`.
+   - **What changed:** the job's `timeout-minutes` now reads `${{ matrix.timeout || 40 }}`. The `office-version-save` matrix entry gains `timeout: 16`.
    - **Why:** `timeout-minutes` is one value for the whole matrix job, so lowering only `office-version-save` needs a per-entry key.
    - **What is unchanged:** shard names, filters, the shard list and `EXPECTED_SHARDS` (`TestShardFilterSyncGuardTests` 4/4).
    - **What validates it:** CI's actionlint check validates the expression on this PR, and the PR's own Tier 2 run uses the new cap.
@@ -45,8 +45,8 @@ Two open PRs edit `ci-tier2-advisory.yml` and/or `nightly-health.yml`. Neither e
 No F-class finding. All 31 removed rows match the 010-014 proposals, no row went up, the JSON schema holds, the matrix
 expression is valid, and the numbers match the per-task notes. Known limits:
 
-- **K1, 13-minute cap from two samples (4.6 and 6.2 min).** A timed-out shard reports cancelled, which drops the advisory Tier 2
-  signal for that run. If it trips, raise the cap to 15 after more samples. Task 029 re-measures.
+- **K1, cap from few samples. Fixed before merge:** PR #4104's own run took 7.6 min, so the cap went 13 -> 16 (about 2x the slowest of three). A timed-out shard reports cancelled, which drops the advisory Tier 2
+  signal for that run. Task 029 re-measures.
 - **K2, `nightly-health.yml` unchanged.** This is deviation 2 above.
 - **K3, the `timeout` matrix key.** This is deviation 1 above.
 
