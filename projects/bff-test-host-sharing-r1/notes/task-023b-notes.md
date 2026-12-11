@@ -26,7 +26,7 @@ branches, same `?? typeof(T)` fall-back), so no behaviour difference exists to r
 
 | Copy | Change |
 |---|---|
-| `OfficeVersionSaveOptionalSwapsHost.Registered<T>` (`data-mutation/OfficeVersionSave/`) | private method deleted, six call sites `RegisteredDefault.Of<..>(services)`, one `<see cref>` fixed. Public surface unchanged (derived hosts in other projects compile as before) |
+| `OfficeVersionSaveOptionalSwapsHost.Registered<T>` (`data-mutation/OfficeVersionSave/`) | private method deleted, six call sites `RegisteredDefault.Of<..>(services)`, one `<see cref>` fixed. Public surface unchanged (the class is sealed; only private members removed) |
 | `OfficeTodoRegardingContractTests.Registered<T>` | private method deleted, two call sites |
 | `RegisteredDefault` in `OfficeSaveNoTargetContainerContractTests.cs` | the class (and its "left to the Phase 2 close-out" remark) deleted. The new class has the same name and member, so `OfficeMatterTypeLookupContractTests` (and its `<see cref>`) resolve it through the `SharedHost` using it already had |
 | `OfficeEndpointAuthorizationContractTests.Registered<T>` (in `OfficeJobOwnershipTestWebAppFactory`) | private method deleted, one call site. The factory's remark no longer says a consumer builds the per-test mode |
