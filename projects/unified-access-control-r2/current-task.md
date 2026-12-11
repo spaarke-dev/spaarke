@@ -2,39 +2,38 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-11 ~03:20Z (uac-r2; candidate 77 LIVE + GATE PASS).
+> **Last Updated**: 2026-12-11 ~09:30Z (uac-r2; candidate 78 BUILT, unit tests running; owner question open on plain master vs live+master).
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
-| **Live** | Dev BFF **95f9c76302 (candidate 77 = e9d1161deb + master baff617c56)**, started 2026-12-10 23:38:37Z, GATE PASS, runtime .NET 10.0.16. Rollback e9d1161deb (C:/wtdep76). Intake set `IntakePipeline__StatusEmails__Enabled=true` (owner go in intake's session) → restart 02:59:48Z, gate clean. |
-| **Next candidate (78)** | live 95f9c76302 + master. Accepted and on master: #4098 55069363ab, #4096 d3f395d3cb, #3987 3055440839 (EmailDocumentFilingAlignment__WritesEnabled stays OFF). Review any other BFF PR that lands first (`git log --first-parent baff617c56..origin/master -- src/server`). Ask the owner for the build go. Notify intake, ebilling and word-add-in with the SHA and live time. |
+| **Live** | Dev BFF **95f9c76302 (candidate 77)**, GATE PASS. Rollback e9d1161deb (C:/wtdep76). Intake's status-email setting is on (restart 02:59:48Z, gate clean). |
+| **Candidate 78 (built)** | `C:/wtdep78` **49015be387** = live 95f9c76302 + master a8eaba0ae6 (the owner's build go, 2026-12-11). Edge: the only new column is sprk_playbookrun.sprk_onbehalfofuser, LIVE on DEV; no new required config. Release build 0/0. ArchTests 3408/3409 (only the known spike FR-12). **Unit tests running** in the background (scratchpad `unit78.log`). |
+| **OPEN OWNER QUESTION** | specialist-legal-agents (owner's "finish 031 first" in their session) asks for plain master without the spike. Live-only commits are the 5 specialist spike commits plus mcp-r2 849ad73a4c `spike_return_file` (it serves accelerator-r1's #3257 gap-1 test; no result recorded; mcp-r2 says never cherry-pick it to master; removal is the owner's call). Asked: "Build 78 from plain master a8eaba0ae6 (dropping the spikes and the file probe) or keep live+master?" If plain master: a new worktree at a8eaba0ae6, build plus ArchTests (FR-12 should clear) plus unit tests; then ask the deploy go. After LIVE plus GATE, tell specialist (they check that /mcp/legal-operations has no spike_*, then remove their worktree) and messaging-r4 (task 023 waits for 022 live). |
+| **Deploy flow** | BEFORE notices → `rm -rf src/server/api/Sprk.Bff.Api/publish` → t0 → `pwsh -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` (background, log to scratchpad deploy78.log) → check "All 4 critical files match" plus health → App Insights "Application started" after t0 → `gate-now.ps1 <start>` plus `gate74-extra.ps1 <start>` → LIVE/GATE notices. |
+
+## What 78 carries beyond 77
+#4098 (dead sprk_scope reads), #4096 (consolidation 062), #3987 (WAI-155; EmailDocumentFilingAlignment__WritesEnabled stays OFF), #3971 (rules-engine; post-merge gated 2026-12-11, accepted), #4102 and #4108 (provisioning, L2-side), #4117 (063a/b core, nothing resolves it), #4100 (messaging 022 a8eaba0ae6). NOT yet merged: #4112 (word-add-in 161, accepted) → the next candidate.
 
 ## Gates in flight
-- **#4100 (messaging-r4 task 022):** F2 fix 7df0992fe2 ACCEPTED 2026-12-11 (the sender owns the new Direct thread). Merges under the owner's go; K4 to be filed by messaging; take the merge SHA into the next candidate.
-- **Word-add-in task 161 (ISS-048):** ACCEPTED 2026-12-11 (e5cb66f53b, no F-class). The PR comes next under the owner's go; include it in the first candidate after it merges. Nit: confirm the no-Read refusal maps to OFFICE_014.
-- **Rules task 421 (role-based engine Task assignment, external contacts allowed):** conditions set; the implementation diff comes to me. Open: whether the portal event list filters by assignee.
-- **IP:** 042 accepted; the 051 assignment probe is owed; 023 K4 proof after it reaches a candidate; #4060 blocks the 031 walls.
-- **Intake 042 enqueue diff** and **consolidation 063/064** (on-behalf-of producers; binding conditions in their POMLs) come to me.
+- **IP 051** (0d8949a4a0..c691c84ae7): access ACCEPTED by the Opus review; fixes owed before merge: F2 (duplicate class or item → 409), K2 (the backfill skips the citation), K4 (designnumbernorm writer-only), K5 (a secure-right test). NEXT: scoped re-check of their fix commit.
+- **IP 037:** 037a (Decision Record kind) then 037b (commit plus background job) come to me; conditions in decisions.md (closed write set, including a creating-Action event with no assignee or access columns; #4107 first or a fixed-body writer).
+- **Consolidation 063c onward** (after intake's Phase 1): systemuser full-scope check = CallerRecordAccessProbe Read + SecureShareNoAccessGuard + the NotificationRecipientAccess external rule.
+- **Rules:** 421 diff; 422 accept endpoint (K1); 405/413 carry K2–K4. **Onboarding:** 015 step 3b RecordColumnSets PR; the Migration producer plus IP registration wiring; D1/D3 staged passes (two passes).
+- **Word-add-in 162 (#4105)** after 161; **#4103** DEV count plus repair choice.
+- **Provisioning:** zero-write DEV evidence for S31 after an L2 dev deploy.
 
 ## Mine, filed
-- #4105: OWNER chose (a) recognise the original before the upload, with (c) as the fallback (2026-12-11). Asked word-add-in to implement it under my gate; needs a DEV count; existing rows are repaired with #4103.
-- #4103: Office .eml rows with a secure owner in a non-secure drive (pre-ISS-048). Needs a DEV count and the repair choice; adds to those rows are now refused (161).
-- #4107: system-principal creates skip some caller-path column refusals (not on a real path: only EngineEventCreator with an allow-list); needs the refusals plus a ForSystem caller pin before a second caller.
-- #2652 (DI-025, deferred hygiene); #4083 (DI-065, pair-only to-do keeps its owner; known limit).
-
-## Owner questions open
-
-- (done 2026-12-11: the empty review folders, C:/wtrv402 and C:/wtdep70-75 removed with the owner's go; 76 is kept as rollback, 77 live)
+- #4107: system-principal creates skip some caller-path refusals (only EngineEventCreator today); must land before any second ForSystem() caller (IP 037b may need it).
+- #4105 (owner chose (a), with (c) as the fallback), #4103, #2652, #4083.
 
 ## Notice list
-- **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, rules-engine d24ab78c.
+- **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, rules-engine d24ab78c, **messaging-r4 8e5ba0a4 (for 78)**.
 - **GATE only:** provisioning-r1 5ce4ec98.
-- **Others:** IP module 0fe0494b, data-onboarding 84944a6a, theme-r3 26cca126, messaging-r4 8e5ba0a4.
-- **Gate:** scratchpad `gate-now.ps1 <start>` + `gate74-extra.ps1 <start>`; attribute restart-window errors by process (CLAUDE.md §6).
-- **Known gate noise:** the SECURE-CENSUS principals b8da… (the demo account) and bc067eb1 (accepted dev artifact); sprk_externalrecordaccesses 400. The sprk_scope warnings end with #4098 (78).
+- **Others:** IP module 0fe0494b, data-onboarding 84944a6a, theme-r3 26cca126.
+- **Known gate noise:** the SECURE-CENSUS principals b8da… and bc067eb1 (accepted); sprk_externalrecordaccesses 400.
 
 ## Leave alone
 - the untracked 0-byte DirectMessageParticipantSharesTests.cs;
