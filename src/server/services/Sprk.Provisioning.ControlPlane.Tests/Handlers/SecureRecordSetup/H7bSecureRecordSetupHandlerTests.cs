@@ -840,8 +840,39 @@ public sealed class H7bSecureRecordSetupHandlerTests
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.Class.Should().Be(FailureClass.Resumable);
         failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.DataverseInvocationFailed);
-        failure.Diagnostic.Should().Contain($"{faulting} returned 503").And.Contain(nextRunCode).And.Contain("application user")
-            .And.NotContain("re-runs H7b safely");
+        failure.Diagnostic.Should().Contain($"{faulting} returned 503").And.Contain(nextRunCode).And.NotContain("re-runs H7b safely");
+        if (faulting == "RemoveTeamMembers")
+        {
+            failure.Diagnostic.Should().Contain("application user");
+        }
+        else
+        {
+            // The team's creator was removed and read back clean before the role create: no team advice.
+            failure.Diagnostic.Should().NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers);
+        }
+    }
+
+    [Fact]
+    public async Task S31_ANonDataverseExceptionAfterThisRunCreatedTheRole_CarriesTheSameAdvice()
+    {
+        // K2: any non-cancellation fault after S31 created something (not only a Dataverse fault) says the resume refuses.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var pcTeam = dv.Teams.Single(t => t.Name == FakeSecureRecordSetupDataverse.ProductContentTeamName).Id;
+        dv.Teams.RemoveAll(t => t.Id == pcTeam);
+        dv.TeamMembers.Remove(pcTeam);
+        dv.TeamRoles.Remove(pcTeam);
+        dv.Roles.RemoveAll(r => r.Name == FakeSecureRecordSetupDataverse.ProductContentRoleName);
+        dv.Fault = member => member == "CreateRole" ? new InvalidOperationException("the response could not be read") : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.DataverseInvocationFailed);
+        failure.Diagnostic.Should().Contain("InvalidOperationException").And.Contain(SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer)
+            .And.NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers).And.NotContain("re-runs H7b safely");
     }
 
     [Fact]

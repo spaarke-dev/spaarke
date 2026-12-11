@@ -435,6 +435,8 @@ public sealed class ProductContentOwnerTeamSetupTests
 
     public static TheoryData<bool> RootOrCopy() => new() { true, false };
 
+    public static TheoryData<bool> MemberOrUser() => new() { true, false };
+
     [Theory]
     [MemberData(nameof(RootOrCopy))]
     public async Task ARoleOrCopyHeldByAUser_Refuses_NamingNoUser_AndWritesNothing(bool rootRole)
@@ -611,9 +613,102 @@ public sealed class ProductContentOwnerTeamSetupTests
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentNotConfigured, FailureClass.Resumable);
 
+        // The team's creator was removed and read back clean, so the advice no longer claims team_has_members; the role it
+        // created still carries its advice, and nothing says a resume simply re-runs H7b beside "a resume does NOT simply carry on".
         refused.Diagnostic.Should().Contain("re-read immediately before the association").And.Contain("PRIVILEGE MISSING")
-            .And.Contain("NOT associated").And.Contain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers);
+            .And.Contain("NOT associated").And.Contain(SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer)
+            .And.NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers).And.NotContain("re-runs H7b");
         dv.Writes.Should().NotContain(x => x.StartsWith("AssociateTeamRole", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(MemberOrUser))]
+    public async Task AnAssociatedRoleMissingADeclaredPrivilege_WithAMemberOrUserAddedDuringAnEarlierH7bWrite_IsRefusedBeforeTheAdd(bool member)
+    {
+        // The real path: the file declares a new table, so a correct, associated role misses one Read. A member (or a user given
+        // the role) that appeared after phase 1 must be refused BEFORE AddPrivilegesRole, not handed the new Read and the
+        // SharePoint four the add injects until the verify refuses.
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, roleId) = dv.AddProductContentOwnerSetup();
+        dv.RolePrivileges[roleId].Remove(dv.StoredFileReadPrivilegeId);
+        var user = dv.AddUser(dv.RootUnitId, isApplicationUser: false);
+        OnAnEarlierH7bWrite(dv, () =>
+        {
+            if (member)
+            {
+                dv.TeamMembers[teamId].Add(user);
+            }
+            else
+            {
+                dv.UserRoles[user] = [roleId];
+            }
+        });
+
+        var refused = Refused(await RunAsync(dv),
+            member ? SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers : SecureRecordSetupRejectionCodes.ProductContentRoleWrongHolder,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain("re-read immediately before its declared privileges are added").And.Contain("Nothing was added");
+        NamesNoUser(dv, refused.Diagnostic);
+        dv.Writes.Should().NotContain(x => x.StartsWith("AddBasicPrivileges", StringComparison.Ordinal)
+                                            || x.StartsWith("RemovePrivilege", StringComparison.Ordinal)
+                                            || x.StartsWith("AssociateTeamRole", StringComparison.Ordinal));
+        dv.RolePrivileges[roleId].Keys.Should().Equal(dv.RulesetReadPrivilegeId);
+    }
+
+    [Fact]
+    public async Task TwoRolesOfTheNameInTheRoot_AndTheTeamHoldingAnUnrelatedRole_StillReportsTheTeamRole()
+    {
+        // ROLE DUPLICATE suppresses TEAM ROLE only for the duplicates themselves; any other role on the team is drift.
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, roleId) = dv.AddProductContentOwnerSetup();
+        var duplicate = dv.AddRole(dv.RootUnitId, RoleName);
+        var admin = dv.AddRole(dv.RootUnitId, "System Administrator");
+        dv.TeamRoles[teamId].Add(admin);
+
+        var refused = RefusedBeforeAnyWrite(dv, await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentTeamHoldsOtherRole,
+            FailureClass.QuarantineRequired);
+
+        refused.Diagnostic.Should().Contain("ROLE DUPLICATE").And.Contain($"TEAM ROLE: '{TeamName}' holds another role 'System Administrator' ({admin})")
+            .And.NotContain($"({roleId}); it holds only").And.NotContain($"({duplicate}); it holds only");
+    }
+
+    [Fact]
+    public async Task TwoTeamsOfTheNameInTheRoot_OneHoldingTheRole_RefuseAsAmbiguousOnly_ButAnotherTeamHoldingItStillRefuses()
+    {
+        // TEAM DUPLICATE: a duplicate's own holding of the role is not ROLE HELD BY OTHER TEAM (QuarantineRequired) beside the
+        // ambiguity (Resumable); a team of another name holding the role still is.
+        var dv = await ConfiguredEnvAsync();
+        dv.AddProductContentOwnerSetup();
+        dv.AddTeam(dv.RootUnitId, TeamName, isDefault: false);
+
+        RefusedBeforeAnyWrite(dv, await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentTeamAmbiguous, FailureClass.Resumable)
+            .Diagnostic.Should().Contain("TEAM DUPLICATE").And.NotContain("ROLE HELD BY OTHER TEAM");
+
+        dv.TeamRoles[dv.CustomerDefaultTeamId].Add(RootRole(dv).Id);
+        RefusedBeforeAnyWrite(dv, await RunAsync(dv), SecureRecordSetupRejectionCodes.ProductContentRoleWrongHolder, FailureClass.QuarantineRequired)
+            .Diagnostic.Should().Contain("TEAM DUPLICATE").And.Contain($"ROLE HELD BY OTHER TEAM: team").And.Contain(dv.CustomerDefaultTeamId.ToString());
+    }
+
+    [Fact]
+    public async Task AFaultAfterTheCreatorRemovalReadBackClean_CarriesNoTeamAdvice_AndTheResumeFinishes()
+    {
+        // Only the team is created here (the role was already there); once its creator's removal reads back clean the team
+        // is in the codified state, so a later fault must not claim the next run refuses team_has_members.
+        var dv = await ConfiguredEnvAsync();
+        var (teamId, _) = dv.AddProductContentOwnerSetup();
+        dv.Teams.RemoveAll(t => t.Id == teamId);
+        dv.TeamMembers.Remove(teamId);
+        dv.TeamRoles.Remove(teamId);
+        dv.Fault = m => m == "AssociateTeamRole"
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "Associate returned 503 ServiceUnavailable.")
+            : null;
+
+        var fault = (await FluentActions.Awaiting(() => RunAsync(dv)).Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+
+        fault.ResumeAdvice.Should().BeNull("the team was created and its creator removed: nothing is left for an administrator");
+        dv.Fault = null;
+        Applied(await RunAsync(dv)).State.ProductContentOwners!.Status.Should().Be("Configured");
     }
 
     /// <summary>

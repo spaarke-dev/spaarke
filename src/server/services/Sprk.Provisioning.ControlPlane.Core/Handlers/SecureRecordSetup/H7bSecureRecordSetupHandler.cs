@@ -307,7 +307,8 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
             RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
             _logger.LogError(ex, "H7b infrastructure fault: runId={RunId}", envelope.RunId);
             return await FailAsync(run, etag, FailureClass.Resumable, SecureRecordSetupRejectionCodes.DataverseInvocationFailed,
-                $"Secure Record setup infrastructure error: {ex.GetType().Name}: {ex.Message}. Resuming re-runs H7b safely.",
+                $"Secure Record setup infrastructure error: {ex.GetType().Name}: {ex.Message}. " +
+                $"{ex.Data[ProductContentOwnerTeamSetup.ResumeAdviceDataKey] as string ?? "Resuming re-runs H7b safely."}",
                 null, cancellationToken).ConfigureAwait(false);
         }
 

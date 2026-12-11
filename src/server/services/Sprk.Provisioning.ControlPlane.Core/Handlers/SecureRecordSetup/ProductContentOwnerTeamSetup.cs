@@ -13,9 +13,10 @@
 //      platform adds the creator) and read again; a member left stops the step before any role is associated;
 //   2. the role, in the root (Dataverse copies it into every child unit) — then everything outside the file comes off;
 //   3. each declared Read privilege at Basic (AddPrivilegesRole) — then, again, everything outside the file comes off
-//      (AddPrivilegesRole re-injects the SharePoint four; setup guide 5.4). A role that was already there is RE-READ first
-//      (phase 1's read is minutes old by now): anything outside the file, or a declared privilege at another depth, refuses;
-//      after the add only what was absent from that re-read (what the add injected) comes off;
+//      (AddPrivilegesRole re-injects the SharePoint four; setup guide 5.4). For a role that was already there the WHOLE shape
+//      is RE-READ first (phase 1's read is minutes old by now): a member, another role, a holder, anything outside the file
+//      or a declared privilege at another depth refuses; after the add only what was absent from that re-read (what the add
+//      injected) comes off;
 //   4. LAST: the root role on the team (teamroles_association). In SecureRecordSetupProcedure this is the last write of H7b.
 //      The WHOLE shape (members, team roles, privileges, holders of the root role and every copy) is RE-READ immediately
 //      before it; any gap but the missing association refuses.
@@ -244,9 +245,9 @@ internal static class ProductContentOwnerTeamSetup
             role = roles[0];
         }
 
-        // While the role is ambiguous (ROLE DUPLICATE) the team's roles are not judged against it: one of the duplicates may be
-        // the right one, so only the ambiguity is reported (Resumable), never a TEAM ROLE (QuarantineRequired) beside it.
-        foreach (var other in roles.Count > 1 ? [] : teamRoles.Where(r => role is null || r.Id != role.Id))
+        // While the role is ambiguous (ROLE DUPLICATE) a duplicate on the team is not judged against it: one of the duplicates
+        // may be the right one, so only the ambiguity is reported (Resumable). Any OTHER role on the team is still a TEAM ROLE.
+        foreach (var other in teamRoles.Where(r => roles.All(x => x.Id != r.Id)))
         {
             findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentTeamHoldsOtherRole, FailureClass.QuarantineRequired,
                 $"TEAM ROLE: '{teamName}' holds another role '{other.Name}' ({other.Id}); it holds only the root '{roleName}'"));
@@ -275,8 +276,10 @@ internal static class ProductContentOwnerTeamSetup
                     findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentRoleWrongHolder, FailureClass.QuarantineRequired,
                         $"ROLE HELD BY USER: {users.Count} user(s) hold {which} '{roleName}' ({holderRole.Id}); no user may hold it"));
                 }
+                // While the team is ambiguous (TEAM DUPLICATE) a duplicate's own holding is not another team's: only the
+                // ambiguity is reported for it (Resumable). Any team of another name is still ROLE HELD BY OTHER TEAM.
                 var others = (await dv.ListRoleTeamsAsync(t, holderRole.Id, ct).ConfigureAwait(false))
-                    .Where(x => team is null || x.Id != team.Id).ToArray();
+                    .Where(x => (team is null || x.Id != team.Id) && !(teams.Count > 1 && teams.Any(d => d.Id == x.Id))).ToArray();
                 foreach (var other in others)
                 {
                     findings.Add(new(SecureRecordSetupRejectionCodes.ProductContentRoleWrongHolder, FailureClass.QuarantineRequired,
@@ -321,8 +324,11 @@ internal static class ProductContentOwnerTeamSetup
     /// <summary>
     /// The refusal for <paramref name="findings"/> (null when there are none): QuarantineRequired when any gap is an owner
     /// decision, else Resumable; the code is the first gap's of that class; the text names every gap and the remedy.
+    /// <paramref name="resumeAdvice"/> (this run created the team or the role) closes the text and replaces the "resume re-runs
+    /// H7b" remedy, which it contradicts.
     /// </summary>
-    internal static ProductContentOwnerRefusal? Refusal(IReadOnlyList<ProductContentOwnerFinding> findings, string prefix, string suffix)
+    internal static ProductContentOwnerRefusal? Refusal(
+        IReadOnlyList<ProductContentOwnerFinding> findings, string prefix, string suffix, string? resumeAdvice = null)
     {
         if (findings.Count == 0)
         {
@@ -331,10 +337,12 @@ internal static class ProductContentOwnerTeamSetup
         var failureClass = findings.Any(f => f.Class == FailureClass.QuarantineRequired) ? FailureClass.QuarantineRequired : FailureClass.Resumable;
         var first = findings.First(f => f.Class == failureClass);
         var remedy = findings.Any(f => f.Code == SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer) ? InterruptedRunRemedy
-            : findings.All(f => f.Missing) ? "Dataverse may still be applying a write; resume re-runs H7b (every step reads first)."
+            : findings.All(f => f.Missing) ? (resumeAdvice is null
+                ? "Dataverse may still be applying a write; resume re-runs H7b (every step reads first)."
+                : "Dataverse may still be applying a write.")
             : Remedy;
         return new ProductContentOwnerRefusal(failureClass, first.Code,
-            prefix + string.Join("; ", findings.Select(f => f.Text)) + ". " + remedy + suffix);
+            prefix + string.Join("; ", findings.Select(f => f.Text)) + ". " + remedy + suffix + (resumeAdvice is null ? string.Empty : " " + resumeAdvice));
     }
 
     /// <summary>
@@ -342,11 +350,13 @@ internal static class ProductContentOwnerTeamSetup
     /// added, read back), the role (then everything outside the file off), the declared privileges at Basic (then what that
     /// add injected off), and LAST the root role on the team. A refusal stops before the association.
     /// <paramref name="shape"/> is phase 1's read, taken before every other H7b write — minutes before these — so it decides
-    /// only what to create: a role that was already there is re-read immediately before its privileges are added (anything
-    /// outside the file refuses; after the add only what was absent from that re-read comes off), and the whole shape is
-    /// re-read immediately before the association (any gap but the missing association refuses; condition 4).
-    /// A Dataverse fault after this run created the team or the role carries <see cref="SecureRecordSetupDataverseException.ResumeAdvice"/>:
-    /// the next run reads them as pre-existing and refuses until an administrator repairs them.
+    /// only what to create: for a role that was already there the whole shape is re-read immediately before its privileges are
+    /// added (any gap but what H7b creates refuses; after the add only what was absent from that re-read comes off), and the
+    /// whole shape is re-read immediately before the association (any gap but the missing association refuses; condition 4).
+    /// Any fault (not a cancellation) after this run created the role, or created the team and before its creator's removal
+    /// read back clean, carries the resume advice — a Dataverse fault as <see cref="SecureRecordSetupDataverseException.ResumeAdvice"/>,
+    /// any other exception under <see cref="ResumeAdviceDataKey"/> in its <see cref="Exception.Data"/>: the next run reads them as
+    /// pre-existing and refuses until an administrator repairs them.
     /// </summary>
     internal static async Task<ProductContentOwnerWritten> WriteAsync(
         ISecureRecordSetupDataverse dv, SecureRecordSetupTarget t, ProductContentOwnerRoleDefinition definition,
@@ -365,7 +375,20 @@ internal static class ProductContentOwnerTeamSetup
                 ResumeAdvice = InterruptedCreateAdvice(definition, created),
             };
         }
+        catch (Exception ex) when (!dryRun && created.Any && ex is not SecureRecordSetupDataverseException
+                                   && !(ex is OperationCanceledException && ct.IsCancellationRequested)
+                                   && ex.Data[ResumeAdviceDataKey] is null)
+        {
+            ex.Data[ResumeAdviceDataKey] = InterruptedCreateAdvice(definition, created);
+            throw;
+        }
     }
+
+    /// <summary>
+    /// The <see cref="Exception.Data"/> key under which a non-Dataverse exception from <see cref="WriteAsync"/> carries the resume
+    /// advice (a string); the handler's generic catch reads it.
+    /// </summary>
+    internal const string ResumeAdviceDataKey = "Sprk.Provisioning.H7b.S31.ResumeAdvice";
 
     /// <summary>What this run created (or attempted to: a create whose response was lost may still have created it).</summary>
     private sealed class CreatedHere
@@ -444,6 +467,9 @@ internal static class ProductContentOwnerTeamSetup
                         "administrator removes the member by hand (Manage Members on the team), then resume; until then H7b refuses " +
                         $"'{SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers}'."));
                 }
+                // Read back memberless: the team is in the codified state, so a later fault no longer claims the next run
+                // refuses team_has_members.
+                created.Team = false;
             }
         }
 
@@ -462,8 +488,10 @@ internal static class ProductContentOwnerTeamSetup
         }
 
         // 3. The declared privileges at Basic. A role created here holds one at another depth only if the create injected it —
-        // it comes off and is added again at Basic. A role that was already there is RE-READ immediately before the add (phase
-        // 1's read is minutes old): anything outside the file or at another depth refuses (condition 4: never taken off).
+        // it comes off and is added again at Basic. A role that was already there gets the WHOLE shape (members, team roles,
+        // privileges, holders of the root role and every copy) RE-READ immediately before the add (phase 1's read is minutes
+        // old; the association may already exist, so step 4's re-read may never run): any gap but what H7b creates refuses —
+        // a member or holder never receives the add, and nothing is taken off (condition 4).
         IReadOnlyList<SecureSetupHeldPrivilege> held;
         if (roleCreated)
         {
@@ -475,13 +503,19 @@ internal static class ProductContentOwnerTeamSetup
         }
         else
         {
-            held = await dv.GetRolePrivilegesAsync(t, roleId!.Value, ct).ConfigureAwait(false);
-            if (Refusal(PrivilegeFindings(definition, wanted, held).Where(f => !f.Missing).ToArray(),
-                    $"'{roleName}' ({roleId}), re-read immediately before its declared privileges are added, is not the file: ",
-                    " Nothing was added to the role, nothing was taken off it, and it was NOT associated to the team.") is { } changed)
+            var before = await ReadShapeAsync(dv, t, definition, wanted, root, ct).ConfigureAwait(false);
+            // A role no longer found is not filled here: its held privileges would read as none, and the strip after the add
+            // would then take off what a role that was already there held.
+            var gaps = before.Findings.Where(f => !f.Missing || before.Role is null)
+                .Concat(IdFindings(before, teamId, roleId, teamName, roleName)).ToArray();
+            if (Refusal(gaps, $"'{roleName}' ({roleId}), re-read immediately before its declared privileges are added, is not the " +
+                    "codified product content owner state: ",
+                    " Nothing was added to the role, nothing was taken off it, and it was NOT associated to the team.",
+                    created.Any ? InterruptedCreateAdvice(definition, created) : null) is { } changed)
             {
                 return new(teamId, roleId, changed);
             }
+            held = before.Held;
         }
         foreach (var w in wanted.Privileges.Where(w => held.Any(h => h.PrivilegeId == w.Id && !IsBasic(h.Depth))))
         {
@@ -529,7 +563,7 @@ internal static class ProductContentOwnerTeamSetup
             var now = await ReadShapeAsync(dv, t, definition, wanted, root, ct).ConfigureAwait(false);
             var gaps = now.Findings.Where(f => !f.AssociationMissing).Concat(IdFindings(now, teamId, roleId, teamName, roleName)).ToArray();
             if (Refusal(gaps, "The re-read immediately before the association is not the codified product content owner state: ",
-                    " The role was NOT associated to the team." + (created.Any ? " " + InterruptedCreateAdvice(definition, created) : string.Empty))
+                    " The role was NOT associated to the team.", created.Any ? InterruptedCreateAdvice(definition, created) : null)
                 is { } refusal)
             {
                 return new(teamId, roleId, refusal);
