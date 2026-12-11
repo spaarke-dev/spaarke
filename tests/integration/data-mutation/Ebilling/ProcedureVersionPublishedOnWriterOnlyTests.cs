@@ -111,7 +111,9 @@ public class ProcedureVersionPublishedOnWriterOnlyTests
         rule.TableServerOwnedColumns.Should().BeEmpty();
         // spaarke-ip-module-r1 tasks 021/030: + the IP family's and right's writer-only reference number and lifecycle.
         RecordTableRules.All.Where(r => r.WriterOnlyColumns.Count > 0).Select(r => r.Table)
-            .Should().BeEquivalentTo(["sprk_invoice", Version, "sprk_ipfamily", "sprk_ipright"]);
+            .Should().BeEquivalentTo(["sprk_invoice", Version, "sprk_ipfamily", "sprk_ipright",
+                // spaarke-ip-module-r1 task 029d: onboarding's landing columns are writer-only on every IP record table.
+                "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership"]);
         RecordTableRules.Get("sprk_invoice").WriterOnlyColumns.Should().BeEquivalentTo([ApExportService.BatchLookup], "the AP claim is still the invoice's only");
     }
 
