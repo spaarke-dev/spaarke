@@ -451,7 +451,7 @@ Some trademark offices accept **one class per application**. A filing in classes
 
 So an inventor is its own record, linked to a contact only when the firm also corresponds with that person, and to the employer organisation. Inventors are found again across families by employer and name, so the same person is not created twice. Phase 0 checks whether design partners want inventors synced from the client's HR system (an import mapping, not a new mechanism).
 
-**Inheritance.** Inventor links and ownership rows can sit on the family and be **inherited** by its rights, or sit on a right when that right differs: a divisional with fewer inventors, a country where the assignment is not yet recorded. The family wizard copies them onto new rights (§8), and `UpdateRecordFamily` propagates later changes, never overwriting a local value silently.
+**Inheritance.** Inventor links and ownership rows can sit on the family and be **inherited** by its rights, or sit on a right when that right differs: a divisional with fewer inventors, a country where the assignment is not yet recorded. A right with no inventor links or ownership rows of its own **inherits the family's at read time** (`IpPartyRules.EffectiveInventors` / `CurrentOwners`); the family wizard does **not** copy them onto new rights (owner, 2026-12-11), so a later change on the family reaches every inheriting right with no propagation write. A right gets its own rows only where it differs, and those rows replace the family's for that right.
 
 ### 5.7 Reference numbering (D-IP-13, decided)
 
