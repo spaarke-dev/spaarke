@@ -1672,3 +1672,9 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - must-fire tests; two passes on 037b.
 - **2026-12-11: specialist asked for the next candidate to be plain master (the spike removed; 031 step 6).** Live-only commits are the specialist spike plus mcp-r2 849ad73a4c spike_return_file. Asked mcp-r2 whether theirs is still needed; put plain master vs live+master to the owner.
 - **2026-12-11: IP 051 (0d8949a4a0..c691c84ae7): independent Opus review ACCEPTS the access control** (lockstep complete; secure ownership and container fail closed; the citation is safe). Fix before merge: F2 (a duplicate class or item number gives a raw 500 → 409 per key), K2 (the backfill skips the citation lookup), K4 (designnumbernorm writer-only), K5 (a secure-right test). Accepted: K1 (any preview checks the document as the caller), K3, K6. A scoped re-check of the fix commit is owed.
+- **2026-12-11: IP 037b adds a creating-Action sprk_event per member to the pinned job write set; OK with conditions.**
+  - A fixed server-built body (regarding, type, origin, run key); no sprk_assigned*, owner, access or landing columns.
+  - Either #4107 lands first or a fixed-body writer is used; no unpinned ForSystem() caller.
+  - The engine-origin rule is confirmed with rules-engine.
+  - Ownership goes through the resolver, with must-fire tests.
+  - rules.evaluate is submitted with ids only, for Completed runs only.
