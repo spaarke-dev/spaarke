@@ -73,3 +73,39 @@ Six guard tests failed, each naming the probe:
 - census, table writers: the same line.
 
 The probe was then deleted (with its folder) and the build rerun. `git status` was clean apart from the new test files, and all 20 new tests plus the 13 Intake ArchTests passed.
+
+## 4. uac-r2 review of #4117 (2026-12-11): the raw column
+
+uac-r2 accepted 063a/063b and asked for one addition to `OnBehalfOfProducerGuardTests`. A writer could name `sprk_onbehalfofuser` itself instead of setting the typed `OnBehalfOf`. Five tests were added to the class.
+
+**Occurrences in `src/server`**, grepped 2026-12-11, `bin/` and `obj/` excluded:
+
+| Where | In code or comment | Guard |
+|---|---|---|
+| `PlaybookRuns/PlaybookRunRecordStore.cs:80`, `internal const string OnBehalfOfColumn = "sprk_onbehalfofuser"` | code: the only literal | pinned in `ColumnLiteralSites` (`::OnBehalfOfColumn`) |
+| `PlaybookRunRecordStore.cs`: uses of `OnBehalfOfColumn` (the row write at :257, `PersonReaderColumns` at :602) | code | free inside the owner file and type |
+| `RecordCreation/RecordTableRules.cs:433`: `PlaybookRunRecordStore.OnBehalfOfColumn` in `WriterOnlyColumns` | code: the constant, not the literal | pinned in `ColumnConstantSites` (`::All`) and `CompiledColumnSites` (`::.cctor`). It refuses the column to generic writers and writes nothing. **Differs from the review's premise**: the constant IS referenced outside the store, so it is pinned with its reason |
+| `RecordTableRules.cs:418`, `PublicContracts/RunArguments.cs:166` | comment only | not a site. **Differs from the review's premise**: `RunArguments`'s reserved-name check holds no literal; it refuses any name containing `onBehalfOf`, ignoring case, which covers the column name. So no entry is needed |
+| `PlaybookOrchestrationService.cs`, `DetachedPlaybookRunner.cs`, `PlaybookRunRecordStore.cs`, `PublicContracts/IPlaybookRunAi.cs` | doc comments only | not sites |
+
+**Non-`.cs` files.**
+- None under `src/server`.
+- Outside it, `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml` and `.../Other/Relationships/SystemUser.xml` name the column. They are solution metadata (the column and its relationship), write no row, and stay out of the check.
+- So the check is limited to `.cs` files.
+
+**The compiled twin.**
+- A `const` is folded into each use, so `OnBehalfOfColumn` has no IL token of its own.
+- The twin therefore pins every `ldstr` of the column (any letter case) outside `PlaybookRunRecordStore`, which covers the literal and the constant alike.
+- It also asserts, so it is not vacuous, that the store's own loads are seen.
+
+**Must-fire controls.**
+- In planted text: a literal, the constant, an upper-case literal, an interpolated string, a bare `using static` reference, an aliased reference, and a private `const`.
+- In the compiled fixture `RunnerCoreFixtures.OnBehalfOf.PlantedColumnWriter`: by literal, by constant, and by constant inside an async method.
+- Must-not-fire: comments, doc comments, a neighbouring identifier (`OnBehalfOfColumnName`) with a shorter string (`sprk_onbehalfof`), and the typed `OnBehalfOf`.
+
+**Seeding proof.**
+- A temporary `Runner/SeedOnBehalfOfProbe.cs` with `row["sprk_onbehalfofuser"]` and `row[PlaybookRunRecordStore.OnBehalfOfColumn]` made both guards fail.
+- They reported `NEW literal SITE …::Raw`, `NEW OnBehalfOfColumn SITE …::ByConstant`, and `NEW compiled load SITE …::Raw` and `…::ByConstant`.
+- I deleted the file; the class is green again (13/13).
+
+**Limits.** A name built at run time (`"sprk_onbehalf" + "ofuser"` from non-constant parts), reflection, and `PersonReaderColumns[1]` are not seen.

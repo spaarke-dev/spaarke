@@ -68,6 +68,23 @@ namespace Spaarke.ArchTests.RunnerCoreFixtures.OnBehalfOf
 
         internal bool Compare(PlaybookRunRecord run, Guid b) => run.OnBehalfOf == b;
     }
+
+    // uac-r2 review of #4117: raw writes of the on-behalf-of column outside the run-record store (the literal, and the store's constant,
+    // which the compiler folds into the same ldstr).
+    internal sealed class PlantedColumnWriter
+    {
+        internal void ByLiteral(Microsoft.Xrm.Sdk.Entity row, Guid user) =>
+            row["sprk_onbehalfofuser"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", user);
+
+        internal void ByConstant(Microsoft.Xrm.Sdk.Entity row, Guid user) =>
+            row[PlaybookRunRecordStore.OnBehalfOfColumn] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", user);
+
+        internal async Task ByConstantAsync(Microsoft.Xrm.Sdk.Entity row, Guid user)
+        {
+            await Task.Yield();
+            row[PlaybookRunRecordStore.OnBehalfOfColumn] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", user);
+        }
+    }
 }
 #pragma warning restore CA1822
 
