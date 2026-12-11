@@ -20,7 +20,12 @@
 > - **P BUILT** (52980021ff + notes 18b3e5eca4; local). Gates: Office 1570/0, ArchTests 3331/0, leak check identical, host budget 1. A read fault answers `container_ancestor_unresolved` (retryable).
 > - **F-A FIXED** 9dd27e7127 (+ notes b46dcc2cc8): both add paths accept an .eml in C's secure container via `IsEmlInItsSecureOwnersContainerAsync`; any fault keeps today's duplicate / 403. Class 22 tests; fail-before 2/20. Gates: build 0/0, Office 1578/0, filters 609/0, ArchTests 3331/0, leak check identical; host budget: our class 1 host. The budget FAIL is pre-existing: `OfficeHostEmailFilingDecisionSmokeTests` (ours, 155b-1) starts 5 hosts. Filed #4106 (our label) and cross-referenced on #4046 (triage owns the #4048 script fix).
 > - **F-B** filed #4105 (uac-r2). Dev-data audit #4103 (uac-r2).
-> - **NOW:** one adversarial opus review is running on diff 3055440839..HEAD (C:\wt161). Next: triage its findings; code-review and adr-check; send the diff to uac-r2; push and open the PR; then the owner's merge go. Owner question still open: fold #4106 (convert the smoke class to the shared host) into 161's PR?
+> - **Adversarial review: SHIP**, no defect in 161's code.
+> - **uac-r2 RULED (2026-12-11), now being implemented** by the same implementer, after the review's two F-A test gaps (which C is used; the team-mismatch branch):
+>   - (A) refuse an attachments add when the children's team is secure and the .eml's drive is not C's secure container (duplicate / OFFICE_009, fail closed); #4103 commented;
+>   - (B) require the caller's Read on C (M5's check) on the P branch only, before any write; fail closed; OFFICE_014. The scoping to P is my call, sent to uac-r2.
+> - **Next:** the implementer's report; uac-r2's scoped re-check; code-review and adr-check; push and open the PR; the owner's merge go.
+> - **Owner question open:** fold #4106 into the PR?
 > **TASK 155 ✅ MERGED.** PR [#3987](https://github.com/spaarke-dev/spaarke/pull/3987) merged 2026-12-10T23:43:21Z as merge commit `305544083996` (head 5f92e61c46), on the owner's "Yes, merge on green".
 > - CI: all green. Tier 1 ArchTests passed; every Tier 2 shard annotated "All tests passed on first run"; Dependencies audit and office-scope jobs passed.
 > - Reviews: uac-r2 ACCEPTED (incl. the test-only re-check); field-mapping-r1 OK. The Codex thread is resolved.
