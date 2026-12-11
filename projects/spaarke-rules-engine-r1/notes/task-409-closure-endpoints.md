@@ -260,3 +260,41 @@ The rules work branch was merged in first (`git merge --no-ff work/spaarke-rules
 - Full ArchTests: 3421/3421.
 - `dotnet format whitespace --verify-no-changes` on the 9 changed `.cs` files: clean.
 - No package or project-file change.
+
+## How strong the creator bound is (answer for uac-r2 pass 2, 2026-12-11)
+
+`createdby` is the BFF app user for engine Tasks AND for every person-made `sprk_event` the BFF creates as the app. So the real bound is `sprk_sourceaction` + `sprk_blockid` + `sprk_memberkey`, plus `IsEngineStamped` (origin 5 plus the required stamps).
+
+- **The three columns are writer-only.** They are in `EngineEventColumns.WriterOnly` (`EngineEventColumns.cs:80-86`: SourceAction, BlockId, MemberKey, ClosureGroup, plus the required stamps RuleKey/RuleVersion/ReleaseId/ContentHash), registered as `sprk_event`'s `RecordTableRule.WriterOnlyColumns` at `RecordTableRules.cs:313`.
+- **Every BFF generic writer refuses them:**
+
+  | Writer | Where it refuses |
+  |---|---|
+  | Create pipeline, all callers (generic create, chat create, Create Record node, onboarding through the BFF) | `RecordCreationService.cs:551` (`WriterOnlyColumnsAsked`, `.EngineRoute.cs:63`) and `:2446` |
+  | Browser child routes | `ChildRecordEndpoints.cs:863` |
+  | Chat update tool | `DataverseUpdateRecordHandler.cs:218`, `:350` |
+  | Update Record node | `UpdateRecordActionCore.cs:226` |
+  | Re-file core | `OwnedChildWrite.cs:2374` |
+  | Field-mapping push / lineage | `ParentLineage.cs:1589` |
+  | Work-product persister | `WorkProductRecordPersister.cs:191` |
+
+- **Origin 5 is refused on non-engine creates** (`EngineOriginRefusal`, `RecordCreationService.EngineRoute.cs:73-90`), and `sprk_source` is fixed after create.
+- **Only the engine writes the three columns** (`git grep` over `src`): `EngineEventCreator`, `CreateTaskHandler`, `ClosureGroup`, `CompletionActionEnqueuer`; `UndoService`, `ProvenanceService` and `ChangeSet` only read them; `BlockKeys` derives the id.
+- **So, through the BFF, a person cannot make a row that passes `IsEngineStamped` with a chosen blockid, memberkey or source Action.**
+- **Residual (known limit, same as 408b open point 1, ADR-002 no plugins):** a direct Dataverse client (an MDA form, the Web API with a user token) is not stopped by the BFF.
+  - A row created that way has `createdby` = that person, not the app user, so the creator bound excludes it.
+  - Only a person editing an EXISTING engine-created row directly (the app user stays createdby) gets past the bound, which needs Write on that row. Field security on these columns would close it; out of scope here, recorded for the security model.
+- **Onboarding (SPAARKE-DATA-CLI, tasks 002/003)** writes through its own identity, so its rows' `createdby` is not the BFF app user. It must not set the engine stamps; that is checked before the 002 push.
+## uac-r2 pass 2 on 409a (09f3fed5b1), 2026-12-11: FIX, one finding (queued for the next free slot)
+
+Every pass-1 finding is closed.
+- **F1: a retried close can record the completion Action under a different date** (`ClosureService.cs:107`, `:207-214`; `CompletionActionEnqueuer.cs:199`, `:210`). The repeat path passes the retry's date (or today), and the claim key leaves the date out.
+  - Fix: on a Completed repeat, read `sprk_completeddate` and use the STORED date; a different request date is a 409.
+  - For other outcomes, store the close's date in the provenance entry `CloseAsync` writes and read it back on a repeat.
+  - Test: a Completed close on 12-01, a failed enqueue, then a retry with no date uses 12-01; a retry naming another date gets 409.
+- **K2: fixed with it, by main-session decision.** `sprk_sourceaction` is required, with no fallback to `sprk_regardingevent`: 422 `rules.closure.no_source_action` (`ClosureService.cs:125-126`). The same rule applies to `CompletionActionEnqueuer.cs:194` (task 403's), so the two stay consistent, with tests.
+- **Recorded:**
+  - **K3:** the millisecond window between the sibling Write check and the write.
+  - **K4 (optional):** tests for the 1900 floor on a row without `createdon`, and for the bulk per-item catch. Add them if they are cheap.
+  - **K1:** the creator bound assumes the BFF app user never changes. MI-as-FIC keeps the same app registration (auth v4).
+- **Then:** the fix sha goes to uac-r2, and a scoped check closes 409a.

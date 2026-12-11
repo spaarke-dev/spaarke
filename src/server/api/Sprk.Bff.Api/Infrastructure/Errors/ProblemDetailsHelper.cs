@@ -246,6 +246,9 @@ public static partial class ProblemDetailsHelper
                 StringComparison.Ordinal)
                 || string.Equals(refusalCode, Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable,
                     StringComparison.Ordinal)
+                // rules-engine task 408b: the engine-event lock's read fault is retryable too.
+                || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable,
+                    StringComparison.Ordinal)
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status409Conflict,
             detail: $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
@@ -261,6 +264,9 @@ public static partial class ProblemDetailsHelper
     {
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.PrivateMessageNotFileable => "Private message cannot be filed",
         Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.CheckUnavailable => "Private message check unavailable",
+        // rules-engine task 408b: the engine-event lock is not about an owner either.
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode => "Event right and type are fixed",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable => "Event lock check unavailable",
         _ => "Record owner unresolved",
     };
 

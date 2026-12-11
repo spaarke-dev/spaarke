@@ -82,12 +82,12 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 404 | `UpdateField` allow-list, trust order and held changes | 1 | ✅ [done] | 010, 402 | W10a | true | opus / high | FULL | bff-api | FR-17, FR-18 | owner trust order (U-05) |
 | 405 | IP integration: gateway, renewal raises, renewal and stage writes | 1 | 🔲 [open] | 109, 403 | gated | true | opus / high | FULL | bff-api | FR-04, FR-07, FR-18 | **blocked**: IP 062 + 063 merged; IP OQ-1/2/3 |
 | 406 | `CreateFamilyMembers` and `CreateRecord` via IP family wizard | 1 | 🔲 [open] | 405 | gated | true | opus / high | FULL | bff-api | FR-18 | **blocked**: IP 034, 036, 037 merged (U-08) |
-| 407 | `Notify` and `Email`-draft outcomes | 1 | 🔲 [open] | 402 | W10a | true | sonnet / high | FULL | bff-api | FR-18 | startable after 402 |
+| 407 | `Notify` and `Email`-draft outcomes | 1 | 🔲 [open] | 402 | W10a | true | sonnet / high | FULL | bff-api | FR-18 | **blocked**: design rulings (notes/task-407-design-escalation.md): uac-r2 P2/P5, messaging-r4 P3/P4, 421 map first |
 | 408 | Interactive preview and commit endpoints | 1 | ✅ [done] | 400, 403 | W11a | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-16 | startable after deps |
-| 408b | Action-to-right lock on sprk_event, then commit from the stored right | 1 | 🔲 [open] | 408 | W11d | true | opus / high | FULL | bff-api, auth, dataverse, testing | 408 review F1; uac-r2 (2026-12-11) | part A running; part B after IP merge |
+| 408b | Action-to-right lock on sprk_event, then commit from the stored right | 1 | 🔲 [open] part A ✅ merged (uac-r2 accepted 3fc66ddf3b); part B waits on the IP merge | 408 | W11d | true | opus / high | FULL | bff-api, auth, dataverse, testing | 408 review F1; uac-r2 (2026-12-11) | part A running; part B after IP merge |
 | 409 | Closure endpoints: quick, bulk quick, confirm | 1 | 🔲 [open] | 401, 403 | W11b | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-19, FR-23 | startable after deps |
 | 410 | Decision closures on the Decide lane (PCT national phase, pay-or-abandon) | 1 | 🔲 [open] | 405, 406, 409 | gated | true | opus / high | FULL | bff-api | FR-19, FR-23 | **blocked**: IP 064; ownership split with IP (see brief) |
-| 411 | Miss sweep | 1 | 🔲 [open] | 403 | W11b | true | sonnet / high | FULL | bff-api, job | FR-21 | startable after 403 |
+| 411 | Miss sweep | 1 | 🔲 [open] | 403 | W11b | true | sonnet / high | FULL | bff-api, job | FR-21 | **blocked**: needs 409a merged, 407a Notify, 421 map, sprk_officetimezone column (notes/task-411-design-decisions.md) |
 | 412 | Reminder dispatch sweep | 1 | 🔲 [open] | 306, 402, 418 | W11b | true | sonnet / xhigh | FULL | bff-api, job | FR-22 | startable after deps |
 | 413 | Recalculation change sets, rollback and anchor-date recalculation | 1 | 🔲 [open] | 403, 404 | W11b | true | opus / high | FULL | bff-api, job | FR-04, FR-17, FR-24 | startable after deps |
 | 414 | Impact preview job | 1 | 🔲 [open] | 017, 303, 413 | W12a | true | opus / high | FULL | bff-api, job | FR-24 | D-DK-19 recorded (U-03) |
