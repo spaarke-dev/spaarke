@@ -49,7 +49,7 @@ settle window is unchanged.
    tests that construct `OfficeQuickCreateTestWebAppFactory` only read the mocks and the double on it and never call `CreateClient()`/`Services`.
    There is nothing to share, and a shared fixture would only add a `SharedHostTest` base to a class that builds no host. Its 57 tests
    still pass (run below). It is listed in `host-budget/020.md` with 0 hosts.
-2. Three of the four mocks are reset and reused (the §2 recipe, "Mock created once by the fixture"); the two stateful caller doubles are
+2. All four mocks are reset and reused (`Mock.Reset()` then `ApplyDefaults`) (the §2 recipe, "Mock created once by the fixture"); the two stateful caller doubles are
    replaced per test. The task text lists "slots for per-test doubles/worlds". Slots are used only for the two seams that are swapped
    (`IDataverseUserClient`, `IMembershipEventPublisher`); the four mocks cannot be slots (one is a class; the others are registered once and
    configured through the fixture the test reads).
@@ -159,3 +159,12 @@ Proposal for task 029: `notes/host-budget/020.md` (the ContractTests and Members
 
 - `tasks/TASK-INDEX.md`, POML status and `current-task.md` were not edited (the brief reserves them for the main session). No PR was opened.
 - The shared-note announcements (conversion-procedure §0.3, §6) are for the main session.
+
+## Review (opus adversarial, 2026-12-11)
+
+- **F4 (fixed):** deviation 2 said three of the four mocks are reset; `ResetDoubles` resets all four. Corrected.
+- **K2 (known limit, no real path):** in shared mode the base factory's virtual `EmailFiling` (PR #3987) is created once per host and
+  not reset. No quick-create consumer reads or seeds it, and the quick-create route never reads `sprk_communication`. If a shared-mode
+  consumer ever seeds it, add `Register(() => EmailFiling = new())` to the protected shared constructor.
+- Clean: no assertion, row, attribute or test count changed; per-test reset covers the four mocks, both caller doubles, Ownership and
+  caches; consumers of the per-test constructor (021, 034, 040, 041, 042 and `OfficeCallerDataverseDoubleTests`) are unaffected.
