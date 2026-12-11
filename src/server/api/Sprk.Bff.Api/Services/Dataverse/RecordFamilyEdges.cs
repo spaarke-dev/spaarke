@@ -399,6 +399,8 @@ internal static class RecordFamilyEdges
         // ADR-034), with the family stamp. Written by task 051's path; the registry rows ship with the tables.
         rows.AddRange(Secure("sprk_iptrademarkclass", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
         rows.AddRange(Secure("sprk_ipdesignitem", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        // task 060: a renewal period row is the right's child too (one hop, ADR-034), with the family stamp. Written by task 063's path.
+        rows.AddRange(Secure("sprk_iprenewal", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
         foreach (var activity in new[] { Analysis, Communication, Event, "sprk_memo", ToDo })
             rows.AddRange(Secure(activity, ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
         // Task 023 criterion 4: a Decision Record about a right (a non-routine close) is filed under the right and carries the family
