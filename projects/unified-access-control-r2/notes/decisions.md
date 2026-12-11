@@ -1637,3 +1637,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   4. K-a: isdisabled is checked at read time (bounded, a fault counts as None).
 
   PRs 063a and e–l come to me before merge, with two passes on authorization paths.
+- **2026-12-11: #4100 F2 fix (c202043ecf..7df0992fe2) ACCEPTED.** Owner (messaging's session): the sender owns the new Direct thread (server-side sender id, no anchor only; census E2 PerUser); the message row stays app-owned; SenderOnly sends notify nobody; RecipientsNotReached echoes only the request's addresses (if contacts ever send, collapse to one generic reason). K4 (a thread-create fault leaves an unreadable message) is to be filed as a real-path defect. Field-mapping told about its two changed test assertions.

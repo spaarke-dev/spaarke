@@ -13,7 +13,7 @@
 | **Next candidate (78)** | live 95f9c76302 + master. Accepted and on master: #4098 55069363ab, #4096 d3f395d3cb, #3987 3055440839 (EmailDocumentFilingAlignment__WritesEnabled stays OFF). Review any other BFF PR that lands first (`git log --first-parent baff617c56..origin/master -- src/server`). Ask the owner for the build go. Notify intake, ebilling and word-add-in with the SHA and live time. |
 
 ## Gates in flight
-- **#4100 (messaging-r4 task 022, native Message sender):** two passes done, no widening. F2: a non-routed unfiled Message plus its new Direct thread are app-owned, so nobody can read them. Messaging asks the owner whether "owner = sender", then (a) the sender owns both or (b) a 409. NEXT: scoped re-check of the fix diff.
+- **#4100 (messaging-r4 task 022):** F2 fix 7df0992fe2 ACCEPTED 2026-12-11 (the sender owns the new Direct thread). Merges under the owner's go; K4 to be filed by messaging; take the merge SHA into the next candidate.
 - **Word-add-in task 161 (ISS-048):** ACCEPTED 2026-12-11 (e5cb66f53b, no F-class). The PR comes next under the owner's go; include it in the first candidate after it merges. Nit: confirm the no-Read refusal maps to OFFICE_014.
 - **Rules task 421 (role-based engine Task assignment, external contacts allowed):** conditions set; the implementation diff comes to me. Open: whether the portal event list filters by assignee.
 - **IP:** 042 accepted; the 051 assignment probe is owed; 023 K4 proof after it reaches a candidate; #4060 blocks the 031 walls.
