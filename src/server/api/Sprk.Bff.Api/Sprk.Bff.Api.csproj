@@ -363,6 +363,21 @@
                       Link="Services\Rules\Facts\SyntheticPortfolio\%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- spaarke-rules-engine-r1 task 418 (FR-26): the docketing settings schema (with the rule schema it $refs) and the default settings,
+       LINKED (one source with the content CI, scripts/ci/rules-content-ajv.cjs) and embedded: the settings service validates every proposal
+       against them and seeds version 1 from the defaults (DocketingSettingsValidator.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\..\content\docketing\schema\settings.schema.json"
+                      LogicalName="Sprk.Bff.Api.Rules.Settings.settings.schema.json"
+                      Link="Services\Rules\Admin\Content\settings.schema.json" />
+    <EmbeddedResource Include="..\..\..\..\content\docketing\schema\rule.schema.json"
+                      LogicalName="Sprk.Bff.Api.Rules.Settings.rule.schema.json"
+                      Link="Services\Rules\Admin\Content\rule.schema.json" />
+    <EmbeddedResource Include="..\..\..\..\content\docketing\settings\default-settings.json"
+                      LogicalName="Sprk.Bff.Api.Rules.Settings.default-settings.json"
+                      Link="Services\Rules\Admin\Content\default-settings.json" />
+  </ItemGroup>
+
   <!-- Exclude template config from publish - all config comes from Azure App Settings -->
   <ItemGroup>
     <Content Update="appsettings.template.json" CopyToPublishDirectory="Never" />

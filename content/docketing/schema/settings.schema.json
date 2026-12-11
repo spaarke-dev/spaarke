@@ -152,7 +152,7 @@
           },
           "gate": { "$ref": "rule.schema.json#/$defs/gate" }
         },
-        "description": "A tenant gate for one rule. Lowering only (Auto, Confirm, Draft, Manual in that order): an override above the rule's own gate is refused with 400 (service check, D-DK-08)."
+        "description": "A tenant gate for one rule. Tightening only, in the engine's order (GatePolicy.Rank: Auto, Draft, Confirm, Manual, least to most strict): an override less strict than the gate of any outcome it covers is refused with 400 (service check, task 418; so Confirm to Auto and Confirm to Draft are both refused)."
       },
       "description": "Gate overrides (FR-26). Empty by default: every rule runs at the gate its pack gives it."
     },

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Api.Rules;
@@ -10,7 +11,8 @@ namespace Sprk.Bff.Api.Api.Rules;
 //   POST /api/rules/releases          import a rules release (bundle.json + manifest.json) and apply it; administrators.
 //   GET  /api/rules/releases/current  the applied release's manifest row; administrators.
 // Authorization is the existing administrator policy "SystemAdmin" (Admin or SystemAdmin app role; ADR-028): a non-admin is 403 and an
-// anonymous caller 401. Task 418 later adds the docketing-admin marker. Errors are ProblemDetails with a stable errorCode (ADR-019); logs
+// anonymous caller 401. Task 418 adds the docketing administrator marker on both routes (RequireDocketingAdministrator: the caller's own
+// prvReadsprk_RuleSimulation, asked of Dataverse as the caller; not held is 403, a fault is 403 system_failure). Errors are ProblemDetails with a stable errorCode (ADR-019); logs
 // carry ids only (ADR-044, ADR-015).
 public static partial class RulesEndpoints
 {
@@ -21,6 +23,7 @@ public static partial class RulesEndpoints
     {
         group.MapPost("/releases", ImportRelease)
             .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
             .DisableAntiforgery() // multipart upload; auth is the JWT and the administrator policy, not a form token
             .Accepts<IFormFile>("multipart/form-data")
             .WithMetadata(new RequestSizeLimitAttribute(ReleaseImporter.MaxBundleBytes + ReleaseImporter.MaxManifestBytes + EnvelopeBytes))
@@ -40,6 +43,7 @@ public static partial class RulesEndpoints
 
         group.MapGet("/releases/current", GetCurrentRelease)
             .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
             .WithName("GetCurrentRulesRelease")
             .WithSummary("The applied rules release's manifest row")
             .Produces<AppliedReleaseResponse>(StatusCodes.Status200OK)

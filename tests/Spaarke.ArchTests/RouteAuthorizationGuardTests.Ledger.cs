@@ -187,7 +187,11 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Admin/MembershipAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/membership/* — membership discovery audit and cache refresh, SystemAdmin."),
         new GovernedFile("Api/Rules/RulesStoreEndpoints.cs", Scope.GroupGated,
-            "/api/rules/releases* — rules release import and the applied release's manifest row, SystemAdmin on each route (spaarke-rules-engine-r1 task 210, FR-13)."),
+            "/api/rules/releases* — rules release import and the applied release's manifest row, SystemAdmin on each route (spaarke-rules-engine-r1 task 210, FR-13), "
+            + "then the docketing administrator marker RequireDocketingAdministrator (task 418)."),
+        new GovernedFile("Api/Rules/RulesAdminEndpoints.cs", Scope.GroupGated,
+            "/api/rules/settings* — the docketing settings (read, one version, propose, apply), SystemAdmin on each route then the docketing administrator "
+            + "marker RequireDocketingAdministrator (the caller's own prvReadsprk_RuleSimulation, asked as the caller; spaarke-rules-engine-r1 task 418, FR-26)."),
         new GovernedFile("Api/Rules/RulesProvenanceEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{id}/provenance (the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
             + "(SystemAdmin; per-reader counts, aggregate only) under the /api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
@@ -1418,7 +1422,10 @@ public partial class RouteAuthorizationGuardTests
     // 165 -> 166 (2026-12-11, spaarke-rules-engine-r1 task 422, uac-r2 K1). Net +1: Api/Rules/RulesFieldOutcomesEndpoints.cs ADDED --
     // POST /api/rules/events/{targetId}/held-changes/{heldChangeId}/accept under the /api/rules group (the internal-caller filter, then the credited
     // AddRecordRouteAccessAuthorizationFilter("read", sprk_events, heldChangeId) and ("write", sprk_events, targetId)). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 166;
+    // 166 -> 167 (2026-12-11, spaarke-rules-engine-r1 task 418, FR-26). Net +1: Api/Rules/RulesAdminEndpoints.cs ADDED --
+    // GET /api/rules/settings, GET /api/rules/settings/versions/{versionId}, POST /api/rules/settings/proposals and POST .../{versionId}/apply under the
+    // /api/rules group (each RequireAuthorization("SystemAdmin") then RequireDocketingAdministrator). Classified by GovernedFiles; credited by AdminOnlyRoutes below.
+    private const int ExpectedEndpointFileCount = 167;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1839,6 +1846,11 @@ public partial class RouteAuthorizationGuardTests
             + "version-create route, applied only when the route's Procedure is a Rate card Procedure, because copy-forward then creates cards "
             + "(BillingAdminAuthorization.cs). It only narrows who may call; the route's record decision stays its AddFinanceAuthorizationFilter "
             + "and it decides nothing about any record."),
+        new NotAuthorizationForm("RequireDocketingAdministrator",
+            "spaarke-rules-engine-r1 task 418 (owner decision 2026-12-11): a table-privilege requirement (the caller's own prvReadsprk_RuleSimulation, asked "
+            + "of Dataverse as the caller through CallerRecordAccessProbe.CallerPrivilegeAnswerAsync; DocketingAdminMarker.cs) chained AFTER "
+            + "RequireAuthorization(\"SystemAdmin\") on the /api/rules/releases and /api/rules/settings routes. It only narrows who may call an AdminOnlyRoutes "
+            + "surface (not held 403, a fault 403 system_failure) and decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateFilingRequestAsync)",
             "Task 147 r1c: PATCH /api/v1/events/{id}/filing request SHAPE only (EventEndpoints.cs:172-177, "
             + "ChildRecordEndpoints.FilingShapeProblem, no I/O), before the route's RecordRouteAccessAuthorizationFilter(\"write\")."),
@@ -2038,13 +2050,26 @@ public partial class RouteAuthorizationGuardTests
                 "POST /api/admin/membership/refresh-metadata",
             }),
         new AdminOnlyGroup("Api/Rules/RulesStoreEndpoints.cs", SystemAdminPolicy,
-            "Docketing rules release import and the applied release's manifest row: an operator control plane behind SystemAdmin (spaarke-rules-engine-r1 task 210, FR-13; "
-            + "task 418 later adds the docketing-admin marker). The import verifies the bundle against its manifest before it writes anything; responses carry ids "
+            "Docketing rules release import and the applied release's manifest row: an operator control plane behind SystemAdmin (spaarke-rules-engine-r1 task 210, FR-13), "
+            + "narrowed by task 418's docketing administrator marker (RequireDocketingAdministrator: the caller's own prvReadsprk_RuleSimulation; not held 403, a fault "
+            + "403 system_failure). The import verifies the bundle against its manifest before it writes anything; responses carry ids "
             + "and the content hash only. 401/403 proven by tests/integration/auth/Rules/ReleaseImportAuthTests.cs.",
             new[]
             {
                 "POST /api/rules/releases",
                 "GET /api/rules/releases/current",
+            }),
+        new AdminOnlyGroup("Api/Rules/RulesAdminEndpoints.cs", SystemAdminPolicy,
+            "The docketing settings (spaarke-rules-engine-r1 task 418, FR-26): read, one version, save a proposal, apply it. Tenant-wide engine configuration for "
+            + "docketing administrators: SystemAdmin, narrowed by the docketing administrator marker (RequireDocketingAdministrator: the caller's own "
+            + "prvReadsprk_RuleSimulation, asked of Dataverse as the caller; owner decision 2026-12-11). The writes are app-only policy versions with the caller as "
+            + "author; a Mandatory rule cannot be switched off and a gate only tightens. 401/403/404 proven by tests/integration/auth/Rules/AdminAuthTests.cs.",
+            new[]
+            {
+                "GET /api/rules/settings",
+                "GET /api/rules/settings/versions/{versionId:guid}",
+                "POST /api/rules/settings/proposals",
+                "POST /api/rules/settings/proposals/{versionId:guid}/apply",
             }),
         new AdminOnlyGroup("Api/Rules/RulesProvenanceEndpoints.cs", SystemAdminPolicy,
             "The by-version report (how many Tasks each rule version created and how many are open): aggregate counts only, no Task id or text, read as the caller "

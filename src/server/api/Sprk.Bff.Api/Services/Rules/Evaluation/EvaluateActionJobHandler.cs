@@ -11,6 +11,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -122,10 +123,13 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     public const string TenantKey = "environment";
 
     /// <summary>
-    /// The settings version a run records until task 418's settings service supplies one. A run records <c>none</c> and the index is built
-    /// under it; when 418 lands it replaces this in <see cref="SettingsVersionOf"/>.
+    /// The settings version a run records when no docketing settings exist yet (no <c>DK-SETTINGS</c> policy; task 418,
+    /// <see cref="SettingsVersionOfAsync"/>). Equal to <see cref="CompiledIndexCache.UnversionedSettings"/>.
     /// </summary>
-    public const string UnversionedSettings = "none";
+    public const string UnversionedSettings = CompiledIndexCache.UnversionedSettings;
+
+    /// <summary>The run error code when the docketing settings cannot be read or used (task 418; retried).</summary>
+    internal const string SettingsUnavailableCode = "rules.settings.unavailable";
 
     private const int PassKeyMaxLength = 48;
 
@@ -416,7 +420,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         // 4. The compiled index of the applied release.
-        var settingsVersion = SettingsVersionOf();
+        if (await SettingsVersionOfAsync(ct).ConfigureAwait(false) is not { } settingsVersion)
+        {
+            return await FailAsync(job, recorder, state, SettingsUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
+        }
+
         state.SettingsVersion = settingsVersion;
         var store = _services.GetRequiredService<RuleStore>();
         var load = await store.LoadCurrentAsync(TenantKey, settingsVersion, ct).ConfigureAwait(false);
@@ -562,6 +570,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         string correlationId, Stopwatch stopwatch, CancellationToken ct)
     {
         var runId = state.RunId;
+
+        // Task 418: the gates of the settings version the run recorded, before anything is written (a redelivery executes under the version
+        // its first delivery recorded, never the one in force now). Not readable: nothing is executed and the delivery is retried.
+        if (!await LoadGatesAsync(settingsVersion, ct).ConfigureAwait(false))
+        {
+            return await FailAsync(job, recorder, state, SettingsUnavailableCode, retryable: true, stopwatch, ct).ConfigureAwait(false);
+        }
+
         state.Execution = new RunExecution(ExecutionStarted);
 
         // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed.
@@ -709,8 +725,55 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         return JobOutcome.Poisoned(job.JobId, JobType, Code, job.Attempt, stopwatch.Elapsed);
     }
 
-    /// <summary>The settings version a run evaluates under (<see cref="UnversionedSettings"/> until task 418's settings service supplies one).</summary>
-    private static string SettingsVersionOf() => UnversionedSettings;
+    /// <summary>
+    /// The settings version a run evaluates under (task 418): the <c>DK-SETTINGS</c> version in force, read once per delivery through the
+    /// scope's <see cref="DocketingRunSettingsLoader"/>, which also keeps that version's gate snapshot for the executor resolved later in the
+    /// scope. No settings policy yet is <see cref="UnversionedSettings"/>, as before 418; so is a host that registers no settings service
+    /// (the evaluation unit rigs). Null when the settings rows exist but cannot be used or read: the run is not evaluated (fail closed, retried).
+    /// </summary>
+    private async Task<string?> SettingsVersionOfAsync(CancellationToken ct)
+    {
+        if (_services.GetService<DocketingRunSettingsLoader>() is not { } settings)
+        {
+            return UnversionedSettings;
+        }
+
+        try
+        {
+            return await settings.CurrentVersionAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] the docketing settings could not be read ({ExceptionType}); the run is not evaluated.", ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the gate snapshot of <paramref name="settingsVersion"/> for the executor this scope resolves next (task 418): the version the
+    /// delivery just read, or, on a redelivery, the version the first delivery recorded. False when that version cannot be read or used.
+    /// </summary>
+    private async Task<bool> LoadGatesAsync(string settingsVersion, CancellationToken ct)
+    {
+        if (_services.GetService<DocketingRunSettingsLoader>() is not { } settings)
+        {
+            return true;
+        }
+
+        try
+        {
+            await settings.LoadGatesForAsync(settingsVersion, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] the gates of docketing settings version {SettingsVersion} could not be read ({ExceptionType}); the plan is not executed.",
+                settingsVersion, ex.GetType().Name);
+            return false;
+        }
+    }
 
     /// <summary>The <c>Spaarke.Rules</c> assembly's informational version without its build metadata: the engine version a plan is stamped with.</summary>
     internal static string EngineVersion { get; } = EngineVersionOf(typeof(Evaluator).Assembly);

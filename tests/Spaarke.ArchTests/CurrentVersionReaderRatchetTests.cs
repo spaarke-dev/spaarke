@@ -30,7 +30,7 @@ public sealed class CurrentVersionReaderRatchetTests
     private static readonly Regex Column = new(@"(?<![A-Za-z0-9])_?sprk_currentversion(?:_value)?(?![A-Za-z0-9])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex AppliesRuleDomains = new(
-        @"\bRuleDomains\s*\.\s*(AddBillingFilter|IsBillingRow|IsBilling|AddOntologyPolicyAllowlist|IsOntologyPolicy|IsOntology|AddClosableOnRetirementAllowlist|IsClosableOnRetirement|DomainOf)\s*\(",
+        @"\bRuleDomains\s*\.\s*(AddBillingFilter|IsBillingRow|IsBilling|AddDomainFilter|IsDomainRow|AddOntologyPolicyAllowlist|IsOntologyPolicy|IsOntology|AddClosableOnRetirementAllowlist|IsClosableOnRetirement|DomainOf)\s*\(",
         RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -124,6 +124,8 @@ public sealed class CurrentVersionReaderRatchetTests
     [InlineData("RuleDomains.AddBillingFilter(query); var current = policy.GetAttributeValue<EntityReference>(\"sprk_currentversion\")?.Id;", true)]
     [InlineData("if (!RuleDomains.IsBillingRow(policy)) return; var c = policy.GetAttributeValue<EntityReference>(\"sprk_currentversion\");", true)]
     [InlineData("RuleDomains.AddOntologyPolicyAllowlist(query); query.ColumnSet.AddColumn(\"sprk_currentversion\");", true)]
+    [InlineData("RuleDomains.AddDomainFilter(query, RuleDomains.PolicyDomainDocketing); query.ColumnSet.AddColumn(\"sprk_currentversion\");", true)]
+    [InlineData("if (!RuleDomains.IsDomainRow(policy, RuleDomains.PolicyDomainDocketing)) return; var c = policy.GetAttributeValue<EntityReference>(\"sprk_currentversion\");", true)]
     [InlineData("var document = row.GetAttributeValue<EntityReference>(\"sprk_currentversionid\");", false)]
     [InlineData("// sprk_currentversion is display only for billing (7.2)", false)]
     public void TheRatchet_StaysQuiet_OnACompliantReader(string planted, bool reads)

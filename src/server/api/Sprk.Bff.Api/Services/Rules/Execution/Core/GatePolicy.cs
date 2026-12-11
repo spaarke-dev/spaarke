@@ -5,7 +5,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 /// <summary>
 /// The gate settings snapshot a run applies (task 402; FR-28; the settings themselves are task 418's): a gate per rule key and per intent
-/// kind. A setting can only TIGHTEN the rule's gate (Auto to Confirm, say); a looser setting is ignored. Empty until 418 builds the snapshot.
+/// kind. A setting can only TIGHTEN the rule's gate (Auto to Confirm, say); a looser setting is ignored. Task 418 builds it from the settings
+/// in force (<c>DocketingRunSettingsLoader</c>); a run that loaded no settings applies <see cref="None"/>.
 /// </summary>
 internal sealed record GateSettings
 {
@@ -17,6 +18,10 @@ internal sealed record GateSettings
 
     /// <summary>A gate per intent kind.</summary>
     public IReadOnlyDictionary<IntentKind, ContentGate> ByKind { get; init; } = new Dictionary<IntentKind, ContentGate>();
+
+    /// <summary>A gate per rule key and intent kind (task 418: a settings gate override limited to one outcome type of the rule).</summary>
+    public IReadOnlyDictionary<(string RuleKey, IntentKind Kind), ContentGate> ByRuleKeyAndKind { get; init; } =
+        new Dictionary<(string RuleKey, IntentKind Kind), ContentGate>();
 }
 
 /// <summary>
@@ -45,6 +50,8 @@ internal static class GatePolicy
             gate = Stricter(gate, byRule);
         if (settings.ByKind.TryGetValue(intent.Kind, out var byKind))
             gate = Stricter(gate, byKind);
+        if (settings.ByRuleKeyAndKind.TryGetValue((intent.Rule.RuleKey, intent.Kind), out var byRuleAndKind))
+            gate = Stricter(gate, byRuleAndKind);
         if (requested is { } asked)
             gate = Stricter(gate, asked);
         return gate;
