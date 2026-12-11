@@ -7,6 +7,7 @@ using Xunit;
 using BffIpClassificationRules = Sprk.Bff.Api.Services.Ip.IpClassificationRules;
 using BffIpErrorCodes = Sprk.Bff.Api.Services.Ip.IpErrorCodes;
 using BffIpIdentity = Sprk.Bff.Api.Services.Ip.IpIdentity;
+using BffIpLinkRules = Sprk.Bff.Api.Services.Ip.IpLinkRules;
 using BffIpNumberNormalizer = Sprk.Bff.Api.Services.Ip.IpNumberNormalizer;
 
 namespace Spaarke.ArchTests;
@@ -15,7 +16,8 @@ namespace Spaarke.ArchTests;
 /// spaarke-ip-module-r1 task 029 (DEF-24, #4043; design-4043 §8, §12; ADR-002 one owner per invariant): the IP rule cores moved to
 /// <c>Spaarke.Dataverse.Ip</c> stay pure, each IP refusal code is written once, a BFF name of a moved member only forwards, and a
 /// check never keys a fact on a value a derivation fills. Slice 029a starts these guards with the numbering cores; 029b adds the
-/// family, identity and classification cores (purity and order by namespace and entries, forwarding below); 029c and 029d bring theirs.
+/// family, identity and classification cores and 029c the link and party cores (purity and order by namespace and entries, forwarding
+/// below); 029d brings the status core.
 /// </summary>
 /// <remarks>
 /// <para><b>Enforced by this test</b> (root CLAUDE.md §16 ladder: an ArchTest, because purity and "one implementation" are facts of the
@@ -227,12 +229,17 @@ public sealed class IpRuleCoreGuardTests
     private static readonly string[] ClassificationForwarders =
         ["Evaluate", "OfficeAndType", "GenericShadowed", "ParentRule", "RequiredLinks", "RequiredFacts", "ToShared", "ToFinding"];
 
-    [Fact(DisplayName = "Task 029b: the BFF's classification rules and identity derivation only forward to the shared cores")]
+    [Fact(DisplayName = "Task 029b/c: the BFF's classification, identity and link rules only forward to the shared cores")]
     public void TheBffClassificationAndIdentityOnlyForward()
     {
         Assert.Empty(ForwardingViolations(typeof(BffIpClassificationRules), typeof(IpClassification), ClassificationForwarders,
             typeof(IpFinding), typeof(IpClassificationInput), typeof(IpParentInput)));
         Assert.Empty(ForwardingViolations(typeof(BffIpIdentity), typeof(IpIdentityRules), ["Derive"]));
+
+        // Task 029c: the link rules' pure members forward to IpLinks (through the classification facade's finding converter, itself
+        // under this guard above).
+        Assert.Empty(ForwardingViolations(typeof(BffIpLinkRules), typeof(IpLinks), ["CheckParentChange", "LinkTypesAfter", "LostRequiredLink"],
+            typeof(BffIpClassificationRules)));
 
         var declared = IlCallScan.DeclaredBodies(typeof(BffIpClassificationRules)).Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
         Assert.Superset(new HashSet<string>(ClassificationForwarders, StringComparer.Ordinal), declared);

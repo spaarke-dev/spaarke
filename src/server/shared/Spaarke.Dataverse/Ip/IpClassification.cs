@@ -21,16 +21,16 @@ public enum IpClassificationScope
     ParentRuleOnly,
 
     /// <summary>
-    /// Every rule but required links. The registry path runs this: links are separate rows, and their core (existing plus staged
-    /// links) lands in task 029c.
+    /// Every rule, with the right's links read as facts (the required-link core, <see cref="IpLinks.LinkCodes"/>): its existing links
+    /// plus the links its batch stages. The registry path runs this (task 029c); the BFF passes the links it holds instead.
     /// </summary>
-    AllButLinks,
+    LinksFromFacts,
 }
 
 /// <summary>What the classification core reads of a right: its lookups, IP type, present facts and (when known) its link codes.</summary>
 public sealed record IpClassificationRow(
     Guid? FilingTypeId, Guid? OfficeId, long? IpType, Guid? ParentId, Guid? StageId, IReadOnlyCollection<string> PresentFacts,
-    IReadOnlyCollection<string>? LinkTypeCodes, IpClassificationScope Scope = IpClassificationScope.All);
+    IReadOnlyCollection<string>? LinkTypeCodes, IpClassificationScope Scope = IpClassificationScope.All, Guid? RightId = null);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 022 (FR-08), moved from the BFF's <c>IpClassificationRules</c> in task 029b: the filing type is valid at
@@ -56,20 +56,18 @@ public static class IpClassification
             ["register"] = "sprk_register",
         };
 
-    private const string Subject = "classification";
+    private const string Subject = "its classification";
 
     // ── The pure rules ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The first rule <paramref name="input"/> breaks, in order; <c>null</c> when it breaks none.</summary>
-    public static IpFinding? Evaluate(IpClassificationInput input) => Evaluate(input, checkLinks: true);
-
-    private static IpFinding? Evaluate(IpClassificationInput input, bool checkLinks)
+    public static IpFinding? Evaluate(IpClassificationInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
         return OfficeAndType(input.FilingType, input.Office, input.RightIpType)
                ?? GenericShadowed(input.FilingType, input.Office, input.FilingTypes)
                ?? ParentRule(input.FilingType, input.Office, input.ParentNamed, input.Parent)
-               ?? (checkLinks ? RequiredLinks(input.FilingType, input.IsPlanned, input.LinkTypeCodes) : null)
+               ?? RequiredLinks(input.FilingType, input.IsPlanned, input.LinkTypeCodes)
                ?? RequiredFacts(input.FilingType, input.IsPlanned, input.PresentFacts);
     }
 
@@ -211,6 +209,8 @@ public static class IpClassification
             facts.Add(IpRuleFacts.ParentRight.For(parent));
         if (row.Scope != IpClassificationScope.ParentRuleOnly && row.StageId is { } stage)
             facts.Add(IpRuleFacts.Stage.For(stage));
+        if (row.Scope == IpClassificationScope.LinksFromFacts && row.RightId is { } right)
+            facts.AddRange(IpLinks.LinkFactsFor(right));
         return facts;
     }
 
@@ -300,9 +300,23 @@ public static class IpClassification
             isPlanned = stage!.IsPlanned;
         }
 
+        // The required-link core: on the registry path the links are the right's existing plus its staged ones, read only when a
+        // required link could be missing.
+        var linkTypeCodes = row.LinkTypeCodes;
+        if (row.Scope == IpClassificationScope.LinksFromFacts)
+        {
+            IReadOnlyList<string> codes = [];
+            if (!isPlanned && filingType.RequiredLinkTypes.Count > 0
+                && IpLinks.LinkCodes(refs, row.RightId, Subject, out codes) is { } linkStop)
+            {
+                return linkStop;
+            }
+
+            linkTypeCodes = codes;
+        }
+
         return new IpRuleStep.Decided(Evaluate(
-            new IpClassificationInput(filingType, office, row.IpType, row.ParentId is not null, parent, isPlanned, row.LinkTypeCodes,
-                row.PresentFacts, siblings),
-            checkLinks: row.Scope != IpClassificationScope.AllButLinks));
+            new IpClassificationInput(filingType, office, row.IpType, row.ParentId is not null, parent, isPlanned, linkTypeCodes,
+                row.PresentFacts, siblings)));
     }
 }

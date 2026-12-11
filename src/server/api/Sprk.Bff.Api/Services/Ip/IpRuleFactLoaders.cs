@@ -42,7 +42,7 @@ internal sealed class IpRuleFactLoaders
         IReferenceFactLoader[] loaders =
         [
             new FilingTypeLoader(this), new DiscriminatorLoader(this), new OfficeLoader(this), new ParentLoader(this),
-            new StageLoader(this), new SiblingsLoader(this),
+            new StageLoader(this), new SiblingsLoader(this), new RightIpTypeLoader(this), new LinkTypeLoader(this),
         ];
         _loaders = loaders.ToDictionary(l => l.Kind);
     }
@@ -231,6 +231,42 @@ internal sealed class IpRuleFactLoaders
                 IpRuleRow.ReadState.Missing => null,
                 IpRuleRow.ReadState.Read => IpCallerRead<IpStageLifecycle>.Of(new IpStageLifecycle(planned)),
                 _ => IpCallerRead<IpStageLifecycle>.Unreadable,
+            };
+        }
+    }
+
+    private sealed class RightIpTypeLoader(IpRuleFactLoaders owner) : CallerLoader<IpRightIpType>(owner)
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpRightIpType>> Kind => IpRuleFacts.RightIpType;
+
+        protected override async Task<IpCallerRead<IpRightIpType>?> ReadOneAsync(Guid id, CancellationToken ct)
+        {
+            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpNumbering.RightTable, id, [IpNumbering.IpTypeColumn], ct)
+                .ConfigureAwait(false);
+            return state switch
+            {
+                IpRuleRow.ReadState.Missing => null,
+                IpRuleRow.ReadState.Read => IpCallerRead<IpRightIpType>.Of(
+                    new IpRightIpType(IpFilingTypeReader.NumberOf(row!, IpNumbering.IpTypeColumn))),
+                _ => IpCallerRead<IpRightIpType>.Unreadable,
+            };
+        }
+    }
+
+    private sealed class LinkTypeLoader(IpRuleFactLoaders owner) : CallerLoader<IpLinkTypeFacts>(owner)
+    {
+        public override ReferenceFactKind<Guid, IpCallerRead<IpLinkTypeFacts>> Kind => IpRuleFacts.LinkType;
+
+        protected override async Task<IpCallerRead<IpLinkTypeFacts>?> ReadOneAsync(Guid id, CancellationToken ct)
+        {
+            var (state, row) = await IpRuleRow.ReadAsync(Owner._read, IpLinks.LinkTypeTable, id,
+                [IpLinks.LinkTypeCodeColumn, IpLinks.ApplicableTypesColumn], ct).ConfigureAwait(false);
+            return state switch
+            {
+                IpRuleRow.ReadState.Missing => null,
+                IpRuleRow.ReadState.Read => IpCallerRead<IpLinkTypeFacts>.Of(new IpLinkTypeFacts(
+                    IpFilingTypeReader.TextOf(row!, IpLinks.LinkTypeCodeColumn), IpLinkRules.ParseApplicable(row!))),
+                _ => IpCallerRead<IpLinkTypeFacts>.Unreadable,
             };
         }
     }

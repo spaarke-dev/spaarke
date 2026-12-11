@@ -48,13 +48,17 @@ public abstract record IpRuleStep
     /// <summary>The identity core derived the right's identity columns.</summary>
     public sealed record Derived(IpIdentityValues Values) : IpRuleStep;
 
+    /// <summary>The core admits the row and fills these columns (task 029c: a link's outside number key copy).</summary>
+    public sealed record Add(IReadOnlyDictionary<string, object?> Columns) : IpRuleStep;
+
     /// <summary>The core needs these facts before it can go on.</summary>
     public sealed record Pending(IReadOnlyList<ReferenceFactRequest> Facts) : IpRuleStep;
 
     /// <summary>
     /// Reads <paramref name="kind"/>'s fact about <paramref name="key"/>: <c>null</c> with the value when it was read; otherwise the step
     /// to stop at (pending when not loaded, not-found when the record does not exist, undecided
-    /// <see cref="IpRefusalCodes.CheckFailed"/> when it could not be read).
+    /// <see cref="IpRefusalCodes.CheckFailed"/> when it could not be read). <paramref name="subject"/> is what could then not be decided
+    /// ("its identity", "the link").
     /// </summary>
     internal static IpRuleStep? Read<T>(
         IReferenceSnapshot refs, ReferenceFactKind<Guid, IpCallerRead<T>> kind, Guid key, string what, string subject, out T? value)
@@ -80,7 +84,7 @@ public abstract record IpRuleStep
     {
         IpReadState.Read => null,
         IpReadState.Missing => new Decided(IpFinding.NotFound($"{what} does not exist")),
-        _ => new Decided(IpFinding.Undecided(IpRefusalCodes.CheckFailed, $"{what} could not be read, so its {subject} could not be decided")),
+        _ => new Decided(IpFinding.Undecided(IpRefusalCodes.CheckFailed, $"{what} could not be read, so {subject} could not be decided")),
     };
 }
 
@@ -187,7 +191,7 @@ public static class IpIdentityRules
         string? part = null;
         if (row.FilingTypeId is { } filingTypeId)
         {
-            if (IpRuleStep.Read(refs, IpRuleFacts.FilingTypeDiscriminator, filingTypeId, "the right's filing type", "identity", out var text) is { } stop)
+            if (IpRuleStep.Read(refs, IpRuleFacts.FilingTypeDiscriminator, filingTypeId, "the right's filing type", "its identity", out var text) is { } stop)
                 return stop;
             part = text?.Text;
         }
@@ -195,7 +199,7 @@ public static class IpIdentityRules
         string? officeCode = null;
         if (row.OfficeId is { } officeId)
         {
-            if (IpRuleStep.Read(refs, IpRuleFacts.Office, officeId, "the right's office", "identity", out var office) is { } stop)
+            if (IpRuleStep.Read(refs, IpRuleFacts.Office, officeId, "the right's office", "its identity", out var office) is { } stop)
                 return stop;
             officeCode = office?.Code;
         }

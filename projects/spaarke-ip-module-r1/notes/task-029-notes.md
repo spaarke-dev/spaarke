@@ -71,3 +71,32 @@ Task 029 runs in slices a–e (design-4043 §12). This file grows per slice; 029
 ### Deferred (029b)
 
 - None.
+
+## Slice 029c — links, required links, parties
+
+### Moved cores (registry shape, `Spaarke.Dataverse.Ip`)
+
+| Registration name | Kind | Table (order) | Snapshot facts (`IpRuleFacts`) | Codes |
+|---|---|---|---|---|
+| `IP-link-outside-number` (`IpLinkDerivation`) | Derive | `sprk_iprightlink` (100) | none | `ip_outside_number_invalid` (a supplied key copy differs) |
+| `IP-link` (`IpLinkCheck`) | Check | `sprk_iprightlink` (100) | `ip.right-ip-type` (from-right), `ip.link-type` | `ip_link_target_incomplete`, `ip_link_type_not_applicable`, `ip_self_link`; not-found `ip_record_not_found`; unreadable `ip_check_failed`; `ip_link_undecided` (fact not loaded) |
+| `IP-classification` (029b entry, now with links) | Check | `sprk_ipright` (300) | 029b's facts plus `ip.existing-link-types` and `ip.staged-link-types` (keyed by the right's id) | 029b's codes, `ip_required_link_missing` |
+| `IP-party-row` (`IpPartyRowCheck`) | Check | `sprk_ipinventorlink` (100), `sprk_ipownership` (100) | none | `ip_party_row_target_invalid`, `ip_share_out_of_range`, `ip_date_range_invalid` |
+| `IP-inventor-order` (`IpInventorOrderCheck`) | Check | `sprk_ipinventorlink` (200) | `ip.inventor-orders`, `ip.staged-inventor-orders` (keyed by the right or family) | `ip_inventor_order_duplicate`; unreadable `ip_check_failed`; `ip_party_undecided` (fact not loaded) |
+
+- The decisions are `IpLinks` (`Shape`, `Applicable`, `Plan`, `CheckParentChange`, `LinkTypesAfter`, `LostRequiredLink`, `PlanLinkChange`, and the required-link core `LinkCodes` = existing plus staged) and `IpParties` (`Refusal`, `DuplicateOrder`, `PlanOrder`).
+- **Staged rows are facts.** `ip.staged-link-types` and `ip.staged-inventor-orders` are supplied by the host (onboarding: the rows of the same released batch); no core reads staged rows. Absent = none staged; not loaded = undecided. A from-right staged in the same batch is the host's to answer in `ip.right-ip-type`.
+- **029b's known limit is closed:** the registry classification runs `IpClassificationScope.LinksFromFacts` (renamed from 029b's `AllButLinks`) and checks required links over existing plus staged links, read only when a required link could be missing (filing type has required links, right not Planned). A right with no id yet has neither.
+- **BFF:** `IpLinkRules.CheckAsync`, `CheckLinkChangeAsync`, `CheckParentChange`, `LinkTypesAfter`, `LostRequiredLink` and `IpPartyRules`' row rules and `CheckInventorOrders` now run the shared cores; reads go through `IpRuleFactLoaders` (new loaders: right IP type, link type). The BFF has no loader for the existing-links and stored-inventor-order facts yet: no BFF path asks them (the write path hands the core the links it holds, and the order rule keeps its `PartySiblings` reader), and no registry host runs the IP entries until 029e, which adds them with the registration. `IpLinkRules.Shape`/`Applicable` (internal, unused elsewhere) are gone from the BFF (the shared ones replace them). The one-parent payload check (`CheckParentAsync`, a body binding the parent twice) stays BFF-only: a registry row cannot bind a lookup twice.
+- **Task 035 code untouched:** `IpPartyChange` and `IpFieldOwnership` are unchanged; their party rules (`IpPartyRules.CheckAsync`, `CheckInventorOrders`, the column constants) forward to the shared core.
+- **Stays in the BFF (judgement):** `IpPartyRules.EffectiveInventors` / `CurrentOwners` and their `InventorLink` / `OwnershipRow` / `Effective<T>` records are read-side projections (inheritance for display), not write-path invariants, and no import runs them; moving them would change tested names for no rule. Flag if onboarding needs them.
+- Tests: new `IpLinkPartyCoreTests` (5); `IpRightCoreTests`' 029b links test replaced by one for existing plus staged links (029b's own test, written for the limit this slice closes); `IpRuleCoreGuardTests` forwarding guard covers `IpLinkRules`' pure members.
+
+### 029c verification
+
+- Publish (Release, zipped): master 3055440839 44,407,650 B; base 0e01e7b100 44,607,302 B; 029c 47fb61d6f9 44,622,138 B (**+14.8 KB** over the base).
+- BFF unit + integration suite: 63,021 passed, 47 skipped, 12 failed on the full run (1 h 11 m, run alongside the ArchTests and the three publishes: host-timing starvation). None is IP; all 12 pass when rerun alone (11 classes 888/888, the attach test 1/1). IP filter (`~Ip`): 8,902 passed, 10 skipped, 0 failed.
+- ArchTests: 3,413 passed, the 3 known failures only (ISS-039, Core User ratchet, 022b).
+- Fail-before: the extended `TheBffClassificationAndIdentityOnlyForward` fails against the 029b `IpLinkRules.cs` and passes after.
+- Guard or access entries changed: none. `IpRuleCoreGuardTests` gained the `IpLinkRules` forwarding assertion only; no ledger, census, secure-list or `InvoiceFamilyCoreRecordGuard` change.
+- Deferred: none new. 029e registers the IP entries with a host and adds the BFF loaders for the existing-links and stored-inventor-order facts with that registration.

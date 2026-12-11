@@ -175,7 +175,7 @@ public class IpRightCoreTests
 
         var read = new List<ReferenceFactRequest>();
         var input = new IpClassificationRow(FilingTypeId, UsOffice, Patent, ParentId, StageId, ["entitySize"], null,
-            IpClassificationScope.AllButLinks);
+            IpClassificationScope.LinksFromFacts);
         IpRuleStep step;
         while ((step = IpClassification.Plan(input, revealing)) is IpRuleStep.Pending pending)
         {
@@ -214,15 +214,45 @@ public class IpRightCoreTests
     }
 
     [Fact]
-    public void ClassificationCheck_LeavesRequiredLinksToTheLinkCore_WhileTheBffScopeKeepsThem()
+    public void ClassificationCheck_FindsRequiredLinksAmongExistingPlusStagedLinks_AndNeverAcceptsUndecided()
     {
+        // Task 029c closes 029b's limit: the registry classification checks required links over the right's stored links plus
+        // the links its batch stages (facts the host supplies; the core never reads staged rows).
         var needsLink = FilingType(requiredLinks: ["PRIORITY"]);
-        var refs = Classified(needsLink).Build();
+        var rightId = Guid.Parse("a0290000-0000-4000-8000-0000000000c7");
+        var row = new InvariantRow(new Entity(Right, rightId)
+        {
+            [IpNumbering.FilingTypeColumn] = new EntityReference(IpNumbering.FilingTypeTable, FilingTypeId),
+            [IpNumbering.OfficeColumn] = new EntityReference(IpNumbering.OfficeTable, UsOffice),
+            [IpNumbering.IpTypeColumn] = new OptionSetValue((int)Patent),
+        }, InvariantOperation.Create);
 
-        IpClassificationCheck.Instance.Check(ClassifiedRow(withParent: false), Migration, refs).IsAccepted.Should().BeTrue(
-            "the registry path checks required links in the link core (task 029c), over existing and staged links");
+        IpClassificationCheck.Instance.FactsNeeded(row, Migration).Should()
+            .Contain(IpRuleFacts.ExistingLinkTypes.For(rightId)).And.Contain(IpRuleFacts.StagedLinkTypes.For(rightId));
 
-        var bff = IpClassification.Plan(new IpClassificationRow(FilingTypeId, UsOffice, Patent, null, null, [], null), refs);
+        ReferenceSnapshot Links(IpCallerRead<IpLinkCodes>? existing, IpLinkCodes? staged) =>
+            Fact(Classified(needsLink), IpRuleFacts.ExistingLinkTypes, rightId, existing)
+                .AddLoaded(IpRuleFacts.StagedLinkTypes, [rightId], staged is null
+                    ? new Dictionary<Guid, IpLinkCodes>()
+                    : new Dictionary<Guid, IpLinkCodes> { [rightId] = staged })
+                .Build();
+
+        IpClassificationCheck.Instance.Check(row, Migration, Links(IpCallerRead<IpLinkCodes>.Of(new IpLinkCodes([])), new IpLinkCodes(["PRIORITY"])))
+            .IsAccepted.Should().BeTrue("a link staged in the batch counts");
+        IpClassificationCheck.Instance.Check(row, Migration, Links(IpCallerRead<IpLinkCodes>.Of(new IpLinkCodes(["PRIORITY"])), null))
+            .IsAccepted.Should().BeTrue("a stored link counts");
+        IpClassificationCheck.Instance.Check(row, Migration, Links(null, null))
+            .Code.Should().Be(IpRefusalCodes.RequiredLinkMissing);
+
+        var unreadable = IpClassificationCheck.Instance.Check(row, Migration, Links(IpCallerRead<IpLinkCodes>.Unreadable, null));
+        unreadable.Code.Should().Be(IpRefusalCodes.CheckFailed);
+        unreadable.Reason.Should().Be("the right's links could not be read, so its classification could not be decided");
+
+        IpClassificationCheck.Instance.Check(row, Migration, Classified(needsLink).Build())
+            .Code.Should().Be(IpRefusalCodes.ClassificationUndecided, "links that were not loaded never pass");
+
+        // The BFF passes the links it holds; a create holds none, as before.
+        var bff = IpClassification.Plan(new IpClassificationRow(FilingTypeId, UsOffice, Patent, null, null, [], null), Classified(needsLink).Build());
         bff.Should().BeOfType<IpRuleStep.Decided>().Which.Finding!.Code.Should().Be(IpRefusalCodes.RequiredLinkMissing);
     }
 
