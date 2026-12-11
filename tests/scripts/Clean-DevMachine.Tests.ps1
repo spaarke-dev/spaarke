@@ -427,3 +427,21 @@ Describe 'Clean-DevMachine.ps1 scratch idle window' {
         Test-Reported $script:R $script:Copied 'written in the last 7 day'
     }
 }
+
+Describe 'Clean-DevMachine.ps1 folder that vanishes during the run' {
+    BeforeAll {
+        $script:F = New-Fixture
+        Add-File "$($script:F.Drive)\p123\a.dll"
+        # both roots on one folder lists p123 twice: it is gone when its second turn comes, as when another session
+        # removes a folder while the run is in progress
+        $script:F.Tmp = $script:F.Drive
+        $script:R = Invoke-Clean $script:F
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'reports it as already gone, not as a failure' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        $script:R.Out | Should -Match 'kept: scratch .*p123 : already gone'
+        $script:R.Out | Should -Not -Match 'FAILED:'
+    }
+}
