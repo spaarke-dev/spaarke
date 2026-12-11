@@ -156,7 +156,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // the caller returns 200 with its real status. The owner is the point — without it this asserts
         // nothing about authorization.
         var jobId = Guid.NewGuid();
-        // Own host until task 025 converts OfficeJobOwnershipTestWebAppFactory (deferred to 025, not FR-05).
+        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
         using var factory = new OfficeJobOwnershipTestWebAppFactory();
 
         var ownedJob = new JobStatusResponse
@@ -424,7 +424,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // route had broken for every real job. It now streams a job that exists and is OWNED by the
         // caller, which is the shipped save-progress surface the pane actually consumes.
         var jobId = Guid.NewGuid();
-        // Own host until task 025 converts OfficeJobOwnershipTestWebAppFactory (deferred to 025, not FR-05).
+        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
         using var factory = new OfficeJobOwnershipTestWebAppFactory();
 
         var ownedJob = new JobStatusResponse

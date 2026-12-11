@@ -36,9 +36,11 @@ needs. Only the three version-save classes in that file changed.
    none: it is already `IClassFixture<OfficeTestWebAppFactory>` (one host per class), and its only extra hosts are two
    `new OfficeJobOwnershipTestWebAppFactory()` (`Get_OfficeJobStatus_WhenCallerOwnsTheJob_Returns200`,
    `Get_OfficeJobStream_ReturnsSSEContentType`). That factory is defined in `OfficeEndpointAuthorizationContractTests.cs`, which task 025
-   owns and which has no shared mode. This is a **deferral to task 025, not FR-05** (task 014 review F2): neither test asserts anything
-   about start-up. The class keeps its two hosts; a comment at each site says so; the host-budget row stays at 2 with owner 025
-   (`host-budget/023.md`).
+   owns and which has no shared mode. This is a **deferral (until task 025 merges), not FR-05** (task 014 review F2): neither test asserts anything
+   about start-up. The class keeps its two hosts; a comment at each site says so; the host-budget row stays at 2 (`host-budget/023.md`).
+   **This POML criterion (at most one host for OfficeEndpointsContractTests) is not met in this PR.** Review F3: task 025 may not edit
+   this file and task 029 may not change tests, so the move is a task 023 follow-up PR after 025 merges (issue #4133,
+   `notes/defer-issues.md`).
 2. **No ratchet entry to remove.** `WithWebHostBuilderRatchetTests.cs` has no entry for any of the six files (`OfficeEndpointsContractTests.cs`
    mentions the method only in comments, inventory rows 94-95 "comment (not a call)"). The ratchet file is unchanged.
 3. **No reliability-registry entry** exists for any of the six classes, so none was deleted.
@@ -59,7 +61,7 @@ All runs on the same shared desktop (two other conversion agents running). Count
 | OfficeSaveAddInWireContractTests | 5 / 5 | yes | 5 / 1 | 52.4 / 14.5 |
 | OfficeSaveDocumentStampContractTests | 9 / 9 | yes | 9 / 1 | 86.4 / 15.3 |
 | OfficeSubmissionEmailSaveContractTests | 13 / 13 | yes | 10 / 1 | 60.0 / 15.6 |
-| OfficeEndpointsContractTests | 15 / 15 (7 skipped, as before) | yes | 2 / 2 (deferred to 025) | 35.0 / 28.7 |
+| OfficeEndpointsContractTests | 15 / 15 (7 skipped, as before) | yes | 2 / 2 (deferred, #4133) | 35.0 / 28.7 |
 | **Total** | 66 / 66 | yes (sorted name+outcome lists `diff` empty) | 50 / 7 | 463.7 / 104.3 |
 
 Wall for the six classes in one `dotnet test`: 158.6 s before, 54.5 s after. Every run: 59 passed, 7 skipped (the pre-existing `[Fact(Skip=...)]`s), 0 failed. None
@@ -111,7 +113,7 @@ Each seed fails only tests of the six classes; `git status --short src` was empt
 
 ## 4. Keeps its own host
 
-None (FR-05). One deferral: the two `OfficeJobOwnershipTestWebAppFactory` hosts of `OfficeEndpointsContractTests` (owner task 025).
+None (FR-05). One deferral: the two `OfficeJobOwnershipTestWebAppFactory` hosts of `OfficeEndpointsContractTests` (task 023 follow-up after 025 merges, #4133).
 
 ## 5. Ratchet entries removed
 
@@ -119,7 +121,7 @@ None: no entry existed for these files (§2 deviation 2).
 
 ## 6. Host budget
 
-Proposal: `notes/host-budget/023.md` (five classes to 1 host, i.e. delete the rows; `OfficeEndpointsContractTests` stays at 2, owner 025).
+Proposal: `notes/host-budget/023.md` (five classes to 1 host, i.e. delete the rows; `OfficeEndpointsContractTests` stays at 2 until the 023 follow-up, #4133).
 
 ## 7. Runs
 
@@ -131,3 +133,14 @@ Proposal: `notes/host-budget/023.md` (five classes to 1 host, i.e. delete the ro
 - Build: `dotnet build tests/unit/Sprk.Bff.Api.Tests/` 0 warnings, 0 errors (the type-check of the changed files).
 - Consumers outside those folders (RecordOwnership, DocumentModifiedByPerson, regression `Issue1038_`/`Issue1084_`/`Issue1086_`/`Issue975_`, `TestInfrastructure.*`) were not re-run: the factory types
   and the per-test constructor are unchanged by this task, so they build and behave as before.
+
+## 8. Review (opus adversarial, 2026-12-11)
+
+- **F3 (fixed by re-assignment):** the two job-ownership hosts were deferred to task 025, which may not edit `OfficeEndpointsContractTests.cs`
+  (task 029 may not change tests either). Now a task 023 follow-up after 025 merges: issue #4133, `notes/defer-issues.md`, comments at
+  both sites.
+- **F4 (fixed):** the host-budget proposal and these notes named 025 as the owner and treated the class as out of scope; corrected, and
+  §2 now says the POML's criterion for that class is not met in this PR.
+- **K1 (known limit, pre-existing):** `OfficeEndpointsContractTests` uses `IClassFixture<OfficeTestWebAppFactory>` without shared-host
+  resets (Ownership, EmailFiling, caches carry over). No test in the class seeds them today. The 023 follow-up moves the class to
+  `SharedHostTest` with a reset fixture.
