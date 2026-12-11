@@ -66,6 +66,37 @@ public sealed record IpFilingType(
     IReadOnlyList<string> RequiredFacts, long? Route = null, long? FilingKind = null, long? Subtype = null, bool IsActive = true,
     bool IsHidden = false)
 {
+    /// <summary>Value equality, the code lists by their elements in order (<see cref="IpValueEquality"/>; task 029e).</summary>
+    public bool Equals(IpFilingType? other) =>
+        other is not null && Id == other.Id && string.Equals(Code, other.Code, StringComparison.Ordinal) && IpType == other.IpType
+        && IpValueEquality.ListEquals(OfficeCodes, other.OfficeCodes) && TreatyGroup == other.TreatyGroup && ParentRule == other.ParentRule
+        && IpValueEquality.ListEquals(AllowedParentCodes, other.AllowedParentCodes) && ParentSameOffice == other.ParentSameOffice
+        && IpValueEquality.ListEquals(RequiredLinkTypes, other.RequiredLinkTypes) && IpValueEquality.ListEquals(RequiredFacts, other.RequiredFacts)
+        && Route == other.Route && FilingKind == other.FilingKind && Subtype == other.Subtype && IsActive == other.IsActive
+        && IsHidden == other.IsHidden;
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Id);
+        hash.Add(Code, StringComparer.Ordinal);
+        hash.Add(IpType);
+        hash.Add(IpValueEquality.ListHash(OfficeCodes));
+        hash.Add(TreatyGroup);
+        hash.Add(ParentRule);
+        hash.Add(IpValueEquality.ListHash(AllowedParentCodes));
+        hash.Add(ParentSameOffice);
+        hash.Add(IpValueEquality.ListHash(RequiredLinkTypes));
+        hash.Add(IpValueEquality.ListHash(RequiredFacts));
+        hash.Add(Route);
+        hash.Add(FilingKind);
+        hash.Add(Subtype);
+        hash.Add(IsActive);
+        hash.Add(IsHidden);
+        return hash.ToHashCode();
+    }
+
     /// <summary>The prefix of a generic filing type's code (valid at any office of its kind or group): <c>XX-PAT-APP</c>.</summary>
     public const string GenericPrefix = "XX-";
 
