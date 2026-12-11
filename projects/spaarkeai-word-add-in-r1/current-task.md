@@ -52,7 +52,7 @@
 3. **#3879 follow-up (DI-062):** `Services/Office/ReconciledEmailFiling.cs` filing through `CreateFiling`, as a new task via task-execute.
 
 ## Dev BFF
-- **Live:** candidate 77 (`95f9c76302`, 2026-12-10 23:38Z, uac-r2 gate PASS). Our signed-in probe gave /healthz 200 and /api/office/search/matter-types 200.
+- **Live:** candidate 78 (master `a8eaba0ae6`, LIVE 2026-12-11 17:51Z; uac-r2 GATE pending). It includes #3987 (task 155). Our signed-in probe gave /healthz 200 and /api/office/search/matter-types 200. #4112 (161) is not in it.
 - #3987 is not on dev yet; it goes in the next candidate. WritesEnabled is OFF.
 - **Procedure for each uac-r2 notice:**
   - On BEFORE: check the range for Office/Communication/Spaarke.Dataverse changes and reply.
