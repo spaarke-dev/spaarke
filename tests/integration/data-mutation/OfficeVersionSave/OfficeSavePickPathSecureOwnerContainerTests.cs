@@ -466,6 +466,61 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
         await ShouldBeTheNamedAddsContainerRefusalAsync(host, named);
     }
 
+    // ── B (uac-r2): the caller's Read on C before P uses C's secure container ───────────────────────────────────────────
+
+    [Fact]
+    public async Task B_TheCallerMayNotReadC_TheOwnerIsSecure_IsRefusedOffice014NotRetryable_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        host.World.EmailFiling.SetCallerRights(host.CommunicationId, AccessRights.Write | AccessRights.AppendTo);
+
+        var refused = await host.SaveAsync();
+
+        await ShouldBeRefusedOffice014Async(host, refused);
+    }
+
+    [Fact]
+    public async Task B_TheCallerMayReadC_TheOwnerIsSecure_IsStoredInCsSecureContainer()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        host.World.EmailFiling.SetCallerRights(host.CommunicationId, AccessRights.Read);
+
+        var response = await host.SaveAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        ShouldBeStoredInCsSecureContainer(host);
+    }
+
+    [Fact]
+    public async Task B_TheCallersRightsOnCCannotBeRead_TheOwnerIsSecure_IsRefusedRetryable_NothingWritten()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+        host.World.EmailFiling.SetCallerRights(host.CommunicationId, null); // no answer: an OBO or transport fault
+
+        var refused = await host.SaveAsync();
+
+        var body = await host.RefusalAsync(refused);
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("M5's undecided refusal: a retry may succeed");
+        body.ToJsonString().Should().NotContain(host.CommunicationId.ToString()).And.NotContain(EmailFilingSaveHost.X.ToString());
+        ShouldHaveWrittenNothing(host);
+    }
+
+    [Fact]
+    public async Task B_ANonSecureOwner_WithoutReadOnC_IsSavedOnThePickAsToday()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.World.EmailFiling.SetCallerRights(host.CommunicationId, AccessRights.None);
+
+        var response = await host.SaveAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        host.World.CreatedDocumentRequests.Should().ContainSingle().Which.ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The .eml row's own communication, set apart from the C the request's Message-ID reconciles to.</summary>

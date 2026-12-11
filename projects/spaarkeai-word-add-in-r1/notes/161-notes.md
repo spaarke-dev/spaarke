@@ -55,6 +55,35 @@ guard for a divergence between the ownership resolver's ancestry walk and the co
 does not, or a record that became secure between the two reads). **For Word saves and no-record saves, P therefore means: no change
 in practice (no C to store with); if the owner is ever secure while the container is not, the save is refused (OFFICE_014).**
 
+### B: the caller's Read on C before P uses C's container (uac-r2 2026-12-11, via the coordinator)
+
+On the P branch only (the created document's owner is secure and the pick's container is not), before
+`ResolveSecureOwnerContainerAsync` and before any write, `CallerReadOfCommunicationRefusalAsync` asks the CALLER's rights on C with
+M5's primitive, `_callerAccess.GetCallerRightsForRecordsOrUnknownAsync(TokenHelper.ExtractBearerTokenOrNull(httpContext), …)`, over
+one question with the fixed entity set `sprk_communications`. M5's entity-set map (`TryResolveFilingEntitySet`) is not used and not
+changed: `RegardingNameFields.EntitySetName` deliberately lists no communication (pinned by `RegardingNameFieldsTests`). Read only;
+Append To is not asked (C is not filed to). `httpContext` is a parameter of every `SaveCoreAsync` path, as on the Filed path.
+
+| Answer | Result |
+|---|---|
+| Read held | P proceeds into C's secure container |
+| No Read | OFFICE_014, not retryable, "This item belongs with a secure record you do not have access to…" (names no record) |
+| No answer (null: an OBO or transport fault) | M5's undecided refusal, `EmailFilingUndecided(CommunicationUnreadable)`: OFFICE_014, retryable |
+| The probe throws | the save's existing catch: `OFFICE_INTERNAL`, retryable (the "OrUnknown" probe normally answers null instead) |
+
+A save that does not use C's container (a non-secure D3 save, a secure pick's own container, the Filed path, an attachments add) asks
+nothing new. Consequence: someone who is not a member of the secure team cannot save an email of a secure communication on the pick
+path; they could not read it after saving anyway (it is owned by the Secure team and stored in C's secure container).
+
+### A: not landed (stopped, reported to the coordinator)
+
+Implemented per the ruling (the static `SecureChildShareSynchronizer.ResolveSecureOwnerTeamForCopyGateAsync` over
+`IGenericEntityService` + an injected `IConfiguration`, at both add compares, before the capture), then set aside: the shared Office
+test world answers every `businessunit` query with its root unit and finds no team, i.e. "the Secure team cannot be told", so the
+fail-closed rule refused ordinary adds; about 30 existing add tests failed across 15 classes. Under the ruled call condition ("unless
+the children's team equals a secure resolved owner") the read also runs on every non-secure add. Landing A needs the world to model
+the Secure unit and team (and a decision on that per-add read). The implementation is kept outside the repo for the next round.
+
 ## 2. Sites in `OfficeService.cs`
 
 | Site | Creates a document with a resolved owner? | 161 |
@@ -109,7 +138,7 @@ in practice (no C to store with); if the owner is ever secure while the containe
 
 ## 4. Tests
 
-`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (25), on the shared host
+`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (29), on the shared host
 (`SharedHostTest<OfficeVersionSaveEmailFilingHost>` + `EmailFilingSaveHost`; no `WithWebHostBuilder`, no ratchet or budget entry):
 
 - P (202): an email on the pick, and a standalone attachment on the pick, with C Suggested to a secure project X and a secure owner:
@@ -145,6 +174,9 @@ question the adds ask names the row's C, none C′; the mirror (the .eml's drive
 duplicate on the key-matched add and 403 on the named add, nothing written. (2) The team-mismatch branch: the .eml's copied team
 is not the secure owner's team → the duplicate and 403, nothing written.
 
+B (4): no Read on C → OFFICE_014 not retryable, nothing written; Read on C → stored in C's secure container; the caller's rights
+on C cannot be read → OFFICE_014 retryable, nothing written; a non-secure owner without Read on C → saved on the pick as today.
+
 The Filed path, version saves and the other attachments-add cases are pinned by their existing suites (§6).
 
 ## 5. Fail-before evidence
@@ -160,6 +192,9 @@ Restored (file touched): 22 / 22 passed.
 Review gaps, seeding proof for (1): with the helper switched to the capture's C (the request's Message-ID, C′), the class ran
 2 failed / 23 passed: exactly the two C tests (the row-C test got the duplicate, the mirror was accepted). Restored (file touched):
 25 / 25 passed.
+
+B seeding proof: with the B call disabled (`if (false && …)`), the class ran 2 failed / 27 passed: exactly the two must-fire B
+tests (no Read on C; the rights cannot be read). Restored (file touched): 29 / 29 passed.
 
 ## 6. Gates
 

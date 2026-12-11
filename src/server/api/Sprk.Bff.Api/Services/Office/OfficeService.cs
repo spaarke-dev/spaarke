@@ -1106,6 +1106,14 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // document gets (an attachments add, whose team may be the .eml's, never reaches here).
                 if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
                 {
+                    // Task 161 B (uac-r2): C's container is used only for a caller who may Read C, asked as the caller (M5's
+                    // primitive), before any write.
+                    if (await CallerReadOfCommunicationRefusalAsync(emailCommunicationId, httpContext, cancellationToken)
+                        is { } readRefusal)
+                    {
+                        return readRefusal;
+                    }
+
                     var (secureContainerId, placementRefusal) = await ResolveSecureOwnerContainerAsync(
                         request, createdDocumentOwner, emailCommunicationId, cancellationToken);
                     if (placementRefusal is not null)
@@ -2260,6 +2268,57 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             },
         });
     }
+
+    /// <summary>
+    /// Task 161 B (uac-r2 2026-12-11): before option P stores a document in communication C's secure container, the CALLER must
+    /// hold Read on C, asked under the caller's token with M5's primitive
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>)
+    /// over the fixed entity set <c>sprk_communications</c> (M5's filing map is not used: it deliberately lists no communication).
+    /// Read only: C is not filed to. No answer (an OBO or transport fault) is M5's retryable undecided refusal; no Read is
+    /// OFFICE_014, not retryable, naming no record. <see langword="null"/> when allowed, and when there is no C (the placement then
+    /// refuses on its own).
+    /// </summary>
+    private async Task<SaveResponse?> CallerReadOfCommunicationRefusalAsync(
+        Guid? communicationId, HttpContext httpContext, CancellationToken cancellationToken)
+    {
+        if (communicationId is not { } communication || communication == Guid.Empty)
+        {
+            return null;
+        }
+
+        var rights = await _callerAccess.GetCallerRightsForRecordsOrUnknownAsync(
+            TokenHelper.ExtractBearerTokenOrNull(httpContext), [(CommunicationEntitySet, communication)], cancellationToken);
+        var held = rights.Count > 0 ? rights[0] : null;
+        if (held is null)
+        {
+            _logger.LogWarning(
+                "Office save refused: the caller's rights on communication {CommunicationId} could not be read; nothing was saved.",
+                communication);
+            return EmailFilingUndecided(EmailDocumentFilingMirror.CreateFiling.CommunicationUnreadable);
+        }
+
+        if (!held.Value.HasFlag(AccessRights.Read))
+        {
+            _logger.LogWarning(
+                "Office save refused: the item has a secure owner and the caller may not read communication {CommunicationId} "
+                + "({Rights}); nothing was saved.", communication, held);
+            return new SaveResponse
+            {
+                Success = false,
+                Error = new SaveError
+                {
+                    Code = OfficeErrorCodes.DataverseError,
+                    Message = "This item belongs with a secure record you do not have access to, so it was not saved.",
+                    Retryable = false,
+                },
+            };
+        }
+
+        return null;
+    }
+
+    /// <summary>Task 161 B: the entity set of <c>sprk_communication</c>, for the caller's Read on C.</summary>
+    private const string CommunicationEntitySet = "sprk_communications";
 
     /// <summary>
     /// Task 161 F-A: whether an attachments add (task 138's key-matched add, task 141's named add) to <paramref name="plan"/>'s
