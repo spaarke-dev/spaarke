@@ -42,6 +42,11 @@ export interface AuthProbeState {
   isAuthenticated: boolean;
   /** Every retry failed and no token was acquired: the user must sign in with a click. */
   exhausted: boolean;
+  /**
+   * Check again, in place, after a user-initiated sign-in cached a token: one attempt, no backoff.
+   * Flips `isAuthenticated` to true when the token is there; otherwise `exhausted` goes back to true.
+   */
+  retry: () => void;
 }
 
 /**
@@ -65,17 +70,25 @@ export interface AuthProbeState {
 export function useAuthProbe(): AuthProbeState {
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false);
   const [exhausted, setExhausted] = React.useState<boolean>(false);
+  // 0 = the mount probe (full backoff); each retry() starts one more run with a single attempt.
+  const [run, setRun] = React.useState<number>(0);
+
+  const retry = React.useCallback(() => {
+    setExhausted(false);
+    setRun(n => n + 1);
+  }, []);
 
   React.useEffect(() => {
     let cancelled = false;
+    const delays = run === 0 ? AUTH_PROBE_RETRY_DELAYS_MS : [];
 
     const probeAuth = async (): Promise<void> => {
-      const provider = getAuthProvider();
-
-      for (let attempt = 0; attempt <= AUTH_PROBE_RETRY_DELAYS_MS.length; attempt++) {
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
         if (cancelled) return;
         try {
-          const accessToken = await provider.getAccessToken();
+          // Inside the try: a provider that failed to initialise throws here, and must still end
+          // in `exhausted` (the sign-in prompt) rather than an unhandled rejection and a spinner.
+          const accessToken = await getAuthProvider().getAccessToken();
           if (cancelled) return;
           if (accessToken) {
             setIsAuthenticated(true);
@@ -86,8 +99,8 @@ export function useAuthProbe(): AuthProbeState {
           console.warn("[SpaarkeAi] Auth probe attempt failed:", err);
         }
 
-        if (attempt < AUTH_PROBE_RETRY_DELAYS_MS.length) {
-          await new Promise<void>(resolve => setTimeout(resolve, AUTH_PROBE_RETRY_DELAYS_MS[attempt]));
+        if (attempt < delays.length) {
+          await new Promise<void>(resolve => setTimeout(resolve, delays[attempt]));
         }
       }
 
@@ -105,7 +118,7 @@ export function useAuthProbe(): AuthProbeState {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [run]);
 
-  return { isAuthenticated, exhausted };
+  return { isAuthenticated, exhausted, retry };
 }
