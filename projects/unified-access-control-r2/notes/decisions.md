@@ -1695,3 +1695,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-11: rules confirmed for 78.** DEV has one release (14 UpdateFields, all `asset.dates.expiry`, none event-date); 0 `hfc:` rows on DEV. Until candidate 79, no event-date UpdateField is published (their written commitment); in 79 `ReleaseImporter` refuses one (`rules.release.held_change_unsafe`) together with the WriteFieldAsync fix.
 - **2026-12-11: IP 060b.** The renewal's sprk_invoiceid (N:1) is a citation. For 063: Read + AppendTo on the invoice as the caller (generic not-found). Refuse linking to a secure, Restricted or walled invoice regardless of the renewal (K1 is not extended to finance). A secure renewal citing an ordinary invoice is allowed; reverse listings filter renewals as the caller. Must-fire and must-not-fire tests.
 - **2026-12-11: IP 051 fixes ACCEPTED** (f36722c5c9 race: a post-create re-check deletes only its own row, fail closed, both racers refuse; 2fc3bd2865: F2 409 per alternate key, K2, K4, K5). FixedTableDeletes entry accepted with a fixed reason. The residual key-field interleave window is a known limit (integrity only); IP files it. Merge OK.
+- **2026-12-11: consolidation #4124 (063f) pass 1 (Opus): FIX.** The core is sound (writer-only scope, fail-closed reader, composition per ruling, status grant stripped).
+  - **F1:** an admin who is the status person gets less than an admin; fix by checking admin first.
+  - **My ruling:** a stale "full" after losing Read is accepted K1 (results still read as the caller), but a No Access wall is a veto, so a Full read re-runs SecureShareNoAccessGuard for the person (3 s bound; else Status).
+  - **Binding on 063g/064:** re-resolve when the document list changes; intake passes the request as Record (SubjectOf = request); the resolver is scoped, one scope per start, with an ArchTest.
+  - **Accepted K2:** the 3 s budget makes large runs Status.
+  - **To file:** the notification log label.
+  - **Pass 2** after the fix commit.
