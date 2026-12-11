@@ -205,6 +205,8 @@ public class IpFamilyWizardPreviewTests
             && m.ErrorCode == null && m.ConfirmationRequired && !m.Confirmed && m.Duplicate!.Code == IpRefusalCodes.MemberPossibleDuplicate
             && !m.Duplicate.Refused && m.Ordinal == 2 && m.MemberKey == $"{Provisional:N}|divisional|CN|2");
         confirmed[1].Should().Match<IpFamilyWizardMemberPreview>(m => m.Status == IpWizardMemberStatus.Ready && m.ConfirmationRequired && m.Confirmed);
+        Compose(basis, "divisional", [new IpFamilyWizardMemberRequest("CN", ConfirmPossibleDuplicate: true)]).Single()
+            .Should().Match<IpFamilyWizardMemberPreview>(m => !m.ConfirmationRequired && !m.Confirmed, "there is nothing to confirm, so nothing is confirmed");
         unconfirmed[0].RunKey.Should().NotBe(unconfirmed[1].RunKey, "the ordinal keeps the two run keys apart");
     }
 
@@ -236,12 +238,15 @@ public class IpFamilyWizardPreviewTests
     }
 
     [Fact]
-    public void AMemberWithTwoApprovers_OrAnUnknownFact_HasAShapeProblem_AndAGoodRequestHasNone()
+    public void AMemberWithTwoApprovers_AnUnknownFact_OrAFactNamedTwice_HasAShapeProblem_AndAGoodRequestHasNone()
     {
         IpFamilyWizardService.ShapeProblem(new IpFamilyWizardRequest(Pct, "divisional",
             [new IpFamilyWizardMemberRequest("US", ApprovedByUserId: Guid.NewGuid(), ApprovedByContactId: Guid.NewGuid())])).Should().Contain("two approvers");
         IpFamilyWizardService.ShapeProblem(new IpFamilyWizardRequest(Pct, "divisional",
             [new IpFamilyWizardMemberRequest("US", new Dictionary<string, string?> { ["title"] = "x" })])).Should().Contain("unknown fact");
+        IpFamilyWizardService.ShapeProblem(new IpFamilyWizardRequest(Pct, "divisional",
+            [new IpFamilyWizardMemberRequest("US", new Dictionary<string, string?> { ["entitySize"] = "large", ["EntitySize"] = "small" })]))
+            .Should().Contain("one fact twice", "two names equal ignoring case would otherwise reach Compose's case-insensitive map and throw");
         IpFamilyWizardService.ShapeProblem(new IpFamilyWizardRequest(Pct, " PCT-National-Phase ", Members("US"), Run)).Should().BeNull();
     }
 

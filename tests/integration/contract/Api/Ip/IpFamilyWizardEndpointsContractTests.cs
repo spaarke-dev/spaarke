@@ -144,7 +144,9 @@ public class IpFamilyWizardEndpointsContractTests
         var response = await HostedClient(user, probe).PostAsJsonAsync("/api/ip/family-wizard/commit", Body("pct-national-phase", "US"));
 
         response.StatusCode.Should().Be((HttpStatusCode)StatusCodes.Status501NotImplemented);
-        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.WizardCommitNotAvailable);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.WizardCommitNotAvailable);
+        problem.GetProperty("title").GetString().Should().Be("Not implemented");
         user.Writes.Should().BeEmpty();
     }
 
@@ -242,6 +244,34 @@ public class IpFamilyWizardEndpointsContractTests
 
         preview.Members.Single().Should().Match<IpFamilyWizardMemberPreview>(m => m.Status == IpWizardMemberStatus.Ready && m.Tasks.Count == 0);
         preview.Warnings.Should().ContainSingle().Which.Code.Should().Be(IpFamilyWizardService.EngineTasksUnavailableCode);
+    }
+
+    [Fact]
+    public async Task OnlyAClaimedPriorityClaimsOutsideTarget_IsReadForAccess_AnotherLinksTargetCostsNoRead()
+    {
+        var user = Scenario();
+        var claimedTarget = Guid.NewGuid();
+        var relatedTarget = Guid.NewGuid();
+        user.AddRight(Guid.NewGuid(), "US-PAT-PROV", "US", id: claimedTarget);
+        user.AddRight(Guid.NewGuid(), "US-PAT-PROV", "US", id: relatedTarget);
+        foreach (var (to, type) in new[] { (claimedTarget, "PRIORITY"), (relatedTarget, "RELATED_SUBJECT_MATTER") })
+        {
+            user.Add("sprk_iprightlinks", new JsonObject
+            {
+                ["sprk_iprightlinkid"] = Guid.NewGuid().ToString(),
+                ["_sprk_fromrightid_value"] = Pct.ToString(),
+                ["_sprk_torightid_value"] = to.ToString(),
+                ["_sprk_linktypeid_value"] = user.IdOf("sprk_iplinktype_refs", "sprk_code", type).ToString(),
+                ["sprk_claimed"] = true,
+            });
+        }
+
+        var preview = Ok(await Service(user, Mappings().Object).PreviewAsync(Request("pct-national-phase", "CN"), "trace-036", default));
+
+        user.Reads.Should().Contain(r => r.Contains(claimedTarget.ToString("D"), StringComparison.OrdinalIgnoreCase), "the carried claim's target is checked");
+        user.Reads.Should().NotContain(r => r.Contains(relatedTarget.ToString("D"), StringComparison.OrdinalIgnoreCase),
+            "a link no member carries is never read, so its failure cannot fail the preview");
+        preview.Members.Single().Links.Should().ContainSingle().Which.ToRightId.Should().Be(claimedTarget);
     }
 
     [Fact]

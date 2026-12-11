@@ -66,6 +66,9 @@ internal sealed class IpFamilyWizardService
     private const string MemberKeyColumn = "sprk_wizardmemberkey";
     private const string ClaimedColumn = "sprk_claimed";
 
+    /// <summary>The ProblemDetails title of a preview that could not be decided (500).</summary>
+    private const string PreviewFailedTitle = "Preview failed";
+
     /// <summary>The link type the members of a Paris filing claim the basis right's priority with, and the one carried from the basis.</summary>
     internal const string PriorityLinkType = "PRIORITY";
 
@@ -115,8 +118,11 @@ internal sealed class IpFamilyWizardService
                 return $"members[{i}].office is required: an office code.";
             if (member.ApprovedByUserId is not null && member.ApprovedByContactId is not null)
                 return $"members[{i}] names two approvers: approved by a user or by a contact, not both.";
+            var factNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, value) in member.Facts ?? new Dictionary<string, string?>())
             {
+                if (!factNames.Add(name))
+                    return $"members[{i}].facts names one fact twice (fact names ignore case).";
                 if (!IpClassification.FactColumns.ContainsKey(name))
                     return $"members[{i}].facts names an unknown fact; the facts are {string.Join(", ", IpClassification.FactColumns.Keys.Order(StringComparer.Ordinal))}.";
                 if (value is { Length: > 100 })
@@ -195,7 +201,7 @@ internal sealed class IpFamilyWizardService
         var filingTypes = filingTypesTask.Result.Value!;
         if (filingTypes.FirstOrDefault(f => f.Id == basisFilingTypeId) is not { } basisFilingType)
         {
-            return IpLookupEndpoints.Unreadable("The basis right's filing type could not be read, so its members could not be decided.", traceId);
+            return IpLookupEndpoints.Unreadable("The basis right's filing type could not be read, so its members could not be decided.", traceId, PreviewFailedTitle);
         }
 
         var basis = new WizardBasis(basisId, familyId.Value, basisFilingType, IpFilingTypeReader.LookupOf(basisRow, IpIdentity.OfficeColumn),
@@ -203,13 +209,17 @@ internal sealed class IpFamilyWizardService
         var linkTypes = linkTypesTask.Result.Value!;
         if (action.PriorityToBasis && !linkTypes.Any(t => string.Equals(t.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase)))
         {
-            return IpLookupEndpoints.Unreadable("The priority link type could not be read, so the members' priority claims could not be decided.", traceId);
+            return IpLookupEndpoints.Unreadable("The priority link type could not be read, so the members' priority claims could not be decided.", traceId, PreviewFailedTitle);
         }
 
         // ── A carried priority claim to a right outside the family is kept only when the caller can read that right ─────────
         var familyRights = familyRightsTask.Result.Value!;
         var readable = familyRights.Select(r => r.Id).Append(basisId).ToHashSet();
+        // Only the links a member carries (claimed PRIORITY claims): a link the preview never uses costs no read and cannot fail it.
+        var priorityTypeIds = linkTypes.Where(t => string.Equals(t.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase))
+            .Select(t => t.Id).ToHashSet();
         var outsideTargets = basisLinksTask.Result.Value!
+            .Where(l => l is { Claimed: true, LinkTypeId: { } typeId } && priorityTypeIds.Contains(typeId))
             .Where(l => l.ToRightId is { } to && !readable.Contains(to))
             .Select(l => l.ToRightId!.Value)
             .Distinct()
@@ -348,7 +358,7 @@ internal sealed class IpFamilyWizardService
                 .ToDictionary(f => f.Key, f => f.Value!.Trim(), StringComparer.OrdinalIgnoreCase);
             var preview = new IpFamilyWizardMemberPreview(
                 index, code, null, IpWizardMemberStatus.CannotCreate, null, null, null, null, null, null, null, null, null, false,
-                member.ConfirmPossibleDuplicate, false, null, null, [], [], [], [], facts, member.ApprovedByUserId, member.ApprovedByContactId,
+                false, false, null, null, [], [], [], [], facts, member.ApprovedByUserId, member.ApprovedByContactId,
                 member.ApprovedOn, member.TargetFilingDate, []);
 
             if (!officesByCode.TryGetValue(code, out var office))
@@ -475,7 +485,7 @@ internal sealed class IpFamilyWizardService
 
             if (duplicate is not null)
             {
-                preview = preview with { Duplicate = duplicate, ConfirmationRequired = true };
+                preview = preview with { Duplicate = duplicate, ConfirmationRequired = true, Confirmed = member.ConfirmPossibleDuplicate };
                 if (status == IpWizardMemberStatus.Ready && !member.ConfirmPossibleDuplicate)
                     status = IpWizardMemberStatus.NeedsConfirmation;
             }
@@ -573,7 +583,7 @@ internal sealed class IpFamilyWizardService
             }
 
             if (IpFilingTypeReader.ParseLiveFilingTypes([row]) is null)
-                return new(null, IpLookupEndpoints.Unreadable("A filing type could not be read, so the members could not be decided.", traceId));
+                return new(null, IpLookupEndpoints.Unreadable("A filing type could not be read, so the members could not be decided.", traceId, PreviewFailedTitle));
         }
 
         return new(parsed, null);
@@ -639,7 +649,7 @@ internal sealed class IpFamilyWizardService
             foreach (var part in IpFilingTypeReader.CodeList(IpFilingTypeReader.TextOf(row, IpLinks.ApplicableTypesColumn)))
             {
                 if (!long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var type))
-                    return new(null, IpLookupEndpoints.Unreadable("A link type could not be read, so the members' links could not be decided.", traceId));
+                    return new(null, IpLookupEndpoints.Unreadable("A link type could not be read, so the members' links could not be decided.", traceId, PreviewFailedTitle));
                 applicable.Add(type);
             }
 
