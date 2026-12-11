@@ -513,6 +513,9 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// <c>IdempotencyFilter</c>'s replayable responses (tests reuse header keys such as <c>same-key</c>) and, under
     /// <c>ITenantCache</c>, the finalization worker's "processed" marks (<c>MarkFinalizationProcessedAsync</c>).</item>
     /// <item><c>IMemoryCache</c> — cleared: in-process caches (endpoint responses, access snapshots) keyed by ids a test chose.</item>
+    /// <item><see cref="EmailFiling"/> — a fresh set of facts: a test seeds what the email save's create-time filing decision reads (a communication's
+    /// status, parent access, the caller's rights) and a later test must see the defaults. A derived factory that overrides the property (the
+    /// version-save factory answers from the test's world, which is replaced per test) is not affected: the reset is of this factory's own facts.</item>
     /// </list>
     /// <para>Per-test identity needs no reset: <see cref="TestAuthHandler"/> reads it from each request (<c>X-Test-Oid</c>,
     /// <c>X-Test-Unauthenticated</c>), so a test sets it on its own client.</para>
@@ -523,6 +526,7 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
         _sharedHost = sharedHost;
         _ownershipForwarder.Set(Ownership);
         sharedHost.Register(() => UseOwnership(new RecordOwnershipResolverDouble()));
+        sharedHost.Register(() => _emailFiling = new OfficeEmailFilingFacts());
         sharedHost.Register(() => _distributedCache?.Reset());
         sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>()
             as MemoryCache)?.Clear());
@@ -550,7 +554,11 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// first request. A host built over an <see cref="OfficeVersionSaveWorld"/> holds that world's instance
     /// (<see cref="OfficeVersionSaveWorld.EmailFiling"/>), so one seed reaches every read.
     /// </summary>
-    public virtual OfficeEmailFilingFacts EmailFiling { get; protected set; } = new();
+    public virtual OfficeEmailFilingFacts EmailFiling { get => _emailFiling; protected set => _emailFiling = value; }
+
+    // The base host's own facts. A shared host resets this field, not the property: a derived factory that overrides EmailFiling
+    // (OfficeVersionSaveTestWebAppFactory answers from its world) keeps its override, and the override keeps its own state.
+    private OfficeEmailFilingFacts _emailFiling = new();
 
     /// <summary>
     /// Task 151: the registry double's answer to "is this a real entity?" — true for the LOGICAL name of an
