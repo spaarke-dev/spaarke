@@ -15,13 +15,14 @@
 | **Peers** | uac-r2 asked (2026-12-08) to resend a 065 question this session never sent; replied: no open request, 065 not started, will send one request on the owner's go. |
 | **Board** | Project #3375, Tasks Completed 33 / Task Count 36 (064 cancelled). |
 
-## Pre-090 issue sweep (owner 2026-12-11: "Do all five")
-- 045 CLOSED (bf5d9732c7). Document + Event command bars live-verified after owner Regenerate (4754ee9208). #3378 closed; status comments on #3256, #1710.
-- 1. Stale ribbon sources (#3641 #3642 #3644 #1521 + #3645 playbook DELETE (my default, owner may veto) + EventRibbonDiffXml.xml): implementer agent running (repo only). uac-r2 told about deleting scripts/Generate-CreateTodoRibbonXmlForTenEntities.ps1; awaiting any objection.
-- 2. ThemeEnforcer retire (#3418): asked uac-r2 for a sitemap slot (remove subarea_79794859 from sprk_MatterManagement on dev + publish). Then repo: remove subarea from SpaarkeMaster AppModuleSiteMap.xml (+_managed), delete src/client/pcf/ThemeEnforcer + tsconfig include + Solution.xml/themeenforcer.svg refs, docs. Deleting the customcontrol from dev = permanent delete -> ask owner explicitly first.
-- 3. #3921 VisualHost ChartThemeBridge: implementer agent running (version bump, build:prod, pack; NOT imported). Then import VisualHost to dev (owner go = Do all five), check light/dark, comment/close #3921, tell ebilling-r1 (owns ISS-066).
-- 4. #1684 worklist contrast: DONE 92898708a2 (hover/press inset border, no background change; palette unchanged). Needs UIC consumers rebuilt for it to reach dev (Worklist widget in SpaarkeAi) -> fold into 090 rebuild or next SpaarkeAi deploy; comment/close #1684.
-- Then: 090 wrap-up (test-diet, notes, board sync), push + PR on owner go.
+## Pre-090 issue sweep (owner 2026-12-11: "Do all five") — DONE except owner checks
+- Commits: 92898708a2 worklist hover contrast (#1684); 842d621d34 ThemeEnforcer source retired (#3418); 1394994ce9 stale ribbon sources deleted (#3641 #3642 #3644 #3645 #1521 #3256); abfd97048a VisualHost ChartThemeBridge 1.4.46 (#3921).
+- Dev: sprk_MatterManagement sitemap lost subarea_79794859 (112->111 subareas, read back; pre-change XML in %TEMP%\sitemap-57410a70-...-before.xml). VisualHost 1.4.46 imported, solution version read back; light-mode donut (Matter Health on LITG-763955) renders with real segment colours.
+- Kept on purpose: 10 createtodo-button.xml fragments (standard d8 deploys them; already extension-less), Project/Event customizations.xml (live sources), Project/Event Playbook Library defs (standard d6 remove rows name them).
+- Issue comments posted on all eight; none closed (work not on master).
+- OPEN, owner: (a) explicit OK to delete the ThemeEnforcer customcontrol from dev (permanent); (b) dark/high-contrast chart check needs owner Theme menu = Dark (URL flag is overridden by stored theme).
+- #1684 reaches users with the next SpaarkeAi build (shared UI lib consumer).
+- Next: 090 wrap-up (test-diet, notes, board sync), push + PR on owner go.
 
 ## Done recently
 - 046 ✅ 2026-12-10: all SC rows PASS. D-046-1 (PCF portals had no color-scheme) fixed with a static class from `getColorSchemeClassName()` on every PCF FluentProvider, guard rule 9 `pcf-color-scheme`. 18 PCFs + 2 review-fix rebuilds imported on dev and confirmed; live recheck PASS in Dark and Light; C21 To Do save PASS (TEST record kept). CommunicationConversationPanel 1.18.16 (after #4010) is on dev and checked live too.14 carries messaging-communication-app-r4 work not on master) — give it the class when that branch merges and redeploys. Found in passing: DI-007 #4053, DI-008 #4059 (uac-r2 TrackingFieldTrio `sprk_issecure` read on To Do).
