@@ -20,6 +20,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.DurableWorkflows;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
@@ -35,6 +36,8 @@ namespace Sprk.Bff.Api.Tests.Integration.Auth.Ai;
 public sealed class PlaybookRunOnBehalfOfScopeTests
 {
     private const string OnBehalfOid = "0a5e063f-0000-4000-8000-0000000000b0";
+    private const string RequestTable = "sprk_servicerequest";
+    private static readonly Guid Request = Guid.Parse("7a5e063f-0000-4000-8000-0000000000e0");
     private static readonly Guid OnBehalfSystemUserId = Guid.Parse("5a5e063f-0000-4000-8000-0000000000b0");
 
     // ── The stored scope decides how far the on-behalf-of person reads ──────────────────────────────────────────────────────────────
@@ -128,6 +131,124 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
         (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().BeNull("without the role, status scope only");
     }
 
+    // ── uac-r2 F1: an administrator who is also the status-scope person reads as an administrator ───────────────────────────────
+
+    [Fact(DisplayName = "063f F1 (must fire): an administrator who is also the status-scope on-behalf-of person gets the administrator's read: REST status WITH errorMessage, the detail and the MCP results; without the role, status only")]
+    public async Task AdminWhoIsTheStatusScopePerson_ReadsAsAnAdministrator()
+    {
+        await using var world = World();
+        var runId = SeedOnBehalfRun(world, PlaybookRunState.Failed, StoredScope("status"));
+
+        world.Request(OnBehalfOid, "SystemAdmin");
+        var status = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+        status.Should().NotBeNull();
+        status!.ErrorMessage.Should().Be("The node failed.", "the admin step answers, not the status-scope grant");
+        status.ReadGrant.Should().Be(PlaybookRunReadGrant.Admin);
+        (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().NotBeNull();
+        ReasonOf(await world.ResultsToolAsync(world.Request(OnBehalfOid, "SystemAdmin"), runId)).Should().BeNull("MCP results: an administrator's read");
+
+        world.Request(OnBehalfOid);
+        var plain = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+        plain!.ErrorMessage.Should().BeNull();
+        plain.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+        ReasonOf(await world.ResultsToolAsync(world.Request(OnBehalfOid), runId)).Should().Be(DocumentToolSupport.NotFound.ReasonCode);
+    }
+
+    [Fact(DisplayName = "063f F1/F2: with no request (no admin policy, no No Access step), a status-scope or stored-full person's Status read is the status-only grant (never more), and a Full read is refused")]
+    public async Task NoRequest_StatusScopePerson_IsStatusOnly()
+    {
+        var rows = new InMemoryDataverse();
+        rows.Seed(OnBehalfUser(disabled: false));
+        var store = new PlaybookRunRecordStore(rows);
+        var runId = Guid.NewGuid();
+        rows.Seed(RunRow(runId, PlaybookRunTriggerSource.Intake, StoredScope("status"), onBehalfOf: OnBehalfSystemUserId));
+
+        (await store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), PlaybookRunReadScope.Status, CancellationToken.None))!
+            .ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+        (await store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), PlaybookRunReadScope.Full, CancellationToken.None)).Should().BeNull();
+
+        // F2 fails closed: with "full" stored but no request to ask the No Access step with, the person is status-scope too.
+        var fullRun = Guid.NewGuid();
+        rows.Seed(RunRow(fullRun, PlaybookRunTriggerSource.Intake, StoredScope("full"), onBehalfOf: OnBehalfSystemUserId));
+        (await store.GetOwnedRunAsync(fullRun, Caller(OnBehalfOid), PlaybookRunReadScope.Full, CancellationToken.None)).Should().BeNull();
+        (await store.GetOwnedRunAsync(fullRun, Caller(OnBehalfOid), PlaybookRunReadScope.Status, CancellationToken.None))!
+            .ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+    }
+
+    // ── uac-r2 F2: a No Access veto at read time ────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "063f F2: with \"full\" stored and nothing walling the person off, the read is Full; the No Access step is asked for THAT person on the regarding record and on each stored document")]
+    public async Task FullScope_NoWall_AsksTheSubject()
+    {
+        await using var world = World();
+        var runId = SeedOnBehalfRun(world, PlaybookRunState.Failed, StoredScope("full"), regarding: (RequestTable, Request));
+
+        world.Request(OnBehalfOid);
+        (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().NotBeNull();
+        world.NoAccessCalls.Should().Contain((OnBehalfSystemUserId, RequestTable, Request))
+            .And.Contain((OnBehalfSystemUserId, "sprk_document", RunReadAccessWorld.DocumentA))
+            .And.OnlyContain(c => c.User == OnBehalfSystemUserId);
+    }
+
+    [Theory(DisplayName = "063f F2 (must fire): a No Access entry added AFTER the start (Walled), an unverifiable answer, or a fault, on the request or on a document, drops the person to status: no errorMessage, no detail, no MCP results")]
+    [InlineData("request", "walled")]
+    [InlineData("document", "walled")]
+    [InlineData("document", "unverifiable")]
+    [InlineData("request", "throws")]
+    public async Task WallAfterStart_DropsToStatus(string where, string answer)
+    {
+        await using var world = World();
+        var runId = SeedOnBehalfRun(world, PlaybookRunState.Failed, StoredScope("full"), regarding: (RequestTable, Request));
+        var target = where == "request" ? Request : RunReadAccessWorld.DocumentA;
+        world.NoAccess = (_, id) => id != target
+            ? Task.FromResult(NotificationRecipientDecision.Allowed)
+            : answer switch
+            {
+                "walled" => Task.FromResult(NotificationRecipientDecision.Refused),
+                "unverifiable" => Task.FromResult(NotificationRecipientDecision.Unverified),
+                _ => Task.FromException<NotificationRecipientDecision>(new InvalidOperationException("SECRET-063f no-access fault")),
+            };
+
+        world.Request(OnBehalfOid);
+        var status = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+        status.Should().NotBeNull("the person still reads the status");
+        status!.ErrorMessage.Should().BeNull("status scope: no free-text error");
+        status.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+        (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().BeNull();
+        ReasonOf(await world.ResultsToolAsync(world.Request(OnBehalfOid), runId)).Should().Be(DocumentToolSupport.NotFound.ReasonCode);
+
+        if (answer == "throws")
+        {
+            var logged = world.Logs.Entries.Where(e => e.Contains(PlaybookRunRecordStore.OnBehalfOfNoAccessCheck, StringComparison.Ordinal)).ToList();
+            logged.Should().NotBeEmpty().And.OnlyContain(e => e.Contains(nameof(InvalidOperationException)) && !e.Contains("SECRET"));
+        }
+    }
+
+    [Fact(DisplayName = "063f F2 (must fire): a No Access step that never answers is cut off by the 3 s budget and drops the person to status")]
+    public async Task HangingNoAccess_DropsToStatus_WithinTheBudget()
+    {
+        await using var world = World();
+        var runId = SeedOnBehalfRun(world, PlaybookRunState.Failed, StoredScope("full"));
+        world.NoAccess = (_, _) => new TaskCompletionSource<NotificationRecipientDecision>().Task;
+
+        world.Request(OnBehalfOid);
+        var status = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15));
+        status!.ErrorMessage.Should().BeNull();
+        status.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+        world.Logs.Entries.Should().Contain(e => e.Contains(PlaybookRunRecordStore.OnBehalfOfNoAccessCheck) && e.Contains("TimeoutException"));
+    }
+
+    [Fact(DisplayName = "063f F2: an administrator walled off as the on-behalf-of person still reads as an administrator (the veto narrows the on-behalf-of grant only)")]
+    public async Task WalledAdmin_StillReadsAsAdmin()
+    {
+        await using var world = World();
+        var runId = SeedOnBehalfRun(world, PlaybookRunState.Failed, StoredScope("full"));
+        world.NoAccess = (_, _) => Task.FromResult(NotificationRecipientDecision.Refused);
+
+        world.Request(OnBehalfOid, "SystemAdmin");
+        (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None))!.ReadGrant.Should().Be(PlaybookRunReadGrant.Admin);
+    }
+
     // ── K-a: isdisabled at read time ────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory(DisplayName = "063f K-a: an on-behalf-of user who is disabled at read time, or whose isdisabled cannot be read, gets no on-behalf-of reach at all, even with \"full\" stored")]
@@ -159,7 +280,8 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
         var runId = Guid.NewGuid();
         rows.Seed(RunRow(runId, PlaybookRunTriggerSource.Intake, StoredScope("full"), onBehalfOf: OnBehalfSystemUserId));
 
-        (await store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), CancellationToken.None)).Should().NotBeNull();
+        // No request here, so the read-time No Access step cannot be asked (uac-r2 F2): the person is status-scope; a Status read answers.
+        (await store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), PlaybookRunReadScope.Status, CancellationToken.None)).Should().NotBeNull();
         var lookup = queries.Single(q => q.EntityName == PlaybookRunRecordStore.SystemUserEntity);
         lookup.ColumnSet.Columns.Should().Equal(PlaybookRunRecordStore.SystemUserOidColumn, PlaybookRunRecordStore.SystemUserDisabledColumn);
 
@@ -340,10 +462,13 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
             new EntityReference(PlaybookRunRecordStore.SystemUserEntity, RunReadAccessWorld.StarterSystemUserId);
 
         PlaybookRunRecordStore.OnBehalfOfScopeOf(world.Rows.Row(PlaybookRunRecordStore.RunEntity, personRun)).Should().Be(RunOnBehalfOfScope.Full);
+        world.NoAccess = (_, _) => Task.FromResult(NotificationRecipientDecision.Refused);
         world.Request(RunReadAccessWorld.StarterOid);
         world.Rows.QueriedEntities.Clear();
         (await world.Engine().GetRunDetailAsync(personRun, CancellationToken.None)).Should().NotBeNull("the starter reads Full");
         world.Rows.QueriedEntities.Count(e => e == PlaybookRunRecordStore.SystemUserEntity).Should().Be(1, "the starter lookup only");
+
+        world.NoAccessCalls.Should().BeEmpty("a person's run reads as before: no read-time No Access step");
 
         world.Request(OnBehalfOid);
         (await world.Engine().GetRunStatusAsync(personRun, CancellationToken.None)).Should().BeNull("a person's run opens nothing new");
@@ -374,9 +499,10 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
     }
 
     /// <summary>A Schedule run (no starter) naming the on-behalf-of user, with <paramref name="inputContext"/> as its stored input.</summary>
-    private static Guid SeedOnBehalfRun(RunReadAccessWorld world, PlaybookRunState state, string inputContext)
+    private static Guid SeedOnBehalfRun(
+        RunReadAccessWorld world, PlaybookRunState state, string inputContext, (string Type, Guid Id)? regarding = null)
     {
-        var runId = world.SeedSystemRun(state, documents: [RunReadAccessWorld.DocumentA]);
+        var runId = world.SeedSystemRun(state, documents: [RunReadAccessWorld.DocumentA], regarding: regarding);
         var row = world.Rows.Row(PlaybookRunRecordStore.RunEntity, runId);
         row[PlaybookRunRecordStore.InputContextColumn] = inputContext;
         row[PlaybookRunRecordStore.OnBehalfOfColumn] = new EntityReference(PlaybookRunRecordStore.SystemUserEntity, OnBehalfSystemUserId);

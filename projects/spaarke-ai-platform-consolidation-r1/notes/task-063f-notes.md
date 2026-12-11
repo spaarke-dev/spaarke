@@ -18,6 +18,13 @@ Changes in `PlaybookRunRecordStore.cs`:
 - **K-a.** The lookup reads `oid` and `isdisabled`. A disabled user, an unreadable flag or a missing user matches nobody.
 - **K-b.** The lookup is bounded by `ReadAccessCheckBudget` (3 s, through a linked token plus `WaitAsync`) and caught. A fault matches nobody and is logged with the outcome, run id, check name and error type only.
 - **Status scope.** A status-scope person gets the new `PlaybookRunReadGrant.OnBehalfOfStatus` (status only, no `errorMessage`). A Full read by that person falls through to the admin step.
+- **uac-r2 F1 (fix commit).** The status-scope person is remembered (`statusScopePerson`) instead of answered at once. The admin step runs first, so an administrator who is also that person gets `Admin`. Only then does a Status read get `OnBehalfOfStatus`. The no-HTTP-context branch returns `OnBehalfOfStatus` for a status-scope person, else `None`.
+- **uac-r2 F2 (fix commit).** A read-time No Access veto. On a non-Person run whose stored scope is `"full"`, the on-behalf-of person keeps the `OnBehalfOf` grant only when `IsNotWalledOffSubjectAsync` passes. That check asks, for that person, the regarding record and every stored document through `NotificationRecipientAccess.CheckNoAccessAsync`, the evaluator's own step 2. That step runs `SecureShareNoAccessGuard.CheckRecordAndSecureParentsAsync` on every governing root, with document ancestors found through `CoreAncestorResolver`, exactly as the start decision asks it.
+  - It runs one target after another inside one `ReadAccessCheckBudget` (3 s).
+  - Walled, Unverifiable, no subject, no request or evaluator to ask, a fault or a timeout leaves the person at status scope. A fault or timeout is logged with the outcome, run id, check `on_behalf_of_no_access` and error type only.
+  - It runs on every read by that person, Status reads included, because engine runs read at Status and the runner then demands the full grant for the results.
+  - Person runs skip it, so they are byte-identical to before.
+- **Shared, not copied.** `NotificationRecipientAccess` gains `internal virtual CheckNoAccessAsync`, its step 2 extracted into a private `NoAccessVerdictAsync` that `DecideAsync` also calls. `CheckAsync`'s behaviour and its logging are unchanged, and the new method logs nothing.
 - **Person runs.** `OnBehalfOfScopeOf` returns Full for a Person run whatever the key says, and the starter's own lookup (`ReadTriggeredByOidAsync`) is unchanged.
 
 The guards:
@@ -96,7 +103,11 @@ Alternatives considered and not used:
 - **a terminal upsert keeps the key byte for byte** (Full and Status);
 - spoofed argument names (5) are reserved and never raise the scope;
 - nested and review keys are not the scope;
-- a Person run ignores the key.
+- a Person run ignores the key, and the read-time No Access step is never asked for it;
+- **fix commit (uac-r2 F1):** an administrator who is also the status-scope person gets the administrator's read (REST `errorMessage`, detail, MCP results) (must fire); with no request, a status-scope or stored-full person's Status read is `OnBehalfOfStatus` and a Full read is refused;
+- **fix commit (uac-r2 F2):** with "full" stored and no wall, Full, and the No Access step is asked for that person on the regarding record and each stored document; a wall added after the start, an unverifiable answer or a fault, on the request or on a document, drops the person to status (must fire); a No Access step that never answers is cut off by the 3 s budget (must fire); a walled administrator still reads as an administrator.
+
+031's `RunReadAccessWorld` registers a scripted `NotificationRecipientAccess` (`NoAccess`, `NoAccessCalls`), whose `CheckNoAccessAsync` answers Allowed unless a test scripts it. 031's own tests do not use it.
 
 ## 5. Seeding proofs
 
@@ -119,7 +130,34 @@ Each break was applied to the source by a script, the 063f, 062, 031 and 061 cla
 | S13 | The resolver accepts application users | 1: the application-user case |
 | S14 | The resolver names a team | 1: `TeamOwner_IsNone` |
 | S15 | `NotificationRecipientAccess` ignores the Read flag (shared code, temporary) | 4: condition 1 without Read (all 4) |
-| S16 | The runner's StarterOrAdmin accepts `OnBehalfOfStatus` | **0, by construction.** StarterOrAdmin reads at Full scope, and a Full read never yields `OnBehalfOfStatus`: the store falls through to the admin step, which S7 proves. The runner line is a second guard with no path that reaches it. |
+| S16 | The runner's StarterOrAdmin accepts `OnBehalfOfStatus` | **0, but see the correction below.** |
+
+**Correction to S16 (uac-r2 F1 review).** The first commit's notes said the runner's StarterOrAdmin line is unreachable. That was wrong. Engine runs read at Status through `GetRunStatusAsync` (`DetachedPlaybookRunner.ReadAsync`), and the results read then asks `NonStarterMay(StarterOrAdmin, grant)` of a Status-scope grant. So `OnBehalfOfStatus` DOES reach that line, and it refuses it. The S16 re-run on the fix tree is still green (212/212): with the line seeded open, the results path goes on to `PlaybookRunRecordStore.GetOwnedRunLinkAsync`, which decides again at **Full** scope. A status-scope person is not on the grant at Full scope (S7), so the link is `null` and the answer is still unknown-run. The runner line is therefore a real first guard, reached on every such read, but its effect cannot be observed through the results answer because the Full-scope link decision behind it also refuses.
+
+**Fix-commit seeds (uac-r2 F1 and F2).** Each break was applied by a script, the 063f, 062, 031, 061 and `NotificationRecipientAccess` classes were run (212 tests), and the file was restored byte for byte.
+
+| # | Break | Red tests |
+|---|---|---|
+| F1a | The status-scope grant is answered before the admin step (the first commit's behaviour) | 2: F1 must-fire (admin plus status-scope person); a walled admin still reads as an administrator |
+| F1b | The no-HTTP-context branch drops the status-scope grant | 2: the no-request test; the K-a lookup test |
+| F2a | The read-time No Access answer is ignored | 4: wall after start (walled on the request or a document, unverifiable); a walled admin still reads as an administrator |
+| F2b | The read-time No Access fault is not caught | 2: wall after start (throws); the hanging No Access step |
+| F2c | The read-time No Access step is unbounded | 1: the hanging No Access step |
+| F2d | No evaluator to ask fails open | 1: the no-request test (stored "full" stays status-only) |
+| F2e | Stored documents are not asked | 7: wall after start on a document (2), the hang, the no-wall asks-the-subject test, 063f Full, the terminal upsert, 062's on-behalf-of full read |
+| F2f | The regarding record is not asked | 3: wall after start on the request (2), the no-wall asks-the-subject test |
+| F2g | The shared No Access step in `NotificationRecipientAccess` ignores walls (temporary) | 7: resolver condition 2 Walled (2), and five of `NotificationRecipientAccessTests`' wall tests. The piece is shared, not copied. |
+| S16 | Re-run: StarterOrAdmin accepts `OnBehalfOfStatus` | 0, as explained above |
+
+## 5a. Accepted limits and the binding for 063g and 064 (uac-r2, first pass on #4124)
+
+- **K1 (accepted).** At read time only the No Access veto is re-checked (F2). A person who has lost Read since the start, with no wall, keeps the Full grant. This is accepted because the results body is still read as the caller, so a lost Read hides the result content itself.
+- **K2 (accepted).** The start decision asks the record and each document one at a time inside one 3 s budget, so a run with many documents can run out of time and get Status. The read-time veto has the same budget and the same effect. Fail closed is the intent.
+- **Binding for 063g and 064:**
+  - (a) The producer re-asks the resolver whenever the stored document list changes, or forces Status when it grows. An intake producer always passes the REQUEST as `RunOnBehalfOfSubject.Record`, never documents alone, so there is no Full on documents only. `SubjectOf` for intake is the request, not the first document.
+  - (b) The resolver is registered **scoped**, with one scope per start, and an ArchTest pins that lifetime. `NotificationRecipientAccess` keeps settled answers for its instance's lifetime, so it must not outlive one decision.
+  - (c) Checking the documents in parallel inside the budget is optional.
+- **Not changed here:** `NotificationRecipientAccess`'s logging. The coordinator is filing it as a separate issue.
 
 ## 6. What in the design was wrong or changed
 
@@ -135,6 +173,8 @@ Each break was applied to the source by a script, the 063f, 062, 031 and 061 cla
 6. **A run with no subject** (no record, no documents) is Status. The design did not say.
 7. **The resolver is not in DI.** 063g registers it when intake calls it.
 8. **A status-scope person's Full read** falls through to the admin and subject steps rather than being refused outright, so an administrator or subject reader keeps their own reach.
+9. **uac-r2 F1: the first commit got this wrong for Status reads.** A Status read by the status-scope person returned `OnBehalfOfStatus` BEFORE the admin step. An administrator who was also that person lost `errorMessage` on GET /runs/{id}. Engine runs read at Status through `GetRunStatusAsync`, and `NonStarterMay(StarterOrAdmin)` then refused the MCP results. Fixed in the fix commit, with a must-fire test.
+10. **uac-r2 F2:** the start-time Full decision could go stale against a No Access entry added later. A read-time No Access veto was added (§1).
 
 ## 7. Verification
 
@@ -153,3 +193,11 @@ Each break was applied to the source by a script, the 063f, 062, 031 and 061 cla
 
   The trees were removed afterwards.
 - No Dataverse or Azure calls; everything ran in memory.
+
+**Fix commit (uac-r2 F1 and F2), on top of 67bcf4bd59:**
+- BFF and test builds succeeded.
+- The 063f, 062, 031, 061 and `NotificationRecipientAccess` classes: 212 passed.
+- The run-record, read-access, RunArguments, MCP playbooks, durable-run, `NotificationRecipientAccess`, action seam and notification suites: 1075 passed, 1 skipped.
+- The intake, issue-regression, binding and notification suites: 2410 passed, 5 skipped.
+- `dotnet test tests/Spaarke.ArchTests`: 3409 passed, 0 failed (13 m 16 s).
+- `dotnet format whitespace --verify-no-changes` on every changed `.cs` file: clean, with CRLF kept on every edited line.

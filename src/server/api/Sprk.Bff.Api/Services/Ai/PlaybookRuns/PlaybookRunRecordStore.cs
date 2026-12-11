@@ -676,6 +676,9 @@ public sealed class PlaybookRunRecordStore
         }
 
         var starterId = row.GetAttributeValue<EntityReference>(TriggeredByColumn)?.Id ?? Guid.Empty;
+        // Task 063f (uac-r2 F1): a status-scope on-behalf-of person is remembered, not answered at once, so an administrator who is also that
+        // person still gets the admin step's answer.
+        var statusScopePerson = false;
         foreach (var column in PersonReaderColumns.Where(c => c != TriggeredByColumn))
         {
             var reader = row.GetAttributeValue<EntityReference>(column);
@@ -691,29 +694,34 @@ public sealed class PlaybookRunRecordStore
             }
 
             // Task 063f (uac-r2 and mcp-r2, 2026-12-11): how far the on-behalf-of person reads is the scope decided at the start. A
-            // person's run reads Full as before (the key is ignored); any other run reads Full only when its stored key says "full".
-            if (OnBehalfOfScopeOf(row) == RunOnBehalfOfScope.Full)
+            // person's run reads Full as before (the key is ignored; no further check). Any other run reads Full only when its stored key
+            // says "full" AND, at this read, no No Access entry walls the person off the run's subject (uac-r2 F2); a wall, an unverifiable
+            // answer, a fault or the budget passing leaves the person at status scope.
+            if (OnBehalfOfScopeOf(row) == RunOnBehalfOfScope.Full
+                && (ReadTriggerSource(row) == PlaybookRunTriggerSource.Person
+                    || await IsNotWalledOffSubjectAsync(runId, row, reader.Id, cancellationToken).ConfigureAwait(false)))
             {
                 return (PlaybookRunReadGrant.OnBehalfOf, startedByOid);
             }
 
-            if (scope == PlaybookRunReadScope.Status)
-            {
-                return (PlaybookRunReadGrant.OnBehalfOfStatus, startedByOid);
-            }
-
-            // A Full read by a status-scope person: not on this grant. The admin step below may still answer it.
+            // A status-scope person: a Status read is granted below, after the admin step; a Full read is not on this grant.
+            statusScopePerson |= scope == PlaybookRunReadScope.Status;
         }
 
         var http = _httpContextAccessor?.HttpContext;
         if (http?.RequestServices is null || !IsSameOid(CallerResolution.ResolveObjectId(http.User), callerOid))
         {
-            return (PlaybookRunReadGrant.None, startedByOid);
+            return (statusScopePerson ? PlaybookRunReadGrant.OnBehalfOfStatus : PlaybookRunReadGrant.None, startedByOid);
         }
 
         if (await IsAdminAsync(runId, http, caller).ConfigureAwait(false))
         {
             return (PlaybookRunReadGrant.Admin, startedByOid);
+        }
+
+        if (statusScopePerson)
+        {
+            return (PlaybookRunReadGrant.OnBehalfOfStatus, startedByOid);
         }
 
         if (scope != PlaybookRunReadScope.Status || !IsUnattended(row) || SubjectOf(row) is not { } subject)
@@ -940,6 +948,77 @@ public sealed class PlaybookRunRecordStore
         var users = await _dataverse.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
         var oid = users.Entities.FirstOrDefault()?.GetAttributeValue<Guid?>(SystemUserOidColumn);
         return oid is { } value && value != Guid.Empty ? value.ToString("D") : null;
+    }
+
+    /// <summary>Check name logged when the read-time No Access veto faults or runs past its budget (uac-r2 F2).</summary>
+    internal const string OnBehalfOfNoAccessCheck = "on_behalf_of_no_access";
+
+    /// <summary>
+    /// Task 063f (uac-r2 F2, 2026-12-11): whether THE No Access decision still lets <paramref name="personId"/> reach the run's stored subject:
+    /// the record it is regarding and every document in <c>sprk_inputcontextjson</c>, each asked through the evaluator's shared No Access
+    /// step (<see cref="Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess.CheckNoAccessAsync"/>: every governing root, a document's
+    /// core ancestors included, and every secure record they are filed under), as the start decision asked it. All of them, one after
+    /// another, inside one <see cref="ReadAccessCheckBudget"/> (a linked token and <c>WaitAsync</c>). Anything but Allowed on every one
+    /// (a wall, an unverifiable answer, no subject, no request or evaluator to ask with, a fault, the budget passing) is <c>false</c>; a
+    /// fault or timeout is logged with the outcome code, run id, check and error type only. A lost Read with no wall is NOT checked here
+    /// (accepted as K1: the results body is still read as the caller). Only the caller's own cancellation propagates.
+    /// </summary>
+    private async Task<bool> IsNotWalledOffSubjectAsync(Guid runId, Entity row, Guid personId, CancellationToken cancellationToken)
+    {
+        var access = _httpContextAccessor?.HttpContext?.RequestServices?
+            .GetService<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
+        if (access is null)
+        {
+            return false;
+        }
+
+        var targets = new List<(string Table, Guid Id)>();
+        if (ReadRegarding(row) is { } regarding)
+        {
+            targets.Add((regarding.EntityLogicalName.Trim().ToLowerInvariant(), regarding.RecordId));
+        }
+
+        foreach (var documentId in RunInputContext.Read(row.GetAttributeValue<string>(InputContextColumn)).DocumentIds)
+        {
+            if (documentId != Guid.Empty && !targets.Contains((DocumentEntity, documentId)))
+            {
+                targets.Add((DocumentEntity, documentId));
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            return false;
+        }
+
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bound.CancelAfter(ReadAccessCheckBudget);
+        try
+        {
+            return await AllNotWalledAsync(access, personId, targets, bound.Token)
+                .WaitAsync(ReadAccessCheckBudget, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            LogCheckFailed(runId, OnBehalfOfNoAccessCheck, ex);
+            return false;
+        }
+    }
+
+    private static async Task<bool> AllNotWalledAsync(
+        Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess access, Guid personId, List<(string Table, Guid Id)> targets,
+        CancellationToken token)
+    {
+        foreach (var (table, id) in targets)
+        {
+            if (await access.CheckNoAccessAsync(personId, table, id, token).ConfigureAwait(false)
+                != Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientDecision.Allowed)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The <c>systemuser</c> column K-a reads with the on-behalf-of person's oid.</summary>
