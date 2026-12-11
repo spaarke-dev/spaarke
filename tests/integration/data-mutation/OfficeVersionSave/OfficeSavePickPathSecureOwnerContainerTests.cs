@@ -1,9 +1,10 @@
 // KEEP path classification (ADR-038 §2 + tests/CLAUDE.md):
 //   - Category: `data-mutation`
 //   - Path:     `tests/integration/data-mutation/OfficeVersionSave/**`
-//   - Justification: spaarkeai-word-add-in-r1 task 161 (ISS-048, #3988; uac-r2 194b R4-2) — on the regular container path (the
-//     pick, D3; a Word document save; a standalone attachment kept on the pick; a save with no record) a document whose owner is a
-//     Secure Record owner is refused before any write when its container is not a secure record's own (task 155f C2's rule). SPE
+//   - Justification: spaarkeai-word-add-in-r1 task 161 (ISS-048, #3988; uac-r2 194b R4-2, uac-r2's ruling 2026-12-11 option P) — on
+//     the regular container path (the pick, D3; a Word document save; a standalone attachment kept on the pick; a save with no
+//     record) a document whose owner is a Secure Record owner while the pick's container is not secure stays filed to the pick and
+//     is STORED in the secure container of the communication its owner was derived from, or is refused before any write. SPE
 //     permissions are additive-only, so a secure-owned document in a shared container cannot be undone. Closed test set:
 //     projects/spaarkeai-word-add-in-r1/notes/161-notes.md.
 
@@ -15,6 +16,7 @@ using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
@@ -23,7 +25,9 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 
 /// <summary>
 /// Task 161 over the shared host (<see cref="EmailFilingSaveHost"/>: the REAL route, <c>OfficeService</c>, container resolver and
-/// persistence). The document owner is the host's ownership double; the container is resolved from the world's records.
+/// persistence). The document owner is the host's ownership double; the containers are resolved from the world's records: the
+/// pick Y is a matter that is not secure (the configured default container), <see cref="EmailFilingSaveHost.X"/> a secure project
+/// with its own container.
 /// </summary>
 [Trait("status", "task-161-word-add-in-r1")]
 public sealed class OfficeSavePickPathSecureOwnerContainerTests
@@ -34,10 +38,13 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     {
     }
 
-    /// <summary>A secure matter C is suggested to (the communication's ancestry makes the owner secure).</summary>
-    private static readonly Guid SecureMatterZ = Guid.Parse("16100000-0000-4000-8000-0000000000a1");
+    /// <summary>A matter that is not secure, which C may be suggested to.</summary>
+    private static readonly Guid OrdinaryMatterZ = Guid.Parse("16100000-0000-4000-8000-0000000000a1");
 
-    /// <summary>A SECURE matter picked in the pane, with its own container.</summary>
+    /// <summary>A SECURE project with no container of its own.</summary>
+    private static readonly Guid SecureProjectWithoutContainer = Guid.Parse("16100000-0000-4000-8000-0000000000a3");
+
+    /// <summary>A SECURE project picked in the pane, with its own container.</summary>
     private static readonly Guid SecurePick = Guid.Parse("16100000-0000-4000-8000-0000000000a2");
 
     private static readonly Guid SecureTeam = Guid.Parse("16100000-0000-4000-8000-0000000000f5");
@@ -46,44 +53,96 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
 
     private static RecordOwnerResolution SecureOwner() => RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true };
 
-    // ── Must fire: a secure owner whose container is not a secure record's own is refused before any write ──────────────
+    // ── P: a secure owner whose pick container is not secure is stored in C's secure container, filed to the pick ────────
 
     [Fact]
-    public async Task EmailOnThePick_CSuggestedToASecureMatter_TheOwnerIsSecure_ThePicksContainerIsNot_IsRefusedOffice014_NothingWritten()
+    public async Task EmailOnThePick_CSuggestedToASecureProject_TheOwnerIsSecure_IsStoredInCsSecureContainer_FiledToThePick()
     {
-        using var host = PickPathEmail();
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+
+        var response = await host.SaveAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        ShouldBeStoredInCsSecureContainer(host);
+    }
+
+    [Fact]
+    public async Task StandaloneAttachmentOnThePick_CSuggestedToASecureProject_TheOwnerIsSecure_IsStoredInCsSecureContainer_FiledToThePick()
+    {
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+
+        var response = await host.SendAsync(Post(OfficeAttachmentSaveFollowsEmailFilingTests.AttachmentSave()));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        ShouldBeStoredInCsSecureContainer(host);
+    }
+
+    // ── Must fire: no secure container from C refuses before any write ────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task EmailOnThePick_CResolvesToNoContainer_TheOwnerIsSecure_IsRefusedOffice014_NothingWritten()
+    {
+        // (a) C is suggested to a matter that is not secure: C's container decision is not secure (no container at all here).
+        using var host = PickPathEmail(OrdinaryMatterZ, "sprk_matter");
         host.DocumentOwnership.AnswerFor = _ => SecureOwner();
 
         var refused = await host.SaveAsync();
 
-        await ShouldBeRefusedAsync(host, refused);
+        await ShouldBeRefusedOffice014Async(host, refused);
     }
 
     [Fact]
-    public async Task EmailOnThePick_ANewCapture_TheOwnerIsSecure_ThePicksContainerIsNot_IsRefusedOffice014_NothingWritten()
+    public async Task EmailOnThePick_ANewCapture_TheOwnerIsSecure_CHasNoSecureContainer_IsRefusedOffice014_NothingWritten()
     {
         using var host = new EmailFilingSaveHost(Fixture);
         host.World.RecordNames[("sprk_matter", EmailFilingSaveHost.Y)] = PickName;
+        host.KnownNonSecurableTables.Add("sprk_communication");
         host.DocumentOwnership.AnswerFor = _ => SecureOwner();
 
         var refused = await host.SaveAsync();
 
-        await ShouldBeRefusedAsync(host, refused);
+        await ShouldBeRefusedOffice014Async(host, refused);
     }
 
     [Fact]
-    public async Task StandaloneAttachmentOnThePick_TheOwnerIsSecure_ThePicksContainerIsNot_IsRefusedOffice014_NothingWritten()
+    public async Task EmailOnThePick_CsResolutionFaults_TheOwnerIsSecure_IsRefusedTransient_NothingWritten()
     {
-        using var host = PickPathEmail();
+        // (c) The read of C's secure root faults: the save's existing transient answer.
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
+        host.World.FaultingRecordReads.Add(("sprk_project", EmailFilingSaveHost.X));
         host.DocumentOwnership.AnswerFor = _ => SecureOwner();
 
-        var refused = await host.SendAsync(Post(OfficeAttachmentSaveFollowsEmailFilingTests.AttachmentSave()));
+        var refused = await host.SaveAsync();
 
-        await ShouldBeRefusedAsync(host, refused);
+        // The resolver's existing transient refusal for an unreadable root, not a pass and not OFFICE_014.
+        var body = await host.RefusalAsync(refused);
+        body["errorCode"]!.GetValue<string>().Should().Be("container_ancestor_unresolved");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("a fault is transient: a retry may succeed");
+        body.ToJsonString().Should().NotContain(EmailFilingSaveHost.X.ToString());
+        body.ToJsonString().Should().NotContain(EmailFilingSaveHost.XContainer);
+        ShouldHaveWrittenNothing(host);
     }
 
     [Fact]
-    public async Task WordDocumentSave_TheOwnerIsSecure_ThePicksContainerIsNot_IsRefusedOffice014_NothingWritten()
+    public async Task EmailOnThePick_CsSecureRootHasNoContainer_TheOwnerIsSecure_IsRefusedSecureRecordContainerMissing_NothingWritten()
+    {
+        using var host = PickPathEmail(SecureProjectWithoutContainer, "sprk_project");
+        host.World.SecureRecords[("sprk_project", SecureProjectWithoutContainer)] = "";
+        host.DocumentOwnership.AnswerFor = _ => SecureOwner();
+
+        var refused = await host.SaveAsync();
+
+        var body = await host.RefusalAsync(refused);
+        body["errorCode"]!.GetValue<string>().Should().Be("secure_record_container_missing");
+        body["retryable"]!.GetValue<bool>().Should().BeFalse();
+        body.ToJsonString().Should().NotContain(SecureProjectWithoutContainer.ToString(), "C's secure root is never named");
+        ShouldHaveWrittenNothing(host);
+    }
+
+    [Fact]
+    public async Task WordDocumentSave_NoCommunication_TheOwnerIsSecure_ThePicksContainerIsNot_IsRefusedOffice014_NothingWritten()
     {
         using var host = new EmailFilingSaveHost(Fixture);
         host.World.RecordNames[("sprk_matter", EmailFilingSaveHost.Y)] = PickName;
@@ -91,21 +150,21 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
 
         var refused = await host.SendAsync(Post(DocumentSave(target: EmailFilingSaveHost.Y)));
 
-        await ShouldBeRefusedAsync(host, refused);
+        await ShouldBeRefusedOffice014Async(host, refused);
     }
 
     [Fact]
-    public async Task NoRecordSave_TheOwnerIsSecure_TheCallersFallbackContainerIsNot_IsRefusedOffice014_NothingWritten()
+    public async Task NoRecordSave_NoCommunication_TheOwnerIsSecure_TheCallersFallbackContainerIsNot_IsRefusedOffice014_NothingWritten()
     {
         using var host = new EmailFilingSaveHost(Fixture);
         host.DocumentOwnership.AnswerFor = _ => SecureOwner();
 
         var refused = await host.SendAsync(Post(DocumentSave(target: null)));
 
-        await ShouldBeRefusedAsync(host, refused);
+        await ShouldBeRefusedOffice014Async(host, refused);
     }
 
-    // ── Fail closed: a container that cannot be determined refuses (the resolver throws before the check) ───────────────
+    // ── Fail closed on the pick's own container (the resolver throws before the check; unchanged by 161) ────────────────
 
     [Fact]
     public async Task ThePicksRecordReadFaults_TheOwnerIsSecure_IsRefused_NothingWritten()
@@ -117,7 +176,7 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
 
         var refused = await host.SendAsync(Post(DocumentSave(target: EmailFilingSaveHost.Y)));
 
-        // The save's existing answer to a fault (unchanged by task 161): a transient server fault, retryable, never a pass.
+        // The save's existing answer to a fault: a transient server fault, retryable, never a pass.
         var body = await host.RefusalAsync(refused);
         refused.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_INTERNAL");
@@ -160,15 +219,15 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     }
 
     [Fact]
-    public async Task ANonSecureOwner_OnThePick_IsSavedInThePicksContainer()
+    public async Task ANonSecureOwner_OnThePick_IsSavedInThePicksContainer_EvenWhenCIsUnderASecureRecord()
     {
-        using var host = PickPathEmail();
+        using var host = PickPathEmail(EmailFilingSaveHost.X, "sprk_project");
 
         var response = await host.SaveAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
         var created = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;
-        created.ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer);
+        created.ContainerId.Should().Be(EmailFilingSaveHost.DefaultContainer, "only a secure owner moves the storage");
         created.OwningTeamId.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
         created.Association!.RecordId.Should().Be(EmailFilingSaveHost.Y, "owner D3: the pick is kept");
     }
@@ -199,14 +258,15 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
 
     // ── Helpers ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>An Outlook email save on the pick path (D3): C exists and is Suggested to a secure matter Z, so the .eml stays on
-    /// the pick Y (a matter that is not secure, with no business-unit container: the configured default).</summary>
-    private EmailFilingSaveHost PickPathEmail()
+    /// <summary>An Outlook email save on the pick path (D3): C exists and is Suggested to <paramref name="suggestedTo"/>, so the
+    /// .eml stays on the pick Y (a matter that is not secure, with no business-unit container: the configured default).</summary>
+    private EmailFilingSaveHost PickPathEmail(Guid suggestedTo, string table)
     {
         var host = new EmailFilingSaveHost(Fixture, existing: true);
         host.World.EmailFiling.SeedCommunication(
-            host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference("sprk_matter", SecureMatterZ));
+            host.CommunicationId, AssociationStatusCodes.Suggested, primary: new EntityReference(table, suggestedTo));
         host.World.RecordNames[("sprk_matter", EmailFilingSaveHost.Y)] = PickName;
+        host.KnownNonSecurableTables.Add("sprk_communication"); // a real table, as production classifies it
         return host;
     }
 
@@ -226,14 +286,29 @@ public sealed class OfficeSavePickPathSecureOwnerContainerTests
     private static HttpRequestMessage Post(SaveRequest request) =>
         new(HttpMethod.Post, "/api/office/save") { Content = JsonContent.Create(request) };
 
-    private static async Task ShouldBeRefusedAsync(EmailFilingSaveHost host, HttpResponseMessage refused)
+    /// <summary>P: the document is filed to the pick, owned by the secure team, and stored in C's secure container (X's), never
+    /// the pick's; the worker's children take the same container.</summary>
+    private static void ShouldBeStoredInCsSecureContainer(EmailFilingSaveHost host)
+    {
+        var created = host.World.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(EmailFilingSaveHost.XContainer, "C's secure container")
+            .And.NotBe(EmailFilingSaveHost.DefaultContainer, "never the pick's");
+        created.OwningTeamId.Should().Be(SecureTeam);
+        created.Association!.RecordId.Should().Be(EmailFilingSaveHost.Y, "filed to the pick (D3)");
+        created.RelatedCommunicationId.Should().Be(host.CommunicationId);
+        OfficeVersionSaveWorld.PayloadValue(host.World.FinalizationPayloads.Should().ContainSingle().Subject, "ContainerId")
+            .Should().Be(EmailFilingSaveHost.XContainer, "the job's payload carries the same container");
+        host.CommunicationWrites.Should().BeEmpty("C is never moved");
+    }
+
+    private static async Task ShouldBeRefusedOffice014Async(EmailFilingSaveHost host, HttpResponseMessage refused)
     {
         var body = await host.RefusalAsync(refused);
         body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
         body["retryable"]!.GetValue<bool>().Should().BeFalse("the destination cannot be made secure; a retry does not change it");
         body.ToJsonString().Should()
-            .NotContain(EmailFilingSaveHost.Y.ToString()).And.NotContain(SecureMatterZ.ToString())
-            .And.NotContain(PickName).And.NotContain(SecureTeam.ToString());
+            .NotContain(EmailFilingSaveHost.Y.ToString()).And.NotContain(OrdinaryMatterZ.ToString())
+            .And.NotContain(PickName).And.NotContain(SecureTeam.ToString()).And.NotContain(host.CommunicationId.ToString());
         ShouldHaveWrittenNothing(host);
     }
 

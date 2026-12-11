@@ -1085,33 +1085,23 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 bool containerIsSecure;
                 (derivedContainerId, containerIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
 
-                // Task 161 (ISS-048, #3988; task 155f C2's rule on the regular path): the pick (D3), a Word document save, a
-                // standalone attachment kept on the pick, or a save with no record. The owner was resolved over the document's
-                // record AND its communication, so it can be secure through either one, while this container follows the pick
-                // (or the caller's business unit) alone. A SECURE owner is never placed in a container that is not a secure
-                // record's own: SPE permissions are additive-only, so that cannot be undone. Every answer here other than
-                // ResolvedSecure (a business-unit container, the configured default, the no-record fallbacks) refuses; a
-                // container the resolver cannot determine has already thrown and refused. Before any write; ids only. The owner
-                // is the one the created document gets (an attachments add, whose team may be the .eml's, never reaches here).
+                // Task 161 (ISS-048, #3988; uac-r2 2026-12-11, option P): the pick (D3), a Word document save, a standalone
+                // attachment kept on the pick, or a save with no record. The owner was resolved over the document's record AND its
+                // communication, so it can be secure through either one, while this container follows the pick (or the caller's
+                // business unit) alone. A SECURE owner is never placed in a container that is not a secure record's own (SPE
+                // permissions are additive-only): the document stays filed to the pick, and is STORED in the secure container of
+                // the communication its owner was derived from, else refused before any write. The owner is the one the created
+                // document gets (an attachments add, whose team may be the .eml's, never reaches here).
                 if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
                 {
-                    _logger.LogWarning(
-                        "Office save refused: the {ContentType} document has a secure owner (team {OwningTeamId}), and the "
-                        + "container for record {RecordId} (communication {CommunicationId}) is not a secure record's own; "
-                        + "nothing was saved.",
-                        request.ContentType, createdDocumentOwner.OwningTeamId, request.TargetEntity?.EntityId,
-                        emailCommunicationId);
-                    return new SaveResponse
+                    var (secureContainerId, placementRefusal) = await ResolveSecureOwnerContainerAsync(
+                        request, createdDocumentOwner, emailCommunicationId, cancellationToken);
+                    if (placementRefusal is not null)
                     {
-                        Success = false,
-                        Error = new SaveError
-                        {
-                            Code = OfficeErrorCodes.DataverseError,
-                            Message = "This item has to be stored with a secure record, and where to store it could not be "
-                                      + "determined, so it was not saved.",
-                            Retryable = false,
-                        },
-                    };
+                        return placementRefusal;
+                    }
+
+                    derivedContainerId = secureContainerId!;
                 }
             }
 
@@ -2209,6 +2199,54 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             GoverningIsFirstFiled = governing is null,
         };
+    }
+
+    /// <summary>
+    /// Task 161 (ISS-048, #3988; uac-r2 2026-12-11, option P): the container of a document on the regular path whose owner is
+    /// secure while the pick's (or the caller's) container is not: the SECURE container of the communication C the owner was
+    /// derived from, read server-side (<see cref="RecordContainerResolver.ResolveForRecordAsync(string, Guid, CancellationToken)"/>
+    /// over <c>sprk_communication</c>; never the pick, the request or the client). Anything but a secure container refuses before
+    /// any write: no C, no container or a container that is not secure is OFFICE_014, not retryable, naming no record. The
+    /// resolver's own refusals and faults propagate to the save's existing answers (<c>secure_record_container_missing</c>, a
+    /// transient 5xx, <c>OFFICE_INTERNAL</c>).
+    /// </summary>
+    private async Task<(string? ContainerId, SaveResponse? Refusal)> ResolveSecureOwnerContainerAsync(
+        SaveRequest request,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner,
+        Guid? communicationId,
+        CancellationToken cancellationToken)
+    {
+        if (communicationId is { } communication && communication != Guid.Empty)
+        {
+            var decision = await _containerResolver
+                .ResolveForRecordAsync("sprk_communication", communication, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (decision.Outcome == ContainerDecisionOutcome.ResolvedSecure && !string.IsNullOrWhiteSpace(decision.ContainerId))
+            {
+                _logger.LogInformation(
+                    "Office save: the {ContentType} document has a secure owner (team {OwningTeamId}); stored in the secure container "
+                    + "of communication {CommunicationId}, filed to record {RecordId} as picked.",
+                    request.ContentType, owner.OwningTeamId, communication, request.TargetEntity?.EntityId);
+                return (decision.ContainerId, null);
+            }
+        }
+
+        _logger.LogWarning(
+            "Office save refused: the {ContentType} document has a secure owner (team {OwningTeamId}), the container for record "
+            + "{RecordId} is not a secure record's own, and communication {CommunicationId} gives no secure container; nothing was saved.",
+            request.ContentType, owner.OwningTeamId, request.TargetEntity?.EntityId, communicationId);
+        return (null, new SaveResponse
+        {
+            Success = false,
+            Error = new SaveError
+            {
+                Code = OfficeErrorCodes.DataverseError,
+                Message = "This item has to be stored with a secure record, and where to store it could not be determined, "
+                          + "so it was not saved.",
+                Retryable = false,
+            },
+        });
     }
 
     /// <summary>
