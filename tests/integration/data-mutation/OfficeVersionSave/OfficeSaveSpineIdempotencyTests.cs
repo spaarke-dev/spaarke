@@ -4,6 +4,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -36,7 +37,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveSpineIdempotencyTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeSaveSpineIdempotencyTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DefaultContainer = "b!test-office-save-drive";
 
     // FR-02 (task 014): REAL minimal .docx bytes — a bare PK signature now classifies CORRUPT (OFFICE_021),
@@ -87,9 +96,8 @@ public class OfficeSaveSpineIdempotencyTests
         // (edited) save is not a cached/duplicate replay: it reaches the upload attempt. Task 025: what happens
         // there is now a refusal (OFFICE_020), not the pre-025 silent overwrite of the first document's file
         // (D1) — this test's own name and assertions were "...IsWritten" before task 025 fixed exactly this.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var (first, second) = CreateSavesOf(Original, Edited);
 
         (await client.SendAsync(Post(first, "pane-create-key"))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -114,9 +122,8 @@ public class OfficeSaveSpineIdempotencyTests
         // upload attempt at all — it does, because that key is content-aware (a different document IS a
         // different operation). Task 025: the upload itself now refuses the name collision (OFFICE_020) rather
         // than silently overwriting the first document's file (D1).
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var (first, second) = CreateSavesOf(Original, Edited);
 
         (await client.SendAsync(Post(first, headerKey: null))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -135,9 +142,8 @@ public class OfficeSaveSpineIdempotencyTests
     public async Task ByteIdenticalCreateRetry_UnderTheSameHeaderKey_IsReplayed_AndWritesNothing()
     {
         // The escalation guard: content in the key must not break a true retry.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var (first, _) = CreateSavesOf(Original, Original);
 
         (await client.SendAsync(Post(first, "pane-create-key"))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -154,9 +160,8 @@ public class OfficeSaveSpineIdempotencyTests
     public async Task ByteIdenticalCreateRetry_UnderADifferentHeaderKey_IsDeduplicatedByTheServerKey()
     {
         // The response cache misses (different header), so the PERSISTENT key must recognise the same bytes.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var (first, _) = CreateSavesOf(Original, Original);
 
         (await client.SendAsync(Post(first, "attempt-a"))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -176,11 +181,10 @@ public class OfficeSaveSpineIdempotencyTests
     {
         // No client key at all: the SERVER's key is the same for the refused attempt and the retry. The refused
         // attempt leaves a Failed ProcessingJob under that key.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", Original);
         world.LockedItemIds.Add(itemId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var request = OfficeVersionSaveWorld.VersionSave(documentId, Edited);
 
         (await client.SendAsync(Post(request, headerKey: null))).StatusCode.Should().Be((HttpStatusCode)423);
@@ -202,9 +206,8 @@ public class OfficeSaveSpineIdempotencyTests
     {
         // The save fails AFTER its job row and its SPE upload exist. Before task 039 the job was left Running, so
         // the retry was answered Duplicate from it — and nothing was ever recorded.
-        var world = new OfficeVersionSaveWorld { FailNextDocumentCreate = true };
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseWorld(new OfficeVersionSaveWorld { FailNextDocumentCreate = true });
+        var client = Fixture.CreateClient();
         var (request, _) = CreateSavesOf(Original, Original);
 
         (await client.SendAsync(Post(request, headerKey: null))).IsSuccessStatusCode.Should().BeFalse();

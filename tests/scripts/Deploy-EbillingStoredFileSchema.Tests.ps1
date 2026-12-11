@@ -225,9 +225,9 @@ Describe 'Get-StatusDecision (F5)' {
 }
 
 Describe 'F1 values and the cascade comparison' {
-    It 'numbers the purposes 100000000-100000003 in the task order' {
+    It 'numbers the purposes 100000000-100000006 in the task order (4 = data-onboarding Import report, 5 and 6 = rules-engine task 303)' {
         ((Get-ChoiceOptions $PurposeChoice.Labels | ForEach-Object { "$($_.Value)=$($_.Label)" }) -join ',') |
-            Should Be '100000000=Procedure source,100000001=Invoice PDF,100000002=Invoice supporting file,100000003=Export file'
+            Should Be '100000000=Procedure source,100000001=Invoice PDF,100000002=Invoice supporting file,100000003=Export file,100000004=Import report,100000005=Rules release bundle,100000006=Rules simulation report'
     }
     It 'numbers the file statuses Not yet servable, Servable, Removed' {
         ($FileStatusLabels -join ',') | Should Be 'Not yet servable,Servable,Removed'

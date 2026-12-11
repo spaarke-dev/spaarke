@@ -298,7 +298,7 @@ public class ThreadResolverSeamTests
             ChannelType = CommunicationType.Message,
             Direction = CommunicationDirection.Outgoing,
             Message = new NormalizedMessage { Direction = CommunicationDirection.Outgoing },
-            AcsThreadId = null, // outbound R1 — assigned later by the inbound echo path
+            AcsThreadId = null, // no channel key and CreateWhenNoChannelKey unset: the strategy skips (r4 task 022)
         });
 
         result.Should().BeNull();

@@ -44,7 +44,7 @@ interface IHostAuth {
 const renderNothing = (): null => null;
 
 export const FormWizardHostRoot: React.FC<IFormWizardHostRootProps> = ({ context, version }) => {
-  const { theme, isDark } = usePcfTheme(context);
+  const { theme, colorSchemeClassName } = usePcfTheme(context);
   const { uiScale } = useUiScale();
   const [ownsWindow, setOwnsWindow] = React.useState(false);
   const [auth, setAuth] = React.useState<IHostAuth | null>(null);
@@ -107,7 +107,7 @@ export const FormWizardHostRoot: React.FC<IFormWizardHostRootProps> = ({ context
   return (
     <FluentProvider
       theme={theme}
-      style={{ colorScheme: isDark ? 'dark' : 'light' }}
+      className={colorSchemeClassName}
       data-sprk-control-version={version}
       ref={providerRef}
     >

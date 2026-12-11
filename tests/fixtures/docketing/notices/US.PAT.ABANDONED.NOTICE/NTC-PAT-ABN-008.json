@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-abn-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 10/15/2026\nApplication No.: 19/525,192\nExaminer: Isolde Brannock    Art Unit: 2227\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: HPM-8207\n\nThe patent office reports that the application has been dropped because the applicant did not respond in time to its earlier letter of 05/22/2026 (failure to reply in time to the Office action). The applicant can ask to revive it, but should do so quickly.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-10-15",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "10/15/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-05-22",
+        "span": {
+          "part": "document",
+          "start": 366,
+          "end": 376,
+          "text": "05/22/2026"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "document",
+          "start": 378,
+          "end": 423,
+          "text": "failure to reply in time to the Office action"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19525192",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "19/525,192"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

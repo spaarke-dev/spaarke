@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-susp-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Suspension\nSerial Number: 97/500,001\nMark: ASHKETTLE\nIssue Date: September 4, 2026\nApplicant: Marrowby Optics Ltd\nAttorney Docket No.: MRB-2006\n\nSuspension Notice\n\nAction on this application is suspended pending a pending request to divide the application. No response is required to this notice. The examining attorney will check the status of the matter at intervals of SIX MONTHS and the applicant should inform the office of any change.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Suspension",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 62,
+            "text": "Notice of Suspension"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-09-04",
+      "span": {
+        "part": "document",
+        "start": 117,
+        "end": 134,
+        "text": "September 4, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "REQUEST_TO_DIVIDE",
+        "span": {
+          "part": "document",
+          "start": 264,
+          "end": 307,
+          "text": "a pending request to divide the application"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 424,
+          "end": 434,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "ASHKETTLE",
+        "span": {
+          "part": "document",
+          "start": 95,
+          "end": 104,
+          "text": "ASHKETTLE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97500001",
+      "span": {
+        "part": "document",
+        "start": 78,
+        "end": 88,
+        "text": "97/500,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000140"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="500" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Candidate Action contract, confirmation gate and dispositions</title>
+    <phase>1 Phase 1 intake and auto docketing (workstream E)</phase>
+    <gate>startable after 115 and 401</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; the gate that guarantees AI and feeds never produce a green Action in R1 (a safety invariant enforced by type).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One contract with a fully specified gate and dispositions, built on the 402 executor and sprk_event; the brief resolves every judgment.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W09</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>115, 401</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Define the docket candidate, the one contract every channel produces. It holds the channel, the raw signal reference, the resolved Action code and how it was resolved (code, form, title or AI), the confidence band (green, yellow or red), the extracted facts with grounding spans, the matched right, and the proposed plan from a dry-run evaluation. Also implement the gate (in R1 the feed and email paths produce at most yellow; AI-only resolution is yellow at the high threshold and red otherwise; there is never green), dedupe across channels (key: right + Action code + office date) and the dispositions: confirm (executes the plan through task 402), correct, reassign and dismiss. Candidates are stored as sprk_event rows of catalog type DocketCandidate using the task 300 intake columns and a JSON payload; there is no new table.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Intake/Gate/ holds DocketCandidate, CandidateGate, CandidateDeduper and Dispositions; RulesModule.Intake.cs registers them; tests cover the criteria below including the reflection test that the band enum has no Green member.</goal>
+
+  <context>
+    <background>FR-28 and FR-29. Each channel would otherwise invent its own review flow. AI never produces a green result in R1; a person always confirms. A correction is stored with the original, to be used as a labelled example (task 501). Design sections 9.0 and 9.0a.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Gate/ (DocketCandidate, ConfidenceBand, CandidateGate, CandidateDeduper, Dispositions)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Intake.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Intake/Gate/</file>
+      <file role="canonical-reference">the task 115 signal-map resolver (src/server/shared/Spaarke.Rules/)</file>
+      <file role="canonical-reference">the task 402 executor (Services/Rules/Execution/Core/)</file>
+      <file role="canonical-reference">.claude/adr/ADR-041-judgment-confirmation-completion-policy.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="115" status="pending">Signal-map resolver (pure).</dependency>
+      <dependency task="401" status="pending">Evaluation job and run record (dry-run evaluation).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.I.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/I/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-041">Scope: dispositions. A person always confirms; confirm executes the plan once through the 402 executor; a double confirm creates nothing new.</constraint>
+    <constraint source="ADR-013">Scope: AI-originated candidates. AI never computes a date, chooses rules, plans outcomes or detects misses; AI only suggests the Action resolution, and AI-only resolution is yellow at the high threshold and red otherwise.</constraint>
+    <constraint source="project">Scope: band type. No code path can set the band to green. The R1 band enum has no Green member, enforced by the type, and a test asserts it by reflection. If the design appears to require green in R1, STOP (it must not).</constraint>
+    <constraint source="project">Scope: storage. Candidates are sprk_event rows of catalog type DocketCandidate using the 300 intake columns and a JSON payload; no new table; a correction is stored with the original.</constraint>
+    <constraint source="project">Scope: access. A caller who cannot read the matched right cannot see the candidate.</constraint>
+    <constraint source="project">Scope: AI rules (workstream E). Logs carry ids only (ADR-015); a Null-Object kill switch (ADR-032) behind a feature flag (ADR-018); AI follows rate limits (ADR-016) and the AI execution spine (ADR-043).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-018-feature-flags.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-041-judgment-confirmation-completion-policy.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>.claude/constraints/ai.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the references and design sections 9.0 and 9.0a; confirm 115 and 401 are merged.</step>
+    <step order="2">Write the contract and the ConfidenceBand enum without a Green member.</step>
+    <step order="3">Write the gate rules (feed and email at most yellow; AI-only yellow at the high threshold else red).</step>
+    <step order="4">Write the cross-channel deduper (right + Action code + office date) merging sources into one candidate.</step>
+    <step order="5">Write the dispositions (confirm via the 402 executor, correct storing the original, reassign, dismiss).</step>
+    <step order="6">Register in RulesModule.Intake.cs only; write the tests.</step>
+    <step order="7">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="8">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the payload exceeds the sprk_event column limits, STOP and escalate.</trigger>
+    <trigger>If the design requires green in R1, STOP and escalate (it must not).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>sprk_event and the 402 executor, both reused.</existing>
+    <extension>Yes. Candidates are an event type, not a new table.</extension>
+    <cost-of-doing-nothing>Each channel invents its own review flow (FR-28).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Gate/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Intake.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Intake/Gate/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A feed candidate and an email candidate for the same right, code and date merge into one candidate that cites both sources.</criterion>
+    <criterion testable="true">No band value Green exists: compile-time enum, with a test that reflects over it.</criterion>
+    <criterion testable="true">Confirm executes the plan once, and a double confirm creates nothing new.</criterion>
+    <criterion testable="true">Correct stores the original and the correction.</criterion>
+    <criterion testable="true">Dismiss creates no Tasks.</criterion>
+    <criterion testable="true">Negative: a caller who cannot read the matched right cannot see the candidate.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 500. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

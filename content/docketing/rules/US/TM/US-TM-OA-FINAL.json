@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-OA-FINAL",
+  "version": 1,
+  "title": "US trademark final Office action (Section 1 or 44 application): response or appeal block",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rule 607 (notice of appeal, 6 months), corrected to the regime for final actions issued on or after 2022-12-03: the response (request for reconsideration) and the notice of appeal to the TTAB are due within 3 months, extendable once by 3 months on request and fee (37 CFR 2.62(a), 2.63(b), 2.142(a)). A request for reconsideration does not stay the time to appeal (TMEP 715.03): the RESPONSE group closes on a response only after a person confirms it (G207-02). Periods come from parameters/US-TM.json.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [607],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-01", "G207-02", "MS-15"],
+  "effective": { "from": "2022-12-03" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.OA.FINAL.ISSUED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["US-TM-APP", "US-TM-DIV", "XX-TM-TRANS"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-OA-FINAL",
+  "members": [
+    {
+      "key": "response",
+      "taskType": "TM.RESP.OA.FINAL",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "param": "US.TM.OA.RESPONSE_PERIOD" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "extended"
+    },
+    {
+      "key": "extended",
+      "taskType": "TM.RESP.OA.FINAL",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "param": "US.TM.OA.EXTENDED_RESPONSE_PERIOD" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "RESPONSE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        { "actionTypeCode": "US.TM.APPEAL.NOTICE.FILED", "closeOutcome": "Completed", "target": "allOpen" },
+        { "actionTypeCode": "US.TM.OA.RESPONSE.FILED", "closeOutcome": "Completed", "target": "allOpen" },
+        { "actionTypeCode": "US.TM.OA.EXTENSION.FILED", "closeOutcome": "Extended", "target": "earliestOpen" }
+      ],
+      "inferred": true
+    }
+  ],
+  "blockClosingActions": [{ "actionTypeCode": "US.TM.ABANDONED.NOTICE", "closeOutcome": "NotApplicable" }],
+  "sources": [
+    { "authorityCode": "37CFR2.62", "part": "offset", "member": "response", "locator": "37 CFR 2.62(a)(1)" },
+    { "authorityCode": "37CFR2.62", "part": "extension", "member": "extended", "locator": "37 CFR 2.62(a)(2)" },
+    { "authorityCode": "37CFR2.63", "part": "general", "locator": "37 CFR 2.63(b)" },
+    { "authorityCode": "37CFR2.142", "part": "offset", "locator": "37 CFR 2.142(a)" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-715.03", "part": "general", "locator": "TMEP 714, 715.03" }
+  ]
+}

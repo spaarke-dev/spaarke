@@ -56,6 +56,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Services.Ai; // PromptInputSection — the single-source `## Input` producer (ADR-043 / E-12)
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Narrators;
 
@@ -79,6 +80,7 @@ namespace Sprk.Bff.Api.Services.Ai.Narrators;
 /// <see cref="NarrateAsync"/>; existing callers and behavior are unchanged.
 /// </para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): runs inside the request; no fan-out, no timer.
 public class DailyBriefingNarrator : ICodedWorkflow
 {
     private const string TldrActionCode = "BRIEF-NARRATE-TLDR";

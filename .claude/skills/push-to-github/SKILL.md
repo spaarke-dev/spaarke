@@ -435,9 +435,6 @@ IF no PR exists:
 #### Create New PR: Using GitHub CLI (Preferred)
 
 ```powershell
-# Check if gh is available
-gh --version
-
 # Create PR interactively
 gh pr create --title "{commit message}" --body "{PR body}"
 

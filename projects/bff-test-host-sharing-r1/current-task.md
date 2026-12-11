@@ -23,12 +23,11 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 tasks 001–007 ✅. Task 008: **PR #4034 OPEN** (https://github.com/spaarke-dev/spaarke/pull/4034), bound to this session, NOT to be merged
-without owner OK. Head d15d605808 (master merged at e5ebecc324).
-- Review: opus adversarial → fix round 1 (410259465e) → sonnet scoped re-check → one more F1 fixed (5fd876846f). Nightly job runs both Pester files.
-- Master drift caught by the ratchet: RouteCallBudgetTests (bff-performance-r1 task 021) → baseline entry (owner task 034) + host-budget row 2.
-- Local: build 0/0; controls 29/29; full ArchTests 3253/3253 (pre-master-merge); guards 105/105 after merge; Pester 5.7.1 30/30.
-NEXT: read PR #4034 CI shard verdicts AND job annotations (Tier 2 advisory can hide failures) → if green mark 008 ✅ (POML + TASK-INDEX),
-drift check (-Project bff-test-host-sharing-r1), /devops-project-sync. After owner merges #4034: task 010 pilot (OWNER REVIEW GATE).
-Task 060 not before 2026-12-16.
+## Parallel Execution / active step (checkpoint 2026-12-10, Phase 1 tasks 011–014 done)
+Done: Phase 0 #4034; pilot 010 #4041; 013 #4092 (9e61cabcb1); 014 #4093 (592c1adb72); 012 #4094 (1be9e35eb9); 011 #4095 (91a29d2b33).
+All merged on the owner's 'Yes, merge them' (2026-12-10). Phase 1 totals for 011–014: hosts 188 -> 33, same tests, leak checks IDENTICAL.
+Owner decision 2026-12-10: optional override slots allowed (conversion-procedure §2, decisions.md); reference OfficeVersionSaveOptionalSwapsHost.
+Follow-ups recorded: task 032 owns the OfficeAttachmentSaveNamingTests identity-route ratchet entry (convert, remove, budget 2 -> 1);
+task 023 must reset the virtual EmailFiling property (added by #3987) on the base Office factories.
+Next: the next 🔲 in TASK-INDEX (Phase 1 close-out / host-budget rows from notes/host-budget/010–014.md), task 060 not before 2026-12-16.
+

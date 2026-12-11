@@ -5,6 +5,7 @@ using FluentAssertions;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -28,7 +29,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeVersionSaveAiRefreshPayloadTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeVersionSaveAiRefreshPayloadTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string DocumentDrive = "b!doc-drive";
 
     // FR-02 (task 014): REAL minimal .docx bytes, not a bare PK signature. Once the save path stamps the
@@ -53,11 +62,10 @@ public class OfficeVersionSaveAiRefreshPayloadTests
     [Fact]
     public async Task VersionSave_StampsItsOwnJobId_OnTheFinalizationPayload()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, DraftB));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -73,10 +81,9 @@ public class OfficeVersionSaveAiRefreshPayloadTests
     [Fact]
     public async Task SuccessiveVersionSaves_EachStampTheirOwnJobId()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument(DocumentDrive, "Brief.docx", Original);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
 
         var first = await client.PostAsJsonAsync(
@@ -98,10 +105,9 @@ public class OfficeVersionSaveAiRefreshPayloadTests
     [Fact]
     public async Task FirstDocumentSave_CarriesNoVersionSaveJobId()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Fresh.docx", Original));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -113,10 +119,9 @@ public class OfficeVersionSaveAiRefreshPayloadTests
     [Fact]
     public async Task EmailSave_CarriesNoVersionSaveJobId()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
         {
             ContentType = SaveContentType.Email,
             TargetEntity = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() },

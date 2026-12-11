@@ -1,0 +1,809 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
+using NodaTime;
+using NodaTime.Text;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Store;
+
+namespace Sprk.Bff.Api.Services.Rules.Evaluation;
+
+/// <summary>
+/// The payload of one <see cref="EvaluateActionJobHandler"/> job: ids, and two short tokens. Nothing else travels in the queue (ADR-004,
+/// ADR-015, the project's job-payload rule): the Action's type and date are read from its <c>sprk_event</c> row, the facts from the fact
+/// resolver, the rules from the applied release.
+/// </summary>
+/// <param name="ActionEventId">The source Action's <c>sprk_event</c> row.</param>
+/// <param name="RightId">The right the Action is about.</param>
+/// <param name="FamilyId">The family the Action names, when it names one (a right outside it is not found, never widened).</param>
+/// <param name="PassKey">What distinguishes this evaluation of the Action from another of the same Action (a recalculation id, a docket-build id); 1 to 48 of letters, digits and <c>_ . : -</c>. Null: <see cref="EvaluateActionJobHandler.DefaultPassKey"/>.</param>
+/// <param name="AsOfDate">The run's as-of date, <c>yyyy-MM-dd</c> (a docket build evaluates as of its cutover). Null: the UTC date the first delivery ran.</param>
+public sealed record EvaluateActionPayload(Guid ActionEventId, Guid RightId, Guid? FamilyId = null, string? PassKey = null, string? AsOfDate = null);
+
+/// <summary>Event ids of <see cref="EvaluateActionJobHandler"/> and <see cref="RunRecorder"/> (the rules evaluation range is 50500-50519).</summary>
+public static class RulesEvaluationEvents
+{
+    /// <summary>Information: a run finished (its status, release and plan hash).</summary>
+    public static readonly EventId RunFinished = new(50500, nameof(RunFinished));
+
+    /// <summary>Information: the run was already complete; nothing was done.</summary>
+    public static readonly EventId RunAlreadyDone = new(50501, nameof(RunAlreadyDone));
+
+    /// <summary>Warning: a delivery did not finish and will be retried (the code says why).</summary>
+    public static readonly EventId RunRetry = new(50502, nameof(RunRetry));
+
+    /// <summary>Error: the run failed and no retry will be made (the code says why).</summary>
+    public static readonly EventId RunFailed = new(50503, nameof(RunFailed));
+
+    /// <summary>Error: the payload is unreadable or the Action no longer exists; no run was written.</summary>
+    public static readonly EventId RunSkipped = new(50504, nameof(RunSkipped));
+
+    /// <summary>Warning: no owner could be resolved for the run, so it was not created.</summary>
+    public static readonly EventId RunOwnerRefused = new(50505, nameof(RunOwnerRefused));
+
+    /// <summary>Information: a retried run evaluated to a different plan than an earlier delivery stored.</summary>
+    public static readonly EventId PlanChangedOnRetry = new(50506, nameof(PlanChangedOnRetry));
+
+    /// <summary>Information: another delivery already took the run past this write; nothing was written and nothing is redone.</summary>
+    public static readonly EventId RunSuperseded = new(50507, nameof(RunSuperseded));
+
+    /// <summary>Error: the run row was not written by this application alone, or disagrees with the job; the run is refused (uac-r2 access review F1).</summary>
+    public static readonly EventId RunRefused = new(50508, nameof(RunRefused));
+
+    /// <summary>Warning: a redelivery found no run row (it was deleted, or never created) and created it anew.</summary>
+    public static readonly EventId RunRecreated = new(50509, nameof(RunRecreated));
+
+    /// <summary>Information: a redelivery executes the plan an earlier delivery began executing (it is not evaluated again).</summary>
+    public static readonly EventId PlanResumed = new(50510, nameof(PlanResumed));
+}
+
+/// <summary>
+/// <c>rules.evaluate</c> (spaarke-rules-engine-r1 task 401, FR-17): the ADR-004 <see cref="IJobHandler"/> that evaluates one Action of
+/// one right with the applied release and records the run. Facts (task 400), the compiled index (task 210), the evaluation
+/// (<see cref="Evaluator"/>, the one entry point), the run record (<see cref="RunRecorder"/>), then the plan goes to
+/// <see cref="IPlanExecutor"/> (the null executor until task 402).
+/// </summary>
+/// <remarks>
+/// <para><b>Once per run.</b> The run's id is deterministic (<see cref="RunRecorder.RunIdFor"/>), so a retry, a duplicate delivery and a
+/// re-drive find the same row and never make a second. A Completed run is left as it is (no second evaluation, no second hand-off); a row
+/// left InProgress or Failed is taken up again with the as-of date and instant its first delivery stored, so the retry evaluates what the
+/// first delivery would have. The effects of the plan are the executor's to make once (task 402's atomic claims, keyed on the plan's
+/// intent ids); this job never relies on the run record for that.</para>
+/// <para><b>One plan per run once execution began.</b> Before the executor is called, the run row is written with the plan, its hash, the
+/// release, the settings version and the marker <see cref="ExecutionStarted"/> (<see cref="RunRecorder.NoteExecutionStartedAsync"/>). A
+/// later delivery of a run whose earlier delivery began executing (the marker, or any stored execution result) does not evaluate again: it
+/// hands the stored plan to the executor with the original release and settings version, so the claims an earlier delivery made are found,
+/// not duplicated under a new release's intent ids. A plan that would not fit the row is not executed (<see cref="PlanTooLargeCode"/>), and
+/// a run that began executing whose stored plan is gone or does not match its hash fails closed (<see cref="PlanLostCode"/>); neither is
+/// retried. A run whose earlier deliveries never reached execution is evaluated again on the release applied now.</para>
+/// <para><b>Outcomes.</b> Success: a run finished as Completed or CompletedWithDiagnostics (missing facts, a conflict, a content defect, a
+/// right whose facts cannot be read: all are diagnostics, stored, never an exception), or an already complete run. Failure (redelivered
+/// 1/2/4/8 minutes, five deliveries, <see cref="JobContract.MaxDeliveryCount"/>, then dead-lettered): no release applied or readable yet,
+/// an owner not resolved, a fault of Dataverse or the facts source, an executor that failed. Poisoned: an unreadable payload, an Action
+/// that does not exist or has no type or date, an evaluator fault (a retry cannot change it), a fact source of an unsupported contract
+/// version, or a fact resolver that cannot be built here. Nothing escapes except cancellation. Faults are logged by exception type and
+/// stable code, never the message (it can carry content).</para>
+/// <para><b>Identity.</b> Background: the facts are read as <see cref="FactCaller.ForBackgroundRun"/> (the BFF managed identity; a
+/// walled right is readable and its result goes only into this run's own row, owned over the Action) and the rows are written app-only
+/// (uac-r2 engine identity conditions). No person is recorded. The Action's declared facts (<c>action.receivedDate</c>, a family's member
+/// list) and the right's open blocks are not supplied yet: a rule that reads one reports it missing (never defaulted), and the remedy
+/// and close rules wait for task 403's open-block reader.</para>
+/// <para><b>The job is trusted, the row is not (uac-r2 access review F1).</b> The run id, Action, right and pass key come from the payload, and
+/// so does the as-of when it names one; a stored run is used only when this application alone wrote it and it agrees with the payload
+/// (<see cref="RunRecorder.Verify"/>). A run row a person created or changed is written Failed <see cref="RunRecorder.TamperedCode"/> and the
+/// delivery is Poisoned: it is never completed and never taken up again. A genuine run whose as-of differs from the payload's is left as it
+/// is and the delivery is Poisoned (<see cref="RunRecorder.PayloadConflictCode"/>). A run row deleted between deliveries is created anew by
+/// the next one (logged, 50509); one deleted during a delivery is a fault of that delivery and its plan is not executed.</para>
+/// <para><b>Dependencies are resolved when a job runs, not when the handler is built.</b> <c>ServiceBusJobProcessor</c> builds every
+/// registered <see cref="IJobHandler"/> for every message of every job type. A handler that took the store, the file service and the
+/// fact selector in its constructor would add them to every job's scope, and the selector refuses to be built outside Development and
+/// Testing while the IP fact source (IP task 061) is not wired (<c>FactResolverSelector</c>): that would dead-letter every job of the BFF,
+/// not only this one. So the constructor takes only the service provider, the clock and the logger.</para>
+/// <para>Placement (ADR-004, ADR-052): a queue consumer on the main queue, no workload of its own. §11: no existing handler evaluates
+/// an Action; without it Actions are never evaluated (FR-17).</para>
+/// </remarks>
+public sealed partial class EvaluateActionJobHandler : IJobHandler
+{
+    /// <summary>The job type.</summary>
+    public const string JobTypeName = "rules.evaluate";
+
+    /// <summary>The pass key of a payload that names none.</summary>
+    public const string DefaultPassKey = "evaluate";
+
+    /// <summary>The tenant key of the compiled index: one BFF serves one Dataverse environment, so one key names its one index.</summary>
+    public const string TenantKey = "environment";
+
+    /// <summary>
+    /// The settings version a run records until task 418's settings service supplies one. A run records <c>none</c> and the index is built
+    /// under it; when 418 lands it replaces this in <see cref="SettingsVersionOf"/>.
+    /// </summary>
+    public const string UnversionedSettings = "none";
+
+    private const int PassKeyMaxLength = 48;
+
+    private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
+    private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
+
+    private readonly IServiceProvider _services;
+    private readonly TimeProvider _time;
+    private readonly ILogger<EvaluateActionJobHandler> _logger;
+
+    /// <summary>Creates the handler (see the remarks: only the cheap, always-buildable dependencies).</summary>
+    public EvaluateActionJobHandler(IServiceProvider services, TimeProvider time, ILogger<EvaluateActionJobHandler> logger)
+    {
+        _services = services ?? throw new ArgumentNullException(nameof(services));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <inheritdoc />
+    public string JobType => JobTypeName;
+
+    /// <summary>The job for <paramref name="payload"/>: keyed on the run, carrying the producer's correlation id, five attempts.</summary>
+    public static JobContract CreateJob(EvaluateActionPayload payload, string correlationId)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, payload.PassKey ?? DefaultPassKey);
+        return new JobContract
+        {
+            JobId = Guid.NewGuid(),
+            JobType = JobTypeName,
+            SubjectId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
+            CorrelationId = correlationId,
+            IdempotencyKey = RunRecorder.KeyFor(runId),
+            Attempt = 1,
+            MaxAttempts = JobContract.MaxDeliveryCount,
+            CreatedAt = DateTimeOffset.UtcNow,
+            Payload = JsonSerializer.SerializeToDocument(payload, PayloadOptions),
+        };
+    }
+
+    /// <inheritdoc />
+    public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        var stopwatch = Stopwatch.StartNew();
+
+        if (!TryReadPayload(job, out var payload, out var passKey, out var asOfDate))
+        {
+            _logger.LogError(RulesEvaluationEvents.RunSkipped,
+                "[RULES-EVAL] job {JobId} has an unreadable payload; it is poisoned (a retry cannot fix it).", job.JobId);
+            return JobOutcome.Poisoned(job.JobId, JobType, "rules.payload.invalid", job.Attempt, stopwatch.Elapsed);
+        }
+
+        var runId = RunRecorder.RunIdFor(payload.ActionEventId, payload.RightId, passKey);
+        var scope = new RunScope();
+        try
+        {
+            return await RunAsync(job, payload, passKey, asOfDate, runId, scope, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (RulesRunRefusedException refused)
+        {
+            return await RefusedAsync(job, payload, passKey, asOfDate, refused, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsCancellationOf(ex, ct))
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Nothing else escapes (a store or Dataverse fault, an unresolvable service, an HTTP timeout whose own token was not the job's).
+            // The type is logged, never the message (it can name a column value or a fact). Once the run row exists it is not left open: the
+            // fault ends this delivery as a retryable failure, and the final delivery writes the run Failed (best effort: FailAsync never
+            // throws for a failed write; a row found not trusted while writing the failure is refused as tampered).
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId} (job {JobId}) faulted ({ExceptionType}); the delivery will be retried.", runId, job.JobId, ex.GetType().Name);
+            try
+            {
+                return scope is { Recorder: { } recorder, State: { } state }
+                    ? await FailAsync(job, recorder, state, "rules.run.fault", retryable: true, stopwatch, ct).ConfigureAwait(false)
+                    : JobOutcome.Failure(job.JobId, JobType, "rules.run.fault", job.Attempt, stopwatch.Elapsed);
+            }
+            catch (RulesRunRefusedException refused)
+            {
+                return await RefusedAsync(job, payload, passKey, asOfDate, refused, stopwatch, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The run row is refused (uac-r2 access review F1). When it is to be marked, it is written Failed <see cref="RunRecorder.TamperedCode"/>
+    /// with a state built from the payload, never the stored one, and the delivery is Poisoned (no retry changes who wrote the row). When the
+    /// mark cannot be written the delivery fails retryably, so the next one finds the row and marks it. Never throws except for cancellation.
+    /// </summary>
+    private async Task<JobOutcome> RefusedAsync(
+        JobContract job, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, RulesRunRefusedException refused, Stopwatch stopwatch, CancellationToken ct)
+    {
+        _logger.LogError(RulesEvaluationEvents.RunRefused,
+            "[RULES-EVAL] run {RunId} (job {JobId}) refused ({Code}, {Reason}); it is not taken up or completed.", refused.RunId, job.JobId, refused.Code, refused.Reason);
+        if (refused.MarkFailed)
+        {
+            try
+            {
+                var recorder = _services.GetRequiredService<RunRecorder>();
+                await recorder.MarkTamperedAsync(SeedOf(payload, passKey, asOfDate, refused.RunId), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (!IsCancellationOf(ex, ct))
+            {
+                _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                    "[RULES-EVAL] run {RunId}: the refusal ({Code}) could not be written ({ExceptionType}); the delivery will be retried.", refused.RunId, refused.Code, ex.GetType().Name);
+                return JobOutcome.Failure(job.JobId, JobType, refused.Code, job.Attempt, stopwatch.Elapsed);
+            }
+        }
+
+        return JobOutcome.Poisoned(job.JobId, JobType, refused.Code, job.Attempt, stopwatch.Elapsed);
+    }
+
+    /// <summary>The run's identity as the payload names it (and its as-of when the payload names one): what a refused row is written with.</summary>
+    private static RulesRunState SeedOf(EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId) => new()
+    {
+        RunId = runId,
+        ActionEventId = payload.ActionEventId,
+        RightId = payload.RightId,
+        FamilyId = payload.FamilyId,
+        PassKey = passKey,
+        AsOf = asOfDate is { } date ? RulesRunState.FormatDate(date) : null,
+    };
+
+    /// <summary>What a delivery has built so far, so a fault anywhere after the run row exists can still be written on it.</summary>
+    private sealed class RunScope
+    {
+        public RunRecorder? Recorder { get; set; }
+
+        public RulesRunState? State { get; set; }
+    }
+
+    /// <summary>True only when the JOB's own token was cancelled (the host is stopping): any other cancellation (an HTTP timeout) is a fault of that call.</summary>
+    private static bool IsCancellationOf(Exception ex, CancellationToken ct) => ex is OperationCanceledException && ct.IsCancellationRequested;
+
+    private async Task<JobOutcome> RunAsync(
+        JobContract job, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, RunScope scope, Stopwatch stopwatch, CancellationToken ct)
+    {
+        var recorder = _services.GetRequiredService<RunRecorder>();
+        var entities = _services.GetRequiredService<IGenericEntityService>();
+
+        // 1. The Action (type code and base date). One that is gone cannot be evaluated and no retry brings it back.
+        var action = await ReadActionAsync(entities, payload.ActionEventId, ct).ConfigureAwait(false);
+        if (action is null)
+        {
+            return await ActionGoneAsync(job, recorder, payload, passKey, asOfDate, runId, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // 2. The run: found, or created and owned over the Action. The as-of and the instant are fixed by the first delivery.
+        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        var seed = new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = payload.ActionEventId,
+            RightId = payload.RightId,
+            FamilyId = payload.FamilyId,
+            PassKey = passKey,
+            ActionTypeCode = action.TypeCode,
+            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
+            EvaluatedAt = RulesRunState.FormatInstant(instant),
+        };
+
+        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        RunStart start;
+        try
+        {
+            // The stored run is taken up only when this application wrote it and it is the payload's run (RulesRunRefusedException otherwise).
+            start = await recorder.StartAsync(seed, correlationId, asOfFromJob: asOfDate is not null, ct).ConfigureAwait(false);
+        }
+        catch (RulesRunOwnerRefusedException refused)
+        {
+            // No row exists to write the failure on: the run id is the discoverable state.
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId} (job {JobId}) has no owner ({ReasonCode}); the delivery will be retried.", runId, job.JobId, refused.RefusalCode);
+            return JobOutcome.Failure(job.JobId, JobType, "rules.run.owner_refused", job.Attempt, stopwatch.Elapsed);
+        }
+
+        if (start.Created && job.DeliveryCount > 1)
+        {
+            // A redelivery with no row: deleted since an earlier delivery, or never created by it. The run is evaluated anew, never passed.
+            _logger.LogWarning(RulesEvaluationEvents.RunRecreated,
+                "[RULES-EVAL] run {RunId} (job {JobId}, delivery {DeliveryCount}) had no row; it was created anew.", runId, job.JobId, job.DeliveryCount);
+        }
+
+        if (start.PriorStatus is RulesRunStatus.Completed or RulesRunStatus.CompletedWithDiagnostics)
+        {
+            _logger.LogInformation(RulesEvaluationEvents.RunAlreadyDone,
+                "[RULES-EVAL] job {JobId}: run {RunId} was already complete ({Status}); nothing was done.", job.JobId, runId, start.PriorStatus);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
+        var state = start.State;
+        scope.Recorder = recorder;
+        scope.State = state;
+
+        // An earlier delivery began executing its plan: its effects may exist, so this delivery executes that plan and no other (never
+        // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
+        if (ExecutionBegan(state))
+        {
+            return await ResumeStoredPlanAsync(job, recorder, state, payload, correlationId, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        var earlierPlanHash = state.PlanHash;
+        state.ResetForAttempt();
+        state.ActionTypeCode = action.TypeCode;
+        if (string.IsNullOrWhiteSpace(action.TypeCode) || action.BaseDate is not { } baseDate)
+        {
+            return await FailAsync(job, recorder, state, "rules.action.incomplete", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // The payload's as-of when it names one (StartAsync refused a run that holds another); else the first delivery's, from a verified row.
+        var asOf = asOfDate ?? LocalDatePattern.Iso.Parse(state.AsOf!).Value;
+        var evaluatedAt = InstantPattern.ExtendedIso.Parse(state.EvaluatedAt!).Value;
+
+        // 3. The facts. Resolved when the job runs (see the remarks); a resolver that cannot be built here is a configuration fault.
+        IFactResolver resolver;
+        try
+        {
+            resolver = _services.GetRequiredService<IFactResolver>();
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId}: the fact resolver cannot be built here ({ExceptionType}).", runId, ex.GetType().Name);
+            return await FailAsync(job, recorder, state, "rules.facts.not_configured", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // The development-only synthetic portfolio (Rules:Facts:SyntheticPortfolio): every run it answers says so, first and as a review
+        // item, so the output is never taken for real data (the diagnostics cap and the size trim keep review items first, in order). Set
+        // before the read, so a run that fails reading the portfolio says which source failed.
+        var syntheticSource = resolver is FactResolverSelector { Source: FactSource.Synthetic };
+        if (syntheticSource)
+        {
+            state.Diagnostics = [RunDiagnostics.SyntheticFacts()];
+        }
+
+        FactResolution facts;
+        try
+        {
+            facts = await resolver.ResolveAsync(new FactRequest
+            {
+                RightId = payload.RightId,
+                AsOf = evaluatedAt,
+                Caller = FactCaller.ForBackgroundRun(),
+                FamilyId = payload.FamilyId,
+                ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture),
+            }, ct).ConfigureAwait(false);
+        }
+        catch (FactContractVersionException)
+        {
+            return await FailAsync(job, recorder, state, "rules.facts.contract_version", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId}: the facts read faulted ({ExceptionType}).", runId, ex.GetType().Name);
+            return await FailAsync(job, recorder, state, "rules.facts.fault", retryable: true, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        var synthetic = syntheticSource || facts.Snapshot?.Source == FactSource.Synthetic;
+        if (facts.Snapshot is null)
+        {
+            // Not found and not readable are one answer (no existence signal): the run says its facts were unavailable and decides nothing.
+            state.Diagnostics = synthetic
+                ? [RunDiagnostics.SyntheticFacts(), RunDiagnostics.FactsUnavailable()]
+                : [RunDiagnostics.FactsUnavailable()];
+            state.Status = RulesRunStatus.CompletedWithDiagnostics;
+            if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
+            {
+                _logger.LogInformation(RulesEvaluationEvents.RunFinished,
+                    "[RULES-EVAL] run {RunId} finished {Status}: the facts of right {RightId} were unavailable.", runId, state.Status, payload.RightId);
+            }
+
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
+        var snapshot = facts.Snapshot;
+        state.FactSource = snapshot.Source.ToString();
+        state.FactContractVersion = snapshot.ContractVersion;
+        state.UnknownFacts = snapshot.UnknownFacts.ToList() is { Count: > 0 } unknown ? unknown : null;
+        if (synthetic)
+        {
+            // Stored on a later failure of this delivery too: a run that failed after reading synthetic facts still read them.
+            state.Diagnostics = [RunDiagnostics.SyntheticFacts()];
+        }
+
+        // 4. The compiled index of the applied release.
+        var settingsVersion = SettingsVersionOf();
+        state.SettingsVersion = settingsVersion;
+        var store = _services.GetRequiredService<RuleStore>();
+        var load = await store.LoadCurrentAsync(TenantKey, settingsVersion, ct).ConfigureAwait(false);
+        if (load.State != RuleStoreLoadState.Loaded || load.Index is not { } index)
+        {
+            var code = load.State switch
+            {
+                RuleStoreLoadState.NoRelease => "rules.release.none",
+                RuleStoreLoadState.Pending => "rules.release.pending",
+                _ => "rules.release.unavailable",
+            };
+            return await FailAsync(job, recorder, state, code, retryable: true, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        var content = index.Content;
+        state.ReleaseId = content.ReleaseId;
+        state.ReleaseContentHash = index.Key.ContentHash;
+        state.EngineVersion = EngineVersion;
+
+        // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
+        //    blocks and derivations are not all reachable by trigger (the index's lookup is not the evaluator's input).
+        OutcomePlan plan;
+        try
+        {
+            plan = Evaluator.Evaluate(new EvaluationContext
+            {
+                Action = new EvaluationAction { ActionId = payload.ActionEventId.ToString("D", CultureInfo.InvariantCulture), TypeCode = action.TypeCode!, BaseDate = baseDate },
+                Facts = snapshot.Facts,
+                Rules = content.Rules,
+                Calendars = content.Calendars,
+                Parameters = content.Parameters,
+
+                // Without the catalog Evaluate skips the milestone overlay (a renewal filed in the same evaluation would plan from the old expiry).
+                Catalog = content.Catalog,
+                Settings = new EvaluationSettings { EngineVersion = EngineVersion, Release = content.ReleaseId },
+                AsOf = asOf,
+                CalendarKnownAt = evaluatedAt,
+                OpenBlocks = [],
+            });
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            // An evaluator that throws is an engine or content defect: the same inputs throw again, so no retry.
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId}: the evaluator faulted ({ExceptionType}).", runId, ex.GetType().Name);
+            return await FailAsync(job, recorder, state, "rules.engine.fault", retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        var canonical = PlanJson.Canonical(plan);
+        var hash = PlanJson.Hash(plan);
+        if (earlierPlanHash is { } earlier && !string.Equals(earlier, hash, StringComparison.Ordinal))
+        {
+            _logger.LogInformation(RulesEvaluationEvents.PlanChangedOnRetry,
+                "[RULES-EVAL] run {RunId}: this delivery's plan differs from the one an earlier delivery stored ({Earlier} then {Current}).", runId, earlier, hash);
+        }
+
+        var diagnostics = RunDiagnostics.From(plan);
+        if (synthetic)
+        {
+            diagnostics = [RunDiagnostics.SyntheticFacts(), .. diagnostics];
+        }
+        state.PlanHash = hash;
+        state.PlanStored = true;
+        using (var planDocument = JsonDocument.Parse(canonical))
+        {
+            state.Plan = planDocument.RootElement.Clone();
+        }
+
+        // The status is decided on every diagnostic; what is stored is capped review-first, so the cap never drops a review item for a note.
+        state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
+        state.DiagnosticsTruncated = truncated;
+        var status = RunDiagnostics.StatusOf(diagnostics);
+
+        // 6. Hand the plan on. A plan with no intent has nothing to execute.
+        if (plan.Intents.Count == 0)
+        {
+            state.Execution = new RunExecution(NothingToExecute);
+        }
+        else if (await ExecuteAsync(job, recorder, state, payload, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        {
+            return ended;
+        }
+
+        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>True when an earlier delivery of the run began executing its plan: the marker, or any stored execution result but "nothing to execute".</summary>
+    private static bool ExecutionBegan(RulesRunState state) =>
+        state.Execution is { State: var executionState } && !string.Equals(executionState, NothingToExecute, StringComparison.Ordinal);
+
+    /// <summary>
+    /// A redelivery of a run whose earlier delivery began executing: the stored plan goes to the executor again with the release and settings
+    /// version it was evaluated under (the executor finds the claims already made). Nothing is read or evaluated again. A stored plan that is
+    /// missing, unreadable or not the one its hash names fails the run closed, never retried (<see cref="PlanLostCode"/>): executing another
+    /// plan would duplicate or contradict the effects already written.
+    /// </summary>
+    private async Task<JobOutcome> ResumeStoredPlanAsync(
+        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, string correlationId, Stopwatch stopwatch, CancellationToken ct)
+    {
+        state.ErrorCode = null;
+        if (StoredPlanOf(state) is not { } plan || state.ReleaseId is not { } releaseId || state.SettingsVersion is not { } settingsVersion)
+        {
+            // The stored execution state stays as it is, so a re-drive of this run fails the same way and never evaluates again.
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId} (job {JobId}): an earlier delivery began executing and its plan is not on the run ({Code}); it is not evaluated again.",
+                state.RunId, job.JobId, PlanLostCode);
+            return await FailAsync(job, recorder, state, PlanLostCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation(RulesEvaluationEvents.PlanResumed,
+            "[RULES-EVAL] run {RunId} (job {JobId}, delivery {DeliveryCount}) executes the stored plan {PlanHash} of release {ReleaseId}.",
+            state.RunId, job.JobId, job.DeliveryCount, state.PlanHash, releaseId);
+
+        // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
+        var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
+        if (await ExecuteAsync(job, recorder, state, payload, plan, releaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        {
+            return ended;
+        }
+
+        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The plan stored on the run when it is there, reads as a plan and hashes to the stored <see cref="RulesRunState.PlanHash"/>; otherwise null.</summary>
+    private static OutcomePlan? StoredPlanOf(RulesRunState state)
+    {
+        if (!state.PlanStored || state.Plan is not { } stored || state.PlanHash is not { } storedHash
+            || !PlanJson.TryParse(stored.GetRawText(), out var plan, out _) || plan is null)
+        {
+            return null;
+        }
+
+        return string.Equals(PlanJson.Hash(plan), storedHash, StringComparison.Ordinal) ? plan : null;
+    }
+
+    /// <summary>
+    /// Records that execution begins, with the plan, then hands the plan to the executor. Null when the executor applied (or held) the plan and
+    /// the run is to be completed; otherwise the delivery's outcome. A plan that would not fit the run row is not executed
+    /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
+    /// </summary>
+    private async Task<JobOutcome?> ExecuteAsync(
+        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, OutcomePlan plan, string releaseId, string settingsVersion,
+        string correlationId, Stopwatch stopwatch, CancellationToken ct)
+    {
+        var runId = state.RunId;
+        state.Execution = new RunExecution(ExecutionStarted);
+
+        // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed.
+        _ = state.Serialize();
+        if (!state.PlanStored)
+        {
+            state.Execution = null;
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId} (job {JobId}): the plan does not fit the run record ({Code}); it is not executed.", runId, job.JobId, PlanTooLargeCode);
+            return await FailAsync(job, recorder, state, PlanTooLargeCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // Written before any effect. The write is guarded: a row that is gone is a fault of this delivery (the next one creates it anew), one a
+        // person created or changed is refused, and a run another delivery completed or failed is not executed by this one.
+        if (await recorder.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+        {
+            _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                "[RULES-EVAL] run {RunId} is no longer open (another delivery completed or failed it); this one does not execute.", runId);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
+        var executor = _services.GetRequiredService<IPlanExecutor>();
+        PlanExecutionResult result;
+        try
+        {
+            result = await executor.ExecuteAsync(new PlanExecutionRequest(
+                runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId}: the executor faulted ({ExceptionType}).", runId, ex.GetType().Name);
+            result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
+        }
+
+        state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents); // task 402: the partial state
+        return result.State == PlanExecutionState.Failed
+            ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>Writes the run's terminal status (the plan's) and ends the delivery as a success.</summary>
+    private async Task<JobOutcome> CompleteAsync(JobContract job, RunRecorder recorder, RulesRunState state, RulesRunStatus status, Stopwatch stopwatch, CancellationToken ct)
+    {
+        state.Status = status;
+        state.ErrorCode = null;
+        if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
+        {
+            _logger.LogInformation(RulesEvaluationEvents.RunFinished,
+                "[RULES-EVAL] run {RunId} finished {Status} (release {ReleaseId}, plan {PlanHash}).", state.RunId, state.Status, state.ReleaseId, state.PlanHash);
+        }
+
+        return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+    }
+
+    /// <summary>
+    /// Ends a delivery that did not finish. A retryable failure that is not the final delivery leaves the run InProgress with the code and
+    /// the state so far (the next delivery takes it up); a final delivery, or a failure no retry can fix, writes the run Failed. Never throws
+    /// for a failed write: the outcome still says what happened.
+    /// </summary>
+    private async Task<JobOutcome> FailAsync(
+        JobContract job, RunRecorder recorder, RulesRunState state, string code, bool retryable, Stopwatch stopwatch, CancellationToken ct)
+    {
+        var terminal = !retryable || job.IsFinalDelivery;
+        try
+        {
+            var written = terminal
+                ? await FinishFailedAsync(recorder, state, code, ct).ConfigureAwait(false)
+                : await recorder.NoteAttemptFailureAsync(state, code, ct).ConfigureAwait(false);
+            if (written == RunWriteOutcome.Superseded)
+            {
+                // Another delivery completed the run while this one failed: the run is done, so this delivery is too (never retried, never dead-lettered).
+                _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                    "[RULES-EVAL] run {RunId}: the failure ({Code}) was not written; another delivery already completed the run.", state.RunId, code);
+                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+            }
+        }
+        catch (Exception ex) when (ex is not RulesRunRefusedException && !IsCancellationOf(ex, ct))
+        {
+            // A row found not trusted is not a failed write: RulesRunRefusedException goes to the caller, which refuses the run.
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId}: the failure ({Code}) could not be written ({ExceptionType}).", state.RunId, code, ex.GetType().Name);
+            return JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
+        }
+
+        if (terminal)
+        {
+            _logger.LogError(RulesEvaluationEvents.RunFailed, "[RULES-EVAL] run {RunId} failed ({Code}); no retry will be made.", state.RunId, code);
+        }
+        else
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry, "[RULES-EVAL] run {RunId} did not finish ({Code}); the delivery will be retried.", state.RunId, code);
+        }
+
+        return retryable
+            ? JobOutcome.Failure(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed)
+            : JobOutcome.Poisoned(job.JobId, JobType, code, job.Attempt, stopwatch.Elapsed);
+    }
+
+    private static Task<RunWriteOutcome> FinishFailedAsync(RunRecorder recorder, RulesRunState state, string code, CancellationToken ct)
+    {
+        state.Status = RulesRunStatus.Failed;
+        state.ErrorCode = code;
+        return recorder.FinishAsync(state, ct);
+    }
+
+    /// <summary>
+    /// The Action is gone. No run row: nothing to write, the job is poisoned. A run row from an earlier delivery that is not complete is
+    /// written Failed, so it is never left open; one that is already complete is left alone and the delivery is done. A row that is not
+    /// trusted or not the payload's run is refused first (<see cref="RefusedAsync"/>).
+    /// </summary>
+    private async Task<JobOutcome> ActionGoneAsync(
+        JobContract job, RunRecorder recorder, EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, Stopwatch stopwatch, CancellationToken ct)
+    {
+        const string Code = "rules.action.not_found";
+        try
+        {
+            if (await recorder.ReadAsync(runId, ct).ConfigureAwait(false) is { } stored)
+            {
+                RunRecorder.Verify(runId, stored, SeedOf(payload, passKey, asOfDate, runId), asOfFromJob: asOfDate is not null);
+                if (RunRecorder.IsComplete(stored.Status))
+                {
+                    _logger.LogInformation(RulesEvaluationEvents.RunAlreadyDone,
+                        "[RULES-EVAL] job {JobId}: run {RunId} was already complete and Action {ActionEventId} is gone; nothing was done.", job.JobId, runId, payload.ActionEventId);
+                    return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                }
+
+                var state = stored.State ?? new RulesRunState { RunId = runId, ActionEventId = payload.ActionEventId, RightId = payload.RightId, FamilyId = payload.FamilyId, PassKey = passKey };
+                await FinishFailedAsync(recorder, state, Code, ct).ConfigureAwait(false);
+            }
+        }
+        catch (RulesRunRefusedException refused)
+        {
+            return await RefusedAsync(job, payload, passKey, asOfDate, refused, stopwatch, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            // Best effort: the delivery is poisoned either way; the run row, if any, is reported in the log.
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId}: Action {ActionEventId} is gone and the run could not be marked failed ({ExceptionType}).", runId, payload.ActionEventId, ex.GetType().Name);
+        }
+
+        _logger.LogError(RulesEvaluationEvents.RunSkipped,
+            "[RULES-EVAL] job {JobId}: Action {ActionEventId} does not exist; the run (if any) is failed.", job.JobId, payload.ActionEventId);
+        return JobOutcome.Poisoned(job.JobId, JobType, Code, job.Attempt, stopwatch.Elapsed);
+    }
+
+    /// <summary>The settings version a run evaluates under (<see cref="UnversionedSettings"/> until task 418's settings service supplies one).</summary>
+    private static string SettingsVersionOf() => UnversionedSettings;
+
+    /// <summary>The <c>Spaarke.Rules</c> assembly's informational version without its build metadata: the engine version a plan is stamped with.</summary>
+    private static string EngineVersion { get; } = EngineVersionOf(typeof(Evaluator).Assembly);
+
+    private static string EngineVersionOf(Assembly assembly)
+    {
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? assembly.GetName().Version?.ToString() ?? "0.0.0";
+        var plus = version.IndexOf('+', StringComparison.Ordinal);
+        return plus < 0 ? version : version[..plus];
+    }
+
+    /// <summary>The run's execution state when its plan has no intent.</summary>
+    internal const string NothingToExecute = "NothingToExecute";
+
+    /// <summary>The run's execution state from just before its plan goes to the executor until the executor answers: effects may exist.</summary>
+    internal const string ExecutionStarted = "Started";
+
+    /// <summary>A delivery began executing the run's plan and the plan is not on the run (dropped, unreadable, or not the hashed one): failed, never retried.</summary>
+    public const string PlanLostCode = "rules.run.plan_lost";
+
+    /// <summary>The plan does not fit the run record, so a later delivery could not find it: it is not executed and the run fails, never retried.</summary>
+    public const string PlanTooLargeCode = "rules.run.plan_too_large";
+
+    private sealed record ActionRow(string? TypeCode, LocalDate? BaseDate);
+
+    private static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
+    {
+        Entity row;
+        try
+        {
+            row = await entities.RetrieveAsync(RunRecorder.ActionEntity, actionEventId, ActionColumns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+
+        // A date-only column: its calendar date as stored, never converted through a time zone.
+        var date = row.GetAttributeValue<DateTime?>("sprk_basedate");
+        return new ActionRow(
+            row.GetAttributeValue<string>("sprk_eventtypecode")?.Trim(),
+            date is { } d ? new LocalDate(d.Year, d.Month, d.Day) : null);
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9_.:-]{1,48}$")]
+    private static partial Regex PassKeyPattern();
+
+    private static bool TryReadPayload(JobContract job, out EvaluateActionPayload payload, out string passKey, out LocalDate? asOfDate)
+    {
+        payload = null!;
+        passKey = DefaultPassKey;
+        asOfDate = null;
+        if (job.Payload is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var read = JsonSerializer.Deserialize<EvaluateActionPayload>(job.Payload.RootElement, PayloadOptions);
+            if (read is null || read.ActionEventId == Guid.Empty || read.RightId == Guid.Empty || read.FamilyId == Guid.Empty)
+            {
+                return false;
+            }
+
+            if (read.PassKey is { } key)
+            {
+                if (key.Length > PassKeyMaxLength || !PassKeyPattern().IsMatch(key))
+                {
+                    return false;
+                }
+
+                passKey = key;
+            }
+
+            if (read.AsOfDate is { } text)
+            {
+                var parsed = LocalDatePattern.Iso.Parse(text);
+                if (!parsed.Success || text.Length != 10)
+                {
+                    return false;
+                }
+
+                asOfDate = parsed.Value;
+            }
+
+            payload = read;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+}

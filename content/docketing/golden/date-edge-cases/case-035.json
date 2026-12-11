@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-035",
+  "title": "Rule version boundary: Action base date the day before and the day of a new version's effective date",
+  "category": "time-and-system",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "35"
+  },
+  "jurisdiction": "GENERIC",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Synthetic rule versions; the operatorChain given is the one the engine must end up applying.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P2M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-04-01"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z",
+    "ruleVersions": [
+      {
+        "version": "1",
+        "effectiveFrom": "2020-01-01",
+        "recordedAt": "2020-01-01T00:00:00Z",
+        "operatorChain": [
+          {
+            "op": "anchor",
+            "from": "actionBaseDate"
+          },
+          {
+            "op": "plus",
+            "period": "P3M"
+          },
+          {
+            "op": "roll",
+            "mode": "forward",
+            "calendar": "FIX-USPTO"
+          }
+        ]
+      },
+      {
+        "version": "2",
+        "effectiveFrom": "2027-04-01",
+        "recordedAt": "2027-01-15T00:00:00Z",
+        "operatorChain": [
+          {
+            "op": "anchor",
+            "from": "actionBaseDate"
+          },
+          {
+            "op": "plus",
+            "period": "P2M"
+          },
+          {
+            "op": "roll",
+            "mode": "forward",
+            "calendar": "FIX-USPTO"
+          }
+        ]
+      }
+    ],
+    "governingDate": "actionBaseDate"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-06-01",
+    "rolled": "2027-06-01",
+    "ruleVersionApplied": "2"
+  },
+  "variants": [
+    {
+      "key": "day-before",
+      "title": "Base date the day before the new version: version 1 applies",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-03-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z",
+        "ruleVersions": [
+          {
+            "version": "1",
+            "effectiveFrom": "2020-01-01",
+            "recordedAt": "2020-01-01T00:00:00Z",
+            "operatorChain": [
+              {
+                "op": "anchor",
+                "from": "actionBaseDate"
+              },
+              {
+                "op": "plus",
+                "period": "P3M"
+              },
+              {
+                "op": "roll",
+                "mode": "forward",
+                "calendar": "FIX-USPTO"
+              }
+            ]
+          },
+          {
+            "version": "2",
+            "effectiveFrom": "2027-04-01",
+            "recordedAt": "2027-01-15T00:00:00Z",
+            "operatorChain": [
+              {
+                "op": "anchor",
+                "from": "actionBaseDate"
+              },
+              {
+                "op": "plus",
+                "period": "P2M"
+              },
+              {
+                "op": "roll",
+                "mode": "forward",
+                "calendar": "FIX-USPTO"
+              }
+            ]
+          }
+        ],
+        "governingDate": "actionBaseDate"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-06-30",
+        "rolled": "2027-06-30",
+        "ruleVersionApplied": "1"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-03 (governing date selects the version); design.md section 7.1",
+      "evidence": "spec"
+    }
+  ]
+}

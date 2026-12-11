@@ -7,7 +7,11 @@
  */
 
 import type { StatusBadgeTone } from '../../StatusBadge';
-import type { ClassificationRecall, ClassificationRuleReference, ClassificationVersionState } from './classificationService';
+import type {
+  ClassificationRecall,
+  ClassificationRuleReference,
+  ClassificationVersionState,
+} from './classificationService';
 
 export interface RecallView {
   /** The badge text. */
@@ -76,7 +80,10 @@ export function groupRuleReads(readBy: ReadonlyArray<ClassificationRuleReference
       policyName: first.policyName,
       policyEnabled: first.policyEnabled,
       versions: ordered
-        .map(r => `${r.versionNumber === null ? 'a version' : `version ${r.versionNumber}`} (${STATE_WORDS[r.versionState]})`)
+        .map(
+          r =>
+            `${r.versionNumber === null ? 'a version' : `version ${r.versionNumber}`} (${STATE_WORDS[r.versionState]})`
+        )
         .join(', '),
     };
   });

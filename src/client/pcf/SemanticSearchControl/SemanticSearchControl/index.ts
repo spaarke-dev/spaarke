@@ -2,6 +2,7 @@ import { IInputs, IOutputs } from './generated/ManifestTypes';
 import * as React from 'react';
 import { FluentProvider } from '@fluentui/react-components';
 import { PcfThemeHost, PCF_HOST_PROVIDER_STYLE } from '@spaarke/ui-components/dist/utils/pcfThemeHost';
+import { getColorSchemeClassName } from '@spaarke/ui-components/dist/utils/themeStorage';
 import { SemanticSearchControl as SemanticSearchControlComponent } from './SemanticSearchControl';
 import { ISemanticSearchControlProps } from './types';
 
@@ -75,7 +76,11 @@ export class SemanticSearchControl implements ComponentFramework.ReactControl<II
 
     // Wrap in FluentProvider with resolved theme (ADR-021).
     // Explicit width/height/flex ensure the provider fills the PCF-allocated container.
-    return React.createElement(FluentProvider, { theme, style: PCF_HOST_PROVIDER_STYLE }, content);
+    return React.createElement(
+      FluentProvider,
+      { theme, className: getColorSchemeClassName(), style: PCF_HOST_PROVIDER_STYLE },
+      content
+    );
   }
 
   /**

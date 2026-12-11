@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-FINAL-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-final-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nFinal Refusal Office Action\nSerial Number: 97 / 644,628\nMark: OTTERSHAW\nIssue Date: 10/12/2026\nApp1icant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: HPM-5717\n\nThe earlier action has not been overcome. Final refusal: the specimen does not show the mark in use in commerce. Applicant has 3 months from tl1e issue date to file a request for reconsideration or a notice of appeal.\n\nGoods and services: Class 5: dietary supplements.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Refusal Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 69,
+            "text": "Final Refusal Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-12",
+      "span": {
+        "part": "document",
+        "start": 126,
+        "end": 136,
+        "text": "10/12/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 337,
+          "end": 345,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "SPECIMEN_REFUSAL"
+        ],
+        "span": {
+          "part": "document",
+          "start": 267,
+          "end": 321,
+          "text": "the specimen does not show the mark in use in commerce"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "OTTERSHAW",
+        "span": {
+          "part": "document",
+          "start": 104,
+          "end": 113,
+          "text": "OTTERSHAW"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97644628",
+      "span": {
+        "part": "document",
+        "start": 85,
+        "end": 97,
+        "text": "97 / 644,628"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

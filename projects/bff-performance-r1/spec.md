@@ -327,6 +327,7 @@ memo, never the shared app-only `MetadataService`.
 
 | Topic | Question | Answer | Impact |
 |-------|----------|--------|--------|
+| P4 scope (2026-12-10) | Extend P4 to `CommunicationConversationPanel`, the measured source of the `by-regarding` load? | Yes (owner, after task 041) | FR-04 covers the panel; task 035; `notes/decisions.md#p4-panel` |
 | R1 send tail | May interactive sends (incl. attachments, threads) finish post-send work in the queued job? | Yes, all interactive sends, under P1's four constraints (2026-12-08) | FR-01; fallback not built |
 | R2 indexing | May wizard indexing move to the app-only background job? | Yes; enqueued by the attach endpoint; failure must not be silent | FR-02 |
 | R3 poll | May the 5 s poll back off when idle and pause under a modal? | Yes, back off and pause under a modal | FR-04, NFR-04 |

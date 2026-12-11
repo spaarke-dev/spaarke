@@ -165,7 +165,10 @@ public class OfficeDocumentSaveGuardTests
     }
 
     /// <summary>Today: the save's create, the worker's fallback create (through ApplyAssociationLookup) and the helper's own
-    /// TryApply. A drop means a site moved out of view.</summary>
+    /// TryApply. A drop means a site moved out of view. The pick's association only: a .eml filed like its Resolved communication
+    /// (task 155) applies that filing through <c>EmailDocumentFilingMap.TryApply(CreateDocumentRequest, …)</c>, which the compiler
+    /// limits to a create (its only overload takes a <c>CreateDocumentRequest</c>) and <c>EmailDocumentFilingApplyCallerGuardTests</c>
+    /// (F7) limits to approved callers, so it is not counted here.</summary>
     private const int ExpectedAssociationApplySites = 4;
 
     [Fact(DisplayName = "Task 030b G1: every Office sprk_document is filed in its CREATE, never by an update")]
@@ -278,6 +281,54 @@ public class OfficeDocumentSaveGuardTests
             """));
     }
 
+    private static readonly Regex StageEmailClassificationCall = new(
+        @"\bStageDocumentEmailClassification\s*\(\s*\w+\s*,\s*request\s*\)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    internal static bool StagesEmailClassification(string source)
+    {
+        var code = Code(source);
+        return MethodSpan(code, "CreateDocumentAsync") is { } span && StageEmailClassificationCall.IsMatch(code[span.Start..span.End]);
+    }
+
+    [Fact(DisplayName = "Task 155g G2: DataverseServiceClientImpl.CreateDocumentAsync stages the email classification in the create")]
+    public void G2_CreateDocumentAsync_StagesTheEmailClassification() =>
+        Assert.True(StagesEmailClassification(Read(DataverseClientFile)),
+            $"{DataverseClientFile}: CreateDocumentAsync no longer calls StageDocumentEmailClassification(document, request). An "
+            + "Office .eml or standalone attachment would be created hand-linked (LinkedOnly) and would not move with its "
+            + "communication, and no Office test notices because they all mock the create (task 155g).");
+
+    [Fact(DisplayName = "Task 155g G2 control: a missing or commented email-classification stage fires; the call passes")]
+    public void G2_EmailClassification_Controls()
+    {
+        Assert.False(StagesEmailClassification("""
+            public async Task<string> CreateDocumentAsync(CreateDocumentRequest request, CancellationToken ct = default)
+            {
+                var document = new Entity("sprk_document");
+                // StageDocumentEmailClassification(document, request);
+                return (await _serviceClient.CreateAsync(document, ct)).ToString();
+            }
+            """));
+        Assert.True(StagesEmailClassification("""
+            public async Task<string> CreateDocumentAsync(CreateDocumentRequest request, CancellationToken ct = default)
+            {
+                var document = new Entity("sprk_document");
+                StageDocumentEmailClassification(document, request);
+                return (await _serviceClient.CreateAsync(document, ct)).ToString();
+            }
+            """));
+    }
+
+    [Fact(DisplayName = "Task 155g G4: CreateDocumentRequest.SourceType and IsEmailArchive exist and are [JsonIgnore]")]
+    public void G4_TheEmailClassification_IsServerOnly_NeverBoundFromABody()
+    {
+        foreach (var name in new[] { "SourceType", "IsEmailArchive" })
+        {
+            var property = typeof(Spaarke.Dataverse.CreateDocumentRequest).GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+            Assert.NotNull(property);
+            Assert.NotNull(property!.GetCustomAttribute<JsonIgnoreAttribute>());
+        }
+    }
+
     // ── G3: the save calls the owner class ────────────────────────────────────────────────────────────────────────
 
     private static readonly Regex OwnerQuestion = new(
@@ -365,10 +416,12 @@ public class OfficeDocumentSaveGuardTests
     private static readonly HashSet<string> ServerOnlyNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "GraphDriveId", "GraphItemId", "DriveId", "ItemId", "FilePath", "GraphItemIdBound", "FilePointer",
-        "ParentDocumentLookup",
+        "ParentDocumentLookup", "RelatedFiling",
         "AccessPermission", "AccessInheritance", "AccessInheritanceRecord", "RestrictedBySubmission", "RelatedCommunicationId",
         "OwningTeamId", "OwnerId", "OwningBusinessUnit", "CreatedByPersonId",
         "Id", "DocumentId", "PreAssignedDocumentId",
+        // Task 155g (field-mapping-r1): an email document's classification decides whether it moves with its communication.
+        "SourceType", "IsEmailArchive",
     };
 
     /// <summary>The public instance properties of <paramref name="type"/> a JSON body can bind (no <c>[JsonIgnore]</c>).</summary>
@@ -435,6 +488,17 @@ public class OfficeDocumentSaveGuardTests
         Assert.Equal(
             BindableCreateMembers.OrderBy(n => n, StringComparer.Ordinal).ToList(),
             BindableMembers(typeof(Spaarke.Dataverse.CreateDocumentRequest)));
+
+    [Fact(DisplayName = "Task 155a G4: CreateDocumentRequest.RelatedFiling exists, is [JsonIgnore] and has no public setter")]
+    public void G4_RelatedFiling_IsServerOnly_NeverBoundFromABody()
+    {
+        var property = typeof(Spaarke.Dataverse.CreateDocumentRequest).GetProperty(
+            "RelatedFiling", BindingFlags.Public | BindingFlags.Instance);
+
+        Assert.NotNull(property);
+        Assert.NotNull(property!.GetCustomAttribute<JsonIgnoreAttribute>());
+        Assert.False(property.SetMethod is { IsPublic: true }, "the related filing is set only through EmailDocumentFilingMap.TryApply");
+    }
 
     [Fact(DisplayName = "Task 030b G4: the Office save body carries no pointer, narrowing, owner or new-document id")]
     public void G4_TheOfficeSaveBody_NamesNoServerOnlyColumn()

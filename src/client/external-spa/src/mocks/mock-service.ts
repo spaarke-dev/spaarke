@@ -237,7 +237,12 @@ export function getMockDataverseGridResponse(url: string, init: RequestInit = {}
   }
   return json(
     404,
-    { title: 'Not found', status: 404, detail: 'Mock mode has no grid data for this read.', errorCode: 'DEV_MOCK_NO_DATA' },
+    {
+      title: 'Not found',
+      status: 404,
+      detail: 'Mock mode has no grid data for this read.',
+      errorCode: 'DEV_MOCK_NO_DATA',
+    },
     'application/problem+json'
   );
 }

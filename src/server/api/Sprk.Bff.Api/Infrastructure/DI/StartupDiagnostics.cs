@@ -9,6 +9,19 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 public static class StartupDiagnostics
 {
     /// <summary>
+    /// The running .NET runtime and ASP.NET Core shared framework, e.g. <c>.NET 10.0.16; Microsoft.AspNetCore.App 10.0.16</c>.
+    /// </summary>
+    public static string DescribeRuntime()
+    {
+        var aspNet = typeof(WebApplication).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion ?? "unknown";
+        var plus = aspNet.IndexOf('+');
+        return $"{System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}; Microsoft.AspNetCore.App {(plus > 0 ? aspNet[..plus] : aspNet)}";
+    }
+
+    /// <summary>
     /// Logs registered job handlers and tests critical service dependencies for troubleshooting.
     /// </summary>
     public static void RunStartupDiagnostics(this WebApplication app)
@@ -47,6 +60,12 @@ public static class StartupDiagnostics
             {
                 try
                 {
+                    // The host's .NET runtime: a framework-dependent deploy runs on the platform's shared runtime, not one the
+                    // build chose, so a deploy check reads the patch level from App Insights instead of an SSH session.
+                    app.Services.GetRequiredService<ILoggerFactory>()
+                        .CreateLogger(typeof(StartupDiagnostics))
+                        .LogInformation("Runtime: {Runtime}", DescribeRuntime());
+
                     var sampling = app.Services.GetRequiredService<IOptions<TraceSamplingOptions>>().Value;
                     app.Services.GetRequiredService<ILoggerFactory>()
                         .CreateLogger(typeof(Sprk.Bff.Api.Telemetry.RequestFirstSampler))
@@ -63,6 +82,40 @@ public static class StartupDiagnostics
         catch (Exception ex)
         {
             startupLogger.LogError(ex, "Failed to register trace sampling startup log: {Error}", ex.Message);
+        }
+
+        // spaarke-rules-engine-r1 (DEV slice before IP 061): the rules engine's synthetic IP portfolio. A Warning whenever it is switched on,
+        // served or refused, naming the mode with counts only (never a URL or a right). Logged on ApplicationStarted, as above.
+        try
+        {
+            app.Lifetime.ApplicationStarted.Register(() =>
+            {
+                try
+                {
+                    var portfolio = app.Services.GetRequiredService<Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio>();
+                    var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio));
+                    if (portfolio.IsServed)
+                    {
+                        logger.LogWarning(
+                            "Rules facts: SYNTHETIC PORTFOLIO mode - {RightCount} synthetic rights, {AllowedUrlCount} allowed Dataverse environment(s); every rules run reads fake facts and carries {DiagnosticCode}. Development only.",
+                            portfolio.Reader.RightCount, portfolio.AllowedUrlCount, Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolio.DiagnosticCode);
+                    }
+                    else if (portfolio.Decision != Sprk.Bff.Api.Services.Rules.Facts.SyntheticPortfolioDecision.Disabled)
+                    {
+                        logger.LogWarning(
+                            "Rules facts: synthetic portfolio switched on but REFUSED ({Decision}; {AllowedUrlCount} allowed Dataverse environment(s)); the fact source is unchanged.",
+                            portfolio.Decision, portfolio.AllowedUrlCount);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    startupLogger.LogError(ex, "Failed to log the rules synthetic portfolio mode: {Error}", ex.Message);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            startupLogger.LogError(ex, "Failed to register the rules synthetic portfolio startup log: {Error}", ex.Message);
         }
 
         // Test IToolHandlerRegistry

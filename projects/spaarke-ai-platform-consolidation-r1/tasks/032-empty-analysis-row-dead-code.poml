@@ -4,7 +4,7 @@
     <title>No empty analysis row; delete dead AI code</title>
     <phase>3 Run record</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; refactor deleting .cs members, a job handler and its DI registration</rigor-reason>
     <model-tier>sonnet</model-tier>

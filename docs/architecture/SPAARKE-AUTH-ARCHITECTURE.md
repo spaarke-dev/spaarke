@@ -1,6 +1,7 @@
 # Spaarke Authentication and Authorization Architecture
 
 > **Status**: DRAFT for owner review (2026-10-09). Independently trace-checked 2026-10-09 (`projects/spaarke-auth-system-of-record-r1/working/x08-architecture-trace-check.md`: 236 statements, 26 corrected). On sign-off this document becomes the canonical description of how Spaarke authenticates and authorizes every user and service, and the source from which ADR-028, `.claude/patterns/auth/*` and `.claude/constraints/auth.md` are re-derived.
+> **Last Reviewed**: 2026-10-09 (full trace check; later edits are dated in the line below and in the sections they touch, e.g. the `/api/config` note for #3894 on 2026-12-10)
 > **Describes**: what the code does at `master` @ `8a9ecaac1`, re-checked against `master` @ `231c5ab2b` on 2026-10-09 (§0.3). §5.3, §5.8 and §8.2 were brought up to ADR-028 A9 and the code at `master` @ `1792b1b18a` on 2026-12-04 (#2534); the other sections still describe the 2026-10-09 baseline.
 > **Verification companion**: [`projects/spaarke-auth-system-of-record-r1/auth-system-of-record.md`](https://github.com/spaarke-dev/spaarke/blob/b9f2ba7250/projects/spaarke-auth-system-of-record-r1/auth-system-of-record.md) (the "record") — every statement here traces to a section of the record, its evidence files (`working/a01`–`a09`, `x01`–`x07`) or a cited `path:line`. The record and the `projects/spaarke-auth-system-of-record-r1/…` files this document names are on branch `work/spaarke-auth-system-of-record-r1` (commit `b9f2ba7250`), not on master.
 > **Governing ADRs**: [ADR-028](../../.claude/adr/ADR-028-spaarke-auth-architecture.md) (auth architecture — partly stale, §7.3), ADR-034 (membership), ADR-008 (endpoint filters).
@@ -320,7 +321,7 @@ sequenceDiagram
 Notes:
 - **Authority** is always `https://login.microsoftonline.com/{tenant}`. On a Dataverse host an unresolved tenant throws `tenant_unresolved` instead of falling back to `/organizations` (`LIB/config.ts:134-140`).
 - **Scope** is `api://{sprk_BffApiAppId}/user_impersonation`; the MSAL client is `sprk_MsalClientId`.
-- Before MSAL, SpaarkeAi and LegalWorkspace call two anonymous endpoints: `GET /api/config` (public bundle from `PublicConfig:*`) and `GET /api/config/client` (`msalClientId = AzureAd:ClientId`, authority, scope) — `BFF/Api/ConfigEndpoints.cs:60-167`.
+- SpaarkeAi and LegalWorkspace call two anonymous endpoints: `GET /api/config/client` (`msalClientId = AzureAd:ClientId`, authority, scope) before MSAL when they need it, and `GET /api/config` (public bundle from `PublicConfig:*`, feature flags), which they start in the background without awaiting it (#3894) — `BFF/Api/ConfigEndpoints.cs:60-167`.
 - Popup-hosted pages set `requireSilentOnly: true`.
 - `logout()` does not invalidate the server-side OBO caches.
 - That Dataverse honours the session cookie from a web-resource iframe for the env-var read is ⚠ Unproven (D7).

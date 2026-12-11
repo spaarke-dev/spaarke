@@ -139,6 +139,102 @@ public sealed class Issue3655_RecordsIndexOneWriterTests
         index.Documents.Should().BeEmpty();
     }
 
+    // ── task 042: organizations and people, on every path ───────────────────────────────────────────────────────────
+
+    [Theory]
+    [MemberData(nameof(RecordTypes))]
+    public async Task OneRecordWithPartyLookups_EveryPath_WritesTheNamesTheCatalogueSays(string recordType)
+    {
+        var entity = Entity(recordType);
+        var writes = await WriteThroughEveryPathAsync(entity, FullRecord(entity));
+
+        var expectedOrganizations = (entity.OrganizationLookups ?? []).Select(LookupName).ToArray();
+        var expectedPeople = (entity.PersonLookups ?? []).Select(LookupName).ToArray();
+
+        // The admin paths are compared to the job document by the contract test above; the in-memory Dataverse answers the formatted
+        // values only to a request that asks for them, so an admin path without the Prefer header would write empty lists here.
+        foreach (var document in writes.JobSync.Concat(writes.AdminPaths.SelectMany(p => p.Value)))
+        {
+            document["organizations"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(expectedOrganizations);
+            document["people"]!.AsArray().Select(n => n!.GetValue<string>()).Should().Equal(expectedPeople);
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_project")]
+    public async Task OneRecord_OnAMatterOrProject_EveryPathFillsTenPartyNames(string recordType)
+    {
+        var entity = Entity(recordType);
+        var writes = await WriteThroughEveryPathAsync(entity, FullRecord(entity));
+
+        var job = writes.JobSync.Single();
+        job["people"]!.AsArray().Should().HaveCount(6);
+        job["organizations"]!.AsArray().Should().HaveCount(4);
+    }
+
+    [Theory]
+    [InlineData("bulk sync")]
+    [InlineData("incremental sync")]
+    [InlineData("single-record sync")]
+    public async Task AdminSync_EveryRead_SendsThePreferHeaderThatReturnsLookupNames(string path)
+    {
+        var entity = Entity("sprk_matter");
+        var dataverse = new InMemoryDataverse(FullRecord(entity));
+        var index = new CapturingIndex();
+        var service = AdminService(dataverse, index);
+
+        switch (path)
+        {
+            case "bulk sync":
+                await service.BulkSyncAsync([entity.EntityLogicalName]);
+                break;
+            case "incremental sync":
+                await service.IncrementalSyncAsync(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), [entity.EntityLogicalName]);
+                break;
+            default:
+                await service.SyncRecordAsync(entity.EntityLogicalName, RecordId);
+                break;
+        }
+
+        dataverse.Requests.Should().ContainSingle();
+        dataverse.PreferValues.Should().ContainSingle().Which.Should().Contain("odata.include-annotations=OData.Community.Display.V1.FormattedValue");
+        index.Documents.Should().ContainSingle().Which["organizations"]!.AsArray().Should().NotBeEmpty("a MergeOrUpload must not wipe the names the job wrote");
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("sprk_project")]
+    [InlineData("sprk_invoice")]
+    [InlineData("contact")]
+    [InlineData("account")]
+    public async Task JobSync_OnePageOfRecords_IsOneRequest_ThatSelectsTheLookupColumnsAndAsksForFormattedValues(string recordType)
+    {
+        var entity = Entity(recordType);
+        var dataverse = new InMemoryDataverse(FullRecord(entity));
+        for (var i = 0; i < 2; i++)
+        {
+            var extra = FullRecord(entity);
+            extra[entity.IdField] = Guid.NewGuid().ToString();
+            dataverse.ExtraRecords.Add(extra);
+        }
+        var index = new CapturingIndex();
+
+        var synced = await new IndexedRecordSyncJob(index, dataverse).SyncEntityAsync(entity, CancellationToken.None);
+
+        synced.Should().Be(3);
+        dataverse.Requests.Should().ContainSingle("one request per page: the lookup names ride on it, there is no per-record request and no expand");
+        var query = Uri.UnescapeDataString(dataverse.Requests[0].Query);
+        query.Should().Contain($"$select={entity.SelectFields}").And.Contain("$top=200").And.NotContain("$expand");
+        foreach (var column in (entity.PersonLookups ?? []).Concat(entity.OrganizationLookups ?? []))
+        {
+            query.Should().Contain(column);
+        }
+
+        dataverse.PreferValues.Should().ContainSingle().Which
+            .Should().Contain("odata.include-annotations=OData.Community.Display.V1.FormattedValue").And.Contain("odata.maxpagesize=200");
+    }
+
     // ── the paths, run ──────────────────────────────────────────────────────────────────────────────────────────────
 
     private sealed record Writes(List<JsonObject> JobSync, Dictionary<string, List<JsonObject>> AdminPaths);
@@ -205,8 +301,20 @@ public sealed class Issue3655_RecordsIndexOneWriterTests
         };
         if (entity.DescriptionField is not null) record[entity.DescriptionField] = "A description";
         if (entity.ReferenceField is not null) record[entity.ReferenceField] = "REF-3655";
+
+        // Party lookups (task 042): the id and the formatted-value annotation Dataverse adds when the request asks for it.
+        foreach (var column in (entity.PersonLookups ?? []).Concat(entity.OrganizationLookups ?? []))
+        {
+            record[column] = Guid.NewGuid().ToString();
+            record[column + FormattedValueSuffix] = LookupName(column);
+        }
+
         return record;
     }
+
+    private const string FormattedValueSuffix = "@OData.Community.Display.V1.FormattedValue";
+
+    private static string LookupName(string column) => $"Name of {column}";
 
     private static JsonObject EmptyRecord(EntityConfig entity)
     {
@@ -274,11 +382,38 @@ public sealed class Issue3655_RecordsIndexOneWriterTests
     {
         public List<Uri> Requests { get; } = [];
 
+        /// <summary>Records returned with the first one by a read of an entity set (one page).</summary>
+        public List<JsonObject> ExtraRecords { get; } = [];
+
+        /// <summary>The <c>Prefer</c> header of each request, joined; empty when the request sent none.</summary>
+        public List<string> PreferValues { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request.RequestUri!);
+            var prefer = request.Headers.TryGetValues("Prefer", out var values) ? string.Join(",", values) : string.Empty;
+            PreferValues.Add(prefer);
+
+            // Like Dataverse: the formatted-value annotations of lookups are answered only to a request that asks for them.
+            var annotated = prefer.Contains("odata.include-annotations=OData.Community.Display.V1.FormattedValue", StringComparison.Ordinal);
+            JsonObject Answer(JsonObject r)
+            {
+                var copy = r.DeepClone().AsObject();
+                if (!annotated)
+                {
+                    foreach (var key in copy.Select(p => p.Key).Where(k => k.EndsWith(FormattedValueSuffix, StringComparison.Ordinal)).ToList())
+                    {
+                        copy.Remove(key);
+                    }
+                }
+
+                return copy;
+            }
+
             var segment = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath.Split('/')[^1]);
-            JsonNode body = segment.EndsWith(')') ? record.DeepClone() : new JsonObject { ["value"] = new JsonArray(record.DeepClone()) };
+            JsonNode body = segment.EndsWith(')')
+                ? Answer(record)
+                : new JsonObject { ["value"] = new JsonArray(new[] { record }.Concat(ExtraRecords).Select(r => (JsonNode)Answer(r)).ToArray()) };
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") });
         }
     }

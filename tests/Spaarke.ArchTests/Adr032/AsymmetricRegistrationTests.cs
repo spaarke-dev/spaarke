@@ -21,8 +21,8 @@ namespace Spaarke.ArchTests.Adr032;
 /// <c>a</c>) is satisfied. The task asked for "unconditional consumer"; the check is the strict generalisation (it also catches a
 /// Null peer whose own dependency is gated — the PR #351 / <c>IInsightsAi</c> shape).</para>
 ///
-/// <para><b>Result today.</b> The scan finds 16 real asymmetries (ledgered in <see cref="KnownDefects"/>, ids shared with the
-/// runtime oracle <see cref="GateCombinationConstructibilityTests"/>) and 1 false positive (<see cref="FalsePositives"/>). They are
+/// <para><b>Result today.</b> The scan finds 10 real asymmetries (ledgered in <see cref="KnownDefects"/>, ids shared with the
+/// runtime oracle <see cref="GateCombinationConstructibilityTests"/>) and no false positive (<see cref="FalsePositives"/>). They are
 /// confirmed defects — see <see cref="GateCombinationConstructibilityTests.DefectNotes"/> — not exemptions: the test is a ratchet.</para>
 ///
 /// <para><b>Known limits</b> (the runtime oracle covers the first two): (1) a provider the scanner cannot read — an untyped factory
@@ -54,7 +54,8 @@ public class AsymmetricRegistrationTests
     /// <summary>Confirmed defects (ids and notes: <see cref="GateCombinationConstructibilityTests.DefectNotes"/>).</summary>
     internal static readonly IReadOnlyList<Entry> KnownDefects = new Entry[]
     {
-        new("AttachmentClassificationJobHandler", "TextExtractorService", "DEF-FIN", "gated on RecordMatchingEnabled alone; TextExtractorService needs DocumentIntelligence:Enabled"),
+        // DEF-FIN's only lexical row (the attachment-classification job handler's TextExtractorService) left with that handler's
+        // deletion, spaarke-ai-platform-consolidation-r1 task 032 (#3653). The runtime oracle still ledgers DEF-FIN (InvoiceSearchService).
 
         new("AppOnlyDocumentAnalysisJobHandler", "IAppOnlyAnalysisService", "DEF-JOBS", "registered unconditionally; IAppOnlyAnalysisService only under analysis && docIntel"),
         new("EmbeddingMigrationService", "IKnowledgeDeploymentService", "DEF-JOBS", "hosted service registered unconditionally; needs AI Search (analysis && docIntel && AiSearchEndpoint)"),
@@ -73,9 +74,9 @@ public class AsymmetricRegistrationTests
     /// <summary>Reported by the scan, not a defect.</summary>
     internal static readonly IReadOnlyList<Entry> FalsePositives = new Entry[]
     {
-        new("AttachmentClassificationJobHandler", "IRecordMatchService", "FP-1",
-            "Both gates read the SAME flag, DocumentIntelligence:RecordMatchingEnabled — FinanceModule inline, AddRecordMatchingServices through a local variable — so the scanner (which compares condition text) sees two unrelated conditions. " +
-            "Proven by the runtime oracle: with RecordMatching on and DocIntel off, Attachment…Handler fails only on TextExtractorService (DEF-FIN), never IRecordMatchService. (Since ebilling-r1 task 042 its AI dependency is IInvoiceAi, which is always registered.)"),
+        // Empty. FP-1 (the attachment-classification job handler's IRecordMatchService: both gates read
+        // DocumentIntelligence:RecordMatchingEnabled, one inline and one through a local variable) left with that handler's deletion,
+        // spaarke-ai-platform-consolidation-r1 task 032 (#3653).
     };
 
     /// <summary>Methods that take an <c>IServiceCollection</c> and register, but are not reachable from <c>Program.cs</c> by a call the scanner can read.</summary>

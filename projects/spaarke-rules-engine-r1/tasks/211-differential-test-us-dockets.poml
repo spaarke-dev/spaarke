@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="211" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Differential test against historical US dockets</title>
+    <phase>1 Phase 1 build</phase>
+    <gate>blocked: historical dockets (U-13)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Extends an existing CLI with a diff command and an aggregate report; task is blocked on external data (task-create Step 3.5.5).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified literal work against a closed acceptance list with a reference to copy (task-create Step 3.5.5b default).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>blocked</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>205</deps>
+    <tags>testing</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Run the US pack over historical docket data (Actions and the Tasks the firm actually docketed) and report each difference as missing, extra or wrong date, each with a cause (rule gap, data gap or the firm's practice).</prompt>
+  <role>SPAARKE platform developer. Expert in differential testing and legal-docket reconciliation. Follow ADRs strictly.</role>
+  <goal>`DiffCommand.cs` with tests, and `content/docketing/migration/reports/differential-US.md` holding aggregates only.</goal>
+
+  <context>
+    <background>FR-12. Blocked until the owner or a design partner supplies historical dockets (U-13). Historical data stays outside the repo and the report holds no client identifiers.</background>
+    <relevant-files>
+      <file role="new">src/server/tools/Spaarke.Rules.Cli/Commands/DiffCommand.cs and tests under tests/unit/Spaarke.Rules.Cli.Tests/</file>
+      <file role="new">content/docketing/migration/reports/differential-US.md (aggregates only)</file>
+      <file role="canonical-reference">src/server/tools/Spaarke.Rules.Cli/ (task 200 CLI)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="205" status="pending">US patent prosecution pack.</dependency>
+      <dependency task="U-13" status="pending">Owner or design partner supplies historical dockets (external).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 200">Scope: diff command. Add diff to Program.Run&apos;s switch in src/server/tools/Spaarke.Rules.Cli and reuse ContentTree.Load; exit codes per ExitCodes.cs.</constraint>
+    <constraint source="ADR-015">Scope: the report and the repo. Historical data stays outside the repo; the report holds aggregates only and no client names, matter numbers or personal data.</constraint>
+    <constraint source="project">Scope: `Spaarke.Rules.Cli`. File I/O belongs to the CLI only; the core stays pure.</constraint>
+    <constraint source="project">Scope: content. Nothing is labelled `verified`; the report states the assurance tier of the compared rules.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/discovery-2026-12-08.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the historical dockets exist outside the repo (U-13); if not, mark the task blocked and stop.</step>
+    <step order="2">Write the input adapter.</step>
+    <step order="3">Run the US pack over the data.</step>
+    <step order="4">Classify each difference by cause.</step>
+    <step order="5">Write the aggregate report.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the historical dockets (U-13) have not been supplied, STOP: the task is blocked until the owner or a design partner supplies them.</trigger>
+    <trigger>If a report line could identify a client or matter, STOP and aggregate further.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 200 CLI.</existing>
+    <extension>This task extends the existing CLI with a command; no new project.</extension>
+    <cost-of-doing-nothing>FR-12 is not validated against the real world without it.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Cli/Commands/DiffCommand.cs</output>
+    <output type="test">tests/unit/Spaarke.Rules.Cli.Tests/</output>
+    <output type="report">content/docketing/migration/reports/differential-US.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The report gives match, missing, extra and wrong-date counts by rule family.</criterion>
+    <criterion testable="true">Each difference class has a cause (rule gap, data gap or the firm's practice).</criterion>
+    <criterion testable="true">Negative: no raw historical data is committed, and no client identifier appears in the report.</criterion>
+  </acceptance-criteria>
+
+  <notes>Blocked on U-13. Parallel-safe once unblocked.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

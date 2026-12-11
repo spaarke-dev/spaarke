@@ -257,19 +257,27 @@ NOT_CONFIRMED = "Not yet confirmed in our tests."
 _WORD_STEPS = [  # STANDARD_TOKEN: the declared NDA standard's name, filled in by word_steps()
     ("Word: how it works",
      "Copilot in Word does not look in your folders. In each chat you give it what it needs: pick a saved playbook, "
-     "or attach a file with the paperclip or + (or type / and the file name). Microsoft's legal skills do the work; "
-     "they turn on by themselves when Word sees a legal document.",
-     ["Before you start, save a copy of the document under a new name (File › Save a copy) and work on the copy.",
+     "or attach a file from OneDrive with + (attach a cloud file). Microsoft's legal skills do the work: type / and "
+     "pick the skill. If you only type \"review this NDA\", you get a general review that ignores your playbook.",
+     ["Word reviews need Word for Windows. Word in the browser has no Legal plugin: choose Editing › Open in "
+      "Desktop App.",
+      "Before you start, save a copy of the document under a new name (File › Save a copy) and work on the copy.",
       "Allow editing lets Copilot change the open document, as tracked changes with comments. Chat only answers in "
       "the Copilot pane and leaves the document alone. With a contract open, Word offers Allow editing only.",
       "Word does not open files named in your custom instruction, does not use Cowork skills, and does not search "
-      "a folder by itself. Attach the file each time."]),
+      "a folder by itself. Pick a saved playbook or attach the file each time.",
+      "Don't add other plugins or connectors to the chat: they can take the request over and give a general answer."]),
     ("Word 1: review a contract", None,
-     [f"Open the contract. Attach Cowork/Playbooks/NDA/{STANDARD_TOKEN}.docx and ask \"Review this NDA "
-      "against the attached playbook\". Then choose Apply edits with comments. For a one-way NDA, attach the "
-      "Receiving or Disclosing playbook in the same folder instead, for the side you represent.",
-      "Or choose Review contract with a playbook and pick a saved playbook. Pick the newest version: a saved "
-      "playbook is a copy made when you first attached the file, and it does not change when the file is updated.",
+     ["Open the contract. Type / and choose Review contract with a playbook, then pick the saved playbook with the "
+      "newest version in its name: the mutual one for a mutual NDA, or Receiving or Disclosing for a one-way NDA, "
+      "for the side you represent.",
+      f"No saved playbook yet? Choose New playbook, attach Cowork/Playbooks/NDA/{STANDARD_TOKEN}.docx from "
+      "OneDrive (not from your PC), and choose Save playbook. If Copilot asks what to do with the file, choose "
+      "Extract playbook only. Do the same for the Receiving and Disclosing files if you review one-way NDAs.",
+      "A saved playbook is a copy made when you saved it, and it does not change when the file is updated. After an "
+      "update, save the new file as a playbook and delete the old saved playbook.",
+      "A review takes about 3 to 5 minutes. To put the changes in the document, choose Apply all › Apply edits with "
+      "comments: they appear as tracked changes with a comment on each.",
       "Attach one file only. A contract review takes exactly one playbook and nothing else.",
       "Rated chart as well (optional): in the same chat, attach Cowork/Playbooks/Review method/Spaarke Review "
       "Method.docx and ask \"Follow the attached review method to produce the topic-by-topic chart for the review "
@@ -342,17 +350,34 @@ def render_readme(out_path, version, created=None):
     d.add_heading("Install (once)", level=2)
     for i, s in enumerate([
         "Check the prerequisites with your IT team if unsure: a Microsoft 365 Copilot licence, Microsoft's Legal "
-        "plugin turned on, and Cowork turned on with credits.",
-        "Extract the zip into your OneDrive Documents folder. It adds Skills and Playbooks to Documents/Cowork "
-        "(the folder Cowork made; nothing in it is replaced). Keep the folder and file names as they are.",
-        "Open Spaarke – Custom instruction.txt and copy all of it. In Copilot, go to Settings › Personalization › "
-        "Custom instructions and paste it below anything you already have there (it is one block that starts "
-        "\"For legal document reviews:\", so your own instructions stay as they are). Save. It applies in Copilot "
-        "chats and agents; Cowork and Word don't read it.",
-        "Optional, in Cowork: type /spaarke-accelerator-setup once to record your name and defaults.",
+        "plugin turned on, Cowork turned on with credits, and Word for Windows for reviews in Word.",
+        "Extract the zip into your OneDrive Documents folder, so that the skills end up in Documents/Cowork/Skills. "
+        "With OneDrive on your PC: right-click the zip › Extract All, and choose your OneDrive Documents folder. "
+        "Without it: extract the zip on your PC, then in OneDrive on the web open My files › Documents and drag the "
+        "extracted Cowork folder in (OneDrive on the web cannot open a zip). It adds Skills and Playbooks to "
+        "Documents/Cowork, the folder Cowork made, and creates it if you have not used Cowork yet. Keep the folder "
+        "and file names as they are.",
+        "Wait about 15 minutes so Copilot's search finds the new files. Then open Cowork, type / and check that "
+        "spaarke-nda-review, spaarke-nda-library-review, spaarke-legal-hold-review and spaarke-accelerator-setup "
+        "are listed. If they are not, the Cowork folder landed one level too deep (for example "
+        "Documents/Documents/Cowork or Documents/Cowork/Cowork): move it so the skills are in "
+        "Documents/Cowork/Skills.",
+        "In Cowork, type /spaarke-accelerator-setup. It checks your setup and records your name, your defaults and "
+        "the playbook you use. Run it again after you add or update a playbook.",
+        "In Word for Windows, save each contract playbook once, as in Word 1 below.",
+        "Optional: open Spaarke – Custom instruction.txt and copy all of it. In Copilot, go to Settings › "
+        "Personalization › Custom instructions and paste it below anything you already have there (it is one block "
+        "that starts \"For legal document reviews:\", so your own instructions stay as they are). Save. It applies "
+        "in Copilot chats and agents; Cowork and Word don't read it.",
     ], 1):
         d.add_paragraph(f"{i}. {s}").paragraph_format.left_indent = Inches(0.25)
     d.add_heading("Updating from an earlier version", level=2)
+    d.add_paragraph("Extracting replaces files with the same name but deletes nothing, and Copilot's search finds "
+                    "old copies. After you extract, delete from Documents/Cowork/Playbooks every playbook file whose "
+                    "version is older than the one this zip installs (for example an NDA Mutual playbook older than "
+                    f"{nda_standard()}): the Word file, the (agent knowledge) copy and the Markdown in Playbook "
+                    "master. Then save the new playbooks in Word and delete the old saved playbooks (Word 1), and "
+                    "run /spaarke-accelerator-setup again.")
     d.add_paragraph("From version 0.2: extract this version over it (the skill folders are replaced). Version 0.3 "
                     "applies your house positions, the positions you always hold, to every NDA review. Earlier "
                     "versions asked for them during setup but did not use them. To record them, type "
@@ -369,9 +394,20 @@ def render_readme(out_path, version, created=None):
         bullets(items)
     d.add_heading("Cowork", level=2)
     bullets([
-        "Ask \"review this NDA\" or \"review this legal hold notice\". Unlike Word, Cowork does read your folders: "
-        "the skills find the playbook in Cowork/Playbooks. Each builds a redlined copy next to your document, after "
-        "you approve the plan. The legal hold copy has a colour-coded Review summary on page 1.",
+        "Open the Microsoft 365 Copilot app and switch to Cowork. Type /spaarke-nda-review or "
+        "/spaarke-legal-hold-review and attach or name the document. Unlike Word, Cowork reads your folders: the "
+        "skills find the playbook in Cowork/Playbooks.",
+        "The first card asks only what your profile does not already say, including Review first, then redline or "
+        "Straight to the redline. Pick an option, then click Submit: picking alone does nothing. If a card offers "
+        "email, choose No email.",
+        "The NDA review builds five files: an internal redline with a summary page and a comment on each change, an "
+        "external redline without comments, a clean copy, a review dashboard and an Excel audit pack. They are saved "
+        "in the task's Cowork output folder and the reply ends with a card for each: click a card to open the file "
+        "on the right. To have them beside your original as well, say so in the request. The legal hold review "
+        "saves one redline next to the original, with a colour-coded Review summary on page 1.",
+        "To review a folder of NDAs at once (up to 20 .docx or .pdf files per run), type "
+        "/spaarke-nda-library-review and name the folder. You get NDA Library Review.xlsx, one row per NDA and one "
+        "column per playbook topic, and a dashboard with a heatmap.",
     ])
     d.add_heading("Keep file names unique", level=2)
     d.add_paragraph("When you attach with + or /, Word searches by file name across your OneDrive and SharePoint. "

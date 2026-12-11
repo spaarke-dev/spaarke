@@ -1,0 +1,150 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-009",
+  "title": "Due date on Saturday, Sunday, a public holiday, and a holiday next to a weekend (multi-day roll)",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "9"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-06-04"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-09-04",
+    "rolled": "2027-09-07",
+    "rollReason": "2027-09-04 Saturday; 2027-09-05 Sunday; 2027-09-06 Labor Day"
+  },
+  "variants": [
+    {
+      "key": "saturday",
+      "title": "Saturday",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-04-12"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-06-12",
+        "rolled": "2027-06-14",
+        "rollReason": "Saturday"
+      }
+    },
+    {
+      "key": "sunday",
+      "title": "Sunday",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-04-13"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-06-13",
+        "rolled": "2027-06-14",
+        "rollReason": "Sunday"
+      }
+    },
+    {
+      "key": "holiday",
+      "title": "Weekday federal holiday (Labor Day)",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-07-06"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-09-06",
+        "rolled": "2027-09-07",
+        "rollReason": "Labor Day"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.01(a) (statutory period computed by calendar date from the date on the action)",
+      "evidence": "S",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html"
+    }
+  ]
+}

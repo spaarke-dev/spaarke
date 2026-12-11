@@ -91,6 +91,11 @@ export interface IDataverseLookupFieldProps {
    * (e.g. limit contacts to active ones). Omitted from the options when not set.
    */
   filters?: LookupOptions['filters'];
+  /**
+   * Hide the pane's recently used list (INavigationService.openLookup `disableMru`). Set it when `filters` must hold: the
+   * recent list is not guaranteed to apply them. Sent only when true.
+   */
+  disableMru?: boolean;
   /** Optional hint text rendered under the field (Fluent Field hint). */
   hint?: string;
 }
@@ -208,6 +213,7 @@ export const DataverseLookupField: React.FC<IDataverseLookupFieldProps> = ({
   labelExtra,
   minSearchLength = 1,
   filters,
+  disableMru,
   hint,
 }) => {
   const styles = useStyles();
@@ -239,7 +245,11 @@ export const DataverseLookupField: React.FC<IDataverseLookupFieldProps> = ({
     opening.current = true;
     setIsOpening(true);
     try {
-      const results = await navigationService.openLookup(filters ? { entityType, filters } : { entityType });
+      const results = await navigationService.openLookup({
+        entityType,
+        ...(filters ? { filters } : {}),
+        ...(disableMru === true ? { disableMru: true } : {}),
+      });
       if (results.length > 0) {
         // Use first result (allowMultiSelect defaults to false).
         // cleanGuid defensively (the adapter already normalizes at the platform
@@ -258,7 +268,7 @@ export const DataverseLookupField: React.FC<IDataverseLookupFieldProps> = ({
       // After onChange and the state reset above, so the control is looked up once the re-render has happened.
       returnFocus(() => controlRef.current);
     }
-  }, [navigationService, entityType, filters, onChange, returnFocus]);
+  }, [navigationService, entityType, filters, disableMru, onChange, returnFocus]);
 
   // ── Clear selection ───────────────────────────────────────────────────────
   const handleClear = React.useCallback(() => {

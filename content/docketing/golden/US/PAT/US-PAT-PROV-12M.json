@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-PROV-12M",
+  "description": "Draft - not counsel-verified. Provisional application: claiming application within 12 months (authored). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-PROV"
+  },
+  "cases": [
+    {
+      "key": "filed-february",
+      "title": "Twelve months land on Saturday 27 Feb 2027 and roll to Monday 1 Mar; restoration to 14 months",
+      "source": "35 U.S.C. 119(e)(1), (e)(3); 37 CFR 1.78(b); rule US-PAT-PROV-12M",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-02-27"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-02-27"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "file",
+            "taskType": "PAT.PROV.CLAIMING_FILE",
+            "class": "Mandatory",
+            "computed": "2027-02-27",
+            "due": "2027-03-01",
+            "finalDue": "2027-04-27"
+          },
+          {
+            "member": "restore",
+            "taskType": "PAT.PROV.CLAIMING_FILE",
+            "class": "Recommended",
+            "computed": "2027-04-27",
+            "due": "2027-04-27"
+          }
+        ]
+      }
+    },
+    {
+      "key": "filed-thanksgiving",
+      "title": "Twelve months land on Thanksgiving 2027 and roll to Friday",
+      "source": "35 U.S.C. 119(e)(3); rule US-PAT-PROV-12M",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-11-25"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-11-25"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "file",
+            "taskType": "PAT.PROV.CLAIMING_FILE",
+            "class": "Mandatory",
+            "computed": "2027-11-25",
+            "due": "2027-11-26",
+            "finalDue": "2028-01-25"
+          },
+          {
+            "member": "restore",
+            "taskType": "PAT.PROV.CLAIMING_FILE",
+            "class": "Recommended",
+            "computed": "2028-01-25",
+            "due": "2028-01-25"
+          }
+        ]
+      }
+    },
+    {
+      "key": "claiming-filed-closes",
+      "title": "Filing the claiming application closes the block",
+      "source": "rule US-PAT-PROV-12M closing Action",
+      "action": {
+        "typeCode": "US.PAT.PROV.CLAIMING_APPLICATION.FILED",
+        "baseDate": "2027-02-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-prov-1",
+          "ruleKey": "US-PAT-PROV-12M",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.PROV.CLAIMING_FILE"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "nonprovisional-not-listed",
+      "title": "Negative: a nonprovisional application is not a provisional",
+      "source": "rule US-PAT-PROV-12M match tests",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-02-27"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-02-27",
+        "asset.filingType.code": "US-PAT-UTIL"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

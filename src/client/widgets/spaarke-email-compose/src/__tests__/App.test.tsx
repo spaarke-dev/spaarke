@@ -245,9 +245,8 @@ describe('the compose widget: the draft', () => {
 
   it('shows a suggested attachment with its real size and counts it in the budget (#3556)', () => {
     const { container } = mount(
-      host(
-        draftResult({ suggestedDocuments: [{ id: DOC_SUGGESTED, name: 'Brightwater NDA.docx', sizeBytes: 30286 }] })
-      ).connection
+      host(draftResult({ suggestedDocuments: [{ id: DOC_SUGGESTED, name: 'Brightwater NDA.docx', sizeBytes: 30286 }] }))
+        .connection
     );
     fireEvent.click(screen.getByRole('button', { name: 'Attachments (1)' }));
     expect(container.textContent).toContain('Brightwater NDA.docx');

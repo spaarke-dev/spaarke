@@ -462,6 +462,21 @@ public class ExternalDocumentNarrowingGuardTests
             "#1548 (D-98): asks the visibility seam, for a notification recipient flagged external only, whether the ONE record " +
             "the notification names is Visible; anything else withholds the notification. No rows, nothing returned to any " +
             "caller but a yes/no on writing the notification.",
+        // K7 (uac-r2 2026-12-09): the FR-09 rule's own small top-level type, not all of CommunicationService (the key is the
+        // OUTERMOST type, so a nested type would not narrow the entry); CommunicationService only calls it.
+        ["Sprk.Bff.Api.Services.Communication.MessageAttachmentSourceRule"] =
+            "messaging-communication-app-r4 task 005 (FR-09 (b) layer 1, uac-r2 decisions 2026-12-08 and 2026-12-09): the Message " +
+            "pre-flight asks the internal-routes seam whether a named attachment is Restricted or under a Restricted parent (every " +
+            "hidden reason except CommunicationHidden, so CommunicationRestricted counts; a fault counts as Restricted) and " +
+            "REFUSES the send (one fixed 422 text); no rows, no reasons and nothing app-only returned to the caller.",
+        // Same shape as the entry above: a small top-level type (scoped, injected into CommunicationThreadReadService), so the
+        // read service itself is not a consumer.
+        ["Sprk.Bff.Api.Services.Communication.ThreadAttachmentReadNarrowing"] =
+            "messaging-communication-app-r4 (uac-r2 access gate F1, 2026-12-09): the impersonated thread reads " +
+            "(CommunicationThreadReadService) ask the internal-routes seam, for a caller who is not an internal systemuser, which " +
+            "attachment documents of the page are Visible (ONE call per read) and OMIT every other attachment ref (hidden, " +
+            "undecidable, no document, or a faulted narrowing), so a hidden document's file name is never listed; it returns the " +
+            "visible id set only: no rows, no reasons and nothing app-only reaches the caller.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility"] =
             "uac-r2 191b: THE external visibility predicate asks the seam for a document's hide decision only (its verdict, " +
             "never a row) and returns Visible / Hidden / Undecided; every reader it takes is app-only.",
@@ -900,9 +915,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService::AnalyzeDocumentAsync"] =
             "Unattended document profile (the AppOnlyDocumentAnalysis and ProfileSummary jobs, the Office profile worker; no " +
             "caller): the profile fields go to Dataverse, which every read path narrows, never to a caller in this call.",
-        ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService::ExtractDocumentTextAsync"] =
-            "Unattended document profile / analysis pipeline (no caller): the text goes to Dataverse and the index, which every " +
-            "read path narrows (slice A trim, the dataverse.* tools), never to a caller in this call.",
         ["Sprk.Bff.Api.Services.Ai.FileIndexingService::IndexFileAsync"] =
             "Indexing: the bytes become index chunks, never a response; every retrieval of them is trimmed (slice A).",
         ["Sprk.Bff.Api.Services.Ai.FileIndexingService::IndexFileAppOnlyAsync"] =
@@ -1370,6 +1382,10 @@ public class ExternalDocumentNarrowingGuardTests
         // spaarke-intake-pipeline-r1 task 013: the intake run store's conditional writes (the claim, fenced stage writes, the claim
         // release, the engine-completion record). Every one targets RunEntity (sprk_processingjob) with a payload the store builds
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteGuardedAsync"] = "Writes sprk_processingjob only (RunEntity): the rules run record's result, status and error code (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
+            "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
@@ -1383,6 +1399,20 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
+        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
+        // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::WriteFencedAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state plus the run columns its caller passes (status, stage, dates, codes); the table is the store's constant.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::RecordRedriveAsync"] =
+            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time, under the row version read.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::StopAwaitedStepAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::FailHeldRunAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
         // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.
@@ -1400,6 +1430,10 @@ public class ExternalDocumentNarrowingGuardTests
             "values built here), only while the request has no intake stage.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MakeCurrentRunAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): the sprk_currentrun lookup (to a run), built here.",
+        // Owner decision 2026-12-10: the request type an untyped request's run inferred, only while the request's type is empty.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteInferredRequestTypeAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the one sprk_requesttype option (a literal key, value from the run's token map), " +
+            "only while the request has no type, conditioned on the row version.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",
@@ -1435,6 +1469,11 @@ public class ExternalDocumentNarrowingGuardTests
         // ebilling-r1 task 151c-1a: Email to AP / Mark Sent to AP set the batch's Sent to AP Date once, conditional on the row version read.
         ["Sprk.Bff.Api.Services.Finance.ApExportDeliveryService::SetSentToApDateIfEmptyAsync"] =
             "Writes only sprk_senttoapdate on sprk_billingexport (a literal key, never a document), only when the date was empty, under the version just read.",
+        // spaarke-rules-engine-r1 task 305: the engine route on sprk_event. It cannot ask the refusal: the stamps it writes are the table's
+        // WriterOnlyColumns, which RefuseAppOnlyWrite refuses to every other writer, and this is their writer.
+        ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
+            "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
         ["Sprk.Bff.Api.Services.Finance.Files.StoredFileService::FlipToServableAsync"] =
@@ -1529,9 +1568,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.AnalysisResultPersistence::StoreDocumentProfileOutputsAsync"] =
             "Writes DocumentProfileFieldMapper.CreateFieldMapping: only the fixed GetFieldName targets (sprk_filetldr, " +
             "sprk_filesummary, sprk_filekeywords, sprk_documenttype, sprk_entities, sprk_searchprofile); unknown outputs map to none.",
-        ["Sprk.Bff.Api.Services.Jobs.Handlers.AttachmentClassificationJobHandler::WriteClassificationToDataverseAsync"] =
-            "Writes literal keys only: sprk_classification, sprk_classificationconfidence, sprk_invoicehintsjson, " +
-            "sprk_mattersuggestionjson, sprk_mattersuggestedref, sprk_invoicereviewstatus.",
     };
 
     /// <summary>

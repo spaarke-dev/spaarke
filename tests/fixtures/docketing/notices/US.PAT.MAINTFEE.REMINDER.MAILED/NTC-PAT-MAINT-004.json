@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-maint-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Maintenance Fee Due\nNotice Date: 04/09/2026\nPatent No.: 11727472\nPatentee: Sablecrest Diagnostics Inc.\nAttorney Docl<et No.: BRX-7868\n\nCourtesy reminder: tl1e 3.5-year maintenance fee is due by 09/30/2026. A grace period with surcharge ends on 03/30/2027. Non-payment by the end of the grace period causes expiration of the patent.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Maintenance Fee Due",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 71,
+            "text": "Notice of Maintenance Fee Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-04-09",
+      "span": {
+        "part": "document",
+        "start": 85,
+        "end": 95,
+        "text": "04/09/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "3.5",
+        "span": {
+          "part": "document",
+          "start": 211,
+          "end": 219,
+          "text": "3.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2026-09-30",
+        "span": {
+          "part": "document",
+          "start": 246,
+          "end": 256,
+          "text": "09/30/2026"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-03-30",
+        "span": {
+          "part": "document",
+          "start": 296,
+          "end": 306,
+          "text": "03/30/2027"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11727472",
+      "span": {
+        "part": "document",
+        "start": 108,
+        "end": 116,
+        "text": "11727472"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

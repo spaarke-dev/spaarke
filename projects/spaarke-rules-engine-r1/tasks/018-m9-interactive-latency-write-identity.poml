@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="018" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>M9 interactive latency and write identity (U-04)</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>owner performance environment and DEV deployed (task 707)</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new perf harness (check outputs) and runs live load against DEV; measurement only with explicit constraints.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Executes defined scenarios and traces an identity in telemetry; no design judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W15</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>017, 406, 408, 707</deps>
+    <tags>bff-api, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>On DEV with the Phase 1 BFF deployed, measure single-Action preview and commit at p50/p95, a 30-member PCT national-entry family, and both while an M4 build runs; confirm which identity the events write path uses (calling user or application user) and close U-04 (FR-16, FR-40, NFR-02).</prompt>
+  <role>SPAARKE performance engineer. Expert in load testing .NET APIs, App Insights KQL and tracing write identity in telemetry.</role>
+  <goal>`tests/perf/docketing/M9/` (harness, results) and `notes/volume-measurements.md` extended with p50/p95 for single-Action preview, commit and the 30-member family, with and without a build running, the confirmed write identity with telemetry evidence (U-04 closed), and a count check that all test records were removed.</goal>
+
+  <context>
+    <background>Spec FR-16, FR-40, NFR-02; design section 8.5; the 408 preview and commit endpoints; the 406 family path. Runs only after task 707 deploys the BFF drop 2 to DEV. Memory note: App Insights queries from Git Bash fail; use PowerShell with single-quoted KQL and `--offset`.</background>
+    <relevant-files>
+      <file role="new">tests/perf/docketing/M9/ (harness, results)</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/notes/volume-measurements.md (add M9 and the U-04 closure)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 8.5</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Rules/ (408 endpoints; created by tasks 210 and 408)</file>
+      <file role="canonical-reference">scripts/Test-BffDevDeployReadback.ps1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">M4 build harness and results.</dependency>
+      <dependency task="406" status="pending">CreateFamilyMembers path for the 30-member family.</dependency>
+      <dependency task="408" status="pending">Interactive preview and commit endpoints.</dependency>
+      <dependency task="707" status="pending">BFF drop 2 deployed to DEV.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (DEPLOY-COMMON)">Scope: all load against DEV. It is a live change: needs owner OK before executing.</constraint>
+    <constraint source="ADR-015">Scope: test data. Synthetic records only, created and deleted by the harness; finish with a count check proving none remain.</constraint>
+    <constraint source="project (root CLAUDE.md section 9)">Scope: telemetry queries. Do not print tokens or secrets; log ids and timings only.</constraint>
+    <constraint source="ADR-038">Scope: location. The harness is a perf tool under `tests/perf/docketing/M9/`, not a KEEP-path test.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Get the owner OK for load against DEV (live change: needs owner OK before executing).</step>
+    <step order="2">Run the single-Action preview/commit and the 30-member family scenarios, with and without an M4 build.</step>
+    <step order="3" mode="prescriptive">Trace the write identity in App Insights using PowerShell with single-quoted KQL and `--offset`.</step>
+    <step order="4" mode="prescriptive">Delete all test records and run the count check.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>live DEV change: needs owner OK before executing.</trigger>
+    <trigger>If single-Action p95 exceeds 1 second (NFR-02), STOP and escalate.</trigger>
+    <trigger>If the write identity differs from the design assumption, STOP and escalate to the owner (security-relevant).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 016/017 perf area `tests/perf/docketing/` is the existing home; no M9 harness exists.</existing>
+    <extension>Yes: add an `M9/` folder to the existing perf area; no new project.</extension>
+    <cost-of-doing-nothing>Without it NFR-02 is unmeasured on DEV and U-04 (write identity) stays open.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="test">tests/perf/docketing/M9/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/volume-measurements.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">p50 and p95 are recorded for single-Action preview, commit and the 30-member family, with and without the build.</criterion>
+    <criterion testable="true">The write identity is confirmed with telemetry evidence and U-04 is closed in the note.</criterion>
+    <criterion testable="true">Negative: all test records were removed (count check shows 0 remaining).</criterion>
+    <criterion testable="true">Negative: no load ran against DEV without a recorded owner OK.</criterion>
+  </acceptance-criteria>
+
+  <notes>Not parallel-safe (DEV load).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

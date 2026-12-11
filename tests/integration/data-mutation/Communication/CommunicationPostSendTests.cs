@@ -423,6 +423,21 @@ public partial class CommunicationPostSendTests
         h.Bells.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("ATTACHMENT_NOT_FOUND", 404)]
+    [InlineData("ATTACHMENT_MISSING_SPE_REF", 422)]
+    public async Task TheJob_ASentAttachmentIsGoneAfterTheSend_BellsAtOnce_WithoutRetries(string code, int status)
+    {
+        var h = Build();
+        await h.Sut.SendAsync(AssignTaskShape(defer: true), UserContext());
+        var job = h.PostSendJobs.Single(); // first delivery: a retry cannot bring the attachment back
+        h.UploadFault = new SdapProblemException(code, "Attachment unavailable", "the attachment cannot be read", status);
+
+        (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Poisoned);
+
+        h.Bells.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task TheJob_ASharedMailboxSendWithNoSender_RaisesNoBell()
     {
@@ -906,9 +921,11 @@ public partial class CommunicationPostSendTests
         var h = Build(archiveOptIn: false);
         var id = (await h.Sut.SendAsync(request, UserContext(oid))).CommunicationId!.Value;
         var row = h.Rows[id];
-        // Review fix (#archive-pin): the documents the send attached, in its order, with the version of each it read.
+        // Review fix (#archive-pin): the documents the send attached, in its order, with the version of each it read and (issue #4044)
+        // the drive item it read it from.
         var sent = request.AttachmentDocumentIds?
-            .Select(d => new CommunicationPostSendAttachment(d, h.Files.Current(AllDocuments.Single(x => x.Id.ToString() == d).ItemId)))
+            .Select(d => AllDocuments.Single(x => x.Id.ToString() == d))
+            .Select(doc => new CommunicationPostSendAttachment(doc.Id.ToString(), h.Files.Current(doc.ItemId), doc.ItemId))
             .ToArray();
         var job = CommunicationPostSendJobHandler.CreateJob(
             CommunicationService.PostSendPayloadFor(
@@ -1314,8 +1331,11 @@ public partial class CommunicationPostSendTests
         h.ArchivedEmls.Should().BeEmpty("the precondition: the archive is queued");
         var job = h.PostSendJobs.Should().ContainSingle().Subject;
         PayloadOf(job).SentAttachments.Should().Equal(
-            [new CommunicationPostSendAttachment(exhibit.Id.ToString(), "1.0"), new CommunicationPostSendAttachment(brief.Id.ToString(), "1.0")],
-            "the payload carries the documents in send order, each with the version the send read");
+            [
+                new CommunicationPostSendAttachment(exhibit.Id.ToString(), "1.0", exhibit.ItemId),
+                new CommunicationPostSendAttachment(brief.Id.ToString(), "1.0", brief.ItemId),
+            ],
+            "the payload carries the documents in send order, each with the version the send read and the item it read it from (#4044)");
         var edited = Encoding.UTF8.GetBytes("BRIEF-EDITED-AFTER-THE-SEND");
         h.Files.Edit(brief.ItemId, edited);
 
@@ -1656,6 +1676,15 @@ public partial class CommunicationPostSendTests
 
         /// <summary>Task 020 review fix: the attached documents' files and their versions.</summary>
         public required SourceFiles Files { get; init; }
+
+        /// <summary>Issue #4044: the attached documents' rows (a test repoints one, or makes its read fault).</summary>
+        public required Mock<IDocumentDataverseService> Documents { get; init; }
+
+        /// <summary>Issue #4044: the SharePoint Embedded store (a test asserts which reads were never made).</summary>
+        public required Mock<SpeFileStore> Spe { get; init; }
+
+        /// <summary>Issue #4044: the file metadata the attachment download reads (a test changes a file's reported size).</summary>
+        public required GraphMetadataCache FileMetadata { get; init; }
         public bool UploadFails { get; set; }
 
         /// <summary>Thrown by every SPE upload when set (and <see cref="UploadFails"/> is false).</summary>
@@ -1761,12 +1790,19 @@ public partial class CommunicationPostSendTests
         private readonly object _gate = new();
         public List<(LogLevel Level, string Message)> Lines { get; } = [];
 
+        /// <summary>Issue #4044: the exception of every line logged with one (the log keeps what a response must not carry).</summary>
+        public List<Exception> Exceptions { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            lock (_gate) Lines.Add((logLevel, formatter(state, exception)));
+            lock (_gate)
+            {
+                Lines.Add((logLevel, formatter(state, exception)));
+                if (exception is not null) Exceptions.Add(exception);
+            }
         }
 
         public List<string> At(LogLevel level)
@@ -1994,8 +2030,11 @@ public partial class CommunicationPostSendTests
         var uploadPaths = new List<string>();
         var uploadedBytes = new List<byte[]>();
         var files = new SourceFiles();
+        var metadataCache = new GraphMetadataCache(
+            new MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions())),
+            Mock.Of<ILogger<GraphMetadataCache>>());
         var spe = BuildSpeFileStore(
-            files, uploadPaths, uploadedBytes,
+            metadataCache, files, uploadPaths, uploadedBytes,
             () => harness is null ? null : harness.UploadFails ? new HttpRequestException("SharePoint Embedded upload failed") : harness.UploadFault,
             () => harness?.UploadGate);
         var idempotency = new InMemoryIdempotency();
@@ -2091,6 +2130,9 @@ public partial class CommunicationPostSendTests
             Ownership = ownership,
             ParticipantOwnership = participantOwnership,
             Files = files,
+            Documents = documents,
+            Spe = spe,
+            FileMetadata = metadataCache,
             SendCount = () => sendCount,
             Telemetry = telemetry,
             SenderSystemUserId = senderSystemUserId,
@@ -2123,18 +2165,21 @@ public partial class CommunicationPostSendTests
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 
+    /// <summary>Issue #4044: the size the file's metadata reports (the cache-aside read the attachment download makes), whatever the
+    /// bytes are.</summary>
+    private static void SetFileSize(GraphMetadataCache metadataCache, SourceDocument doc, long size) =>
+        metadataCache.SetFileMetadataAsync(SourceDrive, doc.ItemId, new FileHandleDto(
+            Id: doc.ItemId, Name: doc.Name, ParentId: null, Size: size,
+            CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
+            ETag: null, IsFolder: false, WebUrl: null)).GetAwaiter().GetResult();
+
     private static Mock<SpeFileStore> BuildSpeFileStore(
-        SourceFiles files, List<string> uploadPaths, List<byte[]> uploadedBytes, Func<Exception?> uploadFault, Func<Func<Task>?> uploadGate)
+        GraphMetadataCache metadataCache, SourceFiles files, List<string> uploadPaths, List<byte[]> uploadedBytes,
+        Func<Exception?> uploadFault, Func<Func<Task>?> uploadGate)
     {
-        var metadataCache = new GraphMetadataCache(
-            new MemoryDistributedCache(Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions())),
-            Mock.Of<ILogger<GraphMetadataCache>>());
         // Task 020: the attached documents' files — their metadata through the real cache-aside read, their bytes from the download.
         foreach (var doc in AllDocuments)
-            metadataCache.SetFileMetadataAsync(SourceDrive, doc.ItemId, new FileHandleDto(
-                Id: doc.ItemId, Name: doc.Name, ParentId: null, Size: doc.Content.Length,
-                CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
-                ETag: null, IsFolder: false, WebUrl: null)).GetAwaiter().GetResult();
+            SetFileSize(metadataCache, doc, doc.Content.Length);
         var gcf = Mock.Of<IGraphClientFactory>();
         var speMock = new Mock<SpeFileStore>(
             MockBehavior.Loose,
