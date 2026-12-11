@@ -24,7 +24,8 @@
 > - Review test gaps closed: f82cb8fc5d.
 > - **B (caller Read on C, P branch only) LANDED: a1b57cb407.** M5's caller-rights call on ("sprk_communications", C). Gates pass: Office 1585/0, filters 609/0, ArchTests 3331/0, leak check identical.
 > - **A (add refusal) re-dispatched with a narrower trigger.** The first try refused about 30 ordinary add tests: the fake world's businessunit answer reads as "cannot be told", and the read ran on every add. Now: children team = resolved owner uses `IsSecureOwner`, no read; only a differing (copied) team calls `ResolveSecureOwnerTeamForCopyGateAsync`. The shared world defaults to "no Secure BU".
-> - **Next:** A's report; send the diff to uac-r2 for a scoped re-check; code-review and adr-check; push and open the PR; the owner's merge go.
+> - **PR #4112 OPEN** (head 25462c7fac; 237 behind master, merge-tree clean, no Office-path overlap). Commits: A f1a8c59fe4, #4106 e5cb66f53b, F2 tidy-ups 25462c7fac. uac-r2 ACCEPTED; adversarial review SHIP; code-review and adr-check clean; all gates pass. Also filed #4109 (the add-in retry hint for non-retryable OFFICE_014). The PR body answers uac-r2's OFFICE_014 nit.
+> - **Next:** when woken, read CI (Tier 1 ArchTests + Tier 2 annotations); ask the owner for the merge go; on merge mark 161 done; send the SHA to uac-r2 for the next candidate; then start task 162 (#4105, owner go 2026-12-11, POML committed bcaaffbee0).
 > - **Owner said (2026-12-11): include #4106 in 161's PR.** Queued to the implementer after A's gates: convert OfficeHostEmailFilingDecisionSmokeTests to the shared host, in its own commit with "fixes #4106".
 > - A committed: f1a8c59fe4 (gates running).
 > - **Owner said (2026-12-11): include #4106 in 161's PR.** Queued to the implementer after A's gates: convert OfficeHostEmailFilingDecisionSmokeTests to the shared host, in its own commit with "fixes #4106".
