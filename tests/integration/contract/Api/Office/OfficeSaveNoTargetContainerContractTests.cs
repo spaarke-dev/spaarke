@@ -987,34 +987,3 @@ public sealed class NoTargetSaveFactory : OfficeTestWebAppFactory, ISharedHostFi
         }
     }
 }
-
-/// <summary>
-/// What a service resolves to as the host registers it, read from the registration in place, so a fixture that overrides the service
-/// for some tests (an optional override slot) falls back to the registered default for the rest, never to a hard-coded double
-/// (bff-test-host-sharing-r1 conversion-procedure section 2). Shared by this file's fixture and <see cref="OfficeMatterTypeLookupHost"/>.
-/// </summary>
-/// <remarks>
-/// <c>OfficeVersionSaveOptionalSwapsHost</c> keeps a private copy of the same few lines (<c>Registered&lt;T&gt;</c>); it is a shared
-/// fixture file this task may not edit, so folding the two into one is left to the Phase 2 close-out.
-/// </remarks>
-internal static class RegisteredDefault
-{
-    /// <summary>Builds <typeparamref name="T"/> as the last registration of it in <paramref name="services"/> would.</summary>
-    internal static Func<IServiceProvider, T> Of<T>(IServiceCollection services)
-        where T : class
-    {
-        var descriptor = services.Last(d => d.ServiceType == typeof(T));
-        if (descriptor.ImplementationFactory is { } factory)
-        {
-            return sp => (T)factory(sp);
-        }
-
-        if (descriptor.ImplementationInstance is { } instance)
-        {
-            return _ => (T)instance;
-        }
-
-        var implementation = descriptor.ImplementationType ?? typeof(T);
-        return sp => (T)ActivatorUtilities.CreateInstance(sp, implementation);
-    }
-}
