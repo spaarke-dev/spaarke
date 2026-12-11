@@ -1,0 +1,91 @@
+# Task 408: interactive preview and commit endpoints
+
+Status: implemented and tested; committed on branch `work/spaarke-rules-engine-r1-t408` (not pushed; the main session merges). 2026-12-11.
+
+## What changed
+
+**Before:** a user who recorded an Action waited for the `rules.evaluate` background job. Nothing evaluated an Action inside a request, and no route let a person see the plan first.
+
+**After:** two routes under the `/api/rules` group (`Api/Rules/RulesInteractiveEndpoints.cs`).
+
+| Route | Does |
+|---|---|
+| `POST /api/rules/actions/{actionId}/preview` | Evaluates the Action against the applied release, as the caller, and returns `planHash` (the commit key), the `asOfDate` used, the release and engine versions, each intent with its explanation (task 112 renderer, with the rule's assurance tier) and the diagnostics (kind, rule, member, missing fact names, never messages). Writes nothing. |
+| `POST /api/rules/actions/{actionId}/commit` | Evaluates again. If the plan does not hash to the `planHash` sent it answers 409 `rules.interactive.stale_preview` and executes nothing. Otherwise it hands the plan to the one executor (task 402) and returns, per intent, state, code and the `sprk_event` row id. |
+
+Files:
+
+- `Services/Rules/Interactive/InteractiveRulesService.cs`, `InteractiveModels.cs` (service, request and response records, stable codes).
+- `Api/Rules/RulesInteractiveEndpoints.cs` (this area's partial; routes, filter, ProblemDetails mapping).
+- `Infrastructure/DI/RulesModule.Interactive.cs` (one concrete scoped registration).
+- Shared files touched: `Services/Rules/Evaluation/EvaluateActionJobHandler.cs` (`EngineVersion` private to internal, nothing else), `tests/Spaarke.ArchTests/EngineEventWriterCallerGuardTests.cs`, `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs`.
+
+## Decisions and deviations
+
+- **D1: write identity (U-04). Authorization is the caller's; the row writes are the executor's, app-only on the engine route. OWNER QUESTION OQ-408-1.**
+  - The caller's own rights are asked first, as the caller: `RecordRouteAccessAuthorizationFilter("write", "sprk_events", "actionId")` (ADR-003, ADR-008). No Read, an absent Action or a probe fault is the uniform 404; Read without Write is 403. The right's facts are read as the caller (`FactCaller.ForUser`), so a right the caller cannot read is the same uniform 404.
+  - The rows are written by the reused 402 executor (the POML says "no new commit service"). That executor writes as the system principal on the typed engine route (uac-r2 C3: the engine stamps and the atomic claim exist only on that route; `ValidateEngineRoute` refuses any other principal). 404's accept route and 402's C4 hand-off ("check the person's create right as that person, then write app-only") are the same shape.
+  - So the literal default in the brief ("write as the calling user via OBO") cannot be met by reusing the executor. I did not read this as "U-04 forces the application user", because U-04 is undecided (tasks 017/018) and the app-only write is 402/uac-r2's decision, not U-04's. **If the owner wants interactive writes on the caller's own Dataverse budget (design 8.5), that is a change to the engine route (uac-r2 C3) and to `EngineEventCreator`, not to this task. Task 018 (M9) measures which identity is used and closes U-04.** Consequence today: interactive commits and the background build share the application user's service-protection budget.
+- **D2: the executor-caller ArchTest is widened by one named class.** `EngineEventWriterCallerGuardTests.OnlyTheEvaluationJobRunsAPlan` (uac-r2 C1, "no endpoint can hand the executor a made-up plan") allowed only `EvaluateActionJobHandler`. It now allows `InteractiveRulesService` as well. That service never takes a plan from a request: it re-evaluates server-side and executes only a plan whose hash equals the previewed one. A new must-fire / must-not-fire control pair (`PlanRunnerControlOutsider`, `PlanRunnerControlNameOnly`) proves the detector, and the guard now also asserts both allowed callers are found. **uac-r2 should confirm this widening of C1.**
+- **D3: no run row for an interactive commit.** The run id is deterministic, `RunRecorder.RunIdFor(action, right, "interactive")`, so a second commit finds every claim held by this run, calls the idempotent handlers again and creates nothing new (402 D4). No `sprk_processingjob` row is written (it would add writes to a 1 s budget and the run record is the background path's). Rows stamped with this run id have no run row, as the completion Actions of 403 (K1 there). `UndoService` looks up the `evaluate` run, so rows created by an interactive commit are not undone through it until 413/415 decide the interactive run's record.
+- **D4: the evaluation is repeated, not shared.** The four calls (facts, index, `Evaluator.Evaluate`, `PlanJson.Hash`) are repeated in the service instead of extracting them from 401's handler (another session reviews that file). Only `EngineVersion` was made internal. Hand-off: if a third caller appears, extract one `ActionEvaluation` helper.
+- **D5: the request shape is checked after the route filter, inside the service.** So a 400 never tells a caller anything about a record they cannot see. The service is resolved inside the handler, not as a parameter (parameters bind before filters run), and a construction fault (the fact source refuses to be built outside Development/Testing until IP 061) answers 503 `rules.interactive.not_configured` for an authorized caller only; a denied caller still gets 403/404.
+- **D6: the plan's as-of date is part of the key.** The preview returns `asOfDate`; the commit sends it back. Without it the commit uses today (UTC), and a preview from yesterday is stale (409), which is correct.
+- **D7: a rule with no assurance tier cannot be explained, so the preview is refused (422 `explanation_unavailable`).** The evaluator always sets the tier (213), so this is reachable only for a legacy plan; it is not unit-tested (K-class, see below).
+- **D8: the executor's `Failed`/`NotExecuted` is 503 `commit_incomplete`** with the executor's stable code as `reasonCode`. Committing again is safe (claims are idempotent) and finishes the plan.
+
+## Absent-record rules (uac-r2) and tests
+
+- Absent Action, Action the caller cannot read, rights-probe fault, right the caller cannot read, right that does not exist: one uniform 404 body (`ProblemDetailsHelper.UniformRecordNotFound`), compared byte for byte in the tests. No count, id or message differs.
+- Logs carry ids, codes and exception type names only (ADR-015, ADR-044). Responses carry rule keys, explanations and fact names for the authorized caller only; no fact values are logged.
+
+Tests:
+
+| File | Cases |
+|---|---|
+| `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Interactive/InteractiveRulesServiceTests.cs` | 27: preview explains each intent and writes nothing; deterministic hash; facts read as the caller; unreadable right = missing right; gone and incomplete Action; malformed requests (5); no release; commit executes the previewed plan under the interactive run; stale hash; stale after the Action changed; stale for another as-of date; malformed hash (6); unreadable right on commit; empty plan; executor failed / not executed (2); double commit with the real `PlanExecutor` over an in-memory alternate key creates nothing new; a background-applied intent is left `AlreadyApplied` |
+| `tests/integration/auth/Rules/InteractiveAuthTests.cs` | 16 through the real `MapRulesEndpoints` and the real route filter: 401 (2), 403 (2), uniform 404 equal to an absent Action (2), probe fault fails closed (2), rights asked as the caller about `sprk_events({actionId})`, unreadable right = same uniform 404 (2), happy path preview and commit, stale 409 ProblemDetails, 400 only after authorization, service not configured is 503 and never masks a denial (2) |
+| `tests/Spaarke.ArchTests/EngineEventWriterCallerGuardTests.cs` | the widened plan-runner guard and its controls |
+| `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs` | `RulesInteractiveEndpoints.cs` classified (`RouteLevelGate`), `ExpectedEndpointFileCount` 163 to 164 |
+
+**Seeding proof (2026-12-11).** Unit: three mutations at once (hash comparison removed, `ForBackgroundRun` instead of `ForUser`, a random run id) failed 6 of 27 tests (`stale 409`, `stale after change`, `stale another date`, `commit executes under the interactive run`, `double commit`, `facts as the caller`); restored, 27 pass. Auth: deleting the `.AddRecordRouteAccessAuthorizationFilter(...)` line from the endpoints failed 10 of the 16 auth tests (403, uniform 404, fail-closed, caller-rights, 400-after-auth, not-configured); restored, 16 pass.
+
+## Latency smoke test (NFR-02)
+
+Test `LatencySmoke_PreviewAndCommit_AreFarUnderOneSecond` (unit suite, n=100, in process, committed release, golden facts, fake Dataverse, recording executor):
+
+| Call | p50 | p95 |
+|---|---|---|
+| preview | 0.34 ms | 1.76 ms |
+| commit (re-evaluation plus a recording executor) | 0.33 ms | 10.73 ms |
+
+Far under the 1 s budget, so the NFR-02 escalation trigger does not fire. This measures the evaluation and the service only; Dataverse reads, the facts source and the real executor writes are not in it. The real p95 on DEV is task 018's (M9).
+
+## BFF hygiene (CLAUDE.md section 10, `.claude/constraints/bff-extensions.md`)
+
+**Placement Justification:** the BFF (design section 16.3; bff-extensions.md). The in-request path needs the Dataverse write path (the 402 executor and `RecordCreationService`), the caller's rights probe, the app identity, the ADR-004/ADR-036 job infrastructure it shares claims with and the U-01 seams, and all of those live in the BFF. Pure logic (evaluator, plan hash, explanations) stays in `Spaarke.Rules`. No new background work, queue, timer or package.
+
+**Section 11 (each new surface):**
+
+| New surface | Existing | Extension | Cost of doing nothing |
+|---|---|---|---|
+| `InteractiveRulesService` | `EvaluateActionJobHandler` (queued, records a run), `EventDueAssigneeWrite` (one field) | The job answers no request and writes a run row; nothing evaluated without writing. The executor is reused whole. | Users wait on a background job for the Tasks of an Action they just recorded (FR-16) |
+| `POST .../preview`, `POST .../commit` | `EventEndpoints` (single-field writes) | They cannot evaluate rules | As above |
+| `RulesModule.Interactive.cs` registration | n/a | The area's own slot (ADR-010), concrete, no interface | The service is not resolvable |
+
+**Publish size and CVE.** No project file or package changed (`git diff af6c447839 -- '*.csproj' '*.props'` is empty); about 650 lines of source in 3 new BFF files. Same basis as tasks 401 and 403: task 210's fresh-master measurement stands (42.73 MB framework-dependent linux-x64 zipped, +0.035 MB for 210; 403's branch +0.68 MB), so the total stays about 43.5 MB (under the 55 and 60 MB gates, under +5 MB). `dotnet list package --vulnerable --include-transitive` on `Sprk.Bff.Api`: no vulnerable packages.
+
+**Results.** `dotnet build` of the BFF: 0 warnings, 0 errors. `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules`: 2116 passed, 0 failed (includes this task's 27 unit, 1 latency and 16 auth tests). `dotnet format whitespace` on every changed C# file: clean.
+
+**Conflict check.** The skill's PR overlap check needs `gh`/GitHub; the main session runs it before the PR. By construction this task touches: a new endpoints file and service folder; `RulesModule.Interactive.cs` and `RulesInteractiveEndpoints.cs` (this area's stubs); one visibility keyword in `EvaluateActionJobHandler.cs` (hot-path-adjacent; 401's file); two ArchTests files. **Merge note for the main session:** tasks 500, 506 and 419 also add endpoint files, so each bumps `ExpectedEndpointFileCount` in `RouteAuthorizationGuardTests.Ledger.cs` from 163 and adds a `GovernedFile`; expect a textual conflict on the count line and the history comment, to be resolved to the sum.
+
+## Hand-offs and known limits
+
+- **K (right trusted from the caller).** As in 401, the right named in the body is not checked against the Action's own right (IP 050). The caller must be able to read that right (facts as the caller) and write the Action, so the exposure is bounded by their own access.
+- **K (explanation path).** The 422 `explanation_unavailable` branch (a rule with no tier) is not covered by a test: the evaluator always stamps a tier, so a test would need a hand-built plan injected into the service. It fails closed.
+- **K (no per-user rate limit).** The routes carry no `RequireRateLimiting` (the `/api/rules` group has none); the evaluation is in-memory but a caller can call preview repeatedly. Task 018 / the BFF perf project decide the policy.
+- **Hand-off 409 (closures) and the confirm item.** Task 402 holds Confirm-gated intents as Pending `Confirm:` rows. Turning a confirmed item into its effect belongs to 409's confirm route (the POML for 408 says only "this task turns a confirmed item into its effect (Q-402-2 on the shape)"; the brief for 408 lists no such endpoint and 409's brief owns `POST /api/rules/tasks/{id}/confirm`). The commit here places such items (`AwaitingConfirmation`) and returns their row ids; it does not confirm them. Flagged for the main session to confirm that reading.
+- **Hand-off 018.** Measure the interactive identity and the real p95 on DEV; close U-04.
+- **Hand-off 415/413.** Decide whether an interactive commit needs a run record (D3).
+
+rework: none task 408

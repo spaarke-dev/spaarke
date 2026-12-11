@@ -1,0 +1,87 @@
+namespace Sprk.Bff.Api.Services.Rules.Interactive;
+
+/// <summary>
+/// Body of <c>POST /api/rules/actions/{actionId}/preview</c> (spaarke-rules-engine-r1 task 408, FR-16): the right the Action is about and, when
+/// the user is working inside a family, the family. Ids and one date only (ADR-015).
+/// </summary>
+/// <param name="RightId">The right the Action is about (its facts are read as the caller).</param>
+/// <param name="FamilyId">The family the Action names, when it names one (a right outside it is not found, never widened).</param>
+/// <param name="AsOfDate">The as-of date, <c>yyyy-MM-dd</c>. Null: today (UTC). A commit sends the date its preview answered, so the same plan is evaluated.</param>
+public sealed record InteractivePreviewRequest(Guid RightId, Guid? FamilyId = null, string? AsOfDate = null);
+
+/// <summary>
+/// Body of <c>POST /api/rules/actions/{actionId}/commit</c>: what the preview was asked, and the plan hash it answered. The commit evaluates
+/// again, and only executes the plan that hashes to <paramref name="PlanHash"/>; any other plan is a stale preview (409).
+/// </summary>
+/// <param name="RightId">As in the preview.</param>
+/// <param name="PlanHash">The <see cref="InteractivePreviewResponse.PlanHash"/> the user saw (<c>sha256:</c> and 64 hex digits).</param>
+/// <param name="FamilyId">As in the preview.</param>
+/// <param name="AsOfDate">The <see cref="InteractivePreviewResponse.AsOfDate"/> the preview answered.</param>
+public sealed record InteractiveCommitRequest(Guid RightId, string? PlanHash, Guid? FamilyId = null, string? AsOfDate = null);
+
+/// <summary>One intent of the previewed plan, with the explanation a person reads before confirming (design 6.7, task 112).</summary>
+/// <param name="IntentId">The intent id (the executor's claim key).</param>
+/// <param name="Kind">The intent kind name.</param>
+/// <param name="Gate">The gate the rule declares (settings and the executor can only tighten it).</param>
+/// <param name="RuleKey">The rule that produced it.</param>
+/// <param name="RuleVersion">The rule version.</param>
+/// <param name="TypeCode">The Task or Action type code, for a CreateTask intent.</param>
+/// <param name="MemberKey">The family member key, when the intent has one.</param>
+/// <param name="Explanation">What it will do and why: the intent, its gate and the derivation, with the assurance tier of its rule.</param>
+public sealed record InteractiveIntentView(
+    string IntentId, string Kind, string Gate, string RuleKey, int RuleVersion, string? TypeCode, string? MemberKey, string Explanation);
+
+/// <summary>A reason the plan decided nothing, or less: kind, rule, member and the names of missing facts. Never a message (it can carry content).</summary>
+public sealed record InteractiveDiagnosticView(string Kind, string? RuleKey, string? MemberKey, IReadOnlyList<string> MissingFacts);
+
+/// <summary>The previewed plan: its hash (the commit key), the as-of date it was evaluated for, and each intent explained. Nothing was written.</summary>
+public sealed record InteractivePreviewResponse(
+    string PlanHash,
+    string AsOfDate,
+    string? ReleaseId,
+    string EngineVersion,
+    IReadOnlyList<InteractiveIntentView> Intents,
+    IReadOnlyList<InteractiveDiagnosticView> Diagnostics);
+
+/// <summary>What the executor did with one intent of a committed plan (ids, names and codes only).</summary>
+/// <param name="IntentId">The intent id.</param>
+/// <param name="Kind">The intent kind name.</param>
+/// <param name="Gate">The effective gate.</param>
+/// <param name="State">Where the intent ended (<c>Applied</c>, <c>AlreadyApplied</c>, <c>AwaitingConfirmation</c>, <c>Drafted</c>, <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>).</param>
+/// <param name="Code">The stable code of a held or refused intent.</param>
+/// <param name="EventId">The <c>sprk_event</c> row that holds the intent (the created Task, or the held item).</param>
+public sealed record InteractiveCommittedIntent(string IntentId, string Kind, string Gate, string State, string? Code, Guid? EventId);
+
+/// <summary>The committed plan: its hash and what became of each intent. Committing the same plan again answers the same rows and writes nothing new.</summary>
+public sealed record InteractiveCommitResponse(string PlanHash, IReadOnlyList<InteractiveCommittedIntent> Intents);
+
+/// <summary>Stable error codes of the interactive endpoints (ADR-019). Each is a code, never text built from rule, fact or document content (ADR-015).</summary>
+public static class InteractiveCodes
+{
+    /// <summary>The request body is missing or malformed (400).</summary>
+    public const string InvalidRequest = "rules.interactive.invalid_request";
+
+    /// <summary>The Action has no type code or no base date, so nothing can be evaluated (422).</summary>
+    public const string ActionIncomplete = "rules.interactive.action_incomplete";
+
+    /// <summary>The preview the user saw is no longer the plan the engine would apply: preview again (409).</summary>
+    public const string StalePreview = "rules.interactive.stale_preview";
+
+    /// <summary>A rule of the plan has no assurance tier, so it cannot be explained, and an unexplained plan is never shown or applied (422).</summary>
+    public const string ExplanationUnavailable = "rules.interactive.explanation_unavailable";
+
+    /// <summary>The evaluator faulted (500).</summary>
+    public const string EngineFault = "rules.interactive.engine_fault";
+
+    /// <summary>No release is applied or it is not loadable yet (503).</summary>
+    public const string ReleaseUnavailable = "rules.interactive.release_unavailable";
+
+    /// <summary>The fact source answered in a contract version this build cannot read (503).</summary>
+    public const string FactsContractVersion = "rules.interactive.facts_contract_version";
+
+    /// <summary>The engine's services cannot be built in this environment (the fact source is not configured) (503).</summary>
+    public const string NotConfigured = "rules.interactive.not_configured";
+
+    /// <summary>The executor did not finish: nothing is lost, commit again (503).</summary>
+    public const string CommitIncomplete = "rules.interactive.commit_incomplete";
+}

@@ -191,6 +191,12 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Rules/RulesProvenanceEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{id}/provenance (the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
             + "(SystemAdmin; per-reader counts, aggregate only) under the /api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
+        new GovernedFile("Api/Rules/RulesInteractiveEndpoints.cs", Scope.GroupGated,
+            "/api/rules/actions/{actionId}/preview and /commit — each carries RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
+            + "rights on the Action's sprk_event row (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), BEFORE anything is read or "
+            + "evaluated; the right's facts are then read as the caller (an unreadable right: the same uniform 404). The commit executes only the plan that hashes to "
+            + "the previewed hash (409 otherwise) through the one executor (spaarke-rules-engine-r1 task 408, FR-16). 401/403/404 proven by "
+            + "tests/integration/auth/Rules/InteractiveAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -1399,7 +1405,10 @@ public partial class RouteAuthorizationGuardTests
     // 163 -> 164 (2026-12-11, spaarke-rules-engine-r1 task 419, FR-27). Net +1: Api/Rules/RulesProvenanceEndpoints.cs ADDED --
     // GET /api/rules/tasks/{id}/provenance (AddRecordRouteAccessAuthorizationFilter("read", "sprk_events", "id")) and GET /api/rules/reports/by-version
     // (RequireAuthorization("SystemAdmin")) under the /api/rules group. Classified by GovernedFiles; the report route is credited by AdminOnlyRoutes below.
-    private const int ExpectedEndpointFileCount = 164;
+    // 164 -> 165 (2026-12-11, spaarke-rules-engine-r1 task 408, FR-16). Net +1: Api/Rules/RulesInteractiveEndpoints.cs ADDED --
+    // POST /api/rules/actions/{actionId}/preview and /commit under the /api/rules group (RouteLevelGate: the credited
+    // AddRecordRouteAccessAuthorizationFilter("write", sprk_events, actionId) on each route). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 165;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision

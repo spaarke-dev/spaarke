@@ -1,0 +1,443 @@
+using System.Collections.Concurrent;
+using System.Security.Claims;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Interactive;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 408 (FR-16, NFR-02): the preview and the commit of the in-request path, over the real committed release,
+/// the golden fact fixtures and an in-memory Action table. The executor is a recording double, except in the double-commit test, which runs the
+/// REAL <see cref="PlanExecutor"/> over an in-memory alternate-key claim store (the claim itself is proven in task 402's tests).
+/// </summary>
+public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputHelper output)
+{
+    private static readonly ClaimsPrincipal Caller = new(new ClaimsIdentity([new Claim("oid", "0b7d1f60-9c3a-4d21-8f5e-2a6b7c8d9e01")], "test"));
+    private static readonly DateTime BaseDate = new(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc);
+
+    private sealed class Harness
+    {
+        public required EvaluationRig Rig { get; init; }
+
+        public required RecordingFacts Facts { get; init; }
+
+        public required RecordingExecutor Executor { get; init; }
+
+        public required Guid RightId { get; init; }
+
+        public InteractiveRulesService Service(IPlanExecutor? executor = null) =>
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Time, NullLogger<InteractiveRulesService>.Instance);
+
+        public InteractivePreviewRequest Preview(string? asOf = null) => new(RightId, null, asOf);
+
+        public InteractiveCommitRequest Commit(string hash, string? asOf = null) => new(RightId, hash, null, asOf);
+    }
+
+    private static async Task<Harness> CreateAsync(Func<OutcomePlan, bool> wanted)
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var found = await rig.FindAsync(wanted);
+        found.Should().NotBeNull("the committed release plans what this test needs for some fixture and trigger");
+        rig.Rows.AddAction(EvaluationRig.ActionId, found!.Value.Trigger, BaseDate);
+        return new Harness
+        {
+            Rig = rig,
+            Facts = new RecordingFacts(rig.Facts),
+            Executor = new RecordingExecutor(),
+            RightId = RulesFactTestSupport.RightIdOf(found.Value.Fixture),
+        };
+    }
+
+    private static Task<Harness> WithIntentsAsync() => CreateAsync(p => p.Intents.Count > 0);
+
+    // ── Preview ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408 AC1: the preview returns the plan hash and an explanation for each intent, and writes nothing")]
+    public async Task Preview_ExplainsEveryIntent_AndWritesNothing()
+    {
+        var h = await WithIntentsAsync();
+        var creates = h.Rig.Rows.Creates;
+
+        var result = await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None);
+
+        var preview = result.Value.Should().NotBeNull().And.Subject.As<InteractivePreviewResponse>();
+        preview.PlanHash.Should().MatchRegex("^sha256:[0-9a-f]{64}$");
+        preview.Intents.Should().NotBeEmpty();
+        preview.Intents.Should().OnlyContain(i => i.Explanation.Length > 0 && i.IntentId.Length > 0 && i.RuleKey.Length > 0,
+            "an intent is never shown without its explanation");
+        preview.Intents.Select(i => i.Explanation).Should().OnlyContain(e => e.Contains("draft - not counsel-verified"),
+            "every explanation carries the rule's assurance tier");
+        preview.AsOfDate.Should().MatchRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+        h.Rig.Rows.Creates.Should().Be(creates, "a preview writes no row");
+        h.Executor.Requests.Should().BeEmpty("a preview never reaches the executor");
+    }
+
+    [Fact(DisplayName = "408: the same inputs preview to the same hash (the commit key is reproducible)")]
+    public async Task Preview_IsDeterministic()
+    {
+        var h = await WithIntentsAsync();
+
+        var first = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var second = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(first.AsOfDate), Caller, CancellationToken.None)).Value!;
+
+        second.PlanHash.Should().Be(first.PlanHash);
+        second.Intents.Select(i => i.IntentId).Should().Equal(first.Intents.Select(i => i.IntentId));
+    }
+
+    [Fact(DisplayName = "408 (uac-r2): the facts are read as the signed-in caller, never as the background identity")]
+    public async Task Preview_ReadsTheFactsAsTheCaller()
+    {
+        var h = await WithIntentsAsync();
+
+        await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None);
+
+        var request = h.Facts.Requests.Should().ContainSingle().Subject;
+        request.Caller.Kind.Should().Be(FactCallerKind.User);
+        request.Caller.User.Should().BeSameAs(Caller);
+        request.ActionId.Should().Be(EvaluationRig.ActionId.ToString("D"));
+    }
+
+    [Fact(DisplayName = "408 AC6 (uac-r2): a right the caller cannot read and a right that does not exist are one answer, the uniform not-found")]
+    public async Task Preview_OfAnUnreadableRight_IsTheUniformNotFound_SameAsAMissingOne()
+    {
+        var h = await WithIntentsAsync();
+        h.Facts.Answer = _ => FactResolution.NotFound;
+        var unreadable = await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None);
+        var missing = await h.Service().PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(Guid.NewGuid()), Caller, CancellationToken.None);
+
+        unreadable.Value.Should().BeNull();
+        unreadable.Refusal!.UniformNotFound.Should().BeTrue();
+        missing.Refusal.Should().Be(unreadable.Refusal, "no signal tells an absent right from one the caller may not read");
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408: an Action that is gone is the uniform not-found; one with no type or no base date is 422")]
+    public async Task Preview_OfAnIncompleteOrGoneAction()
+    {
+        var h = await WithIntentsAsync();
+        var gone = await h.Service().PreviewAsync(Guid.NewGuid(), h.Preview(), Caller, CancellationToken.None);
+        gone.Refusal!.UniformNotFound.Should().BeTrue();
+
+        var noDate = Guid.NewGuid();
+        h.Rig.Rows.AddAction(noDate, "US.PAT.OA.NONFINAL.MAILED", null);
+        var incomplete = await h.Service().PreviewAsync(noDate, h.Preview(), Caller, CancellationToken.None);
+        incomplete.Refusal!.Status.Should().Be(422);
+        incomplete.Refusal.ErrorCode.Should().Be(InteractiveCodes.ActionIncomplete);
+        h.Facts.Requests.Should().BeEmpty("nothing is read for an Action that cannot be evaluated");
+    }
+
+    [Theory(DisplayName = "408: a request that names no right, an empty id or a bad date is a 400 and reads nothing")]
+    [InlineData("noRight")]
+    [InlineData("emptyRight")]
+    [InlineData("badDate")]
+    [InlineData("longDate")]
+    [InlineData("emptyFamily")]
+    public async Task Preview_RejectsAMalformedRequest(string kind)
+    {
+        var h = await WithIntentsAsync();
+        InteractivePreviewRequest? request = kind switch
+        {
+            "noRight" => null,
+            "emptyRight" => new InteractivePreviewRequest(Guid.Empty),
+            "badDate" => new InteractivePreviewRequest(h.RightId, null, "2026-13-40"),
+            "longDate" => new InteractivePreviewRequest(h.RightId, null, "2026-12-09T00:00:00Z"),
+            _ => new InteractivePreviewRequest(h.RightId, Guid.Empty),
+        };
+
+        var result = await h.Service().PreviewAsync(EvaluationRig.ActionId, request, Caller, CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(400);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.InvalidRequest);
+        h.Facts.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408: with no release applied the preview is a 503 naming the release state, never a guess")]
+    public async Task Preview_WithNoRelease_Is503()
+    {
+        var rig = await EvaluationRig.CreateAsync(importRelease: false);
+        rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.OA.NONFINAL.MAILED", BaseDate);
+        var right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Time, NullLogger<InteractiveRulesService>.Instance);
+
+        var result = await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.ReleaseUnavailable);
+        result.Refusal.ReasonCode.Should().Be("rules.release.none");
+    }
+
+    [Fact(DisplayName = "408 NFR-02 smoke: preview then commit, in process, stay far under 1 s at p95 (the real p95 on DEV is task 018's)")]
+    public async Task LatencySmoke_PreviewAndCommit_AreFarUnderOneSecond()
+    {
+        var h = await WithIntentsAsync();
+        var service = h.Service();
+        var preview = (await service.PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var previewMs = new List<double>();
+        var commitMs = new List<double>();
+
+        for (var i = 0; i < 100; i++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            (await service.PreviewAsync(EvaluationRig.ActionId, h.Preview(preview.AsOfDate), Caller, CancellationToken.None)).Value.Should().NotBeNull();
+            previewMs.Add(watch.Elapsed.TotalMilliseconds);
+            watch.Restart();
+            (await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value.Should().NotBeNull();
+            commitMs.Add(watch.Elapsed.TotalMilliseconds);
+        }
+
+        double P(List<double> v, double q) => v.Order().ElementAt((int)Math.Ceiling(q * v.Count) - 1);
+        output.WriteLine($"LATENCY preview p50={P(previewMs, .5):F2} ms p95={P(previewMs, .95):F2} ms; commit (recording executor) p50={P(commitMs, .5):F2} ms p95={P(commitMs, .95):F2} ms; n=100");
+        P(previewMs, .95).Should().BeLessThan(1000);
+        P(commitMs, .95).Should().BeLessThan(1000);
+    }
+
+    // ── Commit ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408 AC2: a commit with the matching hash executes the previewed plan under the interactive run")]
+    public async Task Commit_WithTheMatchingHash_ExecutesThePlan()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null,
+            [.. preview.Intents.Select(i => new IntentOutcome(i.IntentId, i.Kind, i.Gate, "Applied", null, Guid.NewGuid()))]);
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr-408", CancellationToken.None);
+
+        var commit = result.Value.Should().NotBeNull().And.Subject.As<InteractiveCommitResponse>();
+        commit.PlanHash.Should().Be(preview.PlanHash);
+        commit.Intents.Select(i => i.IntentId).Should().Equal(preview.Intents.Select(i => i.IntentId));
+        var request = h.Executor.Requests.Should().ContainSingle().Subject;
+        request.RunId.Should().Be(RunRecorder.RunIdFor(EvaluationRig.ActionId, h.RightId, InteractiveRulesService.PassKey));
+        request.ActionEventId.Should().Be(EvaluationRig.ActionId);
+        request.RightId.Should().Be(h.RightId);
+        request.CorrelationId.Should().Be("corr-408");
+        request.SettingsVersion.Should().Be(EvaluateActionJobHandler.UnversionedSettings);
+        PlanJson.Hash(request.Plan).Should().Be(preview.PlanHash, "the executor is given the plan the user previewed");
+    }
+
+    [Fact(DisplayName = "408 AC3: a commit whose hash is not the current plan's is a 409 stale preview and nothing is executed")]
+    public async Task Commit_WithAStaleHash_Is409_AndExecutesNothing()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var otherHash = "sha256:" + new string('0', 64);
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(otherHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Value.Should().BeNull();
+        result.Refusal!.Status.Should().Be(409);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.StalePreview);
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408 AC3: a plan that changed after the preview (the Action's base date moved) is stale, and the old hash executes nothing")]
+    public async Task Commit_AfterTheActionChanged_IsStale()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Rig.Rows.AddAction(EvaluationRig.ActionId, h.Rig.Rows.Rows[EvaluationRig.ActionId].GetAttributeValue<string>("sprk_eventtypecode"), BaseDate.AddDays(40));
+        var again = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(preview.AsOfDate), Caller, CancellationToken.None)).Value!;
+        again.PlanHash.Should().NotBe(preview.PlanHash, "the test only means something if the plan really changed");
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.ErrorCode.Should().Be(InteractiveCodes.StalePreview);
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408 AC3: a preview from another as-of date is stale (the date is part of the plan)")]
+    public async Task Commit_WithAnotherAsOfDate_IsStale()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview("2026-12-09"), Caller, CancellationToken.None)).Value!;
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, "2026-12-10"), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.ErrorCode.Should().Be(InteractiveCodes.StalePreview);
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408: a commit with no hash, or a hash that is not a plan hash, is a 400 (never a stale preview) and reads nothing")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("sha256:ABC")]
+    [InlineData("md5:00000000000000000000000000000000")]
+    [InlineData("sha256:0000000000000000000000000000000000000000000000000000000000000000x")]
+    [InlineData("sha256:ZZZZ000000000000000000000000000000000000000000000000000000000000")]
+    public async Task Commit_WithAMalformedHash_Is400(string? hash)
+    {
+        var h = await WithIntentsAsync();
+
+        var result = await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(hash!), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(400);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.InvalidRequest);
+        h.Facts.Requests.Should().BeEmpty();
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408 AC6 (uac-r2): a commit for a right the caller cannot read is the uniform not-found and executes nothing")]
+    public async Task Commit_OfAnUnreadableRight_IsTheUniformNotFound()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Facts.Answer = _ => FactResolution.NotFound;
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.UniformNotFound.Should().BeTrue();
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408: a plan with no intent commits to nothing and never reaches the executor")]
+    public async Task Commit_OfAPlanWithNoIntent_ExecutesNothing()
+    {
+        var h = await CreateAsync(p => p.Intents.Count == 0);
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        preview.Intents.Should().BeEmpty();
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Value!.Intents.Should().BeEmpty();
+        h.Executor.Requests.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408: an executor that did not finish is a 503 carrying its stable code, and committing again is the way on")]
+    [InlineData(PlanExecutionState.Failed, "rules.exec.claim_fault")]
+    [InlineData(PlanExecutionState.NotExecuted, null)]
+    public async Task Commit_WhenTheExecutorDoesNotFinish_Is503(PlanExecutionState state, string? code)
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Executor.Result = new PlanExecutionResult(state, code);
+
+        var result = await h.Service().CommitAsync(
+            EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(503);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.CommitIncomplete);
+        result.Refusal.ReasonCode.Should().Be(code);
+    }
+
+    [Fact(DisplayName = "408 AC7: a double commit creates nothing new (the real executor, atomic claims keyed by intent)")]
+    public async Task DoubleCommit_CreatesNothingNew()
+    {
+        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent));
+        var claims = new InMemoryClaims();
+        var executor = new PlanExecutor(
+            new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+
+        var first = await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+        var created = claims.Creates;
+        var second = await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        created.Should().BeGreaterThan(0, "the plan has a Task, so the first commit claims it");
+        claims.Creates.Should().Be(created, "the second commit creates nothing new");
+        claims.Rows.Should().HaveCount(created);
+        first.Value!.Intents.Where(i => i.EventId is not null).Select(i => i.EventId)
+            .Should().BeEquivalentTo(second.Value!.Intents.Where(i => i.EventId is not null).Select(i => i.EventId),
+                "the second commit answers the same rows");
+        claims.RunIds.Should().OnlyContain(r => r == RunRecorder.RunIdFor(EvaluationRig.ActionId, h.RightId, InteractiveRulesService.PassKey));
+    }
+
+    [Fact(DisplayName = "408: an intent a background run already applied is left AlreadyApplied by a commit (another run id), nothing is created")]
+    public async Task Commit_AfterABackgroundRunApplied_CreatesNothing()
+    {
+        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent));
+        var claims = new InMemoryClaims();
+        var executor = new PlanExecutor(
+            new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var background = RunRecorder.RunIdFor(EvaluationRig.ActionId, h.RightId, EvaluateActionJobHandler.DefaultPassKey);
+        foreach (var intent in preview.Intents)
+            claims.Seed(intent.IntentId, background);
+
+        var result = await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        claims.Creates.Should().Be(0);
+        result.Value!.Intents.Where(i => i.Kind == nameof(IntentKind.CreateTask)).Should().OnlyContain(i => i.State == nameof(IntentState.AlreadyApplied));
+    }
+
+    // ── Doubles ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The golden-fixture resolver, recording the requests; <see cref="Answer"/> replaces its answer.</summary>
+    private sealed class RecordingFacts(IFactResolver inner) : IFactResolver
+    {
+        public ConcurrentQueue<FactRequest> Queue { get; } = new();
+
+        public List<FactRequest> Requests => [.. Queue];
+
+        public Func<FactRequest, FactResolution>? Answer { get; set; }
+
+        public async Task<FactResolution> ResolveAsync(FactRequest request, CancellationToken cancellationToken = default)
+        {
+            Queue.Enqueue(request);
+            return Answer is { } answer ? answer(request) : await inner.ResolveAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>A CreateTask handler that does what the real one does at the claim: nothing more than the claim row (the claim IS the Task).</summary>
+    private sealed class ClaimOnlyCreateTaskHandler : IOutcomeHandler
+    {
+        public IntentKind Kind => IntentKind.CreateTask;
+
+        public bool CanDraft => false;
+
+        public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context) =>
+            new Dictionary<string, object?> { ["sprk_eventname"] = "Task" };
+
+        public Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct) =>
+            Task.FromResult(OutcomeApplyResult.Done);
+
+        public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    /// <summary>The <c>sprk_event_intentkey</c> alternate key, in memory: one row per key, whoever races.</summary>
+    private sealed class InMemoryClaims : IEngineEventCreator
+    {
+        private int _creates;
+
+        public ConcurrentDictionary<string, (Guid Id, Guid Run)> Rows { get; } = new();
+
+        public int Creates => _creates;
+
+        public IEnumerable<Guid> RunIds => Rows.Values.Select(r => r.Run);
+
+        public void Seed(string key, Guid run) => Rows[key] = (Guid.NewGuid(), run);
+
+        public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
+        {
+            var id = Guid.NewGuid();
+            if (Rows.TryAdd(create.IntentKey, (id, route.RunId)))
+            {
+                Interlocked.Increment(ref _creates);
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
+            }
+
+            return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Rows[create.IntentKey].Id));
+        }
+
+        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) : null);
+
+        public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) && row.Id == eventId && row.Run == route.RunId && Rows.TryRemove(intentKey, out _));
+    }
+}
