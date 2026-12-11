@@ -14,7 +14,7 @@
 
 ## Gates in flight
 - **#4100 (messaging-r4 task 022, native Message sender):** two passes done, no widening. F2: a non-routed unfiled Message plus its new Direct thread are app-owned, so nobody can read them. Messaging asks the owner whether "owner = sender", then (a) the sender owns both or (b) a 409. NEXT: scoped re-check of the fix diff.
-- **Word-add-in task 161 (ISS-048), C:\wt161:** P (store securely from C's secure container) accepted. F-A is in. Round 2: (1) the attachments-add branch gets a secure-owner check in 161; (2) the D3 path requires the caller's Read on C. NEXT: scoped re-check of the diff and the review's two test gaps.
+- **Word-add-in task 161 (ISS-048):** ACCEPTED 2026-12-11 (e5cb66f53b, no F-class). The PR comes next under the owner's go; include it in the first candidate after it merges. Nit: confirm the no-Read refusal maps to OFFICE_014.
 - **Rules task 421 (role-based engine Task assignment, external contacts allowed):** conditions set; the implementation diff comes to me. Open: whether the portal event list filters by assignee.
 - **IP:** 042 accepted; the 051 assignment probe is owed; 023 K4 proof after it reaches a candidate; #4060 blocks the 031 walls.
 - **Intake 042 enqueue diff** and **consolidation 063/064** (on-behalf-of producers; binding conditions in their POMLs) come to me.
