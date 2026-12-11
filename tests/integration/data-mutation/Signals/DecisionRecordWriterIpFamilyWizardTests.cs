@@ -63,7 +63,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         IReadOnlyList<Guid>? created = null, IReadOnlyList<IpFamilyWizardRefusedMember>? refused = null) =>
         new(RunId, family ?? FamilyId, basis ?? BasisId, action, caller ?? Caller,
             created ?? [CreatedA, CreatedB],
-            refused ?? [new IpFamilyWizardRefusedMember(2, RefusedKey, "ip_member_duplicate_refused"), new IpFamilyWizardRefusedMember(3, null, "ip_record_not_found")]);
+            refused ?? [new IpFamilyWizardRefusedMember(2, RefusedKey, "ip_member_duplicate_open"), new IpFamilyWizardRefusedMember(3, null, "ip_record_not_found")]);
 
     private static JsonElement Steps(Entity row) => JsonDocument.Parse(row.GetAttributeValue<string>("sprk_steps")).RootElement;
 
@@ -113,7 +113,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         values.GetProperty("action").GetString().Should().Be("pct-national-phase");
         values.GetProperty("refusedMembers").EnumerateArray()
             .Select(m => (m.GetProperty("index").GetInt32(), m.GetProperty("memberKey").ValueKind == JsonValueKind.Null ? null : m.GetProperty("memberKey").GetString(), m.GetProperty("code").GetString()))
-            .Should().Equal((2, RefusedKey, "ip_member_duplicate_refused"), (3, (string?)null, "ip_record_not_found"));
+            .Should().Equal((2, RefusedKey, "ip_member_duplicate_open"), (3, (string?)null, "ip_record_not_found"));
     }
 
     [Fact]
@@ -314,6 +314,69 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
         await writer.WriteIpFamilyWizardDecisionAsync(Run(refused: [new(0, memberKey, "ip_member_duplicate_open")]), default);
 
         h.Created.Should().ContainSingle();
+    }
+
+    // ── uac-r2 condition on 037a: the stored refusal codes tell a family reader no more than the caller saw ──────────────────────────────
+
+    /// <summary>The storable codes, pinned exactly: adding one needs uac-r2 review.</summary>
+    private static readonly string[] PinnedStorableCodes =
+    [
+        "ip_member_duplicate_open", "ip_member_possible_duplicate", "ip_identity_duplicate", "ip_member_filingtype_ambiguous",
+        "ip_filingtype_office_invalid", "ip_filingtype_generic_shadowed", "ip_filingtype_iptype_mismatch", "ip_parent_missing",
+        "ip_parent_not_allowed", "ip_second_parent", "ip_required_link_missing", "ip_required_fact_missing", "ip_link_type_not_applicable",
+        "ip_link_target_incomplete", "ip_self_link", "ip_single_class_exceeded", "ip_single_design_exceeded", "ip_number_collision",
+        "ip_number_invalid", "ip_number_setting_unusable", "ip_number_unavailable", "ip_number_undecided", "ip_identity_undecided",
+        "ip_identity_invalid", "ip_classification_undecided", "ip_link_undecided", "ip_outside_number_invalid", "ip_check_failed",
+        "ip_record_not_found",
+    ];
+
+    [Fact]
+    public void TheStorableRefusalCodes_AreAPinnedAllowList_OfIpRefusalCodes_WithNoWalledHiddenOrAccessCode()
+    {
+        var storable = DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes;
+
+        storable.Should().BeEquivalentTo(PinnedStorableCodes, "the list is closed; adding a code needs uac-r2 review");
+
+        var declared = typeof(Spaarke.Dataverse.Ip.IpRefusalCodes)
+            .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(f => f.IsLiteral && f.Name != nameof(Spaarke.Dataverse.Ip.IpRefusalCodes.Prefix))
+            .Select(f => (string)f.GetRawConstantValue()!)
+            .ToHashSet(StringComparer.Ordinal);
+        storable.Should().OnlyContain(c => declared.Contains(c), "every storable code is a declared IP refusal code");
+
+        storable.Should().NotContain(c => c.Contains("wall", StringComparison.Ordinal) || c.Contains("hidden", StringComparison.Ordinal)
+            || c.Contains("secure", StringComparison.Ordinal) || c.Contains("access", StringComparison.Ordinal)
+            || c.Contains("invisible", StringComparison.Ordinal) || c.Contains("unverified", StringComparison.Ordinal));
+
+        // A duplicate found as the application or behind a wall uses one of the caller-visible duplicate codes; a missing row is the uniform 404.
+        storable.Should().Contain([
+            Spaarke.Dataverse.Ip.IpRefusalCodes.MemberDuplicateOpen,
+            Spaarke.Dataverse.Ip.IpRefusalCodes.MemberPossibleDuplicate,
+            Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityDuplicate,
+            Spaarke.Dataverse.Ip.IpRefusalCodes.RecordNotFound,
+        ]);
+    }
+
+    [Fact]
+    public void ARefusedMember_HasNoFieldForTheOtherRowsId_OnlyItsPositionKeyAndCode()
+    {
+        typeof(IpFamilyWizardRefusedMember).GetProperties().Select(p => p.Name)
+            .Should().BeEquivalentTo([nameof(IpFamilyWizardRefusedMember.Index), nameof(IpFamilyWizardRefusedMember.MemberKey), nameof(IpFamilyWizardRefusedMember.Code)]);
+    }
+
+    [Theory]
+    [InlineData("ip_member_duplicate_walled")] // a walled-specific code
+    [InlineData("ip_member_duplicate_hidden")] // a hidden-specific code
+    [InlineData("ip_close_access_unverified")] // a declared IP code that is about access, not on the list
+    [InlineData("ip_party_row_target_invalid")] // a declared IP code the wizard never stores (no party rows)
+    public async Task ARefusalCodeOffTheAllowList_IsRefused_BeforeAnyRead(string code)
+    {
+        var (h, writer) = World();
+
+        (await writer.Invoking(w => w.WriteIpFamilyWizardDecisionAsync(Run(refused: [new(0, null, code)]), default)).Should()
+            .ThrowAsync<DecisionRecordRefusedException>()).Which.Reason.Should().Be(DecisionRecordRefusalReason.ReviewInvalid);
+        h.Lookups.Should().BeEmpty();
+        h.Created.Should().BeEmpty();
     }
 
     // ── The catalog: a closed set of its own ─────────────────────────────────────────────────────────────────────────────────────────

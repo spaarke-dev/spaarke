@@ -2730,9 +2730,47 @@ public sealed class DecisionRecordWriter
         @"^[A-Za-z0-9_-]{1,40}(\|[A-Za-z0-9_-]{1,40}){2,5}$",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    /// <summary>A refusal code (<c>IpRefusalCodes</c>, <c>IpErrorCodes</c>): lower-case identifiers only.</summary>
-    private static readonly System.Text.RegularExpressions.Regex IpWizardRefusalCodeShape = new(
-        @"^[a-z0-9_.-]{1,100}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    /// <summary>
+    /// The member refusal codes a wizard record may store: a closed list (uac-r2 condition on 037a, 2026-12-11). The record is readable by
+    /// every family reader, so it must not tell them more than the caller saw. A duplicate whose existing row was found as the application, or
+    /// behind a wall, is stored under the SAME code as one the caller can see (<see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.MemberDuplicateOpen"/>,
+    /// <see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.MemberPossibleDuplicate"/>, <see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityDuplicate"/>);
+    /// a missing row is the uniform <see cref="Spaarke.Dataverse.Ip.IpRefusalCodes.RecordNotFound"/>. No walled-, hidden- or access-specific code is
+    /// on the list, and <see cref="IpFamilyWizardRefusedMember"/> has no field for the other row's id. Adding a code needs uac-r2 review (a test pins
+    /// the list).
+    /// </summary>
+    internal static readonly FrozenSet<string> IpFamilyWizardStorableRefusalCodes = new[]
+    {
+        Spaarke.Dataverse.Ip.IpRefusalCodes.MemberDuplicateOpen,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.MemberPossibleDuplicate,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityDuplicate,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.MemberFilingTypeAmbiguous,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.FilingTypeInvalidAtOffice,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.FilingTypeGenericShadowed,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IpTypeMismatch,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.ParentMissing,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.ParentNotAllowed,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SecondParent,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.RequiredLinkMissing,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.RequiredFactMissing,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.LinkTypeNotApplicable,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.LinkTargetIncomplete,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SelfLink,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SingleClassExceeded,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.SingleDesignExceeded,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberCollision,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberInvalid,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberSettingUnusable,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberUnavailable,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.NumberUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.IdentityInvalid,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.ClassificationUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.LinkUndecided,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.OutsideNumberInvalid,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.CheckFailed,
+        Spaarke.Dataverse.Ip.IpRefusalCodes.RecordNotFound,
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     internal const string IpFamilyWizardOtherContentRefusal =
         "This wizard run is already recorded on its family with other content (another basis, action or person); nothing was written.";
@@ -2956,8 +2994,8 @@ public sealed class DecisionRecordWriter
                 throw Invalid("A refused member names its position in the run.");
             if (refused.MemberKey is not null && !IpWizardMemberKeyShape.IsMatch(refused.MemberKey))
                 throw Invalid("A refused member's key is not a wizard member key.");
-            if (refused.Code is null || !IpWizardRefusalCodeShape.IsMatch(refused.Code))
-                throw Invalid("A refused member's code is not a refusal code.");
+            if (refused.Code is null || !IpFamilyWizardStorableRefusalCodes.Contains(refused.Code))
+                throw Invalid("A refused member's code is not one a wizard record may store.");
         }
 
         if (r.RefusedMembers.Select(m => m.Index).Distinct().Count() != r.RefusedMembers.Count) throw Invalid("A refused member is listed twice.");

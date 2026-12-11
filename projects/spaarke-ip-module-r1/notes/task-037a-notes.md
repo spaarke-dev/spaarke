@@ -34,6 +34,10 @@ By construction: `DecidedRecordsFetch` lists only records whose steps hold resol
 - **Guard exemption (uac-r2 191b, `ExternalDocumentNarrowingGuardTests.OtherTableListsNamingNeverTables`)**: one new entry, `DecisionActionCatalog::IpFamilyWizardDefinitions` -> [`sprk_ipright`], because the `basisRight` Lookup parameter names the right. It is a catalog parameter, not an external-visibility map (the same reason as 023's `DecisionRecordRegardingLookupByEntity`).
 - No route ledger, access, secure-list or census change.
 
+## uac-r2 acceptance condition (2026-12-11), done
+
+The refused-member list is readable by every family reader, so a duplicate whose existing row was found as the application, or behind a wall, is stored under the SAME code as one the caller can see. The writer now accepts only `DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes`, a closed list of declared `IpRefusalCodes`. It holds the caller-visible duplicate codes (`ip_member_duplicate_open`, `ip_member_possible_duplicate`, `ip_identity_duplicate`) and the uniform `ip_record_not_found`, with no walled, hidden or access code. Any other code is refused before any read. `IpFamilyWizardRefusedMember` has no field for another row's id. Pinned by `TheStorableRefusalCodes_AreAPinnedAllowList_…` (exact list; adding a code needs uac-r2 review), `ARefusedMember_HasNoFieldForTheOtherRowsId_…` and `ARefusalCodeOffTheAllowList_IsRefused_BeforeAnyRead` (4 must-fire cases; all 4 fail against the old shape-only check).
+
 ## Gotcha
 
 - Restoring a file with `Copy-Item` keeps the backup's older timestamp, so the next incremental build skips it and the assembly keeps the mutation. Touch the restored file (`LastWriteTime = Get-Date`) before rebuilding.
