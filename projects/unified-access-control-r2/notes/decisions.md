@@ -1678,3 +1678,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - The engine-origin rule is confirmed with rules-engine.
   - Ownership goes through the resolver, with must-fire tests.
   - rules.evaluate is submitted with ids only, for Completed runs only.
+- **2026-12-11: IP 060 (sprk_iprenewal; 674922eb74) ACCEPTED** (lineage Never under the right and stamp; citations left out; the role Read pending evidence). Binding for 063: the design-item citation must be on the same right (server-checked) plus AppendTo; decidedby server-written and writer-only; the usual stamp, landing, fixed and ownership rules; probe evidence to me before the Read grant.
