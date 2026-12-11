@@ -36,6 +36,10 @@ internal static class ChangeSets
     public static ChangeSetItem ChangedItem(Guid taskId, string column, DateOnly? before, DateOnly after, ChangeSetMatchKey key, string intent) =>
         ChangeSetItem.Changed(taskId, column, before, after, key, intent, NewVersion, NewHash, EarlierStamp);
 
+    /// <summary>D10: a claim-only item for Task <paramref name="i"/>, with D11's engine and calendar versions.</summary>
+    public static ChangeSetItem ClaimOnly(int i) =>
+        ChangeSetItem.ClaimOnly(TaskId(i), Key(i), IntentFor(i), NewVersion, NewHash, "engine-2", "USPTO 2027.2");
+
     public static ChangeSetItem Changed(int i, string column = "sprk_duedate") =>
         ChangedItem(TaskId(i), column, new DateOnly(2027, 1, 4), new DateOnly(2027, 2, 4), Key(i), IntentFor(i));
 
@@ -47,7 +51,7 @@ internal static class ChangeSets
     public static RecalculationChangeSet OfChanged(int count, Guid? runId = null) =>
         Of(Enumerable.Range(1, count).Select(i => Changed(i)).ToList(), runId);
 
-    /// <summary>A mixed change set: two date changes on one Task, one on another, one created and one superseded Task.</summary>
+    /// <summary>A mixed change set: two date changes on one Task, one on another, one created, one superseded and one claim-only Task.</summary>
     public static RecalculationChangeSet Mixed(Guid? runId = null) => Of(
     [
         Changed(1, EventStateColumns.DueDate),
@@ -55,6 +59,7 @@ internal static class ChangeSets
         Changed(2, EngineEventColumns.BaseDate),
         ChangeSetItem.Created(Key(3), IntentFor(3), new DateOnly(2027, 5, 6)),
         ChangeSetItem.Superseded(TaskId(4), Key(4)),
+        ClaimOnly(5),
     ], runId) with
     {
         UnchangedCount = 11,

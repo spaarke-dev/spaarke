@@ -117,6 +117,10 @@ internal sealed class RecalculationWorld
         FinalDueDate = finalDue,
     };
 
+    public static string EngineOf(string release) => release == Release1 ? "engine-1" : "engine-2";
+
+    public static string CalendarOf(string release) => release == Release1 ? "USPTO 2027.1" : "USPTO 2027.2";
+
     public static OutcomePlan Plan(string release, params PlanIntent[] intents) => PlanFor(Action, release, intents);
 
     public static OutcomePlan PlanFor(Guid action, string release, params PlanIntent[] intents) => new()
@@ -125,8 +129,9 @@ internal sealed class RecalculationWorld
         Source = new PlanSource { ActionId = action.ToString("D"), ActionTypeCode = "US.PAT.OA.NONFINAL.MAILED" },
         AsOf = new LocalDate(2026, 12, 1),
         Release = release,
-        EngineVersion = "engine-1",
-        CalendarVersions = ["USPTO 2027.1"],
+        // D11: each release is evaluated by its own engine and calendar versions, so apply and rollback show which stamp they wrote.
+        EngineVersion = EngineOf(release),
+        CalendarVersions = [CalendarOf(release)],
         Intents = intents,
         Diagnostics = [],
     };
@@ -152,6 +157,45 @@ internal sealed class RecalculationWorld
     public RecalculationService Service() => new(_dataverse.Object, Fields(), Creator, Log.For<RecalculationService>());
 
     public RollbackService Rollback() => new(Fields(), Log.For<RollbackService>());
+
+    /// <summary>
+    /// The real undo (task 403) of the Action as a completion Action, over this table (D9). The Action is made an engine row, and its
+    /// evaluation run a Completed row this application alone wrote, so the undo decides on the rows alone.
+    /// </summary>
+    public UndoService Undo()
+    {
+        var action = Rows[Action];
+        action[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+        action[EngineEventColumns.RuleKey] = "US-PAT-RENEWAL";
+        action[EngineEventColumns.RuleVersion] = "1";
+        action[EngineEventColumns.ReleaseId] = Release1;
+        action[EngineEventColumns.ContentHash] = Hash1;
+
+        var runId = RunRecorder.RunIdFor(Action, Right, EvaluateActionJobHandler.DefaultPassKey);
+        var state = new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = Action,
+            RightId = Right,
+            PassKey = EvaluateActionJobHandler.DefaultPassKey,
+            AsOf = "2026-12-09",
+            EvaluatedAt = "2026-12-09T12:00:00Z",
+            Status = RulesRunStatus.Completed,
+        };
+        var run = new Entity(RunRecorder.RunEntity, runId)
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
+            [RunRecorder.ResultColumn] = state.Serialize(),
+            ["createdby"] = new EntityReference("systemuser", App),
+            ["modifiedby"] = new EntityReference("systemuser", App),
+        };
+        var runs = new Mock<IGenericEntityService>();
+        runs.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        runs.Setup(e => e.RetrieveAsync(RunRecorder.RunEntity, runId, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        return new UndoService(
+            _dataverse.Object, new RunRecorder(runs.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
+            NullLogger<UndoService>.Instance);
+    }
 
     public Task<RecalculationChangeSet> ComputeAsync(Guid run, OutcomePlan plan, string release) =>
         Service().ComputeAsync(run, [new RecalculationInput(Action, plan, release)], CancellationToken.None);

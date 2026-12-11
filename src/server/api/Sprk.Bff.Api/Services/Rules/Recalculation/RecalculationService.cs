@@ -81,7 +81,9 @@ internal sealed record RecalculationWriteResult(
 /// Action) and matched to the plan's CreateTask intents on (source Action, rule key, member key) (413a decision 1). Only a row whose
 /// <c>sprk_intentkey</c> is the CreateTask intent id of its own stamped rule version is a Task the matching sees, so an UpdateField claim
 /// row, a held-change Task and the D7 claim-only row (no member key) are never matched. A matched open Task whose dates differ gives one
-/// Changed item per moved column (decision 2: dates only), with the new rule version and hash and the Task's earlier stamp (D8); an intent
+/// Changed item per moved column (decision 2: dates only), with the new stamp (rule version, hash, and the engine and calendar versions
+/// current at compute: D11) and the Task's earlier stamp (D8); one whose dates do not move but whose new-version intent id is not yet claimed
+/// under the Action gives a ClaimOnly item (D10); an intent
 /// with no Task is listed Created, and an open Task the plan no longer has is listed Superseded (neither is applied). A Task that is closed or
 /// still awaiting confirmation is matched but never moved. <b>Secure:</b> the Action, then each matched Task, is asked the uac-r2 K3 check
 /// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>, reused, not copied); anything secure, Restricted or undecidable is left out of the
@@ -90,8 +92,9 @@ internal sealed record RecalculationWriteResult(
 /// <para><b>Apply (<see cref="ApplyAsync"/>).</b> Each Changed item is written through <see cref="UpdateFieldHandler.WriteFieldAsync"/> under
 /// the run's Recalculation route and the new stamp, expecting the before-value (413a decision 3); a mismatch or a manual value is held through
 /// the same path (the K3 secure check, then a held change filed under the Task's own source Action). When every item of a Task was written or
-/// held, the executor claim for the new-version intent id is written as a claim-only row (D7: a name, not a Task, unassigned, no member key,
-/// block id or dates, filed under the source Action), so a later <c>rules.evaluate</c> of the Action is AlreadyApplied, never a duplicate.</para>
+/// held, and for each ClaimOnly item (D10), the executor claim for the new-version intent id is written as a claim-only row
+/// (<see cref="ClaimOnlyRow"/>, D7: a name, not a Task, unassigned, no member key, block id or dates, filed under the source Action), so a later
+/// <c>rules.evaluate</c> of the Action is AlreadyApplied, never a duplicate.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the evaluation job and the interactive commit (they create through
 /// the executor, never move an existing Task), <see cref="UpdateFieldHandler.WriteFieldAsync"/> (the field write, reused as-is),
 /// <see cref="ChangeSetStore"/> (storage). (2) Extension: the executor only claims and creates; moving a stamped Task's dates with an expected
@@ -102,11 +105,6 @@ internal sealed class RecalculationService
 {
     /// <summary>How often a write that met a row changed between its read and its update is tried (the writer's Conflict: re-read and retry).</summary>
     internal const int MaxWriteAttempts = 3;
-
-    /// <summary>The claim-only row's name prefix (D7). The rule key is an id, not client data.</summary>
-    internal const string ClaimNamePrefix = "Recalculation claim";
-
-    private const int NameMaxLength = 200;
 
     private readonly IGenericEntityService _dataverse;
     private readonly UpdateFieldHandler _fields;
@@ -233,6 +231,10 @@ internal sealed class RecalculationService
                 claims.Add(await ClaimAsync(route, task.First(), changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
         }
 
+        // D10: a Task whose dates do not move under the new version gets its new-version claim only.
+        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly))
+            claims.Add(await ClaimAsync(route, item, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
+
         _logger.LogInformation(
             "[RULES-RECALC] run {RunId}: applied {Written} written, {Held} held, {Waiting} held secure, {Other} not written; {Claims} claim(s).",
             changeSet.RunId, outcomes.Count(o => o.State == RecalculationItemState.Written), outcomes.Count(o => o.State == RecalculationItemState.Held),
@@ -290,16 +292,8 @@ internal sealed class RecalculationService
     /// </summary>
     private async Task<RecalculationClaimOutcome> ClaimAsync(EngineRunRoute route, ChangeSetItem item, string releaseId, string? correlationId, CancellationToken ct)
     {
-        var name = $"{ClaimNamePrefix} ({item.Key.RuleKey})";
-        var create = new EngineEventCreate(
-            item.Key.SourceActionId, item.NewIntentId!, item.NewStamp(releaseId), EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
-        {
-            Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                [PlanExecutor.NameColumn] = name.Length > NameMaxLength ? name[..NameMaxLength] : name,
-            },
-        };
-
+        // The shape is ClaimOnlyRow's, which undo also recognises (D9), so the create and the undo exclusion cannot drift apart.
+        var create = ClaimOnlyRow.Create(item.Key.SourceActionId, item.NewIntentId!, item.NewStamp(releaseId));
         var created = await _claims.CreateAsync(route, create, correlationId, ct).ConfigureAwait(false);
         if (created.Outcome == EngineEventCreateOutcome.Unavailable)
         {
@@ -335,6 +329,9 @@ internal sealed class RecalculationService
             return diff with { Errors = 1 };
 
         var action = input.ActionId.ToString("D");
+        // The intent ids already claimed under the Action (a Task's own key, an earlier D7 claim-only row): D10 claims only what is not.
+        var claimed = rows.Select(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var (engineVersion, calendarVersion) = (input.Plan.EngineVersion, PlanExecutor.CalendarStampOf(input.Plan.CalendarVersions));
         var matched = rows.Where(r => IsCreateTaskRow(r, action))
             .GroupBy(r => (RuleKey: r.GetAttributeValue<string>(EngineEventColumns.RuleKey), MemberKey: r.GetAttributeValue<string>(EngineEventColumns.MemberKey)))
             .ToDictionary(g => g.Key, g => g.ToList());
@@ -372,13 +369,28 @@ internal sealed class RecalculationService
                 continue;
             }
 
-            var changes = Changes(row, intent, matchKey);
+            var changes = Changes(row, intent, matchKey, engineVersion, calendarVersion);
             if (changes is null)
+            {
                 errors++;
-            else if (changes.Count == 0)
-                diff.Unchanged.Add(row.Id);
-            else
+            }
+            else if (changes.Count > 0)
+            {
                 diff.Items.AddRange(changes);
+            }
+            else if (!claimed.Contains(intent.IntentId))
+            {
+                // D10: a new version that moves no date still claims its intent id, or the next evaluate creates a duplicate Task.
+                var claim = ChangeSetItem.ClaimOnly(row.Id, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion);
+                if (claim.Problem() is null)
+                    diff.Items.Add(claim);
+                else
+                    errors++;
+            }
+            else
+            {
+                diff.Unchanged.Add(row.Id);
+            }
         }
 
         foreach (var ((ruleKey, memberKey), intent) in byKey)
@@ -397,7 +409,8 @@ internal sealed class RecalculationService
     }
 
     /// <summary>The Changed items of a matched Task (one per moved column), or <see langword="null"/> when its stamps cannot be carried.</summary>
-    private static List<ChangeSetItem>? Changes(Entity row, CreateTaskIntent intent, ChangeSetMatchKey key)
+    private static List<ChangeSetItem>? Changes(
+        Entity row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion)
     {
         var before = new ChangeSetStamp(
             row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
@@ -407,7 +420,7 @@ internal sealed class RecalculationService
             EngineVersion = NonBlank(row.GetAttributeValue<string>(EngineEventColumns.EngineVersion)),
             CalendarVersion = NonBlank(row.GetAttributeValue<string>(EngineEventColumns.CalendarVersion)),
         };
-        var newVersion = intent.Rule.Version.ToString(CultureInfo.InvariantCulture);
+        var newVersion = Version(intent);
         IEnumerable<(string Column, LocalDate? Desired)> columns = intent.EventKind == PlanEventKind.Task
             ? [(EventStateColumns.DueDate, intent.DueDate), (EngineEventColumns.FinalDueDate, intent.FinalDueDate)]
             : [(EngineEventColumns.BaseDate, intent.BaseDate)];
@@ -423,7 +436,8 @@ internal sealed class RecalculationService
             if (current == after)
                 continue;
 
-            var item = ChangeSetItem.Changed(row.Id, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before);
+            var item = ChangeSetItem.Changed(
+                row.Id, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion);
             if (item.Problem() is not null)
                 return null;
             items.Add(item);
@@ -431,6 +445,8 @@ internal sealed class RecalculationService
 
         return items;
     }
+
+    private static string Version(CreateTaskIntent intent) => intent.Rule.Version.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// A row the matching sees: an engine Task with a member key whose intent key is the CreateTask intent id of its own rule version under

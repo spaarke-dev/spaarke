@@ -11,7 +11,8 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// (<see cref="SecureWaiting"/>).
 /// </summary>
 /// <remarks>Schema <c>/2</c> (task 413a-3, design escalation D8): the set's release, and on each changed line the new rule version and content
-/// hash and the Task's stamp before the change (ids and hashes only). A <c>/1</c> report is not read.</remarks>
+/// hash and the Task's stamp before the change (ids and hashes only); D10/D11: claim-only lines and their count (<c>claimOnlyCount</c>), and
+/// the engine and calendar versions current at compute on every changed and claim-only line. A <c>/1</c> report is not read.</remarks>
 internal static class ChangeSetReport
 {
     /// <summary>The report's schema marker; a later shape gets a new one.</summary>
@@ -31,13 +32,15 @@ internal static class ChangeSetReport
     internal static byte[] Write(RecalculationChangeSet changeSet)
     {
         ArgumentNullException.ThrowIfNull(changeSet);
-        var document = new ReportDocument(Schema, changeSet.RunId, changeSet.ReleaseId, changeSet.Items.Select(item => (ReportLine?)ToLine(item)).ToList());
+        var document = new ReportDocument(
+            Schema, changeSet.RunId, changeSet.ReleaseId, changeSet.ClaimOnlyCount, changeSet.Items.Select(item => (ReportLine?)ToLine(item)).ToList());
         return JsonSerializer.SerializeToUtf8Bytes(document, Options);
     }
 
     /// <summary>
     /// The release and items of a stored report for <paramref name="runId"/>, or <see langword="null"/> when the bytes are not a well-formed
-    /// report of that run: unknown members, another schema or run, no release, an unknown kind, or an item that fails
+    /// report of that run: unknown members, another schema or run, no release, an unknown kind, a claim-only count that is not the number of
+    /// claim-only lines, or an item that fails
     /// <see cref="ChangeSetItem.Problem"/>. Fails closed: a report that cannot be read whole is not read.
     /// </summary>
     internal static ChangeSetReportContent? Read(ReadOnlySpan<byte> bytes, Guid runId)
@@ -64,13 +67,16 @@ internal static class ChangeSetReport
             items.Add(item);
         }
 
+        if (document.ClaimOnlyCount != items.Count(i => i.Kind == ChangeSetItemKind.ClaimOnly))
+            return null;
+
         return new ChangeSetReportContent(document.ReleaseId, items);
     }
 
     private static ReportLine ToLine(ChangeSetItem item) => new(
         KindName(item.Kind), item.TaskId, item.Column, item.Before, item.After,
         item.Key.SourceActionId, item.Key.RuleKey, item.Key.MemberKey, item.NewIntentId,
-        item.NewRuleVersion, item.NewContentHash,
+        item.NewRuleVersion, item.NewContentHash, item.NewEngineVersion, item.NewCalendarVersion,
         item.BeforeStamp is { } stamp
             ? new ReportStamp(stamp.RuleVersion, stamp.ReleaseId, stamp.ContentHash, stamp.EngineVersion, stamp.CalendarVersion)
             : null);
@@ -81,14 +87,19 @@ internal static class ChangeSetReport
             return null;
 
         var key = new ChangeSetMatchKey(action, line.RuleKey, line.MemberKey);
-        var noStamps = line.NewRuleVersion is null && line.NewContentHash is null && line.BeforeStamp is null;
+        var noStamps = line.NewRuleVersion is null && line.NewContentHash is null && line.BeforeStamp is null
+                       && line.NewEngineVersion is null && line.NewCalendarVersion is null;
         return line.Kind switch
         {
             "changed" when line.Task is { } task && line.Column is { } column && line.After is { } after && line.NewIntentId is { } intent
                            && line.NewRuleVersion is { } version && line.NewContentHash is { } hash
                            && line.BeforeStamp is { RuleVersion: { } v, ReleaseId: { } r, ContentHash: { } h } before
                 => ChangeSetItem.Changed(task, column, line.Before, after, key, intent, version, hash,
-                    new ChangeSetStamp(v, r, h) { EngineVersion = before.EngineVersion, CalendarVersion = before.CalendarVersion }),
+                    new ChangeSetStamp(v, r, h) { EngineVersion = before.EngineVersion, CalendarVersion = before.CalendarVersion },
+                    line.NewEngineVersion, line.NewCalendarVersion),
+            "claimOnly" when line.Task is { } task && line.Column is null && line.Before is null && line.After is null && line.NewIntentId is { } intent
+                             && line.NewRuleVersion is { } version && line.NewContentHash is { } hash && line.BeforeStamp is null
+                => ChangeSetItem.ClaimOnly(task, key, intent, version, hash, line.NewEngineVersion, line.NewCalendarVersion),
             "created" when line.Task is null && line.Column is null && line.Before is null && line.NewIntentId is { } intent && noStamps
                 => ChangeSetItem.Created(key, intent, line.After),
             "superseded" when line.Task is { } task && line.Column is null && line.Before is null && line.After is null && line.NewIntentId is null
@@ -103,15 +114,16 @@ internal static class ChangeSetReport
         ChangeSetItemKind.Changed => "changed",
         ChangeSetItemKind.Created => "created",
         ChangeSetItemKind.Superseded => "superseded",
+        ChangeSetItemKind.ClaimOnly => "claimOnly",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a change-set item kind."),
     };
 
-    private sealed record ReportDocument(string? Schema, Guid RunId, string? ReleaseId, List<ReportLine?>? Items);
+    private sealed record ReportDocument(string? Schema, Guid RunId, string? ReleaseId, int ClaimOnlyCount, List<ReportLine?>? Items);
 
     private sealed record ReportLine(
         string? Kind, Guid? Task, string? Column, DateOnly? Before, DateOnly? After,
         Guid? SourceAction, string? RuleKey, string? MemberKey, string? NewIntentId,
-        string? NewRuleVersion, string? NewContentHash, ReportStamp? BeforeStamp);
+        string? NewRuleVersion, string? NewContentHash, string? NewEngineVersion, string? NewCalendarVersion, ReportStamp? BeforeStamp);
 
     private sealed record ReportStamp(string? RuleVersion, string? ReleaseId, string? ContentHash, string? EngineVersion, string? CalendarVersion);
 }

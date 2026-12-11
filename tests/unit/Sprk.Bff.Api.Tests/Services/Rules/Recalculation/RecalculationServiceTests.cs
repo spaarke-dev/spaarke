@@ -74,12 +74,13 @@ public class RecalculationServiceTests
     }
 
     [Fact]
-    public async Task AReleaseChange_ListsCreatedAndSupersededTasks_AndUnchangedTasksAreCountedNotListed()
+    public async Task AReleaseChange_ListsCreatedSupersededAndClaimOnlyTasks_AndUnchangedTasksAreCountedNotListed()
     {
-        var world = await DocketAsync("m1", "m2", "m3");
+        var world = await DocketAsync("m1", "m2", "m3", "m5");
 
-        // v2: m1 moves, m2 keeps its dates, m3 is gone, m4 is new.
-        var plan = W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m2", 2, Due, Final), W.TaskIntent("m4", 2, NewDue));
+        // v2: m1 moves, m2 keeps its dates under the new version, m3 is gone, m4 is new; m5 stays on version 1 with its dates.
+        var plan = W.Plan(W.Release2,
+            W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m2", 2, Due, Final), W.TaskIntent("m4", 2, NewDue), W.TaskIntent("m5", 1, Due, Final));
         var set = await world.ComputeAsync(RecalcRun, plan, W.Release2);
 
         set.Problem().Should().BeNull();
@@ -88,7 +89,11 @@ public class RecalculationServiceTests
         var created = set.Items.Single(i => i.Kind == ChangeSetItemKind.Created);
         created.Key.MemberKey.Should().Be("m4");
         created.After.Should().Be(new DateOnly(2027, 3, 15));
-        set.UnchangedCount.Should().Be(1, "m2 keeps its dates");
+        var claimOnly = set.Items.Single(i => i.Kind == ChangeSetItemKind.ClaimOnly);
+        claimOnly.TaskId.Should().Be(world.TaskOf("m2").Id, "D10: a new version that moves no date still claims");
+        claimOnly.NewIntentId.Should().Be(W.TaskIntent("m2", 2, Due).IntentId);
+        set.ClaimOnlyCount.Should().Be(1);
+        set.UnchangedCount.Should().Be(1, "m5 keeps its dates and its version: its own key is the plan's intent id");
     }
 
     // ── Acceptance 2 and decision 1 / D7: apply updates the Tasks and writes the new-version claim ──
@@ -111,6 +116,8 @@ public class RecalculationServiceTests
         moved.GetAttributeValue<string>(EngineEventColumns.RuleVersion).Should().Be("2");
         moved.GetAttributeValue<string>(EngineEventColumns.ReleaseId).Should().Be(W.Release2);
         moved.GetAttributeValue<string>(EngineEventColumns.ContentHash).Should().Be(W.Hash2);
+        moved.GetAttributeValue<string>(EngineEventColumns.EngineVersion).Should().Be("engine-2", "D11: the engine version current at compute");
+        moved.GetAttributeValue<string>(EngineEventColumns.CalendarVersion).Should().Be("USPTO 2027.2", "D11: the calendar version current at compute");
         moved.GetAttributeValue<string>(EngineEventColumns.RunId).Should().Be(RecalcRun.ToString("D"));
         moved.GetAttributeValue<string>(EngineEventColumns.IntentKey).Should().Be(task.GetAttributeValue<string>(EngineEventColumns.IntentKey),
             "decision 1: the Task's intent key is never rewritten");
@@ -137,8 +144,28 @@ public class RecalculationServiceTests
         var create = world.Creator.Creates.Last().Create;
         create.IsTask.Should().BeFalse("D7: not a Task, so it is never assigned");
         create.Columns.Keys.Should().Equal(PlanExecutor.NameColumn);
-        create.Stamp.Should().Be(new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2));
+        create.Stamp.Should().Be(new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2) { EngineVersion = "engine-2", CalendarVersion = "USPTO 2027.2" });
         world.Creator.Creates.Last().Route.Should().Be(new EngineRunRoute(EngineRunKind.Recalculation, RecalcRun));
+        ClaimOnlyRow.Is(row).Should().BeTrue("D9: the row the apply created has the shape undo recognises");
+    }
+
+    [Fact]
+    public async Task D11_ApplyStampsAllFive_AndRollbackRestoresAllFive()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        Stamp(world.Rows[task]).Should().Be(("2", W.Release2, W.Hash2, "engine-2", "USPTO 2027.2"));
+
+        await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+        Stamp(world.Rows[task]).Should().Be(("1", W.Release1, W.Hash1, "engine-1", "USPTO 2027.1"));
+
+        static (string?, string?, string?, string?, string?) Stamp(Entity row) => (
+            row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), row.GetAttributeValue<string>(EngineEventColumns.ReleaseId),
+            row.GetAttributeValue<string>(EngineEventColumns.ContentHash), row.GetAttributeValue<string>(EngineEventColumns.EngineVersion),
+            row.GetAttributeValue<string>(EngineEventColumns.CalendarVersion));
     }
 
     [Fact]
@@ -182,16 +209,150 @@ public class RecalculationServiceTests
         next.ErrorCount.Should().Be(0, "two rows under one key would be an error");
     }
 
+    // ── D9: undo neither lists nor cancels the claim-only row; it still lists the Tasks ──
+
     [Fact]
-    public async Task Undo_IsNotStoppedByTheClaimOnlyRow_NorByTheRecalculatedTask()
+    public async Task D9_UndoAfterARecalculationApply_NeitherListsNorCancelsTheClaimOnlyRow_AndStillListsTheTasks()
     {
-        // D7: undo treats the claim-only row as it treats an UpdateField claim row (UndoService has no separate marker): an engine row the
-        // application created and nobody touched, so it never makes an undo refuse. The engine's own move of the Task does not either.
+        var world = await DocketAsync("m1", "m2");
+        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2("m1", "m2"), W.Release2), null, CancellationToken.None);
+        var claims = result.Claims.Select(c => c.ClaimEventId!.Value).ToList();
+        claims.Should().HaveCount(2);
+
+        var decision = await world.Undo().DecideAsync(W.Action, W.Right, CancellationToken.None);
+
+        decision.State.Should().Be(UndoState.Ready, "the claim-only rows make no undo refuse");
+        decision.Rows.Should().NotContain(claims, "D9: releasing a claim would let the next evaluate create a duplicate");
+        decision.Rows.Should().BeEquivalentTo([world.TaskOf("m1").Id, world.TaskOf("m2").Id], "control: undo still lists the Tasks");
+        world.Updates.Where(u => claims.Contains(u.Id)).Should().BeEmpty("nothing is cancelled");
+    }
+
+    [Fact]
+    public async Task D9_AClaimOnlyRowAPersonTouched_IsStillCheckedAsTouched_FailClosed()
+    {
         var world = await DocketAsync();
         var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None);
+        var claim = result.Claims.Single().ClaimEventId!.Value;
+        world.Rows[claim]["modifiedby"] = new EntityReference("systemuser", Guid.Parse("413a3000-0000-4000-8000-0000000000e2"));
 
-        UndoService.IsUntouched(world.Rows[result.Claims.Single().ClaimEventId!.Value]).Should().BeTrue();
-        UndoService.IsUntouched(world.Rows[world.TaskOf("m1").Id]).Should().BeTrue();
+        var decision = await world.Undo().DecideAsync(W.Action, W.Right, CancellationToken.None);
+
+        decision.State.Should().Be(UndoState.Refused);
+        decision.Touched.Should().Equal([claim]);
+    }
+
+    public static TheoryData<string> NotClaimOnlyShapes => new()
+    {
+        "a member key", "a block id", "an event type", "a due date", "a description", "an assignee", "another name", "awaiting confirmation",
+        "not engine-stamped",
+    };
+
+    [Theory]
+    [MemberData(nameof(NotClaimOnlyShapes))]
+    public async Task D9_ARowWithAnyOtherShape_IsNotAClaimOnlyRow(string shape)
+    {
+        var world = await DocketAsync();
+        var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None);
+        var row = world.Rows[result.Claims.Single().ClaimEventId!.Value];
+        ClaimOnlyRow.Is(row).Should().BeTrue();
+        switch (shape)
+        {
+            case "a member key": row[EngineEventColumns.MemberKey] = "m1"; break;
+            case "a block id": row[EngineEventColumns.BlockId] = "block-1"; break;
+            case "an event type": row["sprk_eventtypecode"] = "PAT.RESP.OA"; break;
+            case "a due date": row[EventStateColumns.DueDate] = new DateTime(2027, 3, 1); break;
+            case "a description": row["sprk_description"] = "text"; break;
+            case "an assignee": row["sprk_assignedto"] = new EntityReference("contact", Guid.NewGuid()); break;
+            case "another name": row[PlanExecutor.NameColumn] = $"Update field: sprk_duedate ({W.RuleKey})"; break;
+            case "awaiting confirmation": row[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Pending); break;
+            default: row.Attributes.Remove(EngineEventColumns.ContentHash); break;
+        }
+
+        ClaimOnlyRow.Is(row).Should().BeFalse(shape);
+        UndoService.IsUntouchedClaimOnlyRow(row).Should().BeFalse(shape);
+    }
+
+    [Fact]
+    public void D9_TheClaimOnlyCreate_WritesNoneOfTheColumnsTheShapeForbids()
+    {
+        var body = EngineEventCreator.BodyOf(new EngineRunRoute(EngineRunKind.Recalculation, RecalcRun),
+            ClaimOnlyRow.Create(W.Action, W.TaskIntent("m1", 2, NewDue).IntentId, new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2)));
+
+        body.Keys.Should().NotIntersectWith(ClaimOnlyRow.AbsentColumns);
+        body[PlanExecutor.NameColumn].Should().Be(ClaimOnlyRow.NameOf(W.RuleKey));
+        body[EngineEventCreator.ConfirmationStateColumn].Should().Be((int)EngineConfirmationState.AutoCreated);
+    }
+
+    // ── D10: a version bump that moves no date still claims ──
+
+    [Fact]
+    public async Task D10_MustFire_AVersionBumpWithNoDateChange_ThenApply_ThenEvaluate_CreatesNothing()
+    {
+        var world = await DocketAsync();
+        var sameDates = W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final));
+        var set = await world.ComputeAsync(RecalcRun, sameDates, W.Release2);
+        set.Items.Should().ContainSingle().Which.Kind.Should().Be(ChangeSetItemKind.ClaimOnly);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var rows = world.EngineRows.Count;
+        var evaluated = await world.EvaluateAsync(sameDates, EvaluationV2, W.Release2);
+
+        applied.Items.Should().BeEmpty("a claim-only item writes no field");
+        world.Updates.Should().BeEmpty("the Task is not written");
+        var claim = applied.Claims.Should().ContainSingle().Subject;
+        claim.Outcome.Should().Be(EngineEventCreateOutcome.Created);
+        ClaimOnlyRow.Is(world.Rows[claim.ClaimEventId!.Value]).Should().BeTrue();
+        world.Creator.Creates.Last().Create.Stamp.Should().Be(
+            new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2) { EngineVersion = "engine-2", CalendarVersion = "USPTO 2027.2" }, "D11");
+        evaluated.Intents.Should().ContainSingle().Which.State.Should().Be(nameof(IntentState.AlreadyApplied));
+        world.EngineRows.Should().HaveCount(rows, "no duplicate Task");
+    }
+
+    [Fact]
+    public async Task D10_Control_WithoutTheClaim_AVersionBumpWithNoDateChange_CreatesADuplicate()
+    {
+        var world = await DocketAsync();
+        var sameDates = W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final));
+        await world.ComputeAsync(RecalcRun, sameDates, W.Release2);
+
+        var evaluated = await world.EvaluateAsync(sameDates, EvaluationV2, W.Release2);
+
+        evaluated.Intents.Should().ContainSingle().Which.State.Should().Be(nameof(IntentState.Applied));
+        world.EngineRows.Count(r => r.GetAttributeValue<string>("sprk_eventtypecode") == "PAT.RESP.OA").Should().Be(2);
+    }
+
+    [Fact]
+    public async Task D10_OnceClaimed_TheNextRecalculationListsNothing_AndRollbackLeavesTheClaimAlone()
+    {
+        var world = await DocketAsync();
+        var sameDates = W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final));
+        var set = await world.ComputeAsync(RecalcRun, sameDates, W.Release2);
+        var claim = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
+
+        var next = await world.ComputeAsync(RecalcRun2, sameDates, W.Release2);
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        next.Items.Should().BeEmpty("the new-version intent id is already claimed under the Action");
+        next.UnchangedCount.Should().Be(1);
+        rolledBack.Items.Should().BeEmpty("rollback leaves a claim-only item alone");
+        world.Rows.Should().ContainKey(claim);
+        world.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task D10_ASecureTaskWithAVersionBumpAndNoDateChange_IsCountedWaiting_AndNotClaimed()
+    {
+        var world = await DocketAsync();
+        world.Rows[world.TaskOf("m1").Id]["owningteam"] = new EntityReference("team", W.SecureTeam);
+        var rows = world.EngineRows.Count;
+
+        var set = await world.ComputeAsync(RecalcRun, W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final)), W.Release2);
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        set.Items.Should().BeEmpty();
+        set.SecureWaiting.Should().Be(new SecureWaiting(1, 1));
+        applied.Claims.Should().BeEmpty();
+        world.EngineRows.Should().HaveCount(rows);
     }
 
     [Fact]
@@ -441,7 +602,7 @@ public class RecalculationServiceTests
     public async Task CreatedAndSupersededItems_AreNeverApplied()
     {
         var world = await DocketAsync("m1", "m3");
-        var set = await world.ComputeAsync(RecalcRun, W.Plan(W.Release2, W.TaskIntent("m1", 2, Due, Final), W.TaskIntent("m4", 2, NewDue)), W.Release2);
+        var set = await world.ComputeAsync(RecalcRun, W.Plan(W.Release2, W.TaskIntent("m1", 1, Due, Final), W.TaskIntent("m4", 2, NewDue)), W.Release2);
         set.Items.Select(i => i.Kind).Should().BeEquivalentTo([ChangeSetItemKind.Created, ChangeSetItemKind.Superseded]);
         var rows = world.EngineRows.Count;
 

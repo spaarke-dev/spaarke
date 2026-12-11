@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// <see cref="RecalculationCodes.RollbackEmptyBefore"/> and counted, never cleared and never skipped silently.</para>
 /// <para><b>Stamp.</b> The Task's earlier stamp (<see cref="ChangeSetItem.BeforeStamp"/>) is written back with the before-value (FR-14), under
 /// the rollback's own run id. <b>Claims.</b> The new-version claim-only rows apply wrote are kept (D7), so a re-evaluation stays AlreadyApplied
-/// and creates no duplicate.</para>
+/// and creates no duplicate; a ClaimOnly item (D10) is left alone for the same reason.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="UpdateFieldHandler.WriteFieldAsync"/> (reused as-is),
 /// the undo of a completion (<c>UndoService</c>, which decides what to cancel, not what to restore). (2) Extension: undo cancels rows and
 /// restores no field, so it cannot hold rollback's per-field expected value. (3) Cost of doing nothing: an approved recalculation could not be

@@ -57,6 +57,13 @@ public class ChangeSetModelTests
         ["an earlier stamp with no release"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp with { ReleaseId = " " }),
         ["a malformed new content hash"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, "hash", ChangeSets.EarlierStamp),
         ["a blank new rule version"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "", ChangeSets.NewHash, ChangeSets.EarlierStamp),
+        // D10 (task 413a-3): a claim-only item names its Task and carries the new intent id and stamp, and moves no date.
+        ["a claim-only item with no Task"] = ChangeSetItem.ClaimOnly(Guid.Empty, ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, null, null),
+        ["a claim-only item with a malformed intent id"] = ChangeSetItem.ClaimOnly(ChangeSets.TaskId(1), ChangeSets.Key(1), "intent-1", ChangeSets.NewVersion, ChangeSets.NewHash, null, null),
+        ["a claim-only item with no new rule version"] = ChangeSetItem.ClaimOnly(ChangeSets.TaskId(1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "", ChangeSets.NewHash, null, null),
+        // D11: the engine and calendar versions apply stamps fit their columns.
+        ["an over-long new engine version"] = ChangeSetItem.ClaimOnly(ChangeSets.TaskId(1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, new string('e', 101), null),
+        ["an over-long new calendar version"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp, "engine-2", new string('c', 101)),
     };
 
     public static TheoryData<string> InvalidItems => new(InvalidItemCases.Keys);
@@ -78,9 +85,10 @@ public class ChangeSetModelTests
         var set = ChangeSets.Mixed();
 
         set.Problem().Should().BeNull();
-        set.Items.Should().HaveCount(5);
+        set.Items.Should().HaveCount(6);
         set.ChangedTaskCount.Should().Be(2, "two Tasks change, one of them in two columns");
         set.CreatedCount.Should().Be(1);
+        set.ClaimOnlyCount.Should().Be(1);
         set.SupersededCount.Should().Be(1);
         set.Items.Single(i => i.Kind == ChangeSetItemKind.Created).TaskId.Should().BeNull();
         set.Items.Single(i => i.Kind == ChangeSetItemKind.Superseded).NewIntentId.Should().BeNull();
@@ -99,7 +107,26 @@ public class ChangeSetModelTests
         ["no release"] = ChangeSets.OfChanged(1) with { ReleaseId = "" },
         ["an over-long release"] = ChangeSets.OfChanged(1) with { ReleaseId = new string('r', 101) },
         ["one Task's items disagree on its stamps"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSetItem.Changed(ChangeSets.TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "3", ChangeSets.NewHash, ChangeSets.EarlierStamp)]),
+        ["one Task's items disagree on the new engine version"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSetItem.Changed(ChangeSets.TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp, "engine-3")]),
+        ["a Task claimed twice"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.ClaimOnly(1)]),
+        ["a claim-only Task also changed"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSets.Changed(1)]),
+        ["a claim-only Task also superseded"] = ChangeSets.Of([ChangeSets.ClaimOnly(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
     };
+
+    [Fact]
+    public void AClaimOnlyItem_NamesItsTaskAndNewStamp_MovesNoDate_AndIsCounted()
+    {
+        var set = ChangeSets.Of([ChangeSets.Changed(1), ChangeSets.ClaimOnly(2)]);
+
+        set.Problem().Should().BeNull();
+        set.ClaimOnlyCount.Should().Be(1);
+        set.ChangedTaskCount.Should().Be(1, "a claim-only Task moves no date");
+        var claim = set.Items.Single(i => i.Kind == ChangeSetItemKind.ClaimOnly);
+        (claim.Column, claim.Before, claim.After, claim.BeforeStamp).Should().Be(((string?)null, (DateOnly?)null, (DateOnly?)null, (ChangeSetStamp?)null));
+        claim.NewStamp(ChangeSets.Release).Should().Be(
+            new EngineEventStamp("US-PAT-OA-3MO", ChangeSets.NewVersion, ChangeSets.Release, ChangeSets.NewHash) { EngineVersion = "engine-2", CalendarVersion = "USPTO 2027.2" },
+            "D11: the full new stamp, engine and calendar versions included");
+    }
 
     [Theory]
     [MemberData(nameof(InvalidSets))]
@@ -129,7 +156,8 @@ public class ChangeSetModelTests
         // And no item can say it is secure: an item has no partition, family or access member, so a secure Task cannot be listed.
         typeof(ChangeSetItem).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
-            .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId", "NewRuleVersion", "NewContentHash", "BeforeStamp");
+            .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId", "NewRuleVersion", "NewContentHash", "NewEngineVersion",
+                "NewCalendarVersion", "BeforeStamp");
         typeof(ChangeSetStamp).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
             .Should().BeEquivalentTo(["RuleVersion", "ReleaseId", "ContentHash", "EngineVersion", "CalendarVersion"], "D8: the earlier stamp is ids and hashes only");
@@ -145,6 +173,6 @@ public class ChangeSetModelTests
         set.ChangedTaskCount.Should().Be(2);
         set.CreatedCount.Should().Be(1);
         set.SupersededCount.Should().Be(1);
-        set.Items.Should().HaveCount(5);
+        set.Items.Should().HaveCount(6);
     }
 }
