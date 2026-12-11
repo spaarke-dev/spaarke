@@ -137,22 +137,22 @@ public class Phase1StableIdMigrationSuite
     // `DocumentProfilePlaybookId` const this test used to assert was REMOVED by
     // ai-architecture-redesign-r1 FR-P3-01 (task 040, commit 2d61b1c) — the by-const
     // GUID lookup was retired in favour of the `sprk_playbookconsumer` Binding table as
-    // the single routing surface. The stable-ID invariant is now pinned at the CURRENT
-    // resolution contract: AppOnlyAnalysisService resolves the Document Profile playbook
-    // through IConsumerRoutingService.ResolveAsync(ConsumerTypes.DocumentProfile), then
-    // materializes it via IPlaybookLookupService.GetByIdAsync — no by-name/by-const lookup.
+    // the single routing surface.
+    //
+    // UPDATED 2026-12-11 (spaarke-ai-platform-consolidation-r1 task 066, FR-28): the profile
+    // engine fallback is deleted, and with it the playbook resolution (IConsumerRoutingService
+    // + IPlaybookLookupService.GetByIdAsync) that only the fallback used. The stable-ID contract
+    // is now: Document Profile selects the "Document Profiler" Action through the same Binding
+    // table, via IActionResolver.ResolveAsync(ConsumerTypes.DocumentProfile) (ActionResolver
+    // reads sprk_playbookconsumer.sprk_action) — no by-name, by-code or by-const lookup.
     // ─────────────────────────────────────────────────────────────────────────
     [Fact]
     public void Consumer06_AppOnlyAnalysisService_ResolvesDocumentProfileViaBindingTable()
     {
         var type = typeof(AppOnlyAnalysisService);
 
-        // Stable-resolution contract: routes via the Binding table (IConsumerRoutingService)
-        // and materializes by immutable playbook id (IPlaybookLookupService.GetByIdAsync).
-        AssertConsumerWiredToConsumerRouting(
-            type, consumerLabel: "AppOnlyAnalysisService (Document Profile via Binding table)");
-        AssertConsumerWiredToPlaybookLookupService(
-            type, consumerLabel: "AppOnlyAnalysisService (Document Profile via Binding table)");
+        AssertConsumerWiredTo<Sprk.Bff.Api.Services.Ai.LinearConsumers.IActionResolver>(
+            type, consumerLabel: "AppOnlyAnalysisService (Document Profile Action via Binding table)");
 
         // The typed routing key exists (compile-time typo defense per ConsumerTypes) and is
         // the stable string admins set in sprk_playbookconsumer.sprk_consumertype.
@@ -172,28 +172,28 @@ public class Phase1StableIdMigrationSuite
     // Consumer 7 — AppOnlyAnalysisService / Email Analysis resolution
     //
     // UPDATED 2026-07-10 (F-6b): symmetric to Consumer 6 — the task-020
-    // `EmailAnalysisPlaybookId` const was removed by FR-P3-01 (task 040). Pin the current
-    // contract: resolution routes through the Binding table via
-    // ConsumerTypes.EmailAnalysis, materialized by immutable id.
+    // `EmailAnalysisPlaybookId` const was removed by FR-P3-01 (task 040).
+    //
+    // UPDATED 2026-12-11 (consolidation-r1 task 066): the Email Analysis route is gone. Its entry
+    // point had no caller and was deleted by task 032 (#3653); its name route
+    // (ConsumerTypes.EmailAnalysis) lived only in the playbook resolution task 066 deleted with
+    // the engine fallback. A non-default name now fails stably. Pin that the type no longer
+    // resolves playbooks at all (no routing, lookup or by-name seam), and that no by-const
+    // fallback came back.
     // ─────────────────────────────────────────────────────────────────────────
     [Fact]
-    public void Consumer07_AppOnlyAnalysisService_ResolvesEmailAnalysisViaBindingTable()
+    public void Consumer07_AppOnlyAnalysisService_NoLongerResolvesAPlaybook()
     {
         var type = typeof(AppOnlyAnalysisService);
 
-        AssertConsumerWiredToConsumerRouting(
-            type, consumerLabel: "AppOnlyAnalysisService (Email Analysis via Binding table)");
-        AssertConsumerWiredToPlaybookLookupService(
-            type, consumerLabel: "AppOnlyAnalysisService (Email Analysis via Binding table)");
-
-        ConsumerTypes.EmailAnalysis.Should().Be(
-            "email-analysis",
-            "AppOnlyAnalysisService resolves Email Analysis via ConsumerTypes.EmailAnalysis (FR-P3-01)");
+        var parameterTypes = type.GetConstructors().SelectMany(c => c.GetParameters()).Select(p => p.ParameterType).ToList();
+        parameterTypes.Should().NotContain(
+            new[] { typeof(IConsumerRoutingService), typeof(IPlaybookLookupService), typeof(IPlaybookService) },
+            "task 066 deleted the playbook resolution with the engine fallback; the Action is resolved through IActionResolver");
 
         type.GetField("EmailAnalysisPlaybookId", BindingFlags.NonPublic | BindingFlags.Static)
             .Should().BeNull(
-                "the hardcoded EmailAnalysisPlaybookId fallback const was deleted by FR-P3-01 " +
-                "(task 040) — resolution routes exclusively through the sprk_playbookconsumer Binding table");
+                "the hardcoded EmailAnalysisPlaybookId fallback const was deleted by FR-P3-01 (task 040)");
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -309,29 +309,19 @@ public class Phase1StableIdMigrationSuite
     }
 
     /// <summary>
-    /// Asserts that a consumer type resolves its playbook through the <c>sprk_playbookconsumer</c>
-    /// Binding table by depending on <see cref="IConsumerRoutingService"/> (constructor parameter
-    /// + private field). This is the FR-P3-01 single-routing-surface invariant: the hardcoded
-    /// fallback GUIDs were deleted (task 040), so the consumer MUST route through
-    /// <see cref="IConsumerRoutingService.ResolveAsync"/> — the class would not compile without
-    /// the injected dependency.
+    /// Asserts that a consumer type takes <typeparamref name="TSeam"/> as a constructor parameter AND keeps it in a private
+    /// field (so it uses it, not just receives and discards it). Task 066: the generic form of the two helpers above, for the
+    /// Action resolver.
     /// </summary>
-    private static void AssertConsumerWiredToConsumerRouting(Type type, string consumerLabel)
+    private static void AssertConsumerWiredTo<TSeam>(Type type, string consumerLabel)
     {
-        var ctorWithRouting = type.GetConstructors()
-            .FirstOrDefault(c => c.GetParameters()
-                .Any(p => p.ParameterType == typeof(IConsumerRoutingService)));
+        type.GetConstructors()
+            .FirstOrDefault(c => c.GetParameters().Any(p => p.ParameterType == typeof(TSeam)))
+            .Should().NotBeNull($"{consumerLabel} must accept {typeof(TSeam).Name} via DI.");
 
-        ctorWithRouting.Should().NotBeNull(
-            $"{consumerLabel} must accept IConsumerRoutingService via DI " +
-            "(FR-P3-01 Binding-table routing; the hardcoded fallback GUIDs were deleted in task 040).");
-
-        var routingField = type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
-            .FirstOrDefault(f => f.FieldType == typeof(IConsumerRoutingService));
-
-        routingField.Should().NotBeNull(
-            $"{consumerLabel} must store IConsumerRoutingService in a private field " +
-            "(verifies the consumer actually routes through the Binding table, not just receives + discards it).");
+        type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+            .FirstOrDefault(f => f.FieldType == typeof(TSeam))
+            .Should().NotBeNull($"{consumerLabel} must store {typeof(TSeam).Name} in a private field.");
     }
 
     /// <summary>
