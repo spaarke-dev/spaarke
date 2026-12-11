@@ -60,6 +60,9 @@ public static class RulesEvaluationEvents
 
     /// <summary>Warning: a redelivery found no run row (it was deleted, or never created) and created it anew.</summary>
     public static readonly EventId RunRecreated = new(50509, nameof(RunRecreated));
+
+    /// <summary>Information: a redelivery executes the plan an earlier delivery began executing (it is not evaluated again).</summary>
+    public static readonly EventId PlanResumed = new(50510, nameof(PlanResumed));
 }
 
 /// <summary>
@@ -72,8 +75,15 @@ public static class RulesEvaluationEvents
 /// <para><b>Once per run.</b> The run's id is deterministic (<see cref="RunRecorder.RunIdFor"/>), so a retry, a duplicate delivery and a
 /// re-drive find the same row and never make a second. A Completed run is left as it is (no second evaluation, no second hand-off); a row
 /// left InProgress or Failed is taken up again with the as-of date and instant its first delivery stored, so the retry evaluates what the
-/// first delivery would have. The effects of the plan are the executor's to make once (task 402's atomic claims); this job never relies
-/// on the run record for that.</para>
+/// first delivery would have. The effects of the plan are the executor's to make once (task 402's atomic claims, keyed on the plan's
+/// intent ids); this job never relies on the run record for that.</para>
+/// <para><b>One plan per run once execution began.</b> Before the executor is called, the run row is written with the plan, its hash, the
+/// release, the settings version and the marker <see cref="ExecutionStarted"/> (<see cref="RunRecorder.NoteExecutionStartedAsync"/>). A
+/// later delivery of a run whose earlier delivery began executing (the marker, or any stored execution result) does not evaluate again: it
+/// hands the stored plan to the executor with the original release and settings version, so the claims an earlier delivery made are found,
+/// not duplicated under a new release's intent ids. A plan that would not fit the row is not executed (<see cref="PlanTooLargeCode"/>), and
+/// a run that began executing whose stored plan is gone or does not match its hash fails closed (<see cref="PlanLostCode"/>); neither is
+/// retried. A run whose earlier deliveries never reached execution is evaluated again on the release applied now.</para>
 /// <para><b>Outcomes.</b> Success: a run finished as Completed or CompletedWithDiagnostics (missing facts, a conflict, a content defect, a
 /// right whose facts cannot be read: all are diagnostics, stored, never an exception), or an already complete run. Failure (redelivered
 /// 1/2/4/8 minutes, five deliveries, <see cref="JobContract.MaxDeliveryCount"/>, then dead-lettered): no release applied or readable yet,
@@ -313,6 +323,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var state = start.State;
         scope.Recorder = recorder;
         scope.State = state;
+
+        // An earlier delivery began executing its plan: its effects may exist, so this delivery executes that plan and no other (never
+        // evaluated again on the release applied now). Decided before the reset, which clears the stored plan.
+        if (ExecutionBegan(state))
+        {
+            return await ResumeStoredPlanAsync(job, recorder, state, payload, correlationId, stopwatch, ct).ConfigureAwait(false);
+        }
+
         var earlierPlanHash = state.PlanHash;
         state.ResetForAttempt();
         state.ActionTypeCode = action.TypeCode;
@@ -477,47 +495,123 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         {
             state.Execution = new RunExecution(NothingToExecute);
         }
-        else
+        else if (await ExecuteAsync(job, recorder, state, payload, plan, content.ReleaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
         {
-            // A delivery that lost a race does not execute a plan for a run another delivery has already completed. A row that is gone is a
-            // fault of this delivery (the next one creates it anew), and one a person created or changed is refused: neither is executed.
-            var current = await recorder.ReadAsync(runId, ct).ConfigureAwait(false)
-                ?? throw new InvalidOperationException($"Rules run {runId} no longer exists; its plan is not executed.");
-            RunRecorder.EnsureWritable(runId, current);
-            if (RunRecorder.IsComplete(current.Status))
-            {
-                _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
-                    "[RULES-EVAL] run {RunId} was completed by another delivery; this one does not execute.", runId);
-                return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
-            }
-
-            var executor = _services.GetRequiredService<IPlanExecutor>();
-            PlanExecutionResult result;
-            try
-            {
-                result = await executor.ExecuteAsync(new PlanExecutionRequest(
-                    runId, payload.ActionEventId, payload.RightId, payload.FamilyId, content.ReleaseId, settingsVersion, correlationId, plan), ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!IsCancellationOf(ex, ct))
-            {
-                _logger.LogWarning(RulesEvaluationEvents.RunRetry,
-                    "[RULES-EVAL] run {RunId}: the executor faulted ({ExceptionType}).", runId, ex.GetType().Name);
-                result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
-            }
-
-            state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents); // task 402: the partial state
-            if (result.State == PlanExecutionState.Failed)
-            {
-                return await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false);
-            }
+            return ended;
         }
 
+        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>True when an earlier delivery of the run began executing its plan: the marker, or any stored execution result but "nothing to execute".</summary>
+    private static bool ExecutionBegan(RulesRunState state) =>
+        state.Execution is { State: var executionState } && !string.Equals(executionState, NothingToExecute, StringComparison.Ordinal);
+
+    /// <summary>
+    /// A redelivery of a run whose earlier delivery began executing: the stored plan goes to the executor again with the release and settings
+    /// version it was evaluated under (the executor finds the claims already made). Nothing is read or evaluated again. A stored plan that is
+    /// missing, unreadable or not the one its hash names fails the run closed, never retried (<see cref="PlanLostCode"/>): executing another
+    /// plan would duplicate or contradict the effects already written.
+    /// </summary>
+    private async Task<JobOutcome> ResumeStoredPlanAsync(
+        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, string correlationId, Stopwatch stopwatch, CancellationToken ct)
+    {
+        state.ErrorCode = null;
+        if (StoredPlanOf(state) is not { } plan || state.ReleaseId is not { } releaseId || state.SettingsVersion is not { } settingsVersion)
+        {
+            // The stored execution state stays as it is, so a re-drive of this run fails the same way and never evaluates again.
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId} (job {JobId}): an earlier delivery began executing and its plan is not on the run ({Code}); it is not evaluated again.",
+                state.RunId, job.JobId, PlanLostCode);
+            return await FailAsync(job, recorder, state, PlanLostCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        _logger.LogInformation(RulesEvaluationEvents.PlanResumed,
+            "[RULES-EVAL] run {RunId} (job {JobId}, delivery {DeliveryCount}) executes the stored plan {PlanHash} of release {ReleaseId}.",
+            state.RunId, job.JobId, job.DeliveryCount, state.PlanHash, releaseId);
+
+        // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
+        var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
+        if (await ExecuteAsync(job, recorder, state, payload, plan, releaseId, settingsVersion, correlationId, stopwatch, ct).ConfigureAwait(false) is { } ended)
+        {
+            return ended;
+        }
+
+        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The plan stored on the run when it is there, reads as a plan and hashes to the stored <see cref="RulesRunState.PlanHash"/>; otherwise null.</summary>
+    private static OutcomePlan? StoredPlanOf(RulesRunState state)
+    {
+        if (!state.PlanStored || state.Plan is not { } stored || state.PlanHash is not { } storedHash
+            || !PlanJson.TryParse(stored.GetRawText(), out var plan, out _) || plan is null)
+        {
+            return null;
+        }
+
+        return string.Equals(PlanJson.Hash(plan), storedHash, StringComparison.Ordinal) ? plan : null;
+    }
+
+    /// <summary>
+    /// Records that execution begins, with the plan, then hands the plan to the executor. Null when the executor applied (or held) the plan and
+    /// the run is to be completed; otherwise the delivery's outcome. A plan that would not fit the run row is not executed
+    /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
+    /// </summary>
+    private async Task<JobOutcome?> ExecuteAsync(
+        JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, OutcomePlan plan, string releaseId, string settingsVersion,
+        string correlationId, Stopwatch stopwatch, CancellationToken ct)
+    {
+        var runId = state.RunId;
+        state.Execution = new RunExecution(ExecutionStarted);
+
+        // Serialize drops the plan (PlanStored false) when the document does not fit the column: such a plan is not executed.
+        _ = state.Serialize();
+        if (!state.PlanStored)
+        {
+            state.Execution = null;
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId} (job {JobId}): the plan does not fit the run record ({Code}); it is not executed.", runId, job.JobId, PlanTooLargeCode);
+            return await FailAsync(job, recorder, state, PlanTooLargeCode, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
+
+        // Written before any effect. The write is guarded: a row that is gone is a fault of this delivery (the next one creates it anew), one a
+        // person created or changed is refused, and a run another delivery completed or failed is not executed by this one.
+        if (await recorder.NoteExecutionStartedAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
+        {
+            _logger.LogInformation(RulesEvaluationEvents.RunSuperseded,
+                "[RULES-EVAL] run {RunId} is no longer open (another delivery completed or failed it); this one does not execute.", runId);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
+        var executor = _services.GetRequiredService<IPlanExecutor>();
+        PlanExecutionResult result;
+        try
+        {
+            result = await executor.ExecuteAsync(new PlanExecutionRequest(
+                runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!IsCancellationOf(ex, ct))
+        {
+            _logger.LogWarning(RulesEvaluationEvents.RunRetry,
+                "[RULES-EVAL] run {RunId}: the executor faulted ({ExceptionType}).", runId, ex.GetType().Name);
+            result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.fault");
+        }
+
+        state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents); // task 402: the partial state
+        return result.State == PlanExecutionState.Failed
+            ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
+            : null;
+    }
+
+    /// <summary>Writes the run's terminal status (the plan's) and ends the delivery as a success.</summary>
+    private async Task<JobOutcome> CompleteAsync(JobContract job, RunRecorder recorder, RulesRunState state, RulesRunStatus status, Stopwatch stopwatch, CancellationToken ct)
+    {
         state.Status = status;
         state.ErrorCode = null;
         if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
         {
             _logger.LogInformation(RulesEvaluationEvents.RunFinished,
-                "[RULES-EVAL] run {RunId} finished {Status} (release {ReleaseId}, plan {PlanHash}).", runId, state.Status, content.ReleaseId, hash);
+                "[RULES-EVAL] run {RunId} finished {Status} (release {ReleaseId}, plan {PlanHash}).", state.RunId, state.Status, state.ReleaseId, state.PlanHash);
         }
 
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
@@ -631,6 +725,15 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
 
     /// <summary>The run's execution state when its plan has no intent.</summary>
     internal const string NothingToExecute = "NothingToExecute";
+
+    /// <summary>The run's execution state from just before its plan goes to the executor until the executor answers: effects may exist.</summary>
+    internal const string ExecutionStarted = "Started";
+
+    /// <summary>A delivery began executing the run's plan and the plan is not on the run (dropped, unreadable, or not the hashed one): failed, never retried.</summary>
+    public const string PlanLostCode = "rules.run.plan_lost";
+
+    /// <summary>The plan does not fit the run record, so a later delivery could not find it: it is not executed and the run fails, never retried.</summary>
+    public const string PlanTooLargeCode = "rules.run.plan_too_large";
 
     private sealed record ActionRow(string? TypeCode, LocalDate? BaseDate);
 

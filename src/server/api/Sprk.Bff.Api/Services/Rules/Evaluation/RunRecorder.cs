@@ -327,6 +327,24 @@ public class RunRecorder
             ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Saves <paramref name="state"/> on the still-open run just before its plan goes to the executor: the plan, its hash, the release, the
+    /// settings version and the execution-started marker. A later delivery of the run then executes this plan, never a re-evaluated one
+    /// (the executor's claims are keyed on the plan's intent ids). Guarded like <see cref="NoteAttemptFailureAsync"/>: only an open
+    /// (InProgress) row is written; a run another delivery completed or failed is <see cref="RunWriteOutcome.Superseded"/> and the caller
+    /// does not execute. The caller checks first that the plan fits the row (<see cref="RulesRunState.Serialize"/> drops a plan that does not).
+    /// </summary>
+    public virtual async Task<RunWriteOutcome> NoteExecutionStartedAsync(RulesRunState state, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return await WriteGuardedAsync(
+            state.RunId,
+            stored => stored.Status == RulesRunStatus.InProgress,
+            () => new Dictionary<string, object> { [ResultColumn] = state.Serialize() },
+            trustedOnly: true,
+            ct).ConfigureAwait(false);
+    }
+
     /// <summary>True when the run ended with a plan recorded (Completed or CompletedWithDiagnostics): the one state no later write may change.</summary>
     internal static bool IsComplete(RulesRunStatus status) => status is RulesRunStatus.Completed or RulesRunStatus.CompletedWithDiagnostics;
 

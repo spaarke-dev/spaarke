@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
@@ -25,7 +26,8 @@ public sealed record ReleaseRow(
     int? StatusCode,
     DateTime? AppliedOn,
     Guid? AppliedBy,
-    DateTime? EffectiveFrom)
+    DateTime? EffectiveFrom,
+    string? RowVersion = null)
 {
     /// <summary>Statecode 0 and statuscode Published: the release was applied (and stays so, as history, once another is applied).</summary>
     public bool IsPublished => StateCode == 0 && StatusCode == RuleSetService.RuleSetPublished && AppliedOn is not null;
@@ -43,7 +45,16 @@ public sealed record ReleaseRow(
         row.GetAttributeValue<OptionSetValue>("statuscode")?.Value,
         row.GetAttributeValue<DateTime?>(ReleaseManifestRow.AppliedOnColumn),
         row.GetAttributeValue<EntityReference>(ReleaseManifestRow.AppliedByColumn)?.Id,
-        row.GetAttributeValue<DateTime?>(RuleStore.EffectiveFromColumn));
+        row.GetAttributeValue<DateTime?>(RuleStore.EffectiveFromColumn),
+        ReadRowVersion(row));
+
+    /// <summary>The row version a conditional write is made against (the entity's, else <c>versionnumber</c>), or null when the read carried none.</summary>
+    private static string? ReadRowVersion(Entity row) =>
+        !string.IsNullOrEmpty(row.RowVersion)
+            ? row.RowVersion
+            : row.GetAttributeValue<long?>(RuleStore.VersionNumberColumn) is { } number
+                ? number.ToString(CultureInfo.InvariantCulture)
+                : null;
 }
 
 /// <summary>What <see cref="RuleStore.ReadAppliedReleaseAsync"/> found.</summary>
@@ -134,8 +145,11 @@ public sealed class RuleStore
     [
         ReleaseManifestRow.ReleaseIdColumn, ReleaseManifestRow.VersionLabelColumn, ReleaseManifestRow.ContentHashColumn,
         ReleaseManifestRow.SchemaVersionColumn, ReleaseManifestRow.AppliedOnColumn, ReleaseManifestRow.AppliedByColumn,
-        EffectiveFromColumn, RuleDomains.PolicyDomainColumn, "sprk_scope", "statecode", "statuscode",
+        EffectiveFromColumn, RuleDomains.PolicyDomainColumn, "sprk_scope", "statecode", "statuscode", VersionNumberColumn,
     ];
+
+    /// <summary>The row version column: the release import's publish is conditional on it (a lost race must not rewrite <c>sprk_appliedon</c>).</summary>
+    internal const string VersionNumberColumn = "versionnumber";
 
     private const string Entity = "sprk_ruleset";
     private const string ScopeColumn = "sprk_scope";

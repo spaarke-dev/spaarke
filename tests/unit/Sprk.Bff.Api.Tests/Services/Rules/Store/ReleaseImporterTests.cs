@@ -397,6 +397,85 @@ public sealed class ReleaseImporterTests
         rig.RuleSets.Only().GetAttributeValue<DateTime?>("sprk_effectivefrom")!.Value.Date.Should().Be(new DateTime(2027, 1, 1));
     }
 
+    [Fact(DisplayName = "Apply (must-not-fire): the first apply of a staged release is ONE conditional write at the version read, with Published, applied-on and applied-by; no unconditional update")]
+    public async Task FirstApply_IsOneConditionalWrite()
+    {
+        var handler = new RecordingReleaseHandler();
+        var rig = new RulesStoreRig(handlers: handler);
+
+        var result = await rig.ImportAsync();
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        result.AppliedOn.Should().Be(RulesStoreRig.Now.UtcDateTime);
+        rig.RuleSets.Calls.Where(c => c.StartsWith("update ", StringComparison.Ordinal)).Should().BeEmpty("the publish is conditional, never an unconditional update");
+        // The row was created at version 1 and not written since (its files are other rows): that is the version the publish is conditional on.
+        rig.RuleSets.Calls.Where(c => c.StartsWith("updateif ", StringComparison.Ordinal)).Should().Equal($"updateif sprk_ruleset {RulesStoreRig.RuleSetId} 1");
+        var row = rig.RuleSets.Only();
+        row.GetAttributeValue<OptionSetValue>("statuscode").Value.Should().Be(RuleSetService.RuleSetPublished);
+        row.GetAttributeValue<DateTime?>(ReleaseManifestRow.AppliedOnColumn).Should().Be(RulesStoreRig.Now.UtcDateTime);
+        row.GetAttributeValue<EntityReference>(ReleaseManifestRow.AppliedByColumn).Id.Should().Be(RulesStoreRig.ActingUser);
+        handler.Calls.Should().HaveCount(1);
+    }
+
+    [Fact(DisplayName = "Apply race (must-fire): another request publishes the same release between the read and the write -> this request writes nothing, answers AlreadyApplied with the EXISTING applied-on and applied-by, and applies nothing fresh")]
+    public async Task LostPublishRace_ToTheSameRelease_KeepsTheOriginalAppliedOn()
+    {
+        var handler = new RecordingReleaseHandler();
+        var rig = new RulesStoreRig(scanning: true, handlers: handler);
+        (await rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.PendingScan);
+        rig.ScanAllClean();
+        rig.Files.Gateway.Now = rig.Files.Gateway.Now.AddMinutes(10);
+
+        var originalAppliedOn = RulesStoreRig.Now.UtcDateTime.AddMinutes(-5);
+        var originalApprover = Guid.Parse("a1c70000-0000-4000-8000-0000000002ff");
+        rig.RuleSets.BeforeNextConditionalUpdate = row =>
+        {
+            row["statuscode"] = new OptionSetValue(RuleSetService.RuleSetPublished);
+            row[ReleaseManifestRow.AppliedOnColumn] = originalAppliedOn;
+            row[ReleaseManifestRow.AppliedByColumn] = new EntityReference("systemuser", originalApprover);
+        };
+
+        var second = await rig.ImportAsync();
+
+        second.Outcome.Should().Be(ReleaseImportOutcome.AlreadyApplied);
+        second.AppliedOn.Should().Be(originalAppliedOn, "the row's existing applied-on is reported, not this request's time");
+        var row = rig.RuleSets.Only();
+        row.GetAttributeValue<DateTime?>(ReleaseManifestRow.AppliedOnColumn).Should().Be(originalAppliedOn, "the lost request must not move the applied-on forward: the latest applied-on is THE applied release");
+        row.GetAttributeValue<EntityReference>(ReleaseManifestRow.AppliedByColumn).Id.Should().Be(originalApprover);
+        rig.RuleSets.Calls.Count(c => c.StartsWith("updateif ", StringComparison.Ordinal)).Should().Be(1, "one attempt, which lost; no retry as a fresh apply");
+        rig.RuleSets.Calls.Where(c => c.StartsWith("update ", StringComparison.Ordinal)).Should().BeEmpty();
+        handler.Calls.Should().HaveCount(1, "the idempotent handlers run once, as for an already-applied release; not a second time as a fresh apply");
+    }
+
+    [Theory(DisplayName = "Apply race (must-fire): the row is not Published when the write loses (retired, or only touched) -> Refused rules.release.concurrent_change, nothing written, no handler")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LostPublishRace_ToAnotherState_IsRefused(bool retired)
+    {
+        var handler = new RecordingReleaseHandler();
+        var rig = new RulesStoreRig(scanning: true, handlers: handler);
+        (await rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.PendingScan);
+        rig.ScanAllClean();
+        rig.Files.Gateway.Now = rig.Files.Gateway.Now.AddMinutes(10);
+        rig.RuleSets.BeforeNextConditionalUpdate = row =>
+        {
+            if (retired)
+            {
+                row["statecode"] = new OptionSetValue(1);
+                row["statuscode"] = new OptionSetValue(2);
+            }
+        };
+
+        var result = await rig.ImportAsync();
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Refused);
+        result.ErrorCode.Should().Be(ReleaseImportErrors.ConcurrentChange).And.Be("rules.release.concurrent_change");
+        Sprk.Bff.Api.Api.Rules.RulesEndpoints.StatusOf(result.ErrorCode).Should().Be(409);
+        rig.RuleSets.Only().Contains(ReleaseManifestRow.AppliedOnColumn).Should().BeFalse();
+        rig.RuleSets.Only().Contains(ReleaseManifestRow.AppliedByColumn).Should().BeFalse();
+        handler.Calls.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Effective date (negative): a release that carries a date is never given another one, and an applied release without one is never given one later")]
     public async Task EffectiveDate_NeverChangesOnceCarried()
     {

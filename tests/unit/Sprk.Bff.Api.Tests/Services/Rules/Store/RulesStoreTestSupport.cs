@@ -99,7 +99,17 @@ internal sealed class RuleSetFake
             .Returns((Entity entity, CancellationToken _) => Create(entity));
         Mock.Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, Dictionary<string, object> fields, CancellationToken _) => Update(table, id, fields));
+        Mock.Setup(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) => UpdateIfVersionMatches(table, id, version, fields));
     }
+
+    private long _version;
+
+    /// <summary>
+    /// Runs inside the next conditional update, before the version check: another request's write landing between this request's read
+    /// and its write (it changes the row, so the version moves on and the check fails).
+    /// </summary>
+    public Action<Entity>? BeforeNextConditionalUpdate { get; set; }
 
     public Mock<IGenericEntityService> Mock { get; } = new(MockBehavior.Strict);
 
@@ -121,8 +131,12 @@ internal sealed class RuleSetFake
     public Entity Add(Entity row)
     {
         Rows[row.Id] = row;
+        Touch(row);
         return row;
     }
+
+    /// <summary>Gives the row a new version (what Dataverse does on every write).</summary>
+    public void Touch(Entity row) => row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public Entity Only() => Rows.Values.Single();
 
@@ -136,6 +150,7 @@ internal sealed class RuleSetFake
         }
 
         Rows[entity.Id] = entity;
+        Touch(entity);
         return Task.FromResult(entity.Id);
     }
 
@@ -152,6 +167,36 @@ internal sealed class RuleSetFake
             row[column] = value;
         }
 
+        Touch(row);
+        return Task.CompletedTask;
+    }
+
+    private Task UpdateIfVersionMatches(string table, Guid id, string version, Dictionary<string, object> fields)
+    {
+        Calls.Enqueue($"updateif {table} {id} {version}");
+        if (!Rows.TryGetValue(id, out var row))
+        {
+            return Task.FromException(new InvalidOperationException("Does Not Exist"));
+        }
+
+        if (BeforeNextConditionalUpdate is { } concurrent)
+        {
+            BeforeNextConditionalUpdate = null;
+            concurrent(row);
+            Touch(row);
+        }
+
+        if (row.RowVersion != version)
+        {
+            return Task.FromException(new System.Data.DBConcurrencyException("ConcurrencyVersionMismatch"));
+        }
+
+        foreach (var (column, value) in fields)
+        {
+            row[column] = value;
+        }
+
+        Touch(row);
         return Task.CompletedTask;
     }
 

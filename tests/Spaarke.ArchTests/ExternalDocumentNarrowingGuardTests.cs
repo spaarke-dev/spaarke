@@ -1384,6 +1384,8 @@ public class ExternalDocumentNarrowingGuardTests
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteGuardedAsync"] = "Writes sprk_processingjob only (RunEntity): the rules run record's result, status and error code (spaarke-rules-engine-r1 task 401); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
+            "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",

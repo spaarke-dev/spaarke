@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
@@ -55,6 +56,9 @@ public static class ReleaseImportErrors
     public const string FileRefused = "rules.release.file_refused";
     public const string BundleQuarantined = "rules.release.bundle_quarantined";
     public const string StoredBundleInvalid = "rules.release.stored_bundle_invalid";
+
+    /// <summary>Another request changed the release row between this request's read and its publish, and the row is not Published: nothing was written; post the same bundle again.</summary>
+    public const string ConcurrentChange = "rules.release.concurrent_change";
 }
 
 /// <summary>The answer of an import.</summary>
@@ -248,37 +252,25 @@ public sealed class ReleaseImporter
         if (alreadyPublished)
         {
             // Applied before. It must still be THE applied release: importing never re-applies an older one (a rollback is task 413's).
-            var current = await _store.ReadAppliedReleaseAsync(ct).ConfigureAwait(false);
-            if (current.State != AppliedReleaseState.Found)
+            var notCurrent = await RefuseUnlessCurrentAsync(ruleSetId, ct).ConfigureAwait(false);
+            if (notCurrent is not null)
             {
-                return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The applied release cannot be read; nothing was changed.");
-            }
-
-            if (current.Release!.RuleSetId != ruleSetId)
-            {
-                return ReleaseImportResult.Refused(
-                    ReleaseImportErrors.Superseded, "This release was applied before and a later release has been applied since; importing does not re-apply it.");
+                return notCurrent;
             }
         }
 
         // The effective date comes from the request or stays empty, and once a release carries one it never changes. A staged release with
         // none takes the request's at apply; an applied one does not (its date is part of what was applied).
-        if (existing is not null && effectiveFrom is { } requested)
+        var dateConflict = EffectiveDateConflict(existing, effectiveFrom, alreadyPublished);
+        if (dateConflict is not null)
         {
-            var carried = existing.EffectiveFrom?.Date;
-            if (carried != requested.Date && !(carried is null && !alreadyPublished))
-            {
-                return ReleaseImportResult.Refused(
-                    ReleaseImportErrors.ContentConflict,
-                    carried is null
-                        ? "This release was applied without an effective date; it is not changed by a later import."
-                        : "This release carries the effective date " + carried.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "; it is not changed by a later import.");
-            }
+            return dateConflict;
         }
 
         // What is already stored for this release decides what is written. A re-post never rewrites files that are in order: with the malware
         // scan on, a rewrite restarts the scan and the release could then never become loadable.
         VerifiedBundle? verified = null;
+        var basis = existing; // the row as last read: the publish below is conditional on ITS version
         if (existing is not null)
         {
             var onStore = await _store.ReadVerifiedBundleAsync(existing, ct).ConfigureAwait(false);
@@ -331,6 +323,7 @@ public sealed class ReleaseImporter
                 return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row could not be read back; nothing was applied.");
             }
 
+            basis = row;
             var afterStore = await _store.ReadVerifiedBundleAsync(row, ct).ConfigureAwait(false);
             if (afterStore.Outcome != VerifiedBundleOutcome.Ok)
             {
@@ -349,6 +342,21 @@ public sealed class ReleaseImporter
             return result with { Outcome = ReleaseImportOutcome.AlreadyApplied, AppliedOn = existing!.AppliedOn, HandlerFailures = failures };
         }
 
+        // The publish is an atomic Draft -> Published transition: it is written only while the row is still at the version this request read
+        // (optimistic concurrency, as EngineEventWriter's writes). Two requests for the same staged release can both reach here; the one that
+        // loses must not rewrite sprk_appliedon (the latest applied-on is THE applied release: a delayed second request would roll the
+        // environment back to this release after a later one was applied) and must not run the handlers as a fresh apply.
+        if (basis is null || string.IsNullOrWhiteSpace(basis.RowVersion))
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row's version cannot be read; nothing was applied.");
+        }
+
+        if (basis.IsPublished || basis.IsRetired)
+        {
+            // The row read for this request was already published (or withdrawn) by another request: no write is attempted.
+            return await LostPublishRaceAsync(ruleSetId, manifest, effectiveFrom, result, verified, ct).ConfigureAwait(false);
+        }
+
         var appliedOn = _time.GetUtcNow().UtcDateTime;
         var apply = new Dictionary<string, object>
         {
@@ -362,11 +370,88 @@ public sealed class ReleaseImporter
             apply[RuleStore.EffectiveFromColumn] = adopted; // a resumed import: the row was staged without a date
         }
 
-        await _entities.UpdateAsync("sprk_ruleset", ruleSetId, apply, ct).ConfigureAwait(false);
+        try
+        {
+            await _entities.UpdateIfRowVersionMatchesAsync("sprk_ruleset", ruleSetId, basis.RowVersion, apply, ct).ConfigureAwait(false);
+        }
+        catch (DBConcurrencyException)
+        {
+            return await LostPublishRaceAsync(ruleSetId, manifest, effectiveFrom, result, verified, ct).ConfigureAwait(false);
+        }
+
         _logger.LogInformation("Rules release {RuleSetId} applied", ruleSetId);
 
         var handlerFailures = await RunHandlersAsync(ruleSetId, manifest, verified.Content!, ct).ConfigureAwait(false);
         return result with { AppliedOn = appliedOn, HandlerFailures = handlerFailures };
+    }
+
+    /// <summary>
+    /// The answer when the publish did not happen because the row changed after this request read it. Nothing is written. The row is read
+    /// again: Published (another request applied this same release) is answered as the already-applied branch answers it (same checks: it
+    /// must still be THE applied release and carry the requested date; the idempotent handlers run as they do there, with the row's
+    /// EXISTING applied-on); any other state is refused with <see cref="ReleaseImportErrors.ConcurrentChange"/>.
+    /// </summary>
+    private async Task<ReleaseImportResult> LostPublishRaceAsync(
+        Guid ruleSetId, ReleaseManifest manifest, DateTime? effectiveFrom, ReleaseImportResult result, VerifiedBundle verified, CancellationToken ct)
+    {
+        var current = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
+        if (current is null)
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row could not be read back; nothing was applied.");
+        }
+
+        if (!current.IsPublished)
+        {
+            _logger.LogWarning("Rules release {RuleSetId} was changed by another request before it could be applied; nothing was written", ruleSetId);
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ConcurrentChange, "The release was changed by another request while it was being applied; nothing was written. Post the same bundle again.");
+        }
+
+        _logger.LogInformation("Rules release {RuleSetId} was applied by another request; this request wrote nothing", ruleSetId);
+        var notCurrent = await RefuseUnlessCurrentAsync(ruleSetId, ct).ConfigureAwait(false)
+            ?? EffectiveDateConflict(current, effectiveFrom, alreadyPublished: true);
+        if (notCurrent is not null)
+        {
+            return notCurrent;
+        }
+
+        var failures = await RunHandlersAsync(ruleSetId, manifest, verified.Content!, ct).ConfigureAwait(false);
+        return result with { Outcome = ReleaseImportOutcome.AlreadyApplied, AppliedOn = current.AppliedOn, HandlerFailures = failures };
+    }
+
+    /// <summary>Refused unless <paramref name="ruleSetId"/> is THE applied release: importing never re-applies an older one (a rollback is task 413's). Null when it is.</summary>
+    private async Task<ReleaseImportResult?> RefuseUnlessCurrentAsync(Guid ruleSetId, CancellationToken ct)
+    {
+        var current = await _store.ReadAppliedReleaseAsync(ct).ConfigureAwait(false);
+        if (current.State != AppliedReleaseState.Found)
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The applied release cannot be read; nothing was changed.");
+        }
+
+        return current.Release!.RuleSetId != ruleSetId
+            ? ReleaseImportResult.Refused(
+                ReleaseImportErrors.Superseded, "This release was applied before and a later release has been applied since; importing does not re-apply it.")
+            : null;
+    }
+
+    /// <summary>The refusal when the requested date is not the one the stored release carries (see the call site); null when there is none.</summary>
+    private static ReleaseImportResult? EffectiveDateConflict(ReleaseRow? existing, DateTime? effectiveFrom, bool alreadyPublished)
+    {
+        if (existing is null || effectiveFrom is not { } requested)
+        {
+            return null;
+        }
+
+        var carried = existing.EffectiveFrom?.Date;
+        if (carried == requested.Date || (carried is null && !alreadyPublished))
+        {
+            return null;
+        }
+
+        return ReleaseImportResult.Refused(
+            ReleaseImportErrors.ContentConflict,
+            carried is null
+                ? "This release was applied without an effective date; it is not changed by a later import."
+                : "This release carries the effective date " + carried.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "; it is not changed by a later import.");
     }
 
     /// <summary>The answer for a stored release whose files are not (yet) verified: pending scan, quarantined, or not loadable. Null for Ok and Missing.</summary>
