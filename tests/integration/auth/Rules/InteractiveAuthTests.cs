@@ -11,15 +11,18 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Api.Rules;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
@@ -85,14 +88,20 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         builder.Services.AddAuthorization();
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
 
-        // The aggregator maps every area's routes, so the Store area's handlers (not under test) must resolve their parameters.
+        // Review F1 (task 408/419): MapRulesEndpoints maps EVERY area's routes, and a handler parameter whose type is not a registered service is
+        // inferred as a body, which fails the host at start. So the host is built from the REAL module registrations (every area's services, the
+        // ones a later area adds included), and only what this test drives is replaced. A new area's routes cannot break this host again.
+        builder.Services.AddRulesModule();
+        builder.Services.RemoveAll<ReleaseImporter>();
         builder.Services.AddSingleton(_rig.Store.Importer);
+        builder.Services.RemoveAll<RuleStore>();
         builder.Services.AddSingleton(_rig.Store.Store);
         builder.Services.AddSingleton(new Moq.Mock<ICallerSystemUserResolver>().Object);
+        builder.Services.RemoveAll<InteractiveRulesService>();
         builder.Services.AddScoped(_ => ServiceBuildFails
             ? throw new InvalidOperationException("the fact source is not configured")
             : new InteractiveRulesService(
-                _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Time,
+                _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Recorder, _rig.Time,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance));
 
         builder.WebHost.UseTestServer();
