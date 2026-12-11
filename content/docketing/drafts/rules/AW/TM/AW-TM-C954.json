@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "AW-TM-C954",
+  "version": 1,
+  "title": "Pay Renewal Fee (migrated cycle, legacy rule 954)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    954,
+    1450
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "G2",
+    "MG-01",
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-09",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "AW"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "NATIONAL"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "AW-TM-C954",
+  "cycle": {
+    "periodKind": "RENEWAL_TERM",
+    "granularity": "right",
+    "base": {
+      "kind": "firstNonEmpty",
+      "fact": "asset.dates.earliestPriority",
+      "orElse": "asset.dates.filing"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y",
+    "period": "P10Y",
+    "until": {
+      "kind": "count",
+      "count": 100
+    },
+    "grace": {
+      "period": "P3M",
+      "asTier": false
+    },
+    "endOfMonth": false,
+    "roll": {
+      "mode": "none"
+    },
+    "dueTaskType": "TASK.PAY_RENEWAL_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": []
+}

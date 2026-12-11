@@ -280,7 +280,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
     [Theory]
     [InlineData(100000000, "100000000 (Billing)")]
-    [InlineData(100000002, "100000002 (Docketing, reserved)")]
+    [InlineData(100000002, "100000002 (Docketing)")]
     [InlineData(7, "7 (not a known sprk_policydomain value)")]
     [InlineData("100000001", "\"100000001\" (a JSON String")]
     public async Task ExistingRowOfAnotherRuleDomain_FailsBeforeAnyWrite_NamingTheCodeAndTheDomain(object domain, string expectedDomain)
@@ -1189,7 +1189,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.Policies);
         AppConfigSeedScopes.Policies.Should().Be("policies");
         order.IndexOf(AppConfigSeedScopes.Policies).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
-        order.Should().HaveCount(10);
+        order.Should().HaveCount(11);
         order.Should().OnlyHaveUniqueItems();
     }
 

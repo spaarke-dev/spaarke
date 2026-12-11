@@ -3,10 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
@@ -23,6 +20,7 @@ using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Engine.Rungs;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
@@ -48,7 +46,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-121-word-add-in-r1")]
 public class OfficeEmailSaveMessageKeyTests
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
+    // bff-test-host-sharing-r1 task 012: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed and memory caches between tests, so no idempotency replay or finalization mark leaks.
+    public OfficeEmailSaveMessageKeyTests(OfficeVersionSaveOptionalSwapsHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0a1b2c3@mail.example.com>";
     private const string ItemId = "AAMkAGI2TG93AAA=";
     private const string OtherRecipientOid = "7d1c3a52-6a51-4c4e-9a3e-2f1b4c5d6e7f";
@@ -98,9 +104,8 @@ public class OfficeEmailSaveMessageKeyTests
     [Fact]
     public async Task EmailSave_WithBothKeys_WritesTheMessageIdHeader_AndQueuesTheRfcId()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(Post(EmailSave(RfcId, ItemId)))).StatusCode.Should().Be(HttpStatusCode.Accepted);
 
@@ -113,9 +118,8 @@ public class OfficeEmailSaveMessageKeyTests
     [Fact]
     public async Task DraftEmailSave_WithOnlyTheItemId_KeepsTheItemIdAsBefore()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         (await client.SendAsync(Post(EmailSave(internetMessageId: null, ItemId)))).StatusCode.Should().Be(HttpStatusCode.Accepted);
 
@@ -126,9 +130,8 @@ public class OfficeEmailSaveMessageKeyTests
     [Fact]
     public async Task SameEmailSavedBySecondRecipient_ToTheSameRecord_IsANewSave_NotTheFirstUsersDuplicate()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var record = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
 
         (await client.SendAsync(Post(EmailSave(RfcId, ItemId, record)))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -145,9 +148,8 @@ public class OfficeEmailSaveMessageKeyTests
     public async Task FirstUserSavesAgain_AfterASecondRecipientsNewerSave_IsTheFirstUsersDuplicate()
     {
         // A, then B (a newer job under the same key), then A again: A's own job answers — B's newer row must not hide it.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var record = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
 
         (await client.SendAsync(Post(EmailSave(RfcId, ItemId, record), "alice-1"))).StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -194,19 +196,15 @@ public class OfficeEmailSaveMessageKeyTests
                 NullLogger<AssociationStatusMapper>.Instance),
             CoreAncestorResolverFixtures.Inert(), ownership, NullLogger<IncomingAssociationResolver>.Instance);
 
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<EmailUploadCaptureService>();
-            services.AddSingleton(new EmailUploadCaptureService(
+        Fixture.UseNewWorld();
+        Fixture.EmailCapture.Set(new OfficeVersionSaveOptionalSwapsHost.EmailCaptureArrangement(
+            new EmailUploadCaptureService(
                 dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
-                NullLogger<EmailUploadCaptureService>.Instance));
-            services.RemoveAll<ReconciledEmailFiling>();
-            services.AddScoped(sp => new ReconciledEmailFiling(
-                resolver, dataverse.Object, probe.Object, sp.GetRequiredService<SecureChildReconciler>(),
-                sp.GetRequiredService<CoreAncestorRestamper>(), NullLogger<ReconciledEmailFiling>.Instance));
-        }));
-        var client = factory.CreateClient();
+                NullLogger<EmailUploadCaptureService>.Instance),
+            resolver,
+            dataverse.Object,
+            probe.Object));
+        var client = Fixture.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-caller-token");
         var matterId = Guid.NewGuid();
 
@@ -220,9 +218,8 @@ public class OfficeEmailSaveMessageKeyTests
     [Fact]
     public async Task SameUserRetry_UnderADifferentHeaderKey_IsStillDeduplicatedByTheServerKey()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var request = EmailSave(RfcId, ItemId);
 
         (await client.SendAsync(Post(request, "attempt-a"))).StatusCode.Should().Be(HttpStatusCode.Accepted);

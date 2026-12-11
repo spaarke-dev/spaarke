@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-025",
+  "title": "EPO further processing: 2 months from the loss-of-rights communication, not from the missed date",
+  "category": "extensions-grace-remedies",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "25"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "missedLimitDate is a distractor; missed date + 2 months (31 July) is wrong.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "communicationDate"
+    },
+    {
+      "op": "plus",
+      "period": "P2M"
+    },
+    {
+      "op": "notificationFiction",
+      "kind": "EPO-7-DAY-EXCESS",
+      "documentDate": "communicationDate",
+      "receivedDate": "communicationReceivedDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "missedLimitDate": "2027-05-31",
+      "communicationDate": "2027-06-25",
+      "communicationReceivedDate": "2027-06-28"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-08-25",
+    "rolled": "2027-08-25"
+  },
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Art. 121; Rule 135(1); Rule 112(1)",
+      "evidence": "K"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rules 126(2) and 127(2) as amended with effect from 1 November 2023 (document date; excess over 7 days extends the period); 10-day rule for documents dated before 1 November 2023",
+      "evidence": "S",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html",
+      "note": "Research section 3.1 [S]."
+    }
+  ]
+}

@@ -427,6 +427,7 @@ public sealed class ExternalCollaboratorsSetupTests
     {
         var dv = NewEnv();
         dv.AddExternalCollaboratorsUnit();
+        dv.AddProductContentOwnerSetup();   // S31 configured: its own add (which would also not stick) refuses before S30 otherwise
         dv.AddPrivilegesIsIgnored = true;
 
         var refused = Refused(await RunAsync(dv), SecureRecordSetupRejectionCodes.VerifyFailed, FailureClass.Resumable);

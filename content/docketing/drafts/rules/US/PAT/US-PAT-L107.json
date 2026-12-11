@@ -1,0 +1,130 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-L107",
+  "version": 1,
+  "title": "Check to File Continuation or Divisional (migrated legacy rule 107)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [107, 502, 672, 2726],
+  "migrationConfidence": "low",
+  "gaps": ["MG-03", "MG-07", "MG-08", "MG-12", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.allowance"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "ASSET.ALLOWANCE.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "US-PAT-CIP",
+          "US-PAT-CON",
+          "US-PAT-DIV",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-UTIL"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-L107",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.CHECK_TO_FILE_CONTINUATION_OR_DIVISIONAL",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.allowance"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TASK.CHECK_TO_FILE_CONTINUATION_OR_DIVISIONAL",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.allowance"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.ISSUE_FEE.PAID",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "ACTION.CONTINUATION_FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "ACTION.DIVISIONAL_FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

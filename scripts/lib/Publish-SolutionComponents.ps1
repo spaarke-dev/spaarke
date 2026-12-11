@@ -397,6 +397,7 @@ function Get-ZipSolutionInfo {
     }
     return [pscustomobject]@{
         UniqueName   = "$($m.UniqueName)"
+        Version      = "$($m.Version)"
         Managed      = ("$($m.Managed)" -eq '1')
         RootTypes    = @($roots | ForEach-Object { [int]$_.type } | Sort-Object -Unique)
         AllTypes     = @($types | Sort-Object)
@@ -531,6 +532,22 @@ function Compare-UnpublishedArtifacts {
     return @(foreach ($u in @($Unpublished | Where-Object { $_ })) {
             if (-not $pub.ContainsKey("$($u.id)") -or $pub["$($u.id)"] -ne "$($u.modifiedon)") { $u }
         })
+}
+
+function Assert-SolutionImported {
+<# Throws unless the environment holds the solution at the ZIP's version. Used right after pac solution import. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$ZipPath, [Parameter(Mandatory)][string]$SolutionUniqueName)
+    $want = (Get-ZipSolutionInfo -ZipPath $ZipPath).Version
+    $row = @((Invoke-RestMethod -Method Get -Headers $Context.Headers -Uri "$($Context.Api)/solutions?`$select=version&`$filter=uniquename eq '$SolutionUniqueName'").value)
+    $have = if ($row.Count -gt 0) { "$($row[0].version)" } else { '(not installed)' }
+    if ($have -eq $want) { return }
+    $why = ''
+    try {
+        $h = @((Invoke-RestMethod -Method Get -Headers $Context.Headers -Uri "$($Context.Api)/msdyn_solutionhistories?`$select=msdyn_exceptionmessage&`$filter=msdyn_name eq '$SolutionUniqueName'&`$orderby=msdyn_starttime desc&`$top=1").value)
+        if ($h.Count -gt 0 -and $h[0].msdyn_exceptionmessage) { $why = " Dataverse: $($h[0].msdyn_exceptionmessage)" }
+    } catch { $why = '' }
+    throw "$SolutionUniqueName was NOT imported: pac solution import exited 0, but the environment has version $have, not $want. Nothing was published.$why Retry the same import when the cause is gone."
 }
 
 function Get-EntityPublishCollateral {
@@ -829,10 +846,14 @@ function Invoke-ScopedSolutionImport {
 
     & $PacExe solution import --environment $EnvironmentUrl --path $ZipPath @ImportArgs
     if ($LASTEXITCODE -ne 0) { throw "pac solution import failed ($LASTEXITCODE)." }
+    # Fresh token after pac (an import can outlast it). pac exits 0 when Dataverse refuses the import (2026-12-09: "another [EntityCustomization] running" refused two imports, and
+    # this script then reported one as imported and published). The solution at the ZIP's version is the proof; without it
+    # NOTHING was imported, so say that and stop before any publish.
+    if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
+    Assert-SolutionImported -Context $Context -ZipPath $ZipPath -SolutionUniqueName $SolutionUniqueName
     # From here the solution IS imported. Any failure must say so and give the -PublishOnly resume, or a caller reports "nothing
     # imported" and someone imports again (2026-12-06: a 401 on the first REST call after a 17-minute import reached the caller raw).
     try {
-        if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
         return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
             -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -AllowNothingToPublish
     } catch {

@@ -1,0 +1,1 @@
+Propose one related record for each design number listed in the Action fact action.designNumbers: purpose divisional, filing type XX-DES-DIV, related as divisional; gate Confirm (a person confirms first)

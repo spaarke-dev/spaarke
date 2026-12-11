@@ -1,0 +1,94 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marguerite Delacroix-Hume <marguerite@ashgrove-whitlow.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-07-24T15:04:00Z",
+    "subject": "FW: Notice of Registration - Serial 97/621,467",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nMarguerite Delacroix-Hume\nAshgrove Whitlow LLP\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: July 24, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Registration\nSerial Number: 97/621,467\nMark: WINDLEMERE\nRegistration Date: July 23, 2026\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: CVH-2789\n\nCertificate of Registration\n\nThe mark shown above is registered on the Principal Register under Registration No. 6,058,591 on July 23, 2026. The registration remains in force for ten years, subject to the filing of the required maintenance documents between the fifth and sixth year.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Registration",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 26,
+            "text": "Notice of Registration"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-07-23",
+      "span": {
+        "part": "email.body",
+        "start": 381,
+        "end": 394,
+        "text": "July 23, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-07-23",
+        "span": {
+          "part": "email.body",
+          "start": 594,
+          "end": 607,
+          "text": "July 23, 2026"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "WINDLEMERE",
+        "span": {
+          "part": "email.body",
+          "start": 351,
+          "end": 361,
+          "text": "WINDLEMERE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97621467",
+      "span": {
+        "part": "email.subject",
+        "start": 36,
+        "end": 46,
+        "text": "97/621,467"
+      },
+      "alternates": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "6058591",
+          "span": {
+            "part": "email.body",
+            "start": 581,
+            "end": 590,
+            "text": "6,058,591"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

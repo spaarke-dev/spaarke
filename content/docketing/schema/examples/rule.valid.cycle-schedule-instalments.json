@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-MAINTENANCE-TABLE",
+  "version": 1,
+  "title": "US utility patent maintenance fees as an instalment table",
+  "description": "Schema example only. Draft - not counsel-verified. The maintenance series of rule.valid.cycle-schedule.json written as an explicit instalment table (legacy G10): the first term from firstPeriod, then each later term's offset from the grant date (7.5 and 11.5 years), never from the previous term. Plans the same dates as the period form.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "effective": { "from": "2013-03-19" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "US.PAT.GRANTED",
+    "tests": [{ "attr": "asset.filingType.subtypeCode", "test": "in", "values": ["UTILITY"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-MAINTENANCE-TABLE",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.grant" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P3Y6M",
+    "instalments": [
+      { "term": 2, "offset": "P7Y6M" },
+      { "term": 3, "offset": "P11Y6M" }
+    ],
+    "until": { "kind": "count", "count": 3 },
+    "grace": { "period": "P6M", "asTier": true },
+    "windowOpenBefore": "P6M",
+    "endOfMonth": false,
+    "roll": { "mode": "forward", "calendar": "USPTO" },
+    "startStageCodes": ["GRANTED"],
+    "feeDependsOn": ["entitySize"],
+    "dueTaskType": "PAT.MAINT.FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "quick"
+  },
+  "sources": [
+    { "authorityCode": "35USC41", "part": "offset", "locator": "35 U.S.C. 41(b)" },
+    { "authorityCode": "37CFR1.362", "part": "extension", "locator": "37 CFR 1.362(d), (e)" }
+  ]
+}

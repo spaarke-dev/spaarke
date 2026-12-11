@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="203" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Migration tool: all jurisdictions and taxonomy mapping</title>
+    <phase>1 Phase 1 build - content, migration and release</phase>
+    <gate>U-14 scope for coverage targets</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Extends a tool with more than 6 steps and produces all draft legal content; migration and deletion-adjacent data handling (task-create Step 3.5.5).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Legal-content or migration judgment: a wrong reading of a deadline rule ships a wrong date, so the top tier is warranted (task-create Step 3.5.5b).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W04b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>005, 101, 102</deps>
+    <tags>migration, backend</tags>
+    <estimated-effort>12-16 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend the spike migration tool to the full FR-11 migration: every legacy jurisdiction; mapping the legacy subjects and codes onto the catalog taxonomy (Action and Task type codes); producing draft rule JSON per jurisdiction and area under `content/docketing/drafts/{JUR}/`; and a coverage report against the targets. Switch the tool onto the core's model and validator, and add the tool and its tests to `Spaarke.sln`.</prompt>
+  <role>SPAARKE platform developer. Expert in data migration tooling and legal rule taxonomies. Follow ADRs strictly.</role>
+  <goal>Drafts for all jurisdictions under `content/docketing/drafts/`, `content/docketing/migration/reports/coverage-full.json`, and the tool and its tests building in `Spaarke.sln`.</goal>
+
+  <context>
+    <background>FR-06, FR-11, FR-12. Design 12 and 12.1; review-legacy Q10. The 005 gap decisions and coverage targets drive the output. Contentious proceedings (55 rules) and domain names (59) are included or excluded per U-14.</background>
+    <relevant-files>
+      <file role="modify">src/server/tools/Spaarke.Rules.Migration/** (add Taxonomy/ and Emit/; reference Spaarke.Rules)</file>
+      <file role="modify">tests/unit/Spaarke.Rules.Migration.Tests/** and Spaarke.sln</file>
+      <file role="new">content/docketing/drafts/{JUR}/** (generated draft rule JSON per jurisdiction)</file>
+      <file role="new">content/docketing/migration/reports/coverage-full.json</file>
+      <file role="canonical-reference">The 004/005 assemblers and gap decisions; projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md Q10; design sections 12 and 12.1</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="005" status="pending">Gap decisions, coverage targets and regression.</dependency>
+      <dependency task="101" status="pending">Rule-body model.</dependency>
+      <dependency task="102" status="pending">Catalog and signal-map models.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 005">Scope: migration tool and pack migration (notes/migration-spike.md §16-§23). Add Spaarke.Rules.Migration and Spaarke.Rules.Migration.Tests to Spaarke.sln (the tool now references Spaarke.Rules, which affects build order). Use the EP/PCT scope counts 402/190 (active rules incl. shared), not the review&apos;s 367/187. Classify the look-back rules 1908-1915. Raise the parent-fact null-versus-unknown question with the IP contract owner. Draft rule 176 and point the regression report at the draft instead of DateChain. Schema gap decisions G1, G2, G9, G10, G11, R4, R5 are proposed, not accepted: apply the recommendation (keep schema v1) unless the owner overrides.</constraint>
+    <constraint source="task 111">Scope: deep analysis on migrated content. Rerun SpikeDraftsDeepAnalysisTests against the real catalog and signal map; SA223 (completion loops) and SA241 (unclosable groups) only mean something once real completion outcomes and Action scopes exist. Pin the result as a ratchet baseline.</constraint>
+    <constraint source="IP filing-type subtype decision">Scope: rules for trademark and design filing types (IP owner decision 2026-12-08, commit 23c4aa427a). The filing-type subtype is empty for trademark and design types, so a trademark or design rule never matches on subtype: broad rules match on route or kind. A migrated rule that would need a trademark or design subtype is reported as a gap, not given an invented subtype.</constraint>
+    <constraint source="IP task 016">Scope: IP filing-type codes. The reference list is IP scripts/seed-data/reference/sprk_ipfilingtype_ref.json (IP commit ce84261759, 47 codes, hyphen style e.g. US-PAT-UTIL, EP-PAT-EPCT, WO-PAT-PCT, XX-PAT-VAL; the hyphen code is the key, upper snake case applies only to stage, closed-reason and link-type codes). Use it as Analysis IpReferenceCodes (filing types) and map every migrated or authored filingType to one of these codes; XX-TM-REREG and XX-DES-REREG are valid nowhere until IP seeds HK/SG offices. Stage, closed-reason and link-type lists (incl. MADRID_BASIC, TM_TRANSFORM_SOURCE, TM_CONVERSION_SOURCE, REREG_SOURCE) come later from IP task 017.</constraint>
+    <constraint source="task 110">Scope: analysis of migrated drafts. Run Analysis/StructuralChecks (and the validator) over every migrated draft with the real catalog. tests/unit/Spaarke.Rules.Tests/Analysis/Structural/SpikeDraftsAnalysisTests.cs pins the single SA131 spike finding as a ratchet: update or remove the pin when the spike drafts are replaced.</constraint>
+    <constraint source="ADR-015">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1 (owner directive, spec A1).</constraint>
+    <constraint source="project">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed (design 12.1).</constraint>
+    <constraint source="project">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports enter the repo. Never open, read, list the contents of, or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project">Scope: all identifiers. Identity is by code, never by label: catalog codes, office document codes and form numbers (design 6.7).</constraint>
+    <constraint source="project">Scope: the migration tool. The `ForbiddenTables` guard and its tests stay; the tool never opens a table whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`.</constraint>
+    <constraint source="project">Scope: U-14 handling. Contentious proceedings (55 rules) and domain names (59) are included or excluded per U-14. Until the owner answers, emit them under `drafts/_deferred/` and exclude them from the coverage targets.</constraint>
+    <constraint source="project">Scope: every emitted draft. It passes the core validator and carries `assurance: "migrated-draft"` and `migratedFrom`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/discovery-2026-12-08.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/legacy-ip-rules-inventory.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Reference the core model and validator from the migration tool.</step>
+    <step order="2">Write `Taxonomy/` mapping legacy subjects and codes to catalog Action and Task type codes.</step>
+    <step order="3">Write `Emit/` producing drafts per jurisdiction and area under `content/docketing/drafts/{JUR}/`.</step>
+    <step order="4">Validate every draft with the core validator.</step>
+    <step order="5">Produce `coverage-full.json` against the 005 targets, stating the U-14 handling.</step>
+    <step order="6">Add the tool and tests to `Spaarke.sln` and build.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a legal rule's correct reading is unclear, record it as a gap decision for the owner and do not guess.</trigger>
+    <trigger>If a coverage target cannot be met, STOP and escalate rather than lowering it.</trigger>
+    <trigger>If a legacy table needed for the task is missing from the legacy-data folder, STOP and escalate.</trigger>
+    <trigger>If U-14 is unanswered at the end, report it in the coverage report and the task notes; do not block.</trigger>
+    <trigger>If any jurisdiction's coverage is below the 005 target, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 003 spike tool and the 004/005 assemblers.</existing>
+    <extension>This task extends the existing tool; a second tool would duplicate the readers and the ForbiddenTables guard.</extension>
+    <cost-of-doing-nothing>FR-11 is incomplete without it.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Migration/ (Taxonomy/, Emit/)</output>
+    <output type="test">tests/unit/Spaarke.Rules.Migration.Tests/</output>
+    <output type="content">content/docketing/drafts/{JUR}/**</output>
+    <output type="report">content/docketing/migration/reports/coverage-full.json</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every emitted draft validates with no errors (`Spaarke.Rules.Cli validate content/docketing/drafts`).</criterion>
+    <criterion testable="true">`coverage-full.json` covers every jurisdiction, with each bucket meeting its 005 target or flagged.</criterion>
+    <criterion testable="true">Every draft carries `assurance: "migrated-draft"` and `migratedFrom`.</criterion>
+    <criterion testable="true">Negative: the `ForbiddenTables` tests still pass and no raw legacy file or forbidden-prefix table is read or committed.</criterion>
+    <criterion testable="true">The tool and its tests are in `Spaarke.sln`, and the solution builds.</criterion>
+    <criterion testable="true">The U-14 handling is stated in the coverage report, with deferred items under `drafts/_deferred/`.</criterion>
+  </acceptance-criteria>
+
+  <notes>Raw legacy data stays at C:\code_files\spaarke-rules-legacy-data\legacy-json\ (outside the repo). The task 200 CLI is a dependency of acceptance item 1 only at verify time.
+  Done 2026-12-08: 2,589 of 3,415 rules converted (1,417 DeadlineFamily, 45 CycleSchedule, 16 FieldDerivation, 300 signal entries, 311 manual Actions), 19 U-14 deferred under drafts/_deferred/, 678 not converted with reasons, 0 invalid drafts (CLI validate --stage load: 0 errors); 005 Q10 buckets and EP/WO scope met; automatic-rule conversion 1,537/1,734 ESCALATED to the owner (notes/task-203-migration-full.md, Q-203-1). Layout deviation: drafts root is a content root (rules/{JUR}/{AREA}/). Wave 3b fixes R3b-12 and K3 done here. rework: none task 203</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -13,7 +13,7 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { CreateEventStep } from '../CreateEventStep';
 import type { ICreateEventFormState } from '../formTypes';
 import type { IDataService } from '../../../types/serviceInterfaces';
-import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../../LookupField/lookupFilters';
+import { ACTIVE_CONTACT_LOOKUP_FILTERS, PICKABLE_EVENT_TYPE_LOOKUP_FILTERS } from '../../LookupField/lookupFilters';
 import { createMockNavigationService } from '../../../__mocks__/mockNavigationService';
 
 jest.mock('../../../services/userLookup', () => ({
@@ -54,7 +54,7 @@ describe('CreateEventStep — side-pane lookups (with a navigationService)', () 
     expect(screen.queryByPlaceholderText('Search contacts...')).not.toBeInTheDocument();
   });
 
-  it('Event Type opens the sprk_eventtype_ref pane with no filter and writes the pick unchanged', async () => {
+  it('Event Type opens the sprk_eventtype_ref pane limited to hand-maintained types (no recent list) and writes the pick unchanged', async () => {
     const nav = createMockNavigationService();
     nav.openLookup.mockResolvedValue([{ id: PICKED_ID, name: 'Hearing', entityType: 'sprk_eventtype_ref' }]);
     const { lastValues } = renderStep(nav);
@@ -64,7 +64,15 @@ describe('CreateEventStep — side-pane lookups (with a navigationService)', () 
     await waitFor(() => expect(lastValues().eventTypeId).toBe(PICKED_ID));
     expect(lastValues().eventTypeName).toBe('Hearing');
     expect(nav.openLookup).toHaveBeenCalledTimes(1);
-    expect(nav.openLookup).toHaveBeenCalledWith({ entityType: 'sprk_eventtype_ref' });
+    // Rules engine Q-301-1: a rules catalog row (sprk_catalogkind set) is never offered; a blank kind (hand-maintained) is.
+    expect(nav.openLookup).toHaveBeenCalledWith({
+      entityType: 'sprk_eventtype_ref',
+      filters: [
+        { entityLogicalName: 'sprk_eventtype_ref', filterXml: '<filter><condition attribute="sprk_catalogkind" operator="null"/></filter>' },
+      ],
+      disableMru: true,
+    });
+    expect(nav.openLookup).toHaveBeenCalledWith(expect.objectContaining({ filters: PICKABLE_EVENT_TYPE_LOOKUP_FILTERS }));
   });
 
   it('Assigned To opens the contact pane limited to active contacts and writes the pick unchanged', async () => {

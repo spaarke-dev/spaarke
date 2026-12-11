@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0",
+  "parameterSetId": "US-DES",
+  "description": "Draft - not counsel-verified. Hague period for designations of the United States, read by rules/US/DES (task 208) through {op: plus, param: CODE}. The United States declared the 12-month refusal period of Rule 18(1)(b) of the Common Regulations under the Hague Agreement; the period runs from the publication of the international registration (Rule 18(1)(a)). The US became bound by the Geneva Act on 2015-05-13. Kept as a dated parameter so a changed declaration is a new value, not a rule edit. A shared Hague parameter set for every Contracting Party belongs to the WO pack (hand-off).",
+  "assurance": "authored-draft",
+  "sources": [
+    {
+      "authorityCode": "HAGUE-CR-R18",
+      "part": "offset",
+      "locator": "Common Regulations under the 1999 Act and the 1960 Act of the Hague Agreement, Rule 18(1)(a), (b)"
+    },
+    { "authorityCode": "MPEP-2920.05", "part": "general", "locator": "MPEP 2920.05" }
+  ],
+  "parameters": [
+    {
+      "code": "US.DES.HAGUE.REFUSAL_PERIOD",
+      "valueType": "period",
+      "description": "Period within which the USPTO notifies a refusal of the effects of an international registration designating the United States, from the publication of the international registration.",
+      "values": [{ "office": "US", "effectiveFrom": "2015-05-13", "value": "P1Y", "source": "HAGUE-CR-R18" }]
+    }
+  ]
+}

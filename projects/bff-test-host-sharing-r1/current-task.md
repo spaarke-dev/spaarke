@@ -23,9 +23,12 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution / active step (checkpoint 2026-12-10)
-Phase 0 ✅ (#4034). Task 010 ✅ — owner approved the pilot 2026-12-10 (notes/decisions.md); PR #4041 ready to merge (coordinator merges
-when green; only failure = known Dependencies audit #4006). OfficeVersionSaveCaptureHost moved to its own file for word-add-in-r1.
-Open: (1) tell word-add-in-r1 (local_62e28201-4f49-4c5e-91f9-82416244d8c4) when #4041 merges — they convert task 155 tests on top;
-(2) after #4041 merges: tasks 011–014 (Phase 1, per TASK-INDEX parallel groups), each own worktree+PR from master;
-(3) #3987 overlap: whichever lands second resolves. Task 060 not before 2026-12-16.
+## Parallel Execution / active step (checkpoint 2026-12-11, Phase 1 closed out)
+Phase 1 done: 010 #4041, 011 #4095, 012 #4094, 013 #4092, 014 #4093 merged 2026-12-10. Hosts 268 -> 37 (notes/phase-results.md).
+Task 019 (close-out): PR #4104 OPEN (host-budget rows, office-version-save cap 40 -> 16 min); marked ✅ in TASK-INDEX on that branch.
+  Waits for merge OK (owner or coordinator). Cap 16 min = ~2x the slowest of 3 samples (7.6 min).
+Next: Phase 2 Group D (020, 022, 023, 024, 025; dependency 019 merged), max 3 conversion agents at once, each in its own worktree
+off master; 021 after 020. Task 023 must reset the virtual EmailFiling property (#3987) on the base Office factories.
+Task 032 owns the OfficeAttachmentSaveNamingTests identity-route entry. Task 029 re-checks the nightly caps.
+Quality alert #4046 (nightly host-budget Pester test on Linux) is the daily triage task's — fix PR #4048; don't take it over.
+

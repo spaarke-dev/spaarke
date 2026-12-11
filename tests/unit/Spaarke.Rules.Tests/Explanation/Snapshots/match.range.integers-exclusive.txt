@@ -1,0 +1,1 @@
+asset.claimCount is more than 1 and less than 15

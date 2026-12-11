@@ -273,6 +273,11 @@
       "reason": "baseline 2026-12-09, converted in task 041"
     },
     {
+      "class": "Sprk.Bff.Api.Tests.DataMutation.ChildAccessPermission.ChildAccessPermissionReconcileTests",
+      "maxHosts": 2,
+      "reason": "Task155 partial keeps its own host per test (uac-r2 class, converted later with uac-r2); word-add-in-r1 task 155"
+    },
+    {
       "class": "Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.AssignedAccessWriterTriggerTests",
       "maxHosts": 23,
       "reason": "baseline 2026-12-09, converted in task 020"
@@ -343,164 +348,9 @@
       "reason": "baseline 2026-12-09, converted in task 034"
     },
     {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeAttachmentContentDuplicateTests",
-      "maxHosts": 14,
-      "reason": "baseline 2026-12-09, converted in task 010"
-    },
-    {
       "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeAttachmentSaveNamingTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeCollisionDocumentNarrowingTests",
-      "maxHosts": 8,
-      "reason": "baseline 2026-12-09, converted in task 013"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeContentDuplicateJobStatusTests",
-      "maxHosts": 24,
-      "reason": "baseline 2026-12-09, converted in task 010"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeCopyOfCanonicalOwnershipTests",
-      "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeCreateCollisionTests",
-      "maxHosts": 9,
-      "reason": "baseline 2026-12-09, converted in task 013"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddByDocumentTests",
-      "maxHosts": 9,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddCommunicationFilingTests",
-      "maxHosts": 7,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddContainerRefusalTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddNamedEmlTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddQueueOrderTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddReviewTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddSameNameTests",
-      "maxHosts": 7,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailAttachmentsAddUnfiledEmlTests",
-      "maxHosts": 8,
-      "reason": "baseline 2026-12-09, converted in task 011"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailDocumentCommunicationLinkTests",
-      "maxHosts": 33,
-      "reason": "baseline 2026-12-09, converted in task 010"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveAddsAttachmentsTests",
-      "maxHosts": 8,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveFailClosedTests",
-      "maxHosts": 12,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveFinalizationPendingTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveNotStoredTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailReSaveReadsNoBytesTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailSaveMessageKeyTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailSaveNamingTests",
-      "maxHosts": 7,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeEmailSentDateTests",
-      "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 012"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeImmutableSaveFileSafetyTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSaveAsNewDocumentLinkGraduateTests",
-      "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSaveConfirmsSuggestedFilingTests",
-      "maxHosts": 33,
-      "reason": "baseline 2026-12-09, converted in task 013"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSavePointerCheckTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeSaveSpineIdempotencyTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeTypedNameCollisionTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 013"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeVersionSaveAiRefreshPayloadTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeVersionSaveOneRowTests",
-      "maxHosts": 4,
-      "reason": "baseline 2026-12-09, converted in task 014"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.OfficeVersionSaveRevertTests",
-      "maxHosts": 9,
-      "reason": "baseline 2026-12-09, converted in task 010"
+      "reason": "task 014: save tests share one host; the identity-route test runs on DocumentIdentityTestWebAppFactory (no shared mode) until task 032, which lowers this to 1"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership.OfficeRecordOwnershipTests",
@@ -570,7 +420,7 @@
     {
       "class": "Sprk.Bff.Api.Tests.TestInfrastructure.OfficeVersionSaveFactoryTests",
       "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 014"
+      "reason": "keeps its own host (FR-05), task 014: A_derived_factory_marks_the_finalization_in_the_host_that_saved and A_stopped_derived_host_is_collected assert on the derived host itself"
     },
     {
       "class": "Sprk.Bff.Api.Tests.TestInfrastructure.TestHostReleaseTests",

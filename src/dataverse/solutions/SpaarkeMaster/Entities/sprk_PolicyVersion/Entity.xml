@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Entity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <Name LocalizedName="Policy Version" OriginalName="Policy Version">sprk_PolicyVersion</Name>
   <EntityInfo>
@@ -1374,6 +1374,11 @@
                   <label description="Threshold" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000022" IsHidden="0">
+                <labels>
+                  <label description="DocketingSettings" languagecode="1033" />
+                </labels>
+              </option>
               <option value="100000001" ExternalValue="" IsHidden="0">
                 <labels>
                   <label description="Switch" languagecode="1033" />
@@ -1384,74 +1389,74 @@
                   <label description="Existence" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000003" ExternalValue="" IsHidden="0">
+              <option value="100000003" IsHidden="0">
                 <labels>
                   <label description="ApprovedTimekeeper" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000004" ExternalValue="" IsHidden="0">
+              <option value="100000004" IsHidden="0">
                 <labels>
                   <label description="ApprovedRate" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000005" ExternalValue="" IsHidden="0">
+              <option value="100000005" IsHidden="0">
                 <labels>
                   <label description="TimeIncrement" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000006" ExternalValue="" IsHidden="0">
+              <option value="100000006" IsHidden="0">
                 <labels>
                   <label description="DailyHoursCap" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000007" ExternalValue="" IsHidden="0">
+              <option value="100000007" IsHidden="0">
                 <labels>
                   <label description="NonBillableActivity" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000008" ExternalValue="" IsHidden="0">
+              <option value="100000008" IsHidden="0">
                 <labels>
                   <label description="ExpenseRule" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000009" ExternalValue="" IsHidden="0">
+              <option value="100000009" IsHidden="0">
                 <labels>
                   <label description="InvoiceAge" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000010" ExternalValue="" IsHidden="0">
+              <option value="100000010" IsHidden="0">
                 <labels>
                   <label description="CoreRecordWindow" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000011" ExternalValue="" IsHidden="0">
+              <option value="100000011" IsHidden="0">
                 <labels>
                   <label description="Duplicate" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000012" ExternalValue="" IsHidden="0">
+              <option value="100000012" IsHidden="0">
                 <labels>
                   <label description="RequiredData" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000013" ExternalValue="" IsHidden="0">
+              <option value="100000013" IsHidden="0">
                 <labels>
                   <label description="AiObservation" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000014" ExternalValue="" IsHidden="0">
-                <labels>
-                  <label description="SubmissionIntegrity" languagecode="1033" />
-                </labels>
-              </option>
-              <option value="100000015" ExternalValue="" IsHidden="0">
+              <option value="100000015" IsHidden="0">
                 <labels>
                   <label description="AddedFee" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000016" ExternalValue="" IsHidden="0">
+              <option value="100000016" IsHidden="0">
                 <labels>
                   <label description="Discount" languagecode="1033" />
+                </labels>
+              </option>
+              <option value="100000014" IsHidden="0">
+                <labels>
+                  <label description="SubmissionIntegrity" languagecode="1033" />
                 </labels>
               </option>
             </options>

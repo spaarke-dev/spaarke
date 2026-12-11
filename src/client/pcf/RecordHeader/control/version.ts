@@ -266,6 +266,9 @@
  *   DISPLAY-NAME group header are dropped for good - "not critical, cleaner
  *   without it". Do not add them back.
  *
+ * 1.1.17 (2026-12-10) - rebuild for the D-046 color-scheme deploy (spaarke-mda-darkmode-theme-r3), no change to
+ *   this control's behaviour: picks up the shared-library changes since 1.1.16 (@spaarke/ui-components).
+ *
  * 1.1.16 (2026-12-05) - rebuild for SpaarkeMaster 1.3.6.0, no change to this control's behaviour: picks up
  *   the shared-library changes since 1.1.15 (@spaarke/ui-components).
  *
@@ -282,4 +285,4 @@
  *   date; plain text and malformed JSON still show as text. `AiSummaryPopover` gained an optional
  *   `generatedAt` and shows it as a small "Generated <date>" caption.
  */
-export const CONTROL_VERSION = '1.1.16';
+export const CONTROL_VERSION = '1.1.17';

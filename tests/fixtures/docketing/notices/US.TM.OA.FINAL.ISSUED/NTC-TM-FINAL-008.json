@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-FINAL-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-final-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/646,031\nMark: WINDLEMERE\nIssue Date: 02/05/2026\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: MRB-8940\n\nThe examiner is not persuaded by the applicant's earlier arguments and makes the refusal final: the identification of goods is indefinite. The applicant can ask for reconsideration or appeal within THREE MONTHS of 02/05/2026.\n\nGoods and services: Class 3: non-medicated skin care preparations.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.FINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-02-05",
+      "span": {
+        "part": "document",
+        "start": 122,
+        "end": 132,
+        "text": "02/05/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 404,
+          "end": 416,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "IDENTIFICATION_INDEFINITE"
+        ],
+        "span": {
+          "part": "document",
+          "start": 302,
+          "end": 343,
+          "text": "the identification of goods is indefinite"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "WINDLEMERE",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 109,
+          "text": "WINDLEMERE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97646031",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/646,031"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

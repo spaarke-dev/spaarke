@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-susp-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nSuspension Notice\nSerial Number: 97 / 510,436\nMark: BRAMBLEFORD\nIssue Date: 09/25/2026\nApp1icant: Quillon Drift Analytics Inc.\nAttorney Docl<et No.: MRB-2311\n\nExamination is suspended because of an earlier-filed pending application that may bar registration. The applicant need not respond now. Status will be reviewed every 6 months.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Suspension Notice",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 59,
+            "text": "Suspension Notice"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-09-25",
+      "span": {
+        "part": "document",
+        "start": 118,
+        "end": 128,
+        "text": "09/25/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "EARLIER_FILED_APPLICATION",
+        "span": {
+          "part": "document",
+          "start": 237,
+          "end": 299,
+          "text": "an earlier-filed pending application that may bar registration"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 367,
+          "end": 375,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "BRAMBLEFORD",
+        "span": {
+          "part": "document",
+          "start": 94,
+          "end": 105,
+          "text": "BRAMBLEFORD"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97510436",
+      "span": {
+        "part": "document",
+        "start": 75,
+        "end": 87,
+        "text": "97 / 510,436"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

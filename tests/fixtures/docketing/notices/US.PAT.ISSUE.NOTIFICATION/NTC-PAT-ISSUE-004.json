@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-issue-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nIssue Notification\nMail Date: 07/24/2026\nApplication No.: 18 / 785,490\nExaminer: Philippa Strand-Keogh    Art Unit: 2817\nApp1icant: Quillon Drift Analytics Inc.\nAttorney Docl<et No.: QDA-9702\n\nThis application is scheduled to issue on 08/18/2026 with patent number US 11,924,477 B2. Corrections to tl1e data on the issue sheet must be requested before the issue date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Issue Notification",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 60,
+            "text": "Issue Notification"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-24",
+      "span": {
+        "part": "document",
+        "start": 72,
+        "end": 82,
+        "text": "07/24/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-08-18",
+        "span": {
+          "part": "document",
+          "start": 277,
+          "end": 287,
+          "text": "08/18/2026"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18785490",
+      "span": {
+        "part": "document",
+        "start": 100,
+        "end": 112,
+        "text": "18 / 785,490"
+      },
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11924477",
+          "span": {
+            "part": "document",
+            "start": 307,
+            "end": 323,
+            "text": "US 11,924,477 B2"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

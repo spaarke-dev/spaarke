@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "XX-TEST-LOOP-CREATE-EVENT",
+  "version": 1,
+  "title": "Loop fixture: a rule that records its own trigger as a system Action",
+  "description": "Test fixture (task 108, for task 111). SYNTHETIC - not legal content. MUST be reported as a cycle: the CreateEvent outcome records XX.LOOP.EVENT.RECORDED, the Action that triggers the rule, so every evaluation plans the next one at once.",
+  "ruleType": "Watch",
+  "assurance": "authored-draft",
+  "effective": { "from": "2000-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["ANY"], "ipTypes": ["TRADEMARK"] },
+  "match": { "trigger": "XX.LOOP.EVENT.RECORDED", "tests": [] },
+  "hitPolicy": "Unique",
+  "slot": "XX-TEST-LOOP-CREATE-EVENT",
+  "watch": {
+    "taskType": "XX.LOOP.WINDOW",
+    "class": "Optional",
+    "gate": "Auto",
+    "closeMode": "quick",
+    "formula": [
+      { "op": "anchor", "kind": "actionBaseDate" },
+      { "op": "plus", "period": "P1M" },
+      { "op": "roll", "mode": "none" }
+    ],
+    "confirmingActions": ["XX.LOOP.WINDOW.LAPSED"]
+  },
+  "outcomes": [
+    { "type": "CreateEvent", "gate": "Auto", "eventKind": "SystemAction", "actionTypeCode": "XX.LOOP.EVENT.RECORDED" }
+  ],
+  "sources": [{ "authorityCode": "SYNTHETIC", "part": "general", "locator": "Test fixture; no authority" }]
+}
