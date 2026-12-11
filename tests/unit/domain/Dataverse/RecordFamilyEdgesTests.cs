@@ -168,9 +168,7 @@ public class RecordFamilyEdgesTests
     /// <summary>spaarke-ip-module-r1 task 030 (DEF-7): the IP tables live in spaarkedev1 but reach SpaarkeMaster only with task 046.</summary>
     private static readonly HashSet<string> AwaitingSpaarkeMaster = new(StringComparer.OrdinalIgnoreCase)
     {
-        "sprk_ipfamily", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink",
-        // task 050: the class and design item tables (live in spaarkedev1; task 046 ships them to SpaarkeMaster).
-        "sprk_ipdesignitem", "sprk_iptrademarkclass",
+        // Task 046 shipped the family, right, link, inventor link, ownership, class and design item tables (their entries are gone).
         // task 060: the renewal table (created in spaarkedev1 at the owner's go; task 067 ships it to SpaarkeMaster).
         "sprk_iprenewal",
     };
@@ -227,8 +225,7 @@ public class RecordFamilyEdgesTests
     internal static readonly System.Collections.Generic.IReadOnlyDictionary<string, string> PendingSourceSync =
         new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["sprk_decisionrecord.sprk_regardingipfamily"] =
-                "column live in DEV 2026-12-09 via Set-IpRegardingSchema.ps1; unpacked source sync is task 046 (DEF-13); remove this entry there",
+            // Empty: task 046 synced sprk_decisionrecord.sprk_regardingipfamily into the source (2026-12-11).
         };
 
     private static readonly string[] LedgerTables = ["sprk_decisionrecord", "sprk_signal"];
@@ -264,12 +261,14 @@ public class RecordFamilyEdgesTests
             ["sprk_decisionrecord"] = edges.Select(e => e.LookupColumn).ToHashSet(),
         };
         var none = new System.Collections.Generic.Dictionary<string, string>();
+        // A pending entry as the guard saw one before task 046 (the live list is empty now).
+        var pending = new System.Collections.Generic.Dictionary<string, string> { ["sprk_decisionrecord.sprk_regardingipfamily"] = "fixture" };
 
         // Must fire: undeclared and not pending; pending but now declared (stale).
         SourceSyncProblems(edges, withoutIp, none).Should().ContainSingle(p => p.Contains("sprk_regardingipfamily") && p.Contains("not in"));
-        SourceSyncProblems(edges, withIp, PendingSourceSync).Should().ContainSingle(p => p.StartsWith("STALE"));
+        SourceSyncProblems(edges, withIp, pending).Should().ContainSingle(p => p.StartsWith("STALE"));
         // Must not fire: pending and undeclared; declared and not pending.
-        SourceSyncProblems(edges, withoutIp, PendingSourceSync).Should().BeEmpty();
+        SourceSyncProblems(edges, withoutIp, pending).Should().BeEmpty();
         SourceSyncProblems(edges, withIp, none).Should().BeEmpty();
     }
 
