@@ -111,6 +111,33 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
     }
 
     /// <summary>
+    /// Fix round 1 (item 1): the canonical row's drive is used only when its pointer verifies (the version save's round-72 check):
+    /// the item was uploaded by the row's creator, and the row belongs to the secure record that claims the drive.
+    /// </summary>
+    [Theory]
+    [InlineData("the item was uploaded by someone else")]
+    [InlineData("the row does not belong to the secure record")]
+    public async Task ASecureCanonical_WhosePointerDoesNotVerify_IsRefusedOffice014_NothingWritten(string why)
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        if (why == "the item was uploaded by someone else")
+        {
+            world.UnverifiedPointerItems.Add(canonicalItemId);
+        }
+        else
+        {
+            world.SecureContainerRowsBelongToTheirRecord = false;
+        }
+
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBePlacementRefusalAsync(world, refused, canonicalId);
+    }
+
+    /// <summary>
     /// The third case (a communication C whose secure container is not the canonical's). Not reachable through the route: copies are
     /// Document saves, which resolve no communication (<c>OfficeDocumentPersistence.ResolveEmailCommunicationAsync</c>). The
     /// comparison the placement refuses on is pinned here; the refusal it leads to is the one the two cases above assert.

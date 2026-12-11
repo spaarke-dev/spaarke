@@ -2554,8 +2554,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         => IsSameContainer(await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken), driveId);
 
     /// <summary>
-    /// Task 162: the canonical row's own drive when a secure record claims it; <see langword="null"/> for no row, no drive, no
-    /// secure claimant, or a fault (never thrown: the callers refuse).
+    /// Task 162: the canonical row's own drive when a secure record claims it AND the row's pointer is one it may use (the version
+    /// save's round-72 check, <see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync(Guid, string?, string?, CancellationToken)"/>,
+    /// over the row's own drive and item); <see langword="null"/> for no row, no drive, no secure claimant, a pointer that is not
+    /// allowed, or a fault (never thrown: the callers refuse).
     /// </summary>
     private async Task<string?> CanonicalsSecureContainerOrNullAsync(Guid canonicalId, CancellationToken cancellationToken)
     {
@@ -2569,7 +2571,23 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             }
 
             var claimant = await _containerResolver.ResolveOwningRecordAsync(drive, cancellationToken);
-            return claimant is null ? null : drive;
+            if (claimant is null)
+            {
+                return null;
+            }
+
+            // Fix round 1 (item 1): a row's drive is trusted only when its pointer verifies, as a version save's target is
+            // (ResolveVersionTargetAsync): a re-pointed canonical row must not choose where a secure copy is stored.
+            if (!await _containerResolver.IsDocumentPointerContainerAllowedAsync(
+                    canonicalId, drive, canonicalRow!.ItemId, cancellationToken))
+            {
+                _logger.LogWarning(
+                    "Office save: the storage pointer of canonical document {CanonicalId} could not be verified; its container is "
+                    + "not used.", canonicalId);
+                return null;
+            }
+
+            return drive;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -1441,6 +1441,13 @@ public sealed class OfficeVersionSaveWorld
     /// </summary>
     public bool AnswersSecureContainerClaimants { get; set; }
 
+    /// <summary>
+    /// Task 162 fix round 1 (item 1): under <see cref="AnswersSecureContainerClaimants"/>, a document row stored in a
+    /// <see cref="SecureRecords"/> container reads with that record's link column set (it belongs to the record), so the
+    /// document-pointer check's container half holds. On by default; a test turns it off for a row that does not belong.
+    /// </summary>
+    public bool SecureContainerRowsBelongToTheirRecord { get; set; } = true;
+
     /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
     public List<string> CanonicalHashQueries { get; } = new();
 
@@ -1728,6 +1735,16 @@ public sealed class OfficeVersionSaveWorld
                     // Task 155e (F3): the rest of the row's filing as its create wrote it: an attachments add copies it.
                     foreach (var (column, record) in row.OtherFilingLinks)
                         document[column] = record;
+                    // Task 162 fix round 1 (item 1): a row stored in a secure record's claimed container belongs to that record
+                    // (its own link column), as a row the BFF placed there does, so the pointer check's container half holds.
+                    if (AnswersSecureContainerClaimants && SecureContainerRowsBelongToTheirRecord && row.DriveId is { } rowDrive)
+                    {
+                        foreach (var ((secureEntity, secureId), secureContainer) in SecureRecords)
+                        {
+                            if (string.Equals(secureContainer, rowDrive, StringComparison.Ordinal) && !document.Contains(secureEntity))
+                                document[secureEntity] = new Microsoft.Xrm.Sdk.EntityReference(secureEntity, secureId);
+                        }
+                    }
                     if (row.OwningTeamId is { } owningTeamId)
                         document["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("team", owningTeamId);
                     if (row.AccessPermission is { } accessPermission)
