@@ -41,7 +41,10 @@ public abstract record EngineRunConfirmationResult
     /// <param name="RightId">The right the intent regards.</param>
     /// <param name="FamilyId">The right's family.</param>
     /// <param name="IntentId">The open intent.</param>
-    public sealed record Known(Guid RunId, Guid ActionEventId, Guid RightId, Guid FamilyId, Guid IntentId) : EngineRunConfirmationResult;
+    /// <param name="WizardAction">The family wizard action code the intent proposes (e.g. <c>pct-national-phase</c>), derived by the engine
+    /// from the intent itself, never from the request; the binding compares it with the request's action (uac-r2 b2a pass 2, F4).</param>
+    public sealed record Known(Guid RunId, Guid ActionEventId, Guid RightId, Guid FamilyId, Guid IntentId, string WizardAction)
+        : EngineRunConfirmationResult;
 
     private sealed record NotKnownResult : EngineRunConfirmationResult;
 }

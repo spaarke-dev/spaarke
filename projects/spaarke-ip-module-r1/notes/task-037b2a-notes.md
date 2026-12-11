@@ -69,7 +69,7 @@ K3 is not touched: b2a writes nothing and never calls `UpdateProgressAsync`.
 
 ## Open questions
 
-- **Engine action-event comparison (F4).** The wizard request carries no action-event id, so `BindRunAsync` cannot compare `Known.ActionEventId` with anything. b2a compares the run, family, intent and now the basis right (`Known.RightId == subject.BasisRightId`). The `IEngineRunConfirmation` signature is unchanged. Adding an action-event id to the request (or to the subject) is a contract change for the coordinator to decide.
+- **Engine action binding (F4, pass 2, settled).** The wizard request carries no action-event id, so `Known.ActionEventId` is not compared. Instead `EngineRunConfirmationResult.Known` gained `WizardAction`: the wizard action code the intent proposes, derived by the engine from the intent, never from the request. `BindRunAsync` compares it with `request.Action` (ordinal); a mismatch is the generic refusal, so a first bind with no run row binds the action too. The `VerifyAsync` signature is unchanged. The rules engine's implementation (406) must fill `WizardAction`.
 - Contact approvers and Create privileges: settled by uac-r2's b2a rulings (K5, below).
 
 ## Pass-1 fix round (uac-r2 b2a verdict FIX)

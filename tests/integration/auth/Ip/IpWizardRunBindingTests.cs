@@ -190,7 +190,7 @@ public sealed class IpWizardRunBindingTests
         "a tampered token", "an expired token", "another family's token", "another basis right's token", "another action's token",
         "inputs drift", "a raw GUID with no token and no engine intent", "a token and an engine run", "an unknown engine run",
         "another intent on the same run", "a decided intent", "an engine run with no intent", "a run row bound to another family",
-        "a token protected under another purpose", "an engine run for another basis right",
+        "a token protected under another purpose", "an engine run for another basis right", "an engine run whose intent proposes another action",
     };
 
     private IpWizardBindRequest RunCase(string because)
@@ -224,6 +224,9 @@ public sealed class IpWizardRunBindingTests
                 return ByToken(System.Buffers.Text.Base64Url.EncodeToString(other.Protect(payload, _time.GetUtcNow().AddMinutes(5))));
             case "an engine run for another basis right":
                 _engine.RightId = Guid.NewGuid();
+                return ByEngine(EngineRun, OpenIntent);
+            case "an engine run whose intent proposes another action":
+                _engine.WizardAction = "divisional";
                 return ByEngine(EngineRun, OpenIntent);
             default: throw new ArgumentOutOfRangeException(nameof(because));
         }
@@ -439,11 +442,14 @@ public sealed class IpWizardRunBindingTests
         /// <summary>The basis right the engine's run is about (another one: uac-r2 b2a review F4).</summary>
         public Guid RightId { get; set; } = BasisId;
 
+        /// <summary>The wizard action the intent proposes (another one: uac-r2 b2a pass 2, F4).</summary>
+        public string WizardAction { get; set; } = Action;
+
         public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
         {
             Asked.Add((runId, familyId, intentId));
             return Task.FromResult(runId == EngineRun && familyId == FamilyId && intentId == OpenIntent
-                ? new EngineRunConfirmationResult.Known(runId, Guid.NewGuid(), RightId, familyId, intentId)
+                ? new EngineRunConfirmationResult.Known(runId, Guid.NewGuid(), RightId, familyId, intentId, WizardAction)
                 : EngineRunConfirmationResult.NotKnown);
         }
     }

@@ -57,8 +57,8 @@ internal sealed record IpWizardBindResult(bool Bindable, Guid RunId, bool RunRow
 /// <remarks>
 /// <para><b>Order.</b> (1) The caller gate (<see cref="IpWizardCallerGate"/>), fresh, for whoever calls, BEFORE anything is unprotected or
 /// looked up; a gate failure is answered as the gate's (stage <see cref="IpWizardBindStage.Gate"/>) even with a valid token. (2) The handle:
-/// an engine run id with its intent goes to <see cref="IEngineRunConfirmation.VerifyAsync"/> (Known for this run, family, intent and
-/// basis right, or refused; uac-r2 b2a review F4); otherwise the run token is unprotected (<see cref="IpWizardRunTokenProtector.TryRead"/>: tampered, expired, other version or
+/// an engine run id with its intent goes to <see cref="IEngineRunConfirmation.VerifyAsync"/> (Known for this run, family, intent, basis
+/// right and wizard action, or refused; uac-r2 b2a review F4); otherwise the run token is unprotected (<see cref="IpWizardRunTokenProtector.TryRead"/>: tampered, expired, other version or
 /// purpose refuse) and its family, basis right, action and inputs hash must equal the server's own; a request with neither (a raw GUID), or
 /// with both, refuses. (3) Only then, with a verified id, the run row is looked up as the application (<see cref="IpWizardRunWriter.FindAsync"/>);
 /// a row bound to another family, basis, action or inputs refuses (<see cref="IpWizardRunWriter.Matches"/>); never the person.</para>
@@ -133,11 +133,12 @@ internal sealed class IpWizardRunBinding
             if (request.EngineRunId is not { } engineRun || engineRun == Guid.Empty || request.EngineIntentId is not { } intent || intent == Guid.Empty)
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_handle_incomplete");
             var answer = await _engine.VerifyAsync(engineRun, subject.FamilyId, intent, ct).ConfigureAwait(false);
-            // F4 (uac-r2 b2a review): the engine's run must be about THIS basis right too, not only this family and intent. The wizard
-            // request carries no action-event id, so the engine's ActionEventId has nothing to be compared with here (see the task notes).
+            // F4 (uac-r2 b2a review): the engine's run must be about THIS basis right and THIS wizard action too, not only this family and
+            // intent; the action is the one the intent proposes (the engine's answer), so a first bind with no run row still binds the
+            // action. The wizard request carries no action-event id, so the engine's ActionEventId has nothing to be compared with here.
             if (answer is not EngineRunConfirmationResult.Known known
                 || known.RunId != engineRun || known.FamilyId != subject.FamilyId || known.IntentId != intent
-                || known.RightId != subject.BasisRightId)
+                || known.RightId != subject.BasisRightId || !string.Equals(known.WizardAction, request.Action, StringComparison.Ordinal))
             {
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_run_not_known");
             }
