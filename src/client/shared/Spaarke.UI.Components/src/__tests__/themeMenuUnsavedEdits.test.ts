@@ -140,3 +140,62 @@ describe('sprk_ThemeMenu.js: a theme switch asks before it reloads a form with u
     expect(window.localStorage.getItem('spaarke-theme')).toBe('dark');
   });
 });
+
+describe('sprk_ThemeMenu.js init: a theme changed elsewhere never reloads over unsaved edits', () => {
+  let log: jest.SpyInstance;
+
+  beforeAll(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    injectThemeMenu();
+  });
+
+  beforeEach(() => {
+    log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined); // jsdom reports the navigation attempt here
+    window.localStorage.clear();
+    window.localStorage.setItem('spaarke-theme', 'dark'); // another tab switched to Dark
+    window.history.replaceState({}, '', RECORD_LIGHT);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    delete win.Xrm;
+    window.localStorage.clear();
+    window.history.replaceState({}, '', '/');
+  });
+
+  const logged = (text: string) => log.mock.calls.some(c => String(c[0]).includes(text));
+
+  it('a dirty form: the reload is deferred (no redirect)', () => {
+    win.Xrm = { Page: { data: { getIsDirty: () => true } } };
+
+    win.Spaarke.Theme.init();
+
+    expect(logged('Theme reload deferred')).toBe(true);
+    expect(logged('Auto-redirecting')).toBe(false);
+  });
+
+  it('a clean form: reloads into the stored theme', () => {
+    win.Xrm = { Page: { data: { getIsDirty: () => false } } };
+
+    win.Spaarke.Theme.init();
+
+    expect(logged('Auto-redirecting to dark mode')).toBe(true);
+  });
+
+  it('no form on the page (a grid): reloads, and a throwing getIsDirty does not block it', () => {
+    win.Xrm = {
+      Page: {
+        data: {
+          getIsDirty: () => {
+            throw new Error('no form');
+          },
+        },
+      },
+    };
+
+    win.Spaarke.Theme.init();
+
+    expect(logged('Auto-redirecting to dark mode')).toBe(true);
+  });
+});

@@ -413,6 +413,24 @@ Spaarke.Theme = Spaarke.Theme || {};
      * The stored theme: 'dark' only when 'dark' is stored; anything else, or blocked storage, is 'light' (NFR-03).
      * @returns {string} 'light' or 'dark'
      */
+    /**
+     * True when the page's record form has unsaved edits. init() runs from the ribbon enable rule with no form context,
+     * so it asks the page's Xrm.Page (the top window's first: the reload replaces the top page). Never throws; false when
+     * there is no form or no way to tell.
+     */
+    function pageFormIsDirty() {
+        var hosts = [];
+        try { if (window.top && window.top.Xrm) hosts.push(window.top.Xrm); } catch (e) { /* cross-origin top */ }
+        if (window.Xrm) hosts.push(window.Xrm);
+        for (var i = 0; i < hosts.length; i++) {
+            try {
+                var page = hosts[i].Page;
+                if (page && page.data && typeof page.data.getIsDirty === 'function' && page.data.getIsDirty()) return true;
+            } catch (e) { /* no form on this page */ }
+        }
+        return false;
+    }
+
     function getStoredTheme() {
         try {
             return localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';
@@ -448,6 +466,12 @@ Spaarke.Theme = Spaarke.Theme || {};
         console.log('[Spaarke.Theme] Init - stored theme:', storedTheme, 'hasDarkFlag:', hasDarkFlag);
 
         if (newUrl !== null) {
+            // The theme changed elsewhere (another tab, or before a save): never reload over unsaved edits. The enable
+            // rule runs again on the next command-bar refresh (after a save), and the reload happens then.
+            if (pageFormIsDirty()) {
+                console.log('[Spaarke.Theme] Theme reload deferred: the form has unsaved edits');
+                return;
+            }
             console.log(
                 storedTheme === 'dark'
                     ? '[Spaarke.Theme] Auto-redirecting to dark mode:'
