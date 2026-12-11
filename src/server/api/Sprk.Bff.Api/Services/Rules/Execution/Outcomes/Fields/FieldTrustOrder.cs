@@ -106,7 +106,8 @@ internal sealed class TrustOrderManualValueGuard : IEngineManualValueGuard
     public Task<EngineFieldDecision> DecideAsync(EngineFieldWrite write, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(write);
-        if (FieldAllowList.Find(write.Column) is not { Target: FieldTarget.EngineEvent } field)
+        // The engine's write lookup (task 413a-1): the rule-nameable fields and the engine-only working due date.
+        if (FieldAllowList.FindForWrite(write.Column) is not { Target: FieldTarget.EngineEvent } field)
             return Task.FromResult(EngineFieldDecision.Hold(FailClosedManualValueGuard.ProvenanceUnknownCode));
 
         // An unchanged value is no change: nothing is overwritten (the writer keeps its provenance as it is).

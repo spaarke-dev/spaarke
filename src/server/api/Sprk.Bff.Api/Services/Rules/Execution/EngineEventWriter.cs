@@ -74,10 +74,17 @@ internal sealed record EngineEventStamp(string RuleKey, string RuleVersion, stri
 }
 
 /// <summary>
+/// The value a caller expects a field to hold when its write is applied (<see cref="EngineEventUpdate.ExpectedCurrent"/>):
+/// <paramref name="Value"/> is the date, or <see langword="null"/> when the field is expected to be empty.
+/// </summary>
+internal sealed record ExpectedFieldValue(DateOnly? Value);
+
+/// <summary>
 /// One engine update of an existing event. Its field members ARE the <c>sprk_event</c> part of the <c>UpdateField</c> allow-list (task 404,
 /// as task 305 handed off: here, never in a second writer): <see cref="FinalDueDate"/> (Path A) and <see cref="BaseDate"/>
-/// (<c>notes/block-id-and-field-writes.md</c> section 4.1, the "yes" rows). No other non-stamp column can be named, so a field not on the
-/// list cannot reach the write. <c>Outcomes/Fields/FieldAllowList</c> maps a field path onto these members.
+/// (<c>notes/block-id-and-field-writes.md</c> section 4.1, the "yes" rows), and the engine-only <see cref="DueDate"/> (task 413a-1, which no
+/// rule can name). No other non-stamp column can be named, so a field not on the list cannot reach the write.
+/// <c>Outcomes/Fields/FieldAllowList</c> maps a field path onto these members (<c>FindForWrite</c>).
 /// </summary>
 internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 {
@@ -86,6 +93,24 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 
     /// <summary>The base date (Date Only; anchor-date recalculation, task 413). Null: not changed.</summary>
     public DateOnly? BaseDate { get; init; }
+
+    /// <summary>
+    /// The working due date <c>sprk_duedate</c> (Date Only; recalculation, task 413a-1, design escalation D1(a)). Null: not changed. Its one
+    /// update owner is <see cref="EventStateColumns"/> (#3933): the writer builds the column, with its reschedule stamp, through
+    /// <see cref="EventStateColumns.AddDueDate"/> and translates that Web API payload into SDK values. Engine-only: no rule can name it
+    /// (<c>FieldAllowList.Find</c> does not return it). Ladder Human &gt; Engine &gt; Default.
+    /// </summary>
+    public DateOnly? DueDate { get; init; }
+
+    /// <summary>
+    /// Any route but <see cref="EngineRunKind.HeldChangeAccept"/> (refused there, <see cref="EngineEventWriter.ExpectedOnAcceptCode"/>: an
+    /// acceptance has <see cref="RaisedOver"/>): the value the caller expects every field it names to hold (task 413a-1, design escalation
+    /// point 3: recalculation's apply expects the before-value, its rollback the after-value). <see langword="null"/>: no expectation. A field
+    /// holding neither the expected value nor already the proposal (a repeat) has changed since the caller read it: it is HELD
+    /// (<see cref="EngineEventWriter.ChangedSinceCode"/>), never written, so the caller's hold path (the K3 secure check, a held change) applies;
+    /// checked in the same read the conditional update is bound to.
+    /// </summary>
+    public ExpectedFieldValue? ExpectedCurrent { get; init; }
 
     /// <summary>
     /// The person (system user id) accepting a held change. Required when the route is <see cref="EngineRunKind.HeldChangeAccept"/>, and
@@ -108,6 +133,8 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
             yield return (EngineEventColumns.FinalDueDate, finalDue);
         if (BaseDate is { } baseDate)
             yield return (EngineEventColumns.BaseDate, baseDate);
+        if (DueDate is { } dueDate)
+            yield return (EventStateColumns.DueDate, dueDate);
     }
 }
 
@@ -168,9 +195,12 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// (<see cref="EngineEventColumns.IsEngineStamped"/>), else <see cref="NotEngineEventCode"/>: the final due date of a person's Task is never
 /// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (6) on an
 /// acceptance, each field still holds the value its held change was raised over (<see cref="EngineEventUpdate.RaisedOver"/>), else refused
-/// stale (task 404); then the manual-value guard decides each field (a hold is reported, never overwritten); (7) one conditional update of the
+/// stale (task 404); on any other route, a field that no longer holds the caller's expected value (<see cref="EngineEventUpdate.ExpectedCurrent"/>)
+/// is held <see cref="ChangedSinceCode"/> (task 413a-1); then the manual-value guard decides each field (a hold is reported, never
+/// overwritten); (7) one conditional update of the
 /// stamps (an acceptance stamps only its run id), the admitted
-/// fields and their provenance (<c>sprk_fieldprovenance</c>, task 404: only for a value that changes), applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
+/// fields (the working due date, task 413a-1, only when it changes, with its reschedule stamp through <see cref="EventStateColumns.AddDueDate"/>)
+/// and their provenance (<c>sprk_fieldprovenance</c>, task 404: only for a value that changes), applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
 /// never overwritten, and a row deleted in between (Dataverse <c>0x80040217</c>) is <see cref="EngineEventWriteOutcome.NotFound"/> (task 404).</para>
 /// <para><b>Creates.</b> The engine create (task 403) takes its stamp columns from <see cref="CreateStampColumns"/>, so the create and the
 /// update stamp one way. <b>DI.</b> Not registered by task 305 (it owns no <c>RulesModule</c> area); the executor area registers it with
@@ -191,6 +221,15 @@ internal sealed class EngineEventWriter
     internal const string RowChangedCode = "engine_write.row_changed";
     internal const string InvalidEventCode = "engine_write.invalid_event";
     internal const string AcceptWithoutPersonCode = "engine_write.accept_without_person";
+
+    /// <summary>
+    /// Task 413a-1: a field no longer holds the value the caller expected (<see cref="EngineEventUpdate.ExpectedCurrent"/>): it changed since the
+    /// caller read it, so the field is held, not written.
+    /// </summary>
+    internal const string ChangedSinceCode = "engine_write.changed_since";
+
+    /// <summary>Task 413a-1: an acceptance named an expected value; it has its raised-over value instead. Refused, nothing written.</summary>
+    internal const string ExpectedOnAcceptCode = "engine_write.expected_on_accept";
 
     private const string VersionNumberColumn = "versionnumber";
 
@@ -245,6 +284,10 @@ internal sealed class EngineEventWriter
             return EngineEventWriteResult.Refused(AcceptWithoutPersonCode);
         }
 
+        // Task 413a-1: an acceptance is checked against its raised-over value; an expected value on it is a caller's mistake, fail closed.
+        if (route.Kind == EngineRunKind.HeldChangeAccept && update.ExpectedCurrent is not null)
+            return EngineEventWriteResult.Refused(ExpectedOnAcceptCode);
+
         if (update.Stamp is null || update.Stamp.Problem() is not null)
         {
             _logger.LogWarning("[RULES-WRITE] Refused an engine event write with an incomplete stamp: event {EventId}, run {RunId}.",
@@ -294,11 +337,31 @@ internal sealed class EngineEventWriter
                 return EngineEventWriteResult.Refused(Outcomes.Fields.AcceptHeldChangeService.HeldChangeStaleCode);
             }
 
+            // Task 413a-1 (design escalation point 3, modelled on RaisedOver): the caller expected the field to hold a value it no longer holds
+            // (nor already the proposal: a repeat), so it changed since the caller read it. Held, never written: the caller's hold path decides
+            // (the K3 secure check, then a held change). Same read as the conditional update below.
+            if (update.ExpectedCurrent is { } expected && current != expected.Value && current != proposed)
+            {
+                held.Add(new EngineHeldField(column, ChangedSinceCode));
+                heldValues[column] = current;
+                continue;
+            }
+
             var decision = await _manualValues.DecideAsync(
                 new EngineFieldWrite(update.EventId, column, current, proposed, row, route), ct).ConfigureAwait(false);
             if (decision.Kind == EngineFieldDecisionKind.Write)
             {
-                fields[column] = AsCalendarDate(proposed);
+                if (column == EventStateColumns.DueDate)
+                {
+                    // Task 413a-1: the working due date is EventStateColumns' (#3933), with its reschedule stamp; an unchanged due date is not
+                    // rescheduled, so nothing of it is written.
+                    if (current != proposed)
+                        AddDueDate(fields, proposed);
+                }
+                else
+                {
+                    fields[column] = AsCalendarDate(proposed);
+                }
 
                 // Task 404: an unchanged value keeps its provenance (re-stamping it would turn a person's value into the engine's).
                 if (current != proposed)
@@ -364,15 +427,16 @@ internal sealed class EngineEventWriter
 
     /// <summary>
     /// Task 404: the provenance column of an engine CREATE, for the allow-listed fields the create sets (<c>sprk_finalduedate</c>,
-    /// <c>sprk_basedate</c> as <c>yyyy-MM-dd</c> text): each is recorded as the engine's, so a later engine write may change its own value and a
-    /// person's edit after it reads as manual (the hash no longer matches). Empty when the create sets none of them.
+    /// <c>sprk_basedate</c> and, task 413a-1, the engine-only working due date <c>sprk_duedate</c>, as <c>yyyy-MM-dd</c> text): each is recorded
+    /// as the engine's, so a later engine write may change its own value and a person's edit after it reads as manual (the hash no longer
+    /// matches). Empty when the create sets none of them.
     /// </summary>
     internal static IReadOnlyDictionary<string, object> CreateProvenanceColumns(EngineRunRoute route, IReadOnlyDictionary<string, object?> columns)
     {
         ArgumentNullException.ThrowIfNull(route);
         ArgumentNullException.ThrowIfNull(columns);
         var entries = new List<(string Column, Outcomes.Fields.FieldProvenanceEntry Entry)>();
-        foreach (var column in (string[])[EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate])
+        foreach (var column in (string[])[EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, EventStateColumns.DueDate])
         {
             if (columns.TryGetValue(column, out var value) && value is string text
                 && DateOnly.TryParseExact(text, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date))
@@ -423,13 +487,43 @@ internal sealed class EngineEventWriter
             ColumnSet = new ColumnSet(
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
-                VersionNumberColumn,
+                EventStateColumns.DueDate, VersionNumberColumn,
                 "modifiedby", "modifiedon"),
             TopCount = 1,
             NoLock = false,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);
         return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Task 413a-1 (design escalation D1(a), point 7): the working due date and its reschedule stamp, built by their one owner
+    /// (<see cref="EventStateColumns.AddDueDate"/>, #3933) and translated from its Web API shapes into the SDK values this conditional update
+    /// writes: the due date's <c>yyyy-MM-dd</c> into a calendar date, the reschedule time's UTC text into a UTC <see cref="DateTime"/>. No
+    /// reschedule contact: the engine is no contact, and a person accepting a held change is a system user, recorded in the field's provenance.
+    /// This translation is the #3933 guard's reviewed baseline site in this file (<c>EventStateWriteOwnerGuardTests</c>). A column the owner adds
+    /// that is not translated here fails the write (fail closed), never goes out in the wrong shape.
+    /// </summary>
+    private static void AddDueDate(Dictionary<string, object> fields, DateOnly due)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
+        EventStateColumns.AddDueDate(body, due, rescheduledByContactId: null, DateTimeOffset.UtcNow);
+        foreach (var (column, value) in body)
+        {
+            switch (column)
+            {
+                case EventStateColumns.DueDate when value is string text:
+                    fields[EventStateColumns.DueDate] = AsCalendarDate(DataverseDateOnly.Parse(text));
+                    break;
+                case EventStateColumns.RescheduledDate when value is string text:
+                    fields[EventStateColumns.RescheduledDate] = DateTime.ParseExact(text, "yyyy-MM-ddTHH:mm:ssZ",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal);
+                    break;
+                default:
+                    throw new InvalidOperationException($"engine_write.due_date_shape: the due-date owner built {column}, which the engine writer does not translate.");
+            }
+        }
     }
 
     /// <summary>A Date Only value as the SDK stores it: midnight, Unspecified (task 098: a Local value would shift the date).</summary>

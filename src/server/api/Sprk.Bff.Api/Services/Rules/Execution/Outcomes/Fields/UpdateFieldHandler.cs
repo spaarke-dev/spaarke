@@ -34,6 +34,13 @@ internal sealed record FieldWriteRequest(EngineRunRoute Route, Guid TargetId, st
     /// <summary>The value the accepted held change was raised over (the acceptance route only; <see cref="EngineEventUpdate.RaisedOver"/>).</summary>
     public DateOnly? RaisedOver { get; init; }
 
+    /// <summary>
+    /// The value the caller expects the field to hold now (<see cref="EngineEventUpdate.ExpectedCurrent"/>; task 413a-1, design escalation
+    /// point 3: recalculation's apply expects the before-value, its rollback the after-value). <see langword="null"/>: no expectation. A
+    /// mismatch is held, so the hold path below (the K3 secure check, then a held change) applies to it as to any other hold.
+    /// </summary>
+    public ExpectedFieldValue? ExpectedCurrent { get; init; }
+
     /// <summary>The correlation id of the run.</summary>
     public string? CorrelationId { get; init; }
 }
@@ -185,7 +192,10 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     internal async Task<FieldWriteResult> WriteFieldAsync(FieldWriteRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var allowed = FieldList(request.Field);
+
+        // The engine's write lookup (task 413a-1): a rule-nameable field, or the engine-only working due date. A rule's intent never gets here
+        // (ApplyAsync refuses every intent through the rule lookup).
+        var allowed = FieldAllowList.FindForWrite(request.Field);
         if (allowed is null || allowed.Target != FieldTarget.EngineEvent)
         {
             var code = allowed is null ? NotAllowListedCode : TargetNotWritableCode;
@@ -196,8 +206,19 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
         if (allowed.ValueKind != RuleValueKind.Date || request.Date is not { } date || request.Text is not null)
             return new FieldWriteResult(FieldWriteOutcome.Refused, ValueKindCode, request.Field);
 
-        var update = new EngineEventUpdate(request.TargetId, request.Stamp) { AcceptedBy = request.AcceptedBy, RaisedOver = request.RaisedOver };
-        update = allowed.Key == EngineEventColumns.FinalDueDate ? update with { FinalDueDate = date } : update with { BaseDate = date };
+        var update = new EngineEventUpdate(request.TargetId, request.Stamp)
+        {
+            AcceptedBy = request.AcceptedBy,
+            RaisedOver = request.RaisedOver,
+            ExpectedCurrent = request.ExpectedCurrent,
+        };
+        update = allowed.Key switch
+        {
+            EngineEventColumns.FinalDueDate => update with { FinalDueDate = date },
+            EngineEventColumns.BaseDate => update with { BaseDate = date },
+            EventStateColumns.DueDate => update with { DueDate = date },
+            _ => throw new InvalidOperationException($"{NotAllowListedCode}: the engine-event field {allowed.Key} has no writer member."),
+        };
 
         var written = await _writer.UpdateAsync(request.Route, update, ct).ConfigureAwait(false);
         switch (written.Outcome)
