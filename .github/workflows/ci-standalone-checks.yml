@@ -512,8 +512,9 @@ jobs:
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
-      # an unreadable diff fails closed (#1821). Temp git repos, no network.
-      - name: Mutation summary controls (unittest)
+      # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
+      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network.
+      - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
 
   # --------------------------------------------------------------------------
