@@ -699,29 +699,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     }
                     else
                     {
-                        bool currentIsSecure;
-                        (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
-
-                        // Task 161 F-A: an .eml with a secure owner saved on the pick is stored in its communication's secure
-                        // container (option P), not the pick's: the add expects that container, by P's own rule, over the .eml
-                        // row's own C. Anything else, or any doubt, keeps the compare (the duplicate answer).
-                        if (!currentIsSecure
-                            && !string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal)
-                            && await IsEmlInItsSecureOwnersContainerAsync(
-                                request, attachmentAdd, resaveCommunicationId, userId, cancellationToken))
-                        {
-                            currentContainer = attachmentAdd.DriveId;
-                        }
-                        else if (!currentIsSecure
-                            && string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal)
-                            && await AddsChildrenMayBeSecureOwnedAsync(
-                                request, attachmentAdd, resaveCommunicationId, userId, cancellationToken))
-                        {
-                            // Task 161 A (uac-r2): children with a secure owner are never added to an .eml kept in a container
-                            // that is not a secure record's own (an .eml saved before option P): the duplicate answer, as for a
-                            // container that differs. Repaired by #4103.
-                            currentContainer = string.Empty;
-                        }
+                        // Task 161 F-A / A, over the .eml row's own C (155h): a mismatch is the duplicate answer.
+                        currentContainer = await AttachmentAddExpectedContainerAsync(
+                            request, attachmentAdd, resaveCommunicationId, userId, cancellationToken);
                     }
 
                     if (!string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal))
@@ -2304,7 +2284,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         }
 
         var rights = await _callerAccess.GetCallerRightsForRecordsOrUnknownAsync(
-            TokenHelper.ExtractBearerTokenOrNull(httpContext), [(CommunicationEntitySet, communication)], cancellationToken);
+            TokenHelper.ExtractBearerTokenOrNull(httpContext), [(Sprk.Bff.Api.Api.Filters.CommunicationRecordAuthorizationFilter.CommunicationEntitySet, communication)], cancellationToken);
         var held = rights.Count > 0 ? rights[0] : null;
         if (held is null)
         {
@@ -2334,8 +2314,42 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         return null;
     }
 
-    /// <summary>Task 161 B: the entity set of <c>sprk_communication</c>, for the caller's Read on C.</summary>
-    private const string CommunicationEntitySet = "sprk_communications";
+    /// <summary>
+    /// Task 161 F-A / A: the container an attachments add (task 138's key-matched add when not Filed, task 141's named add) compares
+    /// its <c>.eml</c>'s drive with; a mismatch is the caller's answer (the duplicate, or OFFICE_009). The pick's (or the caller's)
+    /// container (<see cref="ResolveContainerAsync"/>), except when it is not secure and:
+    /// <list type="bullet">
+    /// <item>differs from the drive, and option P stored the <c>.eml</c> in its row's C's secure container
+    /// (<see cref="IsEmlInItsSecureOwnersContainerAsync"/>, F-A): the drive, so the add proceeds there;</item>
+    /// <item>is the drive, and the children may be secure-owned (<see cref="AddsChildrenMayBeSecureOwnedAsync"/>, A: an <c>.eml</c>
+    /// saved before option P; #4103 repairs it): <see cref="string.Empty"/>, so the add gets the mismatch answer.</item>
+    /// </list>
+    /// <paramref name="communicationId"/> is the <c>.eml</c> row's own C, never the request's.
+    /// </summary>
+    private async Task<string> AttachmentAddExpectedContainerAsync(
+        SaveRequest request,
+        EmailAttachmentAddPlanner.Plan plan,
+        Guid? communicationId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        var (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
+        if (currentIsSecure)
+        {
+            return currentContainer;
+        }
+
+        if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
+        {
+            return await IsEmlInItsSecureOwnersContainerAsync(request, plan, communicationId, userId, cancellationToken)
+                ? plan.DriveId
+                : currentContainer;
+        }
+
+        return await AddsChildrenMayBeSecureOwnedAsync(request, plan, communicationId, userId, cancellationToken)
+            ? string.Empty
+            : currentContainer;
+    }
 
     /// <summary>
     /// Task 161 F-A / A: the owner an attachments add resolves (the add's own owner question: the pick, the .eml row's own C, the
@@ -2985,23 +2999,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             // As task 138's add: the children go where the record's documents are kept now. If that is no longer where the .eml
             // is (e.g. the record became secure), nothing is added there.
-            var (currentContainer, currentIsSecure) = await ResolveContainerAsync(request, userId, cancellationToken);
-
-            // Task 161 F-A: as the key-matched add, over the .eml row's own C (the plan's link): an .eml with a secure owner saved
-            // on the pick is kept in C's secure container (option P), which the add then expects. Any doubt refuses as before.
-            if (!currentIsSecure
-                && !string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal)
-                && await IsEmlInItsSecureOwnersContainerAsync(request, plan, plan.CommunicationId, userId, cancellationToken))
-            {
-                currentContainer = plan.DriveId;
-            }
-            else if (!currentIsSecure
-                && string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal)
-                && await AddsChildrenMayBeSecureOwnedAsync(request, plan, plan.CommunicationId, userId, cancellationToken))
-            {
-                // Task 161 A (uac-r2): as the key-matched add; the refusal below (OFFICE_009), as for a container that differs.
-                currentContainer = string.Empty;
-            }
+            // Task 161 F-A / A, over the .eml row's own C (the plan's link): a mismatch is the refusal below (OFFICE_009).
+            var currentContainer = await AttachmentAddExpectedContainerAsync(
+                request, plan, plan.CommunicationId, userId, cancellationToken);
 
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
             {
