@@ -45,6 +45,9 @@ namespace Sprk.Bff.Api.Tests.Seam.Ai.Convergence;
 /// caller cannot read now refused with its reason code). It never returns a document the old path's access decision withholds: every
 /// id the new path returns is one the old path returns for the same caller and query when its window reaches that row
 /// (<see cref="TheNewPath_NeverReturnsADocumentTheOldAccessDecisionWithholds"/>).</para>
+/// <para><b>The switch.</b> The parity facts passed on the code before the switch (commits <c>2e19c72b66</c> and <c>3fe5b48c15</c>, the
+/// latter proving <see cref="OldDiscoveryReplicaAsync"/> equal to the old handler). After it, the old path runs through that replica and
+/// the switched handler is held to the shared method's recorded answers and to <c>spaarke_search_documents</c>'s hits.</para>
 /// <para><b>Recorded inputs.</b> <see cref="Cases"/> holds the inputs and both paths' answers as recorded on 2026-12-11 from the code
 /// at <c>origin/master</c> <c>ce25bdb14e</c> (synthetic ids, synthetic text: ADR-015). The live facts below re-run both paths and must
 /// reproduce the recording exactly.</para>
@@ -288,7 +291,7 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
         var c = CaseNamed("internal-all / matter A host");
         await using var world = DocumentSearchWorld.For(c.Caller);
 
-        await world.RunOldAsync(c);
+        await OldDiscoveryReplicaAsync(world, c);
         await world.RunNewAsync(c);
 
         world.OldRequests.Should().ContainSingle();
@@ -316,6 +319,97 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
         world.NewRequests.Should().BeEmpty();
     }
 
+    // ── After the switch: the Assistant answers through the shared method ────────────────────────────────────────────
+
+    [Theory(DisplayName = "Switched: the Assistant's discovery gives the shared method's recorded answer, without touching IRagService")]
+    [MemberData(nameof(CaseNames))]
+    public async Task TheSwitchedHandler_GivesTheNewPathsAnswer(string name)
+    {
+        var c = CaseNamed(name);
+        await using var world = DocumentSearchWorld.For(c.Caller);
+
+        var answer = AnswerOf(await world.Handler(CreateLogger<DocumentSearchHandler>())
+            .ExecuteChatAsync(world.Chat(c), DiscoveryTool(), CancellationToken.None));
+
+        answer.SameAs(c.New).Should().BeTrue($"'{c.Name}': recorded {c.New}, the switched handler {answer}");
+        world.OldRequests.Should().BeEmpty("discovery no longer reads the index through IRagService");
+    }
+
+    [Theory(DisplayName = "Switched: the Assistant's discovery returns spaarke_search_documents' hit ids in its order, and its refusal code, for the same caller and input")]
+    [MemberData(nameof(CaseNames))]
+    public async Task TheSwitchedHandler_MatchesSpaarkeSearchDocuments(string name)
+    {
+        var c = CaseNamed(name);
+        await using var world = DocumentSearchWorld.For(c.Caller);
+
+        var assistant = AnswerOf(await world.Handler()
+            .ExecuteChatAsync(world.Chat(c), DiscoveryTool(), CancellationToken.None));
+
+        var (type, id) = DocumentSearchHandler.CanonicalParentScope(c.HostType, c.HostId?.ToString("D"));
+        var arguments = new Dictionary<string, JsonElement>
+        {
+            ["query"] = JsonSerializer.SerializeToElement(c.Query),
+            ["limit"] = JsonSerializer.SerializeToElement(c.TopK),
+        };
+        if (type is not null)
+        {
+            arguments["entityType"] = JsonSerializer.SerializeToElement(type);
+            arguments["entityId"] = JsonSerializer.SerializeToElement(id);
+        }
+
+        var copilot = await Sprk.Bff.Api.Api.Mcp.LegalOperations.Search.SearchDocumentsTool.RunAsync(
+            arguments, world.Http, environmentUrl: null, NullLogger.Instance, CancellationToken.None);
+        var body = copilot.StructuredContent!.Value;
+
+        switch (assistant.Kind)
+        {
+            case Kind.Rows:
+                copilot.IsError.Should().NotBe(true);
+                DistinctIds(body.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString()))
+                    .Should().Equal(assistant.Ids, $"'{c.Name}': the same hit ids in the same order");
+                break;
+            case Kind.Denied:
+                copilot.IsError.Should().BeTrue();
+                body.GetProperty("reasonCode").GetString().Should().Be(assistant.Code);
+                break;
+            case Kind.WithheldCheckFailed:
+                copilot.IsError.Should().BeTrue();
+                body.GetProperty("reasonCode").GetString().Should().Be(SearchWarningCode.AccessCheckUnavailable);
+                break;
+            default:
+                throw new InvalidOperationException($"no recorded case is {assistant.Kind}");
+        }
+    }
+
+    [Fact(DisplayName = "Switched: an external caller gets no hit the Copilot path withholds (the internal-only email D6, the secure D2)")]
+    public async Task AnExternalCaller_GetsNoHitTheCopilotPathWithholds()
+    {
+        var c = CaseNamed("external / tenant-wide");
+        await using var world = DocumentSearchWorld.For(c.Caller);
+
+        var result = await world.Handler().ExecuteChatAsync(world.Chat(c), DiscoveryTool(), CancellationToken.None);
+
+        AnswerOf(result).Ids.Should().Equal(D1, D4);
+        var everything = JsonSerializer.Serialize(result.Data) + JsonSerializer.Serialize(result.Metadata);
+        everything.Should().NotContain(D6.ToString("D")).And.NotContain(D2.ToString("D")).And.NotContain(D3.ToString("D"));
+        world.AppOnly.Calls.Should().BeGreaterThan(0, "the external narrowing ran");
+    }
+
+    [Fact(DisplayName = "Switched: a declared caller that is not the request's principal is withheld before any search, as before")]
+    public async Task ADeclaredCallerThatIsNotThePrincipal_IsWithheld_BeforeAnySearch()
+    {
+        var c = CaseNamed("internal-all / tenant-wide");
+        await using var world = DocumentSearchWorld.For(c.Caller);
+
+        var other = await world.Handler().ExecuteChatAsync(world.Chat(c, userId: Guid.NewGuid().ToString()), DiscoveryTool(), CancellationToken.None);
+        var none = await world.Handler().ExecuteChatAsync(world.Chat(c, userId: null), DiscoveryTool(), CancellationToken.None);
+
+        AnswerOf(other).Kind.Should().Be(Kind.WithheldNoVerifiedCaller);
+        AnswerOf(none).Kind.Should().Be(Kind.WithheldNoVerifiedCaller);
+        world.NewRequests.Should().BeEmpty();
+        world.OldRequests.Should().BeEmpty();
+    }
+
     // ── The two paths ────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The old path: <see cref="OldDiscoveryReplicaAsync"/>, proven identical to the old handler before the switch.</summary>
@@ -330,7 +424,8 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
     /// <c>DocumentSearchHandler.ExecuteSearchDiscoveryAsync</c> built at <c>ce25bdb14e</c> (tenant, clamped topK, MinScore 0.5, hybrid +
     /// semantic, the host scope from <see cref="DocumentSearchHandler.CanonicalParentScope"/>), run through the same
     /// <c>ReadableRagSearch.SearchReadableAsync</c> (2 × topK chunks, the caller's trim, cut to topK). Its answers were proven equal to
-    /// the old handler's for every recorded case before the switch (<c>TheReplica_IsTheOldHandler</c>, commit "050 parity replica").
+    /// the old handler's for every recorded case before the switch (<c>TheReplica_IsTheOldHandler</c>, commit <c>3fe5b48c15</c>; removed with
+    /// the old code in the switch commit).
     /// </summary>
     internal static async Task<Answer> OldDiscoveryReplicaAsync(DocumentSearchWorld world, ParityCase c)
     {
@@ -358,28 +453,7 @@ public sealed class DocumentSearchParityTests : TypedToolHandlerTestFixture
         };
     }
 
-    [Theory(DisplayName = "Replica: the old discovery replica answers exactly as the old handler, at the recorded window and the widest one")]
-    [MemberData(nameof(CaseNames))]
-    public async Task TheReplica_IsTheOldHandler(string name)
-    {
-        foreach (var c in new[] { CaseNamed(name), CaseNamed(name) with { TopK = 20 } })
-        {
-            await using var world = DocumentSearchWorld.For(c.Caller);
-            var handler = new DocumentSearchHandler(world.OldIndex, world.Trim, CreateLogger<DocumentSearchHandler>());
-            var fromHandler = AnswerOf(await handler.ExecuteChatAsync(world.Chat(c), DiscoveryTool(), CancellationToken.None));
-            var optionsSeenByHandler = world.OldRequests.Single();
-
-            await using var replicaWorld = DocumentSearchWorld.For(c.Caller);
-            var fromReplica = await OldDiscoveryReplicaAsync(replicaWorld, c);
-
-            fromReplica.SameAs(fromHandler).Should().BeTrue($"'{c.Name}' topK {c.TopK}: handler {fromHandler}, replica {fromReplica}");
-            if (replicaWorld.OldRequests.Count > 0)
-            {
-                replicaWorld.OldRequests.Single().Should().BeEquivalentTo(optionsSeenByHandler, "the replica sends the index what the handler sent");
-            }
-        }
-    }
-
+    /// <summary>The new path: the shared as-caller method itself, as the switched handler calls it.</summary>
     private static async Task<Answer> NewPathAsync(ParityCase c)
     {
         await using var world = DocumentSearchWorld.For(c.Caller);
@@ -587,21 +661,27 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
     public List<string> NewTenants { get; } = [];
 
     /// <summary>The Assistant's chat context for <paramref name="c"/>: the caller, the host scope as PlaybookChatContextProvider builds it.</summary>
-    public ChatInvocationContext Chat(DocumentSearchParityTests.ParityCase c, string? userId = CallerOid) => new()
+    public ChatInvocationContext Chat(DocumentSearchParityTests.ParityCase c, string? userId = CallerOid) =>
+        Chat(JsonSerializer.Serialize(new { query = c.Query, topK = c.TopK }), c.HostType, c.HostId?.ToString("D"), userId);
+
+    /// <summary>A chat context with raw tool arguments and an optional host, as PlaybookChatContextProvider builds the scope.</summary>
+    public ChatInvocationContext Chat(string toolArgumentsJson, string? hostType = null, string? hostId = null, string? userId = CallerOid) => new()
     {
         ChatSessionId = Guid.NewGuid(),
         TenantId = TenantId,
         UserId = userId,
-        KnowledgeScope = c.HostType is null
+        KnowledgeScope = hostType is null
             ? null
-            : new ChatKnowledgeScope([], null, null, null, ParentEntityType: c.HostType, ParentEntityId: c.HostId!.Value.ToString("D")),
-        ToolArgumentsJson = JsonSerializer.Serialize(new { query = c.Query, topK = c.TopK }),
+            : new ChatKnowledgeScope([], null, null, null, ParentEntityType: hostType, ParentEntityId: hostId),
+        ToolArgumentsJson = toolArgumentsJson,
     };
 
-    /// <summary>The old path, through the handler as it stands, over this world.</summary>
-    public Task<ToolResult> RunOldAsync(DocumentSearchParityTests.ParityCase c) =>
-        new DocumentSearchHandler(OldIndex, Trim, NullLogger<DocumentSearchHandler>.Instance)
-            .ExecuteChatAsync(Chat(c), DocumentSearchParityTests.DiscoveryTool(), CancellationToken.None);
+    /// <summary>Extra index pages a test adds (query → ranked chunks), beside the recorded ones.</summary>
+    public Dictionary<string, IReadOnlyList<(string Chunk, Guid Document)>> ExtraPages { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The switched handler over this world (the old index is strict: discovery must not reach it).</summary>
+    public DocumentSearchHandler Handler(ILogger<DocumentSearchHandler>? logger = null) =>
+        new(OldIndex, Trim, Accessor, logger ?? NullLogger<DocumentSearchHandler>.Instance);
 
     /// <summary>The new path: the request spaarke_search_documents builds for the same input, through the shared as-caller method.</summary>
     public Task<SemanticSearchAccess> RunNewAsync(DocumentSearchParityTests.ParityCase c)
@@ -620,8 +700,8 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
     }
 
     /// <summary>The ranked index page for <paramref name="query"/>, held to a parent when one is given (the index's parent filter).</summary>
-    internal static IEnumerable<(string Chunk, Guid Document)> Page(string query, string? parentType, string? parentId) =>
-        DocumentSearchParityTests.IndexPages[query].Where(r =>
+    internal IEnumerable<(string Chunk, Guid Document)> Page(string query, string? parentType, string? parentId) =>
+        (ExtraPages.TryGetValue(query, out var extra) ? extra : DocumentSearchParityTests.IndexPages[query]).Where(r =>
             parentType is null
             || (ParentOf(r.Document).Type == parentType && ParentOf(r.Document).Id?.ToString("D") == parentId));
 
@@ -665,7 +745,7 @@ internal sealed class DocumentSearchWorld : IAsyncDisposable
             world.NewRequests.Add(request);
             world.NewTenants.Add(tenantId);
             var entity = string.Equals(request.Scope, SearchScope.Entity, StringComparison.OrdinalIgnoreCase);
-            var documents = Page(request.Query!, entity ? request.EntityType : null, entity ? request.EntityId : null)
+            var documents = world.Page(request.Query!, entity ? request.EntityType : null, entity ? request.EntityId : null)
                 .Select(r => r.Document)
                 .Distinct()
                 .Take(request.Options?.Limit ?? 20)
