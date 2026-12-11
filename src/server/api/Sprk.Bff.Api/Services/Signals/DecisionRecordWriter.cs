@@ -411,6 +411,55 @@ public sealed class IpCloseDecisionRecord
         new(recordId, create, recordClass, secureOwnerTeamId);
 }
 
+/// <summary>
+/// spaarke-ip-module-r1 task 037a (owner 2026-12-11): the ONE idempotency key of a family wizard run's Decision Record, deterministic from the
+/// run id alone (issued by the preview; task 037b records it on the server, bound to the family and the caller, before the commit), so one run
+/// is one record whatever else a retry names.
+/// Its prefix (<c>ip-family-wizard-dr-</c>) differs from every other key's. The record's primary id is
+/// <c>DecisionRecordWriter.DecisionRecordIdOf</c> of it.
+/// </summary>
+public static class IpFamilyWizardDecisionKey
+{
+    /// <summary>The key as the log carries it: <c>ip-family-wizard-dr-{runId}</c>.</summary>
+    public static string Of(Guid runId) => $"ip-family-wizard-dr-{runId.ToString("D", CultureInfo.InvariantCulture)}";
+
+    /// <summary>The key as a <see cref="Guid"/> (the first 16 bytes of its SHA-256), the form <c>sprk_steps</c> keeps a review id in.</summary>
+    public static Guid IdOf(Guid runId) => new(SHA256.HashData(Encoding.UTF8.GetBytes(Of(runId))).AsSpan(0, 16));
+}
+
+/// <summary>Task 037a: one member of a family wizard run that was refused, by its position in the run, its member key when it has one (parent,
+/// purpose and office: <c>IpFamilyWizardService</c>), and the refusal code. Codes and ids only (ADR-015).</summary>
+/// <param name="Index">The member's position in the run's request (0-based).</param>
+/// <param name="MemberKey">The wizard member key; null for a member refused before it had one (an unknown office, say).</param>
+/// <param name="Code">The refusal code (<c>IpRefusalCodes</c>).</param>
+public sealed record IpFamilyWizardRefusedMember(int Index, string? MemberKey, string Code);
+
+/// <summary>
+/// spaarke-ip-module-r1 task 037a (owner 2026-12-11, decision 1): ONE committed family wizard run, for
+/// <see cref="DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync"/>. It has NO Signal, NO policy version and NO privilege flag: the record's
+/// parents are exactly the family. Codes and ids only (ADR-015): never a title, a name or a number.
+/// </summary>
+/// <param name="RunId">The wizard run id; the record's idempotency key (<see cref="IpFamilyWizardDecisionKey"/>).</param>
+/// <param name="FamilyId">The family the run created members of: the record's subject and core.</param>
+/// <param name="BasisRightId">The basis right the members were derived from.</param>
+/// <param name="WizardAction">The wizard action code (<c>IpWizardActionMap</c>: <c>paris-filing</c>, <c>pct-national-phase</c>, ...).</param>
+/// <param name="ConfirmedByUserId">The caller who committed the run (<c>systemuserid</c>), resolved by the server; never from a body. Written to
+/// <c>sprk_confirmedby</c> and, as the requester, to <c>sprk_createdbyperson</c>.</param>
+/// <param name="CreatedRightIds">The rights the run created (the step's written rows).</param>
+/// <param name="RefusedMembers">The members the run refused.</param>
+/// <param name="DeciderContactId">The caller's linked internal contact (D-129), written to <c>sprk_assignedtointernal</c>.</param>
+/// <param name="DecidedOn">When committed; the writer's clock when null.</param>
+public sealed record IpFamilyWizardDecisionRecordRequest(
+    Guid RunId,
+    Guid FamilyId,
+    Guid BasisRightId,
+    string WizardAction,
+    Guid ConfirmedByUserId,
+    IReadOnlyList<Guid> CreatedRightIds,
+    IReadOnlyList<IpFamilyWizardRefusedMember> RefusedMembers,
+    Guid? DeciderContactId = null,
+    DateTimeOffset? DecidedOn = null);
+
 /// <summary>Bounded-cardinality refusal reasons for the Decision Record writer (log and metric dimension).</summary>
 public static class DecisionRecordRefusalReason
 {
@@ -487,6 +536,11 @@ public static class DecisionRecordRefusalReason
     /// could not be checked (the lookup, or the writer identity it is narrowed by, faulted), so nothing was written: guessing "none" would
     /// risk a second record. A retry may succeed.</summary>
     public const string RecordProcedureLookupFailed = "decision_record_procedure_lookup_failed";
+
+    /// <summary>spaarke-ip-module-r1 task 037a: whether a family wizard run's Decision Record already exists could not be checked (the lookup, or
+    /// the writer identity it is narrowed by, faulted), or the run's derived record id is taken by a row that is not this writer's wizard record,
+    /// so nothing was written. A retry may succeed.</summary>
+    public const string IpFamilyWizardLookupFailed = "decision_ip_family_wizard_lookup_failed";
 
     /// <summary>Task 042b (D-169): a read or a grant of an unfiled communication's gate record participant share failed. Not a refusal: the
     /// record is written and owner-visible; nothing is shared beyond the communication's sharees (<see cref="GateDecisionRecordSharing"/>).</summary>
@@ -2655,6 +2709,303 @@ public sealed class DecisionRecordWriter
         DeciderRole: "ip-right-editor",
         Because: null,
         Reason: r.ClosedReasonCode,
+        DeciderContactId: r.DeciderContactId);
+
+    // ── spaarke-ip-module-r1 task 037a (FR-19; owner 2026-12-11, decision 1): the commit of a family wizard run ────────────────────────
+
+    /// <summary>The family wizard code, as the "already recorded" lookup's <c>sprk_actioncode In</c> values (ordinal order).</summary>
+    private static readonly object[] IpFamilyWizardLookupCodes =
+        [.. DecisionActionCatalog.IpFamilyWizardActions.Select(d => d.Code).Order(StringComparer.Ordinal)];
+
+    /// <summary>The decider role a wizard commit's fact snapshot records.</summary>
+    internal const string IpFamilyWizardDeciderRole = "ip-wizard-user";
+
+    /// <summary>The <c>Values</c> key of the refused members (undeclared, as the Procedure entry's extra ids are).</summary>
+    internal const string IpFamilyWizardRefusedKey = "refusedMembers";
+
+    /// <summary>A wizard member key (<c>IpFamilyWizardService</c>: parent <c>N</c>-format id or <c>-</c>, purpose, office code, ordinal above 1;
+    /// task 053 adds class and design parts): three to six <c>|</c>-separated identifier segments, never free text (ADR-015). The shape is checked,
+    /// not the segment meanings, so a new key part does not make a run unrecordable.</summary>
+    private static readonly System.Text.RegularExpressions.Regex IpWizardMemberKeyShape = new(
+        @"^[A-Za-z0-9_-]{1,40}(\|[A-Za-z0-9_-]{1,40}){2,5}$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    /// <summary>A refusal code (<c>IpRefusalCodes</c>, <c>IpErrorCodes</c>): lower-case identifiers only.</summary>
+    private static readonly System.Text.RegularExpressions.Regex IpWizardRefusalCodeShape = new(
+        @"^[a-z0-9_.-]{1,100}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    internal const string IpFamilyWizardOtherContentRefusal =
+        "This wizard run is already recorded on its family with other content (another basis, action or person); nothing was written.";
+
+    internal const string IpFamilyWizardContentUnreadableRefusal =
+        "This wizard run is already recorded on its family, but the recorded content cannot be read; nothing was written.";
+
+    /// <summary>
+    /// Writes the ONE Decision Record of a committed family wizard run (owner 2026-12-11, decision 1: a wizard kind with no Signal, as the
+    /// non-routine IP close), filed under the FAMILY, exactly once per run: a second call for the same run with the same basis, action and person
+    /// (<see cref="IpFamilyWizardDecisionHash"/>) returns the first record (AlreadyRecorded); the same run with another basis, action or person is
+    /// refused (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>). Below the request it is the SAME code as every other entry:
+    /// <see cref="Content"/>, <see cref="FiledAndOwnedAsync"/> (the family filed through the shared regarding builder on
+    /// <c>sprk_regardingipfamily</c>, owned by uac-r2's answer, so a secure family makes the record secure) and the one shared
+    /// <see cref="CreateAsync"/> with the primary id derived from the run (<see cref="DecisionRecordIdOf"/> of <see cref="IpFamilyWizardDecisionKey"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order</b> (the Procedure entry's, <see cref="WriteRecordProcedureDecisionAsync(RecordProcedureDecisionRecordRequest, Func{CancellationToken, Task{Guid?}}?, CancellationToken)"/>):
+    /// (1) <see cref="ValidateIpFamilyWizard"/>, no I/O; (2) the "already recorded" lookup under the family (<see cref="FindKeyedRecordsAsync"/>,
+    /// the wizard code only, writer-created rows only): a record is returned, nothing written; a fault writes nothing; (3) the family's core pair
+    /// (<see cref="ResolveBillingCoreAsync"/>: the family is a core record, its own core); (4) the shared create.</para>
+    /// <para><b>Why no build/commit split (a deviation from task 023's close).</b> A close's record must land in the same transaction as the
+    /// right's update. A wizard run's record is written ALONE, after the run's rights exist (task 037b's background job), so it is one ordinary
+    /// create through <see cref="CreateAsync"/>; the writer's one <c>CreateRequest</c> stays in <see cref="CommitIpCloseAsync"/>.</para>
+    /// <para><b>Why the derived id is unconditional.</b> As the close's, and unlike the Signals-era keyed entries, it is not behind
+    /// <see cref="DerivedRecordIdEntries"/>: the run id is the record's identity from the start, so there is no earlier random-id behaviour to keep.
+    /// A retry that names another family for the same run cannot write a second record: its create meets the taken id, its lookup under the other
+    /// family finds nothing, and the id's holder is read: this writer's wizard record is refused as permanent
+    /// (<see cref="DecisionRecordRefusalReason.ReviewInvalid"/>), any other holder as <see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>.</para>
+    /// <para><b>The run id is the caller's to vouch for.</b> The preview issues it, but today a request may name any GUID
+    /// (<c>IpFamilyWizardService</c>). Task 037b must record each run on the server, bound to its family and its caller, and pass only a recorded
+    /// run here; otherwise another person who knows a run id could take its record id first.</para>
+    /// <para><b>Attribution.</b> <see cref="IpFamilyWizardDecisionRecordRequest.ConfirmedByUserId"/> is <c>sprk_confirmedby</c> (the decider) and,
+    /// through <see cref="OwnershipContextOf"/>, the requester <c>sprk_createdbyperson</c>.</para>
+    /// <para><b>Not listed with Signal decisions.</b> The record resolves no Signal (<c>resolvedSignalIds: []</c>), is filed under no communication
+    /// and its code is in no <c>SignalReadService.SignalLessKinds</c> read (pinned by <c>SignalReadRouteTests.IpFamilyWizard</c>).</para>
+    /// <para><b>One caller.</b> Internal and IL-pinned (<c>IpFamilyWizardDecisionCallSiteGuardTests</c>): no caller today; task 037b's background
+    /// job becomes the one, with uac-r2's sign-off.</para>
+    /// </remarks>
+    /// <exception cref="DecisionRecordRefusedException">The only exception type (besides cancellation): the request is invalid, the lookup faulted
+    /// (<see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>), the family cannot be filed, the owner was refused, or the create
+    /// failed. Nothing was written (after a create timeout the row may exist; a retry then answers AlreadyRecorded).</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<DecisionRecordWriteResult> WriteIpFamilyWizardDecisionAsync(IpFamilyWizardDecisionRecordRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            var plan = ValidateIpFamilyWizard(request);
+            var key = IpFamilyWizardDecisionKey.IdOf(request.RunId);
+            var subject = new DecisionRecordRef(IpFamilyTable, request.FamilyId);
+            var recorded = await FindIpFamilyWizardRecordsAsync(subject, key, ct).ConfigureAwait(false);
+            // One code only, so "another code under this key" cannot arise from this entry's own rows; the rule is kept as the Procedure entry's.
+            const string otherCodeRefusal = "This wizard run is already recorded on its family under another action; nothing was written.";
+            var (existing, hash) = AlreadyRecordedOrRefuse(
+                recorded,
+                DecisionActionCatalog.IpFamilyWizardCommitCode,
+                () => IpFamilyWizardDecisionHash(request),
+                otherCodeRefusal,
+                IpFamilyWizardOtherContentRefusal,
+                IpFamilyWizardContentUnreadableRefusal);
+
+            if (existing.Id != Guid.Empty)
+            {
+                return AlreadyRecorded(existing, plan);
+            }
+
+            // The family's one core record: itself (the CORE branch of the core-ancestor resolver), the decision context.
+            var (core, derived) = await ResolveBillingCoreAsync(subject, ct).ConfigureAwait(false);
+            if (core is null || !string.Equals(core.EntityLogicalName, IpFamilyTable, StringComparison.OrdinalIgnoreCase) || core.RecordId != request.FamilyId)
+            {
+                throw new DecisionRecordRefusedException(
+                    DecisionRecordRefusalReason.SubjectUnfileable,
+                    "The family is not its own core record, so the wizard run cannot be recorded; nothing was written.");
+            }
+
+            DecisionRecordWriteResult written;
+            try
+            {
+                written = await CreateAsync(
+                        IpFamilyWizardReview(request, plan, key, core) with { ReviewHash = hash },
+                        plan with { AlreadyDerived = derived, RecordId = DecisionRecordIdOf(key) },
+                        resolvedOwner: null,
+                        ct)
+                    .ConfigureAwait(false);
+            }
+            catch (DerivedRecordIdTakenException taken)
+            {
+                // A concurrent attempt of this run created the record first. The same lookup and EXACTLY the same rules as above.
+                var stored = await FindIpFamilyWizardRecordsAsync(subject, key, ct).ConfigureAwait(false);
+                var (found, _) = AlreadyRecordedOrRefuse(
+                    stored, DecisionActionCatalog.IpFamilyWizardCommitCode, () => hash, otherCodeRefusal,
+                    IpFamilyWizardOtherContentRefusal, IpFamilyWizardContentUnreadableRefusal);
+                if (found.Id != Guid.Empty)
+                {
+                    await ShareIfThisCallsRecordAsync(taken, found.Id).ConfigureAwait(false);
+                    return AlreadyRecorded(found, plan);
+                }
+
+                // Review finding 3: the run's id is held, but not under this family. When the holder is this writer's own wizard record (the run
+                // is recorded on ANOTHER family), a retry can never succeed: refused as permanent, not as a lookup fault.
+                if (await WizardRecordHoldsIdAsync(taken.DerivedId, ct).ConfigureAwait(false))
+                {
+                    throw new DecisionRecordRefusedException(
+                        DecisionRecordRefusalReason.ReviewInvalid,
+                        "This wizard run is already recorded on another family; nothing was written.",
+                        innerException: taken.InnerException);
+                }
+
+                throw DerivedRecordIdNotAnswered(DecisionRecordRefusalReason.IpFamilyWizardLookupFailed, taken);
+            }
+
+            _logger.LogInformation(
+                "Decision Record {RecordId} written for family wizard run {RunId} on family {FamilyId}: {Created} created, {Refused} refused.",
+                written.RecordId, request.RunId, request.FamilyId, request.CreatedRightIds.Count, request.RefusedMembers.Count);
+            return written with { ConfirmedByUserId = request.ConfirmedByUserId };
+        }
+        catch (DecisionRecordRefusedException ex)
+        {
+            LogRefusal(request.RunId, ex);
+            throw;
+        }
+
+        DecisionRecordWriteResult AlreadyRecorded((Guid Id, Guid? ConfirmedBy, string Code, string? Hash) existing, Plan plan)
+        {
+            _logger.LogInformation(
+                "Family wizard run {RunId} already recorded as Decision Record {RecordId}; nothing written.", request.RunId, existing.Id);
+            return new DecisionRecordWriteResult(existing.Id, plan.Class, [])
+            {
+                AlreadyRecorded = true,
+                ConfirmedByUserId = existing.ConfirmedBy,
+            };
+        }
+    }
+
+    /// <summary>
+    /// A stable hash of what the wizard run's decision IS, stored in <c>sprk_steps</c> beside the key (the Procedure hash's shape). Covered: the
+    /// code, the family, the run, the basis right, the action and the person. Not covered, because a retry of the same run may differ in them:
+    /// the created and refused lists (the first record stands), the decision time and the deciding contact.
+    /// </summary>
+    internal static string IpFamilyWizardDecisionHash(IpFamilyWizardDecisionRecordRequest r)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        var canonical = new
+        {
+            code = DecisionActionCatalog.IpFamilyWizardCommitCode,
+            familyId = r.FamilyId,
+            runId = r.RunId,
+            basisRightId = r.BasisRightId,
+            action = r.WizardAction,
+            confirmedBy = NoneIfEmpty(r.ConfirmedByUserId),
+        };
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
+    }
+
+    /// <summary>Whether the record holding <paramref name="recordId"/> is this writer's own family wizard record (created by the writer identity,
+    /// the wizard code), on whatever family. A row a person created at the id is not (it stays a lookup failure, the derivable-id known limit).</summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the read faulted.</exception>
+    private async Task<bool> WizardRecordHoldsIdAsync(Guid recordId, CancellationToken ct)
+    {
+        try
+        {
+            var query = new QueryExpression(Table) { ColumnSet = new ColumnSet("sprk_actioncode"), TopCount = 1, NoLock = true };
+            query.Criteria.AddCondition("sprk_decisionrecordid", ConditionOperator.Equal, recordId);
+            await AddWriterFilterAsync(query, IpFamilyWizardLookupCodes, ct).ConfigureAwait(false);
+            var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+            return (rows?.Entities ?? Enumerable.Empty<Entity>()).Any(row => row.Id == recordId
+                && DecisionActionCatalog.TryGetIpFamilyWizard(row.GetAttributeValue<string>("sprk_actioncode"), out _));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.IpFamilyWizardLookupFailed,
+                "Whether the wizard run's Decision Record already exists could not be checked, so nothing was written.",
+                innerException: ex);
+        }
+    }
+
+    /// <summary>The wizard run records already written under this key on the family (the Procedure lookup's query, narrowed to the wizard code;
+    /// the code check is repeated on each row read).</summary>
+    /// <exception cref="DecisionRecordRefusedException"><see cref="DecisionRecordRefusalReason.IpFamilyWizardLookupFailed"/>: the lookup (or the
+    /// writer identity it is narrowed by) faulted. Nothing is written.</exception>
+    private Task<IReadOnlyList<(Guid Id, Guid? ConfirmedBy, string Code, string? Hash)>> FindIpFamilyWizardRecordsAsync(
+        DecisionRecordRef subject, Guid key, CancellationToken ct) =>
+        FindKeyedRecordsAsync(
+            subject,
+            key,
+            IpFamilyWizardLookupCodes,
+            static code => DecisionActionCatalog.TryGetIpFamilyWizard(code, out _),
+            DecisionRecordRefusalReason.IpFamilyWizardLookupFailed,
+            "Whether the wizard run's Decision Record already exists could not be checked, so nothing was written.",
+            ct);
+
+    /// <summary>The wizard run's checks, with no I/O, and the plan its record is built from (one taken step, Judgement, Authorized): the basis and
+    /// action as values, the refused members as an undeclared value, the created rights as the step's written rows.</summary>
+    private static Plan ValidateIpFamilyWizard(IpFamilyWizardDecisionRecordRequest r)
+    {
+        static DecisionRecordRefusedException Invalid(string message) => new(DecisionRecordRefusalReason.ReviewInvalid, message);
+
+        if (r.RunId == Guid.Empty) throw Invalid("RunId is required: the record's key is the wizard run.");
+        if (r.FamilyId == Guid.Empty) throw Invalid("FamilyId is required.");
+        if (r.BasisRightId == Guid.Empty) throw Invalid("BasisRightId is required.");
+        if (r.ConfirmedByUserId == Guid.Empty) throw Invalid("ConfirmedByUserId is required: a wizard commit is always a person's decision.");
+        if (r.WizardAction is null || !Ip.IpWizardActionMap.Actions.ContainsKey(r.WizardAction)) throw Invalid("WizardAction is not a wizard action.");
+        if (r.CreatedRightIds is null || r.RefusedMembers is null) throw Invalid("The created rights and the refused members are required (empty when none).");
+
+        var members = r.CreatedRightIds.Count + r.RefusedMembers.Count;
+        if (members == 0) throw Invalid("A wizard run records at least one created or refused member.");
+        if (members > Ip.IpFamilyWizardService.MaxMembers) throw Invalid($"A wizard run has at most {Ip.IpFamilyWizardService.MaxMembers} members.");
+        if (r.CreatedRightIds.Any(id => id == Guid.Empty) || r.CreatedRightIds.Distinct().Count() != r.CreatedRightIds.Count)
+        {
+            throw Invalid("The created rights must be distinct, non-empty ids.");
+        }
+
+        if (r.CreatedRightIds.Contains(r.BasisRightId)) throw Invalid("The basis right is not a member the run created.");
+
+        foreach (var refused in r.RefusedMembers)
+        {
+            if (refused is null || refused.Index < 0 || refused.Index >= Ip.IpFamilyWizardService.MaxMembers)
+                throw Invalid("A refused member names its position in the run.");
+            if (refused.MemberKey is not null && !IpWizardMemberKeyShape.IsMatch(refused.MemberKey))
+                throw Invalid("A refused member's key is not a wizard member key.");
+            if (refused.Code is null || !IpWizardRefusalCodeShape.IsMatch(refused.Code))
+                throw Invalid("A refused member's code is not a refusal code.");
+        }
+
+        if (r.RefusedMembers.Select(m => m.Index).Distinct().Count() != r.RefusedMembers.Count) throw Invalid("A refused member is listed twice.");
+
+        if (!DecisionActionCatalog.TryGetIpFamilyWizard(DecisionActionCatalog.IpFamilyWizardCommitCode, out var definition) || definition.Gate is null)
+        {
+            throw new DecisionRecordRefusedException(
+                DecisionRecordRefusalReason.RecordClassUnderivable,
+                "The family wizard commit is not in the catalog, so the record class cannot be derived; nothing was written.");
+        }
+
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["basisRight"] = r.BasisRightId,
+            ["action"] = r.WizardAction,
+            [IpFamilyWizardRefusedKey] = r.RefusedMembers.Select(m => new { index = m.Index, memberKey = m.MemberKey, code = m.Code }).ToList(),
+        };
+        var written = r.CreatedRightIds.Select(id => new DecisionRecordRef(IpRightTable, id)).ToList();
+        var step = new DecisionRecordStep(definition.Code, Taken: true, values, "Committed", written);
+        var steps = new List<(DecisionRecordStep Step, DecisionActionDefinition Def)> { (step, definition) };
+        var recordClass = definition.RecordClass == DecisionRecordClass.Judgement ? RecordedDecisionClass.Judgement : RecordedDecisionClass.Routine;
+        return new Plan(recordClass, AuthorizedOutcome, steps, steps);
+    }
+
+    /// <summary>The review shape the shared builders read: no policy version, no Signal, filed under the family, which is also the core.</summary>
+    private static DecisionRecordRequest IpFamilyWizardReview(IpFamilyWizardDecisionRecordRequest r, Plan plan, Guid key, DecisionRecordCore core) => new(
+        ReviewId: key,
+        PolicyVersionId: Guid.Empty,
+        Core: core,
+        ItemSubject: new DecisionRecordRef(IpFamilyTable, r.FamilyId),
+        ConfirmedByUserId: r.ConfirmedByUserId,
+        DecidedOn: r.DecidedOn,
+        Steps: plan.Steps.Select(s => s.Step).ToList(),
+        FollowOns: [],
+        GateTier: Ai.PublicContracts.DecisionGateTier.ToText(Ai.PublicContracts.DecisionGateTier.Resolve(plan.Steps[0].Def.Gate!)),
+        ResolvedSignalIds: [],
+        FactValues: new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["runId"] = r.RunId.ToString("D", CultureInfo.InvariantCulture),
+            ["familyId"] = r.FamilyId.ToString("D", CultureInfo.InvariantCulture),
+            ["basisRightId"] = r.BasisRightId.ToString("D", CultureInfo.InvariantCulture),
+            ["action"] = r.WizardAction,
+            ["created"] = r.CreatedRightIds.Count,
+            ["refused"] = r.RefusedMembers.Count,
+        },
+        DeciderRole: IpFamilyWizardDeciderRole,
+        Because: null,
+        Reason: null,
         DeciderContactId: r.DeciderContactId);
 
     /// <summary>
