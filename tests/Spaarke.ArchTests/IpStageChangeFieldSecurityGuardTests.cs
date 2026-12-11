@@ -13,11 +13,10 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI).
 /// </summary>
 /// <remarks>
-/// <para><b>Maintenance and limit.</b> The solution source does not carry the IP tables yet (task 046 syncs them,
-/// <see cref="IpRightEntityXml"/>). Until it does, this guard pins the column set only and the "not secured" fact rests on the DEV metadata
-/// read above. When <c>Entities/sprk_ipright/Entity.xml</c> lands, <see cref="TheRightsSourceIsAbsent_UntilTask046_ThenScanned"/> fails once:
-/// delete that ratchet and the scan below runs on the real file. If a column must become secured, the stage change first needs a caller
-/// field-level check (and <see cref="CallerFieldLevelCheckExists"/> set with it), with uac-r2's sign-off.</para>
+/// <para><b>Maintenance and limit.</b> The solution source carries the IP tables since task 046, so <see cref="NoStageChangeColumnIsSecured"/>
+/// scans the real <see cref="IpRightEntityXml"/> (the ratchet that failed once when the file landed is deleted). If a column must become
+/// secured, the stage change first needs a caller field-level check (and <see cref="CallerFieldLevelCheckExists"/> set with it), with
+/// uac-r2's sign-off.</para>
 /// </remarks>
 public class IpStageChangeFieldSecurityGuardTests
 {
@@ -43,20 +42,31 @@ public class IpStageChangeFieldSecurityGuardTests
     [Fact(DisplayName = "IP stage change: no stage-change column is field-secured in the solution source without a caller field-level check")]
     public void NoStageChangeColumnIsSecured()
     {
-        if (!File.Exists(IpRightEntityXml))
-            return; // ratchet below: the source does not carry the table yet (task 046)
+        Assert.True(File.Exists(IpRightEntityXml), "Entities/sprk_ipright/Entity.xml is missing from the solution source (task 046 put it there).");
 
-        var secured = SecuredColumns(File.ReadAllText(IpRightEntityXml), IpStageChange.StageChangeColumns);
+        var xml = File.ReadAllText(IpRightEntityXml);
+        var missing = MissingColumns(xml, IpStageChange.StageChangeColumns);
+        Assert.True(missing.Count == 0,
+            "The solution source's sprk_ipright Entity.xml does not define a column the IP stage change writes, so the field-security scan below "
+            + "would pass without checking it (renamed, or dropped by a bad export):\n  " + string.Join("\n  ", missing));
+
+        var secured = SecuredColumns(xml, IpStageChange.StageChangeColumns);
         Assert.True(CallerFieldLevelCheckExists || secured.Count == 0,
             "A column the IP stage change writes as the writer identity is field-secured, and the change runs no caller field-level check:\n  "
             + string.Join("\n  ", secured));
     }
 
-    [Fact(DisplayName = "IP stage change field security ratchet: sprk_ipright is not in the solution source yet (task 046); delete this when it is")]
-    public void TheRightsSourceIsAbsent_UntilTask046_ThenScanned()
+    [Fact(DisplayName = "IP stage change field security control (must fire): the scan fails when the right's source lacks a stage-change column, or points at a copy without it")]
+    public void ScanFailsWhenAGuardedColumnIsMissing()
     {
-        Assert.False(File.Exists(IpRightEntityXml),
-            "Entities/sprk_ipright/Entity.xml is now in the solution source: delete this ratchet so NoStageChangeColumnIsSecured scans it.");
+        // The real file defines all eight (the guard test above); a copy without sprk_stageid reports it.
+        Assert.Empty(MissingColumns(File.ReadAllText(IpRightEntityXml), ExpectedColumns));
+        var without = File.ReadAllText(IpRightEntityXml).Replace("sprk_stageid", "sprk_renamedstage", StringComparison.Ordinal);
+        Assert.Equal(["sprk_stageid"], MissingColumns(without, ExpectedColumns));
+
+        // The same scan, pointed at a file that holds none of them (an empty entity), reports all eight; and an unsecured copy of the real file is clean.
+        Assert.Equal(ExpectedColumns.OrderBy(c => c, StringComparer.Ordinal), MissingColumns(EntityXml(("sprk_applicationnumber", 0)), ExpectedColumns).OrderBy(c => c, StringComparer.Ordinal));
+        Assert.Empty(SecuredColumns(File.ReadAllText(IpRightEntityXml), ExpectedColumns));
     }
 
     [Fact(DisplayName = "IP stage change field security control (must fire): a secured stage-change column is reported")]
@@ -84,6 +94,16 @@ public class IpStageChangeFieldSecurityGuardTests
             .Select(a => a.Name.ToLowerInvariant())
             .Distinct(StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>The <paramref name="columns"/> an <c>Entity.xml</c> does not define as attributes (logical names, case-insensitive).</summary>
+    internal static List<string> MissingColumns(string entityXml, IEnumerable<string> columns)
+    {
+        var defined = XDocument.Parse(entityXml).Descendants()
+            .Where(e => e.Name.LocalName == "attribute")
+            .Select(a => a.Elements().FirstOrDefault(x => x.Name.LocalName == "LogicalName")?.Value?.Trim() ?? string.Empty)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return columns.Where(c => !defined.Contains(c)).Select(c => c.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToList();
     }
 
     private static string EntityXml(params (string Column, int Secured)[] attributes) =>

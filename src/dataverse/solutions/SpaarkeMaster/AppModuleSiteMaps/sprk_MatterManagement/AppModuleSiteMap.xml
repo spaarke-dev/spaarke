@@ -75,6 +75,112 @@
         <SubArea Id="subarea_7b59a771" Icon="/_imgs/imagestrips/transparent_spacer.gif" Entity="team" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA" />
       </Group>
     </Area>
+    <Area Id="area_ip_patents" ResourceId="SitemapDesigner.NewArea" ShowGroups="true" IntroducedVersion="7.0.0.0">
+      <Titles>
+        <Title LCID="1033" Title="Patents" />
+      </Titles>
+      <Group Id="group_area_ip_patents" ResourceId="SitemapDesigner.NewGroup" DescriptionResourceId="SitemapDesigner.NewGroup" IntroducedVersion="7.0.0.0" IsProfile="false" ToolTipResourseId="SitemapDesigner.Unknown">
+        <Titles>
+          <Title LCID="1033" Title="Patents" />
+        </Titles>
+        <SubArea Id="area_ip_patents_1" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipfamily&amp;viewid={E4BFE777-11B0-0220-41FC-6AFF225E78BC}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Patent families" />
+          </Titles>
+          <Privilege Entity="sprk_ipfamily" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_patents_2" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={751C030F-593B-1066-FAC0-90269D4ED83D}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Patents" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_patents_3" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={F395597D-B6E9-43FF-4899-D67A1CCDE152}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Utility models" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_patents_4" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={0D787C95-5A13-F0F2-DEE6-EF97151A29B7}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="SPCs" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+      </Group>
+    </Area>
+    <Area Id="area_ip_trademarks" ResourceId="SitemapDesigner.NewArea" ShowGroups="true" IntroducedVersion="7.0.0.0">
+      <Titles>
+        <Title LCID="1033" Title="Trademarks" />
+      </Titles>
+      <Group Id="group_area_ip_trademarks" ResourceId="SitemapDesigner.NewGroup" DescriptionResourceId="SitemapDesigner.NewGroup" IntroducedVersion="7.0.0.0" IsProfile="false" ToolTipResourseId="SitemapDesigner.Unknown">
+        <Titles>
+          <Title LCID="1033" Title="Trademarks" />
+        </Titles>
+        <SubArea Id="area_ip_trademarks_1" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipfamily&amp;viewid={5688DB93-3FE3-92C4-3F0C-D168CFE01C47}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Trademark families" />
+          </Titles>
+          <Privilege Entity="sprk_ipfamily" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_trademarks_2" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={5BD26C86-683E-ACD7-14F3-5F5264066D2C}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Trademarks" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+      </Group>
+    </Area>
+    <Area Id="area_ip_designs" ResourceId="SitemapDesigner.NewArea" ShowGroups="true" IntroducedVersion="7.0.0.0">
+      <Titles>
+        <Title LCID="1033" Title="Designs" />
+      </Titles>
+      <Group Id="group_area_ip_designs" ResourceId="SitemapDesigner.NewGroup" DescriptionResourceId="SitemapDesigner.NewGroup" IntroducedVersion="7.0.0.0" IsProfile="false" ToolTipResourseId="SitemapDesigner.Unknown">
+        <Titles>
+          <Title LCID="1033" Title="Designs" />
+        </Titles>
+        <SubArea Id="area_ip_designs_1" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipfamily&amp;viewid={E44AE833-94AD-ADDE-C7CB-D3249A7A3E1A}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Design families" />
+          </Titles>
+          <Privilege Entity="sprk_ipfamily" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_designs_2" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={A356769D-F1D8-B0E8-8B7E-332892B1E67D}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Designs" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+      </Group>
+    </Area>
+    <Area Id="area_ip_all" ResourceId="SitemapDesigner.NewArea" ShowGroups="true" IntroducedVersion="7.0.0.0">
+      <Titles>
+        <Title LCID="1033" Title="All IP" />
+      </Titles>
+      <Group Id="group_area_ip_all" ResourceId="SitemapDesigner.NewGroup" DescriptionResourceId="SitemapDesigner.NewGroup" IntroducedVersion="7.0.0.0" IsProfile="false" ToolTipResourseId="SitemapDesigner.Unknown">
+        <Titles>
+          <Title LCID="1033" Title="All intellectual property" />
+        </Titles>
+        <SubArea Id="area_ip_all_1" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={FE4722F9-319C-072B-48F3-88830AE80962}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="IP portfolio" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_all_2" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipfamily&amp;viewid={E46DBAAD-494A-74E4-8991-A5E55280A094}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="All families" />
+          </Titles>
+          <Privilege Entity="sprk_ipfamily" Privilege="Read" />
+        </SubArea>
+        <SubArea Id="area_ip_all_3" Icon="/_imgs/imagestrips/transparent_spacer.gif" Url="/main.aspx?pagetype=entitylist&amp;etn=sprk_ipright&amp;viewid={25276E04-7D9D-EB9F-4449-165FF9A0CA9A}&amp;viewtype=1039" Client="All,Outlook,OutlookLaptopClient,OutlookWorkstationClient,Web" AvailableOffline="true" PassParams="false" Sku="All,OnPremise,Live,SPLA">
+          <Titles>
+            <Title LCID="1033" Title="Family members" />
+          </Titles>
+          <Privilege Entity="sprk_ipright" Privilege="Read" />
+        </SubArea>
+      </Group>
+    </Area>
     <Area Id="NewArea_9eb7f9498" ResourceId="SitemapDesigner.NewArea" ShowGroups="false">
       <Titles>
         <Title LCID="1033" Title="ADMIN" />

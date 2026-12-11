@@ -1917,6 +1917,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::SecureOnlyLookups"] = new(
                 ["sprk_ipright", "sprk_iprightlink"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::SourceOnlyTables"] = new(
+                ["sprk_ipright"],
+                "Task 046 (022b, uac-r2 approved 2026-12-11): the tables whose sprk_accesspermission is read only as a field-mapping source; an access-column list for the Restricted-source check, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Ip.IpKeyFieldChange::EntitySetByTable"] = new(
                 ["sprk_ipright"],
                 "Task 030: the typed key-field change's tables (the right and the family); a write path, not an external-visibility map."),
