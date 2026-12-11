@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Fields;
 /// an in-memory <c>sprk_event</c> table and an in-memory intent-key claim. Owner decisions U-05 / D-DK-12 (2026-12-10): Human &gt; Feed &gt;
 /// Engine &gt; System default; administrators may set Never or Auto; Auto never overrides a person's value.
 /// </summary>
-public sealed class UpdateFieldHandlerTests
+public sealed partial class UpdateFieldHandlerTests
 {
     private const string RuleKey = "US-TM-RENEWAL";
     private const string Hash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -194,8 +194,9 @@ public sealed class UpdateFieldHandlerTests
 
     // ── Acceptance 3: a field not on the allow-list is refused, with a diagnostic ──
 
+    // sprk_duedate left this list in task 413a-1: it is an engine-only field the WRITE path takes (FieldAllowList.FindForWrite); a rule naming
+    // it is still refused (AnUpdateFieldIntent_IsRefused_FailClosed_UntilTheIpWritePathExists, TheDueDate_IsEngineOnly_RulesCannotNameIt).
     [Theory]
-    [InlineData("sprk_duedate")]
     [InlineData("sprk_description")]
     [InlineData("sprk_assignedto")]
     [InlineData("SPRK_FinalDueDate")]
@@ -217,6 +218,7 @@ public sealed class UpdateFieldHandlerTests
     [InlineData("asset.dates.expiry", UpdateFieldHandler.TargetNotWritableCode)]
     [InlineData("asset.status.stageCode", UpdateFieldHandler.TargetNotWritableCode)]
     [InlineData("sprk_finalduedate", UpdateFieldHandler.NoTargetCode)]
+    [InlineData("sprk_duedate", UpdateFieldHandler.NotAllowListedCode)] // task 413a-1: engine-only, a rule cannot name it
     public async Task AnUpdateFieldIntent_IsRefused_FailClosed_UntilTheIpWritePathExists(string field, string code)
     {
         var world = new World(Row());
@@ -528,14 +530,17 @@ public sealed class UpdateFieldHandlerTests
     [Fact]
     public void TheEngineEventEntriesOfTheAllowList_AreExactlyTheWritersFieldMembers()
     {
-        var members = new EngineEventUpdate(TaskId, Stamp) { FinalDueDate = Proposed, BaseDate = Proposed }.Fields().Select(f => f.Column);
+        var members = new EngineEventUpdate(TaskId, Stamp) { FinalDueDate = Proposed, BaseDate = Proposed, DueDate = Proposed }.Fields().Select(f => f.Column);
 
-        FieldAllowList.Fields.Where(f => f.Target == FieldTarget.EngineEvent).Select(f => f.Key).Should().Equal(members);
+        // Task 413a-1: the writer's members are the rule-nameable event fields plus the engine-only ones (the working due date).
+        FieldAllowList.Fields.Concat(FieldAllowList.EngineOnlyFields).Where(f => f.Target == FieldTarget.EngineEvent).Select(f => f.Key).Should().Equal(members);
+        members.Should().OnlyContain(m => FieldAllowList.FindForWrite(m) != null);
         FieldAllowList.Find(EngineEventColumns.FinalDueDate)!.Ladder.Should().NotContain(FieldValueSource.Feed, "no feed reports the statutory bar");
         FieldAllowList.Find("asset.dates.expiry")!.Target.Should().Be(FieldTarget.IpRight, "owner Q-213-2; written once task 405 names the IP writer");
         UpdateFieldHandler.Codes.Concat([
                 AcceptHeldChangeService.NotAHeldChangeCode, AcceptHeldChangeService.HeldChangeClosedCode,
-                AcceptHeldChangeService.HeldChangeStaleCode, AcceptHeldChangeService.HeldChangeTargetMismatchCode])
+                AcceptHeldChangeService.HeldChangeStaleCode, AcceptHeldChangeService.HeldChangeTargetMismatchCode,
+                EngineEventWriter.ChangedSinceCode, EngineEventWriter.ExpectedOnAcceptCode])
             .Should().OnlyContain(c => c.Length <= 50);
     }
 
