@@ -187,13 +187,7 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Office/OfficeMatterTypeLookupContractTests.cs"] = (2, "024"),
 
-        // Reason: WithMakersContact(..) swaps IIdentityNormalizationService with a derived host per test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Office/OfficeQuickCreateAdapterContractTests.cs"] = (1, "021"),
 
-        // Reason: WithMakersContact(..) swaps IIdentityNormalizationService with a derived host per test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Office/OfficeQuickCreateFieldsContractTests.cs"] = (1, "021"),
 
 
         // Reason: CreateSummaryReaderClient() swaps IAccessDataSource with a derived host per test (P3).
