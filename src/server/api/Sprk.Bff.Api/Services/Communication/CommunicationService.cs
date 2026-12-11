@@ -2664,18 +2664,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Step 1: Validate request (shared mailbox path)
         ValidateRequest(request, correlationId);
 
-        // Step 1b: Download and validate attachments (if any)
-        List<ChannelAttachment>? fileAttachments = null;
-        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
-        if (request.AttachmentDocumentIds is { Length: > 0 })
-        {
-            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
-            fileAttachments = prepared.Attachments;
-            attachmentSources = prepared.Sources;
-        }
-
-        // Step 2: Resolve sender
+        // Step 2: Resolve sender (bff-performance-r1 task 023: before the attachments are downloaded, so a refused sender or a
+        // sender at its daily limit is answered at once instead of after every attachment has been read)
         var senderResult = _senderValidator.Resolve(request.FromMailbox);
         if (!senderResult.IsValid)
         {
@@ -2727,6 +2717,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sendsToday"] = senderAccount.SendsToday,
                     ["dailySendLimit"] = senderAccount.DailySendLimit.Value
                 });
+        }
+
+        // Step 1b: Download and validate attachments (if any)
+        List<ChannelAttachment>? fileAttachments = null;
+        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
+        if (request.AttachmentDocumentIds is { Length: > 0 })
+        {
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
+            fileAttachments = prepared.Attachments;
+            attachmentSources = prepared.Sources;
         }
 
         // Step 2c (task 146 r1, verifier item 10): the communication's record — its filing and OWNER — is prepared BEFORE

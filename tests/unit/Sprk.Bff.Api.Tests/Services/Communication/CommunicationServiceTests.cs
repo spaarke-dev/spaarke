@@ -4,6 +4,7 @@ using System.Text;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Graph;
@@ -287,6 +288,97 @@ public class CommunicationServiceTests
         var ex = await act.Should().ThrowAsync<SdapProblemException>();
         ex.Which.Code.Should().Be("NO_DEFAULT_SENDER");
         ex.Which.StatusCode.Should().Be(400);
+    }
+
+    // bff-performance-r1 task 023: a refused sender (or a sender at its daily limit) is answered before any attachment is read.
+    // The probes are the first two things the attachment download touches: the scope it opens and the document row it loads.
+    private (CommunicationService Sut, Mock<IServiceScopeFactory> Scopes, Mock<IDocumentDataverseService> Documents) CreateServiceWithAttachmentProbes(
+        CommunicationAccountService accountService)
+    {
+        var options = CreateDefaultOptions();
+        var senderValidator = new ApprovedSenderValidator(
+            Options.Create(options),
+            accountService,
+            Mock.Of<IDistributedCache>(),
+            Mock.Of<ILogger<ApprovedSenderValidator>>());
+        var scopes = new Mock<IServiceScopeFactory>();
+        scopes.Setup(f => f.CreateScope()).Throws(new InvalidOperationException("attachment download reached"));
+        var documents = new Mock<IDocumentDataverseService>();
+
+        var sut = new CommunicationService(
+            CommunicationChannelTestFactory.CreateDispatcher(_graphClientFactoryMock.Object),
+            senderValidator,
+            Mock.Of<ICommunicationDataverseService>(),
+            Mock.Of<IGenericEntityService>(),
+            documents.Object,
+            accountService,
+            null!, // JobSubmissionService — not reached
+            Mock.Of<ICommunicationEnrichmentService>(),
+            Options.Create(options),
+            Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
+            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
+            _loggerMock.Object,
+            scopeFactory: scopes.Object);
+        return (sut, scopes, documents);
+    }
+
+    private static CommunicationAccountService CreateAccountService(Mock<IDataverseService> dataverse) => new(
+        dataverse.Object,
+        dataverse.Object,
+        Mock.Of<IDistributedCache>(),
+        Mock.Of<ILogger<CommunicationAccountService>>());
+
+    [Fact]
+    public async Task SendAsync_WithInvalidSenderAndAttachments_RefusesBeforeReadingAnyAttachment()
+    {
+        // Arrange — an unapproved From mailbox on a send that names attachments
+        var (sut, scopes, documents) = CreateServiceWithAttachmentProbes(CreateAccountService(new Mock<IDataverseService>()));
+        var request = CreateValidRequest(fromMailbox: "unauthorized@evil.com") with
+        {
+            AttachmentDocumentIds = new[] { Guid.NewGuid().ToString(), Guid.NewGuid().ToString() }
+        };
+
+        // Act
+        var act = () => sut.SendAsync(request);
+
+        // Assert — refused as an invalid sender; nothing was downloaded
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.Code.Should().Be("INVALID_SENDER");
+        ex.Which.StatusCode.Should().Be(400);
+        scopes.Verify(f => f.CreateScope(), Times.Never, "the attachment download opens a scope first");
+        documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SendAsync_WithSenderAtDailyLimitAndAttachments_RefusesBeforeReadingAnyAttachment()
+    {
+        // Arrange — the approved default sender has sent its whole daily allowance
+        var account = new Microsoft.Xrm.Sdk.Entity("sprk_communicationaccount") { Id = Guid.NewGuid() };
+        account["sprk_emailaddress"] = "noreply@contoso.com";
+        account["sprk_name"] = "Contoso Notifications";
+        account["sprk_sendenabled"] = true;
+        account["sprk_isdefaultsender"] = true;
+        account["sprk_sendstoday"] = 5;
+        account["sprk_dailysendlimit"] = 5;
+        var dataverse = new Mock<IDataverseService>();
+        dataverse
+            .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { account });
+        var (sut, scopes, documents) = CreateServiceWithAttachmentProbes(CreateAccountService(dataverse));
+        var request = CreateValidRequest(fromMailbox: "noreply@contoso.com") with
+        {
+            AttachmentDocumentIds = new[] { Guid.NewGuid().ToString() }
+        };
+
+        // Act
+        var act = () => sut.SendAsync(request);
+
+        // Assert — refused at the limit; nothing was downloaded
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.Code.Should().Be("DAILY_SEND_LIMIT_REACHED");
+        ex.Which.StatusCode.Should().Be(429);
+        scopes.Verify(f => f.CreateScope(), Times.Never, "the attachment download opens a scope first");
+        documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     #endregion
