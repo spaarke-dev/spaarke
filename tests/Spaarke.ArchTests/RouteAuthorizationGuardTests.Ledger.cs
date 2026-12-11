@@ -648,6 +648,14 @@ public partial class RouteAuthorizationGuardTests
             + "inventor-matches decide in the handler, AS THE CALLER (IDataverseUserClient): every list is the caller's own read, so Dataverse applies "
             + "their table privileges and row access (HandlerDecisions). allowed-parents carries the credited AddRecordRouteAccessAuthorizationFilter "
             + "(read on the family named in the query, one 403 for a denied and an unknown family) and then reads the family's rights as the caller."),
+
+        // ---- IP family wizard: added by spaarke-ip-module-r1 task 036 (FR-19, NFR-02) ----
+        new GovernedFile("Api/Ip/IpFamilyWizardEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/ip/family-wizard/preview and POST /api/ip/family-wizard/commit (POST so member facts are never in a URL), in their own authorized, rate-limited "
+            + "/api/ip/family-wizard group mapped from MapIpEndpoints. Both carry the credited AddRecordRouteAccessAuthorizationFilter (read on the basis right's FAMILY, "
+            + "the family read off the basis right AS THE CALLER; a right the caller cannot read, an unknown right and a denied family are one 403), after a shape-only "
+            + "filter. The preview then reads everything as the caller (IpFamilyWizardService) and writes nothing; the commit is 501 ip_wizard_commit_not_available "
+            + "until task 037 and writes nothing."),
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
@@ -1415,7 +1423,10 @@ public partial class RouteAuthorizationGuardTests
     // 164 -> 165 (2026-12-10, spaarke-ip-module-r1 task 028, merged after 027). Net +1: Api/Ip/IpLookupEndpoints.cs ADDED -- GET /api/ip/lookups/* (RouteLevelGate, its own
     // /api/ip/lookups group; offices, filing-types and inventor-matches decide in the handler AS THE CALLER: HandlerDecisions below; allowed-parents is
     // credited by AddRecordRouteAccessAuthorizationFilter). Classified by GovernedFiles. Rebase note: other branches move this count too; recount at merge.
-    private const int ExpectedEndpointFileCount = 165;
+    // 165 -> 166 (2026-12-11, spaarke-ip-module-r1 task 036). Net +1: Api/Ip/IpFamilyWizardEndpoints.cs ADDED -- POST /api/ip/family-wizard/{preview,commit}
+    // (RouteLevelGate, its own group; both credited by AddRecordRouteAccessAuthorizationFilter on the basis right's family). Classified by GovernedFiles.
+    // Rebase note: other branches move this count too; recount at merge.
+    private const int ExpectedEndpointFileCount = 166;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1841,6 +1852,11 @@ public partial class RouteAuthorizationGuardTests
         new NotAuthorizationForm("AddEndpointFilter(ValidateParentLookupAsync)",
             "Task 028: GET /api/ip/lookups/allowed-parents request SHAPE only (IpLookupEndpoints.cs:398-407, no I/O: a filing type code and a family id), "
             + "run BEFORE the route's AddRecordRouteAccessAuthorizationFilter(\"read\") on the family so a 400 never becomes a 403; it decides nothing about any record."),
+        // ---- IP family wizard: added by spaarke-ip-module-r1 task 036 ----
+        new NotAuthorizationForm("AddEndpointFilter(ValidateWizardRequestAsync)",
+            "Task 036: POST /api/ip/family-wizard/{preview,commit} request SHAPE only (IpFamilyWizardEndpoints.ValidateWizardRequestAsync -> "
+            + "IpFamilyWizardService.ShapeProblem, no I/O: a basis right id, a known action, 1-200 offices, known fact keys), run BEFORE the routes' "
+            + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateDueAssigneeRequestAsync)",
             "Ontology platform R1 task 044: PATCH /api/v1/events/{id}/due-assignee request SHAPE only (EventDueAssigneeWrite.ShapeProblem, "
             + "no I/O): at least a due date or an assignee. It runs before the route's RecordRouteAccessAuthorizationFilter(\"write\") "

@@ -24,6 +24,15 @@ public static class IpErrorCodes
     /// <summary>A family-member create may duplicate a member (design §8 v0.4.2). A WARNING: the create stands.</summary>
     public const string MemberPossibleDuplicate = IpRefusalCodes.MemberPossibleDuplicate;
 
+    /// <summary>Task 036: a family-wizard member's office has more than one office-specific filing type for the action.</summary>
+    public const string MemberFilingTypeAmbiguous = IpRefusalCodes.MemberFilingTypeAmbiguous;
+
+    /// <summary>Task 036: a family-wizard request is malformed. 400.</summary>
+    public const string WizardRequestInvalid = IpRefusalCodes.WizardRequestInvalid;
+
+    /// <summary>Task 036: the family-wizard commit is not available yet (task 037). 501.</summary>
+    public const string WizardCommitNotAvailable = IpRefusalCodes.WizardCommitNotAvailable;
+
     // ── Family (FR-09) ────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A right names no family (or a write would clear it). Every right belongs to exactly one family.</summary>

@@ -30,6 +30,17 @@ public static class IpRefusalCodes
     /// <summary>A family-member create may duplicate a member (design §8 v0.4.2). A WARNING: the create stands.</summary>
     public const string MemberPossibleDuplicate = "ip_member_possible_duplicate";
 
+    /// <summary>Task 036 (FR-19): a family-wizard member's office has more than one office-specific filing type for the action, so the
+    /// reference data cannot decide the member's filing type. The member cannot be created.</summary>
+    public const string MemberFilingTypeAmbiguous = "ip_member_filingtype_ambiguous";
+
+    /// <summary>Task 036 (FR-19): a family-wizard request is malformed (no basis right, an unknown action, no offices, a bad run id or
+    /// member fact). 400.</summary>
+    public const string WizardRequestInvalid = "ip_wizard_request_invalid";
+
+    /// <summary>Task 036: the family-wizard commit is not available yet (task 037 implements it). Nothing was written. 501.</summary>
+    public const string WizardCommitNotAvailable = "ip_wizard_commit_not_available";
+
     // ── Family (FR-09) ────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A right names no family (or a write would clear it). Every right belongs to exactly one family.</summary>

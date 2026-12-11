@@ -1,0 +1,382 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Tests.Shared.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 036 (FR-19, NFR-02): the family wizard's routes and preview service. The preview runs on the REAL seeded
+/// reference data behind a fake of the caller's Dataverse client (<see cref="IpWizardDataverse"/>, the module boundary ADR-038 allows to
+/// mock) and a mock of the mapping-profile read; the hosted cases run the production routes through <see cref="CustomWebAppFactory"/>:
+/// 401 without a token, the shape filter's 400, the family filter's 403, and the commit's 501 until task 037.
+/// </summary>
+/// <remarks>
+/// Scope (one justification line, per the task's test-scope criterion): the stated contract (no write, the 20-office timing, the run id,
+/// the engine seam with and without an engine) and the named negatives (401, 403, 400), plus the hosted 200 (the routes reach the service
+/// through DI) and a failing engine (the ownership split's "still succeeds" must also hold when the engine errors, not only when it is absent).
+/// </remarks>
+public class IpFamilyWizardEndpointsContractTests
+    : SharedHostTest<IpFamilyWizardEndpointsContractTests.WizardHostFixture>, IClassFixture<IpFamilyWizardEndpointsContractTests.WizardHostFixture>
+{
+    private static readonly Guid Family = Guid.Parse("a0360000-0000-4000-8000-0000000000f1");
+    private static readonly Guid Pct = Guid.Parse("a0360000-0000-4000-8000-0000000000f2");
+
+    private readonly WizardHostFixture _factory;
+
+    public IpFamilyWizardEndpointsContractTests(WizardHostFixture factory) : base(factory) => _factory = factory;
+
+    /// <summary>One BFF host for the class (bff-test-host-sharing-r1): the caller's client and the access probe are slots each test sets.</summary>
+    public sealed class WizardHostFixture : CustomWebAppFactory, ISharedHostFixture
+    {
+        public WizardHostFixture()
+        {
+            SharedHost = new SharedHostFixture(GetType());
+            UserSlot = SharedHost.CreateSlot<IDataverseUserClient>();
+            ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+        }
+
+        public SharedHostFixture SharedHost { get; }
+
+        public Slot<IDataverseUserClient> UserSlot { get; }
+
+        public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IDataverseUserClient>(UserSlot.Proxy);
+                services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
+            });
+        }
+    }
+
+    // =====================================================================================
+    // The routes as hosted: 401, 400, 403, 501, 200
+    // =====================================================================================
+
+    [Theory]
+    [InlineData("/api/ip/family-wizard/preview")]
+    [InlineData("/api/ip/family-wizard/commit")]
+    public async Task BothRoutes_WithoutAuthentication_Return401(string url)
+    {
+        var response = await _factory.CreateClient().PostAsJsonAsync(url, Body("pct-national-phase", "US"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public void TheTwoRoutes_ArePostRoutes_InTheAuthorizedGroup()
+    {
+        var endpoints = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Where(e => e.RoutePattern.RawText!.StartsWith("/api/ip/family-wizard/", StringComparison.Ordinal)).ToList();
+
+        endpoints.Select(e => e.RoutePattern.RawText).Should().BeEquivalentTo("/api/ip/family-wizard/preview", "/api/ip/family-wizard/commit");
+        endpoints.Should().OnlyContain(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.SequenceEqual(new[] { "POST" })
+                                            && e.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
+    }
+
+    [Fact]
+    public async Task AnUnknownAction_Is400_BeforeAnyRead_EvenForACallerWhoCannotReadTheFamily()
+    {
+        var user = Scenario();
+        var probe = new CallerRecordAccessProbeDouble();
+        probe.Answer("sprk_ipfamilies", Family, AccessRights.None);
+        var client = HostedClient(user, probe);
+
+        var response = await client.PostAsJsonAsync("/api/ip/family-wizard/preview", Body("madrid-designation", "US"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.WizardRequestInvalid);
+        user.Reads.Should().BeEmpty("the shape filter answers before the family filter reads the basis right");
+    }
+
+    [Fact]
+    public async Task ACallerWhoCannotReadTheBasisRightsFamily_Gets403_TheSameAsForARightTheyCannotRead_AndNothingMoreIsRead()
+    {
+        var deniedFamily = Scenario();
+        var familyProbe = new CallerRecordAccessProbeDouble();
+        familyProbe.Answer("sprk_ipfamilies", Family, AccessRights.None);
+        var deniedResponse = await HostedClient(deniedFamily, familyProbe).PostAsJsonAsync("/api/ip/family-wizard/preview", Body("pct-national-phase", "US"));
+
+        var hiddenRight = Scenario();
+        hiddenRight.Hidden.Add(Pct);
+        var readProbe = new CallerRecordAccessProbeDouble();
+        readProbe.Answer("sprk_ipfamilies", Family, AccessRights.Read);
+        var hiddenResponse = await HostedClient(hiddenRight, readProbe).PostAsJsonAsync("/api/ip/family-wizard/preview", Body("pct-national-phase", "US"));
+
+        deniedResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        hiddenResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var denied = await deniedResponse.Content.ReadFromJsonAsync<JsonElement>();
+        var hidden = await hiddenResponse.Content.ReadFromJsonAsync<JsonElement>();
+        denied.GetProperty("detail").GetString().Should().Be(hidden.GetProperty("detail").GetString(), "a denied family and an unreadable right are one answer");
+        deniedFamily.Reads.Should().ContainSingle("only the filter's read of the basis right's family").Which.Should().StartWith("sprk_iprights?");
+    }
+
+    [Fact]
+    public async Task TheCommit_Is501UntilTask037_AndWritesNothing()
+    {
+        var user = Scenario();
+        var probe = new CallerRecordAccessProbeDouble();
+        probe.Answer("sprk_ipfamilies", Family, AccessRights.Read);
+
+        var response = await HostedClient(user, probe).PostAsJsonAsync("/api/ip/family-wizard/commit", Body("pct-national-phase", "US"));
+
+        response.StatusCode.Should().Be((HttpStatusCode)StatusCodes.Status501NotImplemented);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        problem.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.WizardCommitNotAvailable);
+        problem.GetProperty("title").GetString().Should().Be("Not implemented");
+        user.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ACallerWhoCanReadTheFamily_GetsThePreviewThroughTheHostedRoute()
+    {
+        var user = Scenario();
+        var probe = new CallerRecordAccessProbeDouble();
+        probe.Answer("sprk_ipfamilies", Family, AccessRights.Read);
+
+        var response = await HostedClient(user, probe).PostAsJsonAsync("/api/ip/family-wizard/preview", Body("pct-national-phase", "US", "EP"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("members").EnumerateArray().Select(m => m.GetProperty("filingTypeCode").GetString())
+            .Should().Equal("US-PAT-NS", "EP-PAT-EPCT");
+        user.Writes.Should().BeEmpty();
+    }
+
+    // =====================================================================================
+    // The service: no write, NFR-02 timing, run id, the engine seam
+    // =====================================================================================
+
+    [Fact]
+    public async Task TheTwentyOfficeFixturePreview_CompletesWithin3Seconds_WithRealisticReadLatency_AndWritesNothing()
+    {
+        var fixture = PctFixture();
+        var offices = fixture["expectedMembers"]!.AsArray().Select(m => m!["office"]!.GetValue<string>()).ToArray();
+        var user = Scenario(offices);
+        user.Latency = TimeSpan.FromMilliseconds(150);
+        var mappings = Mappings(TimeSpan.FromMilliseconds(150));
+
+        var clock = Stopwatch.StartNew();
+        var preview = Ok(await Service(user, mappings.Object).PreviewAsync(Request("pct-national-phase", offices), "trace-036", default));
+        clock.Stop();
+
+        clock.Elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(3), "NFR-02: a preview of 20 members in 3 s");
+        preview.Members.Should().HaveCount(20).And.OnlyContain(m => m.Status == IpWizardMemberStatus.Ready);
+        preview.Members.Select(m => m.FilingTypeCode).Should().Equal(
+            fixture["expectedMembers"]!.AsArray().Select(m => m!["filingType"]!.GetValue<string>()));
+        preview.Members.Should().OnlyContain(m => m.Inventors.Count == 1 && m.Owners.Count == 1 && m.CopiedFields.Count == 1);
+        user.Writes.Should().BeEmpty("the preview writes nothing");
+        mappings.Invocations.Should().OnlyContain(i => i.Method.Name.StartsWith("Get", StringComparison.Ordinal), "the mapping read is a read");
+    }
+
+    [Fact]
+    public async Task ThePreview_IssuesARunIdWhenTheRequestHasNone_AndEchoesTheCallersRunId()
+    {
+        var user = Scenario();
+        var service = Service(user, Mappings().Object);
+        var given = Guid.NewGuid().ToString("D");
+
+        var issued = Ok(await service.PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+        var echoed = Ok(await service.PreviewAsync(Request("pct-national-phase", "US") with { RunId = given }, "trace-036", default));
+        var again = Ok(await service.PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+
+        Guid.TryParse(issued.RunId, out var run).Should().BeTrue();
+        run.Should().NotBe(Guid.Empty);
+        again.RunId.Should().NotBe(issued.RunId, "each new run gets its own id");
+        echoed.RunId.Should().Be(given);
+        echoed.Members.Single().RunKey.Should().StartWith(given + "|");
+    }
+
+    [Fact]
+    public async Task WithTheNoEngineDefault_EveryMemberShowsNoTasks_AndThePreviewSucceeds()
+    {
+        var preview = Ok(await Service(Scenario(), Mappings().Object, new NoEngineTasksPreview())
+            .PreviewAsync(Request("pct-national-phase", "US", "CN"), "trace-036", default));
+
+        preview.Members.Should().OnlyContain(m => m.Tasks.Count == 0 && m.Status == IpWizardMemberStatus.Ready);
+        preview.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WithAnEngine_EachMemberShowsTheTasksTheEngineReturnsForIt_AndTheEngineCannotAddAMember()
+    {
+        var engine = new StubEngine();
+
+        var preview = Ok(await Service(Scenario(), Mappings().Object, engine)
+            .PreviewAsync(Request("pct-national-phase", "US", "CN", "WO"), "trace-036", default));
+
+        engine.Asked.Should().BeEquivalentTo([$"{Pct:N}|pct-national-entry|US", $"{Pct:N}|pct-national-entry|CN"],
+            "a member that cannot be created is not asked about");
+        preview.Members[0].Tasks.Should().ContainSingle().Which.Code.Should().Be("PCT.NP.US");
+        preview.Members[1].Tasks.Should().ContainSingle().Which.Code.Should().Be("PCT.NP.CN");
+        preview.Members[2].Tasks.Should().BeEmpty();
+        preview.Members.Should().HaveCount(3, "the engine's answer for a key it was not asked about is ignored");
+    }
+
+    [Fact]
+    public async Task AnEngineThatFails_LeavesThePreviewStanding_WithAWarning()
+    {
+        var preview = Ok(await Service(Scenario(), Mappings().Object, new StubEngine { Throw = true })
+            .PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+
+        preview.Members.Single().Should().Match<IpFamilyWizardMemberPreview>(m => m.Status == IpWizardMemberStatus.Ready && m.Tasks.Count == 0);
+        preview.Warnings.Should().ContainSingle().Which.Code.Should().Be(IpFamilyWizardService.EngineTasksUnavailableCode);
+    }
+
+    [Fact]
+    public async Task OnlyAClaimedPriorityClaimsOutsideTarget_IsReadForAccess_AnotherLinksTargetCostsNoRead()
+    {
+        var user = Scenario();
+        var claimedTarget = Guid.NewGuid();
+        var relatedTarget = Guid.NewGuid();
+        user.AddRight(Guid.NewGuid(), "US-PAT-PROV", "US", id: claimedTarget);
+        user.AddRight(Guid.NewGuid(), "US-PAT-PROV", "US", id: relatedTarget);
+        foreach (var (to, type) in new[] { (claimedTarget, "PRIORITY"), (relatedTarget, "RELATED_SUBJECT_MATTER") })
+        {
+            user.Add("sprk_iprightlinks", new JsonObject
+            {
+                ["sprk_iprightlinkid"] = Guid.NewGuid().ToString(),
+                ["_sprk_fromrightid_value"] = Pct.ToString(),
+                ["_sprk_torightid_value"] = to.ToString(),
+                ["_sprk_linktypeid_value"] = user.IdOf("sprk_iplinktype_refs", "sprk_code", type).ToString(),
+                ["sprk_claimed"] = true,
+            });
+        }
+
+        var preview = Ok(await Service(user, Mappings().Object).PreviewAsync(Request("pct-national-phase", "CN"), "trace-036", default));
+
+        user.Reads.Should().Contain(r => r.Contains(claimedTarget.ToString("D"), StringComparison.OrdinalIgnoreCase), "the carried claim's target is checked");
+        user.Reads.Should().NotContain(r => r.Contains(relatedTarget.ToString("D"), StringComparison.OrdinalIgnoreCase),
+            "a link no member carries is never read, so its failure cannot fail the preview");
+        preview.Members.Single().Links.Should().ContainSingle().Which.ToRightId.Should().Be(claimedTarget);
+    }
+
+    [Fact]
+    public async Task AFailedRead_KeepsTheCallersStatus_AndNeverReturnsAShorterPreview()
+    {
+        var user = Scenario();
+        user.FailRead = ("sprk_ipownerships", DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "no prvReadsprk_ipownership"));
+
+        var result = await Service(user, Mappings().Object).PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default);
+
+        result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+    }
+
+    // =====================================================================================
+    // Helpers
+    // =====================================================================================
+
+    private HttpClient HostedClient(IpWizardDataverse user, CallerRecordAccessProbe probe)
+    {
+        _factory.UserSlot.Set(user);
+        _factory.ProbeSlot.Set(probe);
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        return client;
+    }
+
+    private static object Body(string action, params string[] offices) =>
+        new { basisRightId = Pct, action, members = offices.Select(o => new { office = o }).ToArray() };
+
+    private static IpFamilyWizardRequest Request(string action, params string[] offices) =>
+        new(Pct, action, offices.Select(o => new IpFamilyWizardMemberRequest(o)).ToList());
+
+    /// <summary>The PCT fixture's family: the PCT right, its family inventor link and ownership row, over the seeded reference data.</summary>
+    private static IpWizardDataverse Scenario(params string[] extraOffices)
+    {
+        var user = IpWizardDataverse.WithSeed(extraOffices);
+        user.AddRight(Family, "WO-PAT-PCT", "WO", lifecycle: 659490001, id: Pct);
+        user.Add("sprk_ipinventorlinks", new JsonObject
+        {
+            ["sprk_ipinventorlinkid"] = Guid.NewGuid().ToString(),
+            ["_sprk_familyid_value"] = Family.ToString(),
+            ["_sprk_rightid_value"] = null,
+            ["_sprk_inventorid_value"] = Guid.NewGuid().ToString(),
+            ["sprk_sortorder"] = 1,
+            ["sprk_asfiledname"] = "Fixture Inventor Four",
+        });
+        user.Add("sprk_ipownerships", new JsonObject
+        {
+            ["sprk_ipownershipid"] = Guid.NewGuid().ToString(),
+            ["_sprk_familyid_value"] = Family.ToString(),
+            ["_sprk_rightid_value"] = null,
+            ["_sprk_organizationid_value"] = Guid.NewGuid().ToString(),
+            ["sprk_ownershiprole"] = 659490000,
+            ["sprk_sharepercent"] = 100,
+            ["sprk_fromdate"] = "2025-01-15",
+        });
+        return user;
+    }
+
+    private static Mock<IFieldMappingDataverseService> Mappings(TimeSpan? latency = null)
+    {
+        var mappings = new Mock<IFieldMappingDataverseService>(MockBehavior.Strict);
+        mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync("sprk_ipright", "sprk_ipright", It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string _, string purpose, bool _, CancellationToken ct) =>
+            {
+                if (latency is { } wait)
+                    await Task.Delay(wait, ct);
+                return
+                [
+                    new FieldMappingProfileEntity
+                    {
+                        Name = "IP " + purpose, SourceEntity = "sprk_ipright", TargetEntity = "sprk_ipright", PurposeKey = purpose, IsActive = true,
+                        Rules = [new FieldMappingRuleEntity { Name = "title", SourceField = "sprk_name", TargetField = "sprk_name" }],
+                    },
+                ];
+            });
+        return mappings;
+    }
+
+    private static IpFamilyWizardService Service(IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview? engine = null) =>
+        new(user, mappings, engine ?? new NoEngineTasksPreview(), NullLogger<IpFamilyWizardService>.Instance);
+
+    private static IpFamilyWizardPreview Ok(IResult result) =>
+        result.Should().BeOfType<Ok<IpFamilyWizardPreview>>().Subject.Value!;
+
+    private static JsonNode PctFixture() =>
+        JsonNode.Parse(File.ReadAllText(Path.Combine(IpWizardDataverse.FindRoot(), "tests", "fixtures", "ip-module", "pct-national-phase-20.json")))!;
+
+    /// <summary>A rules engine that answers one task per member it is asked about (and one for a key it was not asked about).</summary>
+    private sealed class StubEngine : IIpEngineTasksPreview
+    {
+        public bool Throw { get; init; }
+
+        public List<string> Asked { get; } = [];
+
+        public Task<IReadOnlyDictionary<string, IReadOnlyList<IpEngineTaskPreview>>> PreviewTasksAsync(
+            Guid basisRightId, IReadOnlyList<IpEngineMemberQuery> members, CancellationToken ct)
+        {
+            if (Throw)
+                throw new InvalidOperationException("engine down");
+            Asked.AddRange(members.Select(m => m.MemberKey));
+            var answer = members.ToDictionary(m => m.MemberKey,
+                m => (IReadOnlyList<IpEngineTaskPreview>)[new IpEngineTaskPreview($"PCT.NP.{m.OfficeCode}", "National phase entry", new DateOnly(2027, 7, 15))]);
+            answer["not-asked"] = [new IpEngineTaskPreview("X", "Not asked", null)];
+            return Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<IpEngineTaskPreview>>>(answer);
+        }
+    }
+}

@@ -4,7 +4,7 @@
     <title>Family wizard preview endpoint (FR-19, NFR-02)</title>
     <phase>1 Patents end to end (wizard)</phase>
     <gate>022, 024, 025, 026, 035 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Adds BFF endpoints and services (.cs); depends on 5 tasks.</rigor-reason>
     <model-tier>opus</model-tier>

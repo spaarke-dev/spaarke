@@ -464,7 +464,7 @@ public static class IpLookupEndpoints
     // Reads, as the caller
     // =====================================================================================
 
-    private sealed record ListRead(List<Entity>? Rows, IResult? Failure);
+    internal sealed record ListRead(List<Entity>? Rows, IResult? Failure);
 
     private sealed record LiveFilingTypes(IReadOnlyList<IpFilingType>? Types, IReadOnlyDictionary<Guid, string> Names, IResult? Failure);
 
@@ -519,7 +519,7 @@ public static class IpLookupEndpoints
     /// is not a list, a row with no id, or a list that continues on another page (this route reads one page and never presents it as the
     /// whole) is 500 <see cref="IpErrorCodes.CheckFailed"/>.
     /// </summary>
-    private static async Task<ListRead> ReadAsync(
+    internal static async Task<ListRead> ReadAsync(
         IDataverseUserClient user, string url, string entitySet, string table, string idColumn, IEnumerable<string> columns, string traceId,
         CancellationToken ct)
     {
@@ -554,19 +554,23 @@ public static class IpLookupEndpoints
     private static IResult Invalid(string detail, string traceId) =>
         Problem(StatusCodes.Status400BadRequest, ParameterInvalidCode, detail, traceId);
 
-    private static IResult Unreadable(string detail, string traceId) =>
-        Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, detail, traceId);
+    internal static IResult Unreadable(string detail, string traceId, string? title = null) =>
+        Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed, detail, traceId, title);
 
-    /// <summary>ProblemDetails with the IP code as <c>errorCode</c> and <c>reasonCode</c> (ADR-019), like the IP write path's.</summary>
-    private static IResult Problem(int status, string code, string detail, string traceId) =>
+    /// <summary>
+    /// ProblemDetails with the IP code as <c>errorCode</c> and <c>reasonCode</c> (ADR-019), like the IP write path's. <paramref name="title"/>
+    /// names a 500 for a caller that is not a lookup (the family wizard, task 036); the other statuses keep their fixed titles.
+    /// </summary>
+    internal static IResult Problem(int status, string code, string detail, string traceId, string? title = null) =>
         Results.Problem(statusCode: status, title: status switch
         {
             StatusCodes.Status400BadRequest => "Invalid request",
             StatusCodes.Status403Forbidden => "Not permitted",
             StatusCodes.Status404NotFound => "Not found",
             StatusCodes.Status429TooManyRequests => "Too many requests",
+            StatusCodes.Status501NotImplemented => "Not implemented",
             StatusCodes.Status503ServiceUnavailable => "Service unavailable",
-            _ => "Lookup failed",
+            _ => title ?? "Lookup failed",
         }, detail: detail, extensions: new Dictionary<string, object?>
         {
             ["errorCode"] = code,

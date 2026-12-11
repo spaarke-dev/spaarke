@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Sprk.Bff.Api.Api.Filters;
 
 namespace Sprk.Bff.Api.Infrastructure.DI;
@@ -24,6 +25,12 @@ public static class IpModule
         // Task 027 (FR-27): the IP role names, read from configuration (section "Ip"); defaults are the owner's names (2026-12-08). No
         // ValidateOnStart: nothing is demanded of a stamp, and a blank administrator role name refuses every caller (fail closed).
         services.AddOptions<IpAdminOptions>().BindConfiguration(IpAdminOptions.SectionName);
+
+        // Task 036 (FR-19): the family wizard's preview (task 037 adds the commit to the same class). Scoped: it reads as the caller
+        // through the request's IDataverseUserClient. The rules engine's tasks preview is a seam (the engine is not live in R1): the
+        // no-engine default answers "no tasks" unless a host registers an engine first (TryAdd); task 062 owns the gateway.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFamilyWizardService>();
+        services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.IIpEngineTasksPreview, Sprk.Bff.Api.Services.Ip.NoEngineTasksPreview>();
 
         return services;
     }
