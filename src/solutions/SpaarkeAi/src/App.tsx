@@ -54,6 +54,8 @@ import {
 } from "@spaarke/ui-components";
 import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
+import { SignInPrompt } from "./components/auth/SignInPrompt";
+import { reloadPage } from "./utils/reloadPage";
 import { ThreePaneShell } from "./components/shell/ThreePaneShell";
 import { ensureNavigatorPane } from "./ensureNavigatorPane";
 // spaarkeai-compose-r1 task 092 (Phase 7 three-pane pivot, supersedes task 046's
@@ -173,7 +175,11 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // its docblock for the FIX 3 root-cause writeup) so the shell can render
   // auth-aware UI; it does NOT store the token string in React state, which
   // was the root cause of the 401-after-idle bug (audit §H-5).
-  const isAuthenticated = useAuthProbe();
+  const { isAuthenticated, exhausted } = useAuthProbe();
+  // #4110: silent sign-in failed for good (incognito, third-party cookies blocked, no cached
+  // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can
+  // open a sign-in popup: a click.
+  const needsSignIn = exhausted && !isAuthenticated;
 
   const bffBaseUrl = (() => {
     try {
@@ -253,23 +259,27 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
           props, so the toggle is hidden there. Owner 2026-12-06: no separate strip above
           the panes; the toggle sits in the Workspace pane header, left of its ⋮ menu. */}
       <div className={styles.layoutShell}>
-        <ThreePaneShell
-          bffBaseUrl={bffBaseUrl}
-          isAuthenticated={isAuthenticated}
-          entityLogicalName={props.entityLogicalName}
-          entityId={props.entityId}
-          matterId={props.matterId}
-          sessionId={props.sessionId}
-          composeMode={props.composeMode}
-          composeDocument={initialComposeDocument}
-          composeDriveId={props.speDriveId ?? ""}
-          activeWorkType={props.activeWorkType}
-          analysisMode={props.analysisMode}
-          analysisId={props.analysisId}
-          worktype={props.worktype}
-          subDomain={props.subDomain}
-          workspaceHeaderAccessory={isFullPage ? <ThemeToggle /> : undefined}
-        />
+        {needsSignIn ? (
+          <SignInPrompt onSignedIn={reloadPage} />
+        ) : (
+          <ThreePaneShell
+            bffBaseUrl={bffBaseUrl}
+            isAuthenticated={isAuthenticated}
+            entityLogicalName={props.entityLogicalName}
+            entityId={props.entityId}
+            matterId={props.matterId}
+            sessionId={props.sessionId}
+            composeMode={props.composeMode}
+            composeDocument={initialComposeDocument}
+            composeDriveId={props.speDriveId ?? ""}
+            activeWorkType={props.activeWorkType}
+            analysisMode={props.analysisMode}
+            analysisId={props.analysisId}
+            worktype={props.worktype}
+            subDomain={props.subDomain}
+            workspaceHeaderAccessory={isFullPage ? <ThemeToggle /> : undefined}
+          />
+        )}
       </div>
     </div>
   );
