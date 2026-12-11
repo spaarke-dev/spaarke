@@ -483,7 +483,14 @@ public class ADR010_DITests
         // IMPLEMENTING TYPES, not registrations: UpdateFieldHandler implements IOutcomeHandler but is not registered in the registry until
         // task 405 / 413 gives it a writable target (task 404 D-404-1; it is registered concretely for the acceptance). Measured with the
         // ceiling at 0, 2026-12-10 after the task 404 review fixes: 176, neither interface listed.
-        const int knownOneToOneCeiling = 176;
+        // ───────── Ceiling 176 → 177, 2026-12-11 (spaarke-ip-module-r1 merge of master 75b7978ab2) ─────────
+        // Master is at 176 with no headroom. The IP branch's task 036 added IIpEngineTasksPreview -> NoEngineTasksPreview inside its
+        // own headroom, without an entry. Listed by diffing master 75b7978ab2's list (176, ceiling set to 0) against the merged
+        // tree's (177): it is the only addition, nothing dropped. It is the IP family wizard's in-process seam to the rules
+        // engine (Services/Ip/IpEngineTasksPreview.cs remarks): R1 runs on the no-engine default, and the contract tests double
+        // it (IpFamilyWizardEndpointsContractTests StubEngine). Accepted. Falsifiable: when IP task 062's IIpRulesEngineGateway
+        // absorbs it, or an engine-backed implementation is registered beside the default, the ceiling drops by 1.
+        const int knownOneToOneCeiling = 177;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,
