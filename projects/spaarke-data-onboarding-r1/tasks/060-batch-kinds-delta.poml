@@ -53,6 +53,7 @@
     <constraint source="bff-extensions">Scope: the PR, only if this task changes any file in `src/server/shared/Spaarke.Dataverse`. It states the Placement Justification (`.claude/constraints/bff-extensions.md`: the etag function stays in the shared writer used by the job, the BFF and the docket build) and the BFF publish-size delta against a fresh master build (≤ 60 MB total).</constraint>
     <constraint source="ADR-015">Scope: logs, telemetry and the report. Keys, counts, codes and table names only; never mapped values (NFR-07).</constraint>
     <constraint source="ADR-038">Scope: tests. Synthetic rows; fake staging and entity service; no live Dataverse (065, 066 do that).</constraint>
+    <constraint source="uac-r2 2026-12-11 (binding; notes/import-staging-plan.md §D1, §D2)">Scope: the staged BFF passes (B1 secure, B2 filed project, B4 reparent) and unfiled communications (B3). Follow §D1: an ADR-004 job handler, not a route; the message carries the batch id and row keys only; a new `RecordCreationPrincipal.ForImport` with the full caller-path refusals (cite #4107); the resolver and `RefileAsync` unchanged; idempotent by (batch, source system, source id); audited. Follow §D2: team ownership through the creator-BU rule, `sprk_createdbyperson` set to the mapped creator, and the fallback team, flagged, never guessed. Diffs go to uac-r2.</constraint>
   </constraints>
 
   <knowledge>

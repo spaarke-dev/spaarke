@@ -54,6 +54,7 @@
     <constraint source="ADR-015">Scope: logs and telemetry. Batch id, table, chunk id, counts, codes and durations only (NFR-07, NFR-09).</constraint>
     <constraint source="ADR-038">Scope: tests. Synthetic rows; fake entity service; no live Dataverse (the live run is task 039).</constraint>
     <constraint source="owner D-ON-23 (amendment 2026-12-08); tasks 040, 044">Scope: the load gate and the writer call. The gate also requires `Hash(sprk_triggerpolicy)` to equal `sprk_triggerpolicyhash` (approved, 036c); otherwise refuse `ONBOARDING_BATCH_CHANGED` before any write. The stage passes the parsed policy to `BulkWriteRequest` so the writer stamps Don't Monitor on Create targets (task 044), and writes the summed flagged count to `sprk_flaggedrowcount` with the table counts.</constraint>
+    <constraint source="uac-r2 2026-12-11 (binding; notes/import-staging-plan.md §D1, §D2)">Scope: the staged BFF passes (B1 secure, B2 filed project, B4 reparent) and unfiled communications (B3). Follow §D1: an ADR-004 job handler, not a route; the message carries the batch id and row keys only; a new `RecordCreationPrincipal.ForImport` with the full caller-path refusals (cite #4107); the resolver and `RefileAsync` unchanged; idempotent by (batch, source system, source id); audited. Follow §D2: team ownership through the creator-BU rule, `sprk_createdbyperson` set to the mapped creator, and the fallback team, flagged, never guessed. Diffs go to uac-r2.</constraint>
   </constraints>
 
   <knowledge>

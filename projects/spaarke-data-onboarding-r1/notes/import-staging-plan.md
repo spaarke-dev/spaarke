@@ -38,3 +38,32 @@
 | C1 | §6 check-only reconcile in Verify finds a correction | The batch fails | The batch goes to a Correction (task 038) with the reconcile's diff as input, instead of a terminal fail. Release stays blocked until the reconcile is clean. | 061 / 038 |
 | C2 | Owner route unavailable (5xx) | The row fails | Retry with backoff in the job, then park the batch resumable (task 014 ledger). Never a partial release. | 037 |
 | C3 | Four-eyes approval; pre-column batches get 409 STAGER_UNKNOWN | The approval refuses | Documented in the runbook (080); a backfill needs its own OK | 036 / 080 |
+
+## D. uac-r2 conditions (2026-12-11; binding; the diffs go to uac-r2, two review passes for D1 and D3)
+
+**D1. Staged BFF passes (B1, B2, B4).**
+- **No new HTTP route.** Prefer an ADR-004 `IJobHandler` (a Service Bus message carrying the batch id). If a route is unavoidable: an app-only token with a dedicated app role checked by a named policy (it must pass `RouteAuthorizationGuardTests`), plus an ArchTest pinning the one caller.
+- **The message carries ONLY the batch id and row keys.** The BFF reads row content from the server-owned staging store of a Released batch it recorded, never column values from the message.
+- **Principal:** a new `RecordCreationPrincipal.ForImport(batchId, approverSystemUserId)`, not `ForSystem()`. It applies the FULL caller-path refusals: server-owned, autonumber, creator, and `RefuseAppOnlyWrite`'s access, owner and creator sets. It closes #4107 for this principal; cite #4107 in the PR.
+- **Ownership and re-files:** ownership through `RecordOwnershipResolver`; re-files through `OwnedChildWrite.RefileAsync` unchanged, so secure-root inheritance, the floor and the intersection rules all run.
+- **Idempotency and audit:** each write is idempotent by (batch, source system, source id) and audited with the batch id.
+
+**D2. Unfiled legacy communications (B3).** Ownership is team ownership (D-11), never user ownership.
+- `sprk_createdbyperson` = the mapped legacy creator.
+- The owner = that creator's BU team, through the resolver's existing creator-BU rule. The creator is a requester input (`RecordRequester`), never an owner override.
+- An unmapped creator, an external creator, or one whose BU can't be resolved → the batch fallback team (A2), flagged, never guessed.
+- A communication with a parent goes through the normal path, not B3.
+
+**D3. `prvBypassCustomBusinessLogic` (A8): accepted as a time-boxed grant.**
+- Only on the import app user's migration role; never a human principal or the BFF app user.
+- Added at the start of the load window and removed at the end, with a read-back each time, recorded in the run log.
+- Only when A7 finds non-Microsoft custom logic on a table the load writes; that logic is listed in the run log.
+- `SuppressCallbackRegistrationExpanderJob` everywhere.
+- The runbook says the bypass also skips any customer-side ISV logic, which the customer's admin must accept.
+
+**D4. Access-alignment preflight (A1), additions.**
+- **Depth:** no Global. The migration role stays within the customer's child-BU tree (Deep at most), and the import user's BU is that child BU, so it never reaches the Secure Record BU (NFR-05). A lookup target owned in the Secure BU → that row is staged to the D1 pass.
+- **Negative proofs:** the import user is not in the Secure Record BU and not in any Secure Record Owners team. The role holds no Share, no Assign, no Delete, and no privilege on the access tables (grants, No Access, external record access).
+- **Exact set:** the role's privileges EQUAL the descriptor-derived set, plus the D3 bypass only when gated. Any extra privilege refuses (pattern H7b S31).
+- **Teardown:** after the load, the migration role is removed from the user (or the user disabled), with a read-back.
+- **Open with uac-r2:** "no Assign" vs the 2026-12-07 condition that the role states Assign per table, because creating a row owned by a team may need it. Asked 2026-12-11.
