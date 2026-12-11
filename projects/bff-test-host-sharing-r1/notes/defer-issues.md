@@ -5,3 +5,4 @@ Each entry has a GitHub issue (label `bff-test-host-sharing-r1`); project CLAUDE
 | Date | From | Issue | What | Owner |
 |---|---|---|---|---|
 | 2026-12-11 | task 023 review F3 | #4133 | `OfficeEndpointsContractTests`: `Get_OfficeJobStatus_WhenCallerOwnsTheJob_Returns200` and `Get_OfficeJobStream_ReturnsSSEContentType` still build `OfficeJobOwnershipTestWebAppFactory` hosts (2 extra). Task 025 may not edit the file and task 029 may not change tests. | Task 023 follow-up PR after 025 merges |
+| 2026-12-11 | task 024 review F3 | #4138 | Four private copies of the optional-slot `Registered<T>` helper (OptionalSwapsHost, 022, 024, 025); fold into one helper in `TestInfrastructure/SharedHost/`. | First later task editing `SharedHost/` (can ride with the #4133 follow-up), at the latest wrap-up 090 |
