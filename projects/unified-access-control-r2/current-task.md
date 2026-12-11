@@ -23,7 +23,7 @@
 
 ## Owner questions open
 - (none for #3973: merged 0d7242556a 2026-12-10, no BFF files)
-- Deleting the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402, C:/wtrev-ip32c, C:/wtrev-4019; C:/wtdep70-74 can go.
+- Deleting the empty folders C:/wtrv036, C:/wtrv036c, C:/wtrv030b, C:/wtrv3980b, C:/wtrv402, C:/wtrev-ip32c, C:/wtrev-4019, C:/wtrev-4100a; C:/wtdep70-74 can go.
 
 ## Notice list
 - **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, bff-performance e7d45967, doc-twins 31d5d378, rules-engine d24ab78c.
