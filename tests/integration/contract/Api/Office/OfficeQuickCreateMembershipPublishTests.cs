@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +13,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Membership.Events;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -29,7 +31,15 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </remarks>
 [Trait("status", "task-018b-field-mapping")]
 public class OfficeQuickCreateMembershipPublishTests
+    : SharedHostTest<OfficeQuickCreateMembershipPublishTests.PublishHost>, IClassFixture<OfficeQuickCreateMembershipPublishTests.PublishHost>
 {
+    // bff-test-host-sharing-r1 task 020: one host for the class. The fixture starts every test from the defaults of a new quick-create
+    // factory and unsets the publisher, so each test sets its own (Arrange) before its request.
+    public OfficeQuickCreateMembershipPublishTests(PublishHost fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid CallerId = OfficeQuickCreateWorld.ContractCaller;
     private static readonly Guid Team = OfficeQuickCreateWorld.DefaultTeam;
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(500);
@@ -37,9 +47,9 @@ public class OfficeQuickCreateMembershipPublishTests
     [Fact]
     public async Task Post_Matter_PublishesOneOwnerAddedEvent_CarryingTheOwnerTeamTheWriteBound()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         var publisher = new SignallingPublisher();
-        using var host = Arrange(factory, publisher, "sprk_matter", "sprk_matternumber");
+        var host = Arrange(factory, publisher, "sprk_matter", "sprk_matternumber");
         var created = factory.CaptureRecordCreationWrite();
 
         var response = await host.CreateClient().PostAsJsonAsync("/api/office/quickcreate/matter", new QuickCreateRequest { Name = "Published Once" });
@@ -63,9 +73,9 @@ public class OfficeQuickCreateMembershipPublishTests
     [Fact]
     public async Task Post_Project_PublishesNoOwnerEvent()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         var publisher = new SignallingPublisher();
-        using var host = Arrange(factory, publisher, "sprk_project", "sprk_projectnumber");
+        var host = Arrange(factory, publisher, "sprk_project", "sprk_projectnumber");
         var created = factory.CaptureRecordCreationWrite();
 
         var response = await host.CreateClient().PostAsJsonAsync("/api/office/quickcreate/project", new QuickCreateRequest { Name = "Not Published" });
@@ -81,7 +91,7 @@ public class OfficeQuickCreateMembershipPublishTests
     /// <see cref="IMembershipEventPublisher"/> is <paramref name="publisher"/>.
     /// </summary>
     private static WebApplicationFactory<Program> Arrange(
-        OfficeQuickCreateTestWebAppFactory factory, SignallingPublisher publisher, string table, string numberColumn)
+        PublishHost factory, SignallingPublisher publisher, string table, string numberColumn)
     {
         factory.CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
@@ -100,11 +110,35 @@ public class OfficeQuickCreateMembershipPublishTests
                 ["ownerid"] = new EntityReference("team", Team),
             });
 
-        return factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        factory.Publisher.Set(publisher);
+        return factory;
+    }
+
+    /// <summary>
+    /// The quick-create host with one more seam: the owner membership event publisher. Registered once and forwarded to the
+    /// current test's <see cref="Publisher"/>, which a test sets before its request and which is unset before every test, so a
+    /// request never reaches the previous test's publisher (it throws <see cref="SlotNotSetException"/> instead).
+    /// </summary>
+    public sealed class PublishHost : OfficeQuickCreateTestWebAppFactory
+    {
+        public PublishHost()
+            : base(HostMode.Shared)
         {
-            services.RemoveAll<IMembershipEventPublisher>();
-            services.AddSingleton<IMembershipEventPublisher>(publisher);
-        }));
+            Publisher = SharedHost.CreateSlot<IMembershipEventPublisher>();
+        }
+
+        /// <summary>The publisher the current test records through.</summary>
+        public Slot<IMembershipEventPublisher> Publisher { get; }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IMembershipEventPublisher>();
+                services.AddSingleton<IMembershipEventPublisher>(Publisher.Proxy);
+            });
+        }
     }
 
     /// <summary>Records every event (thread-safe: the publish runs off the request) and signals the first.</summary>

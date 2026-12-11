@@ -195,9 +195,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Office/OfficeQuickCreateFieldsContractTests.cs"] = (1, "021"),
 
-        // Reason: Arrange(..) registers a recording IMembershipEventPublisher with a derived host per test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Office/OfficeQuickCreateMembershipPublishTests.cs"] = (1, "020"),
 
         // Reason: CreateSummaryReaderClient() swaps IAccessDataSource with a derived host per test (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
