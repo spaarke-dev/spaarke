@@ -16,6 +16,10 @@
 // (ADR-028 A4). That identity is a System Administrator application user of the environment (H10), which creating a
 // business unit, a team and a role, and editing role privileges, all require.
 //
+// P3 (H11c): also implements IBillingAdminRoleDataverse (Handlers/BillingAdminRole) — the same session, identity and
+// record types; three reads are added for it (a role by id, the Entra group teams, the roles holding a privilege). That
+// seam has no create or solution member: H11c never creates the Billing Administrator role.
+//
 // CI coverage: SecureRecordSetupWebApi (the HTTP half) is tested against a hand-written HttpMessageHandler
 // (DataverseWebApiSecureRecordSetupTests — never Mock<HttpMessageHandler>, ADR-038); the token half is the factory's
 // own (WorkerDataverseCredentialFactoryTests).
@@ -27,13 +31,17 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Azure.Core;
 using Microsoft.Extensions.Options;
+using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 using Sprk.Provisioning.ControlPlane.Handlers.Credentials;
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup;
 
-/// <summary>The Dataverse Web API implementation of <see cref="ISecureRecordSetupDataverse"/>.</summary>
-public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataverse
+/// <summary>
+/// The Dataverse Web API implementation of <see cref="ISecureRecordSetupDataverse"/> (H7b, H7c) and of
+/// <see cref="IBillingAdminRoleDataverse"/> (P3, H11c).
+/// </summary>
+public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataverse, IBillingAdminRoleDataverse
 {
     /// <summary>Named HttpClient for H7b's Dataverse calls.</summary>
     public const string HttpClientName = "H7b.DataverseWebApiSecureRecordSetup";
@@ -336,6 +344,18 @@ public sealed class DataverseWebApiSecureRecordSetup : ISecureRecordSetupDataver
     /// <inheritdoc/>
     public Task RemoveTeamMembersAsync(SecureRecordSetupTarget target, Guid teamId, IReadOnlyList<Guid> userIds, CancellationToken cancellationToken)
         => Session(target).RemoveTeamMembersAsync(teamId, userIds, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<SecureSetupRole?> GetRoleAsync(SecureRecordSetupTarget target, Guid roleId, CancellationToken cancellationToken)
+        => Session(target).GetRoleAsync(roleId, cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<SecureSetupTypedTeam>> ListGroupTeamsAsync(SecureRecordSetupTarget target, CancellationToken cancellationToken)
+        => Session(target).ListGroupTeamsAsync(cancellationToken);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<Guid>> ListPrivilegeRoleHoldersAsync(SecureRecordSetupTarget target, Guid privilegeId, CancellationToken cancellationToken)
+        => Session(target).ListPrivilegeRoleHoldersAsync(privilegeId, cancellationToken);
 }
 
 /// <summary>
@@ -762,6 +782,36 @@ internal sealed class SecureRecordSetupWebApi
                 Bool(p, "canbebasic"), Bool(p, "canbelocal"), Bool(p, "canbedeep"), Bool(p, "canbeglobal")))
             .ToArray();
     }
+
+    // P3 (H11c) — the reads scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 makes that H7b does not.
+
+    /// <summary>P3: the role by id (step 1 of the script, <c>roles({id})</c>); 404 → null.</summary>
+    internal async Task<SecureSetupRole?> GetRoleAsync(Guid roleId, CancellationToken ct)
+    {
+        using var response = await SendAsync(HttpMethod.Get,
+            $"roles({roleId})?$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value", null, ct)
+            .ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        EnsureSuccess(response, "Reading a role by id");
+        using var document = await ReadJsonAsync(response, ct).ConfigureAwait(false);
+        return Role(document.RootElement);
+    }
+
+    /// <summary>P3: every Entra group team (teamtype 2 = AAD security group, 3 = AAD office group), all pages.</summary>
+    internal async Task<IReadOnlyList<SecureSetupTypedTeam>> ListGroupTeamsAsync(CancellationToken ct)
+        => (await GetAllValuesAsync(
+                "teams?$filter=teamtype eq 2 or teamtype eq 3&$select=teamid,name,teamtype,isdefault,_businessunitid_value",
+                "Reading the Entra group teams", ct).ConfigureAwait(false))
+            .Select(TypedTeam).ToArray();
+
+    /// <summary>P3: the roles (root or copy) holding a privilege at any depth (step 6 of the script), all pages.</summary>
+    internal async Task<IReadOnlyList<Guid>> ListPrivilegeRoleHoldersAsync(Guid privilegeId, CancellationToken ct)
+        => (await GetAllValuesAsync($"roleprivilegescollection?$filter=privilegeid eq {privilegeId}&$select=roleid",
+                "Reading the roles holding a privilege", ct).ConfigureAwait(false))
+            .Select(r => Id(r, "roleid")).Distinct().ToArray();
 
     /// <summary>A boolean column; anything but JSON true reads as false (a depth is never assumed grantable).</summary>
     private static bool Bool(JsonElement e, string property)

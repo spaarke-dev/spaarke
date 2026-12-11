@@ -775,6 +775,115 @@ public sealed class DataverseWebApiSecureRecordSetupTests
             .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().NotContain(user.ToString());
     }
 
+    // ------------------------------------------------------------ P3 (H11c) reads
+
+    [Fact]
+    public async Task P3_GetRole_ReadsTheRoleById_AndANotFoundIsNull()
+    {
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            roleid = Role,
+            name = "Spaarke Billing Administrator",
+            _businessunitid_value = Unit,
+            _parentrootroleid_value = Role,
+        }));
+
+        var role = await Api(http).GetRoleAsync(Role, CancellationToken.None);
+
+        role.Should().Be(new SecureSetupRole(Role, "Spaarke Billing Administrator", Unit, Role, null));
+        var request = http.Requests.Single();
+        request.Method.Should().Be(HttpMethod.Get);
+        Uri.UnescapeDataString(request.Uri).Should().EndWith(
+            $"/roles({Role})?$select=roleid,name,_businessunitid_value,_parentrootroleid_value,_roletemplateid_value");
+
+        (await Api(new Recorder()).GetRoleAsync(Role, CancellationToken.None)).Should().BeNull("404 = no such role");
+    }
+
+    [Fact]
+    public async Task P3_ListGroupTeams_FiltersOnTypes2And3_AndReadsTheType()
+    {
+        var team = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new
+        {
+            value = new[] { new { teamid = team, name = "Finance", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+        }));
+
+        var teams = await Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        teams.Should().Equal(new SecureSetupTypedTeam(team, "Finance", Unit, false, 2));
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain("teams?$filter=teamtype eq 2 or teamtype eq 3");
+    }
+
+    [Fact]
+    public async Task P3_ListPrivilegeRoleHolders_ReadsTheRoleIds_Distinct()
+    {
+        var other = Guid.NewGuid();
+        var http = new Recorder().Respond(_ => Json(new { value = new[] { new { roleid = Role }, new { roleid = other }, new { roleid = Role } } }));
+
+        var holders = await Api(http).ListPrivilegeRoleHoldersAsync(Privilege, CancellationToken.None);
+
+        holders.Should().Equal(Role, other);
+        Uri.UnescapeDataString(http.Requests.Single().Uri).Should().Contain($"roleprivilegescollection?$filter=privilegeid eq {Privilege}&$select=roleid");
+    }
+
+    [Fact]
+    public async Task P3_AFailedRead_Throws_NeverAnEmptyList()
+    {
+        var http = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+
+        var read = () => Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+    }
+
+    [Fact]
+    public async Task P3_ATransportFault_NamesNoIdFromThePathOrTheMessage()
+    {
+        var user = Guid.Parse("44444444-0000-0000-0000-000000000004");
+        var broken = new Recorder().Respond(r => throw new HttpRequestException($"reset while reading {r.RequestUri}"));
+
+        var fault = (await FluentActions.Awaiting(() => Api(broken).ListUserRolesAsync(user, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+
+        fault.Kind.Should().Be(SecureRecordSetupFaultKind.Other);
+        fault.Message.Should().NotContain(user.ToString("D")).And.Contain("systemusers({id})");
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example.com/api/data/v9.2/teams?$skiptoken=2")]
+    [InlineData("http://spaarke-acme.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2")]
+    public async Task P3_ANextLinkOnAnotherSchemeOrHost_Throws_AndIsNeverRequested(string nextLink)
+    {
+        var http = new Recorder().Respond(_ => Json(new Dictionary<string, object>
+        {
+            ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "Finance", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+            ["@odata.nextLink"] = nextLink,
+        }));
+
+        var read = () => Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        await read.Should().ThrowAsync<SecureRecordSetupDataverseException>();
+        http.Requests.Should().ContainSingle("the token is never sent to the other host");
+    }
+
+    [Fact]
+    public async Task P3_ANextLinkOnTheSameHost_IsFollowed()
+    {
+        var calls = 0;
+        var http = new Recorder().Respond(_ => ++calls == 1
+            ? Json(new Dictionary<string, object>
+            {
+                ["value"] = new[] { new { teamid = Guid.NewGuid(), name = "A", teamtype = 2, isdefault = false, _businessunitid_value = Unit } },
+                ["@odata.nextLink"] = "https://SPAARKE-ACME.crm.dynamics.com/api/data/v9.2/teams?$skiptoken=2",
+            })
+            : Json(new { value = new[] { new { teamid = Guid.NewGuid(), name = "B", teamtype = 3, isdefault = false, _businessunitid_value = Unit } } }));
+
+        var teams = await Api(http).ListGroupTeamsAsync(CancellationToken.None);
+
+        teams.Select(t => t.Name).Should().Equal("A", "B");
+        http.Requests.Should().HaveCount(2);
+    }
+
     // ------------------------------------------------------------ helpers
 
     private static SecureRecordSetupWebApi Api(Recorder http)
