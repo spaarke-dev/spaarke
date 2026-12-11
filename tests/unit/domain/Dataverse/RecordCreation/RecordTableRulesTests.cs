@@ -364,7 +364,8 @@ public class RecordTableRulesTests
     public void MappingApplies_EveryOtherTable_IsTrue()
     {
         RecordTableRules.All.Where(r => !r.MappingApplies).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account",
+                "sprk_organization"); // data-onboarding task 015 (Q-F5): registered unmapped (OrganizationIsNotMapped)
     }
 
     [Fact]
