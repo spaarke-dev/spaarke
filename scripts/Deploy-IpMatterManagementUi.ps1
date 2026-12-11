@@ -40,6 +40,13 @@
          tenant-wide publish (D-83). Pending changes on those entities that this script did not write stop the publish
          (scripts/lib/Publish-SolutionComponents.ps1, D-103).
 
+      6a. Renewals (task 060, FR-21), only when the table sprk_iprenewal exists (scripts/Set-IpRenewalSchema.ps1 -Apply first; until then the
+          renewal pieces below are skipped and reported PENDING, never an error): three views of sprk_iprenewal (the subgrid view,
+          All Renewals, Renewals Awaiting a Decision), a "Renewals" subgrid in the Dates and renewal section of the IP Right form (the
+          section every filing type lists, so no section vocabulary changes), the IP Renewal main form (period, dates, decision,
+          payer and agent, money, basis; the decision, the dates and the pipeline are disabled, the payer, the money and the agent
+          confirmation are editable), two sub areas of All IP, and the table in the app. Only the NEXT period of a right is a row.
+
     What it never does: write a record of any IP table, import a solution ZIP, touch another environment, delete a component,
     or create a table, column or plugin. The source sync of forms, views, site map and web resource into the unpacked
     SpaarkeMaster solution is task 046 (ADR-027); this script is the dev-side authoring step.
@@ -98,6 +105,7 @@ $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
 $Class = 'sprk_iptrademarkclass'
 $DesignItem = 'sprk_ipdesignitem'
+$Renewal = 'sprk_iprenewal'
 $script:Problems = New-Object System.Collections.Generic.List[string]
 $script:Pending = New-Object System.Collections.Generic.List[string]
 $script:Changed = New-Object System.Collections.Generic.List[string]
@@ -140,9 +148,10 @@ $ClassId = @{
     Picklist = '{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}'; Date = '{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}'
     Whole = '{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}'; Memo = '{E0DECE4B-6FC8-4A8F-A065-082708572369}'
     Boolean = '{67FAC785-CD58-4F9F-ABB3-4B7DDC6ED5ED}'; Decimal = '{C3EFE0C3-0EC6-42BE-8349-CBD9079AFD23}'
+    Money = '{533B9E00-756B-4312-95A0-DC888637AC78}'
     Subgrid = '{E7A81278-8635-4D9E-8D4D-59480B391C5B}'
 }
-$AttrTypeToClass = @{ String = 'Text'; Lookup = 'Lookup'; Owner = 'Lookup'; Customer = 'Lookup'; Picklist = 'Picklist'; DateTime = 'Date'; Integer = 'Whole'; BigInt = 'Whole'; Memo = 'Memo'; Boolean = 'Boolean'; Decimal = 'Decimal'; Double = 'Decimal'; Money = 'Decimal' }
+$AttrTypeToClass = @{ String = 'Text'; Lookup = 'Lookup'; Owner = 'Lookup'; Customer = 'Lookup'; Picklist = 'Picklist'; DateTime = 'Date'; Integer = 'Whole'; BigInt = 'Whole'; Memo = 'Memo'; Boolean = 'Boolean'; Decimal = 'Decimal'; Double = 'Decimal'; Money = 'Money' }
 
 # The IP type option values (global choice sprk_iptype, task 010).
 $IpType = @{ Patent = 659490000; UtilityModel = 659490001; Design = 659490002; Trademark = 659490003; Spc = 659490004 }
@@ -156,6 +165,7 @@ function Get-LibraryList([string]$Name) {
 }
 $RightReadOnly = Get-LibraryList 'RIGHT_READ_ONLY'
 $FamilyReadOnly = Get-LibraryList 'FAMILY_READ_ONLY'
+$RenewalReadOnly = Get-LibraryList 'RENEWAL_READ_ONLY'
 
 # Columns the task requires on the right form and read-only (criterion 4): the form must carry them.
 $RightMustBeLocked = @('sprk_iptype', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_parentrightid', 'sprk_familyid', 'sprk_referencenumber',
@@ -190,22 +200,32 @@ $Views = @(
         Cols = @('sprk_itemnumber', 'sprk_name', 'sprk_designnumber', 'sprk_locarnoclass', 'sprk_productindication', 'sprk_status'); Type = $null; Order = @('sprk_itemnumber') }
     @{ Key = 'designation-subgrid'; Table = $Right; Name = 'Designations of an International Registration'; Desc = 'Madrid or Hague designations (child rights) of one international registration (subgrid, read only).'
         Cols = @('sprk_name', 'sprk_referencenumber', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_stageid', 'sprk_lifecycle', 'sprk_designationdate', 'sprk_registrationdate', 'sprk_nextrenewaldate'); Type = $null; Order = @('sprk_officeid', 'sprk_designationdate') }
+    # Task 060 (FR-21): the renewal views. The table is small (one row per right and period, the NEXT period only), so the sort on the
+    # due date and the one filter on the decision (a four-value choice) need no index; a view of a large table must stay on indexed columns.
+    @{ Key = 'renewal-subgrid'; Table = $Renewal; Name = 'Renewals of a Right'; Desc = 'The next renewal period of one right (subgrid, read only): due date, decision, pipeline, payer and the official fee.'
+        Cols = @('sprk_periodnumber', 'sprk_name', 'sprk_duedate', 'sprk_designitemid', 'sprk_decision', 'sprk_pipeline', 'sprk_outcome', 'sprk_payerkind', 'sprk_officialfee', 'sprk_amountbasis'); Type = $null; Order = @('sprk_duedate') }
+    @{ Key = 'renewal-all'; Table = $Renewal; Name = 'All Renewals'; Desc = 'Every open renewal period (the next period of each right), soonest due first.'
+        Cols = @('sprk_name', 'sprk_rightid', 'sprk_periodnumber', 'sprk_duedate', 'sprk_instructiondeadline', 'sprk_decision', 'sprk_pipeline', 'sprk_payerkind', 'ownerid'); Type = $null; Order = @('sprk_duedate') }
+    @{ Key = 'renewal-undecided'; Table = $Renewal; Name = 'Renewals Awaiting a Decision'; Desc = 'Renewal periods nobody has decided on yet (Pay, Abandon or Hold), soonest due first.'
+        Cols = @('sprk_name', 'sprk_rightid', 'sprk_periodnumber', 'sprk_duedate', 'sprk_instructiondeadline', 'sprk_pipeline', 'ownerid'); Type = $null; Order = @('sprk_duedate')
+        Filter = '<condition attribute="sprk_decision" operator="eq" value="100000000" />' }
     @{ Key = 'family-all'; Table = $Family; Name = 'IP Families'; Desc = 'Every IP family of every type.'; Cols = $FamilyCols; Type = $null; Order = @('sprk_referencenumber') }
     @{ Key = 'family-patents'; Table = $Family; Name = 'Patent Families'; Desc = 'Patent families.'; Cols = $FamilyCols; Type = $IpType.Patent; Order = @('sprk_referencenumber') }
     @{ Key = 'family-trademarks'; Table = $Family; Name = 'Trademark Families'; Desc = 'Trademark (mark) families.'; Cols = $FamilyCols; Type = $IpType.Trademark; Order = @('sprk_referencenumber') }
     @{ Key = 'family-designs'; Table = $Family; Name = 'Design Families'; Desc = 'Design families.'; Cols = $FamilyCols; Type = $IpType.Design; Order = @('sprk_referencenumber') }
 )
-$ViewPk = @{ sprk_ipright = 'sprk_iprightid'; sprk_ipfamily = 'sprk_ipfamilyid'; sprk_iprightlink = 'sprk_iprightlinkid'; sprk_ipinventorlink = 'sprk_ipinventorlinkid'; sprk_ipownership = 'sprk_ipownershipid'; sprk_iptrademarkclass = 'sprk_iptrademarkclassid'; sprk_ipdesignitem = 'sprk_ipdesignitemid' }
-$ViewJump = @{ sprk_ipright = 'sprk_name'; sprk_ipfamily = 'sprk_name'; sprk_iprightlink = 'sprk_name'; sprk_ipinventorlink = 'sprk_name'; sprk_ipownership = 'sprk_name'; sprk_iptrademarkclass = 'sprk_name'; sprk_ipdesignitem = 'sprk_name' }
+$ViewPk = @{ sprk_ipright = 'sprk_iprightid'; sprk_ipfamily = 'sprk_ipfamilyid'; sprk_iprightlink = 'sprk_iprightlinkid'; sprk_ipinventorlink = 'sprk_ipinventorlinkid'; sprk_ipownership = 'sprk_ipownershipid'; sprk_iptrademarkclass = 'sprk_iptrademarkclassid'; sprk_ipdesignitem = 'sprk_ipdesignitemid'; sprk_iprenewal = 'sprk_iprenewalid' }
+$ViewJump = @{ sprk_ipright = 'sprk_name'; sprk_ipfamily = 'sprk_name'; sprk_iprightlink = 'sprk_name'; sprk_ipinventorlink = 'sprk_name'; sprk_ipownership = 'sprk_name'; sprk_iptrademarkclass = 'sprk_name'; sprk_ipdesignitem = 'sprk_name'; sprk_iprenewal = 'sprk_name' }
 # Tables whose views this script owns (each is published with the script's other changes).
-$ViewTables = @('sprk_ipright', 'sprk_ipfamily', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem')
+$ViewTables = @('sprk_ipright', 'sprk_ipfamily', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal')
 
 # --- forms ------------------------------------------------------------------------------------------------------
 # Each section: Name, Title, Fields (column logical names), Grids (title, relationship, target table, view key).
 $RightSections = @(
     @{ Name = 'sec_core'; Title = 'Right'; Fields = @('sprk_name', 'sprk_familyid', 'sprk_iptype', 'sprk_officeid', 'sprk_filingtypeid', 'sprk_stageid', 'sprk_lifecycle', 'sprk_closedreasonid', 'sprk_matterid', 'ownerid') }
     @{ Name = 'sec_numbers'; Title = 'Numbers'; Fields = @('sprk_referencenumber', 'sprk_referencenumberalias', 'sprk_applicationnumber', 'sprk_publicationnumber', 'sprk_publicationkindcode', 'sprk_registrationnumber', 'sprk_registrationkindcode', 'sprk_internationalnumber', 'sprk_officestatuscode', 'sprk_officestatustext', 'sprk_officestatusdate') }
-    @{ Name = 'sec_dates'; Title = 'Dates and renewal'; Fields = @('sprk_filingdate', 'sprk_earliestprioritydate', 'sprk_publicationdate', 'sprk_allowancedate', 'sprk_grantdate', 'sprk_registrationdate', 'sprk_designationdate', 'sprk_nationalphaseentrydate', 'sprk_expirydate', 'sprk_nextrenewaldate', 'sprk_renewalscope', 'sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod', 'sprk_renewalservicestartdate') }
+    @{ Name = 'sec_dates'; Title = 'Dates and renewal'; Fields = @('sprk_filingdate', 'sprk_earliestprioritydate', 'sprk_publicationdate', 'sprk_allowancedate', 'sprk_grantdate', 'sprk_registrationdate', 'sprk_designationdate', 'sprk_nationalphaseentrydate', 'sprk_expirydate', 'sprk_nextrenewaldate', 'sprk_renewalscope', 'sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod', 'sprk_renewalservicestartdate')
+       Grids = @(@{ Id = 'subgrid_renewals'; Title = 'Renewals: the next period, its decision, payer and fee'; Rel = 'sprk_ipright_iprenewal_right'; Target = 'sprk_iprenewal'; View = 'renewal-subgrid' }) }
     @{ Name = 'sec_parties'; Title = 'Parties'; Fields = @('sprk_agentid', 'sprk_agentreference', 'sprk_annuityproviderid', 'sprk_annuityproviderreference', 'sprk_billingpartyid', 'sprk_billingpartyreference')
        Grids = @(@{ Id = 'subgrid_inventors'; Title = 'Inventors'; Rel = 'sprk_ipright_ipinventorlink_right'; Target = 'sprk_ipinventorlink'; View = 'inventor-subgrid' },
                  @{ Id = 'subgrid_owners'; Title = 'Applicants and owners'; Rel = 'sprk_ipright_ipownership_right'; Target = 'sprk_ipownership'; View = 'ownership-subgrid' }) }
@@ -241,6 +261,18 @@ $FamilySections = @(
                  @{ Id = 'subgrid_owners'; Title = 'Applicants and owners'; Rel = 'sprk_ipfamily_ipownership_family'; Target = 'sprk_ipownership'; View = 'ownership-subgrid' }) }
 )
 $FamilyHeader = @('sprk_referencenumber', 'sprk_iptype', 'sprk_clientid', 'ownerid')
+# Task 060: the IP Renewal main form. Sections are named ren_<name>: they are not filing-type sections (a renewal has no filing type), so the
+# form script never switches them. A column the environment lacks is left out and reported PENDING. The disabled controls are the
+# RENEWAL_READ_ONLY list of the form library: the engine and the BFF write them, a person edits the payer, the money and the agent confirmation.
+$RenewalSections = @(
+    @{ Name = 'ren_period'; Title = 'Period'; Fields = @('sprk_name', 'sprk_rightid', 'sprk_designitemid', 'sprk_classesrenewed', 'sprk_periodnumber', 'sprk_periodscovered', 'sprk_basisdate', 'sprk_basiskind') }
+    @{ Name = 'ren_dates'; Title = 'Dates'; Fields = @('sprk_duedate', 'sprk_graceperiodend', 'sprk_instructiondeadline', 'sprk_originalduedate', 'sprk_manuallypinned', 'sprk_duewithgrantfee') }
+    @{ Name = 'ren_decision'; Title = 'Decision and status'; Fields = @('sprk_decision', 'sprk_decisionactor', 'sprk_decidedbyid', 'sprk_decidedon', 'sprk_decisionreason', 'sprk_pipeline', 'sprk_outcome', 'sprk_paidon') }
+    @{ Name = 'ren_payer'; Title = 'Payer and agent confirmation'; Fields = @('sprk_payerkind', 'sprk_payerreference', 'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon') }
+    @{ Name = 'ren_money'; Title = 'Money'; Fields = @('sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'transactioncurrencyid', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceurl') }
+    @{ Name = 'ren_basis'; Title = 'Basis the engine applied'; Fields = @('sprk_entitysizeapplied', 'sprk_claimscount', 'sprk_classordesigncount', 'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_regardingipfamily', 'ownerid') }
+)
+$RenewalHeader = @('sprk_rightid', 'sprk_duedate', 'sprk_decision', 'sprk_pipeline')
 
 # --- site map -----------------------------------------------------------------------------------------------------
 # Sub area: title, table, view key.
@@ -254,12 +286,13 @@ $Areas = @(
             @{ Title = 'Design families'; Table = $Family; View = 'family-designs' }, @{ Title = 'Designs'; Table = $Right; View = 'right-designs' }) }
     @{ Id = 'area_ip_all'; Title = 'All IP'; Group = 'All intellectual property'; Items = @(
             @{ Title = 'IP portfolio'; Table = $Right; View = 'right-portfolio' }, @{ Title = 'All families'; Table = $Family; View = 'family-all' },
-            @{ Title = 'Family members'; Table = $Right; View = 'right-familymembers' }) }
+            @{ Title = 'Family members'; Table = $Right; View = 'right-familymembers' },
+            @{ Title = 'Renewals'; Table = $Renewal; View = 'renewal-all' }, @{ Title = 'Renewals awaiting a decision'; Table = $Renewal; View = 'renewal-undecided' }) }
 )
 
 # App components: the IP tables and the reference tables the forms look up (lookups and subgrids open them).
 $AppTables = @('sprk_ipfamily', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership',
-    'sprk_iptrademarkclass', 'sprk_ipdesignitem',
+    'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal',
     'sprk_ipfilingtype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref', 'sprk_iplinktype_ref', 'sprk_countryregion_ref')
 
 # ================================================================================================================
@@ -354,6 +387,7 @@ function New-ViewXml {
     foreach ($o in @($V.Order)) { $fetch += "<order attribute=`"$o`" descending=`"false`" />" }
     $fetch += '<filter type="and"><condition attribute="statecode" operator="eq" value="0" />'
     if ($null -ne $V.Type) { $fetch += "<condition attribute=`"sprk_iptype`" operator=`"eq`" value=`"$($V.Type)`" />" }
+    if ($V.ContainsKey('Filter')) { $fetch += $V.Filter }
     $fetch += '</filter>'
     if ($cols | Where-Object { $_ -like 'a_family.*' }) {
         $fetch += '<link-entity name="sprk_ipfamily" from="sprk_ipfamilyid" to="sprk_familyid" alias="a_family" link-type="outer">'
@@ -482,6 +516,21 @@ foreach ($t in @($Right, $Family, 'sprk_iprightlink', 'sprk_ipinventorlink', 'sp
     catch { Add-Problem "table $t not readable: $($_.Exception.Message)" }
 }
 if ($script:Problems.Count -gt 0) { throw 'A required table is missing; run the schema scripts first.' }
+# Task 060: the renewal table is a SOFT dependency. Without it every renewal piece (views, form, the right form's Renewals subgrid, the
+# All IP sub areas, the app table) is left out of this run and reported PENDING, so the script still works before Set-IpRenewalSchema.ps1 -Apply.
+$RenewalPresent = @((Invoke-Dv -Path "EntityDefinitions?`$select=LogicalName&`$filter=LogicalName eq '$Renewal'").value).Count -gt 0
+if ($RenewalPresent) {
+    try { $ColMaps[$Renewal] = Get-ColumnMap $Renewal; Write-Ok "$Renewal : $($ColMaps[$Renewal].Count) columns" }
+    catch { Add-Problem "table $Renewal not readable: $($_.Exception.Message)" }
+}
+else {
+    Add-Pending "$Renewal does not exist yet: the renewal views, the IP Renewal form, the Renewals subgrid on the IP Right form, the Renewals sub areas and the app table are skipped. Run scripts/Set-IpRenewalSchema.ps1 -Apply (task 060), then re-run this script."
+    $Views = @($Views | Where-Object { $_.Table -ne $Renewal })
+    $ViewTables = @($ViewTables | Where-Object { $_ -ne $Renewal })
+    $AppTables = @($AppTables | Where-Object { $_ -ne $Renewal })
+    $Areas = @($Areas | ForEach-Object { $a = $_.Clone(); $a.Items = @($_.Items | Where-Object { $_.Table -ne $Renewal }); $a })
+    $RightSections = @($RightSections | ForEach-Object { $s = $_.Clone(); if ($s.Grids) { $s.Grids = @($s.Grids | Where-Object { $_.Target -ne $Renewal }) }; $s })
+}
 $ObjectCodes = @{}
 foreach ($t in $ColMaps.Keys) { $ObjectCodes[$t] = (Invoke-Dv -Path "EntityDefinitions(LogicalName='$t')?`$select=ObjectTypeCode").ObjectTypeCode }
 $filingTypeRows = @((Invoke-Dv -Path 'sprk_ipfilingtype_refs?$select=sprk_code,sprk_iptype,sprk_formsections&$top=500').value)
@@ -566,6 +615,9 @@ $formSpecs = @(
     @{ Table = $Right; Name = 'IP Right'; Key = 'form/right'; Sections = $RightSections; Header = $RightHeader; ReadOnly = $RightReadOnly; OnLoad = 'Spaarke.IpRight.onLoad'; Desc = 'IP right: sections follow the filing type; BFF-managed fields are read-only (spaarke-ip-module-r1 task 040).' }
     @{ Table = $Family; Name = 'IP Family'; Key = 'form/family'; Sections = $FamilySections; Header = $FamilyHeader; ReadOnly = $FamilyReadOnly; OnLoad = 'Spaarke.IpRight.onLoadFamily'; Desc = 'IP family: members, parties and the standing renewal instruction; BFF-managed fields are read-only (spaarke-ip-module-r1 task 040).' }
 )
+if ($RenewalPresent) {
+    $formSpecs += @{ Table = $Renewal; Name = 'IP Renewal'; Key = 'form/renewal'; Sections = $RenewalSections; Header = $RenewalHeader; ReadOnly = $RenewalReadOnly; OnLoad = 'Spaarke.IpRight.onLoadRenewal'; Desc = 'IP renewal: the next period of a right; the engine and the BFF write the dates, the decision and the pipeline, a person edits the payer, the money and the agent confirmation (spaarke-ip-module-r1 task 060).' }
+}
 $writtenForms = @()
 foreach ($f in $formSpecs) {
     $forms = @((Invoke-Dv -Path "systemforms?`$select=formid,name,formxml,description&`$filter=objecttypecode eq '$($f.Table)' and type eq 2").value)

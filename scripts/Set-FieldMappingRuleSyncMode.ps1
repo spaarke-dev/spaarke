@@ -153,6 +153,7 @@ $FilingColumns = @{
     'sprk_ipdesignitem' = @('sprk_regardingipfamily', 'sprk_rightid')
     'sprk_ipinventorlink' = @('sprk_familyid', 'sprk_regardingipfamily', 'sprk_rightid')
     'sprk_ipownership' = @('sprk_familyid', 'sprk_regardingipfamily', 'sprk_rightid')
+    'sprk_iprenewal' = @('sprk_regardingipfamily', 'sprk_rightid')
     'sprk_ipright' = @('sprk_familyid', 'sprk_regardingipfamily')
     'sprk_iprightlink' = @('sprk_fromrightid', 'sprk_regardingipfamily')
     'sprk_iptrademarkclass' = @('sprk_regardingipfamily', 'sprk_rightid')

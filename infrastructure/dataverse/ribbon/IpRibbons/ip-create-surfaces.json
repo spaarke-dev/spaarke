@@ -15,6 +15,7 @@
     { "table": "sprk_ipinventor", "hideWrites": true },
     { "table": "sprk_ipownership", "hideWrites": true },
     { "table": "sprk_iptrademarkclass", "hideWrites": true },
-    { "table": "sprk_ipdesignitem", "hideWrites": true }
+    { "table": "sprk_ipdesignitem", "hideWrites": true },
+    { "table": "sprk_iprenewal", "hideWrites": true }
   ]
 }

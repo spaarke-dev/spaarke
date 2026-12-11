@@ -396,6 +396,14 @@
       "reason": "spaarke-ip-module-r1 task 050: a design item row is its right's child (sprk_rightid, and its family stamp sprk_regardingipfamily; the representation document is a citation, not a parent). Created by the task 051 write path through RecordCreationService, owned through RecordOwnershipResolver (secure-if-any), so under a walled family it is owned by the Secure Record Owners team.",
       "evidence": "Refusal probe, spaarkedev1 2026-12-10T12:43:30Z (task 050, before -Apply): POST sprk_ipdesignitems with ownerid@odata.bind=/teams(6eabc7f9-13be-f111-a05b-0022482913fc) -> HTTP 403 0x80040299 'Read Privilege Check For Owner failed with exception: Principal team (Id=6eabc7f9-13be-f111-a05b-0022482913fc, type=9, teamType=0, privilegeCount=45, ...) is missing prvReadsprk_ipdesignitem privilege (Id=747fd5c2-4d8f-4bf3-bce6-e732bf133d72) on OTC=11055 for entity 'sprk_ipdesignitem''. No row was created (GET of the probe id: 404). PENDING OWNER: scripts/Set-SecureRecordOwnerRolePrivileges.ps1 -Apply (a security-role change) and -Verify before any IP class or design item write path is deployed; this entry is the codified target.",
       "addedBy": "spaarke-ip-module-r1 task 050"
+    },
+    {
+      "logicalName": "sprk_iprenewal",
+      "privilegeName": "prvReadsprk_iprenewal",
+      "kind": "child",
+      "reason": "spaarke-ip-module-r1 task 060: a renewal period row is its right's child (sprk_rightid, and its family stamp sprk_regardingipfamily; the design item and the deciding user are citations, not parents). Created by the task 063 engine-output path through RecordCreationService, owned through RecordOwnershipResolver (secure-if-any), so under a walled family it is owned by the Secure Record Owners team.",
+      "evidence": "Exception to the probe rule, read-only (task 060 ran under a no-dev-writes rule, so no refusal probe row could be attempted and the table is not yet created in dev): spaarkedev1, 2026-12-11, EntityDefinitions(LogicalName='sprk_iprenewal') answers 404 (the table is created by scripts/Set-IpRenewalSchema.ps1 -Apply at the owner's go). PENDING, in this order, after that apply and BEFORE any renewal write path (task 063) is deployed: (1) the refusal probe as for sprk_iptrademarkclass (POST sprk_iprenewals with ownerid@odata.bind = the Secure Record Owners team must be refused HTTP 403 0x80040299; record the time, the privilege id and the OTC here); (2) scripts/Set-SecureRecordOwnerRolePrivileges.ps1 (dry run, -Apply, -Verify), a security-role change that stays with the owner. This entry is the codified target, as for sprk_budgetbucket.",
+      "addedBy": "spaarke-ip-module-r1 task 060"
     }
   ]
 }

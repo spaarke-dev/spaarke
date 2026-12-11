@@ -9,7 +9,7 @@
   (FR-07): the platform's blank right form cannot save (`sprk_familyid` is required and disabled), and a blank family would be an
   empty family. On a form or subgrid the launcher (`Spaarke.Commands.Wizards.openCreateIpRightFromForm`) seeds the wizard from the
   record it sits on: a family form starts on that family, a right form on its family with the right as the parent, a matter form on that matter.
-- **Subgrid Add / Delete are hidden** (`sprk_iprightlink`, `sprk_ipinventorlink`, `sprk_ipinventor`, `sprk_ipownership`; DEF-19 #4021; and, from task 054, `sprk_iptrademarkclass` and `sprk_ipdesignitem`, whose read-only subgrids sit on the trademark and design forms; a class row or a design item is created only through its BFF route, task 051):
+- **Subgrid Add / Delete are hidden** (`sprk_iprightlink`, `sprk_ipinventorlink`, `sprk_ipinventor`, `sprk_ipownership`; DEF-19 #4021; and, from task 054, `sprk_iptrademarkclass` and `sprk_ipdesignitem`, whose read-only subgrids sit on the trademark and design forms; a class row or a design item is created only through its BFF route, task 051; and, from task 060, `sprk_iprenewal`, whose read-only subgrid sits on the right form; a renewal row is written only by the engine-output and decision routes, tasks 063 and 064):
   Add New, Add Existing, New and every Delete write straight to Dataverse and skip the BFF link and party rules. No replacement yet;
   task 043 builds the wizard that creates links, inventors and owners, and the typed BFF route deletes a link.
 

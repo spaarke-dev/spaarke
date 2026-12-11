@@ -340,7 +340,7 @@ public class RecordFamilyEdgesGuardTests
     /// sprk_invoicecorrection and sprk_invoicesubmission, sprk_billingevent / sprk_invoice .sprk_regardingworkassignment and
     /// sprk_decisionrecord / sprk_signal .sprk_regardinginvoiceline (RecordFamilyEdges, the ebilling-r1 block).
     /// spaarke-ip-module-r1 task 030 (UAC-r2 review pending: notes/task-030-uac-review-packet.md): the 20 IP rows (the right,
-    /// its link, inventor link and ownership rows, and the activity tables' family stamp and right lookups), plus 4 rows of task 050 (the class and design item tables: right and family stamp).
+    /// its link, inventor link and ownership rows, and the activity tables' family stamp and right lookups), plus 4 rows of task 050 (the class and design item tables: right and family stamp), plus 2 rows of task 060 (the renewal table: right and family stamp).
     /// </summary>
     internal static readonly string[] PinnedAccessRows =
     {
@@ -473,6 +473,8 @@ public class RecordFamilyEdgesGuardTests
         "Filing | sprk_ipownership.sprk_familyid -> sprk_ipfamily | LineageHop | secure",
         "Filing | sprk_ipownership.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
         "Filing | sprk_ipownership.sprk_rightid -> sprk_ipright | LineageHop | secure",
+        "Filing | sprk_iprenewal.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
+        "Filing | sprk_iprenewal.sprk_rightid -> sprk_ipright | LineageHop | secure",
         "Filing | sprk_ipright.sprk_familyid -> sprk_ipfamily | LineageHop | secure",
         "Filing | sprk_ipright.sprk_regardingipfamily -> sprk_ipfamily | Stamp | secure",
         "Filing | sprk_iprightlink.sprk_fromrightid -> sprk_ipright | LineageHop | secure",

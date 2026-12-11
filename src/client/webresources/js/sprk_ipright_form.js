@@ -5,6 +5,7 @@
  * Registered by:     scripts/Deploy-IpMatterManagementUi.ps1
  *   - IP Right form  -> OnLoad Spaarke.IpRight.onLoad       (pass execution context)
  *   - IP Family form -> OnLoad Spaarke.IpRight.onLoadFamily (pass execution context)
+ *   - IP Renewal form -> OnLoad Spaarke.IpRight.onLoadRenewal (pass execution context; task 060)
  *
  * What it does (and nothing else):
  *   1. SECTIONS BY FILING TYPE. A right has one filing type (sprk_filingtypeid). The filing type's reference row lists
@@ -78,6 +79,22 @@ Spaarke.IpRight = Spaarke.IpRight || {};
     "sprk_renewalscope", "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate",
     "sprk_renewalinstructionsetby", "sprk_renewalinstructionseton",
     "sprk_issecure", "sprk_accesspermission", "sprk_securitybu"
+  ];
+
+  /**
+   * Columns of sprk_iprenewal the BFF or the rules engine owns (task 060, FR-21, design 9.2): the period, the dates the engine
+   * computes, the decision group (recorded only through the BFF decision path, W5), the outcome and pipeline state, the date it was
+   * paid, the basis facts and the engine reference. A person edits the payer, the money and the agent confirmation only. Landing
+   * columns are not on the form. The Deploy-IpMatterManagementUi.ps1 step reads this same list for the form XML and -Verify.
+   */
+  ns.RENEWAL_READ_ONLY = [
+    "sprk_rightid", "sprk_designitemid", "sprk_classesrenewed", "sprk_periodnumber", "sprk_periodscovered",
+    "sprk_basisdate", "sprk_basiskind", "sprk_duedate", "sprk_graceperiodend", "sprk_instructiondeadline", "sprk_originalduedate",
+    "sprk_manuallypinned", "sprk_duewithgrantfee",
+    "sprk_decision", "sprk_decisionactor", "sprk_decidedbyid", "sprk_decidedon", "sprk_decisionreason",
+    "sprk_outcome", "sprk_pipeline", "sprk_paidon",
+    "sprk_entitysizeapplied", "sprk_claimscount", "sprk_classordesigncount",
+    "sprk_engineruleref", "sprk_engineruleversion", "sprk_regardingipfamily"
   ];
 
   /** filing type id -> { sections: string[] | null, route: number | null }. Reference data does not change inside a page. */
@@ -190,6 +207,11 @@ Spaarke.IpRight = Spaarke.IpRight || {};
   /** IP Family form OnLoad (pass execution context). The family has no filing type; it only locks the BFF columns. */
   ns.onLoadFamily = function (executionContext) {
     lockColumns(executionContext.getFormContext(), ns.FAMILY_READ_ONLY);
+  };
+
+  /** IP Renewal form OnLoad (pass execution context). A renewal has no filing type; it only locks the BFF and engine columns. */
+  ns.onLoadRenewal = function (executionContext) {
+    lockColumns(executionContext.getFormContext(), ns.RENEWAL_READ_ONLY);
   };
 
   /** Test hook: forget the cached filing types. */

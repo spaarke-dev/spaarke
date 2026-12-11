@@ -171,6 +171,8 @@ public class RecordFamilyEdgesTests
         "sprk_ipfamily", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink",
         // task 050: the class and design item tables (live in spaarkedev1; task 046 ships them to SpaarkeMaster).
         "sprk_ipdesignitem", "sprk_iptrademarkclass",
+        // task 060: the renewal table (created in spaarkedev1 at the owner's go; task 067 ships it to SpaarkeMaster).
+        "sprk_iprenewal",
     };
 
     [Fact]
