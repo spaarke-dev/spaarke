@@ -36,7 +36,9 @@
     With several ledger files (one per shard) the hosts of a class are added up.
 
 .PARAMETER LedgerPath
-    One or more ledger files or wildcard patterns.
+    One or more ledger files or wildcard patterns. A shell that expands the pattern itself (bash; pwsh on Linux
+    and macOS, for the arguments of a native command such as `pwsh -File`) passes each match as its own argument:
+    the matches after the first are taken as ledger files too. The same file named twice is counted once.
 
 .PARAMETER BudgetPath
     The budget file. Defaults to tests/unit/Sprk.Bff.Api.Tests/host-budget.json next to this script's repo root.
@@ -51,7 +53,9 @@
 .EXAMPLE
     pwsh scripts/quality/Compare-TestHostBudget.ps1 -LedgerPath coverage-results/host-ledger.tsv
 #>
-[CmdletBinding()]
+# No positional binding: with it, the second file of an expanded pattern bound to -BudgetPath or -SummaryPath
+# (2026-12-10, #4046: the nightly Pester run on Linux compared one shard's ledger and appended its summary to the other).
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)]
     [string[]] $LedgerPath,
@@ -61,7 +65,12 @@ param(
     [string] $SummaryPath,
 
     [ValidateRange(1, 100)]
-    [int] $MinLedgerFiles = 1
+    [int] $MinLedgerFiles = 1,
+
+    # The rest of an expanded pattern (see LedgerPath). Any other stray argument lands here too and, matching no
+    # file, stops the comparison (exit 2).
+    [Parameter(ValueFromRemainingArguments)]
+    [string[]] $MoreLedgerPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,12 +122,14 @@ foreach ($row in @($budget.classes)) {
 
 # ---- ledger -----------------------------------------------------------------------------------------------------
 $files = @()
-foreach ($pattern in $LedgerPath) {
+foreach ($pattern in @($LedgerPath) + @($MoreLedgerPath | Where-Object { $_ })) {
     $full = Resolve-FullPath $pattern
     $matched = @(Get-ChildItem -Path $full -File -ErrorAction SilentlyContinue)
     if ($matched.Count -eq 0) { Stop-Comparison "no ledger file matches '$pattern'" }
     $files += $matched
 }
+# A file named twice (a pattern and one of its matches) would count its hosts twice and stand in for a missing shard.
+$files = @($files | Sort-Object FullName -Unique -CaseSensitive)
 
 if ($files.Count -lt $MinLedgerFiles) {
     Stop-Comparison "expected at least $MinLedgerFiles ledger file(s), found $($files.Count) ($(($files | ForEach-Object Name) -join ', ')): a test shard left no ledger"
