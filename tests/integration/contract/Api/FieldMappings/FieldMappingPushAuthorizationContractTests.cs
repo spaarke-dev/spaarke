@@ -448,6 +448,7 @@ public partial class FieldMappingPushAuthorizationContractTests
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
     [InlineData("sprk_processingjob")]
+    [InlineData("sprk_rulesimulation")]
     public async Task Push_ToATableOnlyItsWriterChanges_Is400_AndNothingIsAsked(string targetEntity)
     {
         await using var host = await PushHost.StartAsync();

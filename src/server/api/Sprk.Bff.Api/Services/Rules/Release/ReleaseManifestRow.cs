@@ -98,6 +98,37 @@ public static class ReleaseManifestRow
         return DerivedId($"rules-eventtype-{kind.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{code}");
     }
 
+    /// <summary>
+    /// The deterministic <c>sprk_rulesimulation</c> id of the recalculation change set of run <paramref name="runId"/> (task 413a-2; the
+    /// same rules-engine namespace, a different name; <c>docs/data-model/sprk_rulesimulation.md</c>: "a deterministic GUID computed from the
+    /// run id"), so a retried store meets the row its first attempt wrote.
+    /// </summary>
+    /// <exception cref="ArgumentException">An empty run id.</exception>
+    public static Guid RecalculationSimulationIdFor(Guid runId)
+    {
+        RequireRunId(runId);
+        return DerivedId($"rules-recalculation-{runId:D}");
+    }
+
+    /// <summary>
+    /// The deterministic <c>sprk_storedfile</c> id of the per-line report of the recalculation change set of run <paramref name="runId"/>
+    /// (task 413a-2): a retried store meets the file its first attempt staged, and the reader opens the report by id without a query.
+    /// </summary>
+    /// <exception cref="ArgumentException">An empty run id.</exception>
+    public static Guid RecalculationReportFileIdFor(Guid runId)
+    {
+        RequireRunId(runId);
+        return DerivedId($"rules-recalculation-report-{runId:D}");
+    }
+
+    private static void RequireRunId(Guid runId)
+    {
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A run id is required.", nameof(runId));
+        }
+    }
+
     private static void RequireReleaseId(string releaseId)
     {
         if (string.IsNullOrWhiteSpace(releaseId) || releaseId.Trim().Length != releaseId.Length)

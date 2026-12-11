@@ -1,0 +1,33 @@
+# Task 407 (Notify and Email-draft outcomes): design escalation
+
+> 2026-12-11. The 407 agent stopped at the POML's own trigger: "If no draft-only capability exists in the Communication engine, STOP and escalate." No code was written. This note lists the open decisions, the main session's proposals and who rules on each.
+
+## What is missing in the code
+
+1. **No draft capability the engine can call.** `CommunicationService` has no draft mode. The only draft writer is `Services/Ai/Handlers/EmailDraftToolHandler.cs`, an AI tool handler that runs on behalf of the signed-in user (OBO). The engine runs app-only, and ADR-013 keeps Communication code from depending on AI types.
+2. **No closed map from roles to recipients.** Rule content uses `RESPONSIBLE_ATTORNEY`, `CLIENT_CONTACT`, `ANNUITY_TEAM` and `DOCKETING_TEAM`. Task 421's map (the six assignee columns) is not built, and team roles have no source.
+3. **The outbox cannot dedupe.** `OutboxService.WriteAsync` takes no dedupe key, and there is no intent-key column. `NotificationKind` is a closed set owned by the notification spine (messaging-communication-app-r4) and has no rules-notice kind.
+4. **Draft details are undecided:** who the draft is for and who owns it; whether the template is an id or a code; which record it is filed under; and which `External` values still allow a draft.
+
+## Proposals (main session)
+
+- **P1, recipients: a closed map, built once in 421, reused by 407.** Person roles resolve from the six assignee columns on the record or its core ancestor (no related hops, per the 421 review).
+  - **Team roles** (`ANNUITY_TEAM`, `DOCKETING_TEAM`) are **not resolved in R1**: they raise a diagnostic and produce no outcome, until a team-source decision exists.
+- **P2, trimming.** Every recipient must hold Read on the record, checked as the app for that principal (`RetrievePrincipalAccess`). A recipient without it is dropped with a diagnostic, and nothing names the record to them.
+- **P3, dedupe without a schema change.** Reuse the executor's atomic claim (the D7 claim-only row with `sprk_intentkey`):
+  - claim first, then enqueue;
+  - a re-delivery that finds the claim re-checks for the outbox item and enqueues only when it is missing. This needs a lookup by source and kind. If the outbox cannot look that up, a dedupe column is the alternative (spine owner).
+- **P4, the notification kind.** Add one `NotificationKind.RulesNotice` with an ids-only envelope (record id, rule key, outcome kind), and no record text. **The spine owner (messaging-r4) rules on this.**
+- **P5, drafts.**
+  - A new narrow system-principal create of `sprk_communication` in Draft status, through `RecordCreationService` (a kind of its own, with an ArchTest pinning its caller to the 407 handler).
+  - The draft is **for, and owned by, the resolved person recipient's principal**: the responsible attorney, never a team or the app. Team-role drafts are not produced in R1.
+  - Filed under the outcome's target record. No send path exists or is wired; an ArchTest asserts the handler never references a send API.
+  - Template: the rule's `template` is a code, resolved to an id through a closed content map. An unknown code gives a diagnostic and no draft.
+  - `External = true` drafts are allowed (still drafts). **uac-r2 rules on the identity and ownership; the communication owner rules on the Draft-status create.**
+- **Split once ruled:**
+  - **407a:** recipient resolver use, plus Notify (kind, envelope, dedupe).
+  - **407b:** the email draft. It depends on 421's map; 421 goes first, or 407a builds the map as 421's first slice.
+
+## Status
+
+407 is **blocked on rulings** from three places: uac-r2 (P2, P5 identity), the messaging-r4 spine owner (P3 lookup or column, P4 kind), and the 421 ordering. Nothing is built.

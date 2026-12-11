@@ -1,5 +1,6 @@
 using Spaarke.Core.Auth;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Identity;
@@ -19,8 +20,12 @@ namespace Sprk.Bff.Api.Api.Rules;
 //      (a timeout included: the probe's HttpClient gives up after 15 s, ExternalAccessModule) are the uniform 404.
 //   3. Write on the TARGET row: RecordRouteAccessAuthorizationFilter("write", sprk_events, targetId): no Read, absent or a fault is the uniform 404;
 //      Read without Write is a 403.
-// The service then refuses a held change whose key names another row than the authorized targetId. "No such held change" (an unknown id, a row that
-// is not a held change) and "a held change for another row" are the SAME uniform 404 (no existence signal). Logs carry ids and codes only (ADR-015).
+// The service then reads the held change as the app and refuses a row that is not a held change, one a person created or last wrote (a filter only:
+// it sees the LAST writer, so a later app-only write defeats it, task 422 K1) and one whose key names another row than the authorized targetId. The
+// bound is the target Write check, the key's target = targetId, the stale check and the allow-list. Those three refusals come after filter 2 (the
+// caller can already read the row), so they answer one 409 rules.field.held_change_not_acceptable with one body, never saying which (D-422-10); only
+// the filters' refusals are the uniform 404/403. Logs carry ids and codes only (ADR-015). The route is mapped only where UpdateFieldHandler is a
+// registered outcome handler (RulesModule.AddUpdateFieldOutcomeHandler).
 // The held Task is not closed here: the person's complete route closes it (task 404 K2).
 public static partial class RulesEndpoints
 {
@@ -42,6 +47,12 @@ public static partial class RulesEndpoints
     /// <summary>A Conflict from the field-write path without a code of its own: the row changed under the write.</summary>
     internal const string HeldChangeRowChangedCode = "engine_write.row_changed";
 
+    /// <summary>
+    /// The 409 errorCode for a held change the caller can read (filter 2 passed) that cannot be accepted: not a held change, not written by the engine
+    /// alone, or naming another row. One code and one body for all three, so the answer never says which (task 422 D-422-10).
+    /// </summary>
+    internal const string HeldChangeNotAcceptableCode = "rules.field.held_change_not_acceptable";
+
     /// <summary>The 422 errorCode when the write path refused without a code.</summary>
     internal const string HeldChangeNotApplicableCode = "rules.field.held_change_not_applicable";
 
@@ -53,13 +64,18 @@ public static partial class RulesEndpoints
 
     static partial void RegisterFieldOutcomesRoutes(RouteGroupBuilder group)
     {
+        // uac-r2 (task 422 second pass): the accept route exists only where UpdateFieldHandler is a registered outcome handler, the same one
+        // registration (RulesModule.AddUpdateFieldOutcomeHandler). Not in R1 (D-404-1), so the route is not mapped today.
+        if (((IEndpointRouteBuilder)group).ServiceProvider.GetService<RulesModule.UpdateFieldOutcomeHandlerRegistered>() is null)
+            return;
+
         group.MapPost("/events/{targetId:guid}/held-changes/{heldChangeId:guid}/accept", AcceptHeldChange)
             .AddEndpointFilter(RequireInternalCallerAsync)
             .AddRecordRouteAccessAuthorizationFilter(HeldChangeReadOperation, HeldChangeEventSet, "heldChangeId")
             .AddRecordRouteAccessAuthorizationFilter(HeldChangeTargetWriteOperation, HeldChangeEventSet, "targetId")
             .WithName("AcceptRulesHeldFieldChange")
             .WithSummary("Accept a held field change: write its proposed value to the target row")
-            .WithDescription("Internal users only. The caller needs Read on the held-change Task and Write on the target row, both asked as the caller. A held change that does not exist, that the caller cannot read, or that names another row is the same 404. A held change that is closed, or whose target value changed since it was raised, is a 409. Accepting again changes nothing.")
+            .WithDescription("Internal users only. The caller needs Read on the held-change Task and Write on the target row, both asked as the caller. A held change that does not exist or that the caller cannot read is the uniform 404. A row the caller can read that is not an acceptable held change (not a held change, not written by the engine, or naming another row) is a 409 held_change_not_acceptable; a closed held change, or one whose target value changed since it was raised, is a 409 too. Accepting again writes no new value.")
             .Produces<HeldChangeAcceptResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -125,9 +141,11 @@ public static partial class RulesEndpoints
     }
 
     /// <summary>
-    /// The answer for an acceptance's result. "No such held change" (<see cref="FieldWriteOutcome.NotFound"/>, <see cref="AcceptHeldChangeService.NotAHeldChangeCode"/>)
-    /// and "a held change for another row" (<see cref="AcceptHeldChangeService.HeldChangeTargetMismatchCode"/>) are the uniform 404 the route filters answer
-    /// for a row the caller cannot read, so none of the three can be told apart (uac-r2 K1).
+    /// The answer for an acceptance's result. A row that vanished after the filters (<see cref="FieldWriteOutcome.NotFound"/>) is the filters' uniform 404.
+    /// The refusals of a row the caller CAN read (filter 2 passed): not a held change (<see cref="AcceptHeldChangeService.NotAHeldChangeCode"/>), not written by
+    /// the engine alone (<see cref="AcceptHeldChangeService.HeldChangeNotIntactCode"/>) and naming another row
+    /// (<see cref="AcceptHeldChangeService.HeldChangeTargetMismatchCode"/>) are one 409 <see cref="HeldChangeNotAcceptableCode"/> with one body, so the answer
+    /// never says which (task 422 D-422-10): a 404 would hide nothing the caller cannot already read, and would mislead.
     /// </summary>
     internal static IResult HeldChangeAcceptResult(FieldWriteResult result, Guid heldChangeId, Guid targetId, HttpContext http)
     {
@@ -136,8 +154,9 @@ public static partial class RulesEndpoints
         {
             FieldWriteOutcome.Written => Results.Ok(new HeldChangeAcceptResponse(heldChangeId, targetId, result.Field)),
             FieldWriteOutcome.NotFound => ProblemDetailsHelper.UniformRecordNotFound(http),
-            FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.NotAHeldChangeCode or AcceptHeldChangeService.HeldChangeTargetMismatchCode =>
-                ProblemDetailsHelper.UniformRecordNotFound(http),
+            FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.NotAHeldChangeCode or AcceptHeldChangeService.HeldChangeTargetMismatchCode
+                or AcceptHeldChangeService.HeldChangeNotIntactCode =>
+                HeldChangeProblem(StatusCodes.Status409Conflict, HeldChangeNotAcceptableCode, "This record is not a held change that can be accepted for this row.", http),
             FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.HeldChangeClosedCode =>
                 HeldChangeProblem(StatusCodes.Status409Conflict, result.Code, "This held change is already closed.", http),
             FieldWriteOutcome.Refused when result.Code is AcceptHeldChangeService.HeldChangeStaleCode =>
