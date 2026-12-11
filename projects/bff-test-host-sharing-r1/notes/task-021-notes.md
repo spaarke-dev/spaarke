@@ -64,7 +64,7 @@ Adapter and in Fields (two copies of a four-line helper; same deviation as task 
 2. **No mechanical "the swap took effect" check.** A first version of the host counted the identity service's calls and failed a test
    whose request never reached it. Under seed S3 (below) that check made 7 more tests fail on the converted classes than on the
    unconverted ones, i.e. the old tests had never proved the swap was consulted, and the brief requires the seeds to fail the same
-   tests before and after. The check was removed (commit 4 of this task). The optional slot rule ("tests that set it assert the swap took
+   tests before and after. The check was removed (commit 4 of this task). **Review F3: the optional-slot rule is NOT met for 7 rows** (they set the slot but assert only "no prefill" / "blank"); an owner exception is asked on the PR, see the Review section. Original text: The optional slot rule ("tests that set it assert the swap took
    effect") is met by the tests that assert the contact itself (written as default, dropped with a warning, prefilled); the tests that
    set a contact (or none) and assert "no prefill", "left blank", "cannot be read" are unchanged and hold with the production service
    as well. They are listed here for review:
@@ -140,3 +140,20 @@ replaced by the status seed above. The first S3 after-run (with the consulted ch
 - `dotnet test tests/Spaarke.ArchTests/`: Passed 3409, Failed 0 (before the last edit; the edit touched no ArchTest input other than
   deleting test-project code, so the ratchet, derivation and process-local guards were run again, see the report).
 - `dotnet format whitespace . --folder --verify-no-changes --include <changed .cs files>`: exit 0. All changed `.cs` files are CRLF.
+
+## Review (opus adversarial, 2026-12-11)
+
+- **F3 (owner exception asked on the PR):** 7 rows set the optional `IIdentityNormalizationService` slot but their assertions do not
+  show the swap took effect: Adapter `GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows`,
+  `Post_WhenTheMakerHasNoLinkedContact_LeavesAssignedToBlank_WithoutAWarning` (matter, project); Fields
+  `GetDefaults_WhenTheCallerHasNoAppendToOnTheirContact_ReturnsNoPrefill_SoTheCreateDropsTheMakerDefault`,
+  `GetDefaults_WhenTheAppendToCheckCannotComplete_ReturnsNoPrefill_FailClosed` (2 rows), `GetDefaults_WhenTheCallerHasNoLinkedContact_ReturnsNoPrefill`.
+  The old per-test hosts swapped in all 7 too, so removing the swap is not allowed, and assertions may not change. Grounds: sibling
+  tests on the same host and slot prove the swap (Adapter Drops, CanUse, ThePrefill; Fields WithoutAnAssignee,
+  ReturnsTheCallersLinkedContact, MayAppendTo); seed S3 shows the swap path is live for 9 tests; the pre-conversion tests had the same property.
+- **K2:** the slot's default is a keyed singleton re-registration plus forwarder, not `RegisteredDefault.Of<T>`; behaviour-equivalent
+  (and keeps the singleton). Left for #4138 to unify (comment added there).
+- **K2:** two more private `ResetSharedHost` copies (3 with `OfficeEmailReSaveFailClosedTests`); a protected method on
+  `SharedHostTest<TFixture>` is the follow-up (#4138 comment).
+- Clean: test bodies arrange-only; per-test resets; EmailFiling not seeded; invoice class's 2 hosts legitimate (two harnesses with
+  different doubles behind the same seams); ratchet only 021's entries; merge with master clean.
