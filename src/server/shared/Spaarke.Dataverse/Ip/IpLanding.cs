@@ -29,12 +29,12 @@ public static class IpLanding
         [ImportBatchColumn, SourceSystemColumn, SourceIdColumn, SourceEtagColumn, SourceAsOfColumn];
 
     /// <summary>
-    /// The IP record tables that carry the landing columns (tasks 012, 013, 014, 050; notes/defer-issues.md DEF-1). Reference tables
+    /// The IP record tables that carry the landing columns (tasks 012, 013, 014, 050, 060; notes/defer-issues.md DEF-1). Reference tables
     /// do not: they are seeded, never imported.
     /// </summary>
     public static IReadOnlyList<string> Tables { get; } =
     [
         IpNumbering.FamilyTable, IpNumbering.RightTable, IpLinks.LinkTable, "sprk_ipinventor", IpParties.InventorLinkTable,
-        IpParties.OwnershipTable, "sprk_iptrademarkclass", "sprk_ipdesignitem",
+        IpParties.OwnershipTable, "sprk_iptrademarkclass", "sprk_ipdesignitem", "sprk_iprenewal",
     ];
 }

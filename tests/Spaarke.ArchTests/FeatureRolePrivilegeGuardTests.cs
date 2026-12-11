@@ -586,6 +586,15 @@ public class FeatureRolePrivilegeGuardTests
         new(DecisionRecordReader, RoleKind.AddOn, [], [],
             NoBffFeature + "the BFF reads Decision Records app-only as its own application identity (counted spend, firm findings), "
             + "not as a caller; this role gives that identity the one read, and ExactPrivilegeSets pins it."),
+        // spaarke-ip-module-r1 task 046: the two IP roles join SpaarkeMaster. Both are held with Spaarke Core User; their privileges are
+        // the IP tables' record rights (task 014), which scripts/Set-IpPartySchema.ps1 -Verify checks on the live roles.
+        new("Spaarke IP User", RoleKind.AddOn, [], [],
+            NoBffFeature + "the role is the record rights on the IP tables (Create, Read, Write, Append and AppendTo at Deep on the record "
+            + "tables, Read at Global on the reference tables, owner decision DEF-3, 2026-12-08); the matrix declares no IP feature yet."),
+        new("Spaarke IP Administrator", RoleKind.AddOn, [], [],
+            NoBffFeature + "the IP administration routes admit a caller by holding this role itself "
+            + "(src/server/api/Sprk.Bff.Api/Api/Filters/IpAdministratorAuthorizationFilter.cs), not by a privilege asked of the caller; "
+            + "its rights are the IP User set plus Write at Global on sprk_ipfilingtype_ref."),
     ];
 
     private const string ReportingByRole =

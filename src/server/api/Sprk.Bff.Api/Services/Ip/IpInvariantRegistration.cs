@@ -33,7 +33,7 @@ internal sealed record IpInvariantReads(
 /// cores would refuse as undecided for every row).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="IpRuleFactLoaders"/> and <see cref="IpNumberingFactLoaders"/>,
 /// each built per BFF write path and reading one key at a time. Extension: they are composed here as they are, except the kinds whose
-/// keys grow with a chunk (a right's IP type, its stored links, its stored inventor links), which <see cref="IpRegistrySetLoaders"/>
+/// keys grow with a chunk (a right's IP type, its stored links, its stored inventor links, and for task 051 a right with its office and its stored class rows or design items), which <see cref="IpRegistrySetLoaders"/>
 /// reads in set queries (review F3). Cost of doing nothing: a host would assemble the IP loaders by hand, and the two set rules
 /// (required links, inventor order) would have no loader at all, so every imported right with a required link and every ordered
 /// inventor link would be refused undecided.</para>
@@ -45,7 +45,7 @@ internal static class IpInvariantRegistration
 
     /// <summary>The fact kinds only the host can load: the rows its batch stages, and its batch's state.</summary>
     internal static IReadOnlyList<ReferenceFactKind> HostSuppliedKinds { get; } =
-        [IpRuleFacts.StagedLinkTypes, IpRuleFacts.StagedInventorOrders, IpRuleFacts.ImportBatch];
+        [IpRuleFacts.StagedLinkTypes, IpRuleFacts.StagedInventorOrders, IpRuleFacts.StagedClassDesignRows, IpRuleFacts.ImportBatch];
 
     /// <summary>A loader for every IP fact kind but <see cref="HostSuppliedKinds"/>, reading through <paramref name="reads"/>.</summary>
     internal static IReadOnlyList<IReferenceFactLoader> Loaders(IpInvariantReads reads)

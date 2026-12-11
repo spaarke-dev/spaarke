@@ -69,6 +69,9 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-ip-module-r1 task 050: the right's class rows and design item rows. No server create exists yet; task 051's
         // write path creates them through RecordCreationService, like the rows above.
         "sprk_iptrademarkclass", "sprk_ipdesignitem",
+        // spaarke-ip-module-r1 task 060: the right's renewal period rows. No server create exists yet; task 063's engine-output
+        // path creates them through RecordCreationService, like the rows above.
+        "sprk_iprenewal",
     };
 
     private enum Disposition

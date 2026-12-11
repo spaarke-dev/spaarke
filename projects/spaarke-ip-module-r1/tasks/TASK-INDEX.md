@@ -44,17 +44,17 @@
 | 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🟡 [merged 2026-12-10, uac-r2 accepted; live: wizard code page, sprk_wizard_commands + Console build, IpRibbons import - owner OK; ui-tests in 048] | 041, 028 | W8 |
 | 043 | Family wizard code page on SprkModal (FR-19, FR-26, NFR-07) | 1 | 🔲 [open] | 037, 028 | W10 |
 | 044 | IP admin UI: filing types, numbering pattern, renumber (FR-27) | 1 | 🟡 [merged 2026-12-10; deploy to DEV needs owner OK (Deploy-IpAdministration.ps1); ui-tests in 048] | 027 | W8 |
-| 046 | Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import | 1 | 🔲 [open] | 010-017, 034, 035, 040, 044 | W10 |
+| 046 | Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import | 1 | 🟡 [merged 2026-12-11 (squash); ArchTests clean; DEV import held for owner (after master merge); -ApplyRoles live run needs owner go; seed/inventory/DEF-12 deferred] | 010-017, 034, 035, 040, 044 | W10 |
 | 047 | Phase 1 deploy: BFF to dev through the uac-r2 gate, integration and timing checks | 1 | 🔲 [open] | 046, 023, 027, 028, 031, 033, 037 | W11 |
 | 048 | Phase 1 deploy: Console, create wizard, family wizard, admin code pages; UI tests | 1 | 🔲 [open] | 047, 041, 042, 043, 044 | W12 |
 | 050 | Schema: sprk_iptrademarkclass and sprk_ipdesignitem (FR-12) | 2 | ✅ [done 2026-12-10; live in DEV; K2 and D3-D5 to 051, K1 = #4060 blocks 031] | 012 | W8 |
-| 051 | Class and design item write rules; single-class and single-design refusal (FR-12) | 2 | 🔲 [open] | 050, 022 | W9 |
+| 051 | Class and design item write rules; single-class and single-design refusal (FR-12) | 2 | ✅ [done 2026-12-11; uac-r2 accepted; ISS-042 #4130 known limit] | 050, 022 | W9 |
 | 052 | Family wizard: one right per class at single-class offices, member key office + class, filed-together link | 2 | 🔲 [open] | 051, 037 | W10 |
 | 053 | Family wizard actions: Madrid and Hague designations, EU multi-design (FR-19, NFR-02) | 2 | 🔲 [open] | 052, 002 | W13 |
 | 054 | Matter Management: Trademarks and Designs forms, views, subgrids (FR-24) | 2 | 🟡 [merged 2026-12-11; DEV -Apply + IpRibbons import for class/design need owner OK; ui-tests after apply] | 040, 050 | W9 |
 | 055 | Family wizard UI: classes, designs and designations steps (FR-19, FR-26) | 2 | 🔲 [open] | 053, 043 | W14 |
 | 056 | Phase 2 deploy: schema sync, BFF through the uac-r2 gate, wizard page, verification | 2 | 🔲 [open] | 050-055, 048 | W15 |
-| 060 | Schema: sprk_iprenewal (next period only, no rule columns), form, subgrid, views (FR-21) | 3 | 🔲 [open] | 050, 040 | W13 |
+| 060 | Schema: sprk_iprenewal (next period only, no rule columns), form, subgrid, views (FR-21) | 3 | 🟡 [merged 2026-12-11; uac-r2 accepted; live steps (schema, roles, probe, Read grant, UI deploy) need owner go; quote/order/invoice link type open] | 050, 040 | W13 |
 | 061 | IP fact read model endpoint (FR-23) | 3 | 🔲 [open] | 003, 023, 026, 051 | W13 |
 | 062 | Rules engine seam: gateway, creating-Action raise, no-engine default, stub engine (FR-23) | 3 | 🔲 [open] | 061, 037 | W14 |
 | 063 | Engine-output renewal endpoint: next-period row, tasks, next renewal date; completion Action (FR-21) | 3 | 🔲 [open] | 060, 062 | W16 |

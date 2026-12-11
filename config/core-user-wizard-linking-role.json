@@ -190,5 +190,52 @@
       "appendPrivilege": "prvAppendsprk_WorkAssignment",
       "createdBy": "Work Assignment wizard (BFF child-record route)"
     }
-  ]
+  ],
+  "ipRole": {
+    "description": "The Create IP Right wizard (and the IP Family wizard) bind five lookup targets that Spaarke Core User does not hold (spaarke-ip-module-r1 task 046, owner and unified-access-control-r2 approved option b, 2026-12-11). The people who run those wizards hold Spaarke IP User (through the owner team Spaarke IP Users), so the IP role carries the Read and the AppendTo on them, not Core User (the IP roles are self-contained: no dependence on Core User being assigned). CoreUserWizardLinkingGuardTests holds this list CLOSED: exactly these five entity sets are covered by the IP role; every other entity set a wizard binds must be in 'bindTargets' above (Core User). Adding a set here needs a change to that closed list in the test.",
+    "roleName": "Spaarke IP User",
+    "alsoHeldBy": ["Spaarke IP Administrator"],
+    "bindTargets": [
+      {
+        "logicalName": "sprk_countryregion_ref",
+        "entitySet": "sprk_countryregion_refs",
+        "readPrivilege": "prvReadsprk_CountryRegion_Ref",
+        "appendToPrivilege": "prvAppendTosprk_CountryRegion_Ref",
+        "appendToDepth": "Global",
+        "boundBy": "Create IP Right wizard (office). The IP roles hold Read at Global on it themselves; they do not depend on Spaarke Core User."
+      },
+      {
+        "logicalName": "sprk_ipfilingtype_ref",
+        "entitySet": "sprk_ipfilingtype_refs",
+        "readPrivilege": "prvReadsprk_ipfilingtype_ref",
+        "appendToPrivilege": "prvAppendTosprk_ipfilingtype_ref",
+        "appendToDepth": "Global",
+        "boundBy": "Create IP Right wizard (filing type)"
+      },
+      {
+        "logicalName": "sprk_ipstage_ref",
+        "entitySet": "sprk_ipstage_refs",
+        "readPrivilege": "prvReadsprk_ipstage_ref",
+        "appendToPrivilege": "prvAppendTosprk_ipstage_ref",
+        "appendToDepth": "Global",
+        "boundBy": "Create IP Right wizard (stage)"
+      },
+      {
+        "logicalName": "sprk_ipfamily",
+        "entitySet": "sprk_ipfamilies",
+        "readPrivilege": "prvReadsprk_ipfamily",
+        "appendToPrivilege": "prvAppendTosprk_ipfamily",
+        "appendToDepth": "Deep",
+        "boundBy": "Create IP Right wizard (join an existing family)"
+      },
+      {
+        "logicalName": "sprk_ipright",
+        "entitySet": "sprk_iprights",
+        "readPrivilege": "prvReadsprk_ipright",
+        "appendToPrivilege": "prvAppendTosprk_ipright",
+        "appendToDepth": "Deep",
+        "boundBy": "Create IP Right wizard (procedural parent right)"
+      }
+    ]
+  }
 }

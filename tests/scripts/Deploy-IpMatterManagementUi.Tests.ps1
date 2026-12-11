@@ -18,7 +18,7 @@ BeforeAll {
     if ($errors.Count -gt 0) { throw "parse errors in $($script:Deploy): $($errors[0].Message)" }
 
     # Top-level assignments of the spec (no Dataverse call) and the pure functions.
-    $wantVars = 'Right', 'Family', 'Class', 'DesignItem', 'ClassId', 'AttrTypeToClass', 'IpType', 'RightCols', 'PerTypeCols', 'FamilyCols', 'Views', 'ViewPk', 'ViewJump',
+    $wantVars = 'Right', 'Family', 'Class', 'DesignItem', 'Renewal', 'RenewalSections', 'RenewalHeader', 'ClassId', 'AttrTypeToClass', 'IpType', 'RightCols', 'PerTypeCols', 'FamilyCols', 'Views', 'ViewPk', 'ViewJump',
         'ViewTables', 'RightSections', 'PatentOnlySections', 'MarkDesignOnlySections', 'RightHeader', 'FamilySections', 'FamilyHeader', 'Areas', 'AppTables',
         'WebResourceName', 'SiteMapClient'
     $wantFns = 'New-StableGuid', 'Esc', 'Get-ViewId', 'New-CellXml', 'New-GridCellXml', 'New-FormXml', 'New-ViewXml', 'New-SubAreaXml', 'New-AreaXml',
@@ -239,5 +239,151 @@ Describe 'Section vocabulary check' {
         ($r.Problems -join '|') | Should -Match 'X-PAT lists classes'
         ($r.Problems -join '|') | Should -Match 'sec_madeup'
         $r.Reserved | Should -Be @('classes')
+    }
+}
+
+# ---- Task 060 (FR-21): the renewal pieces -------------------------------------------------------------------------------------------
+# Must-fire: the right form's Dates section carries a Renewals subgrid on its relationship, target and view; the IP Renewal form builds the
+# renewal sections with the engine-written columns disabled (the exact RENEWAL_READ_ONLY list of the form library) and the payer and money
+# columns editable, money on the currency control; the undecided view filters on the decision; All IP lists two renewal sub areas that the
+# check can name when they are missing; the script treats the renewal table as a soft dependency (the dry run works before the table exists).
+# Must-not-fire: no other view gets a filter, no new filing-type section is needed (the subgrid sits in a section every filing type lists),
+# no renewal section is named sec_, no rule, schedule or future-period column is on a form or a view.
+Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
+    BeforeAll {
+        $script:RenewalColTypes = @{ sprk_officialfee = 'Money'; sprk_servicefee = 'Money'; sprk_surcharge = 'Money'; sprk_rightid = 'Lookup'; sprk_designitemid = 'Lookup'; sprk_invoiceid = 'Lookup'
+            sprk_decidedbyid = 'Lookup'; sprk_regardingipfamily = 'Lookup'; transactioncurrencyid = 'Lookup'; ownerid = 'Owner'; sprk_duedate = 'DateTime'; sprk_decision = 'Picklist'
+            sprk_periodnumber = 'Integer'; sprk_manuallypinned = 'Boolean'; sprk_decisionreason = 'Memo' }
+        $names = @($script:RenewalSections | ForEach-Object { $_.Fields }) + $script:RenewalHeader + 'sprk_name'
+        $script:RenewalCols = @{}
+        foreach ($n in $names) { $t = if ($script:RenewalColTypes.ContainsKey($n)) { $script:RenewalColTypes[$n] } else { 'String' }; $script:RenewalCols[$n] = @{ Type = $t; Label = $n; ValidForForm = $true } }
+        $js = Get-Content -Raw -LiteralPath $script:ScriptFile
+        $m = [regex]::Match($js, 'ns\.RENEWAL_READ_ONLY\s*=\s*\[(?<body>[^\]]*)\]')
+        $script:RenewalReadOnly = @([regex]::Matches($m.Groups['body'].Value, '"([a-z0-9_]+)"') | ForEach-Object { $_.Groups[1].Value })
+        $script:RenewalBuilt = New-FormXml -FormKey 'form/renewal' -Sections $script:RenewalSections -Header $script:RenewalHeader -Cols $script:RenewalCols -ReadOnly $script:RenewalReadOnly -OnLoadFunction 'Spaarke.IpRight.onLoadRenewal'
+        $script:RenewalForm = [xml]$script:RenewalBuilt.Xml
+        $script:ScriptText = Get-Content -Raw -LiteralPath $script:Deploy
+    }
+
+    It 'puts the Renewals subgrid in the Dates section on its relationship, target table and view, and adds no new section' {
+        $c = $script:Form.SelectSingleNode("//section[@name='sec_dates']//control[@id='subgrid_renewals']")
+        $c | Should -Not -BeNullOrEmpty
+        $c.SelectSingleNode('parameters/RelationshipName').InnerText | Should -Be 'sprk_ipright_iprenewal_right'
+        $c.SelectSingleNode('parameters/TargetEntityType').InnerText | Should -Be 'sprk_iprenewal'
+        $c.SelectSingleNode('parameters/ViewId').InnerText | Should -Be ('{' + (Get-ViewId 'renewal-subgrid').ToUpper() + '}')
+        $c.SelectSingleNode('parameters/EnableQuickFind').InnerText | Should -Be 'false'
+        $c.OuterXml | Should -Not -Match '(?i)quickcreate|editable'
+        @($script:Form.SelectNodes('//section') | Where-Object { $_.GetAttribute('name') -match 'renew' }).Count | Should -Be 0
+    }
+
+    It 'defines the three renewal views on the renewal table, soonest due first, and the undecided one filters on the decision' {
+        $cols = @{ sprk_iprenewal = $script:RenewalCols }
+        $codes = @{ sprk_iprenewal = 10010 }
+        foreach ($key in 'renewal-subgrid', 'renewal-all', 'renewal-undecided') {
+            $v = $script:Views | Where-Object Key -eq $key
+            $v | Should -Not -BeNullOrEmpty
+            $v.Table | Should -Be 'sprk_iprenewal'
+            $x = New-ViewXml -V $v -ObjectCodes $codes -ColMaps $cols
+            $x.Fetch | Should -Match '<order attribute="sprk_duedate" descending="false" />'
+            $x.Fetch | Should -Match '<condition attribute="statecode" operator="eq" value="0" />'
+            $x.Fetch | Should -Match '<attribute name="sprk_iprenewalid" />'
+        }
+        $undecided = New-ViewXml -V ($script:Views | Where-Object Key -eq 'renewal-undecided') -ObjectCodes $codes -ColMaps $cols
+        $undecided.Fetch | Should -Match '<condition attribute="sprk_decision" operator="eq" value="100000000" />'
+        $all = New-ViewXml -V ($script:Views | Where-Object Key -eq 'renewal-all') -ObjectCodes $codes -ColMaps $cols
+        $all.Fetch | Should -Not -Match 'sprk_decision" operator'
+    }
+
+    It 'adds the filter to no other view (a view without a Filter key is built exactly as before)' {
+        @($script:Views | Where-Object { $_.ContainsKey('Filter') } | ForEach-Object { $_.Key }) | Should -Be @('renewal-undecided')
+        $v = $script:Views | Where-Object Key -eq 'class-subgrid'
+        $codes = @{ sprk_iptrademarkclass = 1 }
+        $cols = @{ sprk_iptrademarkclass = (Cols @('sprk_niceclass', 'sprk_name')) }
+        (New-ViewXml -V $v -ObjectCodes $codes -ColMaps $cols).Fetch | Should -Not -Match 'sprk_decision'
+    }
+
+    It 'builds the IP Renewal form: renewal sections, the form library OnLoad, and no sec_ section the filing-type script would switch' {
+        $names = @($script:RenewalForm.SelectNodes('//section') | ForEach-Object { $_.GetAttribute('name') })
+        $names | Should -Be @('ren_period', 'ren_dates', 'ren_decision', 'ren_payer', 'ren_money', 'ren_basis')
+        foreach ($n in $names) { $n | Should -Not -Match '^sec_' }
+        $script:RenewalForm.SelectSingleNode("//Handler[@functionName='Spaarke.IpRight.onLoadRenewal' and @libraryName='sprk_ipright_form.js']") | Should -Not -BeNullOrEmpty
+        $script:RenewalBuilt.Left | Should -BeNullOrEmpty
+    }
+
+    It 'disables exactly the RENEWAL_READ_ONLY columns of the form library and leaves payer, money and agent confirmation editable' {
+        $script:RenewalReadOnly.Count | Should -BeGreaterThan 20
+        foreach ($c in $script:RenewalForm.SelectNodes('//section//control[@datafieldname]')) {
+            $col = $c.GetAttribute('datafieldname')
+            $want = if ($script:RenewalReadOnly -contains $col) { 'true' } else { '' }
+            [string]$c.GetAttribute('disabled') | Should -Be $want -Because $col
+        }
+        foreach ($col in 'sprk_payerkind', 'sprk_officialfee', 'sprk_servicefee', 'sprk_agentconfirmation', 'sprk_quoteurl', 'sprk_invoiceid') {
+            $script:RenewalForm.SelectSingleNode("//section//control[@datafieldname='$col']").GetAttribute('disabled') | Should -Be ''
+        }
+        foreach ($col in 'sprk_decision', 'sprk_decisionactor', 'sprk_decidedbyid', 'sprk_pipeline', 'sprk_outcome', 'sprk_duedate', 'sprk_periodnumber') {
+            $script:RenewalForm.SelectSingleNode("//section//control[@datafieldname='$col']").GetAttribute('disabled') | Should -Be 'true'
+        }
+    }
+
+    It 'puts the money columns on the currency control and keeps every control id on the form unique' {
+        $script:RenewalForm.SelectSingleNode("//section//control[@datafieldname='sprk_officialfee']").GetAttribute('classid') | Should -Be $script:ClassId.Money
+        $script:ClassId.Money | Should -Be '{533B9E00-756B-4312-95A0-DC888637AC78}'
+        $ids = @($script:RenewalForm.SelectNodes('//control') | ForEach-Object { $_.GetAttribute('id') })
+        ($ids | Group-Object | Where-Object Count -gt 1) | Should -BeNullOrEmpty
+    }
+
+    It 'has no annuity, rule, schedule or future-period column on the form or in a view (FR-21), apart from the two engine reference columns' {
+        $pattern = 'rule|schedul|annuit|termlength|periodcount|projected|forecast|futur|laterperiod|nextperiod|followingperiod'
+        $columns = @($script:RenewalSections | ForEach-Object { $_.Fields }) + $script:RenewalHeader + @($script:Views | Where-Object Table -eq 'sprk_iprenewal' | ForEach-Object { $_.Cols })
+        $hits = @($columns | Where-Object { $_ -match $pattern } | Sort-Object -Unique)
+        $hits | Should -Be @('sprk_engineruleref', 'sprk_engineruleversion')
+    }
+
+    It 'lists two renewal sub areas at the end of All IP, after the three that were there, on the renewal views' {
+        $all = $script:Areas | Where-Object Id -eq 'area_ip_all'
+        @($all.Items | ForEach-Object { $_.View }) | Should -Be @('right-portfolio', 'family-all', 'right-familymembers', 'renewal-all', 'renewal-undecided')
+        foreach ($i in @($all.Items | Select-Object -Last 2)) { $i.Table | Should -Be 'sprk_iprenewal' }
+    }
+
+    It 'names a missing renewal sub area, and repairs it in place without touching the three before it' {
+        $doc = New-Object System.Xml.XmlDocument; $doc.LoadXml((New-SiteMap))
+        $gone = $doc.SelectSingleNode("//SubArea[@Id='area_ip_all_5']"); [void]$gone.ParentNode.RemoveChild($gone)
+        $p = @(Test-IpAreas -Doc $doc -Specs $script:Areas -ViewIds $script:ViewIds)
+        $p.Count | Should -Be 1
+        $p[0] | Should -Match 'area_ip_all_5'
+        $merged = New-Object System.Xml.XmlDocument; $merged.LoadXml((Get-MergedSiteMap -CurrentXml $doc.OuterXml -ViewIds $script:ViewIds -Specs $script:Areas))
+        @(Test-IpAreas -Doc $merged -Specs $script:Areas -ViewIds $script:ViewIds).Count | Should -Be 0
+        $merged.SelectSingleNode("//SubArea[@Id='area_ip_all_1']").OuterXml | Should -Be $doc.SelectSingleNode("//SubArea[@Id='area_ip_all_1']").OuterXml
+    }
+
+    It 'puts the invoice on the form as a person-edited lookup (owner decision 2026-12-11), never as a link column' {
+        $script:RenewalSections | ForEach-Object { $_.Fields } | Should -Contain 'sprk_invoiceid'
+        $script:RenewalSections | ForEach-Object { $_.Fields } | Should -Not -Contain 'sprk_invoiceurl'
+        $script:RenewalReadOnly | Should -Not -Contain 'sprk_invoiceid'
+        $script:RenewalForm.SelectSingleNode("//section//control[@datafieldname='sprk_invoiceid']") | Should -Not -BeNullOrEmpty
+        $script:RenewalForm.SelectSingleNode("//control[@datafieldname='sprk_invoiceurl']") | Should -BeNullOrEmpty
+        $script:AppTables | Should -Contain 'sprk_invoice'
+    }
+
+    It 'publishes the renewal table with the rest and adds it to the app' {
+        $script:ViewTables | Should -Contain 'sprk_iprenewal'
+        $script:AppTables | Should -Contain 'sprk_iprenewal'
+        $script:ViewPk['sprk_iprenewal'] | Should -Be 'sprk_iprenewalid'
+        $script:ViewJump['sprk_iprenewal'] | Should -Be 'sprk_name'
+    }
+
+    It 'treats the renewal table as a soft dependency: an absent table drops every renewal piece, reports PENDING, and writes nothing for it' {
+        $script:ScriptText | Should -Match '\$RenewalPresent = @\(\(Invoke-Dv -Path "EntityDefinitions\?'
+        foreach ($piece in '$Views = @($Views | Where-Object { $_.Table -ne $Renewal })', '$ViewTables = @($ViewTables | Where-Object { $_ -ne $Renewal })', '$AppTables = @($AppTables | Where-Object { $_ -ne $Renewal })',
+            '$Areas = @($Areas | ForEach-Object', '$RightSections = @($RightSections | ForEach-Object', 'if ($RenewalPresent) {') {
+            $script:ScriptText.Contains($piece) | Should -BeTrue -Because $piece
+        }
+        $script:ScriptText | Should -Match 'Add-Pending "\$Renewal does not exist yet'
+    }
+
+    It 'the renewal soft-dependency block runs before anything is built from the specs (views ids, forms, site map, publish plan)' {
+        $at = $script:ScriptText.IndexOf('$RenewalPresent = @(')
+        $at | Should -BeGreaterThan 0
+        foreach ($later in '$ViewIds = @{}', '$formSpecs = @(', '$mineIds = @($Areas', 'New-PublishParameterXml') { $script:ScriptText.IndexOf($later) | Should -BeGreaterThan $at -Because $later }
     }
 }

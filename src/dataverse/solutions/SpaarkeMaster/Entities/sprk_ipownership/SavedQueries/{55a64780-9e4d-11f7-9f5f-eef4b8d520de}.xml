@@ -1,0 +1,52 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<savedqueries xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <savedquery>
+    <IsCustomizable>1</IsCustomizable>
+    <CanBeDeleted>1</CanBeDeleted>
+    <isquickfindquery>0</isquickfindquery>
+    <isprivate>0</isprivate>
+    <isdefault>0</isdefault>
+    <savedqueryid>{55a64780-9e4d-11f7-9f5f-eef4b8d520de}</savedqueryid>
+    <layoutxml>
+      <grid name="resultset" jump="sprk_name" select="1" icon="1" preview="1">
+        <row name="result" id="sprk_ipownershipid">
+          <cell name="sprk_name" width="240" />
+          <cell name="sprk_organizationid" width="140" />
+          <cell name="sprk_contactid" width="140" />
+          <cell name="sprk_ownershiprole" width="140" />
+          <cell name="sprk_sharepercent" width="140" />
+          <cell name="sprk_fromdate" width="140" />
+          <cell name="sprk_todate" width="140" />
+          <cell name="sprk_inheritedfromfamily" width="140" />
+        </row>
+      </grid>
+    </layoutxml>
+    <querytype>0</querytype>
+    <fetchxml>
+      <fetch version="1.0" mapping="logical" distinct="false">
+        <entity name="sprk_ipownership">
+          <attribute name="sprk_name" />
+          <attribute name="sprk_organizationid" />
+          <attribute name="sprk_contactid" />
+          <attribute name="sprk_ownershiprole" />
+          <attribute name="sprk_sharepercent" />
+          <attribute name="sprk_fromdate" />
+          <attribute name="sprk_todate" />
+          <attribute name="sprk_inheritedfromfamily" />
+          <attribute name="sprk_ipownershipid" />
+          <order attribute="sprk_fromdate" descending="false" />
+          <filter type="and">
+            <condition attribute="statecode" operator="eq" value="0" />
+          </filter>
+        </entity>
+      </fetch>
+    </fetchxml>
+    <IntroducedVersion>1.3.7.0</IntroducedVersion>
+    <LocalizedNames>
+      <LocalizedName description="Owners of a Right or Family" languagecode="1033" />
+    </LocalizedNames>
+    <Descriptions>
+      <Description description="Applicants and owners with share and period (subgrid)." languagecode="1033" />
+    </Descriptions>
+  </savedquery>
+</savedqueries>

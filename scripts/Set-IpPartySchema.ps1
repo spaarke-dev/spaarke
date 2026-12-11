@@ -26,7 +26,7 @@
     as-filed address and as-filed nationality on the inventor link. They are secured to ONE new profile, "Spaarke IP Inventor
     Personal Data" (read, create and update on exactly those six columns). A field security profile is held by USERS or TEAMS, not
     by security roles. Owner decision 2026-12-08 (notes/decisions.md, DEF-3): the profile's members are (a) the owner team
-    "Spaarke IP Users" (root business unit, never a default team), which also holds the IP User role, so people get both by joining
+    "Spaarke IP Users" (in the customer business unit, never a default team; IP owner team business-unit placement), which also holds the IP User role, so people get both by joining
     it; and (b) the BFF's two application users, added DIRECTLY (never through the team, never with the role). -ApplyRoles does
     both; -AddSignedInUserToTeam (dev only) adds the operator to the team. -Verify checks the team, its role, the profile members
     and that the profile is on no default team. -MaskCheck reads a test inventor as a member and as a non-member.
@@ -34,7 +34,8 @@
     Roles (-ApplyRoles; names default to the owner's choice "Spaarke IP User" / "Spaarke IP Administrator"). Fixed role ids,
     root business unit, SpaarkeMaster:
       IP User            Create, Read, Write, Append, AppendTo at Deep on the IP record tables (the depth Spaarke Core User holds on
-                         sprk_matter); Read at Global on the IP reference tables. Never Delete, Assign or Share.
+                         sprk_matter); Read at Global on the IP reference tables and on sprk_countryregion_ref (self-contained: no dependence on Core User); AppendTo at Global on sprk_countryregion_ref,
+                         sprk_ipfilingtype_ref and sprk_ipstage_ref (the Create IP Right wizard binds them; task 046). Never Delete, Assign or Share.
       IP Administrator   everything IP User holds, plus Write at Global on sprk_ipfilingtype_ref (a marker; the BFF enforces what an
                          administrator may change, task 027).
       Tables not created yet (013, 050, 060) are reported as NOT YET and picked up by the next -ApplyRoles / -Verify run.
@@ -95,6 +96,11 @@ param(
     [string]$IpAdministratorRoleName = 'Spaarke IP Administrator',
     # The owner team that holds the IP User role and the inventor profile (people get both by joining it).
     [string]$IpTeamName = 'Spaarke IP Users',
+    # IP owner team business-unit placement: the team lives in the environment's customer business unit (the users' unit, a direct
+    # child of the root; the same lookup as Set-CustomerOwnerTeams.ps1). Name or id it when more than one exists; give at most one.
+    [string]$CustomerBusinessUnitName,
+    [string]$CustomerBusinessUnitId,
+    [string]$SecureBusinessUnitName = 'Secure Record',
     # Application (client) ids of the BFF's Dataverse application users: direct members of the profile, never of the team.
     [string[]]$BffApplicationIds = @('5967251e-171c-46fe-a6c2-ef843c90309d', '1e40baad-e065-4aea-a8d4-4b7ab273458c'),
     # Dev only: adds the signed-in operator's user to the team so the read check can run.
@@ -111,8 +117,12 @@ if (@($Apply, $ApplyRoles, $Verify, $Probe, $MaskCheck | Where-Object { $_ }).Co
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 if ($AddSignedInUserToTeam -and -not $ApplyRoles) { throw '-AddSignedInUserToTeam is part of -ApplyRoles.' }
 if ($AddSignedInUserToTeam -and $EnvironmentUrl.TrimEnd('/') -ne $DevUrl) { throw '-AddSignedInUserToTeam is for the dev environment only.' }
+if ($CustomerBusinessUnitName -and $CustomerBusinessUnitId) { throw 'Give -CustomerBusinessUnitName or -CustomerBusinessUnitId, not both.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not ($Apply -or $ApplyRoles)
+. (Join-Path $PSScriptRoot 'common/OntologyWriterUnit.ps1')
+. (Join-Path $PSScriptRoot 'common/IpOwnerTeamPlacement.ps1')
+$RequestedUnitGiven = [bool]($CustomerBusinessUnitName -or $CustomerBusinessUnitId)
 $Inventor = 'sprk_ipinventor'
 $Link = 'sprk_ipinventorlink'
 $Ownership = 'sprk_ipownership'
@@ -135,7 +145,10 @@ $SystemAdminProfileId = '572329c1-a042-4e22-be47-367c6374ea45'
 
 # Role privileges. Core record tables: user-owned. Reference tables: organisation-owned (Read only, Global).
 $CoreTables = @($Family, $Right, 'sprk_iprightlink', $Inventor, $Link, $Ownership, 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal')
-$RefTables = @('sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
+$RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
+# The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
+# Both IP roles hold Read (Global) and AppendTo (Global) on these three themselves, so they do not depend on Spaarke Core User being assigned.
+$BindAppendToTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_ipstage_ref')
 $CoreVerbs = @('Create', 'Read', 'Write', 'Append', 'AppendTo')
 $AllVerbs = @('Create', 'Read', 'Write', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share')
 $PlatformDefaults = @('prvReadPluginAssembly', 'prvReadPluginType', 'prvReadSdkMessage', 'prvReadSdkMessageProcessingStep', 'prvReadSdkMessageProcessingStepImage',
@@ -412,7 +425,8 @@ function Get-WantedPrivileges([bool]$IsAdmin) {
             $p = $tp.Privs[$v]
             $want = $null
             if ($isCore -and $v -in $CoreVerbs) { $want = 'Deep' }
-            elseif (-not $isCore -and $v -eq 'Read') { $want = 'Global' }
+            elseif (-not $isCore -and $v -eq 'Read' -and $t -in $RefTables) { $want = 'Global' }
+            elseif (-not $isCore -and $v -eq 'AppendTo' -and $t -in $BindAppendToTables) { $want = 'Global' }
             elseif (-not $isCore -and $v -eq 'Write' -and $IsAdmin -and $t -eq 'sprk_ipfilingtype_ref') { $want = 'Global' }
             if ($want) {
                 if (-not $p.$want) { throw [EscalationException]::new("$($p.Name) cannot be held at $want. Owner decision needed.") }
@@ -506,35 +520,107 @@ function Add-Association([string]$Path, [string]$TargetPath) {
     Invoke-Dv -Path "$Path/`$ref" -Method POST -Body @{ '@odata.id' = "$EnvironmentUrl/api/data/v9.2/$TargetPath" } | Out-Null
 }
 
+# ── IP owner team business-unit placement ──────────────────────────────────────────────────────────────────────
+# The decision logic is scripts/common/IpOwnerTeamPlacement.ps1 (pure functions, tested in tests/scripts/IpOwnerTeamPlacement.Tests.ps1).
+# The units are found as Set-CustomerOwnerTeams.ps1 finds them: the root is the unit with no parent, the Secure Record unit is read by
+# Dataverse's own name filter, the reserved units (ontology writer, External Collaborators, Direct messages) by the shared helper, and the
+# customer unit is a direct child of the root that is none of those.
+function Get-AllBusinessUnits {
+    $out = @(); $next = 'businessunits?$select=businessunitid,name,_parentbusinessunitid_value'
+    while ($next) { $page = Invoke-Dv $next; $out += @($page.value); $next = $page.'@odata.nextLink' }
+    return $out
+}
+function Get-NamedBusinessUnitIds([string]$Name) {
+    @((Invoke-Dv "businessunits?`$select=businessunitid&`$filter=name eq '$($Name -replace "'", "''")'").value | ForEach-Object { ([string]$_.businessunitid).ToLower() })
+}
+function Get-IpTeamPlacement {
+    $api = "$EnvironmentUrl/api/data/v9.2"
+    $hdr = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
+    $units = @(Get-AllBusinessUnits)
+    $roots = @($units | Where-Object { -not $_._parentbusinessunitid_value })
+    if ($roots.Count -ne 1) { throw "Expected exactly one root business unit; found $($roots.Count)." }
+    $rootId = ([string]$roots[0].businessunitid).ToLower()
+    $secureIds = @(Get-NamedBusinessUnitIds $SecureBusinessUnitName)
+    if ($secureIds.Count -gt 1) { throw [EscalationException]::new("More than one business unit is named '$SecureBusinessUnitName'; the Secure Record unit cannot be told apart.") }
+    $secureId = if ($secureIds.Count -eq 1) { $secureIds[0] } else { $null }
+    $reserved = @(
+        (Get-DvOntologyWriterBusinessUnitId -Api $api -Headers $hdr)
+        (Get-DvReservedBusinessUnitId -Api $api -Headers $hdr -Name (Get-DvExternalCollaboratorsBusinessUnitName) -Holds 'every flagged external user')
+        (Get-DvReservedBusinessUnitId -Api $api -Headers $hdr -Name 'Spaarke Direct Messages' -Holds 'the Direct-message owner team')
+    ) | Where-Object { $_ }
+    $requested = $null
+    if ($CustomerBusinessUnitId) { $requested = ([string]$CustomerBusinessUnitId).ToLower() }
+    elseif ($CustomerBusinessUnitName) {
+        $named = @(Get-NamedBusinessUnitIds $CustomerBusinessUnitName)
+        if ($named.Count -ne 1) { throw [EscalationException]::new("Expected exactly one business unit named '$CustomerBusinessUnitName'; found $($named.Count).") }
+        $requested = $named[0]
+    }
+    $res = Resolve-IpTeamBusinessUnit -Units $units -RootId $rootId -SecureId $secureId -ReservedIds @($reserved) -RequestedId $requested
+    return [pscustomobject]@{ Units = $units; RootId = $rootId; SecureId = $secureId; Resolution = $res }
+}
+# The business unit the team is created in or moved to; $null when the placement cannot be decided (the caller reports why).
+function Get-IpTeamTarget($Placement) {
+    $res = $Placement.Resolution
+    if ($res.Status -eq 'Customer') { return $res.BusinessUnitId }
+    if ($res.Status -eq 'RootOnly') { return $Placement.RootId }
+    return $null
+}
+
 function Sync-IpTeam([bool]$Write) {
     Write-Host "  -- team '$IpTeamName'" -ForegroundColor White
-    $rootBu = Get-RootBusinessUnitId
+    $placement = Get-IpTeamPlacement
+    $res = $placement.Resolution
+    if ($res.Status -in 'Ambiguous', 'Refused') { throw [EscalationException]::new("IP owner team business-unit placement: $($res.Reason). Nothing was changed.") }
+    if (-not $placement.SecureId) { throw [EscalationException]::new("IP owner team business-unit placement: no business unit is named '$SecureBusinessUnitName' (pass -SecureBusinessUnitName). Nothing was changed.") }
+    $targetBu = Get-IpTeamTarget $placement
+    # RootOnly: no customer unit exists. The team is created in the root and is given NO role (no Deep depth is granted); reported below.
+    $grantRole = ($res.Status -eq 'Customer')
+    if ($grantRole) { Assert-IpOwnerTeamPlacement -Units $placement.Units -TeamBusinessUnitId $targetBu -SecureBusinessUnitId $placement.SecureId }
+    else { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason); team '$IpTeamName' is placed in the root business unit and is NOT given '$IpUserRoleName' (no Deep depth is granted to it). Create the customer business unit, then run -ApplyRoles again." }
     $found = @(Get-IpTeams)
     if ($found.Count -gt 1) { throw [EscalationException]::new("$($found.Count) teams are named '$IpTeamName'; exactly one is allowed. Owner decision needed.") }
-    if ($found.Count -eq 1 -and ($found[0].teamtype -ne 0 -or $found[0].isdefault -or ([string]$found[0]._businessunitid_value).ToLower() -ne $rootBu)) {
-        throw [EscalationException]::new("Team '$IpTeamName' exists but is not a non-default owner team of the root business unit (type $($found[0].teamtype), default $($found[0].isdefault)). Owner decision needed.")
+    if ($found.Count -eq 1 -and ($found[0].teamtype -ne 0 -or $found[0].isdefault)) {
+        throw [EscalationException]::new("Team '$IpTeamName' exists but is not a non-default owner team (type $($found[0].teamtype), default $($found[0].isdefault)). Owner decision needed.")
     }
     $teamId = $null
-    if ($found.Count -eq 1) { $teamId = ([string]$found[0].teamid).ToLower(); Report 'OK' "team '$IpTeamName' ($teamId): owner team, root business unit, not a default team"; $State.Skipped.Add("team $IpTeamName") }
+    if ($found.Count -eq 1) {
+        $teamId = ([string]$found[0].teamid).ToLower()
+        $currentBu = ([string]$found[0]._businessunitid_value).ToLower()
+        # An existing team already in a customer unit stays when the unit was not named and several exist.
+        $inPlace = ($currentBu -eq $targetBu) -or (-not $RequestedUnitGiven -and $currentBu -in @($res.Candidates))
+        if ($inPlace) { Report 'OK' "team '$IpTeamName' ($teamId): owner team, in business unit $currentBu, not a default team"; $State.Skipped.Add("team $IpTeamName") }
+        elseif (-not $Write) { Report 'MISSING' "team '$IpTeamName' is in business unit $currentBu; it belongs in $targetBu" }
+        else {
+            # Held roles are re-read below; a business-unit change can drop them, and the role step adds the IP User role again.
+            Invoke-Dv -Path "teams($teamId)" -Method PATCH -Body @{ 'businessunitid@odata.bind' = "/businessunits($targetBu)" } | Out-Null
+            $State.Changed.Add("team $IpTeamName business unit"); Report 'OK' "CHANGED team '$IpTeamName' moved from $currentBu to business unit $targetBu"
+        }
+    }
     elseif (-not $Write) { Report 'MISSING' "team '$IpTeamName'" }
     else {
-        $r = Invoke-Dv -Path 'teams' -Method POST -Body @{ name = $IpTeamName; teamtype = 0; description = 'Owner team for IP module users (spaarke-ip-module-r1 task 014, owner decision DEF-3, 2026-12-08): holds the Spaarke IP User role and the field security profile Spaarke IP Inventor Personal Data. People get both by joining. Never a default team; never contains flagged-external users or the BFF application users.'; 'businessunitid@odata.bind' = "/businessunits($rootBu)" } -ExtraHeaders @{ Prefer = 'return=representation' }
+        $r = Invoke-Dv -Path 'teams' -Method POST -Body @{ name = $IpTeamName; teamtype = 0; 'businessunitid@odata.bind' = "/businessunits($targetBu)"; description = 'Owner team for IP module users (spaarke-ip-module-r1 task 014, owner decision DEF-3, 2026-12-08): holds the Spaarke IP User role and the field security profile Spaarke IP Inventor Personal Data. People get both by joining. Never a default team; never contains flagged-external users or the BFF application users.' } -ExtraHeaders @{ Prefer = 'return=representation' }
         $teamId = ([string]$r.teamid).ToLower()
-        $State.Created.Add("team $IpTeamName"); Report 'OK' "CREATED team '$IpTeamName' ($teamId)"
+        $State.Created.Add("team $IpTeamName"); Report 'OK' "CREATED team '$IpTeamName' ($teamId) in business unit $targetBu"
     }
     if (-not $teamId) { return }
-    # Team role: exactly the IP User role.
-    $userRole = Get-DvOrNull "roles($IpUserRoleId)?`$select=roleid,name" -Retries 0
-    $held = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
-    if ($held.Count -gt 0 -and (@($held | Where-Object { ([string]$_.roleid).ToLower() -eq $IpUserRoleId }).Count -eq 0 -or $held.Count -gt 1)) {
-        Report 'FAIL' "team '$IpTeamName' holds role(s) [$(($held | ForEach-Object { $_.name }) -join ', ')]; it must hold '$IpUserRoleName' only"
+    # Team role: exactly the IP User role, and only on a team that passed the placement assertion above.
+    if (-not $grantRole) {
+        $heldNow = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
+        if ($heldNow.Count) { Report 'FAIL' "team '$IpTeamName' sits in the root business unit and holds role(s) [$(($heldNow | ForEach-Object { $_.name }) -join ', ')]; remove them (no customer business unit exists)" }
     }
-    elseif ($held.Count -eq 1) { Report 'OK' "team '$IpTeamName' holds the role '$($held[0].name)' only"; $State.Skipped.Add("team role") }
-    elseif (-not $Write) { Report 'MISSING' "team '$IpTeamName' does not hold the role '$IpUserRoleName'" }
-    elseif (-not $userRole) { throw "Role '$IpUserRoleName' does not exist; run the role step first." }
     else {
-        Add-Association "teams($teamId)/teamroles_association" "roles($IpUserRoleId)"
-        $State.Changed.Add("team role $IpUserRoleName"); Report 'OK' "CHANGED team '$IpTeamName' now holds '$IpUserRoleName'"
+        $userRole = Get-DvOrNull "roles($IpUserRoleId)?`$select=roleid,name" -Retries 0
+        $held = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
+        if ($held.Count -gt 0 -and (@($held | Where-Object { ([string]$_.roleid).ToLower() -eq $IpUserRoleId }).Count -eq 0 -or $held.Count -gt 1)) {
+            Report 'FAIL' "team '$IpTeamName' holds role(s) [$(($held | ForEach-Object { $_.name }) -join ', ')]; it must hold '$IpUserRoleName' only"
+        }
+        elseif ($held.Count -eq 1) { Report 'OK' "team '$IpTeamName' holds the role '$($held[0].name)' only"; $State.Skipped.Add("team role") }
+        elseif (-not $Write) { Report 'MISSING' "team '$IpTeamName' does not hold the role '$IpUserRoleName'" }
+        elseif (-not $userRole) { throw "Role '$IpUserRoleName' does not exist; run the role step first." }
+        else {
+            Add-Association "teams($teamId)/teamroles_association" "roles($IpUserRoleId)"
+            $State.Changed.Add("team role $IpUserRoleName"); Report 'OK' "CHANGED team '$IpTeamName' now holds '$IpUserRoleName'"
+        }
     }
     # Profile members: the team, and the BFF application users directly.
     $prof = Get-DvOrNull "fieldsecurityprofiles($ProfileId)?`$select=name" -Retries 0
@@ -566,9 +652,16 @@ function Test-IpTeamAndProfile {
     $found = @(Get-IpTeams)
     if ($found.Count -ne 1) { Report 'MISSING' "team '$IpTeamName' ($($found.Count) found)"; return }
     $teamId = ([string]$found[0].teamid).ToLower()
-    $rootBu = Get-RootBusinessUnitId
-    if ($found[0].teamtype -ne 0 -or $found[0].isdefault -or ([string]$found[0]._businessunitid_value).ToLower() -ne $rootBu) { Report 'FAIL' "team '$IpTeamName' is not a non-default owner team of the root business unit" }
-    else { Report 'OK' "team '$IpTeamName': owner team, root business unit, not a default team" }
+    $placement = Get-IpTeamPlacement
+    $res = $placement.Resolution
+    $teamBu = ([string]$found[0]._businessunitid_value).ToLower()
+    if ($found[0].teamtype -ne 0 -or $found[0].isdefault) { Report 'FAIL' "team '$IpTeamName' is not a non-default owner team" }
+    elseif ($res.Status -eq 'Refused') { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason)" }
+    elseif ($res.Status -eq 'RootOnly') { Report 'FAIL' "IP owner team business-unit placement: $($res.Reason); the team must hold no role until a customer business unit exists" }
+    elseif (-not $placement.SecureId) { Report 'FAIL' "IP owner team business-unit placement: no business unit is named '$SecureBusinessUnitName' (pass -SecureBusinessUnitName)" }
+    elseif ($teamBu -notin @($res.Candidates)) { Report 'FAIL' "IP owner team business-unit placement: team '$IpTeamName' is in business unit $teamBu, not the customer business unit ($(@($res.Candidates) -join ', '))" }
+    elseif (-not (Test-IpOwnerTeamPlacement -Units $placement.Units -TeamBusinessUnitId $teamBu -SecureBusinessUnitId $placement.SecureId)) { Report 'FAIL' "IP owner team business-unit placement refused: team '$IpTeamName' is in an unacceptable business unit ($teamBu)" }
+    else { Report 'OK' "team '$IpTeamName': owner team, customer business unit $teamBu, not a default team" }
     $held = @((Invoke-Dv "teams($teamId)/teamroles_association?`$select=roleid,name").value)
     if ($held.Count -eq 1 -and ([string]$held[0].roleid).ToLower() -eq $IpUserRoleId) { Report 'OK' "team holds '$IpUserRoleName' and no other role" }
     else { Report 'FAIL' "team holds [$(($held | ForEach-Object { $_.name }) -join ', ')]; expected '$IpUserRoleName' only" }

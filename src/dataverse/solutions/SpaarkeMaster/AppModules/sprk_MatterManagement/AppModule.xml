@@ -55,6 +55,7 @@
     <AppModuleComponent type="1" schemaName="sprk_communicationaccount" />
     <AppModuleComponent type="1" schemaName="sprk_communicationthread" />
     <AppModuleComponent type="1" schemaName="sprk_container" />
+    <AppModuleComponent type="1" schemaName="sprk_countryregion_ref" />
     <AppModuleComponent type="1" schemaName="sprk_dataverseenvironment" />
     <AppModuleComponent type="1" schemaName="sprk_document" />
     <AppModuleComponent type="1" schemaName="sprk_ebillingoverride" />
@@ -74,6 +75,18 @@
     <AppModuleComponent type="1" schemaName="sprk_invoiceapproval" />
     <AppModuleComponent type="1" schemaName="sprk_invoicecorrection" />
     <AppModuleComponent type="1" schemaName="sprk_invoicesubmission" />
+    <AppModuleComponent type="1" schemaName="sprk_ipclosedreason_ref" />
+    <AppModuleComponent type="1" schemaName="sprk_ipdesignitem" />
+    <AppModuleComponent type="1" schemaName="sprk_ipfamily" />
+    <AppModuleComponent type="1" schemaName="sprk_ipfilingtype_ref" />
+    <AppModuleComponent type="1" schemaName="sprk_ipinventor" />
+    <AppModuleComponent type="1" schemaName="sprk_ipinventorlink" />
+    <AppModuleComponent type="1" schemaName="sprk_iplinktype_ref" />
+    <AppModuleComponent type="1" schemaName="sprk_ipownership" />
+    <AppModuleComponent type="1" schemaName="sprk_ipright" />
+    <AppModuleComponent type="1" schemaName="sprk_iprightlink" />
+    <AppModuleComponent type="1" schemaName="sprk_ipstage_ref" />
+    <AppModuleComponent type="1" schemaName="sprk_iptrademarkclass" />
     <AppModuleComponent type="1" schemaName="sprk_kpiassessment" />
     <AppModuleComponent type="1" schemaName="sprk_matter" />
     <AppModuleComponent type="1" schemaName="sprk_mattersubtype_ref" />

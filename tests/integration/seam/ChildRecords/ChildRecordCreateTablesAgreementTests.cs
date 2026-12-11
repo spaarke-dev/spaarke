@@ -33,6 +33,8 @@ public sealed partial class ChildRecordCreateTablesAgreementTests
         {
             "sprk_budget", "sprk_kpiassessment",
             "sprk_ipfamily", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+            // task 051: no wizard of theirs yet (the BFF writes them; the IP right wizard and onboarding come later).
+            "sprk_iptrademarkclass", "sprk_ipdesignitem",
         };
 
     private static readonly string AdapterFile = Path.Combine(

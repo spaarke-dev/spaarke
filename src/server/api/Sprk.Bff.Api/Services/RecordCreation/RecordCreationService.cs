@@ -329,6 +329,16 @@ internal sealed partial class RecordCreationService
                     "(correlationId={CorrelationId})", table, correlationId);
                 throw;
             }
+            catch (Exception ex) when (!retriesTheNumber && IsAlternateKeyDuplicate(ex) && rule.AlternateKeyDuplicate is not null)
+            {
+                // spaarke-ip-module-r1 task 051: a second class row or design item with the same number on one right. Dataverse rejects the
+                // create whole, so nothing landed; the table's declared refusal answers it (409), never a raw fault.
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "an alternate key is held by another row");
+                _logger.LogWarning("[RECORD-CREATE] create of {Table} refused: an alternate key is held by another row (correlationId={CorrelationId})",
+                    table, correlationId);
+                return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict,
+                    rule.AlternateKeyDuplicate.Code, rule.AlternateKeyDuplicate.Detail));
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // NFR-03: a create that faulted may have landed, so it is never retried; it propagates as before.
@@ -341,6 +351,16 @@ internal sealed partial class RecordCreationService
 
         trace.Record(RecordCreationStep.Create, RecordCreationStepState.Ran, "one app-only create");
 
+        // ── Step 11½: post-create rules (task 051): the row as written, read back as the app; a refusal removes the row ───
+        if (rule.PostCreateRules.Count > 0)
+        {
+            var late = await RunPostCreateRulesAsync(table, id, rule, decision.Item!, noun, correlationId).ConfigureAwait(false);
+            if (late is not null)
+            {
+                trace.Record(RecordCreationStep.Create, RecordCreationStepState.Refused, "a post-create rule refused the row; it was removed again");
+                return trace.Refused(late);
+            }
+        }
         // ── Step 12: post-create, never thrown ────────────────────────────────────────────────────────────────────────
         trace.Begin(RecordCreationStep.PostCreate);
         LogDroppedSearchIndex(table, id, decision, correlationId);
@@ -2468,6 +2488,56 @@ internal sealed partial class RecordCreationService
         return (null, columns);
     }
 
+    /// <summary>
+    /// spaarke-ip-module-r1 task 051 (FR-12): the table's <see cref="RecordTableRule.PostCreateRules"/> on the row just created, read back as
+    /// the app. A refusal, or a check that faulted (NFR-01: never a pass), removes the row again (app-only, not cancellable by the caller's
+    /// token) and is the create's refusal. A row that could not be removed is logged at error level with its id (never its values) and
+    /// the create still refuses; the next check of the right sees it.
+    /// </summary>
+    private async Task<RecordCreationRefusal?> RunPostCreateRulesAsync(
+        string table, Guid id, RecordTableRule rule, DataverseWriteItemMapper.MappedItem item, string noun, string correlationId)
+    {
+        var row = new PostCreateRow(table, id, item, _entities);
+        RecordCreationRefusal? refusal = null;
+        foreach (var postCreate in rule.PostCreateRules)
+        {
+            try
+            {
+                var result = await postCreate.Check(row, CancellationToken.None).ConfigureAwait(false);
+                if (result.Refusal is { } refused)
+                {
+                    refusal = MapPreWriteRefusal(refused, noun);
+                    break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "[RECORD-CREATE] a post-create check of {Table} {Id} faulted; the row is removed again (correlationId={CorrelationId})",
+                    table, id, correlationId);
+                refusal = new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, RecordCreationRefusal.CheckFailedCode,
+                    $"A check after the {noun} was created could not be completed, so it was removed again and not created.");
+                break;
+            }
+        }
+
+        if (refusal is null)
+            return null;
+
+        try
+        {
+            await _entities.DeleteAsync(table, id, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogWarning("[RECORD-CREATE] removed {Table} {Id}: a post-create rule refused it ({Code}) (correlationId={CorrelationId})",
+                table, id, refusal.Code, correlationId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[RECORD-CREATE] {Table} {Id} was refused after its create ({Code}) and could not be removed again; it is left in place " +
+                "(correlationId={CorrelationId})", table, id, refusal.Code, correlationId);
+        }
+
+        return refusal;
+    }
     /// <summary>
     /// Task 045d: a table's <c>sprk_recordtype_ref</c> row, app-only (<see cref="ICommunicationDataverseService.QueryRecordTypeRefAsync"/>,
     /// the dedicated writers' reader), resolved when a rule asks. No reader registered is a fault, so the rule fails closed.

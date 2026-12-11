@@ -991,7 +991,9 @@ public sealed class ExternalVisibilityTests
             // root no grant names), so the assistant refuses them for an external caller too.
             "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
             // task 050: the right's class rows and design item rows.
-            "sprk_iptrademarkclass", "sprk_ipdesignitem");
+            "sprk_iptrademarkclass", "sprk_ipdesignitem",
+            // task 060: the right's renewal period rows.
+            "sprk_iprenewal");
     }
 
     [Fact]

@@ -549,6 +549,9 @@ internal static class InheritedAccessPermission
     internal static readonly IReadOnlySet<string> SourceOnlyTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         "sprk_agreement",
+        // spaarke-ip-module-r1 task 046 (uac-r2 approved, 2026-12-11): the right carries the family's access columns, is server-owned and
+        // is read only as a mapping source, as the agreement is. It is a Child, not in SecureRootColumns.
+        "sprk_ipright",
     };
 
     /// <summary>

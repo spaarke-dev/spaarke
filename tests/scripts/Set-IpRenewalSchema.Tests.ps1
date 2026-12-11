@@ -1,0 +1,240 @@
+# spaarke-ip-module-r1 task 060 (FR-21, D-IP-04): Set-IpRenewalSchema.ps1 defines sprk_iprenewal. The script talks to Dataverse at top
+# level, so this test loads only its pure parts (the column specification, the choice labels and the rule-column detector) from the
+# script's syntax tree and runs them on fixtures.
+#
+# Must-fire: a column named like a renewal rule, an annuity, a schedule, a term length, a period count or a later period is a
+# rule/future-period column (the detector fires on each; the closed column set fails on an extra column); the two engine reference
+# columns are the only rule-named columns and only while allowed by name; the R-07 fields, the landing columns, the period key and the
+# required members are in the specification with the types the criteria name.
+# Must-not-fire: every column the specification holds passes the detector once the two references are allowed; the right's own
+# renewal columns pass with their allow-list; sprk_lifecycle (it contains the letters "cycle") is not a rule column.
+# ADR-038 class: MAINTAIN (the closed column set and the detector are what -Verify relies on to keep rules out of this module).
+
+BeforeAll {
+    $script:Schema = (Resolve-Path (Join-Path $PSScriptRoot '../../scripts/Set-IpRenewalSchema.ps1')).Path
+    $script:RecordSchema = (Resolve-Path (Join-Path $PSScriptRoot '../../scripts/Set-IpRecordSchema.ps1')).Path
+    $script:Doc = Join-Path $PSScriptRoot '../../docs/data-model/sprk_iprenewal.md'
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Schema, [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) { throw "parse errors in $($script:Schema): $($errors[0].Message)" }
+
+    $wantFns = 'S', 'Dt', 'Dtm', 'I', 'B', 'M', 'C', 'L', 'Get-LandingColumns', 'Test-RuleColumn'
+    $wantVars = 'Renewal', 'Right', 'Family', 'DesignItem', 'Invoice', 'Office', 'ImportBatchTable', 'RuleColumnPattern', 'RenewalEngineRefAllowed', 'RightRenewalAllowed',
+        'BasisKindLabels', 'DecisionLabels', 'DecisionActorLabels', 'OutcomeLabels', 'PayerKindLabels', 'AmountBasisLabels', 'PipelineLabels', 'EntitySizeLabels',
+        'RenewalColumns', 'Tables'
+    # Functions first (the column list calls them), then the top-level assignments in source order.
+    foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Parent.Parent -eq $ast }, $false)) {
+        if ($wantFns -contains $f.Name) { . ([scriptblock]::Create(($f.Extent.Text -replace '^function\s+', 'function script:'))) }
+    }
+    foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Parent.Parent -eq $ast }, $false)) {
+        $name = $a.Left.VariablePath.UserPath -replace '^script:', ''
+        if ($wantVars -contains $name) { . ([scriptblock]::Create('$script:' + $name + ' = ' + $a.Right.Extent.Text)) }
+    }
+    $script:Cols = @{}
+    foreach ($c in $script:RenewalColumns) { $script:Cols[$c.N] = $c }
+
+    # The entity size labels of the right, read from its own schema script (one value set, not a second opinion).
+    $rt = $null; $re = $null
+    $rast = [System.Management.Automation.Language.Parser]::ParseFile($script:RecordSchema, [ref]$rt, [ref]$re)
+    $script:RightEntitySize = $null
+    foreach ($a in $rast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Parent.Parent -eq $rast }, $false)) {
+        if (($a.Left.VariablePath.UserPath -replace '^script:', '') -eq 'EntitySizeLabels') { $script:RightEntitySize = @(Invoke-Expression $a.Right.Extent.Text) }
+    }
+    $script:Text = Get-Content $script:Schema -Raw
+}
+
+Describe 'sprk_iprenewal specification: the closed set of columns (design 9.2, R-07, landing contract)' {
+    It 'holds exactly these columns, so an extra rule or future-period column fails here' {
+        $expected = @(
+            # what
+            'sprk_rightid', 'sprk_designitemid', 'sprk_classesrenewed', 'sprk_periodnumber', 'sprk_basisdate', 'sprk_basiskind',
+            # when (R-07: original due date, manually pinned, due with grant fee, periods covered)
+            'sprk_duedate', 'sprk_graceperiodend', 'sprk_instructiondeadline', 'sprk_originalduedate', 'sprk_manuallypinned', 'sprk_duewithgrantfee', 'sprk_periodscovered',
+            # decision and outcome
+            'sprk_decision', 'sprk_decisionactor', 'sprk_decidedbyid', 'sprk_decidedon', 'sprk_decisionreason', 'sprk_outcome',
+            # agent confirmation, payer
+            'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon', 'sprk_payerkind', 'sprk_payerreference', 'sprk_paidon',
+            # money, pipeline, basis facts
+            'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid', 'sprk_pipeline',
+            'sprk_entitysizeapplied', 'sprk_claimscount', 'sprk_classordesigncount',
+            # engine output reference, family stamp, landing
+            'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_regardingipfamily',
+            'sprk_sourcesystem', 'sprk_sourceid', 'sprk_sourceetag', 'sprk_sourceasof')
+        $actual = @($script:RenewalColumns | ForEach-Object { $_.N })
+        @(Compare-Object $expected $actual) | Should -BeNullOrEmpty
+        ($actual | Group-Object | Where-Object Count -gt 1) | Should -BeNullOrEmpty
+    }
+
+    It 'is one table (no second renewal or schedule table) named sprk_iprenewal' {
+        @($script:Tables).Count | Should -Be 1
+        $script:Tables[0].Name | Should -Be 'sprk_iprenewal'
+    }
+
+    It 'has no column for a later or projected period, and no money other than the three amounts' {
+        foreach ($c in $script:RenewalColumns) { $c.N | Should -Not -Match 'next|later|future|project|forecast|following|second|period[0-9]' }
+        @($script:RenewalColumns | Where-Object K -eq 'Money' | ForEach-Object { $_.N }) | Should -Be @('sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge')
+    }
+}
+
+Describe 'R-07 renewal fields (design 9.2 v0.4.3)' {
+    It 'outcome is a choice of exactly Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold' {
+        $script:Cols['sprk_outcome'].K | Should -Be 'Local'
+        $script:Cols['sprk_outcome'].Labels | Should -Be @('Paid', 'Paid by another channel', 'Not payable', 'Abandoned', 'Cancelled', 'On hold')
+    }
+    It 'periods covered is a whole number, original due date a date, manually pinned and due with grant fee are yes/no' {
+        $script:Cols['sprk_periodscovered'].K | Should -Be 'Int'
+        $script:Cols['sprk_originalduedate'].K | Should -Be 'Date'
+        $script:Cols['sprk_manuallypinned'].K | Should -Be 'Bool'
+        $script:Cols['sprk_duewithgrantfee'].K | Should -Be 'Bool'
+    }
+    It 'due date is optional (due with the grant fee has no calendar date)' {
+        $script:Cols['sprk_duedate'].K | Should -Be 'Date'
+        $script:Cols['sprk_duedate'].ContainsKey('Level') | Should -BeFalse
+    }
+    It 'agent confirmation has a value, a person and a date' {
+        $script:Cols['sprk_agentconfirmation'].K | Should -Be 'Str'
+        $script:Cols['sprk_agentconfirmedby'].K | Should -Be 'Str'
+        $script:Cols['sprk_agentconfirmedon'].K | Should -Be 'Date'
+    }
+    It 'the decision actor can record the standing instruction, and the deciding user is a separate optional lookup' {
+        $script:Cols['sprk_decisionactor'].Labels | Should -Contain 'Standing instruction'
+        $script:Cols['sprk_decidedbyid'].Target | Should -Be 'systemuser'
+        $script:Cols['sprk_decidedbyid'].Level | Should -Be 'None'
+        $script:Cols['sprk_decision'].Labels | Should -Be @('Undecided', 'Pay', 'Abandon', 'Hold')
+    }
+    It 'the pipeline has the nine states of design 9.2 and the payer kind the three payers' {
+        $script:Cols['sprk_pipeline'].Labels | Should -Be @('Unprocessed', 'Reminder sent', 'Instructed to pay', 'Instructed to abandon', 'Paid, awaiting receipt', 'Receipt received', 'Closed', 'Abandoned', 'Lapsed')
+        $script:Cols['sprk_payerkind'].Labels | Should -Be @('Provider', 'Agent', 'In-house')
+    }
+    It 'the basis kind lists the filing, grant, registration, IR date and the term expiry the engine anchors the next term on' {
+        $script:Cols['sprk_basiskind'].Labels | Should -Be @('Filing date', 'Grant date', 'Registration date', 'International registration date', 'Term expiry')
+    }
+}
+
+Describe 'Global choices (task 010): no local copy of the IP type, lifecycle or ST.27 value sets' {
+    It 'has no IP type, lifecycle or ST.27 column of its own' {
+        foreach ($n in 'sprk_iptype', 'sprk_lifecycle', 'sprk_st27state', 'sprk_st27stage') { $script:Cols.ContainsKey($n) | Should -BeFalse }
+    }
+    It 'creates no global choice and binds to none' {
+        $script:Text | Should -Not -Match 'GlobalOptionSetDefinitions\)?\s*''?\s*-Method POST'
+        $script:Text | Should -Not -Match 'Add-GlobalChoice'
+        @($script:RenewalColumns | Where-Object K -eq 'Global') | Should -BeNullOrEmpty
+    }
+    It 'the entity size applied is the same value set as the right''s entity size' {
+        $script:RightEntitySize | Should -Not -BeNullOrEmpty
+        $script:Cols['sprk_entitysizeapplied'].Labels | Should -Be $script:RightEntitySize
+    }
+}
+
+Describe 'Onboarding landing contract and the period key' {
+    It 'carries source system (50), source id (100), source etag (100) and source as-of (date and time), all optional' {
+        $script:Cols['sprk_sourcesystem'].Max | Should -Be 50
+        $script:Cols['sprk_sourceid'].Max | Should -Be 100
+        $script:Cols['sprk_sourceetag'].Max | Should -Be 100
+        $script:Cols['sprk_sourceasof'].K | Should -Be 'DateTime'
+        foreach ($n in 'sprk_sourcesystem', 'sprk_sourceid', 'sprk_sourceetag', 'sprk_sourceasof') { $script:Cols[$n].Keys | Should -Not -Contain 'Level' }
+    }
+    It 'has the source alternate key on source system + source id and the period key on right + design item + period number' {
+        $keys = @{}
+        foreach ($k in $script:Tables[0].Keys) { $keys[$k.Schema] = $k.Attrs }
+        $keys['sprk_iprenewal_source'] | Should -Be @('sprk_sourcesystem', 'sprk_sourceid')
+        $keys['sprk_iprenewal_rightperiod'] | Should -Be @('sprk_rightid', 'sprk_designitemid', 'sprk_periodnumber')
+        $keys.Count | Should -Be 2
+    }
+    It 'requires the right and the period (key members that must not be null) but not the design item' {
+        $script:Cols['sprk_rightid'].Level | Should -Be 'SystemRequired'
+        $script:Cols['sprk_periodnumber'].Level | Should -Be 'SystemRequired'
+        $script:Cols['sprk_designitemid'].Level | Should -Be 'None'
+        $script:Cols['sprk_periodnumber'].Min | Should -Be 1
+    }
+    It 'adds the import batch lookup only when onboarding''s table exists, and reports DEFERRED otherwise' {
+        $script:ImportBatchTable | Should -Be 'sprk_importbatch'
+        $script:Text | Should -Match 'if \(\$importBatchKnown\)'
+        $script:Text | Should -Match 'DEFERRED'
+    }
+    It 'stamps the family on the row (ADR-034) with a plain, non-hierarchical lookup' {
+        $script:Cols['sprk_regardingipfamily'].Target | Should -Be 'sprk_ipfamily'
+        @($script:RenewalColumns | Where-Object { $_.K -eq 'Lookup' -and $_.Hier }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The invoice is a lookup to sprk_invoice, not a link column (owner decision 2026-12-11)' {
+    It 'declares sprk_invoiceid as a lookup to sprk_invoice, optional, with a RemoveLink delete behaviour and no cascade of its own' {
+        $c = $script:Cols['sprk_invoiceid']
+        $c.K | Should -Be 'Lookup'
+        $c.Target | Should -Be 'sprk_invoice'
+        $c.Level | Should -Be 'None'
+        $c.Delete | Should -Be 'RemoveLink'
+        $c.Rel | Should -Be 'sprk_invoice_iprenewal_invoice'
+    }
+    It 'has no sprk_invoiceurl column anywhere in the specification, the script or the doc, while the quote and order stay URL text columns' {
+        $script:Cols.ContainsKey('sprk_invoiceurl') | Should -BeFalse
+        $script:Text | Should -Not -Match 'sprk_invoiceurl'
+        (Get-Content $script:Doc -Raw) | Should -Not -Match 'sprk_invoiceurl'
+        foreach ($n in 'sprk_quoteurl', 'sprk_orderurl') { $script:Cols[$n].K | Should -Be 'Str'; $script:Cols[$n].Format | Should -Be 'Url' }
+    }
+    It 'needs sprk_invoice to exist before an -Apply and names it in the prerequisites' {
+        $script:Invoice | Should -Be 'sprk_invoice'
+        $script:Text | Should -Match '\$need in @\(\$Right, \$Family, \$DesignItem, \$Invoice, ''systemuser''\)'
+    }
+    It 'is the only lookup with a RemoveLink delete besides the deciding user; the right, design item and family lookups stay Restrict' {
+        @($script:RenewalColumns | Where-Object { $_.K -eq 'Lookup' -and $_.Delete -eq 'RemoveLink' } | ForEach-Object { $_.N } | Sort-Object) | Should -Be @('sprk_decidedbyid', 'sprk_invoiceid')
+        foreach ($n in 'sprk_rightid', 'sprk_designitemid', 'sprk_regardingipfamily') { $script:Cols[$n].Delete | Should -Be 'Restrict' }
+    }
+}
+
+Describe 'FR-21 rule-column detector' {
+    It 'fires on a renewal rule, annuity, schedule, term length, period count, fee table or later-period column (must-fire)' {
+        foreach ($name in 'sprk_annuityrule', 'sprk_renewalrule', 'sprk_scheduleid', 'sprk_cycleschedule', 'sprk_termlengthyears', 'sprk_periodcount', 'sprk_nextperiodduedate',
+            'sprk_projectedduedate', 'sprk_futureperiods', 'sprk_forecastdate', 'sprk_annuityfeetable', 'sprk_laterperiodnumber') {
+            Test-RuleColumn -LogicalName $name -Label '' | Should -BeTrue -Because $name
+        }
+    }
+    It 'fires on a rule-like display label too (must-fire)' {
+        Test-RuleColumn -LogicalName 'sprk_x1' -Label 'Annuity Schedule' | Should -BeTrue
+    }
+    It 'passes every column the specification holds once the two engine reference columns are allowed (must-not-fire)' {
+        foreach ($c in $script:RenewalColumns) {
+            Test-RuleColumn -LogicalName $c.N -Label $c.D -Allowed $script:RenewalEngineRefAllowed | Should -BeFalse -Because $c.N
+        }
+    }
+    It 'allows exactly two rule-named columns, both plain text references' {
+        $script:RenewalEngineRefAllowed | Should -Be @('sprk_engineruleref', 'sprk_engineruleversion')
+        foreach ($n in $script:RenewalEngineRefAllowed) { $script:Cols[$n].K | Should -Be 'Str'; $script:Cols[$n].Max | Should -BeLessOrEqual 100 }
+        # Without the allow-list the references ARE flagged: the allow-list is by name, not a loophole.
+        Test-RuleColumn -LogicalName 'sprk_engineruleref' -Label 'Engine Rule Reference' | Should -BeTrue
+    }
+    It 'passes the right''s own renewal columns with their allow-list and flags another renewal-named column (must-not-fire / must-fire)' {
+        foreach ($n in $script:RightRenewalAllowed) { Test-RuleColumn -LogicalName $n -Label 'Renewal' -Allowed $script:RightRenewalAllowed -AlsoRenewalNamed | Should -BeFalse -Because $n }
+        Test-RuleColumn -LogicalName 'sprk_renewalinterval' -Label 'Renewal Interval' -Allowed $script:RightRenewalAllowed -AlsoRenewalNamed | Should -BeTrue
+    }
+    It 'does not mistake lifecycle (it contains the letters cycle) or a platform base column for a rule (must-not-fire)' {
+        Test-RuleColumn -LogicalName 'sprk_lifecycle' -Label 'Lifecycle' -Allowed $script:RightRenewalAllowed -AlsoRenewalNamed | Should -BeFalse
+        Test-RuleColumn -LogicalName 'sprk_officialfee_base' -Label 'Official Fee (Base)' | Should -BeFalse
+    }
+}
+
+Describe 'The script itself' {
+    It 'is a dry run unless -Apply is passed, and writes no plugin, solution ZIP or Custom API' {
+        $script:Text | Should -Match '\$DryRun = -not \$Apply'
+        $script:Text | Should -Not -Match '(?i)pac solution|ImportSolution|\.zip|sdkmessageprocessingstep[s]?\s*''?\)?\s*-Method POST|Add-PluginStep'
+    }
+    It 'gives the currency to the platform (no separate currency column) and says so' {
+        $script:Cols.ContainsKey('sprk_currency') | Should -BeFalse
+        $script:Text | Should -Match 'transactioncurrencyid'
+    }
+}
+
+Describe 'Data-model doc' {
+    It 'states that only the next period is a row and later periods are projected (FR-21, design 9.3)' {
+        $script:Doc | Should -Exist
+        $doc = Get-Content $script:Doc -Raw
+        $doc | Should -Match '(?i)only the next period'
+        $doc | Should -Match '(?i)projected'
+        $doc | Should -Match '(?i)no renewal or annuity rule'
+    }
+    It 'documents every column of the specification' {
+        $doc = Get-Content $script:Doc -Raw
+        foreach ($c in $script:RenewalColumns) { $doc | Should -Match ([regex]::Escape($c.N)) -Because $c.N }
+    }
+}

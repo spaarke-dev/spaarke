@@ -2913,6 +2913,7 @@ public partial class ChildRecordContainerResolutionTests
             // spaarke-ip-module-r1 task 030 fix (uac-r2 review F3): the IP tables (live; the family and the right carry
             // sprk_issecure but no sprk_containerid).
             "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+            "sprk_iptrademarkclass", "sprk_ipdesignitem", // task 051
         };
 
         private readonly Dictionary<string, EntitySecurability> _classificationOverrides = new(StringComparer.Ordinal);

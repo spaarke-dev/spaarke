@@ -110,6 +110,10 @@ public sealed class CoreAncestorResolver
         "sprk_iprightlink",
         "sprk_ipinventorlink",
         "sprk_ipownership",
+        // spaarke-ip-module-r1 task 051: a trademark class row and a design item sit on a right and are stamped with the right's
+        // family in one hop, like a link (they are leaves: nothing is filed under them, but the right's family move re-stamps them).
+        "sprk_iptrademarkclass",
+        "sprk_ipdesignitem",
     ];
 
     /// <summary>
@@ -240,6 +244,9 @@ public sealed class CoreAncestorResolver
             ["sprk_iprightlink"] = [("sprk_regardingipfamily", "sprk_ipfamily")],
             ["sprk_ipinventorlink"] = [("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily")],
             ["sprk_ipownership"] = [("sprk_familyid", "sprk_ipfamily"), ("sprk_regardingipfamily", "sprk_ipfamily")],
+            // task 051: a class row and a design item name their family only through their stamp (the right is their source, below).
+            ["sprk_iptrademarkclass"] = [("sprk_regardingipfamily", "sprk_ipfamily")],
+            ["sprk_ipdesignitem"] = [("sprk_regardingipfamily", "sprk_ipfamily")],
         };
 
     private static IReadOnlyList<(string Column, string RootEntity)> StandardRootColumns() =>
@@ -308,6 +315,9 @@ public sealed class CoreAncestorResolver
             // spaarke-ip-module-r1 task 030: the rows on a right are stamped with the right's family in one hop. A row on the
             // family itself (sprk_familyid) is filed under no intermediate: IpFamilyInvariant.StampRule copies the family.
             ["sprk_iprightlink"] = [("sprk_fromrightid", "sprk_ipright")],
+            // task 051: a class row and a design item are stamped with their right's family in one hop.
+            ["sprk_iptrademarkclass"] = [("sprk_rightid", "sprk_ipright")],
+            ["sprk_ipdesignitem"] = [("sprk_rightid", "sprk_ipright")],
             ["sprk_ipinventorlink"] = [("sprk_rightid", "sprk_ipright")],
             ["sprk_ipownership"] = [("sprk_rightid", "sprk_ipright")],
             // Ontology task 144 (D-131, child-record contract C2): a Signal and a Decision Record are stamped children OUTSIDE

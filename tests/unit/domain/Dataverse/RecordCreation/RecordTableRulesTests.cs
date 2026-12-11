@@ -232,7 +232,9 @@ public class RecordTableRulesTests
                 // family's owner and access columns): the IP tables' own protected columns.
                 "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
                 // spaarke-ip-module-r1 task 029d: onboarding's landing columns, the import writer's on every IP record table.
-                "sprk_ipinventor");
+                "sprk_ipinventor",
+                // task 051: the class rows and design items (the family stamp, and the same landing columns).
+                "sprk_iptrademarkclass", "sprk_ipdesignitem");
     }
 
     // ── Task 017 (coordinator item 8): every invoice-family table's core lookups are mapping-protected ───────────────
@@ -765,5 +767,7 @@ public class RecordTableRulesTests
                 // spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1: the key fields; FR-04: the reference tables) and 030 (the
                 // family stamp, and the family lookup of a row that sits on the family).
                 "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
+                // task 051: the class rows and design items fix the right, the number and (a class row) the filing basis.
+                "sprk_iptrademarkclass", "sprk_ipdesignitem",
                 "sprk_ipfilingtype_ref", "sprk_iplinktype_ref", "sprk_ipstage_ref", "sprk_ipclosedreason_ref");
 }

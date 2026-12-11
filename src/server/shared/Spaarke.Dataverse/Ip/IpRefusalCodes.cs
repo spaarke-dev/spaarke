@@ -128,6 +128,20 @@ public static class IpRefusalCodes
     /// <summary>A second design item on a right at a one-design-per-application office.</summary>
     public const string SingleDesignExceeded = "ip_single_design_exceeded";
 
+    /// <summary>Task 051: a class row carries a filing basis (1(a), 1(b), 44(d), 44(e), 66(a)) but its right is not at the US office,
+    /// where alone those bases exist. 400.</summary>
+    public const string FilingBasisInvalidAtOffice = "ip_filing_basis_invalid_at_office";
+
+    /// <summary>Task 051: a second class row with the same class number on one right (the alternate key <c>sprk_iptrademarkclass_rightclass</c>). 409.</summary>
+    public const string ClassNumberDuplicate = "ip_class_number_duplicate";
+
+    /// <summary>Task 051: a second design item with the same item number on one right (the alternate key <c>sprk_ipdesignitem_rightitem</c>). 409.</summary>
+    public const string DesignItemNumberDuplicate = "ip_design_item_number_duplicate";
+
+    /// <summary>Task 051 (registry path only): a class row or design item could not be decided because a fact it reads was not loaded.
+    /// The BFF answers the same faults with <see cref="CheckFailed"/>.</summary>
+    public const string ClassDesignUndecided = "ip_class_design_undecided";
+
     // ── Numbers (FR-15) ───────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>A reference number another family or right already holds.</summary>

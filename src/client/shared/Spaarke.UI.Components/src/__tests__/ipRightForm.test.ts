@@ -19,6 +19,7 @@ const REPO_ROOT = path.resolve(CLIENT_ROOT, '../..');
 const SCRIPT = path.join(CLIENT_ROOT, 'webresources/js/sprk_ipright_form.js');
 const SEED = path.join(REPO_ROOT, 'scripts/seed-data/reference/sprk_ipfilingtype_ref.json');
 const DEPLOY = path.join(REPO_ROOT, 'scripts/Deploy-IpMatterManagementUi.ps1');
+const RENEWAL_SCHEMA = path.join(REPO_ROOT, 'scripts/Set-IpRenewalSchema.ps1');
 
 const NATIONAL = 659490000;
 const PCT_NATIONAL_PHASE = 659490002;
@@ -329,6 +330,54 @@ describe('sprk_ipright_form.js: BFF-managed columns are read-only', () => {
       expect(ns.RIGHT_READ_ONLY).not.toContain(column);
       expect(ns.FAMILY_READ_ONLY).not.toContain(column);
     }
+  });
+});
+
+/**
+ * Task 060 (spaarke-ip-module-r1, FR-21): the IP Renewal form. A renewal row is written by the rules engine and the BFF decision
+ * path; a person edits the payer, the money and the agent confirmation. The decision group, the pipeline, the outcome and every
+ * date and basis column are locked, so a form save cannot move a period or record a decision around the BFF (FR-07).
+ */
+describe('sprk_ipright_form.js: the IP Renewal form (task 060)', () => {
+  const PERSON_EDITS = [
+    'sprk_name', 'sprk_payerkind', 'sprk_payerreference', 'sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'sprk_amountbasis',
+    'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid', 'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon',
+  ];
+
+  it('locks the period, the engine dates, the decision group, the outcome, the pipeline and the basis facts', async () => {
+    const { ns } = load(retrieveFromRows());
+    const mustLock = [
+      'sprk_rightid', 'sprk_periodnumber', 'sprk_basisdate', 'sprk_duedate', 'sprk_graceperiodend', 'sprk_instructiondeadline',
+      'sprk_manuallypinned', 'sprk_decision', 'sprk_decisionactor', 'sprk_decidedbyid', 'sprk_decidedon', 'sprk_decisionreason',
+      'sprk_outcome', 'sprk_pipeline', 'sprk_paidon', 'sprk_entitysizeapplied', 'sprk_engineruleref', 'sprk_engineruleversion',
+      'sprk_regardingipfamily',
+    ];
+    for (const column of mustLock) { expect(ns.RENEWAL_READ_ONLY).toContain(column); }
+    const form = formWith({ sections: [], columns: [...ns.RENEWAL_READ_ONLY, ...PERSON_EDITS] });
+    ns.onLoadRenewal(form.executionContext);
+    for (const column of ns.RENEWAL_READ_ONLY) { expect(form.controlsByColumn[column][0].disabled).toBe(true); }
+    for (const column of PERSON_EDITS) { expect(form.controlsByColumn[column][0].disabled).toBe(false); }
+  });
+
+  it('never locks a column a person edits (payer, money, agent confirmation)', () => {
+    const { ns } = load(retrieveFromRows());
+    for (const column of PERSON_EDITS) { expect(ns.RENEWAL_READ_ONLY).not.toContain(column); }
+  });
+
+  it('every locked column is a column Set-IpRenewalSchema.ps1 creates (the list cannot drift from the table)', () => {
+    const { ns } = load(retrieveFromRows());
+    const schema = fs.readFileSync(RENEWAL_SCHEMA, 'utf8');
+    for (const column of [...ns.RENEWAL_READ_ONLY, ...PERSON_EDITS.filter((c) => c !== 'sprk_name')]) {
+      expect([column, schema.includes("'" + column + "'")]).toEqual([column, true]);
+    }
+  });
+
+  it('opens without a filing type read and without a write call', () => {
+    const retrieve = retrieveFromRows();
+    const { ns, writes } = load(retrieve);
+    ns.onLoadRenewal(formWith({ sections: [], columns: ['sprk_pipeline'] }).executionContext);
+    expect(retrieve).not.toHaveBeenCalled();
+    for (const [name, fn] of Object.entries(writes)) { expect([name, fn.mock.calls.length]).toEqual([name, 0]); }
   });
 });
 
