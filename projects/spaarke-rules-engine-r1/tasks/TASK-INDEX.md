@@ -83,7 +83,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 405 | IP integration: gateway, renewal raises, renewal and stage writes | 1 | 🔲 [open] | 109, 403 | gated | true | opus / high | FULL | bff-api | FR-04, FR-07, FR-18 | **blocked**: IP 062 + 063 merged; IP OQ-1/2/3 |
 | 406 | `CreateFamilyMembers` and `CreateRecord` via IP family wizard | 1 | 🔲 [open] | 405 | gated | true | opus / high | FULL | bff-api | FR-18 | **blocked**: IP 034, 036, 037 merged (U-08) |
 | 407 | `Notify` and `Email`-draft outcomes | 1 | 🔲 [open] | 402 | W10a | true | sonnet / high | FULL | bff-api | FR-18 | startable after 402 |
-| 408 | Interactive preview and commit endpoints | 1 | 🔲 [open] | 400, 403 | W11a | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-16 | startable after deps |
+| 408 | Interactive preview and commit endpoints | 1 | ✅ [done] | 400, 403 | W11a | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-16 | startable after deps |
 | 408b | Action-to-right lock on sprk_event, then commit from the stored right | 1 | 🔲 [open] | 408 | W11d | true | opus / high | FULL | bff-api, auth, dataverse, testing | 408 review F1; uac-r2 (2026-12-11) | part A running; part B after IP merge |
 | 409 | Closure endpoints: quick, bulk quick, confirm | 1 | 🔲 [open] | 401, 403 | W11b | true | sonnet / xhigh | FULL | bff-api, endpoints | FR-19, FR-23 | startable after deps |
 | 410 | Decision closures on the Decide lane (PCT national phase, pay-or-abandon) | 1 | 🔲 [open] | 405, 406, 409 | gated | true | opus / high | FULL | bff-api | FR-19, FR-23 | **blocked**: IP 064; ownership split with IP (see brief) |
