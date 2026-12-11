@@ -68,6 +68,7 @@ public static class IpWizardMemberStatus
 /// <param name="Warnings">Preview-level warnings (e.g. the copied fields of a purpose could not be read).</param>
 /// <param name="RunToken">The protected run token (task 037b b2a; about one hour): the commit binds the run only with it. Opaque; it is a
 /// binding handle, never authorization (the commit checks the caller again first).</param>
+/// <param name="RunTokenExpiresOn">When <paramref name="RunToken"/> stops binding (UTC; uac-r2 b2a review K6): a later preview of the run renews it.</param>
 public sealed record IpFamilyWizardPreview(
     string RunId,
     Guid BasisRightId,
@@ -76,7 +77,8 @@ public sealed record IpFamilyWizardPreview(
     Guid? MatterId,
     IReadOnlyList<IpFamilyWizardMemberPreview> Members,
     IReadOnlyList<IpWizardNotice> Warnings,
-    string RunToken);
+    string RunToken,
+    DateTimeOffset RunTokenExpiresOn);
 
 /// <summary>One member of the preview.</summary>
 /// <param name="Index">Its position in the request (0-based).</param>

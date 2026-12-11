@@ -17,18 +17,30 @@ public sealed class IpWizardRunInputsTests
     private static readonly Guid FilingType = Guid.Parse("037b2a00-0000-4000-8000-0000000000e1");
     private static readonly Guid Approver = Guid.Parse("037b2a00-0000-4000-8000-0000000000a9");
 
+    private static readonly DateOnly On = new(2026, 12, 1);
+
+    private static IpFamilyWizardMemberRequest Member(
+        string office = "US", Dictionary<string, string?>? facts = null, Guid? approver = null, bool confirm = false, Guid? contact = null,
+        DateOnly? approvedOn = null, DateOnly? target = null) =>
+        new(office, facts ?? new() { ["entitySize"] = "small" }, confirm, contact is null ? approver ?? Approver : null, contact,
+            approvedOn ?? On, target ?? On.AddMonths(1));
+
     private static IpFamilyWizardRequest Request(
         string office = "US", Dictionary<string, string?>? facts = null, Guid? approver = null, Guid? matter = null, bool confirm = false) =>
-        new(Basis, "pct-national-phase",
-            [new IpFamilyWizardMemberRequest(office, facts ?? new() { ["entitySize"] = "small" }, confirm, approver ?? Approver)], MatterId: matter);
+        new(Basis, "pct-national-phase", [Member(office, facts, approver, confirm)], MatterId: matter);
 
     private static IpFamilyWizardMemberPreview Composed(
-        string status = IpWizardMemberStatus.Ready, Guid? filingType = null, IpWizardDuplicate? duplicate = null, Guid? existing = null) =>
-        new(0, "US", Guid.NewGuid(), status, null, null, filingType ?? FilingType, "US-PAT-NP", Basis, "national-phase", "key|US", "run|key|US", null,
+        string status = IpWizardMemberStatus.Ready, Guid? filingType = null, IpWizardDuplicate? duplicate = null, Guid? existing = null,
+        int index = 0, string memberKey = "key|US") =>
+        new(index, "US", Guid.NewGuid(), status, null, null, filingType ?? FilingType, "US-PAT-NP", Basis, "national-phase", memberKey, "run|" + memberKey, null,
             duplicate is not null, false, false, duplicate, existing, [], [], [], [], new Dictionary<string, string>(), Approver, null, null, null, []);
 
-    private static string Hash(IpFamilyWizardRequest request, IpFamilyWizardMemberPreview member, Guid? family = null, string action = "pct-national-phase") =>
-        IpWizardRunInputs.HashOf(family ?? Family, Basis, action, request, [member]);
+    private static string Hash(
+        IpFamilyWizardRequest request, IpFamilyWizardMemberPreview member, Guid? family = null, string action = "pct-national-phase", Guid? basis = null) =>
+        IpWizardRunInputs.HashOf(family ?? Family, basis ?? Basis, action, request, [member]).Value;
+
+    private static string Hash(IpFamilyWizardRequest request, params IpFamilyWizardMemberPreview[] members) =>
+        IpWizardRunInputs.HashOf(Family, Basis, "pct-national-phase", request, members).Value;
 
     [Fact]
     public void HashOf_TheSameInputs_IsTheSame_AndIsTheRunWritersHashOfTheCanonicalJson()
@@ -61,7 +73,8 @@ public sealed class IpWizardRunInputsTests
 
     public static TheoryData<string> Drifts() =>
         new()
-    {"another office", "another fact value", "another approver", "a matter", "a confirmed duplicate", "another filing type", "another family", "another action"
+    {"another office", "another fact value", "another approver", "a matter", "a confirmed duplicate", "another filing type", "another family", "another action",
+        "another approval date", "another target filing date", "another member key", "another basis right",
     };
 
     [Theory]
@@ -80,9 +93,35 @@ public sealed class IpWizardRunInputsTests
             "another filing type" => Hash(Request(), Composed(filingType: Guid.NewGuid())),
             "another family" => Hash(Request(), Composed(), family: Guid.NewGuid()),
             "another action" => Hash(Request(), Composed(), action: "divisional"),
+            "another approval date" => Hash(Request() with { Members = [Member(approvedOn: On.AddDays(1))] }, Composed()),
+            "another target filing date" => Hash(Request() with { Members = [Member(target: On.AddMonths(2))] }, Composed()),
+            "another member key" => Hash(Request(), Composed(memberKey: "key|US|2")),
+            "another basis right" => Hash(Request(), Composed(), basis: Guid.NewGuid()),
             _ => throw new ArgumentOutOfRangeException(nameof(because)),
         };
 
         drifted.Should().NotBe(baseline, because);
+    }
+
+    [Fact]
+    public void HashOf_AnotherContactApprover_ChangesIt()
+    {
+        // uac-r2 b2a review F3.2: the contact approver is an input of its own (the user approver is null in both).
+        var a = Hash(Request() with { Members = [Member(contact: Guid.NewGuid())] }, Composed());
+        var b = Hash(Request() with { Members = [Member(contact: Guid.NewGuid())] }, Composed());
+
+        b.Should().NotBe(a);
+    }
+
+    [Fact]
+    public void HashOf_TheSameMembersInAnotherOrder_ChangesIt()
+    {
+        // uac-r2 b2a review F3.2: the order is an input (members are written and keyed in request order).
+        var us = Member("US");
+        var ep = Member("EP");
+        var first = Hash(new IpFamilyWizardRequest(Basis, "pct-national-phase", [us, ep]), Composed(index: 0, memberKey: "key|US"), Composed(index: 1, memberKey: "key|EP"));
+        var swapped = Hash(new IpFamilyWizardRequest(Basis, "pct-national-phase", [ep, us]), Composed(index: 0, memberKey: "key|EP"), Composed(index: 1, memberKey: "key|US"));
+
+        swapped.Should().NotBe(first);
     }
 }

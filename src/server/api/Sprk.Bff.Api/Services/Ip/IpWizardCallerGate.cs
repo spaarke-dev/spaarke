@@ -13,8 +13,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="FamilyId">The basis right's family.</param>
 /// <param name="BasisRightId">The basis right.</param>
 /// <param name="MatterId">The matter set on every member, if any.</param>
-/// <param name="ApproverUserIds">Every member's approved-by user (the run row's list for a completion).</param>
-internal sealed record IpWizardGateSubject(Guid FamilyId, Guid BasisRightId, Guid? MatterId, IReadOnlyCollection<Guid> ApproverUserIds);
+/// <param name="ApproverUserIds">Every member's approved-by user, from the server's re-composition of the request (which the inputs hash binds
+/// to the run row); never from the run row's own list, for the commit and the completion alike (uac-r2 b2a review K2).</param>
+/// <param name="ApproverContactIds">Every member's approved-by contact, from the same re-composition. Refused in R1 (uac-r2 b2a ruling K5).</param>
+internal sealed record IpWizardGateSubject(
+    Guid FamilyId, Guid BasisRightId, Guid? MatterId, IReadOnlyCollection<Guid> ApproverUserIds, IReadOnlyCollection<Guid> ApproverContactIds);
 
 /// <summary>The gate's answer. <see cref="ReasonCode"/> is for the server log and tests only: the response is always the one refusal.</summary>
 internal sealed record IpWizardGateResult(bool Passed, string ReasonCode)
@@ -43,12 +46,12 @@ internal sealed record IpWizardGateResult(bool Passed, string ReasonCode)
 /// <see cref="SecureWallRecordScope.AsFlagged"/>: the secure veto; Walled or Unverifiable refuses).</item>
 /// <item>Every approver user, re-checked now: an enabled person, not external, not an application user (the same eligibility rule), and
 /// <see cref="NotificationRecipientAccess.CheckAsync"/> on the family answers Allowed (Read as that approver through the evaluator, and the
-/// No Access wall on the family's governing roots).</item>
+/// No Access wall on the family's governing roots). An approver id that is not a systemuser (a team, or an id with no row) is refused with
+/// the same code as an ineligible user, as is any contact approver (uac-r2 b2a ruling K5: R1 has user approvers only; fail closed).</item>
 /// </list>
 /// <para><b>One refusal.</b> Every failure, and every fault, is <see cref="Refusal"/>: the record filter's own 403 for a family the caller
 /// cannot reach, byte for byte, so the gate is not an existence oracle. The real reason is logged as a code with ids only.</para>
-/// <para><b>Not checked here.</b> Approvers named as a contact (<c>approvedByContactId</c>) are not systemusers; uac-r2's approver rule names
-/// systemusers only (open question in the task notes). The Restricted veto does not read an IP right's own value
+/// <para><b>Not checked here.</b> The Restricted veto does not read an IP right's own value
 /// (notes/defer-issues.md); rights are never externally visible, which the caller-eligibility check above enforces for the caller.</para>
 /// <para><b>Seams.</b> <see cref="CallerWallAsync"/> is virtual for tests of the composition, as <see cref="NotificationRecipientAccess.WallAsync"/>.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecordRouteAccessAuthorizationFilter</c> (one record, one
@@ -66,6 +69,9 @@ internal class IpWizardCallerGate
     internal const string FamilyTable = IpFamilyInvariant.FamilyTable;
 
     /// <summary>The Create privileges the caller must hold: the member rights (commit) and their links (the run's job writes them for the caller).</summary>
+    /// <summary>The reason code of an approver who is not an eligible user (a disabled, external or application user, a team, a contact).</summary>
+    internal const string ApproverNotEligible = "approver_not_eligible";
+
     internal static readonly IReadOnlyList<string> CreatePrivileges = ["prvCreatesprk_ipright", "prvCreatesprk_iprightlink"];
 
     private static readonly string[] SystemUserColumns = ["isdisabled", "accessmode", "applicationid", "sprk_isexternal"];
@@ -109,7 +115,9 @@ internal class IpWizardCallerGate
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            result = IpWizardGateResult.Refuse("fault:" + ex.GetType().Name);
+            _logger.LogWarning(ex, "[IP-WIZARD] caller gate faulted | FamilyId: {FamilyId} | BasisRightId: {BasisRightId}",
+                subject.FamilyId, subject.BasisRightId);
+            return IpWizardGateResult.Refuse("fault:" + ex.GetType().Name);
         }
 
         if (!result.Passed)
@@ -160,16 +168,35 @@ internal class IpWizardCallerGate
         if (wall.RefusesShare)
             return IpWizardGateResult.Refuse(wall.Outcome == SecureShareWallOutcome.Walled ? "caller_walled" : "caller_wall_unverifiable");
 
-        // 7. Every approver, now.
+        // 7. Every approver, now. A contact approver is refused in R1 (uac-r2 b2a ruling K5), with the code of an ineligible user.
+        if (subject.ApproverContactIds.Count > 0)
+            return IpWizardGateResult.Refuse(ApproverNotEligible);
         foreach (var approver in subject.ApproverUserIds.Distinct())
         {
-            if (approver == Guid.Empty || await EligibilityAsync(approver, ct).ConfigureAwait(false) != InternalShareEndpoints.ShareEligibility.Eligible)
-                return IpWizardGateResult.Refuse("approver_not_eligible");
+            if (approver == Guid.Empty || await ApproverEligibilityAsync(approver, ct).ConfigureAwait(false) != InternalShareEndpoints.ShareEligibility.Eligible)
+                return IpWizardGateResult.Refuse(ApproverNotEligible);
             if (await _recipients.CheckAsync(approver, FamilyTable, subject.FamilyId, ct).ConfigureAwait(false) != NotificationRecipientDecision.Allowed)
                 return IpWizardGateResult.Refuse("approver_cannot_read");
         }
 
         return IpWizardGateResult.Pass;
+    }
+
+    /// <summary>
+    /// <see cref="EligibilityAsync"/> for an approver: an id that is not a systemuser (a team: Dataverse answers its systemuser read with a
+    /// fault) is ineligible, so it gets the same refusal code as a disabled user (uac-r2 b2a ruling K5). Cancellation still propagates.
+    /// </summary>
+    private async Task<InternalShareEndpoints.ShareEligibility> ApproverEligibilityAsync(Guid approver, CancellationToken ct)
+    {
+        try
+        {
+            return await EligibilityAsync(approver, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[IP-WIZARD] approver is not a readable systemuser | ApproverId: {ApproverId}", approver);
+            return InternalShareEndpoints.ShareEligibility.Disabled;
+        }
     }
 
     /// <summary>The share-eligibility rule for one systemuser, read as the application; the Restricted rule on (an external flag refuses).</summary>

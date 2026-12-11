@@ -69,8 +69,46 @@ K3 is not touched: b2a writes nothing and never calls `UpdateProgressAsync`.
 
 ## Open questions
 
-- **Contact approvers.** `approvedByContactId` names a contact, not a systemuser. uac-r2's approver rule speaks of systemusers, so the gate checks user approvers only. Confirm whether a contact approver needs a check, or should be refused, before b2b.
-- **Create privileges.** The gate asks for `prvCreatesprk_ipright` and `prvCreatesprk_iprightlink`. The creating Action table's Create (job-written) is not asked. Confirm the set with uac-r2 when b2b fixes the tables written.
+- **Engine action-event comparison (F4).** The wizard request carries no action-event id, so `BindRunAsync` cannot compare `Known.ActionEventId` with anything. b2a compares the run, family, intent and now the basis right (`Known.RightId == subject.BasisRightId`). The `IEngineRunConfirmation` signature is unchanged. Adding an action-event id to the request (or to the subject) is a contract change for the coordinator to decide.
+- Contact approvers and Create privileges: settled by uac-r2's b2a rulings (K5, below).
+
+## Pass-1 fix round (uac-r2 b2a verdict FIX)
+
+| Item | Change |
+|---|---|
+| F1 | The preview keeps a token's run id only when family, basis right, action AND inputs hash all match. The hash is computed first from a composition under a fresh id (the hash does not depend on the run id); on a match the members are re-composed under the kept id. |
+| F4 | Engine path also requires `known.RightId == basis right`. ActionEventId: see the open question above; no interface change. |
+| F3.1 | Contract theory: a valid token for another family, basis right or action, with the request's own inputs hash, mints a new run. |
+| F3.2 | Inputs drift cases: approval date, target filing date, contact approver (its own fact, user approver null on both sides), member key, basis right, member order. |
+| F3.3 | Gate case: AppendTo but no Read on the basis right. |
+| F3.4 | The raw-GUID case now sends the GUID as the run token (`ByToken(RunId.ToString("D"))`). |
+| F3.5 | A line-capturing logger on the binding and the gate: no log line (message, structured values, exception) holds the run token, the caller token or the run id, for a bind, a run refusal and a gate refusal. |
+| K1 | ArchTest pins: `TryRead` ← {PreviewAsync, BindRunAsync}; `Issue` ← {PreviewAsync}; `FindAsync`, `StartAsync` ← {BindRunAsync, the writer itself}; `VerifyAsync` of every implementer ← {BindRunAsync}. Must-fire controls for each (concrete implementer, foreign TryRead, Issue, FindAsync, StartAsync); a must-not-fire control for the own-type allowance. `StartAsync` has no reference yet (b2b), so its caller is not required to reference it. |
+| K2 | `IpWizardGateSubject.ApproverUserIds` doc: from the server's re-composition of the request, which the inputs hash binds to the row; never the run row's list. |
+| K3 | The inputs hash is `IpWizardRunInputs.InputsHash`, a sealed class with a private constructor; its only factory is `IpWizardRunInputs.HashOf`. `IpWizardBindRequest.InputsHash` takes that type, so a free string cannot reach the binding. |
+| K4 | `IpWizardBindRequest` prints both tokens as `[redacted]` (`PrintMembers`), with a test. |
+| K5 | Contact approvers (`ApproverContactIds` on the subject) and any approver id that is not a readable systemuser (a team: no row, or the read faults) are refused with `approver_not_eligible`, the code of a disabled user. Must-fire tests for contact, team (no row) and team (read faults), each asserting the same code as a disabled approver. |
+| K6 | The preview carries `runTokenExpiresOn` (`Issue` returns the token and its expiry). |
+| K7 | Filing types and offices are read AS THE APP (`IGenericEntityService`, one page, fail closed: a failed read is 503, a partial one 500). Every caller's hash of the same request is the same whatever reference-table Read their role grants (the IP roles lack some of it in DEV). Contract test: a caller who can read no filing type or office gets the same filing types, member keys and hash. |
+| Nit | The gate's catch logs `LogWarning(ex, ...)`. |
+
+### Fix-round results
+
+- Filtered run (binding, inputs, writer, wizard contract, walled items, preview domain): 128/128 pass (106 before the round, +22).
+- Mutation, one build with each fixed rule broken (keep rule without the hash and without the family compare, engine path without the basis compare, no `PrintMembers`, no contact refusal, approver read faults not caught, basis right without the Read check): 8 failed / 120 passed, one failing test per broken rule.
+- ArchTests: 3545/3545 pass (3539 + 6 new controls in `IpWizardRunBindingGuardTests`).
+- Build: 0 errors. `dotnet format whitespace --verify-no-changes` clean on every changed `.cs` file.
+
+### The creating Action's lookups and the gate checks that cover them (K5 ruling b)
+
+No caller Create check on `sprk_event`: the job writes the Action app-only with the fixed body.
+
+| Action lookup | Covered by |
+|---|---|
+| `sprk_regardingipright` (the member right the Action is about) | Write on the family (every member joins the basis right's family) |
+| `sprk_regardingipfamily` (where the Action carries one) | Write on the family |
+| the basis right (parent, priority claim) | Read + AppendTo on the basis right |
+| `sprk_regardingmatter` (the request's matter) | AppendTo on the matter |
 
 ## Tests and results
 

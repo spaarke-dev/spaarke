@@ -79,9 +79,28 @@ internal static class IpWizardRunInputs
     }
 
     /// <summary>The inputs hash: <see cref="IpWizardRunWriter.InputsHashOf"/> of <see cref="CanonicalJson"/>.</summary>
-    internal static string HashOf(
+    internal static InputsHash HashOf(
         Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed) =>
-        IpWizardRunWriter.InputsHashOf(CanonicalJson(familyId, basisRightId, action, request, composed));
+        InputsHash.Of(familyId, basisRightId, action, request, composed);
+
+    /// <summary>
+    /// An inputs hash the server derived (uac-r2 b2a review K3): its only constructor is private and its only factory is <see cref="HashOf"/>
+    /// over the server's own re-composition, so the run binding (<see cref="IpWizardBindRequest.InputsHash"/>) cannot be handed a free string.
+    /// </summary>
+    internal sealed class InputsHash
+    {
+        private InputsHash(string value) => Value = value;
+
+        /// <summary>The hash as the run token and the run row hold it (64 lower-case hex characters).</summary>
+        internal string Value { get; }
+
+        internal static InputsHash Of(
+            Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed) =>
+            new(IpWizardRunWriter.InputsHashOf(CanonicalJson(familyId, basisRightId, action, request, composed)));
+
+        /// <summary>The hash's value (it is no secret: a hash of request-derived values).</summary>
+        public override string ToString() => Value;
+    }
 
     private static void WriteId(Utf8JsonWriter json, string name, Guid? id)
     {
@@ -147,12 +166,13 @@ internal sealed class IpWizardRunTokenProtector
         _time = time ?? throw new ArgumentNullException(nameof(time));
     }
 
-    /// <summary>The token for <paramref name="payload"/>, valid for <see cref="Lifetime"/> from now.</summary>
-    internal string Issue(IpWizardRunTokenPayload payload)
+    /// <summary>The token for <paramref name="payload"/>, valid for <see cref="Lifetime"/> from now, and when it stops binding.</summary>
+    internal (string Token, DateTimeOffset ExpiresOn) Issue(IpWizardRunTokenPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
-        return Base64Url.EncodeToString(_protector.Protect(bytes, _time.GetUtcNow() + Lifetime));
+        var expiresOn = _time.GetUtcNow() + Lifetime;
+        return (Base64Url.EncodeToString(_protector.Protect(bytes, expiresOn)), expiresOn);
     }
 
     /// <summary>

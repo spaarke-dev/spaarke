@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Api.Ip;
@@ -26,8 +27,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>As the caller (ADR-008; uac-r2 conditions §1, §3c).</b> Every record is read through the caller's own client, so Dataverse
 /// applies their row access: a right, link, inventor link or ownership row the caller cannot read is not in any answer, is not
 /// counted, and nothing names it (a carried priority claim to a right they cannot read is left out). The route's filter has already
-/// confirmed the caller can read the basis right's family. The one app-only read is the mapping profile (configuration, the same read
-/// the create pipeline makes, so the preview lists what the commit copies).</para>
+/// confirmed the caller can read the basis right's family. The app-only reads are configuration and reference data: the mapping profile
+/// (the same read the create pipeline makes, so the preview lists what the commit copies), and the filing types and offices (task 037b,
+/// uac-r2 b2a review K7): they decide each member's filing type and member key, which the run's inputs hash holds, so every caller's
+/// hash of the same request is the same whatever reference-table Read their role grants.</para>
 /// <para><b>Fail closed.</b> A read that fails keeps the caller's status or is 503; a list longer than one page, or a reference row the
 /// rules cannot parse, is 500 <see cref="IpErrorCodes.CheckFailed"/>, never a shorter preview presented as complete. The engine's tasks
 /// and the copied fields are advisory: when they cannot be read the preview says so in <see cref="IpFamilyWizardPreview.Warnings"/>.</para>
@@ -49,10 +52,6 @@ internal sealed class IpFamilyWizardService
     private const string RightTable = "sprk_ipright";
     private const string RightEntitySet = "sprk_iprights";
     private const string RightIdColumn = "sprk_iprightid";
-    private const string FilingTypeEntitySet = "sprk_ipfilingtype_refs";
-    private const string FilingTypeIdColumn = "sprk_ipfilingtype_refid";
-    private const string OfficeEntitySet = "sprk_countryregion_refs";
-    private const string OfficeIdColumn = "sprk_countryregion_refid";
     private const string LinkEntitySet = "sprk_iprightlinks";
     private const string LinkIdColumn = "sprk_iprightlinkid";
     private const string LinkTypeEntitySet = "sprk_iplinktype_refs";
@@ -75,16 +74,18 @@ internal sealed class IpFamilyWizardService
     private static readonly Regex OfficeCode = new("^[A-Za-z0-9]{1,10}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IDataverseUserClient _user;
+    private readonly IGenericEntityService _app;
     private readonly IFieldMappingDataverseService _mappings;
     private readonly IIpEngineTasksPreview _engine;
     private readonly IpWizardRunTokenProtector _runTokens;
     private readonly ILogger<IpFamilyWizardService> _logger;
 
     public IpFamilyWizardService(
-        IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine, IpWizardRunTokenProtector runTokens,
-        ILogger<IpFamilyWizardService> logger)
+        IDataverseUserClient user, IGenericEntityService app, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine,
+        IpWizardRunTokenProtector runTokens, ILogger<IpFamilyWizardService> logger)
     {
         _user = user;
+        _app = app;
         _mappings = mappings;
         _engine = engine;
         _runTokens = runTokens;
@@ -237,19 +238,26 @@ internal sealed class IpFamilyWizardService
         }
 
         // ── The run id (task 037b b2a, uac-r2 run token): minted by the server, or kept from the request's valid run token for this same
-        // family, basis right and action (a later preview of the run). A run id the client names is never read. ──────────────────────
+        // family, basis right, action AND inputs hash (a later preview of the unchanged run; uac-r2 b2a review F1). A run id the client
+        // names is never read. The hash does not depend on the run id (the filing type and member key do not; the run key is not in
+        // it), so it is taken from a composition under a fresh id first, and the run is re-composed under the kept id only on a match. ──
+        var fresh = Guid.NewGuid();
+        var inputs = new WizardInputs(
+            action, basis, fresh.ToString("D"), request, filingTypes.Where(f => f.IsActive && !f.IsHidden).ToList(), officesTask.Result.Value!,
+            familyRights, basisLinksTask.Result.Value!.Where(l => l.ToRightId is null || readable.Contains(l.ToRightId.Value)).ToList(), linkTypes,
+            inventorsTask.Result.Value!.Select(ToInventor).ToList(), ownersTask.Result.Value!.Select(ToOwner).ToList());
+        var members = Compose(inputs);
+        var inputsHash = IpWizardRunInputs.HashOf(familyId.Value, basisId, action.Code, request, members);
+
         var earlier = _runTokens.TryRead(request.RunToken);
         var runGuid = earlier is not null && earlier.FamilyId == familyId.Value && earlier.BasisRightId == basisId
                       && string.Equals(earlier.Action, action.Code, StringComparison.Ordinal)
+                      && string.Equals(earlier.InputsHash, inputsHash.Value, StringComparison.Ordinal)
             ? earlier.RunId
-            : Guid.NewGuid();
+            : fresh;
         var runId = runGuid.ToString("D");
-
-        var inputs = new WizardInputs(
-            action, basis, runId, request, filingTypes.Where(f => f.IsActive && !f.IsHidden).ToList(), officesTask.Result.Value!, familyRights,
-            basisLinksTask.Result.Value!.Where(l => l.ToRightId is null || readable.Contains(l.ToRightId.Value)).ToList(), linkTypes,
-            inventorsTask.Result.Value!.Select(ToInventor).ToList(), ownersTask.Result.Value!.Select(ToOwner).ToList());
-        var members = Compose(inputs);
+        if (runGuid != fresh)
+            members = Compose(inputs with { RunId = runId });
 
         // ── The copied fields per purpose, and the engine's tasks (both advisory) ────────────────────────────────────────────
         var warnings = new List<IpWizardNotice>();
@@ -288,8 +296,8 @@ internal sealed class IpFamilyWizardService
         // The run token: issued only here, after the route's read check on the family and the basis read as the caller succeeded. Its
         // inputs hash is THE one the commit re-derives (IpWizardRunInputs): request-derived values the server re-composed, nothing the
         // caller's view decides (uac-r2 b1 review K2).
-        var runToken = _runTokens.Issue(new IpWizardRunTokenPayload(IpWizardRunTokenProtector.PayloadVersion, runGuid, familyId.Value, basisId,
-            action.Code, IpWizardRunInputs.HashOf(familyId.Value, basisId, action.Code, request, finished)));
+        var (runToken, runTokenExpiresOn) = _runTokens.Issue(new IpWizardRunTokenPayload(IpWizardRunTokenProtector.PayloadVersion, runGuid,
+            familyId.Value, basisId, action.Code, inputsHash.Value));
 
         _logger.LogInformation(
             "[IP-WIZARD] preview run {RunRef} basis {BasisRightId} action {Action}: {Members} members ({Ready} ready, {Confirm} to confirm, " +
@@ -298,7 +306,7 @@ internal sealed class IpFamilyWizardService
             Count(IpWizardMemberStatus.CannotEvaluateYet), Count(IpWizardMemberStatus.CannotCreate), Count(IpWizardMemberStatus.AlreadyCreated),
             clock.ElapsedMilliseconds, traceId);
 
-        return Results.Ok(new IpFamilyWizardPreview(runId, basisId, familyId.Value, action.Code, request.MatterId, finished, warnings, runToken));
+        return Results.Ok(new IpFamilyWizardPreview(runId, basisId, familyId.Value, action.Code, request.MatterId, finished, warnings, runToken, runTokenExpiresOn));
 
         int Count(string status) => finished.Count(m => m.Status == status);
     }
@@ -581,18 +589,20 @@ internal sealed class IpFamilyWizardService
     private static decimal? DecimalOf(Entity row, string column) =>
         decimal.TryParse(IpFilingTypeReader.TextOf(row, column), NumberStyles.Number, CultureInfo.InvariantCulture, out var value) ? value : null;
 
-    /// <summary>Every filing type of the IP type (active or not: the basis's own may be retired); a live row the rules cannot parse is 500.</summary>
+    /// <summary>
+    /// Every filing type of the IP type (active or not: the basis's own may be retired), read as the application (reference data; uac-r2
+    /// b2a review K7); a live row the rules cannot parse is 500.
+    /// </summary>
     private async Task<Read<IReadOnlyList<IpFilingType>>> ReadFilingTypesAsync(long ipType, string traceId, CancellationToken ct)
     {
-        var read = await IpLookupEndpoints.ReadAsync(_user,
-            $"{FilingTypeEntitySet}?$select={FilingTypeIdColumn},{string.Join(",", IpFilingTypeReader.FilingTypeColumns)}" +
-            $"&$filter=sprk_iptype eq {ipType.ToString(CultureInfo.InvariantCulture)}",
-            FilingTypeEntitySet, IpIdentity.FilingTypeTable, FilingTypeIdColumn, IpFilingTypeReader.FilingTypeColumns, traceId, ct).ConfigureAwait(false);
+        var filter = new FilterExpression(LogicalOperator.And);
+        filter.AddCondition("sprk_iptype", ConditionOperator.Equal, (int)ipType);
+        var read = await ReadReferenceAsync(IpIdentity.FilingTypeTable, IpFilingTypeReader.FilingTypeColumns, filter, traceId, ct).ConfigureAwait(false);
         if (read.Failure is not null)
             return new(null, read.Failure);
 
         var parsed = new List<IpFilingType>();
-        foreach (var row in read.Rows!)
+        foreach (var row in read.Value!)
         {
             if (IpFilingTypeReader.ParseFilingType(row) is { } filingType)
             {
@@ -607,14 +617,49 @@ internal sealed class IpFamilyWizardService
         return new(parsed, null);
     }
 
-    /// <summary>The active offices that carry a code.</summary>
+    /// <summary>The active offices that carry a code, read as the application (reference data; uac-r2 b2a review K7).</summary>
     private async Task<Read<IReadOnlyList<IpOffice>>> ReadOfficesAsync(string traceId, CancellationToken ct)
     {
-        var read = await IpLookupEndpoints.ReadAsync(_user,
-            $"{OfficeEntitySet}?$select={OfficeIdColumn},{string.Join(",", IpFilingTypeReader.OfficeColumns)}&$filter=statecode eq 0 and sprk_st3code ne null",
-            OfficeEntitySet, IpFilingTypeReader.OfficeTable, OfficeIdColumn, IpFilingTypeReader.OfficeColumns, traceId, ct).ConfigureAwait(false);
-        return read.Failure is not null ? new(null, read.Failure) : new(read.Rows!.Select(IpFilingTypeReader.ParseOffice).ToList(), null);
+        var filter = new FilterExpression(LogicalOperator.And);
+        filter.AddCondition("statecode", ConditionOperator.Equal, 0);
+        filter.AddCondition("sprk_st3code", ConditionOperator.NotNull);
+        var read = await ReadReferenceAsync(IpFilingTypeReader.OfficeTable, IpFilingTypeReader.OfficeColumns, filter, traceId, ct).ConfigureAwait(false);
+        return read.Failure is not null ? new(null, read.Failure) : new(read.Value!.Select(IpFilingTypeReader.ParseOffice).ToList(), null);
     }
+
+    /// <summary>
+    /// One reference-data list read as the application, in one page: a failed read is 503, an answer that continues on another page or does
+    /// not come back is 500 <see cref="IpErrorCodes.CheckFailed"/> (never a shorter list presented as whole). The rows keep the SDK's typed
+    /// values, which <see cref="IpFilingTypeReader"/>'s parsers read as they read the caller reader's text form.
+    /// </summary>
+    private async Task<Read<IReadOnlyList<Entity>>> ReadReferenceAsync(
+        string table, string[] columns, FilterExpression filter, string traceId, CancellationToken ct)
+    {
+        var query = new QueryExpression(table)
+        {
+            ColumnSet = new ColumnSet(columns),
+            Criteria = filter,
+            PageInfo = new PagingInfo { Count = ReferencePageSize, PageNumber = 1 },
+        };
+        EntityCollection? answer;
+        try
+        {
+            answer = await _app.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[IP-WIZARD] reference read failed | Table: {Table} | traceId: {TraceId}", table, traceId);
+            return new(null, IpLookupEndpoints.Problem(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.CheckFailed,
+                "Dataverse could not be reached. Try again in a few minutes.", traceId));
+        }
+
+        if (answer is null || answer.MoreRecords)
+            return new(null, IpLookupEndpoints.Unreadable($"A read of {table} could not be completed in one page, so the list could not be decided.", traceId, PreviewFailedTitle));
+        return new(answer.Entities.ToList(), null);
+    }
+
+    /// <summary>The page size of a reference-data read (one page is the whole list or the read fails closed).</summary>
+    private const int ReferencePageSize = 5000;
 
     /// <summary>The family's rights the caller can read: parent, office, filing type, lifecycle and wizard run columns.</summary>
     private async Task<Read<IReadOnlyList<ExistingRight>>> ReadFamilyRightsAsync(Guid familyId, string traceId, CancellationToken ct)

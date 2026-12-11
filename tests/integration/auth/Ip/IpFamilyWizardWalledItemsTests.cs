@@ -103,7 +103,7 @@ public class IpFamilyWizardWalledItemsTests
         var mappings = new Mock<IFieldMappingDataverseService>();
         mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
-        var service = new IpFamilyWizardService(user, mappings.Object, new NoEngineTasksPreview(),
+        var service = new IpFamilyWizardService(user, user.AsApp(), mappings.Object, new NoEngineTasksPreview(),
             new IpWizardRunTokenProtector(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System),
             NullLogger<IpFamilyWizardService>.Instance);
         var result = await service.PreviewAsync(new IpFamilyWizardRequest(Pct, "pct-national-phase",

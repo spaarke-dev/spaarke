@@ -46,7 +46,10 @@ public sealed class IpWizardRunBindingTests
     private static readonly Guid OpenIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c1");
     private static readonly Guid DecidedIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c2");
     private static readonly Guid OtherIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c3");
-    private static readonly string InputsHash = new('a', 64);
+    private static readonly IpWizardRunInputs.InputsHash InputsHash = HashFor("US");
+    private static readonly IpWizardRunInputs.InputsHash OtherInputsHash = HashFor("EP");
+    private static readonly Guid TeamId = Guid.Parse("037b2a00-0000-4000-8000-0000000000aa");
+    private static readonly Guid ContactId = Guid.Parse("037b2a00-0000-4000-8000-0000000000ac");
 
     private readonly FakeTimeProvider _time = new(TimeProvider.System.GetUtcNow());
     private readonly EphemeralDataProtectionProvider _keys = new();
@@ -62,6 +65,8 @@ public sealed class IpWizardRunBindingTests
         ["sprk_matters"] = AccessRights.Read | AccessRights.AppendTo,
     };
     private readonly Dictionary<Guid, Entity> _users = [];
+    private readonly HashSet<Guid> _faultingUsers = [];
+    private readonly LineLogger _log = new();
     private SecureShareWallDecision _wall = new(SecureShareWallOutcome.NotWalled, []);
 
     public IpWizardRunBindingTests()
@@ -77,7 +82,10 @@ public sealed class IpWizardRunBindingTests
         _users[CallerId] = Person(CallerId);
         _users[ApproverId] = Person(ApproverId);
         _entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => _users[id]);
+            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>
+                _faultingUsers.Contains(id)
+                    ? throw new InvalidOperationException("systemuser With Id = " + id + " Does Not Exist")
+                    : _users.TryGetValue(id, out var user) ? user : null!);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
@@ -95,19 +103,29 @@ public sealed class IpWizardRunBindingTests
     private IpWizardRunBinding Binding() => new(
         new WallGate(this), Tokens(), _engine,
         new IpWizardRunWriter(_entities.Object, new RecordOwnershipResolverDouble(), _time, NullLogger<IpWizardRunWriter>.Instance),
-        NullLogger<IpWizardRunBinding>.Instance);
+        _log.For<IpWizardRunBinding>());
 
     private static IpWizardGateSubject Subject(Guid? approver = null) =>
-        new(FamilyId, BasisId, Guid.Parse("037b2a00-0000-4000-8000-0000000000d1"), approver is { } a ? [a] : [ApproverId]);
+        new(FamilyId, BasisId, Guid.Parse("037b2a00-0000-4000-8000-0000000000d1"), approver is { } a ? [a] : [ApproverId], []);
+
+    /// <summary>A real inputs hash (the only kind there is, K3): the server's hash of a one-member request at <paramref name="office"/>.</summary>
+    private static IpWizardRunInputs.InputsHash HashFor(string office)
+    {
+        var request = new IpFamilyWizardRequest(BasisId, Action, [new IpFamilyWizardMemberRequest(office, ApprovedByUserId: ApproverId)]);
+        var composed = new IpFamilyWizardMemberPreview(0, office, Guid.NewGuid(), IpWizardMemberStatus.Ready, null, null, Guid.NewGuid(), "X", BasisId,
+            "national-phase", "key|" + office, "run|key|" + office, null, false, false, false, null, null, [], [], [], [], new Dictionary<string, string>(),
+            ApproverId, null, null, null, []);
+        return IpWizardRunInputs.HashOf(FamilyId, BasisId, Action, request, [composed]);
+    }
 
     private string Token(Guid? runId = null, Guid? family = null, Guid? basis = null, string action = Action, string? hash = null) =>
         Tokens().Issue(new IpWizardRunTokenPayload(IpWizardRunTokenProtector.PayloadVersion, runId ?? RunId, family ?? FamilyId, basis ?? BasisId,
-            action, hash ?? InputsHash));
+            action, hash ?? InputsHash.Value)).Token;
 
     private static readonly Guid RunId = Guid.Parse("037b2a00-0000-4000-8000-0000000000a1");
 
-    private static IpWizardBindRequest ByToken(string? token, string hash = "") =>
-        new(CallerToken, Subject(), Action, hash.Length == 0 ? InputsHash : hash, token, null, null);
+    private static IpWizardBindRequest ByToken(string? token, IpWizardRunInputs.InputsHash? hash = null) =>
+        new(CallerToken, Subject(), Action, hash ?? InputsHash, token, null, null);
 
     private static IpWizardBindRequest ByEngine(Guid run, Guid? intent) => new(CallerToken, Subject(), Action, InputsHash, null, run, intent);
 
@@ -144,7 +162,7 @@ public sealed class IpWizardRunBindingTests
     [Fact]
     public async Task BindAsync_AValidTokenWhoseRunRowMatches_IsBindable_WithTheRowFound_NeverThePerson()
     {
-        _runRows.Add(RunRow(FamilyId, InputsHash, requestedBy: Guid.NewGuid()));
+        _runRows.Add(RunRow(FamilyId, InputsHash.Value, requestedBy: Guid.NewGuid()));
 
         var result = await Binding().BindAsync(ByToken(Token()), CancellationToken.None);
 
@@ -172,7 +190,7 @@ public sealed class IpWizardRunBindingTests
         "a tampered token", "an expired token", "another family's token", "another basis right's token", "another action's token",
         "inputs drift", "a raw GUID with no token and no engine intent", "a token and an engine run", "an unknown engine run",
         "another intent on the same run", "a decided intent", "an engine run with no intent", "a run row bound to another family",
-        "a token protected under another purpose",
+        "a token protected under another purpose", "an engine run for another basis right",
     };
 
     private IpWizardBindRequest RunCase(string because)
@@ -190,20 +208,23 @@ public sealed class IpWizardRunBindingTests
             case "another family's token": return ByToken(Token(family: OtherFamilyId));
             case "another basis right's token": return ByToken(Token(basis: Guid.NewGuid()));
             case "another action's token": return ByToken(Token(action: "divisional"));
-            case "inputs drift": return ByToken(Token(), hash: new string('b', 64));
-            case "a raw GUID with no token and no engine intent": return ByToken(RunId.ToString("D").Replace("-", string.Empty)) with { RunToken = null };
+            case "inputs drift": return ByToken(Token(), hash: OtherInputsHash);
+            case "a raw GUID with no token and no engine intent": return ByToken(RunId.ToString("D"));
             case "a token and an engine run": return ByToken(Token()) with { EngineRunId = EngineRun, EngineIntentId = OpenIntent };
             case "an unknown engine run": return ByEngine(Guid.NewGuid(), OpenIntent);
             case "another intent on the same run": return ByEngine(EngineRun, OtherIntent);
             case "a decided intent": return ByEngine(EngineRun, DecidedIntent);
             case "an engine run with no intent": return ByEngine(EngineRun, null);
             case "a run row bound to another family":
-                _runRows.Add(RunRow(OtherFamilyId, InputsHash, requestedBy: CallerId));
+                _runRows.Add(RunRow(OtherFamilyId, InputsHash.Value, requestedBy: CallerId));
                 return ByToken(Token());
             case "a token protected under another purpose":
                 var other = _keys.CreateProtector("Some.Other.Purpose").ToTimeLimitedDataProtector();
-                var payload = JsonSerializer.SerializeToUtf8Bytes(new IpWizardRunTokenPayload(1, RunId, FamilyId, BasisId, Action, InputsHash));
+                var payload = JsonSerializer.SerializeToUtf8Bytes(new IpWizardRunTokenPayload(1, RunId, FamilyId, BasisId, Action, InputsHash.Value));
                 return ByToken(System.Buffers.Text.Base64Url.EncodeToString(other.Protect(payload, _time.GetUtcNow().AddMinutes(5))));
+            case "an engine run for another basis right":
+                _engine.RightId = Guid.NewGuid();
+                return ByEngine(EngineRun, OpenIntent);
             default: throw new ArgumentOutOfRangeException(nameof(because));
         }
     }
@@ -233,6 +254,7 @@ public sealed class IpWizardRunBindingTests
         "no Write on the family", "no AppendTo on the basis right", "no Create privilege", "no AppendTo on the matter", "a walled caller",
         "an unverifiable wall", "a disabled caller", "an external caller", "an approver no longer allowed to read the family",
         "an approver who is disabled", "an approver who is an application user", "an approver whose check faults", "no caller token",
+        "no Read on the basis right (AppendTo only)", "a contact approver", "a team approver", "an approver whose systemuser read faults",
     };
 
     private IpWizardBindRequest GateCase(string because, IpWizardBindRequest valid)
@@ -263,6 +285,12 @@ public sealed class IpWizardRunBindingTests
                     .ReturnsAsync(NotificationRecipientDecision.Unverified);
                 break;
             case "no caller token": return valid with { CallerToken = null };
+            case "no Read on the basis right (AppendTo only)": _rights["sprk_iprights"] = AccessRights.AppendTo; break;
+            case "a contact approver": return valid with { Subject = valid.Subject with { ApproverContactIds = [ContactId] } };
+            case "a team approver": return valid with { Subject = valid.Subject with { ApproverUserIds = [TeamId] } };
+            case "an approver whose systemuser read faults":
+                _faultingUsers.Add(TeamId);
+                return valid with { Subject = valid.Subject with { ApproverUserIds = [TeamId] } };
             default: throw new ArgumentOutOfRangeException(nameof(because));
         }
 
@@ -281,6 +309,54 @@ public sealed class IpWizardRunBindingTests
         _entities.Invocations.Should().NotContain(i => i.Method.Name == nameof(IGenericEntityService.RetrieveMultipleAsync),
             "the run table is never looked at for a caller the gate refused");
         NothingWasWritten();
+    }
+
+    public static TheoryData<string> NotUserApprovers() => new() { "a contact approver", "a team approver", "an approver whose systemuser read faults" };
+
+    [Theory]
+    [MemberData(nameof(NotUserApprovers))]
+    public async Task BindAsync_AnApproverWhoIsNotAUser_IsRefusedWithTheIneligibleUserCode(string because)
+    {
+        // uac-r2 b2a ruling K5: R1 has user approvers only; a contact or a team is refused, fail closed, like a disabled user.
+        _users[ApproverId] = Person(ApproverId, disabled: true);
+        var disabled = await Binding().BindAsync(ByToken(Token()), CancellationToken.None);
+        _users[ApproverId] = Person(ApproverId);
+
+        var result = await Binding().BindAsync(GateCase(because, ByToken(Token())), CancellationToken.None);
+
+        result.Should().Be(IpWizardBindResult.Refused(IpWizardBindStage.Gate, IpWizardCallerGate.ApproverNotEligible), because);
+        disabled.ReasonCode.Should().Be(result.ReasonCode, "the same per-member code as an ineligible user");
+    }
+
+    [Fact]
+    public async Task BindAsync_TheTokens_NeverAppearInAnyLogLine_OnRefusalOrSuccess()
+    {
+        // uac-r2 b2a review F3.5: the run token and the caller's token are never logged (refusal at the gate, at the run, and a bind).
+        var token = Token();
+        var success = await Binding().BindAsync(ByToken(token), CancellationToken.None);
+        var runRefusal = await Binding().BindAsync(ByToken(token, hash: OtherInputsHash), CancellationToken.None);
+        _faultingUsers.Add(ApproverId);
+        var gateRefusal = await Binding().BindAsync(ByToken(token), CancellationToken.None);
+
+        success.Bindable.Should().BeTrue();
+        runRefusal.RefusedAt.Should().Be(IpWizardBindStage.Run);
+        gateRefusal.RefusedAt.Should().Be(IpWizardBindStage.Gate);
+        _log.Lines.Should().HaveCountGreaterThanOrEqualTo(3, "each outcome logs");
+        _log.Lines.Should().NotContain(l => l.Contains(token, StringComparison.Ordinal) || l.Contains(CallerToken, StringComparison.Ordinal));
+        _log.Lines.Should().NotContain(l => l.Contains(RunId.ToString("D"), StringComparison.OrdinalIgnoreCase), "at most a run reference");
+    }
+
+    [Fact]
+    public void ABindRequest_PrintsWithBothTokensRedacted()
+    {
+        // uac-r2 b2a review K4.
+        var token = Token();
+
+        var printed = ByToken(token).ToString();
+
+        printed.Should().NotContain(token).And.NotContain(CallerToken).And.Contain(IpWizardBindRequest.Redacted);
+        printed.Should().Contain(Action, "the rest of the request still prints");
+        (ByToken(null) with { CallerToken = null }).ToString().Should().Contain("CallerToken = null").And.Contain("RunToken = null");
     }
 
     [Fact]
@@ -345,7 +421,7 @@ public sealed class IpWizardRunBindingTests
 
     /// <summary>The gate with its No Access seam answering the test's decision.</summary>
     private sealed class WallGate(IpWizardRunBindingTests t) : IpWizardCallerGate(
-        t._probe.Object, null!, t._recipients.Object, t._entities.Object, NullLogger<IpWizardCallerGate>.Instance)
+        t._probe.Object, null!, t._recipients.Object, t._entities.Object, t._log.For<IpWizardCallerGate>())
     {
         internal override Task<SecureShareWallDecision> CallerWallAsync(Guid callerId, Guid familyId, CancellationToken ct)
         {
@@ -360,12 +436,36 @@ public sealed class IpWizardRunBindingTests
     {
         public List<(Guid Run, Guid Family, Guid Intent)> Asked { get; } = [];
 
+        /// <summary>The basis right the engine's run is about (another one: uac-r2 b2a review F4).</summary>
+        public Guid RightId { get; set; } = BasisId;
+
         public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
         {
             Asked.Add((runId, familyId, intentId));
             return Task.FromResult(runId == EngineRun && familyId == FamilyId && intentId == OpenIntent
-                ? new EngineRunConfirmationResult.Known(runId, Guid.NewGuid(), BasisId, familyId, intentId)
+                ? new EngineRunConfirmationResult.Known(runId, Guid.NewGuid(), RightId, familyId, intentId)
                 : EngineRunConfirmationResult.NotKnown);
+        }
+    }
+
+    /// <summary>Every log line the binding and its gate write: the formatted message, each structured value and the exception, as text.</summary>
+    private sealed class LineLogger
+    {
+        public List<string> Lines { get; } = [];
+
+        public ILogger<T> For<T>() => new Typed<T>(this);
+
+        private sealed class Typed<T>(LineLogger owner) : ILogger<T>
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                var values = state as IEnumerable<KeyValuePair<string, object?>> ?? [];
+                owner.Lines.Add(string.Join(" | ", [formatter(state, exception), .. values.Select(v => $"{v.Key}={v.Value}"), exception?.ToString() ?? string.Empty]));
+            }
         }
     }
 }

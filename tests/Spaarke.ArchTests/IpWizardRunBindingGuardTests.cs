@@ -9,11 +9,14 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 task 037b (slice b2a; uac-r2 2026-12-11, run token items 2 and 6). Two rules about how a family wizard run id binds.
 /// <list type="number">
-/// <item><b>Who asks the engine (IL scan of <c>Sprk.Bff.Api</c>, task 023's scan reused).</b> <c>IEngineRunConfirmation.VerifyAsync</c> is
-/// referenced only by <c>IpWizardRunBinding.BindRunAsync</c>; <c>BindRunAsync</c> only by <c>IpWizardRunBinding.BindAsync</c>, which runs the
-/// caller gate first; and <c>BindAsync</c> only by the methods in <see cref="AllowedBindCallers"/>: the IP family wizard's commit and
-/// completion paths. That set is EMPTY in b2a (neither exists yet); b2b adds the commit, b2c the completion, each with uac-r2's sign-off and
-/// the reason in a comment.</item>
+/// <item><b>Who touches a run handle (IL scan of <c>Sprk.Bff.Api</c>, task 023's scan reused; <see cref="Pins"/>).</b>
+/// <c>IEngineRunConfirmation.VerifyAsync</c>, and <c>VerifyAsync</c> of every type that implements it (uac-r2 b2a review K1), are referenced
+/// only by <c>IpWizardRunBinding.BindRunAsync</c>; <c>BindRunAsync</c> only by <c>IpWizardRunBinding.BindAsync</c>, which runs the caller gate
+/// first; the run token is read (<c>IpWizardRunTokenProtector.TryRead</c>) only by the preview and <c>BindRunAsync</c>, and issued
+/// (<c>Issue</c>) only by the preview; the run table is looked up or started (<c>IpWizardRunWriter.FindAsync</c>, <c>StartAsync</c>) only by
+/// <c>BindRunAsync</c> and the writer itself. <c>BindAsync</c> is referenced only by the methods in <see cref="AllowedBindCallers"/>: the IP
+/// family wizard's commit and completion paths. That set is EMPTY in b2a (neither exists yet); b2b adds the commit, b2c the completion, each
+/// with uac-r2's sign-off and the reason in a comment.</item>
 /// <item><b>The run token's purpose is its own.</b> The literal <see cref="IpWizardRunTokenProtector.Purpose"/> appears in exactly one file under
 /// <c>src/</c> (the protector), and no file under <c>src/</c> names <c>IpWizardRunTokenProtector.Purpose</c>, so no other protector can be
 /// created under it (a shared purpose would let one token kind be replayed as another).</item>
@@ -21,8 +24,9 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI). Not covered: reflection and <c>dynamic</c> (code review).
 /// </summary>
 /// <remarks>
-/// <para><b>Maintenance.</b> A new caller of <c>VerifyAsync</c> or <c>BindRunAsync</c> is not allowed: route it through
-/// <c>IpWizardRunBinding.BindAsync</c>. A new caller of <c>BindAsync</c> (b2b's commit, b2c's completion) is added to
+/// <para><b>Maintenance.</b> A new caller of <c>VerifyAsync</c>, <c>BindRunAsync</c>, <c>TryRead</c>, <c>Issue</c>, <c>FindAsync</c> or
+/// <c>StartAsync</c> is not allowed without uac-r2's sign-off: route it through <c>IpWizardRunBinding.BindAsync</c>, or add it to its
+/// <see cref="Pins"/> entry with the reason in a comment. A new implementer of <c>IEngineRunConfirmation</c> is pinned automatically. A new caller of <c>BindAsync</c> (b2b's commit, b2c's completion) is added to
 /// <see cref="AllowedBindCallers"/> by its full signature, with uac-r2's sign-off and the reason in a comment; the guard then also fails if
 /// that caller stops referencing it (a rename). Renaming the binding methods: update the signatures below and keep the must-fire fixtures. A new
 /// token kind gets its own purpose string; never reuse this one.</para>
@@ -34,17 +38,44 @@ public class IpWizardRunBindingGuardTests
     private const string Binding = "Sprk.Bff.Api.Services.Ip.IpWizardRunBinding";
     private const string BindRequest = "Sprk.Bff.Api.Services.Ip.IpWizardBindRequest";
     private const string Confirmation = "Sprk.Bff.Api.Services.Rules.Evaluation.IEngineRunConfirmation";
+    private const string Protector = "Sprk.Bff.Api.Services.Ip.IpWizardRunTokenProtector";
+    private const string Writer = "Sprk.Bff.Api.Services.Ip.IpWizardRunWriter";
+    private const string Preview = "Sprk.Bff.Api.Services.Ip.IpFamilyWizardService";
 
     internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Ct);
     internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Ct);
     internal static readonly MemberSig BindAsync = Sig(Binding, "BindAsync", BindRequest, Ct);
+    internal static readonly MemberSig PreviewAsync = Sig(Preview, "PreviewAsync", "Sprk.Bff.Api.Services.Ip.IpFamilyWizardRequest", "System.String", Ct);
+    internal static readonly MemberSig TryRead = Sig(Protector, "TryRead", "System.String");
+    internal static readonly MemberSig Issue = Sig(Protector, "Issue", "Sprk.Bff.Api.Services.Ip.IpWizardRunTokenPayload");
+    internal static readonly MemberSig FindAsync = Sig(Writer, "FindAsync", Guid, Ct);
+    internal static readonly MemberSig StartAsync = Sig(Writer, "StartAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunStart", Ct);
 
-    /// <summary>The engine question and the run lookup are asked only inside the binding, after its gate.</summary>
-    internal static readonly IReadOnlyDictionary<MemberSig, MemberSig> PinnedChain = new Dictionary<MemberSig, MemberSig>
-    {
-        [VerifyAsync] = BindRunAsync,
-        [BindRunAsync] = BindAsync,
-    };
+    /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
+    /// methods may also reference it (the writer's internal use of its own lookup).</summary>
+    internal sealed record Pin(MemberSig Target, IReadOnlySet<MemberSig> Callers, bool CallersMustReference, string? OwnType = null);
+
+    /// <summary>The run handles and the run table are touched only inside the binding (after its gate) and, for the token, the preview.</summary>
+    internal static readonly IReadOnlyList<Pin> Pins =
+    [
+        new(VerifyAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true),
+        new(BindRunAsync, new HashSet<MemberSig> { BindAsync }, CallersMustReference: true),
+        new(TryRead, new HashSet<MemberSig> { PreviewAsync, BindRunAsync }, CallersMustReference: true),
+        new(Issue, new HashSet<MemberSig> { PreviewAsync }, CallersMustReference: true),
+        new(FindAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true, OwnType: Writer),
+        new(StartAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: false, OwnType: Writer),
+    ];
+
+    /// <summary><see cref="Pins"/> plus <c>VerifyAsync</c> of every type of <paramref name="module"/> that implements the engine question
+    /// (K1: a call on the concrete type is the same question).</summary>
+    internal static IReadOnlyList<Pin> PinsOf(ModuleDefinition module) =>
+    [
+        .. Pins,
+        .. module.GetTypes()
+            .Where(t => t.Interfaces.Any(i => i.InterfaceType.FullName == Confirmation))
+            .SelectMany(t => t.Methods.Where(m => m.Name == nameof(IEngineRunConfirmation.VerifyAsync) || m.Name == Confirmation + "." + nameof(IEngineRunConfirmation.VerifyAsync)))
+            .Select(m => new Pin(SigOf(m), new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: false)),
+    ];
 
     /// <summary>The methods (full signature) allowed to reference <see cref="BindAsync"/>: the family wizard's commit and completion. Empty in b2a.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedBindCallers = new HashSet<MemberSig>();
@@ -53,14 +84,16 @@ public class IpWizardRunBindingGuardTests
 
     private static ModuleDefinition Controls() => ModuleDefinition.ReadModule(typeof(IpWizardRunBindingGuardControlFixtures).Assembly.Location);
 
-    private static List<string> ChainProblems(IReadOnlyList<Reference> references)
+    internal static List<string> ChainProblems(IReadOnlyList<Reference> references, IReadOnlyList<Pin> pins)
     {
         var problems = new List<string>();
-        foreach (var (target, caller) in PinnedChain)
+        foreach (var pin in pins)
         {
+            var allowed = pin.Callers.Select(c => c.ToString()).ToHashSet(StringComparer.Ordinal);
             problems.AddRange(references
-                .Where(r => r.Target == target.ToString() && r.Source != caller.ToString())
-                .Select(r => $"{r.Source} references {r.Target} ({r.Opcode}); only {caller} may"));
+                .Where(r => r.Target == pin.Target.ToString() && !allowed.Contains(r.Source) && r.Outer != pin.OwnType)
+                .Select(r => $"{r.Source} references {r.Target} ({r.Opcode}); only {string.Join(", ", allowed)}"
+                             + (pin.OwnType is null ? string.Empty : $" and {pin.OwnType} itself") + " may"));
         }
 
         return problems.Distinct(StringComparer.Ordinal).ToList();
@@ -70,24 +103,31 @@ public class IpWizardRunBindingGuardTests
     // Rule 1, the real assembly (must not fire)
     // =====================================================================================
 
-    [Fact(DisplayName = "IP wizard run binding: VerifyAsync is asked only by BindRunAsync, and BindRunAsync only by BindAsync")]
+    [Fact(DisplayName = "IP wizard run binding: the engine question, the run token and the run table are touched only where pinned")]
     public void TheEngineQuestionIsAskedOnlyInsideTheBinding()
     {
         using var module = Bff();
         var references = References(module);
+        var pins = PinsOf(module);
 
-        var problems = ChainProblems(references);
-        foreach (var (target, caller) in PinnedChain)
+        var problems = ChainProblems(references, pins);
+        foreach (var pin in pins)
         {
-            if (!references.Any(r => r.Target == target.ToString() && r.Source == caller.ToString()))
-                problems.Add($"{caller} never references {target} (renamed? update the pinned signatures)");
+            if (pin.Target.Type != Confirmation)
+                problems.AddRange(DeclarationProblems(module, pin.Target, "pinned target"));
+            foreach (var caller in pin.Callers)
+            {
+                problems.AddRange(DeclarationProblems(module, caller, "pinned caller"));
+                if (pin.CallersMustReference && !references.Any(r => r.Target == pin.Target.ToString() && r.Source == caller.ToString()))
+                    problems.Add($"{caller} never references {pin.Target} (renamed? update the pinned signatures)");
+            }
         }
 
-        problems.AddRange(DeclarationProblems(module, BindRunAsync, "pinned caller"));
-        problems.AddRange(DeclarationProblems(module, BindAsync, "pinned caller"));
+        if (pins.Count == Pins.Count)
+            problems.Add($"no type implements {Confirmation} (the fail-closed default is gone? update the guard)");
 
-        Assert.True(problems.Count == 0, "uac-r2 run token item 6: the engine run is verified only by the wizard's run binding, after its gate:\n  "
-                                         + string.Join("\n  ", problems));
+        Assert.True(problems.Count == 0, "uac-r2 run token item 6 and b2a review K1: run handles are read only by the wizard's run binding "
+                                         + "(after its gate) and the preview:\n  " + string.Join("\n  ", problems));
     }
 
     [Fact(DisplayName = "IP wizard run binding: only the family wizard's commit and completion reference BindAsync (none in b2a)")]
@@ -115,9 +155,36 @@ public class IpWizardRunBindingGuardTests
         using var module = Controls();
         var references = References(module).Where(r => r.Outer == Fixtures).ToList();
 
-        Assert.Contains(ChainProblems(references), p => p.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal)
+        Assert.Contains(ChainProblems(references, PinsOf(module)), p => p.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal)
                                                          && p.Contains("::VerifyAsync(", StringComparison.Ordinal)
                                                          && p.Contains($"({opcode})", StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "IP wizard run binding guard control (must fire): a run handle or the run table touched outside its pins")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ConcreteVerify), "VerifyAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignTokenRead), "TryRead")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignIssue), "Issue")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignFind), "FindAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignStart), "StartAsync")]
+    public void FiresOnAHandleTouchedOutsideItsPins(string fixture, string target)
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+
+        Assert.Contains(ChainProblems(references, PinsOf(module)), p => p.StartsWith($"{Fixtures}::{fixture}(", StringComparison.Ordinal)
+                                                                      && p.Contains($"::{target}(", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP wizard run binding guard control (must not fire): the pinned type's own use of its run table passes")]
+    public void AnOwnTypeReferencePasses()
+    {
+        using var module = Controls();
+        var references = References(module).Where(r => r.Outer == Fixtures).ToList();
+        var pins = Pins.Select(p => p with { OwnType = Fixtures }).ToList();
+
+        Assert.DoesNotContain(ChainProblems(references, pins), p => p.Contains("::FindAsync(", StringComparison.Ordinal)
+                                                                      || p.Contains("::StartAsync(", StringComparison.Ordinal)
+                                                                      || p.Contains("::TryRead(", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "IP wizard run binding guard control (must fire): a caller of BindAsync that is not allowed")]
@@ -235,4 +302,22 @@ internal static class IpWizardRunBindingGuardControlFixtures
 
     internal static Task<IpWizardBindResult> UnlistedBinder(IpWizardRunBinding binding, IpWizardBindRequest request) =>
         binding.BindAsync(request, CancellationToken.None);
+
+    internal static Task<EngineRunConfirmationResult> ConcreteVerify(FixtureConfirmation engine) =>
+        engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
+
+    internal static IpWizardRunTokenPayload? ForeignTokenRead(IpWizardRunTokenProtector tokens) => tokens.TryRead("token");
+
+    internal static string ForeignIssue(IpWizardRunTokenProtector tokens, IpWizardRunTokenPayload payload) => tokens.Issue(payload).Token;
+
+    internal static Task<IpWizardRunRow?> ForeignFind(IpWizardRunWriter runs) => runs.FindAsync(System.Guid.Empty, CancellationToken.None);
+
+    internal static Task<IpWizardRunStartResult> ForeignStart(IpWizardRunWriter runs, IpWizardRunStart start) => runs.StartAsync(start, CancellationToken.None);
+
+    /// <summary>An implementer of the engine question: a call on it is pinned like a call on the interface.</summary>
+    internal sealed class FixtureConfirmation : IEngineRunConfirmation
+    {
+        public Task<EngineRunConfirmationResult> VerifyAsync(System.Guid runId, System.Guid familyId, System.Guid intentId, CancellationToken ct) =>
+            Task.FromResult(EngineRunConfirmationResult.NotKnown);
+    }
 }

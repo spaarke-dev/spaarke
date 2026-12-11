@@ -53,6 +53,7 @@ public class IpFamilyWizardEndpointsContractTests
             SharedHost = new SharedHostFixture(GetType());
             UserSlot = SharedHost.CreateSlot<IDataverseUserClient>();
             ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+            AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -61,6 +62,9 @@ public class IpFamilyWizardEndpointsContractTests
 
         public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
 
+        /// <summary>The application's Dataverse (task 037b K7: the preview reads filing types and offices as the app).</summary>
+        public Slot<IGenericEntityService> AppSlot { get; }
+
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -68,6 +72,7 @@ public class IpFamilyWizardEndpointsContractTests
             {
                 services.AddSingleton<IDataverseUserClient>(UserSlot.Proxy);
                 services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
+                services.AddSingleton<IGenericEntityService>(AppSlot.Proxy);
             });
         }
     }
@@ -218,6 +223,80 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     [Fact]
+    public async Task ThePreview_ARunTokenForTheSameFamilyBasisAndAction_ButChangedInputs_MintsANewRun()
+    {
+        // Task 037b, uac-r2 b2a review F1: the run id is kept only when the inputs hash is the token's too.
+        var service = Service(Scenario(), Mappings().Object);
+        var issued = Ok(await service.PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+
+        var changed = Ok(await service.PreviewAsync(Request("pct-national-phase", "US", "CN") with { RunToken = issued.RunToken }, "trace-036", default));
+        var otherFacts = Ok(await service.PreviewAsync(
+            new IpFamilyWizardRequest(Pct, "pct-national-phase", [new IpFamilyWizardMemberRequest("US", new Dictionary<string, string?> { ["entitySize"] = "micro" })], RunToken: issued.RunToken),
+            "trace-036", default));
+
+        changed.RunId.Should().NotBe(issued.RunId, "another member is another run");
+        changed.Members.Should().OnlyContain(m => m.RunKey!.StartsWith(changed.RunId + "|", StringComparison.Ordinal), "the members are keyed to the new run");
+        otherFacts.RunId.Should().NotBe(issued.RunId, "another fact value is another run");
+    }
+
+    public static TheoryData<string> ForeignTokens() => new() { "another family", "another basis right", "another action" };
+
+    [Theory]
+    [MemberData(nameof(ForeignTokens))]
+    public async Task ThePreview_AValidTokenForAnotherFamilyBasisOrAction_WithTheSameInputsHash_MintsANewRun(string because)
+    {
+        // Task 037b, uac-r2 b2a review F3.1: each comparison of the keep rule, on its own (the token's hash is the request's).
+        var service = Service(Scenario(), Mappings().Object);
+        var issued = Ok(await service.PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+        var payload = RunTokens.TryRead(issued.RunToken)!;
+        var foreign = because switch
+        {
+            "another family" => payload with { FamilyId = Guid.NewGuid() },
+            "another basis right" => payload with { BasisRightId = Guid.NewGuid() },
+            "another action" => payload with { Action = "divisional" },
+            _ => throw new ArgumentOutOfRangeException(nameof(because)),
+        };
+
+        var preview = Ok(await service.PreviewAsync(Request("pct-national-phase", "US") with { RunToken = RunTokens.Issue(foreign).Token }, "trace-036", default));
+
+        preview.RunId.Should().NotBe(issued.RunId, because);
+    }
+
+    [Fact]
+    public async Task ThePreview_SaysWhenItsRunTokenStopsBinding_AboutAnHourOn()
+    {
+        // Task 037b, uac-r2 b2a review K6.
+        var before = DateTimeOffset.UtcNow;
+
+        var preview = Ok(await Service(Scenario(), Mappings().Object).PreviewAsync(Request("pct-national-phase", "US"), "trace-036", default));
+
+        preview.RunTokenExpiresOn.Should().BeOnOrAfter(before + IpWizardRunTokenProtector.Lifetime)
+            .And.BeOnOrBefore(DateTimeOffset.UtcNow + IpWizardRunTokenProtector.Lifetime);
+    }
+
+    [Fact]
+    public async Task ThePreview_ReadsFilingTypesAndOffices_AsTheApplication_SoACallerWithoutReferenceReadGetsTheSameHash()
+    {
+        // Task 037b, uac-r2 b2a review K7: reference data that decides the inputs hash is read as the app.
+        var full = Scenario();
+        var limited = Scenario();
+        foreach (var set in new[] { "sprk_ipfilingtype_refs", "sprk_countryregion_refs" })
+        {
+            foreach (var row in limited.Rows(set))
+                limited.Hidden.Add(Guid.Parse(row[set == "sprk_ipfilingtype_refs" ? "sprk_ipfilingtype_refid" : "sprk_countryregion_refid"]!.GetValue<string>()));
+        }
+
+        var a = Ok(await Service(full, Mappings().Object).PreviewAsync(Request("pct-national-phase", "US", "EP"), "trace-036", default));
+        var b = Ok(await Service(limited, Mappings().Object).PreviewAsync(Request("pct-national-phase", "US", "EP"), "trace-036", default));
+
+        b.Members.Select(m => (m.FilingTypeId, m.MemberKey)).Should().Equal(a.Members.Select(m => (m.FilingTypeId, m.MemberKey)));
+        RunTokens.TryRead(b.RunToken)!.InputsHash.Should().Be(RunTokens.TryRead(a.RunToken)!.InputsHash);
+        limited.Reads.Should().NotContain(r => r.StartsWith("sprk_ipfilingtype_refs", StringComparison.Ordinal) || r.StartsWith("sprk_countryregion_refs", StringComparison.Ordinal),
+            "the caller's client is not asked for reference data");
+        limited.AppReads.Should().BeEquivalentTo(["sprk_ipfilingtype_ref", "sprk_countryregion_ref"]);
+    }
+
+    [Fact]
     public async Task WithTheNoEngineDefault_EveryMemberShowsNoTasks_AndThePreviewSucceeds()
     {
         var preview = Ok(await Service(Scenario(), Mappings().Object, new NoEngineTasksPreview())
@@ -300,6 +379,7 @@ public class IpFamilyWizardEndpointsContractTests
     {
         _factory.UserSlot.Set(user);
         _factory.ProbeSlot.Set(probe);
+        _factory.AppSlot.Set(user.AsApp());
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
         return client;
@@ -359,7 +439,7 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     private static IpFamilyWizardService Service(IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview? engine = null) =>
-        new(user, mappings, engine ?? new NoEngineTasksPreview(), RunTokens, NullLogger<IpFamilyWizardService>.Instance);
+        new(user, ((IpWizardDataverse)user).AsApp(), mappings, engine ?? new NoEngineTasksPreview(), RunTokens, NullLogger<IpFamilyWizardService>.Instance);
 
     /// <summary>One run-token protector over one in-memory key ring for the class (task 037b b2a).</summary>
     private static readonly IpWizardRunTokenProtector RunTokens =
