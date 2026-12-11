@@ -72,8 +72,10 @@ public sealed class RunnerCoreDependencyDirectionTests
             + "round. Pass an intake-specific fact in as a predicate from intake's side (as ExecutionBelongsToStep wraps "
             + "IntakeEngineDispatchId), or keep the code in Services/Intake.\n" + string.Join("\n", violations));
 
-        // Non-vacuous: the scan read the run-record writer (the Runner namespace is empty until 063b).
+        // Non-vacuous: the scan read the run-record writer and, since 063b, the runner core itself.
         Assert.Contains(core, t => t.FullName == "Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore");
+        Assert.Contains(core, t => t.FullName == "Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1");
+        Assert.Contains(core, t => t.FullName == "Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunHeartbeat");
     }
 
     [Fact(DisplayName = "Task 063a: the runner core's source names no intake namespace (const folding leaves no IL token)")]
@@ -90,6 +92,7 @@ public sealed class RunnerCoreDependencyDirectionTests
 
         Assert.True(violations.Count == 0, "The runner core names intake's namespace (design §2.4):\n" + string.Join("\n", violations));
         Assert.Contains(files, f => f.EndsWith("PlaybookRunRecordStore.cs", StringComparison.Ordinal));
+        Assert.Contains(files, f => f.EndsWith("DurableRunRowStore.cs", StringComparison.Ordinal));
     }
 
     // =============================================================================================

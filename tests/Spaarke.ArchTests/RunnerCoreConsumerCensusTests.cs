@@ -65,9 +65,16 @@ public sealed class RunnerCoreConsumerCensusTests
         "the rules engine's run record (job type 9, spaarke-rules-engine-r1 task 401, ADR-017): one row per rules.evaluate, conditional "
         + "status writes; a single-step record, not a multi-step run (no continuation, NoThirdDurableHostGuardTests)";
 
-    /// <summary>The claim writers (see the type remarks), exact. 063b adds the runner core's row store.</summary>
+    private const string CoreRowStore = "Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1";
+
+    private const string CoreRowStoreReason =
+        "the runner core's row store (task 063b, FR-25, ADR-052): THE durable run claim and fenced writes on job type 7, extracted from "
+        + "IntakeRunStore byte for byte; intake (063c) and generic runs (063e+) reach the table through it, never with their own claim";
+
+    /// <summary>The claim writers (see the type remarks), exact. 063b added the runner core's row store.</summary>
     internal static readonly IReadOnlyDictionary<string, string> ClaimWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
     };
@@ -75,6 +82,7 @@ public sealed class RunnerCoreConsumerCensusTests
     /// <summary>Every writer of the table (see the type remarks), exact.</summary>
     internal static readonly IReadOnlyDictionary<string, string> TableWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        [CoreRowStore] = CoreRowStoreReason,
         [IntakeRunStore] = IntakeRunStoreReason,
         [RunRecorder] = RunRecorderReason,
         ["Sprk.Bff.Api.Services.Office.OfficeJobStatusService"] =
@@ -103,6 +111,7 @@ public sealed class RunnerCoreConsumerCensusTests
             + "core (Services/Ai/DurableWorkflows/Runner, job type 7 with sprk_harnesskey; FR-25, ADR-052: no third host), not on its own "
             + "If-Match claim. A new entry needs the owner's decision and a reason.\n" + string.Join("\n", problems));
         Assert.Contains(IntakeRunStore, census.ClaimWriters.Keys);
+        Assert.Contains(CoreRowStore, census.ClaimWriters.Keys);
     }
 
     [Fact(DisplayName = "Task 063a (draft): the writers of sprk_processingjob are exactly the pinned typed writers")]
