@@ -1038,7 +1038,7 @@ export const VisualHostRoot: React.FC<IVisualHostRootProps> = ({ context, notify
         ))}
 
       {/* Version badge - lower left, unobtrusive (controlled by showVersion PCF prop) */}
-      {showVersion && <span className={styles.versionBadge}>v1.4.45 • 2026-12-10</span>}
+      {showVersion && <span className={styles.versionBadge}>v1.4.46 • 2026-12-11</span>}
 
       {/* Main chart area */}
       <div className={styles.chartContainer}>
