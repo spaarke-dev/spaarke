@@ -571,6 +571,24 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── The rules engine's simulation and recalculation runs: written only by its typed writers (spaarke-rules-engine-r1 task 413a-2, D4) ──
+        // A sprk_rulesimulation row is an impact report (task 414) or a recalculation change set (Services/Rules/Recalculation/ChangeSetStore):
+        // its counts, status and report-file lookup are what an approver approves and what rollback reads, and no person ever writes the table
+        // (docs/data-model/sprk_rulesimulation.md: Create, Write and Delete for the BFF application user only). The generic paths run app-only
+        // as that same user, so a playbook's Update Record node, an output mapping or the field-mapping push could otherwise re-point the report
+        // or change the counts of a change set, and a generic delete would remove a rollback record. So, as for sprk_processingjob (the uac-r2
+        // follow-up of task 401), every generic create, update and delete is refused for every identity (CreatedOnlyByItsWriter). That covers,
+        // and is stricter than, the uac-r2 review 10.2 condition (generic create refused, every column but sprk_name writer-only): sprk_name is
+        // refused too, because a writer-only table needs no generic writer at all. Nothing else is declared: the table is not mapped, owned or
+        // repaired here (the repair pass skips a writer-only table), it is not a child of any record (no census, lineage or secure-role entry,
+        // uac-r2 review 10.2), and its owner is resolved by its writer with no parents.
+        new RecordTableRule
+        {
+            Table = "sprk_rulesimulation",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =

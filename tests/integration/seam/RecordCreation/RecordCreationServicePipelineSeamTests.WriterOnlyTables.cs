@@ -26,6 +26,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         { "sprk_budgetrevision", "caller-webapi" }, { "sprk_budgetrevision", "caller-mapped" }, { "sprk_budgetrevision", "system" },
         { "sprk_invoicecorrection", "caller-webapi" }, { "sprk_invoicecorrection", "caller-mapped" }, { "sprk_invoicecorrection", "system" },
         { "sprk_processingjob", "caller-webapi" }, { "sprk_processingjob", "caller-mapped" }, { "sprk_processingjob", "system" },
+        { "sprk_rulesimulation", "caller-webapi" }, { "sprk_rulesimulation", "caller-mapped" }, { "sprk_rulesimulation", "system" },
     };
 
     [Theory(DisplayName = "042c fix round 4 (D-204, must fire): a create of a table only its writer creates is refused before any read, for the caller and the system principal")]
@@ -64,6 +65,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
     [InlineData("sprk_processingjob")]
+    [InlineData("sprk_rulesimulation")]
     public async Task CreateAsync_ATableOnlyItsWriterCreates_IsRefusedAsAnUnregisteredTableIs(string table)
     {
         const string unregistered = "sprk_notregisteredfixture";
