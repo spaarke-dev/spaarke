@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="162" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Office save: an editable copy of a secure document is stored in the canonical's secure container (#4105)</title>
+    <status>not-started</status>
+    <phase>7</phase>
+    <tags>bff-api, api, auth, security, testing</tags>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs on the Office save path; tags include bff-api and auth (security: an irreversible SPE placement).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive placement on a shared write path, with an upload-then-refuse fallback that must leave nothing behind; uac-r2 gates it with two passes.</model-tier-reason>
+    <effort>high</effort>
+    <estimated-hours>5</estimated-hours>
+    <dependencies>161</dependencies>
+    <issue>#4105 (uac-r2 label); owner decision 2026-12-11: option (a), with (c) as the fail-closed fallback; owner go to take it here 2026-12-11</issue>
+  </metadata>
+
+  <goal>
+    When an Office save creates an editable copy of a canonical document that belongs to a secure record, store the copy in
+    the canonical's secure container from the start. The canonical is identified BEFORE the upload, server-side, from what the
+    add-in already sends. Before any write, the caller must hold Read on the canonical. If the canonical or its container
+    cannot be resolved, refuse; if that is only known after the upload, delete the uploaded item and refuse, leaving no row.
+  </goal>
+
+  <context>
+    <item>Defect (#4105, found as task 161's finding F-B, `notes/161-notes.md` §3): the copy path (`copyOwner`, UAC 194b V-fix 3,
+      in `OfficeService.SaveCoreAsync`) picks its upload container before the upload, from an owner asked without the
+      canonical. It learns the canonical only from the uploaded item, then re-asks the owner with the canonical as a Secure-only
+      parent and creates the row owned by the Secure team. Result: a secure-owned row whose file sits in a shared container.
+      SPE permissions are additive-only, so it cannot be fixed afterwards. Locate by name (`copyOwner`, the canonical lookup,
+      the derived container); line numbers drift.</item>
+    <item>Reference implementations to copy (task 161, on master once #161's PR merges):
+      `ResolveSecureOwnerContainerAsync` (container from a server-side record via
+      `RecordContainerResolver.ResolveForRecordAsync`, fail-closed answers), and the caller-Read check on C
+      (`_callerAccess.GetCallerRightsForRecordsOrUnknownAsync` with a fixed entity set, M5's primitive). For the canonical,
+      the record is the `sprk_document` row (entity set `sprk_documents`); its secure container is where its own file lives
+      (the canonical's drive, verified server-side to be a secure record's container), never a container id from the client.</item>
+    <item>What identifies the canonical before the upload: the add-in's identity inputs (task 012 cloud URL resolution, task
+      014 stamp, `existingDocumentId`). Find which of these the copy path already has before the upload and resolve it
+      server-side to the `sprk_document` row. Never trust a client-supplied container or drive id.</item>
+    <item>uac-r2 gates this task (owner of #4105): send the diff before the PR; two adversarial passes (security).</item>
+  </context>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file>
+      <file>projects/spaarkeai-word-add-in-r1/notes/161-notes.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-007-spefilestore.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/conversion-procedure.md</file>
+    </files>
+  </knowledge>
+
+  <constraints>
+    <constraint source="ADR-002">Security fails closed. The Read check and the container decision come before any job row, SPE write or document row. The delete-and-refuse fallback is used only when the decision cannot be made before the upload; it leaves no row and no link.</constraint>
+    <constraint source="ADR-007">SPE deletes go through `SpeFileStore`; no Graph types outside Infrastructure.</constraint>
+    <constraint source="task 161">Reuse 161's helpers and refusal shapes (OFFICE_014 not retryable naming no record; M5's undecided refusal for no answer). No new error code, service, interface or DI registration.</constraint>
+    <constraint source="scope">A copy of a non-secure canonical behaves exactly as today. Do not change version saves, the Filed path, the pick path (161) or attachment adds.</constraint>
+    <constraint source="bff-test-host-sharing-r1">New tests on the shared host; never `WithWebHostBuilder`, no ratchet baseline entry, no host-budget row.</constraint>
+    <constraint source="project">Never edit uac-r2's tests (`tests/integration/auth/UnifiedAccessControl/*`, `SecureBuRoleDepthAssertion*`); uac-r2's `OfficeCopyOfCanonicalOwnershipTests` may be extended only with uac-r2's agreement. The repo is public: name no users.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step>Map the copy path: where the copy is detected, what identity input exists before the upload, where the container is chosen, where the canonical is learned.</step>
+    <step>Write the tests first (new file `tests/integration/data-mutation/OfficeVersionSave/OfficeCopyOfSecureCanonicalPlacementTests.cs`); show the must-fire tests fail before the fix.</step>
+    <step>Resolve the canonical before the upload; check the caller's Read on it; choose the canonical's secure container; keep delete-and-refuse for anything only known after the upload.</step>
+    <step>Run a read-only DEV count of existing copies in this state (secure-owned copy rows whose drive is not their canonical's secure container); counts only, recorded in the notes and on #4105, no ids.</step>
+    <step>Run the gates; record the as-built, the fail-before evidence and the gates in `notes/162-notes.md`.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion>Must-fire: a copy of a secure canonical is uploaded into the canonical's secure container (asserted by drive id, distinct from the pick's) and its row is owned by the Secure team.</criterion>
+    <criterion>Must-fire: a canonical that cannot be identified or whose container cannot be resolved: refused; zero document rows; if anything was uploaded, it is deleted.</criterion>
+    <criterion>Must-fire: a caller without Read on the canonical: refused before any write (no job row, upload, document row, enqueue), message naming no record; no answer from the rights check gives M5's undecided refusal.</criterion>
+    <criterion>Must-not-fire: a copy of a non-secure canonical saves exactly as today; a non-copy save is unchanged.</criterion>
+    <criterion>uac-r2's existing `OfficeCopyOfCanonicalOwnershipTests` still pass (or are extended with uac-r2's agreement).</criterion>
+    <criterion>Seeding proof for each must-fire rule (remove it, show its tests fail, restore and touch the file).</criterion>
+    <criterion>A read-only DEV count of existing copies in this state, recorded (counts only).</criterion>
+    <criterion>Gates on the committed tree: BFF build 0/0; `FullyQualifiedName~Office` 0 failed; ArchTests 0 failed; the new class passes `Invoke-TestLeakCheck.ps1`; host budget passes.</criterion>
+    <criterion>Test scope: the stated contract plus the negatives above; anything beyond needs a one-line justification in the notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>If the canonical cannot be identified before the upload from anything the add-in already sends (so only delete-and-refuse is possible for every secure copy), STOP and report before building it.</trigger>
+    <trigger>If the canonical's container cannot be verified server-side as a secure record's own (only a client-supplied id is available), STOP and report.</trigger>
+    <trigger>If the rule would refuse or move a copy that is correctly placed today, STOP and report.</trigger>
+  </escalation>
+
+  <outputs>
+    <file role="modified">src/server/api/Sprk.Bff.Api/Services/Office/OfficeService.cs</file>
+    <file role="new">tests/integration/data-mutation/OfficeVersionSave/OfficeCopyOfSecureCanonicalPlacementTests.cs</file>
+    <file role="new">projects/spaarkeai-word-add-in-r1/notes/162-notes.md</file>
+  </outputs>
+</task>
