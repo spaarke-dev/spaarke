@@ -262,6 +262,16 @@ internal sealed partial class RecordCreationService
                 : Outcome(RecordRepairStatus.Skipped, privateRefusal.RefusalCode);
         }
 
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create, so
+        // a mapping into one is skipped with the code (an unreadable origin fails the row); nothing is written either way.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                _entities, table, id, patch.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+        {
+            return lockRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable
+                ? Outcome(RecordRepairStatus.Failed, lockRefusal.RefusalCode)
+                : Outcome(RecordRepairStatus.Skipped, lockRefusal.RefusalCode);
+        }
+
         var ownerWritten = patch.ContainsKey(OwnerColumn);
         var plannedOwner = ownerWritten ? patch[OwnerColumn] as EntityReference : null;
         try

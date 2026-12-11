@@ -1,0 +1,350 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.FieldMappings;
+using Sprk.Bff.Api.Api.FieldMappings.Dtos;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Models.FieldMapping;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.DataMutation.Rules;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 408b (uac-r2 ruling 2026-12-11): <see cref="EngineEventRegardingLock"/> on every generic update path
+/// family. Per family: on a stored origin of 1 (System) and of 5 (Engine), a re-file (the right, the family) and a re-type (the code,
+/// the type lookup) are refused with <c>record_update.regarding_locked</c> and nothing is written; a person's event (origin 0) is
+/// re-filed and re-typed as before; a fault of the origin read refuses with <c>record_update.regarding_locked.check_unavailable</c> and
+/// nothing is written. The re-file core (<see cref="OwnedChildWrite.RefileAsync"/>) is the path of the browser child routes and the chat
+/// update tool. Repair is in <c>RecordRepairModeTests.EngineEventLock</c>; the guard's own rules in <c>EngineEventRegardingLockTests</c>.
+/// </summary>
+public class EngineEventRegardingLockPathTests
+{
+    private const string Event = EngineEventColumns.Table;
+    private static readonly Guid Row = Guid.Parse("e408b000-0000-4000-8000-0000000e0e01");
+    private static readonly Guid Caller = Guid.Parse("e408b000-0000-4000-8000-0000000e0eca");
+    private static readonly Guid Right = Guid.Parse("e408b000-0000-4000-8000-0000000e0e11");
+    private static readonly Guid Family = Guid.Parse("e408b000-0000-4000-8000-0000000e0e12");
+    private static readonly Guid TaskType = Guid.Parse("e408b000-0000-4000-8000-0000000e0e13");
+
+    private readonly Mock<IFieldMappingDataverseService> _writes = new();
+    private int? _origin;
+    private Exception? _fault;
+    private int _lockReads;
+
+    private bool Written => _writes.Invocations.Any(i => i.Method.Name.StartsWith("Update", StringComparison.Ordinal));
+
+    /// <summary>The changes the lock covers: a re-file (right, family) and a re-type (code, type lookup).</summary>
+    public static TheoryData<string, int> LockedChanges()
+    {
+        var data = new TheoryData<string, int>();
+        foreach (var origin in new[] { EngineEventRegardingLock.SystemSourceValue, EngineEventColumns.EngineSourceValue })
+        {
+            foreach (var change in new[] { "re-file right", "re-file family", "re-type code", "re-type lookup" })
+                data.Add(change, origin);
+        }
+
+        return data;
+    }
+
+    public static TheoryData<string> Changes() => new() { "re-file right", "re-file family", "re-type code", "re-type lookup" };
+
+    private static Dictionary<string, object?> Change(string change) => change switch
+    {
+        "re-file right" => new() { ["sprk_regardingipright@odata.bind"] = $"/sprk_iprights({Right:D})" },
+        "re-file family" => new() { ["sprk_RegardingIpFamily@odata.bind"] = $"/sprk_ipfamilies({Family:D})" },
+        "re-type code" => new() { ["sprk_eventtypecode"] = "US-PAT-OTHER" },
+        _ => new() { ["sprk_EventType_Ref@odata.bind"] = $"/sprk_eventtype_refs({TaskType:D})" },
+    };
+
+    /// <summary>The app-only reader: the stored origin for the lock's read, nothing else filed.</summary>
+    private IGenericEntityService App()
+    {
+        var app = new Mock<IGenericEntityService>();
+        app.Setup(a => a.RetrieveAsync(Event, Row, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(Event, Row));
+        app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken _) =>
+            {
+                if (query.EntityName != Event || !query.ColumnSet.Columns.Contains(EngineEventColumns.Source))
+                    return Task.FromResult(new EntityCollection());
+                _lockReads++;
+                if (_fault is not null)
+                    throw _fault;
+                var row = new Entity(Event, Row);
+                if (_origin is { } origin)
+                    row[EngineEventColumns.Source] = new OptionSetValue(origin);
+                return Task.FromResult(new EntityCollection(new List<Entity> { row }));
+            });
+        app.Setup(a => a.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string table, CancellationToken _) => EntitySetNameFixtures.SetOf(table));
+        return app.Object;
+    }
+
+    private void AFault() => _fault = new TimeoutException("Test: Dataverse unavailable.");
+
+    // ── A playbook's output mapping: DataverseUpdateHandler ───────────────────────────────────────────────────────────
+
+    private DataverseUpdateHandler Handler() =>
+        new(_writes.Object, App(), new StampWorld().Restamper, new RecordOwnershipResolverDouble(),
+            SecureRootFilingGateFixtures.NothingSecure(), NullLogger<DataverseUpdateHandler>.Instance,
+            SecureChildReconcilerFixtures.OverEmptyWorld());
+
+    private Task HandlerUpdate(Dictionary<string, object?> fields) =>
+        Handler().UpdateAsync(Event, Row, fields, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
+
+    [Theory(DisplayName = "408b must fire: a playbook's output mapping cannot re-file or re-type an engine or system event; nothing is written")]
+    [MemberData(nameof(LockedChanges))]
+    public async Task OutputMapping_ALockedEvent_IsRefused(string change, int origin)
+    {
+        _origin = origin;
+
+        var act = () => HandlerUpdate(Change(change));
+
+        var refused = (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        refused.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        refused.Message.Should().Contain("was not updated");
+        Written.Should().BeFalse();
+        _lockReads.Should().Be(1);
+    }
+
+    [Theory(DisplayName = "408b must not fire: a playbook's output mapping re-files and re-types a person's event")]
+    [MemberData(nameof(Changes))]
+    public async Task OutputMapping_APersonsEvent_IsWritten(string change)
+    {
+        _origin = 0;
+
+        await HandlerUpdate(Change(change));
+
+        Written.Should().BeTrue();
+        _lockReads.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "408b fail closed: a playbook's output mapping whose origin read faults writes nothing")]
+    public async Task OutputMapping_AFault_WritesNothing()
+    {
+        AFault();
+
+        var act = () => HandlerUpdate(Change("re-file right"));
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+        Written.Should().BeFalse();
+    }
+
+    // ── The Update Record node and the action seam's confirmed proposal: UpdateRecordActionCore ─────────────────────────
+
+    private UpdateRecordActionCore Core() => new(
+        _writes.Object,
+        new ServiceCollection()
+            .AddSingleton(App())
+            .AddSingleton(new StampWorld().Restamper)
+            .AddSingleton<IRecordOwnershipResolver>(new RecordOwnershipResolverDouble())
+            .BuildServiceProvider()
+            .GetRequiredService<IServiceScopeFactory>(),
+        NullLogger.Instance);
+
+    private Task CoreUpdate(Dictionary<string, object?> fields, UpdateRecordPayloadSource source = UpdateRecordPayloadSource.Configuration) =>
+        Core().UpdateAsync(
+            new UpdateRecordActionInput(
+                Event, Row, FieldMappings: null, LegacyFields: fields.ToDictionary(f => f.Key, f => (string?)f.Value), Lookups: null,
+                ImpersonateSystemUserId: source == UpdateRecordPayloadSource.ConfirmedProposal ? Caller : null, PayloadSource: source),
+            CancellationToken.None);
+
+    [Theory(DisplayName = "408b must fire: the Update Record node cannot re-file or re-type an engine or system event; nothing is written")]
+    [MemberData(nameof(LockedChanges))]
+    public async Task UpdateRecord_ALockedEvent_IsRefused(string change, int origin)
+    {
+        _origin = origin;
+
+        var act = () => CoreUpdate(Change(change));
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        Written.Should().BeFalse();
+        _lockReads.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "408b must fire: a confirmed proposal written AS its person cannot re-type an engine event either")]
+    public async Task UpdateRecord_AConfirmedProposal_IsRefusedToo()
+    {
+        _origin = EngineEventColumns.EngineSourceValue;
+
+        var act = () => CoreUpdate(Change("re-type code"), UpdateRecordPayloadSource.ConfirmedProposal);
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        Written.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "408b must not fire: the Update Record node re-files and re-types a person's event")]
+    [MemberData(nameof(Changes))]
+    public async Task UpdateRecord_APersonsEvent_IsWritten(string change)
+    {
+        _origin = 0;
+
+        await CoreUpdate(Change(change));
+
+        Written.Should().BeTrue();
+        _lockReads.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "408b: the Update Record node does no lock read for an update naming no locked column, even on an engine event")]
+    public async Task UpdateRecord_AnOrdinaryColumn_DoesNoLockRead()
+    {
+        _origin = EngineEventColumns.EngineSourceValue;
+
+        await CoreUpdate(new Dictionary<string, object?> { ["sprk_description"] = "client called" });
+
+        Written.Should().BeTrue();
+        _lockReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "408b fail closed: the Update Record node whose origin read faults writes nothing")]
+    public async Task UpdateRecord_AFault_WritesNothing()
+    {
+        AFault();
+
+        var act = () => CoreUpdate(Change("re-type lookup"));
+
+        (await act.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+        Written.Should().BeFalse();
+    }
+
+    // ── The field-mapping push (per child) ─────────────────────────────────────────────────────────────────────────
+
+    private static readonly FieldMappingRuleDto TypeCodeRule =
+        new() { SourceField = "sprk_name", TargetField = "sprk_eventtypecode", SourceFieldType = "Text", TargetFieldType = "Text" };
+
+    private Task<(int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] FieldResults)> Push() =>
+        FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
+            Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping.PermissivePushSourceGate.AllowingEveryChild(),
+            _writes.Object, new StampWorld().Restamper, [TypeCodeRule],
+            new Dictionary<string, object?> { ["sprk_name"] = "US-PAT-OTHER" },
+            Event, new[] { Row }, Caller, NullLogger.Instance, CancellationToken.None,
+            appOnlyEntities: App());
+
+    [Theory(DisplayName = "408b must fire: the field-mapping push cannot re-type an engine or system event; that child is not written")]
+    [InlineData(1)]
+    [InlineData(5)]
+    public async Task Push_ALockedEvent_IsRefused(int origin)
+    {
+        _origin = origin;
+
+        var (updated, failed, _, errors, _) = await Push();
+
+        (updated, failed).Should().Be((0, 1));
+        errors.Should().ContainSingle().Which.ReasonCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        errors[0].Error.Should().Contain("engine or system event").And.Contain(EngineEventRegardingLock.LockedReasonCode);
+        Written.Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "408b must not fire: the field-mapping push re-types a person's event")]
+    public async Task Push_APersonsEvent_IsWritten()
+    {
+        _origin = 0;
+
+        var (updated, failed, _, errors, _) = await Push();
+
+        errors.Should().BeEmpty();
+        (updated, failed).Should().Be((1, 0));
+        Written.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "408b fail closed: the field-mapping push whose origin read faults writes nothing for that child")]
+    public async Task Push_AFault_WritesNothing()
+    {
+        AFault();
+
+        var (updated, failed, _, errors, _) = await Push();
+
+        (updated, failed).Should().Be((0, 1));
+        errors.Should().ContainSingle().Which.ReasonCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+        Written.Should().BeFalse();
+    }
+
+    // ── The re-file core: the browser child routes (ChildRecordEndpoints.UpdateAsync) and the chat update tool ───────────
+
+    private static DataverseWriteItemMapper.MappedItem Item(string change) => change switch
+    {
+        "re-file right" => new("{}", ["sprk_regardingipright"])
+        {
+            Lookups = [new DataverseWriteItemMapper.MappedLookup("sprk_regardingipright", "sprk_ipright", "sprk_iprights", Right)],
+        },
+        "re-file family" => new("{}", ["sprk_regardingipfamily"])
+        {
+            Lookups = [new DataverseWriteItemMapper.MappedLookup("sprk_regardingipfamily", "sprk_ipfamily", "sprk_ipfamilies", Family)],
+        },
+        "re-type code" => new("{}", ["sprk_eventtypecode"]),
+        _ => new("{}", ["sprk_eventtype_ref"])
+        {
+            Lookups = [new DataverseWriteItemMapper.MappedLookup("sprk_eventtype_ref", "sprk_eventtype_ref", "sprk_eventtype_refs", TaskType)],
+        },
+    };
+
+    private readonly Mock<IDataverseUserClient> _user = new();
+    private readonly Mock<IRecordOwnershipResolver> _ownership = new();
+
+    private Task<OwnedChildWrite.RefileOutcome> Refile(string change, IGenericEntityService? app) =>
+        OwnedChildWrite.RefileAsync(
+            _user.Object, _ownership.Object, Event, Row, "sprk_events", "sprk_eventid", Item(change), Caller, CancellationToken.None,
+            app, logger: NullLogger.Instance);
+
+    [Theory(DisplayName = "408b must fire: the re-file core (child routes, chat update tool) refuses an engine or system event's re-file or re-type before anything is read as the caller or written")]
+    [MemberData(nameof(LockedChanges))]
+    public async Task RefileCore_ALockedEvent_IsRefused(string change, int origin)
+    {
+        _origin = origin;
+
+        var outcome = await Refile(change, App());
+
+        outcome.OwnerRefusal.Should().NotBeNull();
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        outcome.Written.Should().BeFalse();
+        outcome.NotARefile.Should().BeFalse();
+        _user.Invocations.Should().BeEmpty("nothing is read or written as the caller");
+        _ownership.Invocations.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408b must not fire: the re-file core lets a person's event be re-filed and re-typed")]
+    [MemberData(nameof(Changes))]
+    public async Task RefileCore_APersonsEvent_GoesOn(string change)
+    {
+        _origin = 0;
+
+        var outcome = await Refile(change, App());
+
+        outcome.OwnerRefusal.Should().BeNull();
+        outcome.NotARefile.Should().BeTrue("none of these columns is an ownership parent, so the caller's own PATCH follows");
+        _lockReads.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "408b fail closed: the re-file core refuses when the origin read faults or there is no app-only reader")]
+    public async Task RefileCore_AFaultOrNoReader_Refuses()
+    {
+        AFault();
+        (await Refile("re-type code", App())).OwnerRefusal!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+
+        (await Refile("re-file right", app: null)).OwnerRefusal!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+        _user.Invocations.Should().BeEmpty();
+    }
+
+    // ── The work-product persister: shape only ──────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408b: the work-product persister's shape-only refusal covers every locked column of an event and nothing else")]
+    public void WorkProductPersister_ShapeOnly()
+    {
+        foreach (var column in EngineEventRegardingLock.LockedColumns)
+        {
+            EngineEventRegardingLock.RefuseLockedColumns(Event, [column])!.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        }
+
+        EngineEventRegardingLock.RefuseLockedColumns(Event, ["sprk_description"]).Should().BeNull();
+        EngineEventRegardingLock.RefuseLockedColumns("sprk_matter", ["sprk_recordsummary"]).Should().BeNull();
+    }
+}

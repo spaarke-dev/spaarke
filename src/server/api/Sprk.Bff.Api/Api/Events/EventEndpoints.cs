@@ -262,9 +262,13 @@ public static class EventEndpoints
         [FromServices] Sprk.Bff.Api.Services.Access.SecureChildReconciler children,
         HttpContext httpContext,
         ILogger<Program> logger,
-        CancellationToken ct) =>
+        CancellationToken ct,
+        // rules-engine task 408b: the app-only reader the re-file core reads the event's origin with (EngineEventRegardingLock);
+        // without it a write naming a locked column is refused (fail closed).
+        [FromServices] IGenericEntityService? appOnlyEntities = null) =>
         ChildRecordEndpoints.UpdateAsync(
-            "sprk_event", id, body, user, ownership, restamper, children, httpContext, logger, ct, filingOnly: true);
+            "sprk_event", id, body, user, ownership, restamper, children, httpContext, logger, ct, filingOnly: true,
+            appOnlyEntities: appOnlyEntities);
 
     // =============================================================================================================
     // Request-shape validation (no I/O) — runs BEFORE the authorization filter on POST /

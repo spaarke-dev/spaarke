@@ -399,6 +399,20 @@ internal sealed class UpdateRecordActionCore
             }
         }
 
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create,
+        // by any payload source (a confirmed proposal written as its person included), asked on the columns this PATCH sends, before
+        // anything is written (app-only read; a fault, or no app-only reader, refuses). The scope is made only for an update it reads for.
+        if (Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.Triggers(input.EntityLogicalName, updatePayload.Keys))
+        {
+            using var lockScope = _scopeFactory.CreateScope();
+            if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                    lockScope.ServiceProvider.GetService<IGenericEntityService>(), input.EntityLogicalName, input.RecordId,
+                    updatePayload.Keys, _logger, cancellationToken).ConfigureAwait(false) is { } lockRefusal)
+            {
+                throw Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(input.EntityLogicalName, lockRefusal);
+            }
+        }
+
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated
         // is read BEFORE the write (once more after a fault — a timeout included — then handed to the step as a fault): a move

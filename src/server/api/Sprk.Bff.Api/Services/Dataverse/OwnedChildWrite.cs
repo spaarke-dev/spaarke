@@ -2399,6 +2399,16 @@ internal static class OwnedChildWrite
             return new RefileOutcome { OwnerRefusal = privateRefusal };
         }
 
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create.
+        // Asked once, before both the ordinary update and the re-file, on the columns this PATCH sends (app-only read of the stored origin;
+        // a fault, a missing row, or no app-only reader refuses: 503 check_unavailable; origin 1 or 5: 409 regarding_locked). Nothing written.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                appOnlyEntities, table, recordId, item.Columns, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct)
+                .ConfigureAwait(false) is { } lockRefusal)
+        {
+            return new RefileOutcome { OwnerRefusal = lockRefusal };
+        }
+
         var isChild = RecordOwnershipResolver.IsReparentableChild(table);
         if (!isChild && RecordOwnershipResolver.IsOwnershipParent(table))
         {

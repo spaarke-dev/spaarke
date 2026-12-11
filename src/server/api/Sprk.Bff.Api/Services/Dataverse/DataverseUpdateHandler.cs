@@ -217,6 +217,14 @@ public class DataverseUpdateHandler : IDataverseUpdateHandler
             throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused(entityLogicalName, privateRefusal);
         }
 
+        // rules-engine task 408b (uac-r2 ruling 2026-12-11): an engine or system event's right, family and type are fixed after create,
+        // asked on the columns this write sends, for both paths, before anything is written (app-only read; a fault refuses).
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                _genericEntityService, entityLogicalName, recordId, fields.Keys, _logger, ct).ConfigureAwait(false) is { } lockRefusal)
+        {
+            throw Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.UpdateRefused(entityLogicalName, lockRefusal);
+        }
+
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated
         // is read BEFORE the write (once more after a fault — a timeout included — then handed to the step as a fault): a move

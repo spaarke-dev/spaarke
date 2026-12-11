@@ -1,0 +1,81 @@
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 408b (uac-r2 ruling 3): Repair is a generic update writer, so its one write asks
+/// <see cref="EngineEventRegardingLock"/> on every column it sends. A matter → event rule that fills the event's type code
+/// (<c>sprk_eventtypecode</c>) from the matter: on an engine (5) or system (1) event it is skipped with
+/// <c>record_update.regarding_locked</c>; a fault of the origin read fails the row with the unavailable code; in both cases nothing is
+/// written. A person's event (origin 0) is re-typed as before.
+/// </summary>
+public sealed partial class RecordRepairModeTests
+{
+    private const string TypeCode = "sprk_eventtypecode";
+
+    /// <summary>An event under the matter with the given stored origin, and a rule that copies the matter's client name into its type code.</summary>
+    private Guid AnEventTheMatterRetypes(int origin)
+    {
+        _world.Map("sprk_matter", "sprk_event", RepairWorld.Copy("sprk_clientname", TypeCode, 1));
+        var id = _world.EventUnderTheMatter(clientName: null, practiceArea: null, priority: null, indexed: true);
+        _world.Directory.Row("sprk_event", id)[EngineEventColumns.Source] = new OptionSetValue(origin);
+        return id;
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    public async Task AnEngineOrSystemEvent_WhoseRepairWouldRetypeIt_IsSkipped_AndNothingIsWritten(int origin)
+    {
+        var id = AnEventTheMatterRetypes(origin);
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        outcome.Status.Should().Be(RecordRepairStatus.Skipped);
+        outcome.ReasonCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        _world.Writes.Should().BeEmpty();
+        _world.Directory.Row("sprk_event", id).Attributes.Should().NotContainKey(TypeCode);
+    }
+
+    [Fact]
+    public async Task AnOriginReadFault_FailsTheRow_AndNothingIsWritten()
+    {
+        var id = AnEventTheMatterRetypes(0);
+        _world.EngineEventLockReadFault = new TimeoutException("Test: the origin read timed out.");
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        outcome.Status.Should().Be(RecordRepairStatus.Failed);
+        outcome.ReasonCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+        _world.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task APersonsEvent_IsRetyped()
+    {
+        // Must not fire: the same repair of a person's event is written.
+        var id = AnEventTheMatterRetypes(0);
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        outcome.Status.Should().Be(RecordRepairStatus.Repaired);
+        _world.Writes.Should().ContainSingle(w => w.Applied && w.Fields.ContainsKey(TypeCode));
+    }
+}
+
+internal sealed partial class RepairWorld
+{
+    /// <summary>rules-engine task 408b: when set, the engine-event lock's read of an event's origin throws it.</summary>
+    public Exception? EngineEventLockReadFault { get; set; }
+
+    private Task<EntityCollection>? EngineEventLockReadAnswer(QueryExpression query) =>
+        EngineEventLockReadFault is { } fault && query.EntityName == EngineEventColumns.Table
+            && query.ColumnSet.Columns.Contains(EngineEventColumns.Source)
+            ? Task.FromException<EntityCollection>(fault)
+            : null;
+}
