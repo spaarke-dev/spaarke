@@ -64,3 +64,46 @@ rework: none task 418 (escalated before implementation)
   - gate overrides follow `GatePolicy.Rank` (Auto 0, Draft 1, Confirm 2, Manual 3), so lowering Confirm to Draft is a 400;
   - the `settings.schema.json` description is fixed in the same PR.
 - **418 is startable.** It re-runs with these decisions and points 1–5 above.
+
+## uac-r2 pass 1 on 418 (b0e40afb02), 2026-12-11: FIX (queued for the next free slot; resume the 418 agent in `...-rre-t418`)
+
+**1. Role depth: HELD for the owner.** These notes and task-418-admin-settings.md:108 told task 700 to grant **Organization** Read on `sprk_rulesimulation`. That contradicts D6: no role gets Business Unit, Deep or Global Read.
+- uac-r2 recommends **Basic**: the marker only checks the privilege is held, and the rows are owned by the restricted-content team, so Basic opens nothing.
+- Consequence: report download needs an app-only read behind the marker plus the per-reader trim (task 414; D6 condition 4).
+- Task 700 does NOT build the role until the owner answers.
+- Whatever the answer: add `("sprk_rulesimulation","prvReadsprk_RuleSimulation")` to `SecureBuRoleDepthAssertion.RestrictedContentPrivileges`, and task 701 asserts the depth.
+
+**2. Generic writers reach the settings and preview tables.**
+- Register `sprk_rulesimulation` as `CreatedOnlyByItsWriter`. 413a-2 already did this on the rules branch, so merge it in first.
+- Refuse on generic app-only writes: on `sprk_policy`, {currentversion, policycode, domain}; on `sprk_policyversion`, {rulebody, inforcefrom, inforceto, versionnumber, ruletype, policy}. Make it the whole tables if no ontology or billing writer uses the generic paths; check first.
+- Must-fire tests.
+
+**3. A losing concurrent apply wipes the winner's stamps** (`DocketingSettingsService.cs:238-257`).
+- Move the pointer conditionally FIRST, then stamp; on a concurrency fault, write nothing.
+- A version above 1 in force with a null InForceFrom fails closed in the stale check.
+- Replace the undo-lock-in test with a two-apply test.
+
+**4. A cycle `CreateEvent` override is ignored** (`DocketingRunSettingsLoader.cs:156`).
+- Map it to both CreateTask and RaiseRenewal, with a test.
+- Check which kind a watch's lapse Action produces.
+
+**5.** Add the marker to `/api/rules/reports/by-version` (`RulesProvenanceEndpoints.cs:38-39`), with a must-fire test.
+
+**6.** An owner refusal at `DocketingSettingsService.cs:524` gives 500; make it 409, and align the census text.
+
+**7.** Add a test for the stale check's created-on clause: propose v2 and v3, apply v2, then v3 gets 409.
+
+**Built with the fixes:**
+- **K2:** a policy with versions above 1 but no pointer reads as Unavailable.
+- **K5:** the preview row's createdby must be the app user.
+- **418b:** Mandatory rules in bulk applicability give a 400; the interactive path records the settings version.
+
+**Recorded known limits:**
+- **K1:** before commit is enabled, PlanExecutor refuses when a loader is registered but nothing was loaded. This is a precondition on 408b part B.
+- **K3:** profile, applicability, kill switches, exclusions and reminder suppression are not applied yet; this is follow-up work in the plan.
+- **K4:** audit is log only.
+- **K6:** settings are environment-wide, so R1 is single customer per environment, recorded in the design.
+- **K7:** clock skew in the stale check.
+- **K8:** `RestrictedContentTableSet` is checked against 413a-2b.
+
+Send the fix sha to uac-r2 for a scoped check; pass 2 follows. uac-r2 reviews the merge order of 413a-2b and 418 together.

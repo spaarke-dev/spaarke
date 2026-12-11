@@ -103,3 +103,10 @@ Every change set (person-started or job/release-started) and its report Stored F
 - **D10: a version bump that moves no date still claims.** A new change-set item kind, `ClaimOnly`, carries no date change. Apply writes only the D7 claim row for it, and rollback leaves it alone. The report counts these items, and the schema stays `/2`, which has not shipped. Without it, the next evaluate creates a duplicate Task, which is a defect, not a known limit.
   - Test: a version bump with no date change, then evaluate, creates nothing.
 - **D11: apply writes the full new stamp.** That is the rule version, content hash and release, plus the engine and calendar versions current at compute, which the item now carries. Rollback still writes back the full earlier stamp. Provenance must name the versions that actually produced the date (FR-14).
+- **413a-2b built** (`68762758b9`; with uac-r2 for two passes). **Master precondition added:** `config/restricted-content-owner-role.json` now grants Basic Read on `sprk_rulesimulation`. `Set-CustomerOwnerTeams.ps1` reads each table's privilege from metadata, so it throws in any environment without the table.
+  - So `sprk_rulesimulation` must be in SpaarkeMaster and applied on DEV (task 700) BEFORE any 413a code reaches master. Otherwise every provisioning run breaks.
+  - provisioning-r1 is told when 413a is near master.
+- **D12 (2026-12-11): a version bump claims for closed and Pending Tasks too.**
+  - A `ClaimOnly` item is listed for every matched Task whose new-version intent id is not yet held, whatever its state (Open with no date move, Completed, Closed, Pending). Apply writes only the claim. Dates and status are never touched.
+  - Why: a rule version change must not bring back an obligation that is already completed, closed or awaiting confirmation. A new version that really adds an obligation has a different member key, so it is a different intent and is still created.
+  - A secure Task is counted only. Tests: must-fire for a Completed and a Pending Task (bump, apply, evaluate creates nothing), plus the duplicate control.

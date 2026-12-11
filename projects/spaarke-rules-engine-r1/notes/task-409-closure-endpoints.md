@@ -91,3 +91,27 @@ The first 409 executor (sonnet) stopped before writing any code. The POML names 
 - no sibling read before the 503.
 
 **Then:** send uac-r2 the fix head for a scoped check plus pass 2.
+## How strong the creator bound is (answer for uac-r2 pass 2, 2026-12-11)
+
+`createdby` is the BFF app user for engine Tasks AND for every person-made `sprk_event` the BFF creates as the app. So the real bound is `sprk_sourceaction` + `sprk_blockid` + `sprk_memberkey`, plus `IsEngineStamped` (origin 5 plus the required stamps).
+
+- **The three columns are writer-only.** They are in `EngineEventColumns.WriterOnly` (`EngineEventColumns.cs:80-86`: SourceAction, BlockId, MemberKey, ClosureGroup, plus the required stamps RuleKey/RuleVersion/ReleaseId/ContentHash), registered as `sprk_event`'s `RecordTableRule.WriterOnlyColumns` at `RecordTableRules.cs:313`.
+- **Every BFF generic writer refuses them:**
+
+  | Writer | Where it refuses |
+  |---|---|
+  | Create pipeline, all callers (generic create, chat create, Create Record node, onboarding through the BFF) | `RecordCreationService.cs:551` (`WriterOnlyColumnsAsked`, `.EngineRoute.cs:63`) and `:2446` |
+  | Browser child routes | `ChildRecordEndpoints.cs:863` |
+  | Chat update tool | `DataverseUpdateRecordHandler.cs:218`, `:350` |
+  | Update Record node | `UpdateRecordActionCore.cs:226` |
+  | Re-file core | `OwnedChildWrite.cs:2374` |
+  | Field-mapping push / lineage | `ParentLineage.cs:1589` |
+  | Work-product persister | `WorkProductRecordPersister.cs:191` |
+
+- **Origin 5 is refused on non-engine creates** (`EngineOriginRefusal`, `RecordCreationService.EngineRoute.cs:73-90`), and `sprk_source` is fixed after create.
+- **Only the engine writes the three columns** (`git grep` over `src`): `EngineEventCreator`, `CreateTaskHandler`, `ClosureGroup`, `CompletionActionEnqueuer`; `UndoService`, `ProvenanceService` and `ChangeSet` only read them; `BlockKeys` derives the id.
+- **So, through the BFF, a person cannot make a row that passes `IsEngineStamped` with a chosen blockid, memberkey or source Action.**
+- **Residual (known limit, same as 408b open point 1, ADR-002 no plugins):** a direct Dataverse client (an MDA form, the Web API with a user token) is not stopped by the BFF.
+  - A row created that way has `createdby` = that person, not the app user, so the creator bound excludes it.
+  - Only a person editing an EXISTING engine-created row directly (the app user stays createdby) gets past the bound, which needs Write on that row. Field security on these columns would close it; out of scope here, recorded for the security model.
+- **Onboarding (SPAARKE-DATA-CLI, tasks 002/003)** writes through its own identity, so its rows' `createdby` is not the BFF app user. It must not set the engine stamps; that is checked before the 002 push.
