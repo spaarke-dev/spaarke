@@ -9,6 +9,11 @@
  *      (build artifact - do NOT hand-edit; it is copied from out/ after build)
  *   5. Solution/pack.ps1                                ($version = "X.Y.Z.0")
  *
+ * 1.0.2 (2026-12-11) - ebilling-r1 task 206: new OPTIONAL bound property reloadOnChange (DateAndTime). When its value
+ *   changes from one non-null value to another (bind it to Modified On: every form save changes it) the section re-reads
+ *   its values in place, through the same reload path as a successful Refresh. No reload at mount, none while the value
+ *   is unchanged, and an unbound property keeps the 1.0.1 behaviour exactly.
+ *
  * 1.0.1 (2026-12-10) - rebuild for the D-046 color-scheme deploy (spaarke-mda-darkmode-theme-r3), no change to
  *   this control's behaviour: picks up the shared-library changes since 1.0.0 (@spaarke/ui-components).
  *
@@ -20,4 +25,4 @@
  *   slots. A separate control from RecordHeader (owner decision 2026-12-07):
  *   RecordHeader is unchanged.
  */
-export const CONTROL_VERSION = '1.0.1';
+export const CONTROL_VERSION = '1.0.2';

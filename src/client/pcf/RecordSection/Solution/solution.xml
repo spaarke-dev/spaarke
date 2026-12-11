@@ -11,7 +11,7 @@
     <Descriptions>
       <Description description="Configuration-driven read-only record section (title, toolbar, collapsible body, Refresh) for any Dataverse table. Field layout comes from the layoutJson control property. Part of ebilling-r1 task 200." languagecode="1033" />
     </Descriptions>
-    <Version>1.0.1.0</Version>
+    <Version>1.0.2.0</Version>
     <Managed>0</Managed>
     <Publisher>
       <UniqueName>Spaarke</UniqueName>

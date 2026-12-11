@@ -65,6 +65,10 @@ import { SECTION_NOT_CONFIGURED_TEXT } from '../control/recordSectionConfig';
 import { resetSectionAuthForTests } from '../control/authInit';
 import { resolveSectionEntityContext } from '../control/entityContext';
 import { CONTROL_VERSION } from '../control/version';
+
+interface IRecordSectionHostPropsLike {
+  section?: { reloadOnChange?: number | null };
+}
 import {
   REFRESH_DIRTY_TOOLTIP,
   REFRESH_FAILED_MESSAGE,
@@ -75,7 +79,9 @@ import {
   isSafeRefreshPath,
   parseEntityPathMap,
   parseSubgridNames,
+  toReloadStamp,
 } from '../control/sectionOptions';
+import { RecordSection } from '../control/index';
 
 // ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -292,7 +298,7 @@ describe('cells', () => {
   it('shows the version footer', async () => {
     renderHost(undefined);
     expect(await screen.findByTestId('record-section-version')).toHaveTextContent(`v${CONTROL_VERSION}`);
-    expect(CONTROL_VERSION).toBe('1.0.1');
+    expect(CONTROL_VERSION).toBe('1.0.2');
   });
 
   it('a failed values read shows one plain line, not rows of dashes', async () => {
@@ -859,6 +865,171 @@ describe('useSectionRefresh', () => {
 });
 
 // ── Pure helpers ────────────────────────────────────────────────────────────
+
+// ── Reload on change (task 206) ─────────────────────────────────────────────
+
+describe('reloadOnChange (bound Modified On)', () => {
+  const T1 = Date.UTC(2026, 11, 11, 9, 0, 0);
+  const T2 = Date.UTC(2026, 11, 11, 9, 5, 0);
+
+  /** Render the host and return a rerender that keeps every other prop. */
+  function renderWithStamp(stamp: number | null | undefined) {
+    const element = (value: number | null | undefined): React.ReactElement => (
+      <RecordSectionHost
+        entityName={ENTITY}
+        recordId={RECORD_ID}
+        layoutJson={LAYOUT}
+        section={value === undefined ? undefined : { reloadOnChange: value }}
+        userId={USER_ID}
+        webApi={webApi}
+      />
+    );
+    const view = render(element(stamp));
+    return { ...view, setStamp: (value: number | null | undefined) => view.rerender(element(value)) };
+  }
+
+  it('re-reads the values in place when the value changes from one non-null value to another', async () => {
+    const view = renderWithStamp(T1);
+    await screen.findByText('12.50%');
+    const readsBefore = retrieveRecord.mock.calls.length;
+
+    record.sprk_completion = 40;
+    view.setStamp(T2);
+
+    expect(await screen.findByText('40.00%')).toBeInTheDocument();
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore + 1);
+  });
+
+  it('does not reload for the first value seen at mount: the same number of reads as an unbound section', async () => {
+    const unbound = renderWithStamp(undefined);
+    await screen.findByText('12.50%');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const unboundReads = retrieveRecord.mock.calls.length;
+    unbound.unmount();
+    retrieveRecord.mockClear();
+
+    renderWithStamp(T1);
+    await screen.findByText('12.50%');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(retrieveRecord.mock.calls.length).toBe(unboundReads);
+  });
+
+  it('does not reload while the value is unchanged, however often updateView re-renders', async () => {
+    const view = renderWithStamp(T1);
+    await screen.findByText('12.50%');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const readsBefore = retrieveRecord.mock.calls.length;
+
+    record.sprk_completion = 99;
+    view.setStamp(T1);
+    view.setStamp(T1);
+    view.setStamp(T1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore);
+    expect(screen.getByText('12.50%')).toBeInTheDocument();
+  });
+
+  it('reloads once per change, not again on later renders with the new value', async () => {
+    const view = renderWithStamp(T1);
+    await screen.findByText('12.50%');
+    const readsBefore = retrieveRecord.mock.calls.length;
+
+    record.sprk_completion = 40;
+    view.setStamp(T2);
+    await screen.findByText('40.00%');
+    view.setStamp(T2);
+    view.setStamp(T2);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore + 1);
+  });
+
+  it('unbound (no value, or null) never reloads, whatever else changes: today\'s behaviour', async () => {
+    const view = renderWithStamp(undefined);
+    await screen.findByText('12.50%');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const readsBefore = retrieveRecord.mock.calls.length;
+
+    view.setStamp(null);
+    view.setStamp(undefined);
+    view.setStamp(null);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore);
+  });
+
+  it('a first value after null (or a gap of null) is not a change', async () => {
+    const view = renderWithStamp(null);
+    await screen.findByText('12.50%');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const readsBefore = retrieveRecord.mock.calls.length;
+
+    view.setStamp(T1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore);
+
+    // A transient null between two real values keeps the last value as the baseline.
+    view.setStamp(null);
+    view.setStamp(T1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(retrieveRecord.mock.calls.length).toBe(readsBefore);
+
+    view.setStamp(null);
+    view.setStamp(T2);
+    await waitFor(() => expect(retrieveRecord.mock.calls.length).toBe(readsBefore + 1));
+  });
+
+  it('toReloadStamp turns a DateAndTime value into a comparable number, and anything else into null', () => {
+    expect(toReloadStamp(new Date(T1))).toBe(T1);
+    // A new Date object for the same instant is the same stamp: an unchanged column never looks changed.
+    expect(toReloadStamp(new Date(T1))).toBe(toReloadStamp(new Date(T1)));
+    expect(toReloadStamp(new Date(T2))).not.toBe(toReloadStamp(new Date(T1)));
+    expect(toReloadStamp(new Date(T1).toISOString())).toBe(T1);
+    expect(toReloadStamp(T1)).toBe(T1);
+    for (const empty of [null, undefined, '', 'not a date', new Date('invalid'), {}]) {
+      expect(toReloadStamp(empty)).toBeNull();
+    }
+  });
+
+  it('the control passes the bound value through to the host, and an unbound property as null', () => {
+    const control = new RecordSection();
+    const contextWith = (raw: unknown): ComponentFramework.Context<never> =>
+      ({
+        parameters: { layoutJson: { raw: LAYOUT }, reloadOnChange: raw === 'unbound' ? undefined : { raw } },
+        mode: { contextInfo: { entityTypeName: ENTITY, entityId: RECORD_ID } },
+        userSettings: { userId: USER_ID },
+        webAPI: webApi,
+      }) as unknown as ComponentFramework.Context<never>;
+    const stampOf = (raw: unknown): unknown =>
+      (control.updateView(contextWith(raw) as never) as React.ReactElement<IRecordSectionHostPropsLike>).props.section
+        ?.reloadOnChange;
+
+    expect(stampOf(new Date(T1))).toBe(T1);
+    expect(stampOf(null)).toBeNull();
+    expect(stampOf('unbound')).toBeNull();
+  });
+});
 
 describe('section option helpers', () => {
   it('buildRefreshPath maps the table, strips braces, and falls back to the logical name', () => {
