@@ -31,6 +31,7 @@ public sealed class EngineEventWriterCloseTests
         StatusCode = EngineEventWriter.ClosureStatusFor(outcome),
         CompletedDate = EngineEventWriter.ClosureStatusFor(outcome) == EventStatusCode.Completed ? date ?? new DateOnly(2027, 1, 15) : null,
         ClosedBy = ClosureTestRig.Person,
+        ClosedOn = date ?? new DateOnly(2027, 1, 15),
     };
 
     [Theory(DisplayName = "409a D1: Completed maps to statuscode Completed; every other outcome, Closed by block included, to Closed")]
@@ -62,7 +63,7 @@ public sealed class EngineEventWriterCloseTests
         fields[EventStateColumns.CompletedDate].Should().Be(new DateTime(2027, 1, 15, 0, 0, 0, DateTimeKind.Unspecified));
         fields[EngineEventColumns.CompletionOutcome].Should().Be(new OptionSetValue(Completed));
         fields[EngineEventColumns.RunId].Should().Be(Run.ToString("D"));
-        ((string)fields[EngineEventColumns.FieldProvenance]).Should().Contain("\"closedBy\":\"" + ClosureTestRig.Person.ToString("D")).And.Contain("\"source\":\"Human\"");
+        ((string)fields[EngineEventColumns.FieldProvenance]).Should().Contain("\"closedBy\":\"" + ClosureTestRig.Person.ToString("D")).And.Contain("\"source\":\"Human\"").And.Contain("\"closedOn\":\"2027-01-15\"");
     }
 
     [Fact(DisplayName = "409a D1/D3: a row that is not open work refuses the whole close; nothing is written")]
@@ -98,6 +99,8 @@ public sealed class EngineEventWriterCloseTests
         ["a Completed status without a date"] = c => c with { CompletedDate = null },
         ["a field member"] = c => c with { FinalDueDate = new DateOnly(2027, 6, 30) },
         ["an acceptance person"] = c => c with { AcceptedBy = ClosureTestRig.Person },
+        ["no close date"] = c => c with { ClosedOn = null },
+        ["a completed date that is not the close date"] = c => c with { ClosedOn = new DateOnly(2027, 1, 14) },
     };
 
     public static TheoryData<string> MalformedCloses() => new(Malformed.Keys);

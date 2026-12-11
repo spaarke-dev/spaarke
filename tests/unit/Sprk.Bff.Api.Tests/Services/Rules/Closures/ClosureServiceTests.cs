@@ -451,6 +451,89 @@ public sealed class ClosureServiceTests
         _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
     }
 
+    // ── uac-r2 pass 2, F1: a repeat close records the completion under the STORED close date ──
+
+    [Fact(DisplayName = "409a pass 2 F1: Completed on 01-05, the enqueue fails before the claim; a retry with no date records under 01-05, and a retry naming 01-10 is 409")]
+    public async Task CompletedRetry_UsesTheStoredDate_AndRefusesAnother()
+    {
+        _rig.Claims.FailCreates = true;
+        var first = await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 5)));
+        first.Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        _rig.Claims.Rows.Should().BeEmpty("the outage came before the completion Action existed");
+        _rig.Claims.FailCreates = false;
+
+        var other = await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 10)));
+        other.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
+        other.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletedDateMismatch);
+        _rig.Claims.Rows.Should().BeEmpty("a retry naming another date records nothing");
+
+        var retry = await CloseAsync(ClosureTestRig.TaskA);
+
+        retry.Value!.Repeated.Should().BeTrue();
+        retry.Value.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        _rig.Claims.Rows.Should().ContainSingle().Which.Value.Create.Columns[EngineEventColumns.BaseDate]
+            .Should().Be("2027-01-05", "the stored completed date, not the retry's today (2027-01-20)");
+        _rig.Writes.Should().ContainSingle("the retry writes nothing");
+    }
+
+    [Fact(DisplayName = "409a pass 2 F1: a non-Completed close stores its date in the outcome's provenance; a repeat reads it back, and another date is 409")]
+    public async Task NonCompletedRetry_ReadsTheDateFromProvenance()
+    {
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request("NotApplicable", new DateOnly(2027, 1, 6)))).Value.Should().NotBeNull();
+        _rig.Rows[ClosureTestRig.TaskA].GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should().Contain("\"closedOn\":\"2027-01-06\"");
+        ClosureService.StoredCloseDate(_rig.Rows[ClosureTestRig.TaskA], EventStatusCode.Closed).Should().Be(new DateOnly(2027, 1, 6));
+
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request("NotApplicable", new DateOnly(2027, 1, 7)))).Refusal!.ErrorCode
+            .Should().Be(ClosureCodes.CompletedDateMismatch);
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request("NotApplicable"))).Value!.Repeated.Should().BeTrue();
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request("NotApplicable", new DateOnly(2027, 1, 6)))).Value!.Repeated.Should().BeTrue();
+        _rig.Writes.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "409a pass 2 F1: a closed Task whose close date cannot be read refuses a repeat (409) rather than guess a date")]
+    public async Task RepeatWithNoStoredDate_IsRefused()
+    {
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request("NotApplicable"))).Value.Should().NotBeNull();
+        _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.FieldProvenance);
+
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request("NotApplicable"))).Refusal!.ErrorCode
+            .Should().Be(ClosureCodes.CompletedDateMismatch);
+    }
+
+    // ── uac-r2 pass 2, K2: the source Action is sprk_sourceaction only ──
+
+    [Fact(DisplayName = "409a pass 2 K2: a Task filed under an Action only by its regarding lookup is 422 no_source_action; nothing read past it, nothing written")]
+    public async Task OnlyARegardingAction_Is422()
+    {
+        var row = _rig.Rows[ClosureTestRig.TaskA];
+        row.Attributes.Remove(EngineEventColumns.SourceAction);
+        row[EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, ClosureTestRig.SourceAction);
+        var asked = 0;
+
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        {
+            asked++;
+            return Task.FromResult(ActionRightCheck.Matches);
+        }));
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.NoSourceAction);
+        asked.Should().Be(0);
+        NothingWritten();
+    }
+
+    // ── uac-r2 pass 2, K4 (optional): the 1900 floor holds on a row with no createdon ──
+
+    [Fact(DisplayName = "409a pass 2 K4: a date before 1900-01-01 is 400 on a row with no createdon too")]
+    public async Task FloorHolds_WithoutCreatedOn()
+    {
+        _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(ClosureService.CreatedOnColumn);
+
+        (await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(1899, 12, 31)))).Refusal!.ErrorCode
+            .Should().Be(ClosureCodes.CompletionBeforeTask);
+        NothingWritten();
+    }
+
     [Fact(DisplayName = "409a: the bulk cap defaults to 200")]
     public void BulkCap_DefaultsTo200() => new ClosureOptions().BulkCap.Should().Be(200);
 

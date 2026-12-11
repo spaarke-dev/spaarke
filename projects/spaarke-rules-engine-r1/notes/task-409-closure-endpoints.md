@@ -298,3 +298,52 @@ Every pass-1 finding is closed.
   - **K4 (optional):** tests for the 1900 floor on a row without `createdon`, and for the bulk per-item catch. Add them if they are cheap.
   - **K1:** the creator bound assumes the BFF app user never changes. MI-as-FIC keeps the same app registration (auth v4).
 - **Then:** the fix sha goes to uac-r2, and a scoped check closes 409a.
+
+## 409a fix round for uac-r2 pass 2 (2026-12-11)
+
+The rules work branch was merged in first, bringing 408b's `EngineEventRegardingLock`. The only conflict was this notes file, where both sides were kept. The lock does not touch the closure path, and the full ArchTests below run with it in place.
+
+### F1: a repeat close records under the STORED date (`Services/Rules/Closures/ClosureService.cs`)
+- **Writer:** every close now carries `EngineEventUpdate.ClosedOn` (required by the close shape; equal to `CompletedDate` when Completed). The writer records it as `closedOn` (`yyyy-MM-dd`) on the outcome's provenance entry (`FieldProvenanceEntry.ClosedOn`), for the Task and its siblings.
+- **Repeat date source:** `ClosureService.StoredCloseDate` reads the date. Completed uses `sprk_completeddate`; the other outcomes use the provenance `closedOn`.
+- **Repeat answers:**
+  - a repeat with no date records the completion under the stored date;
+  - a repeat naming another date is 409 `rules.closure.completed_date_mismatch` and records nothing;
+  - a closed Task whose date cannot be read refuses a repeat with the same 409, rather than guess a date.
+- **Tests** (`ClosureServiceTests`):
+  - Completed on 01-05, then the completion create fails before the claim. A retry naming 01-10 is 409. A retry with no date enqueues with base date 01-05, not the retry's today (01-20).
+  - A NotApplicable close stores and reads back `closedOn`: another date is 409, while no date or the same date is a 200 repeat.
+  - A missing stored date is 409.
+  - Writer shape refusals: no `ClosedOn`, and a `ClosedOn` that differs from `CompletedDate`.
+
+### K2: `sprk_sourceaction` only, no fallback to `sprk_regardingevent`
+- **Close:** a Task with no `sprk_sourceaction` is 422 `rules.closure.no_source_action`, before the right seam is asked (`ClosureServiceTests.OnlyARegardingAction_Is422`).
+- **Task 403's `CompletionActionEnqueuer`:** the same rule. It returns Refused `NoSourceAction` and no longer reads the regarding column (`CompletionActionEnqueuerTests.ATaskWithOnlyARegardingAction_IsRefused_NoFallback`).
+
+### K4 (optional): both tests added
+- **1900 floor without `createdon`:** the floor holds on a row with no `createdon` (`FloorHolds_WithoutCreatedOn`).
+- **Bulk per-item catch:** a fault in a bulk item OUTSIDE the close service is answered by the endpoint's per-item catch: that item is 503 `rules.closure.unavailable`, and the other items close (`ClosureAuthTests.Bulk_FaultOutsideTheService_AnswersThatItem_AndGoesOn`). The fault is a throwing log sink on the record decision.
+
+### K1, K3: recorded (known limits)
+- **K1:** the creator bound assumes the BFF app user never changes. If the BFF's Dataverse identity changes, Tasks created before the change have the old `createdby`, and a close of a new Task does not see them as siblings. That fails safe: siblings are left open, not wrongly closed. Auth v4's MI-as-FIC keeps the same app registration, so the bound holds through it. A future identity change must migrate or widen this bound.
+- **K3:** there is a window of milliseconds between the sibling Write check (as the caller) and the conditional write (as the app). A sibling whose sharing changes in that window is written. The row-version condition does not cover a change of access, since sharing does not change the row. Accepted: the caller held Write when asked, and the write is the engine's own close.
+
+### Pass-2 seeding proofs and gates
+**Seeding proofs** (each mutation applied, built and run, then restored; source verified restored):
+
+| Mutation | Tests that fail |
+|---|---|
+| A repeat uses the request's date (or today) and skips the mismatch check | 2: the Completed retry and the non-Completed retry |
+| Restore the `sprk_regardingevent` fallback in the close and in the enqueuer | 2: one K2 test each |
+
+The first F1 mutation used `if (false)`, which does not compile in this build (CS0162 is an error here), so that run tested the unmutated build and proved nothing. It was redone with a non-constant condition, which fails the 2 tests above. After restoring, `ClosureServiceTests` passes 41/41.
+
+**Gates:**
+- Builds succeeded.
+- `--filter Rules`: 2767/2767.
+- Auth suite: 1416/1416.
+- Full ArchTests: 3423/3423, with 408b's lock merged.
+- `dotnet format whitespace --verify-no-changes` on the 10 changed `.cs` files: clean.
+- No package or project-file change.
+
+**Left as is:** `ClosureService`'s read column set still names `sprk_regardingevent`, which is unused now. It is harmless; drop it with the next edit of that file.

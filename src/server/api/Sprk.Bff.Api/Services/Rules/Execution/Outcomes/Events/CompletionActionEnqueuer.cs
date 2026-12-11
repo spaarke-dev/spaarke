@@ -191,8 +191,8 @@ internal sealed class CompletionActionEnqueuer
         if (decision.Action is not { } action)
             return new CompletionRecordResult(CompletionRecordState.NothingToRecord, CompletionCodes.RecordsNothing);
 
-        var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id
-                           ?? task.GetAttributeValue<EntityReference>(EngineEventCreator.RegardingEventColumn)?.Id;
+        // uac-r2 409a pass 2 K2: the engine's writer-only source Action only, never the person-editable regarding lookup (the close agrees).
+        var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
         if (sourceAction is not { } parent || parent == Guid.Empty)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoSourceAction);
 
@@ -250,7 +250,7 @@ internal sealed class CompletionActionEnqueuer
             ColumnSet = new ColumnSet(
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction,
-                EngineEventCreator.RegardingEventColumn, CreateTaskHandler.TypeCodeColumn),
+                CreateTaskHandler.TypeCodeColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, taskId);

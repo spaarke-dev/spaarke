@@ -142,6 +142,20 @@ public sealed class CompletionActionEnqueuerTests
         _claims.Rows.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "409a pass 2 K2: a Task filed under an Action only by its regarding lookup (no sprk_sourceaction) is refused NoSourceAction; nothing claimed")]
+    public async Task ATaskWithOnlyARegardingAction_IsRefused_NoFallback()
+    {
+        TheStoredTask(RenewalTask);
+        _rows[RenewalTask] = EventOutcomeTestData.EngineRow(RenewalTask,
+            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalTaskType),
+            (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, SourceAction)));
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoSourceAction));
+        _claims.Rows.Should().BeEmpty();
+    }
+
     [Fact]
     public void TheKey_IsDeterministic_AndDiffersByRightCodeAndPeriod()
     {

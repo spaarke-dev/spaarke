@@ -122,8 +122,8 @@ internal sealed class ClosureService
             return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletionBeforeTask, "A completion date cannot be before the Task was created.");
         }
 
-        var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id
-                           ?? task.GetAttributeValue<EntityReference>(EngineEventCreator.RegardingEventColumn)?.Id;
+        // uac-r2 409a pass 2 K2: the engine's writer-only source Action, never the person-editable regarding lookup.
+        var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
         if (sourceAction is not { } action || action == Guid.Empty)
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
 
@@ -211,7 +211,22 @@ internal sealed class ClosureService
             if (task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value == choice
                 && stored == EngineEventWriter.ClosureStatusFor(choice))
             {
-                return await RecordCompletionAsync(taskId, rightId, outcome, completedOn, release.Catalog, choice, 0, 0, repeated: true, correlationId, ct).ConfigureAwait(false);
+                // uac-r2 409a pass 2 F1: the repeat records the completion under the date the close STORED, never the retry's: a retry naming another
+                // date is a conflict, a retry naming none uses the stored one. A stored close whose date cannot be read refuses (no guessed date).
+                if (StoredCloseDate(task, stored.Value) is not { } closedOn)
+                {
+                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: a repeat close found no stored close date; nothing recorded.", taskId);
+                    return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
+                        "The Task's close date cannot be read, so its next steps cannot be retried here.");
+                }
+
+                if (request.CompletedDate is { } asked && asked != closedOn)
+                {
+                    return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
+                        "The Task is already closed with this outcome on another date.");
+                }
+
+                return await RecordCompletionAsync(taskId, rightId, outcome, closedOn, release.Catalog, choice, 0, 0, repeated: true, correlationId, ct).ConfigureAwait(false);
             }
 
             return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task is already closed with another outcome.");
@@ -273,8 +288,8 @@ internal sealed class ClosureService
 
         // (7) One all-or-nothing write of the Task and its siblings, under the close's run id (decision 4).
         var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
-        var closes = new List<EngineEventUpdate> { Close(task, choice, outcome == ContentCompletionOutcome.Completed ? completedOn : null, caller.SystemUserId) };
-        closes.AddRange(siblings.Select(s => Close(s, CompletionOutcomeChoice.ClosedByBlock, null, caller.SystemUserId)));
+        var closes = new List<EngineEventUpdate> { Close(task, choice, completedOn, caller.SystemUserId) };
+        closes.AddRange(siblings.Select(s => Close(s, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
         var written = await _writer.CloseAsync(route, closes, ct).ConfigureAwait(false);
         switch (written.Outcome)
         {
@@ -333,16 +348,37 @@ internal sealed class ClosureService
             "The Task was closed, but its next steps were not started. Close it again with the same outcome to retry.", reason);
     }
 
-    /// <summary>A close of one row: its outcome, the outcome's status (and date only with Completed) and the person, stamped by the row's own rule key.</summary>
-    private static EngineEventUpdate Close(Entity row, int choice, DateOnly? completedOn, Guid person) =>
+    /// <summary>
+    /// A close of one row: its outcome, the outcome's status (and the completed date only with Completed), the person and the close's date, stamped
+    /// by the row's own rule key.
+    /// </summary>
+    private static EngineEventUpdate Close(Entity row, int choice, DateOnly closedOn, Guid person) =>
         new(row.Id, new EngineEventStamp(Text(row, EngineEventColumns.RuleKey)!, Text(row, EngineEventColumns.RuleVersion)!,
             Text(row, EngineEventColumns.ReleaseId)!, Text(row, EngineEventColumns.ContentHash)!))
         {
             CompletionOutcome = choice,
             StatusCode = EngineEventWriter.ClosureStatusFor(choice),
-            CompletedDate = EngineEventWriter.ClosureStatusFor(choice) == EventStatusCode.Completed ? completedOn : null,
+            CompletedDate = EngineEventWriter.ClosureStatusFor(choice) == EventStatusCode.Completed ? closedOn : null,
             ClosedBy = person,
+            ClosedOn = closedOn,
         };
+
+    /// <summary>
+    /// uac-r2 409a pass 2 F1: the date a closed Task was closed on. Completed: <c>sprk_completeddate</c> (the status owner's column); every other
+    /// outcome: the close's own provenance entry (<see cref="Execution.Outcomes.Fields.FieldProvenanceEntry.ClosedOn"/>). Null when it cannot be read.
+    /// </summary>
+    internal static DateOnly? StoredCloseDate(Entity task, int storedStatus)
+    {
+        if (storedStatus == EventStatusCode.Completed)
+            return task.GetAttributeValue<DateTime?>(EventStateColumns.CompletedDate) is { } completed ? DateOnly.FromDateTime(completed) : null;
+
+        return Execution.Outcomes.Fields.FieldProvenance.Read(task.GetAttributeValue<string>(EngineEventColumns.FieldProvenance))
+                   ?.GetValueOrDefault(EngineEventColumns.CompletionOutcome)?.ClosedOn is { } text
+               && DateOnly.TryParseExact(text, EngineEventWriter.ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture,
+                   System.Globalization.DateTimeStyles.None, out var closedOn)
+            ? closedOn
+            : null;
+    }
 
     private async Task<ClosureRelease?> LoadReleaseAsync(CancellationToken ct)
     {
@@ -365,7 +401,7 @@ internal sealed class ClosureService
         EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash,
         EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.ClosureGroup, EngineEventColumns.SourceAction,
         EngineEventColumns.CompletionOutcome, EngineEventCreator.RegardingEventColumn, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
-        CreatedByColumn, CreatedOnColumn,
+        CreatedByColumn, CreatedOnColumn, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
     ];
 
     private async Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct)

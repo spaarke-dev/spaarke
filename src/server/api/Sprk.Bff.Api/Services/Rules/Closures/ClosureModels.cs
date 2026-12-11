@@ -27,6 +27,7 @@ internal static class ClosureCodes
     internal const string InvalidOutcome = "rules.closure.invalid_outcome";
     internal const string FutureCompletion = "rules.closure.future_completion";
     internal const string CompletionBeforeTask = "rules.closure.completion_before_task";
+    internal const string CompletedDateMismatch = "rules.closure.completed_date_mismatch";
     internal const string BulkOverCap = "rules.closure.bulk_over_cap";
     internal const string DecisionMember = "rules.closure.decision_member";
     internal const string NeedsConfirm = "rules.closure.needs_confirm";

@@ -16,6 +16,7 @@ using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -89,6 +90,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
             .AddScheme<AuthenticationSchemeOptions, EventsAuthzTestAuthHandler>(EventsAuthzTestAuthHandler.SchemeName, _ => { });
         builder.Services.AddAuthorization();
         builder.Services.AddSingleton<CallerRecordAccessProbe>(Probe);
+        builder.Services.AddSingleton<ILogger<RecordRouteAccessAuthorizationFilter>>(new DecisionLogger(this));
         builder.Services.AddSingleton(callers.Object);
         builder.Services.AddSingleton(identities.Object);
         builder.Services.AddSingleton(_rig.Dataverse.Object);
@@ -308,6 +310,25 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Status(E3).Should().Be(EventStatusCode.Completed);
     }
 
+    [Fact(DisplayName = "409a pass 2 K4: a fault in a bulk item outside the close service (the record decision) answers that item 503 and the other items go on")]
+    public async Task Bulk_FaultOutsideTheService_AnswersThatItem_AndGoesOn()
+    {
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E3, AccessRights.Read | AccessRights.Write);
+        DecisionFaultFor = E2; // E2 has no Read: its decision logs the denial, and that log throws
+
+        var response = await BulkAsync(E1, E2, E3);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var items = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        items.Select(i => i!["result"]!.GetValue<string>()).Should().Equal("succeeded", "failed", "succeeded");
+        items[1]!["status"]!.GetValue<int>().Should().Be(503);
+        items[1]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.Unavailable);
+        _rig.Status(E1).Should().Be(EventStatusCode.Completed);
+        _rig.Status(E2).Should().Be(EventStatusCode.Open);
+        _rig.Status(E3).Should().Be(EventStatusCode.Completed);
+    }
+
     // ── Bulk ──
 
     [Fact(DisplayName = "409a AC3: a bulk close of 3 items, one unauthorised (Read without Write), returns 2 succeeded and 1 forbidden; the forbidden one is not written")]
@@ -446,6 +467,23 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     }
 
     /// <summary>The caller's rights per <c>sprk_events</c> record, and a fault per record, behind the probe seam (as the caller: no token, no rights).</summary>
+    /// <summary>When set, the record decision's logging throws for this record: a fault in a bulk item OUTSIDE the close service.</summary>
+    private Guid? DecisionFaultFor { get; set; }
+
+    /// <summary>The record decision's logger, which throws on a log line naming <see cref="DecisionFaultFor"/> (uac-r2 409a pass 2 K4).</summary>
+    private sealed class DecisionLogger(ClosureAuthTests owner) : ILogger<RecordRouteAccessAuthorizationFilter>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (owner.DecisionFaultFor is { } id && formatter(state, exception).Contains(id.ToString("D"), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("the decision's log sink failed");
+        }
+    }
+
     private sealed class RightsProbe : CallerRecordAccessProbe
     {
         private readonly Dictionary<Guid, AccessRights> _rights = new();

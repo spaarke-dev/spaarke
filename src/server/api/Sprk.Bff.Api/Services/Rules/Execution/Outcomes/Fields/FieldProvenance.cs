@@ -40,6 +40,12 @@ internal sealed record FieldProvenanceEntry
     /// </summary>
     public string? ClosedBy { get; init; }
 
+    /// <summary>
+    /// Task 409a (uac-r2 pass 2 F1): the close's date (<c>yyyy-MM-dd</c>), on the <c>sprk_completionoutcome</c> entry, for every outcome. A repeat
+    /// close records the completion under this date, never the retry's (Completed also has <c>sprk_completeddate</c>; the other outcomes have only this).
+    /// </summary>
+    public string? ClosedOn { get; init; }
+
     /// <summary>An entry for <paramref name="value"/> written now by <paramref name="source"/> in <paramref name="run"/>.</summary>
     internal static FieldProvenanceEntry For(FieldValueSource source, object value, Guid run) => new()
     {

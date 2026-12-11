@@ -155,8 +155,15 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// </summary>
     public Guid? ClosedBy { get; init; }
 
+    /// <summary>
+    /// <see cref="EngineRunKind.Closure"/> only, and required there: the date of the close for every outcome (uac-r2 409a pass 2 F1), recorded in the
+    /// outcome's field provenance so a repeat close reads it back. With Completed it equals <see cref="CompletedDate"/>.
+    /// </summary>
+    public DateOnly? ClosedOn { get; init; }
+
     /// <summary>Whether this update names any closure member (those are <see cref="EngineEventWriter.CloseAsync"/>'s alone).</summary>
-    internal bool NamesClosure => CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null;
+    internal bool NamesClosure =>
+        CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null || ClosedOn is not null;
 
     /// <summary>The allow-listed fields this update asks to change, in a fixed order (column, proposed value).</summary>
     internal IEnumerable<(string Column, DateOnly Value)> Fields()
@@ -271,6 +278,9 @@ internal sealed class EngineEventWriter
 
     /// <summary>Task 409a: a row the close names is not open work (<see cref="EventStatusCode.IsOpenWork"/>) in the read the write is bound to. Refused, nothing written.</summary>
     internal const string NotOpenCode = "engine_write.not_open";
+
+    /// <summary>Task 409a (uac-r2 pass 2 F1): the form of <see cref="Outcomes.Fields.FieldProvenanceEntry.ClosedOn"/>.</summary>
+    internal const string ClosedOnFormat = "yyyy-MM-dd";
 
     private const string VersionNumberColumn = "versionnumber";
 
@@ -555,7 +565,11 @@ internal sealed class EngineEventWriter
             fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(
                 row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance),
                 [(EngineEventColumns.CompletionOutcome,
-                  Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Human, outcome, route.RunId) with { ClosedBy = close.ClosedBy!.Value.ToString("D") })]);
+                  Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Human, outcome, route.RunId) with
+                  {
+                      ClosedBy = close.ClosedBy!.Value.ToString("D"),
+                      ClosedOn = close.ClosedOn!.Value.ToString(ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture),
+                  })]);
             updates.Add((close.EventId, fields, version));
         }
 
@@ -585,6 +599,7 @@ internal sealed class EngineEventWriter
         && close.CompletionOutcome is { } outcome && CloseOutcomeChoices.Contains(outcome)
         && close.StatusCode == ClosureStatusFor(outcome)
         && (close.CompletedDate is not null) == (close.StatusCode == EventStatusCode.Completed)
+        && close.ClosedOn is { } closedOn && (close.CompletedDate is null || close.CompletedDate == closedOn)
         && close.FinalDueDate is null && close.BaseDate is null && close.DueDate is null
         && close.ExpectedCurrent is null && close.AcceptedBy is null && close.RaisedOver is null;
 
